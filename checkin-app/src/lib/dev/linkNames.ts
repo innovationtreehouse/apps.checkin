@@ -18,8 +18,11 @@ export const DEV_SEED_ROLE_ACCOUNTS: Record<BooksMapRole, string> = {
     INKIND_CLEARING: "In-kind clearing",
 };
 
-/** The sandbox Classes, one per seeded bucket; each Class carries its bucket's name. */
-export const DEV_SEED_CLASSES = ["Facility", "Woodworking 101"] as const;
+/** Each seeded bucket's sandbox Class: bucket name → the Class's full name. */
+export const DEV_SEED_BUCKET_CLASSES: Record<string, string> = {
+    Facility: "Facility",
+    "Woodworking 101": "Woodworking 101",
+};
 
 /** The dev-store product that sells membership: one variant per membership year, titled with its opening year ("2026"). */
 export const DEV_SEED_MEMBERSHIP_HANDLE = "dev-seed-membership";

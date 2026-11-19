@@ -9,7 +9,7 @@ import { getProductByHandle, type AdminProduct } from "@/lib/shopify/products";
 import { variantSlotYears } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
 import { BOOKS_MAP_ROLES, BOOKS_MAP_ROLE_ACCOUNT_TYPES } from "@checkin/quickbooks";
-import { DEV_SEED_MEMBERSHIP_HANDLE, DEV_SEED_ROLE_ACCOUNTS, devSeedProgramHandle } from "@/lib/dev/linkNames";
+import { DEV_SEED_BUCKET_CLASSES, DEV_SEED_MEMBERSHIP_HANDLE, DEV_SEED_ROLE_ACCOUNTS, devSeedProgramHandle } from "@/lib/dev/linkNames";
 
 /** A link failure whose message names what to fix; the reset shows it to the tester. */
 export class DevLinkError extends Error {}
@@ -37,8 +37,10 @@ export async function linkDevExternalIds(): Promise<string> {
     const classes = (await listQuickBooksClasses()).filter((c) => c.active);
     const buckets = await prisma.budgetOwner.findMany({ where: { archivedAt: null }, select: { id: true, name: true } });
     for (const bucket of buckets) {
-        const klass = classes.find((c) => c.name === bucket.name);
-        if (!klass) missing.push(`QuickBooks Class "${bucket.name}"`);
+        const className = DEV_SEED_BUCKET_CLASSES[bucket.name];
+        const klass = className ? classes.find((c) => c.name === className) : undefined;
+        if (!className) missing.push(`a Class for bucket "${bucket.name}" in linkNames.ts`);
+        else if (!klass) missing.push(`QuickBooks Class "${className}" for bucket "${bucket.name}"`);
         else writes.push((tx) => tx.budgetOwner.update({ where: { id: bucket.id }, data: { quickBooksClassId: klass.id } }));
     }
 

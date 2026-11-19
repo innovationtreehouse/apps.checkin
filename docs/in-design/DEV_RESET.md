@@ -240,7 +240,7 @@ link step finds each object by a stable name and writes its id back:
 
 | Stored id | Found by |
 |---|---|
-| Each bucket's QuickBooks Class (`BudgetOwner.quickBooksClassId`) | Class name, matched to the seeded bucket name |
+| Each bucket's QuickBooks Class (`BudgetOwner.quickBooksClassId`) | Class full name, from a fixed bucket-to-Class table, since Classes nest ("Sponsored Programs:Woodworking") |
 | Books map role accounts (`BooksMapRoleAccount`) | Account name, from a fixed role-to-name table in the seed |
 | Membership year variants (`MembershipYearVariant`) | Product handle `dev-seed-membership`, variant per year |
 | Program and program-instance product and variant ids | Product handle `dev-seed-program-…` |
@@ -250,7 +250,9 @@ link step finds each object by a stable name and writes its id back:
 The link step only reads QuickBooks and Shopify. A name it cannot find fails the
 link, naming every missing object and saying to run the setup scripts; nothing is
 written, and it never creates the object. The names live in
-`checkin-app/src/lib/dev/linkNames.ts`, shared with the setup scripts. On `local`
+`checkin-app/src/lib/dev/linkNames.ts`, shared with the setup scripts: the
+bucket-to-Class table maps each seeded bucket's name to its Class's full name,
+and a seeded bucket missing from the table fails the link too. On `local`
 there is no sandbox or dev store: the link reads the stand-in Class and account
 lists, which carry the same names, and leaves Shopify to the mock.
 
