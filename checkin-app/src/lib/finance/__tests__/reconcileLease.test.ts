@@ -12,6 +12,7 @@ const ordersSyncedAfter = jest.fn();
 const mirrorNow = jest.fn();
 const forwardMembership = jest.fn();
 const reconcileReversals = jest.fn();
+const checkFailedCount = jest.fn();
 
 jest.mock("@/lib/prisma", () => {
     const boardSettings = {
@@ -20,7 +21,7 @@ jest.mock("@/lib/prisma", () => {
     };
     return {
         __esModule: true,
-        default: { boardSettings, $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn({ boardSettings }) },
+        default: { boardSettings, paymentException: { count: () => checkFailedCount() }, $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn({ boardSettings }) },
     };
 });
 jest.mock("@/lib/shopifyRead/client", () => ({
@@ -28,6 +29,7 @@ jest.mock("@/lib/shopifyRead/client", () => ({
     ordersSyncedAfter: (...a: unknown[]) => ordersSyncedAfter(...a),
     mirrorNow: () => mirrorNow(),
 }));
+jest.mock("../reconcile/exceptions", () => ({ raisePaymentException: jest.fn() }));
 jest.mock("../reconcile/membership", () => ({ reconcileForwardMembership: (...a: unknown[]) => forwardMembership(...a) }));
 jest.mock("../reconcile/program", () => ({ reconcileForwardProgram: jest.fn() }));
 jest.mock("../reconcile/reversals", () => ({ reconcileReversals: (...a: unknown[]) => reconcileReversals(...a) }));
@@ -49,6 +51,7 @@ beforeEach(() => {
     mirrorNow.mockResolvedValue(NOW);
     ordersSyncedAfter.mockResolvedValue([synced(1, NEW)]);
     reconcileReversals.mockResolvedValue(0);
+    checkFailedCount.mockResolvedValue(0);
 });
 
 describe("runReconcile lease", () => {
@@ -138,7 +141,7 @@ describe("runReconcile cursor", () => {
         expect(released().data).toMatchObject({ shopifyReconcileCursorAt: minutesBeforeNow(10), shopifyReconcileCursorGid: "gid://shopify/Order/1" });
     });
 
-    it("stops the cursor at the last order before one that failed, even at the same stamp", async () => {
+    it("moves the cursor past an order that failed while the check is under its limit", async () => {
         const at = minutesBeforeNow(30);
         ordersSyncedAfter.mockResolvedValue([synced(1, at), synced(2, at), synced(3, at)]);
         forwardMembership.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("boom"));
@@ -148,6 +151,19 @@ describe("runReconcile cursor", () => {
         expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("forward pass failed for order 2"), expect.any(Error));
         consoleError.mockRestore();
         expect(forwardMembership).toHaveBeenCalledTimes(3);
+        expect(released().data).toMatchObject({ shopifyReconcileCursorAt: at, shopifyReconcileCursorGid: "gid://shopify/Order/3" });
+    });
+
+    it("stops the cursor at the last order before the one that stops the check, even at the same stamp", async () => {
+        const at = minutesBeforeNow(30);
+        ordersSyncedAfter.mockResolvedValue([synced(1, at), synced(2, at), synced(3, at)]);
+        forwardMembership.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("boom"));
+        checkFailedCount.mockResolvedValue(2);
+        const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+
+        expect((await runReconcile()).failed).toBe(1);
+        consoleError.mockRestore();
+        expect(forwardMembership).toHaveBeenCalledTimes(2);
         expect(released().data).toMatchObject({ shopifyReconcileCursorAt: at, shopifyReconcileCursorGid: "gid://shopify/Order/1" });
     });
 
