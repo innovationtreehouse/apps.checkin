@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { orgToday } from "@/lib/appSettings";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
@@ -14,6 +15,7 @@ import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { isYouth } from "@/lib/time";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { leaderEmailClearRefusal } from "@/lib/programs/leaderEligibility";
 
 export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
     { roles: ['isSysadmin', 'isBoardMember'] },
@@ -81,6 +83,8 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
         if (isBadEmailChange(body.email, prior.email)) {
             return apiError("Invalid email format", 400);
         }
+        const leaderKeepsEmail = await leaderEmailClearRefusal(prisma, id, body.email, prior.email);
+        if (leaderKeepsEmail) return apiError(leaderKeepsEmail, 409);
 
         // A date of birth on file supersedes the over-25 declaration (normalizeAdultDob):
         // a person has one or the other, never both. Coerced rather than refused so a row
@@ -117,7 +121,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
 
         // A new address gets its own first sign-in, and a youth stays where they were added:
         // a Board edit closes a household question that the record's youth cannot answer.
-        if (emailChanged || (auth.user.isBoardMember && isYouth(priorDob))) {
+        if (emailChanged || (auth.user.isBoardMember && isYouth(priorDob, await orgToday()))) {
             updateData.householdJoinPending = false;
         }
 

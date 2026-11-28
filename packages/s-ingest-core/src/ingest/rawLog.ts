@@ -1,7 +1,8 @@
 /**
  * Append-only writer for `shopify_raw_event`.
  *
- * Rows are never updated or deleted. As a bloat guard we skip the insert when the
+ * Rows are never updated. Retention (sync/retention.ts) deletes an entry only once its period has
+ * ended and a later entry for the same gid supersedes it. As a bloat guard we skip the insert when the
  * incoming payload is byte-identical to the most recent event already logged for
  * the same (store, objectType, gid) — a no-op re-read adds nothing. Anything that
  * differs (including a revert to an earlier payload) is always appended.
@@ -36,6 +37,15 @@ export interface AppendRawEventResult {
   occurredAt: Date | null;
   /** false when skipped as an identical re-read of the latest event for this gid. */
   inserted: boolean;
+  /** false when the payload is byte-identical to the latest event for this gid, whatever its source. */
+  payloadChanged: boolean;
+}
+
+const HAND_MADE: ReadonlySet<EventSource> = new Set([EventSource.HAND_LOADED, EventSource.TEST_LOADED]);
+
+/** Whether `incoming` is the store's own read of a version the log holds only as hand-made. */
+function confirmsHandMade(latest: EventSource, incoming: EventSource): boolean {
+  return HAND_MADE.has(latest) && !HAND_MADE.has(incoming);
 }
 
 function hashPayload(node: unknown): string {
@@ -87,11 +97,12 @@ export async function appendRawEvent(
     const latest = await tx.shopifyRawEvent.findFirst({
       where: { storeId: args.storeId, objectType: args.objectType, shopifyGid: meta.shopifyGid },
       orderBy: { id: "desc" },
-      select: { id: true, payloadHash: true },
+      select: { id: true, payloadHash: true, source: true },
     });
 
-    if (latest && latest.payloadHash === payloadHash) {
-      return { rawEventId: latest.id, shopifyGid: meta.shopifyGid, occurredAt: meta.occurredAt, inserted: false };
+    const payloadChanged = latest?.payloadHash !== payloadHash;
+    if (latest && !payloadChanged && !confirmsHandMade(latest.source, args.source)) {
+      return { rawEventId: latest.id, shopifyGid: meta.shopifyGid, occurredAt: meta.occurredAt, inserted: false, payloadChanged };
     }
 
     const row = await tx.shopifyRawEvent.create({
@@ -109,6 +120,6 @@ export async function appendRawEvent(
       select: { id: true },
     });
 
-    return { rawEventId: row.id, shopifyGid: meta.shopifyGid, occurredAt: meta.occurredAt, inserted: true };
+    return { rawEventId: row.id, shopifyGid: meta.shopifyGid, occurredAt: meta.occurredAt, inserted: true, payloadChanged };
   });
 }

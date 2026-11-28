@@ -1,9 +1,11 @@
 import { type DbClient, type TxClient, withTx } from "@/lib/db-client";
+import { orgToday } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
 import { isYouth } from "@/lib/time";
 import { mayDeclareAges } from "@/lib/person/adultDob";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { closePersonAgreementOnLead } from "@/lib/membership/personAgreementTriggers";
 
 /**
  * Shared household-lead ownership check. Loads the person and
@@ -43,12 +45,19 @@ export async function leadHousehold(
 export const MAX_HOUSEHOLD_LEADS = 2;
 
 /**
+ * The person-level "is a household lead" predicate, for filters that already sit
+ * under a household (`householdMembers: { where | some | none }`) or carry their
+ * own `householdId`.
+ */
+export const leadMembersWhere = () => ({ isHouseholdLead: true }) as const;
+
+/**
  * The canonical "leads of household X" Prisma filter. Single source of truth
  * for the `{ householdId, isHouseholdLead: true }` predicate that would otherwise
  * be hand-spelled at every count/list/stamp call site — keeps them from drifting.
  */
 export const householdLeadsWhere = (householdId: number) =>
-    ({ householdId, isHouseholdLead: true }) as const;
+    ({ householdId, ...leadMembersWhere() }) as const;
 
 /** Whether the caller may set ages in this household ({@link mayDeclareAges}). */
 export async function setsHouseholdAges(db: DbClient, callerId: number, householdId: number): Promise<boolean> {
@@ -143,7 +152,7 @@ async function addHouseholdLeadTx(
     // Checked after the already-lead return: re-saving an existing lead promotes nobody.
     if (denied) throw new HouseholdLeadDeniedError(householdId, participantId);
     // Youth exclusion (server-side; UI also filters). null/unknown DOB is allowed.
-    if (person && isYouth(person.dateOfBirth)) {
+    if (person && isYouth(person.dateOfBirth, await orgToday(new Date(), tx))) {
         throw new HouseholdLeadYouthError(householdId, participantId);
     }
 
@@ -153,6 +162,7 @@ async function addHouseholdLeadTx(
     }
 
     await tx.person.update({ where: { id: participantId }, data: { isHouseholdLead: true } });
+    await closePersonAgreementOnLead(tx, participantId);
     return { created: true };
 }
 
@@ -168,8 +178,9 @@ async function addHouseholdLeadTx(
  * count + create join that transaction instead. Either way the cap check and the
  * insert are serialized against concurrent promotions for the same household.
  *
- * Does not write an audit log — callers own that, since the actor varies (and is
- * absent for system flows like sign-up).
+ * Does not audit the promotion itself — callers own that, since the actor varies (and is
+ * absent for system flows like sign-up). A promotion closes the person's open, unsigned
+ * individual agreement, which writes that closure's own system audit row.
  *
  * `whileLocked` runs once the household's locks are held, before anything is
  * read or written, so a caller can re-check a rule that a household change decides.

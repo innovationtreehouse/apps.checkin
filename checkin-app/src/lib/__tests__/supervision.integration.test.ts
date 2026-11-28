@@ -4,8 +4,8 @@
 /**
  * Integration coverage for the supervising-adult test against a
  * real Postgres — the half the unit tests mock away is the query itself: the
- * nested membership filter, and the participant-seat probe's "programme in
- * session now" OR (an event bracketing now, or the programme's own dates).
+ * nested membership filter, and the participant-seat probe's "a meeting of the
+ * programme is under way now".
  *
  * Also drives the two surfaces that consume it end to end: the departure
  * interrupt ladder (processCheckout) and the compliance banner
@@ -17,6 +17,7 @@ import { processCheckin, processCheckout, type ScanOutcome } from '@/lib/attenda
 import { toResponse } from '@/app/api/scan/scanResponse';
 import { supervisingAdultCount, supervisingAdultVisits } from '@/lib/supervision';
 import type { Person } from '@/generated/prisma/client';
+import { orgToday } from '@/lib/appSettings';
 
 /** A scan service's outcome as the kiosk receives it. */
 const wire = async (outcome: Promise<ScanOutcome>) => toResponse(await outcome, { signedRequest: true });
@@ -101,7 +102,7 @@ describe('supervising adults (integration)', () => {
         });
         householdIds.push(people.fay.householdId);
 
-        // In session by EVENT: no programme dates at all, one event bracketing now.
+        // Meeting now: one event brackets now.
         const byEvent = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Event Prog ${TAG}` } });
         programIds.push(byEvent.id);
         await prisma.event.create({
@@ -114,7 +115,7 @@ describe('supervising adults (integration)', () => {
         });
         await enrol('dee', byEvent.id);
 
-        // In session by DATES: no events, the programme's own dates cover today.
+        // Between meetings: RUNNING, its dates cover today, its only meeting is over.
         const byDates = await prisma.program.create({
             data: {
                 appliesToYear: 2026,
@@ -125,6 +126,14 @@ describe('supervising adults (integration)', () => {
             },
         });
         programIds.push(byDates.id);
+        await prisma.event.create({
+            data: {
+                name: `Earlier ${TAG}`,
+                programId: byDates.id,
+                startAt: new Date(Date.now() - 3 * HOUR),
+                endAt: new Date(Date.now() - 2 * HOUR),
+            },
+        });
         await enrol('gil', byDates.id);
     });
 
@@ -152,7 +161,7 @@ describe('supervising adults (integration)', () => {
         }
     });
 
-    const count = async () => supervisingAdultCount(await supervisingAdultVisits());
+    const count = async () => supervisingAdultCount(await supervisingAdultVisits(prisma, await orgToday()));
 
     describe('the test itself', () => {
         it('counts cleared adults of ACTIVE member households, one per household', async () => {
@@ -163,12 +172,18 @@ describe('supervising adults (integration)', () => {
             expect(await count()).toBe(2);
         });
 
-        it('never counts an adult holding a seat on a programme in session now', async () => {
+        it('never counts an adult holding a seat on a programme meeting now', async () => {
             await checkIn('ann');
             await checkIn('dee');
-            await checkIn('gil');
 
             expect(await count()).toBe(1);
+        });
+
+        it('counts a participant whose programme is between meetings', async () => {
+            await checkIn('ann');
+            await checkIn('gil');
+
+            expect(await count()).toBe(2);
         });
 
         it('never counts an adult with no background check on file', async () => {
@@ -229,7 +244,7 @@ describe('supervising adults (integration)', () => {
             await checkIn('ben');
             const cal = await checkIn('cal');
 
-            const res = await wire(processCheckout(people.cal, cal.id));
+            const res = await wire(processCheckout(people.cal, cal.id, await orgToday()));
             const body = await res.json();
 
             expect(res.status).toBe(200);
@@ -242,14 +257,14 @@ describe('supervising adults (integration)', () => {
             await checkIn('fay');
             const ben = await checkIn('ben');
 
-            const first = await wire(processCheckout(people.ben, ben.id));
+            const first = await wire(processCheckout(people.ben, ben.id, await orgToday()));
             expect(first.status).toBe(400);
             expect((await first.json()).type).toBe('warning');
             const stamped = await prisma.visit.findUnique({ where: { id: ben.id } });
             expect(stamped?.supervisionWarnedAt).not.toBeNull();
             expect(stamped?.departedAt).toBeNull();
 
-            const second = await wire(processCheckout(people.ben, ben.id));
+            const second = await wire(processCheckout(people.ben, ben.id, await orgToday()));
             expect(second.status).toBe(200);
             expect((await prisma.visit.findUnique({ where: { id: ben.id } }))?.departedAt).not.toBeNull();
         });
@@ -258,7 +273,7 @@ describe('supervising adults (integration)', () => {
             await checkIn('ann');
             const ben = await checkIn('ben');
 
-            const res = await wire(processCheckout(people.ben, ben.id));
+            const res = await wire(processCheckout(people.ben, ben.id, await orgToday()));
 
             expect(res.status).toBe(200);
             expect((await res.json()).warning).toMatch(/leaves only 1 supervising adult/i);
@@ -272,7 +287,7 @@ describe('supervising adults (integration)', () => {
             const al = await checkIn('al');
             await checkIn('ben');
 
-            const res = await wire(processCheckout(people.al, al.id));
+            const res = await wire(processCheckout(people.al, al.id, await orgToday()));
 
             expect(res.status).toBe(200);
             expect((await res.json()).warning).toBeUndefined();
@@ -281,7 +296,7 @@ describe('supervising adults (integration)', () => {
         it('warns a youth checking in below two, and lets them in anyway', async () => {
             await checkIn('ann');
 
-            const res = await wire(processCheckin(people.fay));
+            const res = await wire(processCheckin(people.fay, await orgToday()));
             const body = await res.json();
 
             expect(res.status).toBe(200);

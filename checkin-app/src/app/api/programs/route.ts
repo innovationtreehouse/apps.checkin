@@ -16,13 +16,15 @@ import { validateProgramAgeBounds, isLeaderAgeEligible } from "@/lib/programAge"
 import { recordSelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { parseProgramName, resolveProgramYear } from "@/lib/programs/update";
-import { programLeaderIneligibility } from "@/lib/programs/leaderEligibility";
+import { leaderEmailRefusal, programLeaderIneligibility } from "@/lib/programs/leaderEligibility";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { enrollmentClosedBy } from "@/lib/programs/saleState";
+import { orgToday } from "@/lib/appSettings";
 import { isLiveHousehold } from "@/lib/household/archived";
 import { ARCHIVED_HOUSEHOLD_REFUSAL, lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
+import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 
 
 // Public catalog projection: every Program column whose `/// @sensitivity:` tier
@@ -171,9 +173,11 @@ export async function GET(req: Request) {
                 new Promise<null>((resolve) => { const t = setTimeout(() => resolve(null), 2_500); t.unref?.(); }),
             ]);
             const countById = new Map((counts ?? []).map((c) => [c.id, c._count]));
-            return NextResponse.json(staticRows.map((prg) => withClosedBy({ ...prg, _count: countById.get(prg.id) })));
+            const today = await orgToday();
+            return NextResponse.json(staticRows.map((prg) => withClosedBy({ ...prg, _count: countById.get(prg.id) }, today)));
         }
-        return NextResponse.json((await fetchPrograms()).map(withClosedBy));
+        const today = await orgToday();
+        return NextResponse.json((await fetchPrograms()).map((prg) => withClosedBy(prg, today)));
     } catch (error) {
         await logBackendError(error, "GET /api/programs");
         return apiError("Failed to fetch programs", 500);
@@ -181,8 +185,8 @@ export async function GET(req: Request) {
 }
 
 // saleEndedAt is internal-tier and not selected; the off-sale date alone decides, as the claim route does until the sweep runs.
-function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], 'saleEndedAt'> & { _count?: { participants: number } }>(prg: P) {
-    return { ...prg, enrollmentClosedBy: enrollmentClosedBy({ ...prg, saleEndedAt: null }, prg._count?.participants) };
+function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], 'saleEndedAt'> & { _count?: { participants: number } }>(prg: P, today: Date) {
+    return { ...prg, enrollmentClosedBy: enrollmentClosedBy({ ...prg, saleEndedAt: null }, prg._count?.participants, today) };
 }
 
 // Creating a program names its lead, and only the Board assigns one.
@@ -208,16 +212,16 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         const mentorId = parseInt(leadMentorId, 10);
         const mentor = await prisma.person.findUnique({
             where: { id: mentorId },
-            select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true, lastBackgroundCheck: true },
+            select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true, lastBackgroundCheck: true, email: true },
         });
         if (!mentor) {
             return apiError("Program Leader not found", 400);
         }
-        if (!isLeaderAgeEligible(mentor)) {
+        if (!isLeaderAgeEligible(mentor, await orgToday())) {
             return apiError("Program Leader must be at least 23 years old", 400);
         }
-        const ineligible = await programLeaderIneligibility(mentorId, mentor);
-        if (ineligible) return apiError(ineligible, 400);
+        const noEmail = leaderEmailRefusal(mentor);
+        if (noEmail) return apiError(noEmail, 400);
         // Nobody names themself or their household as a program's leader (Ethics Policy III.5).
         if (mentorId === auth.user.id || await hasHouseholdConflict(prisma, auth.user.id, mentor.householdId)) {
             await recordSelfGrantRefusal(prisma, {
@@ -254,6 +258,8 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
             isBoardMember: auth.user.isBoardMember,
         });
         if (!year.ok) return apiError(year.message, year.refusal === "forbidden" ? 403 : 400);
+        const ineligible = await programLeaderIneligibility(mentorId, mentor, year.appliesToYear);
+        if (ineligible) return apiError(ineligible, 400);
 
         const maxPart = maxParticipants != null ? parseInt(maxParticipants, 10) : null;
         if (maxPart == null || isNaN(maxPart) || maxPart < 1) {
@@ -305,6 +311,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
             });
             return created;
         });
+        await openPersonAgreementOnEngage(mentorId);
 
         // Stable handles, so a Sync to Shopify run after a failure here finds these products instead of minting twice.
         let newProgram = createdProgram;

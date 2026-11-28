@@ -92,7 +92,7 @@ _Extraction adds (2026-07-22):_
 4. ✅ Insert own past visit — `attendance/manual` forces `personId=self` (never from body), backdate allowed by design, audit-logged CREATE
 5. 🟡 Edit an inserted visit (`AT3` — **now fully mapped**): **user self-edit ⛔ none** (manual route INSERT-only) · **staff edit ✅** board/sysadmin PATCH/DELETE `facility/visits` (⚠️ UI page gates sysadmin-only but API allows board too — role discrepancy) · **lead/ops add-for-others ✅ scoped** (per-session correction via `PATCH events/[id]` `manualEditAttendance`, or live `scan`) — but **no arbitrary-past-time insert for others** exists
 6. ❌ Waiver-gated enrollment where the program requires one — camps (`P28`)
-7. ❌ Age-out → alumni pipeline (`M21`; SA1 BG trigger already covers the mentor return)
+7. ❌ Age-out → alumni pipeline (`M21`; the compliance page lists a returning mentor who needs a check)
 
 ### A7. Keyholder / front-desk (kiosk)  [bucket AT]  — validated V3
 1. ✅ Open facility — open means a keyholder is present (`safety.facilityOpen`); a kiosk badge with no keyholder in still checks in, marked "no keyholder" (cleared by a keyholder IN within 10 min); web/manual check-in still blocked when `activeKeyholders===0`
@@ -106,7 +106,7 @@ _Extraction adds (2026-07-22):_
 ### A8. Tool certifier  [bucket Tools]  — validated V4
 1. ✅ Certifier status (`ToolStatus.level = MAY_CERTIFY_OTHERS`; cert reads public-by-design)
 2. ✅ Grant/change tool level — ladder ceiling enforced (a tool-certifier may NOT mint `MAY_CERTIFY_OTHERS`; only board/sysadmin can); audit row on every upsert
-3. ❌ Certifier ∈ member-family (`M15` HIGH-RISK) — **NOT ENFORCED**: no member-family predicate on actor **or** target `personId` (cert-of-non-member/archived possible); matches #164. Only gate is not-denied + holds-cert
+3. ✅ Certifier ∈ member-family (`M15`, built) — `POST /api/shop/certifications` refuses unless the **target** belongs to an active member family, and unless the **certifier** does too (`isActiveOrgMember`, `route.ts`; sysadmin/board are exempt from the certifier check, never from the target check). No test covers either refusal yet
 4. ✅ Cert display in shop
 5. 🟡 Oversight: no revoke/expiry review surface — downgrade is just a lower-level POST + audit; certs never expire (**deliberate** — Q72)
 6. ❌ Cert-upgrade request queue — member proposes upgrade, tool's certifiers tagged to review (`SA10`); member-facing cert visibility is `SA9` (A3-10)
@@ -236,7 +236,7 @@ _For each loop: does the whole thing close, and can staff SEE/FIX it? These over
 - Oversight/breakage:
   - ✅ **compliance dashboard** (board-only): `peopleNeedingBgCheck`, `peopleMissingDob`, household `STALE_BG`/`REVOKED`/`DENIED`/`STUCK_BG_CLEARANCE` — the "can staff SEE it" surface for warn-only
   - 🟡 BLOCKED surface = static red banner + override route; **no proactive escalation/re-notify** beyond one-time reviewer email on entry
-  - ❌ **composition sweeps (`SA3`)** — no `NO_CHECKED_ADULT` / "household lost its only checked adult → youth uncovered" flag anywhere. Aged-up youth caught only at NEXT annual run (not at birthday, only if program-attached); SA3-a composition-loss has zero coverage
+  - ❌ **composition sweeps (`SA3`)** — no `NO_CHECKED_ADULT` / "household lost its only checked adult → youth uncovered" flag anywhere. Aged-up youth are listed on the compliance page only (no PERSON_BG opens at birthday; only program-attached); SA3-a composition-loss has zero coverage
   - ❌ **BG-alert cascade/escalation (`SA4`)** — no passive-drift escalation, no program-lead alerting, no re-notify
   - ✅/🟡 barred-persons gate (`GC-BARRED`) — modeled as `OrgMembership.status=DENIED` → single denied-login admission gate + BG BLOCKED never activates; caveat: no *per-person* barred registry independent of household status
   - 🟡 two-deep flagging (`AT6`) — detection→board warning email (debounced 5min); **no hard block / 60s delay**. ⚠️ `AT10`/#300 fail-open: unknown-DOB counted as adult (BG verdict path, by contrast, fails SAFE — DOB_MISSING never treated as cleared)

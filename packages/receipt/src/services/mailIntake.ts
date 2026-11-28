@@ -15,6 +15,7 @@ import { fileStore, getOrgId, mailbox, ports, rawMailRetentionDays } from "../ru
 import { intakeMailedReceipt } from "./receiptService";
 import { DRAIN_BUDGET_MS, drainOcrQueue, type DrainCounts } from "./ocrDrain";
 import { OrgUploadLimitError } from "../lib/insert";
+import type { Actor } from "../repositories/receipt";
 import { byDeadline, DeadlineError } from "../lib/deadline";
 import { isAutomated, sendMailReplies } from "./mailReplies";
 
@@ -870,6 +871,9 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
 /** What processing a captured message came to: done, put off in part for a later pass, or past its stored copy's retention. */
 export type CapturedOutcome = { status: "processed" | "waiting" } | { status: "expired"; message: string };
 
+/** Whether a captured email's stored copy is past the environment's retention, decided by capture time alone. */
+export const copyExpired = (capturedAt: Date, now = Date.now()): boolean => now - capturedAt.getTime() >= rawMailRetentionDays() * DAY_MS;
+
 /** The kind and a short reason of a processing failure; never message content. */
 function processErrorOf(err: unknown): string {
   const reason = isServiceError(err) || err instanceof KindedError ? `: ${err.message.slice(0, 200)}` : "";
@@ -884,9 +888,8 @@ type CapturedRow = { id: number; gmailMessageId: string; receivedAt: Date; captu
  * it, a missing copy is an error. A message the ledger already covers creates nothing twice.
  */
 async function processCaptured(row: CapturedRow, pass: Pass): Promise<CapturedOutcome> {
-  const days = rawMailRetentionDays();
-  if (Date.now() - row.capturedAt.getTime() >= days * DAY_MS) {
-    return { status: "expired", message: `This email's stored copy expired ${days} days after capture.` };
+  if (copyExpired(row.capturedAt)) {
+    return { status: "expired", message: `This email's stored copy expired ${rawMailRetentionDays()} days after capture.` };
   }
   const deferredBefore = pass.counts.deferred;
   const overCeilingBefore = pass.counts.overCeiling;
@@ -914,14 +917,18 @@ export const REPLAY_BUDGET_MS = 30_000;
 
 /**
  * Processes one captured message again from its stored copy, creating only what is missing. Answers
- * `expired`, with no store call, once the copy is past the environment's retention.
+ * `expired`, with no store call, once the copy is past the environment's retention. A replay is
+ * audited with who asked before it runs; a null `askedBy` is a system step.
  */
-export async function processCapturedMessage(id: number): Promise<CapturedOutcome> {
+export async function processCapturedMessage(id: number, askedBy: Actor | null = null): Promise<CapturedOutcome> {
   const orgId = await getOrgId();
   const row = await db.receiptMailMessage.findFirst({ where: { id, orgId } });
   if (!row) throw new ServiceError(404, "No such captured email.");
   const reader = mailbox();
   if (!reader) throw new ServiceError(409, "The receipt mailbox is not set up.");
+  await db.receiptAuditLog.create({
+    data: { receiptId: null, userId: askedBy?.id ?? null, username: askedBy?.name ?? null, action: "mail_replayed", fieldChanged: "mail_message", valueBefore: String(id) },
+  });
   const deadline = Date.now() + REPLAY_BUDGET_MS;
   return processCaptured(row, await createPass(orgId, MAIL_CAP, { read: deadline, end: deadline }, reader.address, deadline));
 }

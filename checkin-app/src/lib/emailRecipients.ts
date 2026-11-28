@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { householdLeadsWhere, leadMembersWhere } from "@/lib/household/leads";
 import { runPaced } from "@/lib/email";
 import { sendTemplated } from "@/lib/email-templates/send";
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
@@ -26,7 +27,7 @@ export async function resolveHouseholdRecipients(
         const people = await prisma.person.findMany({
             where: {
                 householdId,
-                ...(alsoPersonId ? { OR: [{ isHouseholdLead: true }, { id: alsoPersonId }] } : { isHouseholdLead: true }),
+                ...(alsoPersonId ? { OR: [leadMembersWhere(), { id: alsoPersonId }] } : leadMembersWhere()),
             },
             select: { email: true, notificationSettings: true },
         });
@@ -59,7 +60,7 @@ function fanOutEmails<K extends TemplateKey>(emails: string[], key: K, ctx: Temp
 export async function emailHouseholdLeads<K extends TemplateKey>(householdId: number, key: K, ctx: TemplateCtx<K>, errorLabel: string): Promise<void> {
     try {
         const leads = await prisma.person.findMany({
-            where: { householdId, isHouseholdLead: true },
+            where: householdLeadsWhere(householdId),
             select: { email: true },
         });
         const emails = leads.map((l) => l.email).filter((e): e is string => !!e);

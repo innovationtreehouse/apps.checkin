@@ -13,7 +13,8 @@
  * the offending inputs unchanged.
  */
 
-import { ageBand } from "@/lib/programAge";
+import { hasKnownAge } from "@/lib/programAge";
+import { isValidContact } from "@/lib/emergencyContacts/valid";
 
 export type FieldKey = "address" | "emergencyContact" | "primaryName" | "participantDob" | "memberAges";
 
@@ -60,7 +61,7 @@ const FIELD_RULES: Record<FieldKey, { label: string; isSatisfied: (ctx: IntakeSu
     emergencyContact: {
         // A household must keep >= 1 valid (non-member, complete) emergency contact.
         label: "a valid emergency contact (someone outside the household)",
-        isSatisfied: (ctx) => ctx.emergencyContacts.some((c) => c.conflictParticipantId === null && c.name.trim() && c.phone.trim()),
+        isSatisfied: (ctx) => ctx.emergencyContacts.some(isValidContact),
     },
     primaryName: {
         label: "primary parent name",
@@ -73,7 +74,7 @@ const FIELD_RULES: Record<FieldKey, { label: string; isSatisfied: (ctx: IntakeSu
     },
     memberAges: {
         label: "an age for everyone in the household (a date of birth for each child; a date of birth or \"over 25\" for each adult)",
-        isSatisfied: (ctx) => (ctx.members ?? []).every((m) => ageBand(m) !== "unknown"),
+        isSatisfied: (ctx) => (ctx.members ?? []).every((m) => hasKnownAge(m)),
     },
 };
 

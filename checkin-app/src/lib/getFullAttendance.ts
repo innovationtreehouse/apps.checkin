@@ -1,7 +1,9 @@
 import prisma from "@/lib/prisma";
+import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
 import { isYouth } from "@/lib/time";
+import { orgToday } from "@/lib/appSettings";
 import { LIVE_KEYHOLDER, LIVE_VISIT } from "@/lib/visit/filters";
-import { MIN_SUPERVISING_ADULTS, supervisingAdultCount, supervisingAdultVisits } from "@/lib/supervision";
+import { MIN_SUPERVISING_ADULTS, supervisingAdultCount, supervisingAdultVisits, uncoveredYouth } from "@/lib/supervision";
 import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
 import { invalidatableCache } from "@/lib/invalidatableCache";
 import { getKioskDisplayNames } from "@/lib/kiosk-names";
@@ -104,7 +106,7 @@ async function computeFullAttendance(kiosk: boolean) {
                             id: true,
                             // Only valid (non-member, complete) contacts, primary first.
                             emergencyContacts: {
-                                where: { conflictParticipantId: null, name: { not: "" }, phone: { not: "" } },
+                                where: VALID_CONTACT_WHERE,
                                 orderBy: [{ priority: "asc" }, { id: "asc" }],
                                 select: { id: true, name: true, phone: true, relationship: true },
                             },
@@ -121,6 +123,7 @@ async function computeFullAttendance(kiosk: boolean) {
         orderBy: { arrivedAt: "desc" },
     });
 
+    const today = await orgToday();
     // Pre-compute isYouth once per visit to avoid repeated calculations.
     // This map feeds the two-deep safety calc: a declared adult (null DoB is
     // the NORMAL state for 26+) counts as an adult; only a truly
@@ -130,7 +133,7 @@ async function computeFullAttendance(kiosk: boolean) {
     for (const v of activeVisits) {
         youthMap.set(v.id, v.person.isDeclaredAdult
             ? false
-            : isYouth(v.person.dateOfBirth, { unknownIs: 'youth' }));
+            : isYouth(v.person.dateOfBirth, today, { unknownIs: 'youth' }));
     }
 
     // The flag alone is not authority: only those the shared keyholder filter keeps count.
@@ -152,11 +155,10 @@ async function computeFullAttendance(kiosk: boolean) {
         total: activeVisits.length,
     };
 
-    const adultVisits = activeVisits.filter(v => !youthMap.get(v.id));
-    const unaccompaniedYouth = youthVisits.filter(sv => {
-        if (!sv.person.householdId) return true;
-        return !adultVisits.some(av => av.person.householdId === sv.person.householdId);
-    });
+    const unaccompaniedYouth = uncoveredYouth(activeVisits.map(v => ({
+        youth: youthMap.get(v.id)!,
+        householdId: v.person.householdId,
+    })));
     // Two deep is two SUPERVISING adults, not two bodies over 18 — the
     // same test the departure interrupt uses. ponytail: its own query rather than
     // widening the select above, so both surfaces run one shared rule. Asked only
@@ -195,7 +197,7 @@ async function computeFullAttendance(kiosk: boolean) {
         facilityOpen: keyholderVisits.some(v => opensBuilding(v.arrivedAt)),
         isLastKeyholder: keyholderVisits.length === 1,
         isTwoDeepViolation: unaccompaniedYouth.length > 0
-            && supervisingAdultCount(await supervisingAdultVisits()) < MIN_SUPERVISING_ADULTS,
+            && supervisingAdultCount(await supervisingAdultVisits(prisma, today)) < MIN_SUPERVISING_ADULTS,
     };
 
     // Drop email/googleId from the wire: resolve the same name-or-email-prefix

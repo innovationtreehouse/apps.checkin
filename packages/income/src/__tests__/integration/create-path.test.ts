@@ -533,6 +533,17 @@ describeDb("postPayout — claim, lookup and settle", () => {
     expect(qbo.posts).toHaveLength(1);
   });
 
+  it("a retry that fails again saves its error on the payout and audits it", async () => {
+    const p = payout(2, "2026-06-28", 500);
+    qbo.mode = "reject";
+    await drain();
+    await db.payoutReconciliation.update({ where: { id: (await rowFor(p)).id }, data: { reason: null } });
+
+    await resolve(p, { action: "retry" });
+    expect(await rowFor(p)).toMatchObject({ kind: "POST_FAILED", reason: "QuickBooks refused: code 6000 (request tid)" });
+    expect(await db.incomeAuditLog.count({ where: { action: "reconciliation.post_failed" } })).toBe(2);
+  });
+
   it("a warning about another stray app entry survives a failed retry and a later post", async () => {
     const p = payout(2, "2026-06-28", 500);
     qbo.mode = "reject";
@@ -810,7 +821,7 @@ describeDb("drainIncomeOutbox — every findOrCreate outcome", () => {
     const p = payout(2, "2026-06-28", 500);
     qbo.mode = "reject";
     expect(await drain()).toMatchObject({ post: { failed: 1 } });
-    expect(await rowFor(p)).toMatchObject({ status: "OPEN", kind: "POST_FAILED", depositId: null });
+    expect(await rowFor(p)).toMatchObject({ status: "OPEN", kind: "POST_FAILED", depositId: null, reason: "QuickBooks refused: code 6000 (request tid)" });
     const failed = await db.incomeAuditLog.findFirstOrThrow({ where: { action: "reconciliation.post_failed" } });
     expect(failed.reason).toContain("400");
 
@@ -897,6 +908,39 @@ describeDb("drainIncomeOutbox — every findOrCreate outcome", () => {
     qbo.hand("TOO_EARLY", "2026-06-25", 500);
     await drain();
     expect(await rowFor(p)).toMatchObject({ status: "POSTED", origin: "created" });
+  });
+
+  it.each([
+    ["the full grace before the payout", "2026-06-26"],
+    ["the last day of the window", "2026-07-05"],
+  ])("a deposit dated %s is found, not created again", async (_, day) => {
+    const p = payout(2, "2026-06-28", 500);
+    qbo.hand("EDGE", day, 500);
+    await drain();
+    expect(await rowFor(p)).toMatchObject({ status: "MATCHED", origin: "matched", depositId: "EDGE" });
+    expect(qbo.posts).toHaveLength(0);
+  });
+
+  it("a deposit dated a day past the window is not its match", async () => {
+    const p = payout(2, "2026-06-28", 500);
+    qbo.hand("TOO_LATE", "2026-07-06", 500);
+    await drain();
+    expect(await rowFor(p)).toMatchObject({ status: "POSTED", origin: "created" });
+    expect((await rowFor(p)).depositId).not.toBe("TOO_LATE");
+  });
+
+  it("a hand deposit another payout holds is never found for a second payout of the same amount; it is created", async () => {
+    const first = payout(2, "2026-06-28", 500);
+    qbo.hand("HELD", "2026-06-28", 500);
+    await drain();
+    expect(await rowFor(first)).toMatchObject({ status: "MATCHED", depositId: "HELD" });
+
+    const second = payout(3, "2026-06-28", 500);
+    await drain();
+    expect(await rowFor(second)).toMatchObject({ status: "POSTED", origin: "created", qbNote: null });
+    expect((await rowFor(second)).depositId).not.toBe("HELD");
+    expect(await rowFor(first)).toMatchObject({ status: "MATCHED", depositId: "HELD" });
+    expect(qbo.posts).toHaveLength(1);
   });
 });
 
@@ -1044,6 +1088,39 @@ describeDb("drainIncomeOutbox — deposit lines", () => {
     );
     expect(lines).toHaveLength(4);
     expect(lines.reduce((s, l) => s + l.cents, 0)).toBe(9830);
+  });
+
+  it("splits a refund to the lines that lost units, never by line amount; sums to net", async () => {
+    const g = payout(2, "2026-06-28", 0);
+    // Charge 10000 over two lines; one of the two Camp units refunded for 3000.
+    txns[g] = [
+      { txnGid: `${g}/c`, type: "charge", orderGid: "O9", orderName: "#9", amountCents: 10000, feeCents: 320, netCents: 9680, source: "api" },
+      { txnGid: `${g}/r`, type: "refund", orderGid: "O9", orderName: "#9", amountCents: -3000, feeCents: 0, netCents: -3000, source: "api" },
+    ];
+    setPayout(g, { netCents: 6680 });
+    orderLines.push(
+      { orderGid: "O9", variantId: "V1", title: "Camp", sku: null, quantity: 2, currentQuantity: 1, priceCents: 3000, discountCents: 0 },
+      { orderGid: "O9", variantId: "V2", title: "Shirt", sku: null, quantity: 1, currentQuantity: 1, priceCents: 4000, discountCents: 0 },
+    );
+    owners = [{ id: 7, name: "Camp", archivedAt: null, quickBooksClassId: "700" }];
+    await db.incomeItemCategory.create({ data: { orgId: ORG_A, variantId: "V1", budgetOwnerId: 7, quickBooksAccountId: "82" } });
+    await db.incomeItemCategory.create({ data: { orgId: ORG_A, variantId: "V2", budgetOwnerId: null, quickBooksAccountId: "83" } });
+
+    await drain();
+    expect(await rowFor(g)).toMatchObject({ status: "POSTED", depositTotalCents: 6680 });
+    const lines = qbo.posts[0].body.Line.map((l) => ({
+      cents: Math.round(l.Amount * 100),
+      account: l.DepositLineDetail.AccountRef.value,
+      cls: l.DepositLineDetail.ClassRef?.value,
+    }));
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        { cents: 3000, account: "82", cls: "700" },
+        { cents: 4000, account: "83", cls: undefined },
+        { cents: -320, account: "90", cls: undefined },
+      ]),
+    );
+    expect(lines).toHaveLength(3);
   });
 
   it("hands a deposit that cannot be built to the on-failure port", async () => {
@@ -1706,6 +1783,11 @@ describeDb("income settings", () => {
     });
   });
 
+  it("answers a save with the per-run count as read, a stored one above 100 as 100", async () => {
+    await db.incomeOrgSettings.upsert({ where: { orgId: ORG_A }, create: { orgId: ORG_A, maxCreatesPerRun: 1_000 }, update: { maxCreatesPerRun: 1_000 } });
+    await expect(updateIncomeSettings(ORG_A, { benevityMatchWindowDays: 3 }, finance)).resolves.toMatchObject({ maxCreatesPerRun: 100, benevityMatchWindowDays: 3 });
+  });
+
   it("finance may lower a cap; raising one takes the board; each change is audited", async () => {
     await updateIncomeSettings(ORG_A, { maxCreatesPerRun: 10 }, finance);
     await expect(updateIncomeSettings(ORG_A, { maxCreatesPerRun: 20 }, finance)).rejects.toMatchObject({ status: 403 });
@@ -1990,8 +2072,11 @@ describeDb("drainIncomeOutbox — a QuickBooks throttle", () => {
     const p = payout(2, "2026-06-28", 500);
     const q = payout(3, "2026-06-29", 700);
     throttleCreates();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     expect(await drain()).toMatchObject({ post: { throttled: 2, failed: 0, posted: 0 } });
+    expect(warn).toHaveBeenCalledWith("[income] qb_drain_throttled", { remaining: 2 });
+    warn.mockRestore();
     for (const g of [p, q]) expect(await rowFor(g)).toMatchObject({ status: "WAITING", postClaimedAt: null });
     expect(await db.incomeAuditLog.count({ where: { action: "reconciliation.post_failed" } })).toBe(0);
     expect(reports).toEqual([]);
@@ -2011,5 +2096,22 @@ describeDb("drainIncomeOutbox — a QuickBooks throttle", () => {
       status: 503, message: expect.stringContaining("slow down"),
     });
     expect(await rowFor(p)).toMatchObject({ status: "OPEN", kind: "POST_FAILED", postClaimedAt: null });
+  });
+});
+
+describeDb("drainIncomeOutbox — a post that throws", () => {
+  beforeEach(switchOn);
+
+  it("reports the payout whose post throws and posts the next one", async () => {
+    const reports: FailureReport[] = [];
+    const p = payout(2, "2026-06-28", 500);
+    const q = payout(3, "2026-06-29", 700);
+    bind({ onFailure: (r) => void reports.push(r), mirror: { ...mirror, payout: async (g) => (g === p ? Promise.reject(new Error("mirror read failed")) : mirror.payout(g)) } });
+
+    expect(await drain()).toMatchObject({ post: { failed: 1, posted: 1 } });
+    expect(await rowFor(p)).toMatchObject({ status: "WAITING", depositId: null });
+    expect(await rowFor(q)).toMatchObject({ status: "POSTED" });
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({ detail: `payout reconciliation ${(await rowFor(p)).id}` });
   });
 });

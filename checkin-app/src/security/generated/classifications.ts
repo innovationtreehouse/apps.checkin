@@ -107,6 +107,8 @@ export const classifications = {
         agreementVersion: 'internal',
         bgConsentAt: 'internal',
         bgClearedAt: 'internal',
+        bgSettleFailedAt: 'internal',
+        bgSettleError: 'internal',
         shopifyDraftOrderId: 'internal',
         shopifyInvoiceUrl: 'personal',
         shopifyOrderId: 'internal',
@@ -118,6 +120,13 @@ export const classifications = {
         isPaymentPlanRequested: 'hardship',
         scholarshipRequestKind: 'hardship',
         paymentPlanYear: 'hardship',
+    },
+    ClearanceStepFailure: {
+        id: 'public',
+        processId: 'internal',
+        step: 'internal',
+        failedAt: 'internal',
+        error: 'internal',
     },
     MembershipYearVariant: {
         membershipYear: 'public',
@@ -155,6 +164,9 @@ export const classifications = {
         alertEmailAddress: 'internal',
         boardEmailAddress: 'internal',
         financeContactEmail: 'public',
+        financeAlertEmailAddress: 'internal',
+        sysadminEmailAddress: 'internal',
+        bgReviewerEmailAddress: 'internal',
         scholarshipAckSubject: 'internal',
         scholarshipAckMembershipBody: 'internal',
         scholarshipAckProgramBody: 'internal',
@@ -165,6 +177,8 @@ export const classifications = {
         shopifyOrgMembershipProductId: 'internal',
         shopifyPriceSyncedAt: 'internal',
         shopifyReconcileCursorAt: 'internal',
+        shopifyReconcileLeaseUntil: 'internal',
+        shopifyReconcileLeaseToken: 'internal',
         releasedLibraries: 'public',
         programStoreClosedAt: 'internal',
         updatedAt: 'internal',
@@ -472,24 +486,6 @@ export const classifications = {
         error: 'internal',
         failuresByKind: 'internal',
     },
-    OpsIncident: {
-        id: 'internal',
-        key: 'internal',
-        openKey: 'internal',
-        cause: 'internal',
-        kind: 'internal',
-        lanes: 'internal',
-        firstSeenAt: 'internal',
-        lastSeenAt: 'internal',
-        notifiedAt: 'internal',
-        lastRemindedAt: 'internal',
-        escalatedAt: 'internal',
-        closedAt: 'internal',
-        recoveryNotifiedAt: 'internal',
-        runsSeen: 'internal',
-        itemsAffected: 'internal',
-        detail: 'internal',
-    },
     QboFaultCodeSeen: {
         code: 'internal',
         kind: 'internal',
@@ -603,6 +599,15 @@ export const classifications = {
         requestedById: 'internal',
         requestedAt: 'internal',
     },
+    ProblemDismissal: {
+        id: 'internal',
+        library: 'internal',
+        step: 'internal',
+        itemId: 'internal',
+        failedAt: 'internal',
+        dismissedById: 'internal',
+        dismissedAt: 'internal',
+    },
 } as const;
 
 export const relations = {
@@ -671,6 +676,10 @@ export const relations = {
         requestedForHousehold: { model: 'Household', isList: false },
         zohoSigner: { model: 'Person', isList: false },
         attestations: { model: 'BackgroundCheckAttestation', isList: true },
+        clearanceStepFailures: { model: 'ClearanceStepFailure', isList: true },
+    },
+    ClearanceStepFailure: {
+        process: { model: 'OrgMembershipProcess', isList: false },
     },
     MembershipYearVariant: {
     },
@@ -777,8 +786,6 @@ export const relations = {
     },
     CronRunLog: {
     },
-    OpsIncident: {
-    },
     QboFaultCodeSeen: {
     },
     LifecycleDriftReport: {
@@ -817,6 +824,8 @@ export const relations = {
     QuickBooksPostingSlot: {
     },
     QuickBooksPostingQueue: {
+    },
+    ProblemDismissal: {
     },
 } as const;
 

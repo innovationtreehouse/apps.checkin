@@ -38,6 +38,17 @@ export const SHOP_IDENTITY_QUERY = `
   }
 `;
 
+const LINE_ITEM_FIELDS = `
+  id
+  sku
+  title
+  quantity
+  currentQuantity
+  variant { id legacyResourceId }
+  originalUnitPriceSet ${MONEY_BAG}
+  totalDiscountSet ${MONEY_BAG}
+`;
+
 const ORDER_FIELDS = `
   id
   legacyResourceId
@@ -60,17 +71,8 @@ const ORDER_FIELDS = `
   currentTotalPriceSet ${MONEY_BAG}
   totalRefundedSet ${MONEY_BAG}
   lineItems(first: 100) {
-    nodes {
-      id
-      sku
-      title
-      quantity
-      currentQuantity
-      variant { id legacyResourceId }
-      originalUnitPriceSet ${MONEY_BAG}
-      totalDiscountSet ${MONEY_BAG}
-    }
-    pageInfo { hasNextPage }
+    nodes { ${LINE_ITEM_FIELDS} }
+    pageInfo { hasNextPage endCursor }
   }
   refunds {
     id
@@ -113,6 +115,18 @@ export const ORDERS_QUERY = `
     orders(first: $first, after: $after, query: $query, sortKey: UPDATED_AT) {
       edges { node { ${ORDER_FIELDS} } }
       pageInfo { hasNextPage endCursor }
+    }
+  }
+`;
+
+/** One order's line items past the first page of ORDERS_QUERY. */
+export const ORDER_LINES_QUERY = `
+  query OrderLines($id: ID!, $after: String) {
+    order(id: $id) {
+      lineItems(first: 250, after: $after) {
+        nodes { ${LINE_ITEM_FIELDS} }
+        pageInfo { hasNextPage endCursor }
+      }
     }
   }
 `;
@@ -188,9 +202,9 @@ const PAYOUT_FIELDS = `
 
 /** Paginated payouts query. Pass query: "issued_at:>='<iso>'" (datetime quoted — see streams.ts). */
 export const PAYOUTS_QUERY = `
-  query Payouts($first: Int!, $after: String, $query: String) {
+  query Payouts($first: Int!, $after: String, $query: String, $reverse: Boolean = false) {
     shopifyPaymentsAccount {
-      payouts(first: $first, after: $after, query: $query) {
+      payouts(first: $first, after: $after, query: $query, reverse: $reverse) {
         edges { node { ${PAYOUT_FIELDS} } }
         pageInfo { hasNextPage endCursor }
       }
@@ -216,12 +230,13 @@ const BALANCE_TXN_FIELDS = `
  * instant the node exposes as `transactionDate`, the field the watermark advances on. So the
  * filter axis equals the watermark axis: no skipped rows, no silent full re-pull. `sortKey` is
  * deliberately omitted so the connection uses its default (PROCESSED_AT, ascending), which the
- * watermark walk relies on — do not add a sortKey here. Other valid scopes: `payout_id:<legacyId>`.
+ * watermark walk relies on — do not add a sortKey here. `reverse` reads newest first; only the
+ * re-read sets it. Other valid scopes: `payout_id:<legacyId>`.
  */
 export const BALANCE_TRANSACTIONS_QUERY = `
-  query BalanceTransactions($first: Int!, $after: String, $query: String) {
+  query BalanceTransactions($first: Int!, $after: String, $query: String, $reverse: Boolean = false) {
     shopifyPaymentsAccount {
-      balanceTransactions(first: $first, after: $after, query: $query) {
+      balanceTransactions(first: $first, after: $after, query: $query, reverse: $reverse) {
         edges { node { ${BALANCE_TXN_FIELDS} } }
         pageInfo { hasNextPage endCursor }
       }

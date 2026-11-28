@@ -1,5 +1,5 @@
 /**
- * Non-Prisma response models the Shopify-mirror routes (/api/finance-ops/payments,
+ * Non-Prisma response models the Shopify-mirror routes (/api/finance-ops/payments/*,
  * /api/finance-ops/s-read/*) ship through handler() — the
  * catalogSyntheticClassifications.ts pattern.
  *
@@ -37,9 +37,20 @@ export const classifications = {
     totalRefundedCents: "internal",
     cancelledAt: "internal",
   },
+  // `{ scheduled, running, laterRepair }` from GET /api/finance-ops/s-read/sync/status: the
+  // latest finished daily read, a daily read still running after it, and the latest repair
+  // that finished after it. All three are SyncRun rows.
+  SReadSyncStatus: {},
   // `{ success }` from POST /api/finance-ops/s-read/sync.
   SReadSyncTrigger: {
     success: "internal",
+  },
+  // The counts from POST /api/finance-ops/payments/reconcile (runReconcile's result).
+  PaymentReconcileRun: {
+    configured: "internal",
+    ordersScanned: "internal",
+    reversalsRaised: "internal",
+    failed: "internal",
   },
   // One step of the s-read wiring diagnosis.
   SReadDiagnoseStep: {
@@ -93,6 +104,11 @@ export const classifications = {
 export const relations = {
   PaymentQueueRow: {
     live: { model: "PaymentQueueLiveOrder", isList: false },
+  },
+  SReadSyncStatus: {
+    scheduled: { model: "SyncRun", isList: false },
+    running: { model: "SyncRun", isList: false },
+    laterRepair: { model: "SyncRun", isList: false },
   },
   MatchAuditReport: {
     variantCoverage: { model: "MatchAuditVariantCoverage", isList: false },

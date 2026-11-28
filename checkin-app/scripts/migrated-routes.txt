@@ -25,6 +25,7 @@ GET /api/system-status/links
 GET /api/system-status/unsynced-scans
 POST /api/system-status/unsynced-scans/[id]
 GET /api/system-status/kiosk-heartbeat
+POST /api/system-status/problems/dismiss
 # Global catalog — library route factories via handler().
 GET /api/catalog/categories
 GET /api/catalog/subcategories
@@ -159,6 +160,7 @@ POST /api/workflow-mapping/receipts/[id]/lines/[lineStatusId]/associate
 POST /api/workflow-mapping/receipts/[id]/lines/[lineStatusId]/propose
 POST /api/workflow-mapping/receipts/[id]/lines/[lineStatusId]/non-inventory
 GET /api/workflow-mapping/audit-log
+GET /api/workflow-mapping/provisional-parts
 
 # Income: library route factories via handler().
 GET /api/income/payouts
@@ -220,7 +222,9 @@ POST /api/membership/check-started
 
 # Shopify mirror (s-read) — board payment queue and s-read routes via handler().
 GET /api/finance-ops/payments
+POST /api/finance-ops/payments/reconcile
 GET /api/finance-ops/s-read/sync
+GET /api/finance-ops/s-read/sync/status
 POST /api/finance-ops/s-read/sync
 GET /api/finance-ops/s-read/diagnose
 GET /api/finance-ops/s-read/match-audit
@@ -231,3 +235,4 @@ GET /api/membership/key-volunteer
 POST /api/membership/key-volunteer/sign
 POST /api/membership/key-volunteer/sync
 POST /api/settings/membership/key-volunteer-version
+GET /api/quickbooks/fault-codes
