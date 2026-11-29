@@ -214,20 +214,36 @@ export function parsePicks(text: string): BoardPick[] {
     return picks;
 }
 
-/** Refuses any pick that isn't for a listed row or isn't made by a Board member. Throws listing every refusal. */
-export async function checkPicks(db: FillDb, picks: BoardPick[], resolutions: Resolution[]): Promise<void> {
+export type CheckedPicks = { pending: BoardPick[]; alreadyWritten: BoardPick[] };
+
+/**
+ * Splits the picks into those still to write and those whose row already holds the picked year,
+ * so a re-run of the same file is safe. Refuses any other pick that isn't for a listed row, and
+ * any pick not made by a Board member. Throws listing every refusal.
+ */
+export async function checkPicks(db: FillDb, picks: BoardPick[], resolutions: Resolution[]): Promise<CheckedPicks> {
     const listed = new Set(resolutions.filter((r) => r.outcome === "listed").map((r) => r.candidate.id));
+    const unlistedIds = picks.filter((p) => !listed.has(p.processId)).map((p) => p.processId);
+    const storedYears = new Map(
+        unlistedIds.length === 0
+            ? []
+            : (await db.orgMembershipProcess.findMany({ where: { id: { in: unlistedIds } }, select: { id: true, appliesToYear: true } })).map((r) => [r.id, r.appliesToYear]),
+    );
     const pickerIds = [...new Set(picks.map((p) => p.boardPersonId))];
     const boardMembers = new Set(
         (await db.person.findMany({ where: { id: { in: pickerIds }, isBoardMember: true }, select: { id: true } })).map((p) => p.id),
     );
 
     const errors: string[] = [];
+    const checked: CheckedPicks = { pending: [], alreadyWritten: [] };
     for (const p of picks) {
-        if (!listed.has(p.processId)) errors.push(`application ${p.processId} is not on the Board list`);
         if (!boardMembers.has(p.boardPersonId)) errors.push(`person ${p.boardPersonId} (pick for application ${p.processId}) is not a Board member`);
+        if (listed.has(p.processId)) checked.pending.push(p);
+        else if (storedYears.get(p.processId) === p.year) checked.alreadyWritten.push(p);
+        else errors.push(`application ${p.processId} is not on the Board list`);
     }
     if (errors.length) throw new Error(`Picks refused, nothing written:\n  ${errors.join("\n  ")}`);
+    return checked;
 }
 
 /** Writes one row's year with its audit row. False when the row gained a year since it was read. */
@@ -296,13 +312,17 @@ export async function run(db: FillDb, shopify: ShopifyAccess, args: Args, readPi
 
     if (args.picksPath) {
         const picks = parsePicks(readPicksFile(args.picksPath));
-        await checkPicks(db, picks, resolutions);
-        out.push("", `Board picks (${picks.length}):`);
-        for (const p of picks) out.push(`  application ${p.processId} -> ${p.year}, picked by person ${p.boardPersonId}`);
+        const { pending, alreadyWritten } = await checkPicks(db, picks, resolutions);
+        out.push("", `Board picks to write (${pending.length}):`);
+        for (const p of pending) out.push(`  application ${p.processId} -> ${p.year}, picked by person ${p.boardPersonId}`);
+        if (alreadyWritten.length) {
+            out.push("", `Picks already written, skipped (${alreadyWritten.length}):`);
+            for (const p of alreadyWritten) out.push(`  application ${p.processId} already holds ${p.year}`);
+        }
         if (args.write) {
             let written = 0;
-            for (const p of picks) if (await writePick(db, p)) written++;
-            out.push(`Wrote ${written} pick(s); ${picks.length - written} skipped because the row already has a year.`);
+            for (const p of pending) if (await writePick(db, p)) written++;
+            out.push(`Wrote ${written} pick(s); ${pending.length - written} skipped because the row already has a year.`);
         }
         const picked = new Set(picks.map((p) => p.processId));
         const unpicked = resolutions.filter((r) => r.outcome === "listed" && !picked.has(r.candidate.id));

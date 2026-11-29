@@ -57,8 +57,10 @@ function fakeDb(rows: ProcessRow[], opts: { boardMemberIds?: number[] } = {}) {
     const tx = { orgMembershipProcess: { updateMany }, auditLog: { create: jest.fn(async (arg: { data: Record<string, unknown> }) => audits.push(arg)) } };
     const db = {
         orgMembershipProcess: {
-            findMany: jest.fn(async () =>
-                rows.filter(isOpen).map((r) => ({ id: r.id, kind: r.kind, paidAt: r.paidAt, shopifyOrderId: r.shopifyOrderId, orgMembership: r.household ? { household: r.household } : null })),
+            findMany: jest.fn(async ({ where }: { where: { id?: { in: number[] } } }) =>
+                where.id
+                    ? rows.filter((r) => where.id?.in.includes(r.id)).map((r) => ({ id: r.id, appliesToYear: r.appliesToYear }))
+                    : rows.filter(isOpen).map((r) => ({ id: r.id, kind: r.kind, paidAt: r.paidAt, shopifyOrderId: r.shopifyOrderId, orgMembership: r.household ? { household: r.household } : null })),
             ),
             updateMany,
         },
@@ -194,7 +196,10 @@ describe("checkPicks", () => {
 
     it("accepts a Board member's pick for a listed row", async () => {
         const { db } = fakeDb([], { boardMemberIds: [7] });
-        await expect(checkPicks(db, [{ processId: 12, year: 2024, boardPersonId: 7 }], listed)).resolves.toBeUndefined();
+        await expect(checkPicks(db, [{ processId: 12, year: 2024, boardPersonId: 7 }], listed)).resolves.toEqual({
+            pending: [{ processId: 12, year: 2024, boardPersonId: 7 }],
+            alreadyWritten: [],
+        });
     });
 
     it("refuses a pick for a row its order settles, or for a row not waiting for a year", async () => {
@@ -202,6 +207,16 @@ describe("checkPicks", () => {
         await expect(
             checkPicks(db, [{ processId: 13, year: 2025, boardPersonId: 7 }, { processId: 99, year: 2025, boardPersonId: 7 }], [...listed, ...matched]),
         ).rejects.toThrow(/application 13 is not on the Board list[\s\S]*application 99 is not on the Board list/);
+    });
+
+    it("skips a pick whose row already holds that year, and refuses one whose row holds another", async () => {
+        const { db } = fakeDb([row({ id: 20, appliesToYear: 2024 }), row({ id: 21, appliesToYear: 2025 })], { boardMemberIds: [7] });
+        const picks = [
+            { processId: 20, year: 2024, boardPersonId: 7 },
+            { processId: 21, year: 2024, boardPersonId: 7 },
+        ];
+        await expect(checkPicks(db, picks.slice(0, 1), listed)).resolves.toEqual({ pending: [], alreadyWritten: [picks[0]] });
+        await expect(checkPicks(db, picks, listed)).rejects.toThrow(/application 21 is not on the Board list/);
     });
 
     it("refuses a pick by someone who is not a Board member", async () => {
@@ -326,6 +341,17 @@ describe("run", () => {
         expect(readOrder).not.toHaveBeenCalled();
         expect(db.orgMembershipProcess.findMany).not.toHaveBeenCalled();
         expect(updateMany).not.toHaveBeenCalled();
+    });
+
+    it("re-runs a partly written picks file, writing only the picks still pending", async () => {
+        const { db, rows, audits } = fakeDb([row({ id: 2, shopifyOrderId: null, appliesToYear: 2025 }), row({ id: 3, shopifyOrderId: null })], { boardMemberIds: [7] });
+        const picks = "processId,year,boardPersonId\n2,2025,7\n3,2024,7";
+        const out = await run(db, access(ordersReader({})), { write: true, picksPath: "picks.csv" }, () => picks);
+
+        expect(rows.map((r) => r.appliesToYear)).toEqual([2025, 2024]);
+        expect(audits.map((a) => a.data.affectedEntityId)).toEqual([3]);
+        expect(out).toContain("  application 2 already holds 2025");
+        expect(out).toContain("Wrote 1 pick(s); 0 skipped because the row already has a year.");
     });
 
     it("writes no pick at all when any pick is refused", async () => {
