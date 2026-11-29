@@ -277,6 +277,41 @@ export interface ResolverContext {
     authorization?: string | null;
     /** The route's own `allowJoinPending`. */
     allowJoinPending?: boolean;
+    /** The parsed JSON request body; only a gate naming a body field reads it. */
+    body?: unknown;
+}
+
+/**
+ * A positive integer id from a JSON body field: a JSON number, or a string of
+ * digits. Anything else is null, so a value two parsers could read as
+ * different ids never reaches a gate.
+ */
+export function bodyIdField(body: unknown, field: string): number | null {
+    if (typeof body !== 'object' || body === null) return null;
+    const raw: unknown = (body as Record<string, unknown>)[field];
+    const id = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : NaN;
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/** The household the caller leads, from the database, or null when they lead none. */
+async function ledHouseholdId(personId: number): Promise<number | null> {
+    const person = await prisma.person.findUnique({
+        where: { id: personId },
+        select: { householdId: true, isHouseholdLead: true },
+    });
+    return person?.isHouseholdLead && person.householdId ? person.householdId : null;
+}
+
+/** Whether the caller leads the household of membership application `processId`. */
+async function leadsApplicationHousehold(personId: number, processId: number): Promise<boolean> {
+    const [led, process] = await Promise.all([
+        ledHouseholdId(personId),
+        prisma.orgMembershipProcess.findUnique({
+            where: { id: processId },
+            select: { orgMembership: { select: { householdId: true } } },
+        }),
+    ]);
+    return led !== null && led === process?.orgMembership?.householdId;
 }
 
 /**
@@ -414,10 +449,19 @@ export async function resolveAccess(
                 if (auth.type !== 'session') return { allowed: false };
                 return { allowed: auth.user.householdId !== undefined || isAdmin };
             }
+            case 'household-lead-only': {
+                if (auth.type !== 'session') return { allowed: false };
+                return { allowed: (await ledHouseholdId(auth.user.id)) !== null };
+            }
         }
     } else if ('anyRole' in authorize) {
         if (auth.type !== 'session') return { allowed: false };
         return { allowed: authorize.anyRole.some(r => auth.user[r] === true) };
+    } else if ('householdLeadOnly' in authorize) {
+        if (auth.type !== 'session') return { allowed: false };
+        const processId = bodyIdField(ctx.body, authorize.householdLeadOnly.application.body);
+        if (processId === null) return { allowed: false };
+        return { allowed: await leadsApplicationHousehold(auth.user.id, processId) };
     }
     return { allowed: false };
 }
