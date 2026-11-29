@@ -92,6 +92,7 @@ describe("dev seed-helpers (integration)", () => {
             ["Seed: upcoming", "ON_SALE"],
             ["Seed: near off sale", "ON_SALE"],
             ["Seed: off sale", "SALE_ENDED"],
+            ["Seed: not on sale", "NOT_ON_SALE"],
             ["Seed: full", "ON_SALE"],
             ["Seed: next membership year", "ON_SALE"],
             ["Seed: members only", "ON_SALE"],
