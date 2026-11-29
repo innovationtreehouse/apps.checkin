@@ -1683,7 +1683,9 @@ describe("a resolved exception and the next day's pass", () => {
 });
 
 describe("a full store refund on a denied household's paid application records itself", () => {
-    const proc = (id: number) => prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id }, select: { status: true, paidAt: true } });
+    const proc = (id: number) => prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id }, select: { status: true, paidAt: true, archivedFromStatus: true } });
+    /** A recorded refund closes a denied household's application, to reopen at the step the refund leaves it in. */
+    const closedAt = (landsIn: string) => ({ status: "ARCHIVED", paidAt: null, archivedFromStatus: landsIn });
     /** The red refund-owed count's predicate, for this one application. */
     const owed = (id: number) => prisma.orgMembershipProcess.count({ where: { AND: [refundableApplication.where, { id, orgMembership: { status: "DENIED" } }] } });
     const problems = (processId: number) =>
@@ -1696,14 +1698,14 @@ describe("a full store refund on a denied household's paid application records i
     const deniedPaid = (n: string, status: "PENDING_BG_CLEARANCE" | "PENDING_BG_REVIEW" | "BLOCKED" = "PENDING_BG_CLEARANCE") =>
         makeApplicant({ email: `dr${n}-${TAG}@ex.com`, status, household: "DENIED", paid: true, shopifyOrderId: `${TAG}-${n}` });
 
-    it("the refunds webhook clears the payment on a full refund and leaves nothing for the Board", async () => {
+    it("the refunds webhook clears the payment on a full refund, closes the application and leaves nothing for the Board", async () => {
         const oid = `${TAG}-900`;
         const { processId } = await deniedPaid("900");
         expect(await owed(processId)).toBe(1);
         ordersByLegacyIds.mockResolvedValue([order({ legacyId: oid, ...FULL })]);
 
         expect(await raiseReversalByOrderId(oid, "REFUND", [], `${oid}-r1`)).toBe(true);
-        expect(await proc(processId)).toEqual({ status: "PENDING_PAYMENT", paidAt: null });
+        expect(await proc(processId)).toEqual(closedAt("PENDING_PAYMENT"));
         expect(await owed(processId)).toBe(0);
         expect(await problems(processId)).toEqual(settled);
         expect(await refundAudits(processId)).toBe(1);
@@ -1737,7 +1739,7 @@ describe("a full store refund on a denied household's paid application records i
 
         ordersByLegacyIds.mockResolvedValue([order({ legacyId: oid, ...FULL })]);
         await runReconcile();
-        expect(await proc(processId)).toEqual({ status: "PENDING_PAYMENT", paidAt: null });
+        expect(await proc(processId)).toEqual(closedAt("PENDING_PAYMENT"));
         expect(await problems(processId)).toEqual(settled);
     });
 
@@ -1750,7 +1752,7 @@ describe("a full store refund on a denied household's paid application records i
         ordersByLegacyIds.mockResolvedValue([order({ legacyId: `${TAG}-${n}`, ...FULL })]);
 
         await runReconcile();
-        expect(await proc(processId)).toEqual({ status: landsIn, paidAt: null });
+        expect(await proc(processId)).toEqual(closedAt(landsIn));
         expect(await owed(processId)).toBe(0);
         expect(await problems(processId)).toEqual(settled);
 
