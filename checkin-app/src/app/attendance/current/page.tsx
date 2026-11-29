@@ -63,7 +63,7 @@ function isRoster(answer: unknown): answer is AttendanceResponse {
 const shownError = (error: string) => (error === "Unauthorized" ? "Access Denied: Please sign in to view attendance." : error);
 
 function KioskDisplayInner() {
-  const { formatTime } = useOrgTime();
+  const { formatTime, today } = useOrgTime();
   const searchParams = useSearchParams();
   const { data: session } = useSession();
   const [selectedParticipant, setSelectedParticipant] = useState<Person | null>(null);
@@ -89,6 +89,8 @@ function KioskDisplayInner() {
   const showingPushed = pushed !== null && pushed.over === load.data;
   const data: AttendanceResponse | null = showingPushed ? pushed.roster : fetched;
   const loading = load.loading && !showingPushed;
+  // A 204 is an answer, so a resting kiosk's retry is not a first load.
+  const firstLoadRetrying = load.retrying && !data && !kioskResting;
 
   // When `data` was current: the kiosk's roster time, else when it was last answered.
   const answeredAt = load.answeredAt === null ? null : new Date(load.answeredAt).toISOString();
@@ -129,7 +131,7 @@ function KioskDisplayInner() {
   // Prefer the server-computed flag (the only youth signal the kiosk payload carries),
   // fall back to the birth date the privileged payload still ships. This feeds the
   // supervision columns, so an unknown birth date fails closed as youth.
-  const visitIsYouth = (v: Visit) => v.participant.isYouth ?? isYouth(v.participant.dateOfBirth, { unknownIs: "youth" });
+  const visitIsYouth = (v: Visit) => v.participant.isYouth ?? isYouth(v.participant.dateOfBirth, today(), { unknownIs: "youth" });
 
   const fullAttendance = isFull ? (data as FullResponse).attendance : [];
   const keyholderList = fullAttendance.filter(v => v.participant.isKeyholder);
@@ -264,7 +266,9 @@ function KioskDisplayInner() {
           <Alert color="orange" icon="⚠️" title="Supervision status unknown" mb="lg">
             {data
               ? "Attendance loaded without safety flags, so Two-Deep Compliance and keyholder coverage cannot be checked. Verify supervision in the building."
-              : "Attendance could not be loaded, so Two-Deep Compliance and keyholder coverage cannot be checked. Verify supervision in the building."}
+              : firstLoadRetrying
+                ? "Attendance is still loading, so Two-Deep Compliance and keyholder coverage cannot be checked yet. Verify supervision in the building."
+                : "Attendance could not be loaded, so Two-Deep Compliance and keyholder coverage cannot be checked. Verify supervision in the building."}
           </Alert>
         )}
         {data && !unconfirmed && safety?.isTwoDeepViolation && (
@@ -286,7 +290,7 @@ function KioskDisplayInner() {
         )}
 
         {/* Main content */}
-        {loading || (load.retrying && !data) ? (
+        {loading || firstLoadRetrying ? (
           <Center py="xl"><Loader /></Center>
         ) : error && !kioskStale ? (
           isKioskDisplay
