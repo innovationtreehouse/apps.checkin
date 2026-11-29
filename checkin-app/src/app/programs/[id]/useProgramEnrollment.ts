@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { useOrgTime } from "@/components/TimezoneProvider";
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { useDisclosure } from '@mantine/hooks';
@@ -51,7 +52,7 @@ type HouseholdAnswer = { household: { householdMembers?: HouseholdMember[] } | n
 type CheckoutPlan = { enrolledIds: number[]; variantId: string; storeDomain: string | undefined; mockPay: boolean; pricingEligible: boolean };
 /** Who was refused and why, and the checkout for the rest (null when nobody was accepted). */
 export type RefusedPause = { refusals: { name: string; reason: string }[]; accepted: string[]; plan: CheckoutPlan | null };
-type IntakeAnswer = { prefill?: { household?: { emergencyContactName?: string | null; emergencyContactPhone?: string | null } | null } };
+type IntakeAnswer = { hasEmergencyContact?: boolean };
 
 /** A write's refusal as an outcome, so one member's refusal doesn't stop the rest. Anything else still throws. */
 async function attempt(write: Promise<unknown>): Promise<{ status: number; error?: string }> {
@@ -66,6 +67,7 @@ async function attempt(write: Promise<unknown>): Promise<{ status: number; error
 
 /** Program load, household picker state and the enroll / payment-plan actions for the program page. */
 export function useProgramEnrollment(id: string) {
+  const { today } = useOrgTime();
   const { data: session, status, update: updateSession } = useSession();
   const router = useRouter();
   // /signin validates callbackUrl and returns the visitor here once signed in.
@@ -115,7 +117,7 @@ export function useProgramEnrollment(id: string) {
     if (!program) return { reason: null, label: '' };
     // Same eligibility rule as the enroll route: a declared over-25 adult clears
     // a youth minimum like "16 and up" without a DOB on file.
-    const check = checkProgramAge(member, { minAge: program.minAge, maxAge: program.maxAge, asOf: program.startAt ?? undefined });
+    const check = checkProgramAge(member, { minAge: program.minAge, maxAge: program.maxAge, asOf: program.startAt ?? today() });
     if (!check.ok) return { reason: check.reason, label: check.label };
     // An unverifiable age keeps the 'dob' reason so the row still routes into the
     // intake panel, where a DOB or "over 25" can be set.
@@ -138,8 +140,7 @@ export function useProgramEnrollment(id: string) {
   const householdError = householdLoad.error ?? intakeLoad.error;
   const householdErrorWhat = householdLoad.error ? "your household" : "your emergency contact";
   const reloadHousehold = () => Promise.all([householdLoad.reload(), intakeLoad.reload()]);
-  const prefillHousehold = intakeLoad.data?.prefill?.household;
-  const hasValidEmergencyContact = !!(prefillHousehold?.emergencyContactName?.trim() && prefillHousehold?.emergencyContactPhone?.trim());
+  const hasValidEmergencyContact = intakeLoad.data?.hasEmergencyContact === true;
   const hasEnrollable = householdMembers.some((m) => { const r = enrollBlock(m).reason; return r === null || r === 'pending'; });
   // A freshly-signed-in user with no enrollable participant or no emergency contact is offered setup instead of a dead end.
   const needsSetup = ageUnknown || (!!householdLoad.data && (!hasEnrollable || !hasValidEmergencyContact));

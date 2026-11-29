@@ -2,8 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useViewer } from "@checkin/component-ui";
-import { notifications } from "@mantine/notifications";
+import { showError, showSuccess, showWarning, useViewer } from "@checkin/component-ui";
 import { Alert, Anchor, Badge, Button, Group, Mark, Modal, Paper, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import DonationFields, { donorInput, NO_DONATION } from "../components/DonationFields";
 import DuplicateCompare, { type CompareReceipt } from "../components/DuplicateCompare";
@@ -11,7 +10,7 @@ import ReceiptFile from "../components/ReceiptFile";
 import { useRotation } from "../components/useRotation";
 import ReceiptEditor from "../components/ReceiptEditor";
 import { CONFIRM_AS_READ, confirmedByReimbursee } from "../components/ConfirmationList";
-import { api, BASE, errorMessage, outcomeSteps, receiptStateLabel, send, STATE_LABELS, useLoad, useRoles, type ReceiptListRow } from "../components/api";
+import { api, BASE, errorMessage, outcomeSteps, receiptStateLabel, send, showFlowFailed, STATE_LABELS, useLoad, useRoles, type ReceiptListRow } from "../components/api";
 import { formatCents } from "@checkin/money";
 import { draftBalance, draftMath, draftProblem, EMPTY_DRAFT, hasTypedDetails, isDirty, planSave, type Draft, type ServerLine } from "../components/receiptDraft";
 import { returnQueue, reviewDetailHref, reviewHref } from "../components/reviewQueue";
@@ -189,11 +188,11 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
     return () => window.removeEventListener("focus", refresh);
   }, [open, reloadReceipt, reloadGroup, reloadCompared]);
   useEffect(() => {
-    if (group.error) notifications.show({ title: "Couldn't load the possible copies", message: group.error, color: "red", autoClose: false });
+    if (group.error) showError(group.error, { title: "Couldn't load the possible copies" });
   }, [group.error]);
   const loadErrors = [...compared.errors.values()].join("; ");
   useEffect(() => {
-    if (loadErrors) notifications.show({ title: "Couldn't load a possible copy", message: loadErrors, color: "red", autoClose: false });
+    if (loadErrors) showError(loadErrors, { title: "Couldn't load a possible copy" });
   }, [loadErrors]);
   const [note, setNote] = useState("");
   const [rejectReason, setRejectReason] = useState("");
@@ -230,9 +229,10 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   const own = viewer?.id === r.uploadedByUserId;
   const isAdult = viewer?.ageBand === "adult";
   const reimburseeConfirms = confirmedByReimbursee(r);
-  // `decides` marks an action that moves the receipt out of the queue it was opened from.
-  const act = async (path: string, method: string, body: unknown, success: string, failed: string, decides = false) => {
-    if (await send(`/${id}${path}`, method, body, success, failed)) {
+  // `decides` marks an action that moves the receipt out of the queue it was opened from; `runsFlow` one that runs the intake flow.
+  const act = async (path: string, method: string, body: unknown, success: string, failed: string, decides = false, runsFlow = false) => {
+    const sent = runsFlow ? send(`/${id}${path}`, method, body, success, failed, { runsFlow }) : send(`/${id}${path}`, method, body, success, failed);
+    if (await sent) {
       if (decides && fromReview) {
         router.push(back.href);
         return;
@@ -277,7 +277,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   const allowanceUsedUp = unread && lastFailure?.action === "ocr_failed" && lastFailure.valueAfter === DAILY_LIMIT_REACHED;
   // Details saved before a failed resubmit still need a way out of Couldn't read.
   const savedTyped = unread && missingDetails(r).length === 0;
-  const failed = (message: string) => notifications.show({ title: "Receipt not saved", message, color: "red", autoClose: false });
+  const failed = (message: string) => showError(message, { title: "Receipt not saved" });
 
   const readAgain = () => act("/retry-ocr", "POST", {}, "Read again", "Couldn't read the receipt again", true);
 
@@ -319,9 +319,9 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   };
   const save = () =>
     exclusive(async () => {
-      if (await saveDraft()) notifications.show({ message: "Saved", color: "green" });
+      if (await saveDraft()) showSuccess("Saved");
     });
-  const stillOff = (message: string) => notifications.show({ message, color: "yellow", autoClose: false });
+  const stillOff = (message: string) => showWarning(message);
   /** Sends the saved receipt back through the flow and reports where it landed. */
   const resubmit = async (saved: boolean) => {
     let after: Receipt;
@@ -330,14 +330,16 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
     } catch (err) {
       receipt.reload();
       audit.reload();
-      notifications.show({ title: saved ? "Saved, but couldn't resubmit" : "Couldn't resubmit this receipt", message: errorMessage(err), color: "red", autoClose: false });
+      showError(errorMessage(err), { title: saved ? "Saved, but couldn't resubmit" : "Couldn't resubmit this receipt" });
       return;
     }
     window.dispatchEvent(new Event("nav-counts-mutated"));
-    if (after.state === "validation_failed") {
+    if (after.state === "flow_error") {
+      showFlowFailed(saved ? "Saved and resubmitted" : "Resubmitted");
+    } else if (after.state === "validation_failed") {
       stillOff(`${saved ? "Saved. " : ""}The totals still don't add up; stays in Totals off.`);
     } else {
-      notifications.show({ message: `${saved ? "Saved and resubmitted" : "Resubmitted"}: ${STATE_LABELS[after.state] ?? after.state}`, color: "green" });
+      showSuccess(`${saved ? "Saved and resubmitted" : "Resubmitted"}: ${STATE_LABELS[after.state] ?? after.state}`);
       if (fromReview) {
         router.push(back.href);
         return;
@@ -473,7 +475,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
                 {reimburseeConfirms ? (
                   <Text size="sm" c="dimmed">The person reimbursed confirms the lines and amounts.</Text>
                 ) : (
-                  <Button size="xs" disabled={saving} onClick={() => void afterSave(() => act("/submitter-confirm", "POST", {}, "Confirmed", "Couldn't confirm this receipt"))}>
+                  <Button size="xs" disabled={saving} onClick={() => void afterSave(() => act("/submitter-confirm", "POST", {}, "Confirmed", "Couldn't confirm this receipt", false, true))}>
                     {r.needsReimbursement ? CONFIRM_AS_READ : "Confirm"}
                   </Button>
                 )}
@@ -517,7 +519,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
                   </Text>
                 )}
                 {r.state === "financial_review" && !own && (
-                  <Button size="xs" w="fit-content" color="green" onClick={() => void act("/approve", "POST", {}, "Approved", "Couldn't approve this receipt", true)}>Approve</Button>
+                  <Button size="xs" w="fit-content" color="green" onClick={() => void act("/approve", "POST", {}, "Approved", "Couldn't approve this receipt", true, true)}>Approve</Button>
                 )}
                 {!TERMINAL.has(r.state) && !r.pushedAt && !own && (
                   <Group align="end" gap="xs">

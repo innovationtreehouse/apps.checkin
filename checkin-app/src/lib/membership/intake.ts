@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { orgToday } from "@/lib/appSettings";
 import { logger, logBackendError } from "@/lib/logger";
 import { personActor } from "@/lib/auditActor";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
@@ -12,7 +13,7 @@ import { householdApplicationOpenOrBlockedWhere } from "@/lib/membership/renewal
 import { ensureHouseholdMembership, lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { findOpenPersonAgreement } from "@/lib/membership/personAgreementTriggers";
-import { settleHouseholdBg } from "@/lib/membership/settleHouseholdBg";
+import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 import { addHouseholdLead, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, MAX_HOUSEHOLD_LEADS } from "@/lib/household/leads";
 import { upsertPrimaryContact, reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/lib/address";
@@ -120,13 +121,18 @@ export async function getIntakeState(userId: number) {
     const primary = parents.find((p) => p.id === userId) ?? null;
     const secondary = parents.find((p) => p.id !== userId) ?? null;
 
+    // Someone who may edit the household gets every detail back; another member gets
+    // names and the address, but no ages, allergies, emails or emergency contact.
+    const mayEdit = leadIds.has(userId) || user.isSysadmin;
+    const contact = household?.emergencyContacts[0];
+
     const shape = (p: { id: number; name: string | null; email: string | null; dateOfBirth: Date | null; isDeclaredAdult: boolean; allergies: string | null }) => ({
         id: p.id,
         name: p.name,
-        email: p.email,
-        dob: p.dateOfBirth ? p.dateOfBirth.toISOString().slice(0, 10) : null,
-        over25: !p.dateOfBirth && !!p.isDeclaredAdult,
-        allergies: p.allergies,
+        email: mayEdit ? p.email : null,
+        dob: mayEdit && p.dateOfBirth ? p.dateOfBirth.toISOString().slice(0, 10) : null,
+        over25: mayEdit && !p.dateOfBirth && !!p.isDeclaredAdult,
+        allergies: mayEdit ? p.allergies : null,
     });
 
     const external = process ? await getExternalStatus(process) : null;
@@ -146,6 +152,7 @@ export async function getIntakeState(userId: number) {
         external,
         personAgreement: ownAgreement ? { id: ownAgreement.id, started: !!ownAgreement.zohoEnvelopeId } : null,
         ownBackgroundCheck,
+        hasEmergencyContact: !!(contact?.name?.trim() && contact?.phone?.trim()),
         prefill: {
             household: household
                 ? {
@@ -153,9 +160,9 @@ export async function getIntakeState(userId: number) {
                       ...pickAddress(household),
                       // The primary (lowest-priority) contact backs the single-field
                       // form. Shown even when flagged invalid so the lead can fix it.
-                      emergencyContactName: household.emergencyContacts[0]?.name ?? null,
-                      emergencyContactPhone: household.emergencyContacts[0]?.phone ?? null,
-                      emergencyContactEmail: household.emergencyContacts[0]?.email ?? null,
+                      emergencyContactName: mayEdit ? contact?.name ?? null : null,
+                      emergencyContactPhone: mayEdit ? contact?.phone ?? null : null,
+                      emergencyContactEmail: mayEdit ? contact?.email ?? null : null,
                   }
                 : null,
             primaryParent: primary ? shape(primary) : null,
@@ -282,6 +289,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
     // saved (above), and the rest of the form (children) still saves below. We
     // collect the skipped promotion and hand it back so the form can say exactly
     // what happened, instead of failing the whole save with a single error.
+    const today = await orgToday();
     const rejections: IntakeRejection[] = [];
     const refusals: SelfGrantRefusal[] = [];
     const deniedPromotions: HouseholdLeadDeniedError[] = [];
@@ -291,7 +299,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
     const differs = (submitted: string | null | undefined, stored: string | null | undefined) =>
         submitted !== undefined && (submitted || null) !== (stored || null);
     const isYouthSelfEdit = (personId: number | undefined, submitted: Pick<ParentInput, "name" | "dob" | "over25" | "allergies">) => {
-        if (personId !== userId || !isYouth(user.dateOfBirth)) return false;
+        if (personId !== userId || !isYouth(user.dateOfBirth, today)) return false;
         const changed = !!submitted.over25
             || differs(submitted.name ?? undefined, user.name)
             || differs(submitted.dob, user.dateOfBirth?.toISOString().slice(0, 10))
@@ -397,7 +405,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     where: { id: userId },
                     data: {
                         ...(input.primaryParent.name !== undefined && { name: nameWrite(input.primaryParent.name) }),
-                        ...ageWrite(normalizeAdultDob(input.primaryParent.dob, input.primaryParent.over25, user.dateOfBirth), user, "primaryParent"),
+                        ...ageWrite(normalizeAdultDob(input.primaryParent.dob, today, input.primaryParent.over25, user.dateOfBirth), user, "primaryParent"),
                         ...(input.primaryParent.allergies !== undefined && { allergies: input.primaryParent.allergies }),
                     },
                 });
@@ -416,14 +424,14 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     }
                     const spOnFile = user.household?.householdMembers.find((p) => p.id === sp.id);
                     const spDobOnFile = spOnFile?.dateOfBirth;
-                    if (replacesUnder18Date(sp.dob, sp.over25, spDobOnFile)) {
+                    if (replacesUnder18Date(sp.dob, sp.over25, spDobOnFile, today)) {
                         throw new IntakeError("under_18_declared", UNDER_18_DECLARATION_REFUSAL, ["secondaryParent"]);
                     }
                     await tx.person.update({
                         where: { id: sp.id },
                         data: {
                             ...(sp.name !== undefined && sp.name !== null && { name: nameWrite(sp.name) }),
-                            ...ageWrite(normalizeAdultDob(sp.dob, sp.over25, spDobOnFile), spOnFile, "secondaryParent"),
+                            ...ageWrite(normalizeAdultDob(sp.dob, today, sp.over25, spDobOnFile), spOnFile, "secondaryParent"),
                             ...(sp.allergies !== undefined && { allergies: sp.allergies }),
                         },
                     });
@@ -438,7 +446,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                             householdId,
                             name: newSpName,
                             ...(sp.email && { email: sp.email.toLowerCase() }),
-                            ...ageWrite(normalizeAdultDob(sp.dob, sp.over25), null, "secondaryParent"),
+                            ...ageWrite(normalizeAdultDob(sp.dob, today, sp.over25), null, "secondaryParent"),
                             allergies: sp.allergies ?? null,
                         },
                     });
@@ -468,7 +476,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                         where: { id: child.id },
                         data: {
                             ...(child.name !== undefined && { name: nameWrite(child.name) }),
-                            ...ageWrite(normalizeAdultDob(child.dob), user.household?.householdMembers.find((p) => p.id === child.id), "children"),
+                            ...ageWrite(normalizeAdultDob(child.dob, today), user.household?.householdMembers.find((p) => p.id === child.id), "children"),
                             ...(child.allergies !== undefined && { allergies: child.allergies }),
                         },
                     });
@@ -481,7 +489,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                             householdId,
                             name: newChildName,
                             ...(child.email && { email: child.email.toLowerCase() }),
-                            ...ageWrite(normalizeAdultDob(child.dob), null, "children"),
+                            ...ageWrite(normalizeAdultDob(child.dob, today), null, "children"),
                             allergies: child.allergies ?? null,
                         },
                     });
@@ -588,11 +596,7 @@ export async function submitIntake(userId: number) {
 
     // A household that already qualifies on its people's checks is stamped cleared here,
     // so the applicant only signs and pays; one with a disputed adult is blocked.
-    try {
-        await settleHouseholdBg(household.id);
-    } catch (error) {
-        await logBackendError(error, "household background-check settle after intake", { householdId: household.id, processId: process.id });
-    }
+    await settleAfterEvent(household.id, "intake", {}, { processId: process.id });
 
     // The external actions (contract sign, a lead's check started) can already be
     // satisfied the moment we land at PENDING_EXTERNAL_ACTION: settle stamps

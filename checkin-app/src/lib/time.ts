@@ -134,27 +134,27 @@ export function parseDayAt(value: string, time: string): Date | null {
     return d.getFullYear() === year && d.getMonth() + 1 === month && d.getDate() === day ? d : null;
 }
 
-/** Numeric y/m/d parts of an instant in the organisation's zone. */
-const ORG_DAY_PARTS = new Intl.DateTimeFormat('en-US', {
-    timeZone: APP_TIMEZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-});
+const dayPartsByZone = new Map<string, Intl.DateTimeFormat>();
+
+/** Numeric y/m/d parts of an instant in `timeZone`, one formatter per zone. */
+function dayParts(timeZone: string): Intl.DateTimeFormat {
+    let parts = dayPartsByZone.get(timeZone);
+    if (!parts) {
+        parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+        dayPartsByZone.set(timeZone, parts);
+    }
+    return parts;
+}
 
 /**
- * The calendar day an instant falls on in the organisation's zone, as a UTC-midnight
- * Date — the storage shape of every `@db.Date` column. The sanctioned way to take a
- * day from a moment: the zone is named rather than inherited from the process.
+ * The calendar day an instant falls on in `timeZone`, as a UTC-midnight Date — the
+ * storage shape of every `@db.Date` column. The sanctioned way to take a day from a
+ * moment: the zone is named rather than inherited from the process.
  * See docs/conventions.md, "A day is not a moment".
- *
- * Pinned to APP_TIMEZONE, not the configured display zone, so a server age gate and
- * the browser cannot disagree about who is 18. ponytail: a settings-aware variant has
- * to be async (the zone comes from the database), so it waits until the org moves zones.
  */
-export function orgCalendarDay(instant: Date | string | number = new Date()): Date {
+export function calendarDayIn(instant: Date | string | number, timeZone: string): Date {
     const p = Object.fromEntries(
-        ORG_DAY_PARTS.formatToParts(new Date(instant)).map(({ type, value }) => [type, value]),
+        dayParts(timeZone).formatToParts(new Date(instant)).map(({ type, value }) => [type, value]),
     );
     return new Date(`${p.year}-${p.month}-${p.day}T00:00:00.000Z`);
 }
@@ -164,17 +164,17 @@ export function orgCalendarDay(instant: Date | string | number = new Date()): Da
  * the birthday hasn't happened yet as of `asOf`. Canonical implementation — use
  * this everywhere instead of inline epoch-diff age math.
  *
- * `asOf` defaults to today's calendar day in the organisation's zone, so a birthday
- * rolls over at local midnight rather than at UTC midnight — 7 PM the evening before,
- * which would grant adult status early. Program age gates pass the program's start
- * date so the bound is judged as-of when the program begins, not when the person
- * happens to register.
+ * `asOf` is a calendar day: today in the organisation's zone (`orgToday()` on the
+ * server, `useOrgTime().today()` in the browser), so a birthday rolls over at the
+ * org's midnight on both sides. Program age gates pass the program's start date so
+ * the bound is judged as-of when the program begins, not when the person happens to
+ * register.
  *
  * Both sides are read via getUTC* because both are calendar dates stored at UTC
  * midnight — local fields off those instants read a day early west of UTC. A caller
  * passing `asOf` must therefore pass a day, not a moment.
  */
-export function calculateAge(dob: Date | string, asOf: Date | string = orgCalendarDay()): number {
+export function calculateAge(dob: Date | string, asOf: Date | string): number {
     const birthDate = new Date(dob);
     const today = new Date(asOf);
     let age = today.getUTCFullYear() - birthDate.getUTCFullYear();
@@ -194,8 +194,9 @@ export function calculateAge(dob: Date | string, asOf: Date | string = orgCalend
  */
 export function isYouth(
     dob: Date | string | null | undefined,
+    today: Date,
     opts?: { unknownIs?: 'youth' | 'adult' },
 ): boolean {
     if (!dob) return (opts?.unknownIs ?? 'adult') === 'youth';
-    return calculateAge(dob) < 18;
+    return calculateAge(dob, today) < 18;
 }

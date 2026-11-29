@@ -94,7 +94,11 @@ that packaging through its **whole-entity decommission exception**
    the migration and **the route files of the registry entries this PR
    removes** — no other deletion. "It is a deletion" is not evidence a file
    belongs to the drop: a file nothing imports can still be a security
-   control, and removing one breaks neither tsc nor the build.
+   control, and removing one breaks neither tsc nor the build. The one app-file
+   edit it admits is deleting whole `FINANCE_VIEW_MODELS` elements in
+   `src/lib/finance/financeViewKinds.ts`, each naming a model that a
+   financeView record of a removed registry entry names and that no registry
+   file quotes at head.
 
 The exception fails closed: a partial edit inside a surviving binding (which
 can *widen* a grant — deleting one element of an `all:` match weakens it), an
@@ -155,7 +159,7 @@ Rollback: point web's `DATABASE_URL` back at the bootstrap user and `up -d web`.
 **Baseline before the first `migrate` run on a volume built by `prisma db push`.** Such a database has checkin's tables but no `_prisma_migrations` ledger, so `prisma migrate deploy` refuses it with `P3005` ("the database schema is not empty"). Once, before the first `docker compose -f deploy/docker-compose.prod.yml --profile migrate run --rm migrate`, using the image of the release the volume was last pushed from:
 1. Confirm the database matches that release's schema; this must print no diff: `docker compose -f deploy/docker-compose.prod.yml --profile migrate run --rm migrate sh -c 'cd checkin-app && npx --no-install prisma migrate diff --from-config-datasource --to-schema=prisma/schema.prisma --exit-code'`. Any diff means the volume is not at that release; stop and reconcile by hand.
 2. `db push` cannot create the partial unique indexes that migrations add in raw SQL. Copy each `CREATE UNIQUE INDEX ... WHERE` statement from `checkin-app/prisma/migrations/*/migration.sql` that is missing from `pg_indexes`, and run it as the bootstrap user.
-3. Record every migration as applied: `docker compose -f deploy/docker-compose.prod.yml --profile migrate run --rm migrate sh -c 'cd checkin-app && for m in prisma/migrations/*/; do npx --no-install prisma migrate resolve --applied "$(basename "$m")" || exit 1; done'`.
+3. Record every migration as applied: `docker compose -f deploy/docker-compose.prod.yml --profile migrate run --rm migrate sh -c 'cd checkin-app && for m in prisma/migrations/*/; do n="$(basename "$m")"; out="$(npx --no-install prisma migrate resolve --applied "$n" 2>&1)" || case "$out" in *P3008*) echo "$n is already applied";; *) echo "$out"; exit 1;; esac; done'`. The loop is safe to re-run after a failure partway: a migration already recorded fails with `P3008` and is skipped, and any other error stops the loop.
 
 After that, `migrate` runs normally on every deploy. A fresh volume needs none of this.
 

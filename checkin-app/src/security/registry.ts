@@ -113,6 +113,18 @@ defineRoute({
     ],
 });
 
+// Restore a removed visit: clears the tombstone that DELETE /api/facility/visits
+// or DELETE /api/attendance/manual/[id] set, so the visit counts again, and
+// audits who restored it. The visit id comes from the request body, so the role
+// gate is the whole boundary: sysadmin and board, the same set as the sibling
+// DELETE. No bag: the response is `{}`, so the entry is an admission gate only.
+defineRoute({
+    endpoint: 'POST /api/facility/visits/restore',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: null,
+    orderedView: [],
+});
+
 // Board/sysadmin review of recent attendance-correction activity.
 // The handler does not query Visit directly — it reads AuditLog rows
 // where tableName === 'Visit' and SYNTHESIZES a Visit view per row from the
@@ -329,6 +341,21 @@ defineRoute({
     envelope: 'process',
     // Bag: { OrgMembershipProcess }, no relations.
     returns: ['OrgMembershipProcess'],
+    orderedView: [
+        ['isBoardMember', ['everyones:internal', 'public']],
+    ],
+});
+
+// Board runs the waiting-application settle sweep once: every household
+// application waiting on its background check is settled, as the bg-settle cron
+// does. Board-only, as refund here and review-override's withAuth gate: settling
+// moves membership state. The bag is { ApplicationSettleCounts }, three counts,
+// sent unwrapped.
+defineRoute({
+    endpoint: 'POST /api/membership-ops/applications/settle-waiting',
+    authorize: { anyRole: ['isBoardMember'] },
+    envelope: null,
+    returns: ['ApplicationSettleCounts'],
     orderedView: [
         ['isBoardMember', ['everyones:internal', 'public']],
     ],
@@ -906,6 +933,21 @@ defineRoute({
     ],
 });
 
+// Dismiss on the Problems list: takes each named stuck item off the list and
+// answers whether it left. Admits the people who see System Status; each
+// step's own role check runs inside the route. No error text leaves (see
+// problemsSyntheticClassifications.ts), so neither view needs a personal grant.
+defineRoute({
+    endpoint: 'POST /api/system-status/problems/dismiss',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'results',
+    returns: ['ProblemDismissResult'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:internal']],
+        ['isBoardMember', ['everyones:internal']],
+    ],
+});
+
 // Daily QuickBooks expense posting (stranded recovery + outbox drain), a money
 // write, so it answers only to its own secret, never the shared CRON_SECRET.
 // Admission gate only: the response carries no rows.
@@ -938,6 +980,20 @@ defineRoute({
     orderedView: [
         ['isSysadmin',    ['everyones:internal', 'member', 'public']],
         ['isBoardMember', ['everyones:internal', 'member', 'public']],
+    ],
+});
+
+// QuickBooks fault codes seen: code, kind, count, dates, last lane. No finance
+// content, so sysadmins read it too, and it is not an audited read.
+defineRoute({
+    endpoint: 'GET /api/quickbooks/fault-codes',
+    authorize: { anyRole: ['isFinance', 'isBoardMember', 'isSysadmin'] },
+    envelope: 'codes',
+    returns: ['QboFaultCodeSeen'],
+    orderedView: [
+        ['isFinance',     ['everyones:internal', 'public']],
+        ['isBoardMember', ['everyones:internal', 'public']],
+        ['isSysadmin',    ['everyones:internal', 'public']],
     ],
 });
 

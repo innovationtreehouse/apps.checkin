@@ -1,16 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
+import { leadMembersWhere } from "@/lib/household/leads";
+import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
 import { logger } from "@/lib/logger";
 import { withAuth, authenticateRequest } from "@/lib/auth";
 import prisma from "@/lib/prisma";
-import { handler, notFound, forbidden, badRequest } from "@/security/handler";
+import { handler, notFound, forbidden } from "@/security/handler";
 import { getRoute, type Role } from "@/security/core";
 import { isActiveOrgMember, isMembershipFeeSettled, isMembershipFeeSettledThrough, programCoverageDate } from "@/lib/orgMembership";
 import { apiError } from "@/lib/api-response";
+import { isComponentHttpError, parseId } from "@checkin/component-kit";
+import { toApiResponseError } from "@/lib/components/route";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { adultPhoneOnly, emailWithheldParticipants, rosterHousehold, rosterPerson, withholdEmail } from "@/lib/person/leaderEmail";
 import { householdPaymentViewer } from "@/lib/programs/paymentVisibility";
 import { authorizeProgramEdit, updateProgram, type ProgramRefusal } from "@/lib/programs/update";
 import { enrollmentClosedBy } from "@/lib/programs/saleState";
+import { orgToday } from "@/lib/appSettings";
 import { calculateAge } from "@/lib/time";
 
 // ORDER MATTERS: this export sits ABOVE getProgram so the routeAuthDrift
@@ -33,7 +38,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     if (res.status !== 200) return res;
 
     const body = withRosterAges((await res.json()) as ProgramBag);
-    const closure = { enrollmentClosedBy: closedBy(body) };
+    const closure = { enrollmentClosedBy: closedBy(body, await orgToday()) };
 
     const auth = await authenticateRequest(req);
     if (auth.type !== 'session') return NextResponse.json({ ...body, ...closure });
@@ -71,14 +76,14 @@ function withRosterAges({ Program, ProgramRosterAge }: ProgramBag): ProgramBag['
 }
 
 // saleEndedAt is internal-tier and absent here; the off-sale date alone decides, as the claim route does until the sweep runs.
-function closedBy(body: ProgramBody) {
+function closedBy(body: ProgramBody, today: Date) {
     return enrollmentClosedBy({
         enrollmentStatus: body.enrollmentStatus,
         startAt: new Date(body.startAt),
         offSaleAt: body.offSaleAt ? new Date(body.offSaleAt) : null,
         saleEndedAt: null,
         maxParticipants: body.maxParticipants,
-    }, body._count?.participants);
+    }, body._count?.participants, today);
 }
 
 const ENDPOINT = 'GET /api/programs/[id]';
@@ -89,8 +94,12 @@ function viewHoldsRoster(role: Role): boolean {
 }
 
 const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role }) => {
-    const programId = parseInt(params.id, 10);
-    if (isNaN(programId)) throw badRequest('Invalid program ID');
+    let programId: number;
+    try {
+        programId = parseId(params.id, "program ID");
+    } catch (error) {
+        throw toApiResponseError(error);
+    }
 
     // Explicit select, not include: whole rows would ship every pii/personal
     // column a lead mentor's view happens to grant (googleId, dateOfBirth,
@@ -174,12 +183,12 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
                                               // Person their_program_households binding: drop either and a
                                               // lead resolves no scope, so name/email/phone strip away.
                                               householdMembers: {
-                                                  where: { isHouseholdLead: true },
+                                                  where: leadMembersWhere(),
                                                   orderBy: { id: "asc" },
                                                   select: { id: true, householdId: true, isHouseholdLead: true, name: true, email: true, phone: true },
                                               },
                                               emergencyContacts: {
-                                                  where: { conflictParticipantId: null, name: { not: "" }, phone: { not: "" } },
+                                                  where: VALID_CONTACT_WHERE,
                                                   orderBy: [{ priority: "asc" }, { id: "asc" }],
                                                   // householdId is the EmergencyContact ROW_SCOPE_KEY: without it
                                                   // scopesHeld() fails closed (empty scope set) and the stripper drops
@@ -221,14 +230,15 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
     if (!rosterBag) return { Program: program, ProgramRosterAge: [] };
 
     const viewerIsLeader = (isLeadMentor || isCoreVolunteer) && !isSysAdminOrBoard;
-    const emailWithheldFrom = emailWithheldParticipants(rosterBag.participants, viewerIsLeader);
+    const today = await orgToday();
+    const emailWithheldFrom = emailWithheldParticipants(rosterBag.participants, viewerIsLeader, today);
     const ages = rosterBag.participants.map(p => ({
         personId: p.personId,
         age: p.person.dateOfBirth ? calculateAge(p.person.dateOfBirth, program.startAt) : null,
     }));
     const roster = rosterBag.participants.map(p => ({
         ...p,
-        person: { ...rosterPerson(adultPhoneOnly(p.person, program.startAt), viewerIsLeader), household: rosterHousehold(p.person.household, emailWithheldFrom) },
+        person: { ...rosterPerson(adultPhoneOnly(p.person, program.startAt), viewerIsLeader, today), household: rosterHousehold(p.person.household, emailWithheldFrom) },
     }));
 
     if (isPrivileged) {
@@ -260,10 +270,7 @@ export const PATCH = withAuth({}, async (req, auth, ctx: { params: Promise<{ id:
     const { id } = await ctx.params;
 
     try {
-        const programId = parseInt(id, 10);
-        if (isNaN(programId)) {
-            return apiError("Invalid program ID", 400);
-        }
+        const programId = parseId(id, "program ID");
 
         const access = await authorizeProgramEdit(programId, auth.user);
         if (!access.ok) return apiError(access.message, REFUSAL_STATUS[access.refusal]);
@@ -276,6 +283,9 @@ export const PATCH = withAuth({}, async (req, auth, ctx: { params: Promise<{ id:
         if (result.notice) responseObj.notice = result.notice;
         return NextResponse.json(responseObj);
     } catch (error) {
+        if (isComponentHttpError(error)) {
+            return apiError(error.message, error.status);
+        }
         logger.error("Program update error:", error);
         return apiError("Failed to update program", 500);
     }

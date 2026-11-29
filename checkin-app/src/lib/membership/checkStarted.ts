@@ -1,13 +1,13 @@
 import prisma from "@/lib/prisma";
-import { logBackendError } from "@/lib/logger";
+import { orgToday } from "@/lib/appSettings";
 import { personActor } from "@/lib/auditActor";
 import { calculateAge } from "@/lib/time";
 import { backgroundCheckProvider } from "@/lib/membership/background-check/manual-adapter";
-import { liveBgThreshold } from "@/lib/membership/checkStanding";
+import { checkValidForApplication } from "@/lib/membership/checkStanding";
 import { advanceExternalIfComplete, ExternalError } from "@/lib/membership/external";
 import { fromWhere, openProcess, personBgOpen } from "@/lib/membership/lifecycle";
 import { notifyReviewers } from "@/lib/membership/review";
-import { settleHouseholdBg } from "@/lib/membership/settleHouseholdBg";
+import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 
 /**
  * "Check started": someone marks that a person's background check was started in
@@ -30,8 +30,8 @@ const notAllowed = () => new ExternalError("not_lead", "Only a household lead ca
 type AgeFacts = { dateOfBirth: Date | null; isDeclaredAdult: boolean };
 
 /** Under 18 by a recorded date of birth. A person of unknown age is not a known minor. */
-function isKnownMinor(person: AgeFacts, now: Date): boolean {
-    return !person.isDeclaredAdult && !!person.dateOfBirth && calculateAge(person.dateOfBirth, now) < 18;
+function isKnownMinor(person: AgeFacts, today: Date): boolean {
+    return !person.isDeclaredAdult && !!person.dateOfBirth && calculateAge(person.dateOfBirth, today) < 18;
 }
 
 /**
@@ -59,7 +59,7 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
     const leadsSubjectHousehold = actor.isHouseholdLead && actor.householdId !== null && actor.householdId === subject.householdId;
     if (actor.id !== subject.id && !leadsSubjectHousehold && !privileged) throw notAllowed();
     const now = new Date();
-    if (isKnownMinor(subject, now)) throw new ExternalError("wrong_phase", "A person under 18 is never background-checked.");
+    if (isKnownMinor(subject, await orgToday(now))) throw new ExternalError("wrong_phase", "A person under 18 is never background-checked.");
 
     const outcome = await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "Person" WHERE id = ${subjectPersonId} FOR UPDATE`;
@@ -111,11 +111,7 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
 
     if (outcome.stamped) await notifyReviewers();
     if (outcome.settles && subject.householdId !== null) {
-        try {
-            await settleHouseholdBg(subject.householdId);
-        } catch (error) {
-            await logBackendError(error, "household background-check settle after check started", { householdId: subject.householdId, processId: outcome.processId });
-        }
+        await settleAfterEvent(subject.householdId, "check started", {}, { processId: outcome.processId });
         const app = await prisma.orgMembershipProcess.findFirst({
             where: { orgMembership: { householdId: subject.householdId }, kind: { in: ["INITIAL", "RENEWAL"] }, ...openProcess.where },
             orderBy: { id: "desc" },
@@ -130,7 +126,8 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
  * The rows /membership offers for marking: the caller's own, and for a household
  * lead each other member of their household who is not a known minor. A row needs
  * marking while none of its person's open or blocked reviews has the check started
- * and they hold no clearance valid at the next membership-year boundary; anything
+ * and they hold no clearance valid at the start of the year their household
+ * application is for (the live year when none is open); anything
  * else, including a known minor's own row, is "nothing to do".
  */
 export async function checkStartedRows(callerId: number): Promise<CheckStartedRow[]> {
@@ -138,12 +135,18 @@ export async function checkStartedRows(callerId: number): Promise<CheckStartedRo
     const caller = await prisma.person.findUnique({ where: { id: callerId }, select: { ...select, householdId: true, isHouseholdLead: true } });
     if (!caller) return [];
     const now = new Date();
+    const today = await orgToday(now);
     const others = caller.isHouseholdLead && caller.householdId !== null
-        ? (await prisma.person.findMany({ where: { householdId: caller.householdId, id: { not: callerId } }, orderBy: { id: "asc" }, select })).filter((p) => !isKnownMinor(p, now))
+        ? (await prisma.person.findMany({ where: { householdId: caller.householdId, id: { not: callerId } }, orderBy: { id: "asc" }, select })).filter((p) => !isKnownMinor(p, today))
         : [];
     const people = [caller, ...others];
+    const app = caller.householdId === null ? null : await prisma.orgMembershipProcess.findFirst({
+        where: { orgMembership: { householdId: caller.householdId }, kind: { in: ["INITIAL", "RENEWAL"] }, ...openProcess.where },
+        orderBy: { id: "desc" },
+        select: { appliesToYear: true, createdAt: true },
+    });
     const [threshold, flagged] = await Promise.all([
-        liveBgThreshold(prisma, now),
+        checkValidForApplication(app ?? { appliesToYear: null, createdAt: now }),
         prisma.orgMembershipProcess.findMany({
             where: { kind: "PERSON_BG", subjectPersonId: { in: people.map((p) => p.id) }, bgConsentAt: { not: null }, ...personBgOpen.where },
             select: { subjectPersonId: true },
@@ -152,7 +155,7 @@ export async function checkStartedRows(callerId: number): Promise<CheckStartedRo
     const started = new Set(flagged.map((r) => r.subjectPersonId));
     return people.map((p) => {
         const cleared = !!threshold && !!p.lastBackgroundCheck && p.lastBackgroundCheck >= threshold;
-        const needs = !started.has(p.id) && !cleared && !isKnownMinor(p, now);
+        const needs = !started.has(p.id) && !cleared && !isKnownMinor(p, today);
         return { personId: p.id, name: p.name, state: needs ? "NEEDS_MARKING" : "NOTHING_TO_DO" };
     });
 }

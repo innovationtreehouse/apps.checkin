@@ -2,11 +2,13 @@
 
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Alert, Anchor, Badge, Button, Card, Group, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Group, Paper, SegmentedControl, Stack, Text, TextInput, Title } from "@mantine/core";
 import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
 import { formatPhone } from "@/lib/phone";
-import { formatDateOnly } from "@/lib/time";
+import { APP_TIMEZONE, formatDate, formatDateOnly } from "@/lib/time";
+import { membershipYearLabel } from "@/lib/programYear";
+import type { PositionCheckStanding, PositionHolderRow } from "@/lib/membership/positionHolders";
 import { PageLoader } from "@/components/ui/PageLoader";
 
 // The board's cutoff for blanket-stamped background checks: a round date chosen to sit
@@ -29,6 +31,7 @@ type PersonRow = {
   programId: number | null;
   programName: string | null;
   reason: string;
+  lastVisitAt?: string;
 };
 type BlanketStampedRow = {
   processId: number;
@@ -50,10 +53,11 @@ type ComplianceAnswer = {
   peopleNeedingBgCheck?: PersonRow[];
   peopleMissingDob?: PersonRow[];
   peopleWithDisputedCheck?: PersonRow[];
+  positionHolders?: PositionHolderRow[];
   blanketStamped?: BlanketStampedRow[];
   mergeInheritedBgChecks?: MergeInheritedRow[];
   peopleAwaitingAgreement?: PersonRow[];
-  peopleNeedingAgreement?: PersonRow[];
+  peopleFreeTimeWithoutAgreement?: PersonRow[];
 };
 
 // Reason tag -> human label + badge color. Keys mirror the endpoint's tags.
@@ -63,6 +67,55 @@ const REASON: Record<string, { label: string; color: string }> = {
   DENIED: { label: "Denied", color: "red" },
   STUCK_BG_CLEARANCE: { label: "Stuck at BG clearance", color: "yellow" },
 };
+
+const STANDING: Record<PositionCheckStanding, { label: string; color: string }> = {
+  CURRENT: { label: "Current", color: "green" },
+  NOT_CURRENT: { label: "Not current", color: "orange" },
+  NO_CHECK: { label: "No check", color: "red" },
+};
+
+/** Everyone holding a position that needs a current check, filterable by whether it is current. */
+function PositionHoldersSection({ rows }: { rows: PositionHolderRow[] }) {
+  const [show, setShow] = useState("attention");
+  if (rows.length === 0) return null;
+  const shown = rows.filter((r) => show === "all" || (show === "current") === (r.standing === "CURRENT"));
+  return (
+    <Stack gap="sm">
+      <Title order={4}>Positions that need a current background check</Title>
+      <Text c="dimmed" size="sm">
+        Volunteers, program leaders, bucket owners and treasurers, and everyone with a role. A check
+        is current when it is valid at the start of the membership year the person serves in.
+        Warn-only — nothing is blocked.
+      </Text>
+      <SegmentedControl
+        value={show}
+        onChange={setShow}
+        data={[
+          { value: "attention", label: "Not current or no check" },
+          { value: "current", label: "Current" },
+          { value: "all", label: "All" },
+        ]}
+        maw={480}
+      />
+      {shown.length === 0 && <Text c="dimmed" size="sm">Nobody in this view.</Text>}
+      {shown.map((r) => (
+        <Card key={r.personId} withBorder radius="md" padding="lg">
+          <Group justify="space-between" wrap="wrap">
+            <div>
+              <Text fw={600} fz="lg">{r.name}</Text>
+              <Text size="sm" c="dimmed">{r.positions.map((p) => p.label).join(" · ")}</Text>
+              <Text size="sm" c="dimmed">
+                Judged for {membershipYearLabel(r.year)} · Last check:{" "}
+                {r.lastBackgroundCheck ? formatDateOnly(r.lastBackgroundCheck) : "Never"} · Household #{r.householdId}
+              </Text>
+            </div>
+            <Badge color={STANDING[r.standing].color} variant="light">{STANDING[r.standing].label}</Badge>
+          </Group>
+        </Card>
+      ))}
+    </Stack>
+  );
+}
 
 /** Person-scoped section (bg-needed / DOB-missing). Program people may not be in a
  *  member household, so these render on their own, keyed on the person. */
@@ -90,7 +143,7 @@ function PersonSection({
             <div>
               <Text fw={600} fz="lg">{p.name}</Text>
               <Text size="sm" c="dimmed">
-                {p.programName && `Program: ${p.programName} · `}Household #{p.householdId}
+                {p.programName && `Program: ${p.programName} · `}{p.lastVisitAt && `Last free-time visit: ${formatDate(p.lastVisitAt, { timeZone: APP_TIMEZONE, dateStyle: "medium" })} · `}Household #{p.householdId}
               </Text>
             </div>
             <Group gap="sm">
@@ -135,9 +188,7 @@ export default function CompliancePage() {
     }
   };
 
-  // Open an individual membership agreement for one adult child. For people the
-  // nightly rule skips because they're over its age ceiling — the board judges adult
-  // child vs. unmarked spouse, which no field records.
+  // Open an individual membership agreement for one adult non-lead.
   const requestAgreement = async (personId: number) => {
     setBusyId(personId);
     try {
@@ -159,10 +210,20 @@ export default function CompliancePage() {
   const peopleNeedingBgCheck = data.peopleNeedingBgCheck ?? [];
   const peopleMissingDob = data.peopleMissingDob ?? [];
   const peopleWithDisputedCheck = data.peopleWithDisputedCheck ?? [];
+  const positionHolders = data.positionHolders ?? [];
   const blanketStamped = data.blanketStamped ?? [];
   const mergeInherited = data.mergeInheritedBgChecks ?? [];
   const peopleAwaitingAgreement = data.peopleAwaitingAgreement ?? [];
-  const peopleNeedingAgreement = data.peopleNeedingAgreement ?? [];
+  const peopleFreeTime = data.peopleFreeTimeWithoutAgreement ?? [];
+  const agreementRows = peopleAwaitingAgreement.length + peopleFreeTime.length;
+  const requestAction = (p: PersonRow) =>
+    requestedIds.has(p.personId) ? (
+      <Badge variant="light">Agreement requested</Badge>
+    ) : (
+      <Button size="xs" variant="light" loading={busyId === p.personId} disabled={busyId === p.personId} onClick={() => requestAgreement(p.personId)}>
+        Request individual agreement
+      </Button>
+    );
 
   return (
     <Stack>
@@ -175,8 +236,8 @@ export default function CompliancePage() {
       </Card>
 
       {households.length === 0 && peopleNeedingBgCheck.length === 0 && peopleMissingDob.length === 0 && peopleWithDisputedCheck.length === 0
-        && blanketStamped.length === 0 && mergeInherited.length === 0
-        && peopleAwaitingAgreement.length === 0 && peopleNeedingAgreement.length === 0 && (
+        && positionHolders.length === 0 && blanketStamped.length === 0 && mergeInherited.length === 0
+        && agreementRows === 0 && (
         <Card withBorder radius="md" padding="xl" ta="center">
           <Text c="dimmed">Everyone is in compliance. 🎉</Text>
         </Card>
@@ -224,7 +285,7 @@ export default function CompliancePage() {
 
       <PersonSection
         title="Background check needed"
-        description="People 18 or older with no current background check: anyone attached to a program, plus the signing adults on an active member household. Warn-only — nothing is blocked. Once an external check exists, submit it below for two-reviewer approval."
+        description="People 18 or older in a program or holding a position whose check is not valid for the year they serve. Household checks are shown above. Warn-only — nothing is blocked. Once an external check exists, submit it below for two-reviewer approval."
         color="orange"
         people={peopleNeedingBgCheck}
         renderAction={(p) =>
@@ -237,6 +298,8 @@ export default function CompliancePage() {
           )
         }
       />
+
+      <PositionHoldersSection rows={positionHolders} />
 
       {/* Households cleared before a check recorded WHOSE it was, where every lead got
           stamped. Only a person holding the reports can say which one is real, so the
@@ -329,16 +392,16 @@ export default function CompliancePage() {
 
       <PersonSection
         title="Missing date of birth"
-        description="Program-attached people and member-household signing adults with no recorded age. Confirm their date of birth before a background check can be assessed."
+        description="Program-attached people and position holders with no recorded age. Confirm their date of birth before a background check can be assessed."
         color="grape"
         people={peopleMissingDob}
       />
 
-      {(peopleAwaitingAgreement.length > 0 || peopleNeedingAgreement.length > 0) && (
+      {agreementRows > 0 && (
         <Alert color="blue" variant="light" title="Why this list differs from the 18+ roster">
           <Text size="sm">
-            The agreement lists below judge age <b>as of today</b>, because an agreement is
-            opened the day someone turns 18 — a minor cannot be bound by their own signature.{" "}
+            The agreement lists below judge age <b>as of today</b>, because only someone who
+            is already an adult can sign their own agreement — a minor cannot be bound by it.{" "}
             <Anchor component={Link} href="/membership-audit/turning-18">The 18+ roster</Anchor>{" "}
             judges age <b>as of the start of the member year</b>, because that is the cohort the
             board plans the year around. Both are right for their own purpose, so the two lists
@@ -350,25 +413,17 @@ export default function CompliancePage() {
 
       <PersonSection
         title="Individual agreement outstanding"
-        description="Adults 18 or older who sign their own membership agreement rather than being covered by their household's, and haven't signed it yet. Warn-only — nothing is blocked. They sign it themselves from their membership page."
+        description="Adults who aren't a household lead and have an individual membership agreement open and unsigned, whether it opened on its own or the Board opened it. Warn-only — nothing is blocked. They sign it themselves from their membership page."
         color="blue"
         people={peopleAwaitingAgreement}
       />
 
       <PersonSection
-        title="Individual agreement — over 25, not requested"
-        description="Non-lead adults over 25 in member households. They are skipped automatically because an adult over 25 who isn't a household lead is usually a spouse who should be marked as a lead. Request an agreement only if this person is an adult child."
-        color="cyan"
-        people={peopleNeedingAgreement}
-        renderAction={(p) =>
-          requestedIds.has(p.personId) ? (
-            <Badge variant="light">Agreement requested</Badge>
-          ) : (
-            <Button size="xs" variant="light" loading={busyId === p.personId} disabled={busyId === p.personId} onClick={() => requestAgreement(p.personId)}>
-              Request individual agreement
-            </Button>
-          )
-        }
+        title="Free-time check-in, no agreement"
+        description="Adults in member households who aren't a lead, checked in outside any program this membership year, and have no individual agreement signed this year or waiting for their signature. Nothing opens at the door and entry is never blocked; request an agreement here if one is owed."
+        color="orange"
+        people={peopleFreeTime}
+        renderAction={requestAction}
       />
     </Stack>
   );

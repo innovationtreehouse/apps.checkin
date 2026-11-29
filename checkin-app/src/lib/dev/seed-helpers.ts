@@ -5,9 +5,9 @@ import { systemActor } from "@/lib/auditActor";
 import { programNameFields } from "@/lib/programs/nameKey";
 import { createKva, currentKvaVersion, findOpenKva, hasSignedCurrentKva } from "@/lib/membership/keyVolunteerProcess";
 import { mintPersonId } from "@/lib/person/mintId";
-import { withTx } from "@/lib/db-client";
+import { withTx, type DbClient, type TxClient } from "@/lib/db-client";
 import { nextBoundary, programYearsTouched } from "@/lib/programYear";
-import { orgCalendarDay } from "@/lib/time";
+import { APP_TIMEZONE, calendarDayIn } from "@/lib/time";
 import { normalizePhone } from "@/lib/phone";
 import { householdHasValidContact } from "@/lib/emergencyContacts/valid";
 
@@ -390,11 +390,19 @@ export async function seedBaseline(prisma: Db): Promise<void> {
         data: { orgMembershipYearBoundary: new Date(Date.UTC(2000, 8, 1)) },
     });
 
-    // A placeholder alert address for local and dev, unless one is set. Prod's is set by a person.
-    await prisma.boardSettings.updateMany({
-        where: { id: 1, alertEmailAddress: null },
-        data: { alertEmailAddress: "alerts@example.com" },
-    });
+    // Placeholder group and contact addresses for local and dev, each unless one is set.
+    // Prod's are set by a person.
+    const placeholderAddresses = {
+        alertEmailAddress: "alerts@example.com",
+        financeAlertEmailAddress: "alerts@example.com",
+        boardEmailAddress: "board@example.com",
+        sysadminEmailAddress: "sysadmins@example.com",
+        bgReviewerEmailAddress: "bg-reviewers@example.com",
+        financeContactEmail: "finance@example.com",
+    } as const;
+    for (const [field, address] of Object.entries(placeholderAddresses)) {
+        await prisma.boardSettings.updateMany({ where: { id: 1, [field]: null }, data: { [field]: address } });
+    }
 
     // 6. Sample programs: Woodworking 101, which the flow tests use, then one per sale state.
     const program = await prisma.program.findFirst({ where: { name: "Woodworking 101" } });
@@ -438,7 +446,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
 
 // A seeded program that crosses the boundary counts in its later year, which
 // prices it exactly as its end date would.
-async function seedProgramYear(prisma: Db, startAt: Date, endAt: Date): Promise<number> {
+async function seedProgramYear(prisma: DbClient, startAt: Date, endAt: Date): Promise<number> {
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
     const boundary = settings?.orgMembershipYearBoundary;
     if (!boundary) throw new Error("Set the membership year boundary in Board settings before seeding programs.");
@@ -447,9 +455,15 @@ async function seedProgramYear(prisma: Db, startAt: Date, endAt: Date): Promise<
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** A calendar day `offset` days from today in the org's zone. */
-function day(offset: number): Date {
-    return new Date(orgCalendarDay().getTime() + offset * DAY_MS);
+/** A calendar day `offset` days from `today`. */
+function dayFrom(today: Date, offset: number): Date {
+    return new Date(today.getTime() + offset * DAY_MS);
+}
+
+/** Today's calendar day in the org's configured zone, read through the seed's own client. */
+async function seedToday(prisma: Db): Promise<Date> {
+    const settings = await prisma.appSettings.findUnique({ where: { id: 1 }, select: { timezone: true } });
+    return calendarDayIn(new Date(), settings?.timezone ?? APP_TIMEZONE);
 }
 
 type SeedProgram = {
@@ -474,6 +488,8 @@ type SeedProgram = {
 // hand in the app; enrollment and saleEndedAt are what the sale sweep leaves.
 async function seedProgramSpread(prisma: Db): Promise<void> {
     const settings = await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const today = await seedToday(prisma);
+    const day = (offset: number) => dayFrom(today, offset);
     const nextYearStart = nextBoundary(settings.orgMembershipYearBoundary!, day(0));
     const nextYearOffset = Math.round((nextYearStart.getTime() - day(0).getTime()) / DAY_MS) + 14;
 
@@ -493,42 +509,47 @@ async function seedProgramSpread(prisma: Db): Promise<void> {
 
     for (const spec of specs) {
         if (await prisma.program.findFirst({ where: { name: spec.name } })) continue;
-        const { events, enroll, saleEnded, ...fields } = spec;
-        const program = await prisma.program.create({
+        // One transaction per program, so a failed write leaves no half-built program for the next run to skip.
+        await withTx(prisma, (tx) => seedSpreadProgram(tx, spec, leadId, youthIds, today));
+    }
+}
+
+async function seedSpreadProgram(tx: TxClient, spec: SeedProgram, leadId: number, youthIds: number[], today: Date): Promise<void> {
+    const { events, enroll, saleEnded, ...fields } = spec;
+    const program = await tx.program.create({
+        data: {
+            ...fields,
+            ...programNameFields(fields.name),
+            leadMentorId: leadId,
+            appliesToYear: await seedProgramYear(tx, spec.startAt, spec.endAt),
+            maxParticipants: spec.maxParticipants ?? 20,
+            saleEndedAt: saleEnded ? (spec.offSaleAt ?? spec.startAt) : null,
+        },
+    });
+    if (enroll) {
+        await tx.programParticipant.createMany({
+            data: youthIds.map((personId) => ({ programId: program.id, personId, status: "ACTIVE" as const })),
+        });
+    }
+    for (const offset of events) {
+        const startAt = new Date(dayFrom(today, offset).getTime() + 17 * 60 * 60 * 1000);
+        const endAt = new Date(startAt.getTime() + 2 * 60 * 60 * 1000);
+        const past = endAt.getTime() < Date.now();
+        const event = await tx.event.create({
             data: {
-                ...fields,
-                ...programNameFields(fields.name),
-                leadMentorId: leadId,
-                appliesToYear: await seedProgramYear(prisma, spec.startAt, spec.endAt),
-                maxParticipants: spec.maxParticipants ?? 20,
-                saleEndedAt: saleEnded ? (spec.offSaleAt ?? spec.startAt) : null,
+                name: `${spec.name} session`,
+                programId: program.id,
+                startAt,
+                endAt,
+                // Finished programs have their attendance confirmed; a running one leaves it to the lead.
+                attendanceConfirmedAt: past && spec.phase === "FINISHED" ? endAt : null,
+                attendanceConfirmedById: past && spec.phase === "FINISHED" ? leadId : null,
             },
         });
-        if (enroll) {
-            await prisma.programParticipant.createMany({
-                data: youthIds.map((personId) => ({ programId: program.id, personId, status: "ACTIVE" as const })),
+        if (past && enroll) {
+            await tx.visit.createMany({
+                data: youthIds.map((personId) => ({ personId, arrivedAt: startAt, departedAt: endAt, associatedEventId: event.id })),
             });
-        }
-        for (const offset of events) {
-            const startAt = new Date(day(offset).getTime() + 17 * 60 * 60 * 1000);
-            const endAt = new Date(startAt.getTime() + 2 * 60 * 60 * 1000);
-            const past = endAt.getTime() < Date.now();
-            const event = await prisma.event.create({
-                data: {
-                    name: `${spec.name} session`,
-                    programId: program.id,
-                    startAt,
-                    endAt,
-                    // Finished programs have their attendance confirmed; a running one leaves it to the lead.
-                    attendanceConfirmedAt: past && spec.phase === "FINISHED" ? endAt : null,
-                    attendanceConfirmedById: past && spec.phase === "FINISHED" ? leadId : null,
-                },
-            });
-            if (past && enroll) {
-                await prisma.visit.createMany({
-                    data: youthIds.map((personId) => ({ personId, arrivedAt: startAt, departedAt: endAt, associatedEventId: event.id })),
-                });
-            }
         }
     }
 }

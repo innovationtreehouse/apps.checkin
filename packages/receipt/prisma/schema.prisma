@@ -449,8 +449,9 @@ model ReceiptMailLease {
   @@map("receipt_mail_lease")
 }
 
-// One captured email: its raw copy in the file store under rawKey, kept 90 days by the bucket's
-// lifecycle rule. The row outlives the copy, so a message is never captured twice.
+// One captured email: its raw copy in the file store under rawKey, kept by the bucket's lifecycle
+// rule for rawMailRetentionDays (90 in prod, 30 in dev and staging). The row outlives the copy, so a
+// message is never captured twice.
 model ReceiptMailMessage {
   /// @sensitivity:internal
   id             Int       @id @default(autoincrement())
@@ -497,11 +498,18 @@ model ReceiptOutcomeNotice {
   uploaderSentAt   DateTime? @map("uploader_sent_at")
   /// @sensitivity:internal
   reimburseeSentAt DateTime? @map("reimbursee_sent_at")
-  // Set once every owed copy is sent, or given up after OUTCOME_ATTEMPTS.
+  // Set once every owed copy is sent.
   /// @sensitivity:internal
   doneAt           DateTime? @map("done_at")
+  // Read and written by nothing.
   /// @sensitivity:internal
   attempts         Int       @default(0)
+  // When a send first failed; set while null. A failed notice is stuck until a person retries it.
+  /// @sensitivity:internal
+  firstFailedAt    DateTime? @map("first_failed_at")
+  // The latest failure's error text.
+  /// @sensitivity:internal
+  failureReason    String?   @map("failure_reason")
   /// @sensitivity:internal
   createdAt        DateTime  @default(now()) @map("created_at")
 

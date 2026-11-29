@@ -5,7 +5,7 @@
  * Finance books, skips or matches by id what the drain hands over.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { MAX_DRIFT_CHECKS_PER_RUN, Pacer, QuickBooksClient, STALE_CLAIM_MS, appKeyOf, type BooksMapRole, type QboAccount, type QboDeposit, type QboJournalEntry, type QboPurchase } from "@checkin/quickbooks";
+import { MAX_DRIFT_CHECKS_PER_RUN, Pacer, QboThrottledError, QuickBooksClient, STALE_CLAIM_MS, appKeyOf, type BooksMapRole, type QboAccount, type QboDeposit, type QboJournalEntry, type QboPurchase } from "@checkin/quickbooks";
 import type { FailureReport } from "@checkin/component-kit";
 import type { CompletedReceipt } from "@checkin/receipt-types";
 import { describeDb } from "../helpers/db";
@@ -158,9 +158,6 @@ function configure() {
       registered.push(line.giftLineId);
       return [`ITFA${line.giftLineId}`];
     },
-    submit: notCalled,
-    awaitingReview: notCalled,
-    assetLineIds: notCalled,
   };
   const rules: InKindAccounts = {
     resolve: async (_org, parts) => {
@@ -248,7 +245,6 @@ async function zeroLineManualGift(values = [3000, 0]): Promise<number> {
       budgetOwnerId: 1,
       bucketAssignedByUserId: FINANCE,
       bucketAssignedAt: now,
-      capitalSubmittedAt: now,
       lines: { create: values.map((valueCents) => ({ gtin13: "0011111111116", quantity: 1, valueCents })) },
     },
   });
@@ -524,30 +520,54 @@ describeDb("in-kind drain", () => {
     expect(await bookings(id)).toMatchObject([{ side: "journal", qbTxnId: "9000" }]);
   });
 
-  it("a settle that throws after the create leaves the gift POSTING, the run carries on, and the stale claim links the entry without a second create", async () => {
+  it("a settle that throws after the create leaves the gift stuck with its error, the run carries on, and a retry links the entry without a second create", async () => {
     await switchOn();
     const stuck = await acceptedGift();
     // Another value: an unclaimed entry of the same value and date would send this gift to finance.
     const next = await acceptedGift({ totalCents: 4400 });
     const transaction = vi.spyOn(getPrisma(), "$transaction");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     qbo.afterCreate = async () => {
       qbo.afterCreate = null;
       transaction.mockRejectedValueOnce(new Error("deadlock detected"));
     };
 
-    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ failed: 1, posted: 1, sweep: { entries: 2, flagged: 0 } });
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ failed: 1, posted: 1 });
     transaction.mockRestore();
-    expect(await posting(stuck)).toMatchObject({ matchState: "POSTING", claimedAt: expect.any(Date) });
+    expect(await posting(stuck)).toMatchObject({ matchState: "NEEDS_FINANCE", claimedAt: null, qbCreateAttemptedAt: expect.any(Date), qbFirstFailedAt: expect.any(Date), qbLastError: expect.stringMatching(/deadlock detected/) });
     expect(await bookings(stuck)).toEqual([]);
     expect(await posting(next)).toMatchObject({ matchState: "CREATED" });
+    expect(await stuckItems()).toEqual([expect.objectContaining({ id: `receipt ${stuck}`, step: "QuickBooks posting" })]);
+    expect(failures).toEqual([expect.objectContaining({ lane: "in-kind-posting", detail: `receipt gift ${stuck}` })]);
 
     await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ waiting: 1, posted: 0 });
     expect(qbo.posts).toHaveLength(2);
 
-    await db.inKindPosting.update({ where: { orgId_source_giftId: { orgId, source: "receipt", giftId: stuck } }, data: { claimedAt: new Date(Date.now() - STALE_CLAIM_MS - 1000) } });
-    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 1, failed: 0 });
+    await retryStuckItem({ id: `receipt ${stuck}`, step: "QuickBooks posting" });
     expect(qbo.posts).toHaveLength(2);
     expect(await bookings(stuck)).toMatchObject([{ side: "journal", qbTxnId: "9000" }]);
+    expect(await stuckItems()).toEqual([]);
+  });
+
+  it("a settle that throws a throttle releases the claim unfailed; the run's one retry links the entry and goes on to the next gift", async () => {
+    await switchOn();
+    const throttled = await acceptedGift();
+    const next = await acceptedGift({ totalCents: 4400 });
+    const transaction = vi.spyOn(getPrisma(), "$transaction");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    qbo.afterCreate = async () => {
+      qbo.afterCreate = null;
+      transaction.mockRejectedValueOnce(new QboThrottledError("QBO create failed 429", "tid", new Date()));
+    };
+
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ throttled: 1, posted: 2, failed: 0 });
+    transaction.mockRestore();
+    expect(await posting(throttled)).toMatchObject({ matchState: "CREATED", qbFirstFailedAt: null, qbLastError: null });
+    expect(await bookings(throttled)).toMatchObject([{ side: "journal", qbTxnId: "9000" }]);
+    expect(await posting(next)).toMatchObject({ matchState: "CREATED" });
+    expect(qbo.posts).toHaveLength(2);
+    expect(failures).toEqual([]);
+    expect(await stuckItems()).toEqual([]);
   });
 
   it("claims that throw are counted failed and the run goes on to every gift", async () => {
@@ -1098,6 +1118,26 @@ describeDb("in-kind drain settings", () => {
     await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 1, capped: true });
   });
 
+  it("under the per-run limit, books the gift held longest first, across receipt gifts and gifts without one", async () => {
+    await switchOn();
+    await set({ qbMaxCreatesPerRun: 1 });
+    const later = await acceptedGift();
+    const earlier = await acceptedGift();
+    const manual = await zeroLineManualGift([3000]);
+    const ago = (seconds: number) => new Date(Date.now() - seconds * 1000);
+    await db.inKindDonation.update({ where: { id: later }, data: { moneyReceivedAt: ago(10) } });
+    await db.inKindDonation.update({ where: { id: earlier }, data: { moneyReceivedAt: ago(20) } });
+    await db.manualInKindDonation.update({ where: { id: manual }, data: { recordedAt: ago(30) } });
+    const booked = async () => (await db.inKindBooking.findMany({ where: { orgId }, select: { source: true, giftId: true }, distinct: ["source", "giftId"] })).map((b) => `${b.source}:${b.giftId}`);
+
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 1, capped: true });
+    expect(await booked()).toEqual([`manual:${manual}`]);
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 1, capped: true });
+    expect((await booked()).sort()).toEqual([`manual:${manual}`, `receipt:${earlier}`].sort());
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 1, capped: false });
+    expect(await booked()).toHaveLength(3);
+  });
+
   it("looks for finance's pair only within the org's match window", async () => {
     await switchOn();
     await set({ qbMatchWindowDays: 1 });
@@ -1119,6 +1159,11 @@ describeDb("in-kind drain settings", () => {
     await expect(readDonationSettings(db, orgId)).resolves.toEqual(DEFAULT_DONATION_SETTINGS);
     await db.donationOrgSettings.create({ data: { orgId } });
     await expect(readDonationSettings(db, orgId)).resolves.toEqual(DEFAULT_DONATION_SETTINGS);
+  });
+
+  it("answers a save with the per-run limit as read, a stored one above 100 as 100", async () => {
+    await db.donationOrgSettings.create({ data: { orgId, qbMaxCreatesPerRun: 1_000 } });
+    await expect(updateDonationSettings(orgId, { qbMatchWindowDays: 3 }, { isFinance: true, isBoard: false }, ACTOR)).resolves.toEqual({ qbMatchWindowDays: 3, qbMaxCreatesPerRun: 100 });
   });
 
   it("records a change with its before and after", async () => {
@@ -1338,8 +1383,11 @@ describeDb("in-kind drain — a QuickBooks throttle", () => {
     await switchOn();
     const gifts = [await acceptedGift(), await acceptedGift()];
     qbo.createAnswer = () => ({ status: 429 });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ throttled: 2, failed: 0, posted: 0 });
+    expect(warn).toHaveBeenCalledWith("[bulk-donation] qb_drain_throttled", { remaining: 2 });
+    warn.mockRestore();
     for (const id of gifts) expect((await posting(id).catch(() => null))?.qbFirstFailedAt ?? null).toBeNull();
     expect(failures).toEqual([]);
     expect(await stuckItems()).toEqual([]);

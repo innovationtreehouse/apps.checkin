@@ -3,6 +3,7 @@
  * @jest-environment node
  */
 import { APP_TIMEZONE } from '@/lib/time';
+import type { DbClient } from '@/lib/db-client';
 
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
@@ -44,5 +45,46 @@ describe('resolveDisplayTimezone', () => {
     it('falls back to APP_TIMEZONE when nothing has ever resolved', async () => {
         upsert.mockRejectedValue(new Error('database is starting up'));
         await expect(resolveDisplayTimezone()).resolves.toBe(APP_TIMEZONE);
+    });
+});
+
+describe('orgToday', () => {
+    let orgToday: (now?: Date, db?: DbClient) => Promise<Date>;
+    let upsert: jest.Mock;
+    beforeEach(() => {
+        jest.resetModules();
+        upsert = require('@/lib/prisma').default.appSettings.upsert;
+        orgToday = require('@/lib/appSettings').orgToday;
+    });
+
+    // 11:30 PM on the 11th in Chicago, 12:30 AM on the 12th in New York.
+    const instant = new Date('2026-10-12T04:30:00Z');
+
+    it("takes today's day from the org's configured zone", async () => {
+        upsert.mockResolvedValue({ timezone: 'America/New_York', locale: 'en-US' });
+        expect((await orgToday(instant)).toISOString()).toBe('2026-10-12T00:00:00.000Z');
+    });
+
+    it('falls back to APP_TIMEZONE when the settings row cannot be read', async () => {
+        upsert.mockRejectedValue(new Error('database is starting up'));
+        expect((await orgToday(instant)).toISOString()).toBe('2026-10-11T00:00:00.000Z');
+    });
+
+    describe('with a transaction client', () => {
+        const txWith = (findUnique: jest.Mock) => ({ appSettings: { findUnique, upsert: jest.fn() } });
+
+        it('reads the zone through the given client and never upserts', async () => {
+            const tx = txWith(jest.fn().mockResolvedValue({ timezone: 'America/New_York' }));
+            expect((await orgToday(instant, tx as unknown as DbClient)).toISOString()).toBe('2026-10-12T00:00:00.000Z');
+            expect(tx.appSettings.findUnique).toHaveBeenCalledWith({ where: { id: 1 }, select: { timezone: true } });
+            expect(tx.appSettings.upsert).not.toHaveBeenCalled();
+            expect(upsert).not.toHaveBeenCalled();
+        });
+
+        it('falls back to APP_TIMEZONE when the row is missing', async () => {
+            const tx = txWith(jest.fn().mockResolvedValue(null));
+            expect((await orgToday(instant, tx as unknown as DbClient)).toISOString()).toBe('2026-10-11T00:00:00.000Z');
+            expect(upsert).not.toHaveBeenCalled();
+        });
     });
 });

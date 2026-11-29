@@ -262,6 +262,9 @@ export interface MirrorSyncRun {
     error: string | null;
 }
 
+/** s-read's daily retention pass (s-ingest-core RETENTION_SCOPE): recorded as a run, but not a sync. */
+const RETENTION_SCOPE = "retention";
+
 /**
  * The most recent sync run, or null when the mirror has never run one (or is
  * unconfigured). Ordered by started_at — s-read stamps it on insert, so it is
@@ -271,9 +274,68 @@ export async function latestSyncRun(): Promise<MirrorSyncRun | null> {
     const db = await getClient();
     if (!db) return null;
     return db.syncRun.findFirst({
+        where: { objectScope: { not: RETENTION_SCOPE } },
         orderBy: { startedAt: "desc" },
         select: { status: true, kind: true, startedAt: true, finishedAt: true, counts: true, error: true },
     });
+}
+
+/** Where the scheduled (INCREMENTAL) reads stand; ADMIN replays and resets and BACKFILL runs are not counted. */
+export interface ScheduledReadState {
+    /** The status the latest finished scheduled read ended in, or null when none has finished. */
+    latestStatus: string | null;
+    /** When a scheduled read last completed, or null when none has. */
+    lastCompletedAt: Date | null;
+}
+
+/** The scheduled reads' state, or null when the mirror is unconfigured. */
+export async function scheduledReadState(): Promise<ScheduledReadState | null> {
+    const db = await getClient();
+    if (!db) return null;
+    const [latest, completed] = await Promise.all([
+        db.syncRun.findFirst({
+            where: { kind: "INCREMENTAL", status: { not: "RUNNING" } },
+            orderBy: { startedAt: "desc" },
+            select: { status: true },
+        }),
+        db.syncRun.findFirst({
+            where: { kind: "INCREMENTAL", status: "COMPLETED" },
+            orderBy: { finishedAt: "desc" },
+            select: { finishedAt: true },
+        }),
+    ]);
+    return { latestStatus: latest?.status ?? null, lastCompletedAt: completed?.finishedAt ?? null };
+}
+
+const SYNC_RUN_SELECT = { status: true, kind: true, startedAt: true, finishedAt: true, counts: true, error: true } as const;
+
+/** The latest finished daily read, and the latest repair (ADMIN or BACKFILL run) that finished after it. */
+export interface MirrorSyncStatus {
+    scheduled: MirrorSyncRun | null;
+    laterRepair: MirrorSyncRun | null;
+}
+
+/** The daily read and any later repair, or null when the mirror is unconfigured. A manual sync is an INCREMENTAL run, so it counts as a daily read. */
+export async function syncStatus(): Promise<MirrorSyncStatus | null> {
+    const db = await getClient();
+    if (!db) return null;
+    const scheduled = await db.syncRun.findFirst({
+        where: { kind: "INCREMENTAL", status: { not: "RUNNING" }, objectScope: { not: RETENTION_SCOPE } },
+        orderBy: { startedAt: "desc" },
+        select: SYNC_RUN_SELECT,
+    });
+    const after = scheduled ? scheduled.finishedAt ?? scheduled.startedAt : null;
+    const laterRepair = await db.syncRun.findFirst({
+        where: {
+            kind: { in: ["ADMIN", "BACKFILL"] },
+            status: { not: "RUNNING" },
+            objectScope: { not: RETENTION_SCOPE },
+            finishedAt: after ? { gt: after } : { not: null },
+        },
+        orderBy: { finishedAt: "desc" },
+        select: SYNC_RUN_SELECT,
+    });
+    return { scheduled, laterRepair };
 }
 
 /**
@@ -518,6 +580,34 @@ export async function incomePaidPayoutsSince(from: Date): Promise<IncomeMirrorPa
     if (!db) return [];
     const rows = await db.shopPayout.findMany({
         where: { status: { equals: "PAID", mode: "insensitive" }, issuedAt: { not: null, gte: from }, ...notTestLoaded() },
+        orderBy: [{ issuedAt: "asc" }, { payoutGid: "asc" }],
+        select: PAYOUT_SELECT,
+    });
+    return rows.flatMap(toIncomePayout);
+}
+
+/** How many days after issue the Shopify reader stops re-reading a payout: s-read's REREAD_WINDOW_DAYS. */
+export const PAYOUT_REREAD_WINDOW_DAYS = 30;
+
+/** Statuses a payout ends in at the store; any other status may still change to paid. */
+const FINAL_PAYOUT_STATUSES = ["PAID", "FAILED", "CANCELED"];
+
+/**
+ * Payouts issued before `now` less the reader's re-read window that are still in a status that
+ * may change to paid, oldest first. The reader no longer re-reads them, so their status may be stale.
+ */
+export async function unpaidPayoutsPastRereadWindow(now: Date): Promise<IncomeMirrorPayoutRow[]> {
+    const db = await getClient();
+    if (!db) return [];
+    const before = new Date(now.getTime() - PAYOUT_REREAD_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+    const rows = await db.shopPayout.findMany({
+        where: {
+            issuedAt: { not: null, lt: before },
+            AND: [
+                notTestLoaded(),
+                { OR: [{ status: null }, { NOT: FINAL_PAYOUT_STATUSES.map((s) => ({ status: { equals: s, mode: "insensitive" as const } })) }] },
+            ],
+        },
         orderBy: [{ issuedAt: "asc" }, { payoutGid: "asc" }],
         select: PAYOUT_SELECT,
     });

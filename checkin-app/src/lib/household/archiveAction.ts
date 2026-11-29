@@ -1,6 +1,6 @@
 import { withArchivedHouseholds } from "@/lib/household/archived";
 import { closeForRestore, countOpenApplications, lockOpenApplications } from "@/lib/membership/archive";
-import { personActor } from "@/lib/auditActor";
+import { type AuditActor, personActor, systemActor } from "@/lib/auditActor";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { ServiceError } from "@checkin/component-kit";
 import type { TxClient } from "@/lib/db-client";
@@ -9,6 +9,7 @@ const notFound = () => new ServiceError(404, "Household not found");
 const refuse = (message: string) => new ServiceError(409, message);
 
 const UNFINISHED = { phase: { not: "FINISHED" as const } };
+const LIVE_BUCKET = { archivedAt: null };
 
 /** Why the household cannot be archived, or null. Runs under the application, membership and household locks. */
 async function archiveRefusal(tx: TxClient, householdId: number, membership: { status: string } | null): Promise<string | null> {
@@ -28,6 +29,12 @@ async function archiveRefusal(tx: TxClient, householdId: number, membership: { s
         (await tx.programInstance.findFirst({ where: { leadMentor: members, ...UNFINISHED }, select: { id: true } }));
     if (programRole) {
         return "Someone in this household volunteers on or leads a program that has not finished. Remove them from the program before archiving the household.";
+    }
+    if (await tx.budgetOwner.findFirst({ where: { owner: members, ...LIVE_BUCKET }, select: { id: true } })) {
+        return "Someone in this household owns a bucket. Name a new owner before archiving the household.";
+    }
+    if (await tx.budgetOwnerTreasurer.findFirst({ where: { person: members, budgetOwner: LIVE_BUCKET }, select: { personId: true } })) {
+        return "Someone in this household is a treasurer of a bucket. Remove them as treasurer before archiving the household.";
     }
     if (await tx.trustedAdultReview.findFirst({ where: { householdId, status: { in: ["PENDING_BOARD_REVIEW", "PENDING_SUBJECT_ACTION"] } }, select: { id: true } })) {
         return "Can't archive: a trusted-adult review is pending for this household. Decide or withdraw it first.";
@@ -77,18 +84,40 @@ export async function archiveHousehold(householdId: number, actorId: number) {
     });
 }
 
-/** Board "Unarchive household": clears `archivedAt`. Closed applications stay closed. */
+/** Clears `archivedAt` and records why. The caller holds the Household row. Closed applications stay closed. */
+async function clearArchive(tx: TxClient, householdId: number, archivedAt: Date, actor: AuditActor, cause?: Record<string, string | number>) {
+    const { count } = await tx.household.updateMany({ where: { id: householdId, archivedAt: { not: null } }, data: { archivedAt: null } });
+    if (count !== 1) throw refuse("This household changed while you were looking at it. Reload and try again.");
+    await tx.auditLog.create({
+        data: { ...actor, action: "EDIT", tableName: "Household", affectedEntityId: householdId, oldData: { archivedAt }, newData: { archivedAt: null, ...cause } },
+    });
+}
+
+/** Board "Unarchive household": clears `archivedAt`. */
 export async function unarchiveHousehold(householdId: number, actorId: number) {
     return withArchivedHouseholds(async (tx) => {
         const household = await tx.household.findUnique({ where: { id: householdId }, select: { archivedAt: true } });
         if (!household) throw notFound();
         if (!household.archivedAt) throw refuse("This household is not archived.");
 
-        const { count } = await tx.household.updateMany({ where: { id: householdId, archivedAt: { not: null } }, data: { archivedAt: null } });
-        if (count !== 1) throw refuse("This household changed while you were looking at it. Reload and try again.");
-        await tx.auditLog.create({
-            data: { ...personActor(actorId), action: "EDIT", tableName: "Household", affectedEntityId: householdId, oldData: { archivedAt: household.archivedAt }, newData: { archivedAt: null } },
-        });
+        await clearArchive(tx, householdId, household.archivedAt, personActor(actorId));
         return tx.household.findUniqueOrThrow({ where: { id: householdId } });
+    });
+}
+
+/**
+ * A member's sign-in unarchives their household, silently and with no notice to the
+ * Board. A denied household stays archived. Returns whether it unarchived.
+ */
+export async function unarchiveOnSignIn(householdId: number, personId: number): Promise<boolean> {
+    return withArchivedHouseholds(async (tx) => {
+        // Membership, then household: the order lib/lockOrder.ts states.
+        const [membership] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "OrgMembership" WHERE "householdId" = ${householdId} FOR UPDATE`;
+        if (membership?.status === "DENIED") return false;
+        const [household] = await tx.$queryRaw<{ archivedAt: Date | null }[]>`SELECT "archivedAt" FROM "Household" WHERE id = ${householdId} FOR UPDATE`;
+        if (!household?.archivedAt) return false;
+
+        await clearArchive(tx, householdId, household.archivedAt, systemActor("system:sign-in"), { reason: "sign_in", signedInBy: personId });
+        return true;
     });
 }

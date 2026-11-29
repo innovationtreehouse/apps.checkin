@@ -5,8 +5,7 @@ import { fromWhere, personBgOpen } from "@/lib/membership/lifecycle";
 import { KVA_KIND, findSignedCurrentKva } from "@/lib/membership/keyVolunteerProcess";
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
 import { disputingReviews, loadCheckReviews } from "@/lib/membership/checkStanding";
-import { settleHouseholdBg } from "@/lib/membership/settleHouseholdBg";
-import { logBackendError } from "@/lib/logger";
+import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
@@ -15,6 +14,7 @@ import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { anyMergedAway } from "@/lib/person/archivedPeople";
+import { isBlankEmail, leadsUnfinishedProgram, LEADER_EMAIL_REQUIRED, LEADER_NEEDS_EMAIL } from "@/lib/programs/leaderEligibility";
 import { bgSubjectKey, disputedCheckBlock, type CheckSide } from "./guard";
 import {
     KEEP_INCLUDE,
@@ -146,6 +146,9 @@ export async function prepareMerge(
     const trustBlock = await trustedLoginRefusal(prisma, { keepId, mergeId, keeperUpdate: keeperUpdate.data, emailChangeReason: reason }, actor);
     if (trustBlock) return { refused: trustBlock };
 
+    const leaderBlock = await leaderEmailMergeRefusal(prisma, keep, merge, keeperUpdate.data);
+    if (leaderBlock) return { refused: leaderBlock };
+
     return { plan: { keep, merge, choices: parsed.choices, emailChangeReason: reason } };
 }
 
@@ -154,6 +157,18 @@ async function ownHouseholdRefusal(db: DbClient, actor: AuthenticatedUser, keep:
     const attempt = { table: "Person" as const, attempted: { keepId: keep.id, mergeId: merge.id } };
     return await findSelfGrantRefusal(db, actor.id, { personId: keep.id, householdId: keep.householdId }, attempt)
         ?? await findSelfGrantRefusal(db, actor.id, { personId: merge.id, householdId: merge.householdId }, attempt);
+}
+
+/**
+ * A merge whose keeper ends with no email while a program it leads, or one it takes
+ * over from the merged-away side, hasn't finished, as a refusal, or null.
+ */
+async function leaderEmailMergeRefusal(db: DbClient, keep: KeepSubject, merge: MergeSubject, keeperUpdate: Record<string, unknown>): Promise<MergeRefusal | null> {
+    const finalEmail = "email" in keeperUpdate ? keeperUpdate.email : keep.email;
+    if (!isBlankEmail(finalEmail ?? null)) return null;
+    if (!isBlankEmail(keep.email) && await leadsUnfinishedProgram(db, [keep.id])) return { status: 409, error: LEADER_EMAIL_REQUIRED };
+    if (await leadsUnfinishedProgram(db, [merge.id])) return { status: 409, error: LEADER_NEEDS_EMAIL };
+    return null;
 }
 
 /** A merge that would change a disputed person's check facts, as a refusal, or null. */
@@ -267,13 +282,9 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
 
     // The keeper may now carry a newer check date or another person's review, and the
     // merged-away record has left its household: settle both on their people's checks.
-    // Post-commit, so a failure is logged rather than reported as a failed merge.
+    // Post-commit, so a failure becomes a stuck settle rather than a failed merge.
     for (const householdId of new Set([keep.householdId, merge.householdId])) {
-        try {
-            await settleHouseholdBg(householdId, { trigger: { kind: "merge", personMergeId } });
-        } catch (error) {
-            await logBackendError(error, "household background-check settle after merge", { householdId, keepId, mergeId });
-        }
+        await settleAfterEvent(householdId, "merge", { trigger: { kind: "merge", personMergeId } }, { keepId, mergeId });
     }
     await notifyBoardOfYouthLeads([lockedKeeper]);
     await recallSigningRequests(recallRequestIds);
@@ -343,6 +354,8 @@ async function recheckSubjects(tx: TxClient, plan: MergePlan, actor: Authenticat
     if (disputedBlock) throw new MergeRefusedError(disputedBlock);
     const trustBlock = await trustedLoginRefusal(tx, { emailChangeReason: plan.emailChangeReason, keeperUpdate: keeperUpdate.data, keepId: keep.id, mergeId: merge.id }, actor);
     if (trustBlock) throw new MergeRefusedError(trustBlock);
+    const leaderBlock = await leaderEmailMergeRefusal(tx, keep, merge, keeperUpdate.data);
+    if (leaderBlock) throw new MergeRefusedError(leaderBlock);
     return { keep, merge, keeperUpdate: keeperUpdate.data };
 }
 

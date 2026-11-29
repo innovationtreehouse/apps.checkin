@@ -3,11 +3,10 @@ import { Fragment, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Alert, Anchor, Badge, Button, Group, NumberInput, Paper, Radio, ScrollArea, Select, SimpleGrid, Stack, Table, Text, TextInput, Textarea, Title } from "@mantine/core";
-import { notifications } from "@mantine/notifications";
 import { formatGtinDisplay } from "@checkin/gtin";
 import {
-  CatalogNamesUnavailable, HttpError, MIN_CATALOG_SEARCH_LENGTH, NO_CATALOG_NAMES, catalogItemLabel, catalogSearchTerm, useCatalogSearch, withLookup, withProvisionalNames,
-  type CatalogItem, type CatalogNames,
+  CATALOG_SEARCH_DEBOUNCE_MS, CatalogNamesUnavailable, HttpError, MIN_CATALOG_SEARCH_LENGTH, NO_CATALOG_NAMES, catalogItemLabel, catalogSearchTerm, useCatalogSearch, withLookup, withProvisionalNames, provisionalLabel, type ProvisionalName,
+  clearError, showError, showSuccess, showWarning, type CatalogItem, type CatalogNames,
 } from "@checkin/component-ui";
 import { USAGE_BEHAVIORS } from "@checkin/receipt-types";
 import { LINE_STATUS_COLOR, LINE_STATUS_LABEL, api, stateColor, stateLabel, errorMessage, notifyNavCounts, useCanCloseOut, useCanManage, useLoad } from "../components/api";
@@ -88,7 +87,7 @@ interface SubcategoryOption {
   categoryId: number;
 }
 /** The provisional names GET /api/inventory/org-items/{gtin13} returns beside the row. */
-interface OrgItemNames { InventoryProvisionalItem?: { provisionalGtin13: string; name: string }[] }
+interface OrgItemNames { InventoryProvisionalItem?: ProvisionalName[] }
 
 /** A part's catalog name, else its provisional name from org-items, else the error the catalog or org-items read threw. */
 async function partName(gtin13: string): Promise<unknown> {
@@ -101,7 +100,8 @@ async function partName(gtin13: string): Promise<unknown> {
     // A 404 means the org has no row for the part; any other failure leaves the name unknown.
     if (!(e instanceof HttpError && e.status === 404)) return e;
   }
-  return row?.InventoryProvisionalItem?.find((p) => p.provisionalGtin13 === gtin13)?.name ?? catalog;
+  const provisional = row?.InventoryProvisionalItem?.find((p) => p.provisionalGtin13 === gtin13);
+  return provisional ? provisionalLabel(provisional) : catalog;
 }
 
 /** Part names by GTIN, one lookup per distinct GTIN, with the GTINs the catalog lacks or failed to answer for. */
@@ -136,7 +136,7 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
   /** Returns to the page the receipt was opened from once the receipt is resolved. */
   function leaveIfResolved(state: string): boolean {
     if (state !== "resolved") return false;
-    notifications.show({ message: "Receipt resolved", color: "green" });
+    showSuccess("Receipt resolved");
     router.push(backHref);
     return true;
   }
@@ -151,15 +151,15 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
       });
       if (res?.validationNotes) {
         const title = res.state === "applying" ? "Apply didn't finish" : "Apply failed";
-        notifications.show({ title, message: res.validationNotes, color: "red", autoClose: false });
+        showError(res.validationNotes, { title });
         return true;
       }
       // An unreadable state leaves the page as it is; the reload below reports the failure.
       const after = lineDecision ? await api<Detail>(`/receipts/${id}`).catch(() => null) : null;
-      if (!(after && leaveIfResolved(after.ReceivedReceipt.state))) notifications.show({ message, color: "green" });
+      if (!(after && leaveIfResolved(after.ReceivedReceipt.state))) showSuccess(message);
       return true;
     } catch (err) {
-      notifications.show({ title: "Couldn't save", message: errorMessage(err), color: "red", autoClose: false });
+      showError(errorMessage(err), { title: "Couldn't save" });
       return false;
     } finally {
       setBusy(false);
@@ -189,13 +189,13 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
       const after = await api<Detail>(base);
       if (leaveIfResolved(after.ReceivedReceipt.state)) return;
       if (after.ReceivedReceipt.matchingPendingSince) {
-        notifications.show({ message: `Matching still couldn't run because ${matchingPendingReason(after.ReceivedReceipt)}. Try again later, or map the lines by hand.`, color: "gray" });
+        showWarning(`Matching still couldn't run because ${matchingPendingReason(after.ReceivedReceipt)}. Try again later, or map the lines by hand.`, { autoClose: 4000 });
       } else {
         const matched = after.ReceivedReceiptLineStatus.filter((ls) => undecided.has(ls.id) && ls.recognitionStatus === "recognized").length;
-        notifications.show({ message: `${matched} ${matched === 1 ? "line" : "lines"} matched`, color: "green" });
+        showSuccess(`${matched} ${matched === 1 ? "line" : "lines"} matched`);
       }
     } catch (err) {
-      notifications.show({ title: "Couldn't run matching", message: errorMessage(err), color: "red", autoClose: false });
+      showError(errorMessage(err), { title: "Couldn't run matching" });
     } finally {
       setBusy(false);
       detail.reload();
@@ -482,6 +482,39 @@ function LineDetails({ item, currency }: { item: LineItem | undefined; currency:
   );
 }
 
+/** GET /api/workflow-mapping/provisional-parts rows: the org's pending and local-only parts. */
+interface ProvisionalPart { gtin13: string; name: string; status: string }
+
+const PROVISIONAL_PARTS_ERROR_KEY = "workflow-provisional-parts";
+
+const provisionalPartLabel = (part: ProvisionalPart) =>
+  `${provisionalLabel({ provisionalGtin13: part.gtin13, name: part.name, status: part.status })} · ${formatGtinDisplay(part.gtin13)}`;
+
+/** The org's pending and local-only parts matching the typed text, for the current text only; a failed search raises a standing red chip. */
+function useProvisionalParts(q: string): ProvisionalPart[] {
+  const [result, setResult] = useState<{ term: string; parts: ProvisionalPart[] } | null>(null);
+  const term = catalogSearchTerm(q);
+  useEffect(() => {
+    if (term === null) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      api<ProvisionalPart[]>(`/provisional-parts?q=${encodeURIComponent(term)}`)
+        .then((parts) => {
+          if (!live) return;
+          clearError(PROVISIONAL_PARTS_ERROR_KEY);
+          setResult({ term, parts });
+        })
+        .catch((e: unknown) => {
+          if (!live) return;
+          showError(`Couldn't load your local and pending parts: ${errorMessage(e)}`, { key: PROVISIONAL_PARTS_ERROR_KEY, title: "Search failed" });
+          setResult({ term, parts: [] });
+        });
+    }, CATALOG_SEARCH_DEBOUNCE_MS);
+    return () => { live = false; clearTimeout(timer); };
+  }, [term]);
+  return result && result.term === term ? result.parts : [];
+}
+
 function LineForm({ start, busy, onSubmit, onCancel, onNonInventory }: {
   start: LineFormFields;
   busy: boolean;
@@ -491,9 +524,12 @@ function LineForm({ start, busy, onSubmit, onCancel, onNonInventory }: {
 }) {
   const [form, setForm] = useState<LineFormKind>("associate");
   const [chosen, setChosen] = useState<CatalogItem | null>(null);
+  const [chosenPart, setChosenPart] = useState<ProvisionalPart | null>(null);
   const [search, setSearch] = useState("");
   const found = useCatalogSearch(search);
   const results = [...(chosen ? [chosen] : []), ...found.items.filter((item) => item.gtin13 !== chosen?.gtin13)];
+  const foundParts = useProvisionalParts(search);
+  const parts = [...(chosenPart ? [chosenPart] : []), ...foundParts.filter((part) => part.gtin13 !== chosenPart?.gtin13)];
   const [gtin13, setGtin13] = useState(start.gtin13);
   const [name, setName] = useState(start.name);
   const [categoryId, setCategoryId] = useState(start.categoryId);
@@ -522,18 +558,24 @@ function LineForm({ start, busy, onSubmit, onCancel, onNonInventory }: {
             error={found.error && `Couldn't search the catalog: ${found.error}`}
             miw={320}
           />
-          {gtin13 && !chosen && <Text size="xs" c="dimmed">Keeps {formatGtinDisplay(gtin13)} unless you choose another item</Text>}
+          {gtin13 && !chosen && !chosenPart && <Text size="xs" c="dimmed">Keeps {formatGtinDisplay(gtin13)} unless you choose another item</Text>}
           {catalogSearchTerm(search) === null && <Text size="xs" c="dimmed">Type at least {MIN_CATALOG_SEARCH_LENGTH} characters</Text>}
-          {found.answered && !found.error && results.length === 0 && <Text size="xs" c="dimmed">No matching catalog items</Text>}
-          {results.length > 0 && (
+          {found.answered && !found.error && results.length + parts.length === 0 && <Text size="xs" c="dimmed">No matching catalog items</Text>}
+          {results.length + parts.length > 0 && (
             <ScrollArea.Autosize mah={220}>
               <Radio.Group
                 aria-label="Catalog items"
                 value={gtin13}
-                onChange={(v) => { setChosen(results.find((item) => item.gtin13 === v) ?? null); setGtin13(v); }}
+                onChange={(v) => {
+                  setChosen(results.find((item) => item.gtin13 === v) ?? null);
+                  setChosenPart(parts.find((part) => part.gtin13 === v) ?? null);
+                  setGtin13(v);
+                }}
               >
                 <Stack gap={6} py={4}>
                   {results.map((item) => <Radio key={item.gtin13} size="xs" value={item.gtin13} label={catalogItemLabel(item)} />)}
+                  {parts.length > 0 && <Text size="xs" fw={500}>Your local and pending parts</Text>}
+                  {parts.map((part) => <Radio key={part.gtin13} size="xs" value={part.gtin13} label={provisionalPartLabel(part)} />)}
                 </Stack>
               </Radio.Group>
             </ScrollArea.Autosize>

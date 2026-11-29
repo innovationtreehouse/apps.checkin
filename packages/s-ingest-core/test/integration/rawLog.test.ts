@@ -31,7 +31,12 @@ const node = (status: string) => ({
 });
 
 const countEvents = () => prisma.shopifyRawEvent.count({ where: { storeId: STORE, shopifyGid: GID } });
-const args = (n: unknown) => ({ storeId: STORE, objectType: ObjectType.ORDER, node: n, source: EventSource.HAND_LOADED });
+const args = (n: unknown, source: EventSource = EventSource.HAND_LOADED) => ({
+  storeId: STORE,
+  objectType: ObjectType.ORDER,
+  node: n,
+  source,
+});
 
 describeDb("appendRawEvent", () => {
   beforeEach(async () => {
@@ -47,7 +52,39 @@ describeDb("appendRawEvent", () => {
     const second = await appendRawEvent(prisma, args(node("PAID")));
     expect(first.inserted).toBe(true);
     expect(second.inserted).toBe(false);
+    expect(second.payloadChanged).toBe(false);
     expect(second.rawEventId).toBe(first.rawEventId); // points back at the existing row
+    expect(await countEvents()).toBe(1);
+  });
+
+  it("skips the store's identical re-read of its own latest event", async () => {
+    await appendRawEvent(prisma, args(node("PAID"), EventSource.BACKFILL));
+    const reread = await appendRawEvent(prisma, args(node("PAID"), EventSource.INCREMENTAL));
+    expect(reread.inserted).toBe(false);
+    expect(reread.payloadChanged).toBe(false);
+    expect(await countEvents()).toBe(1);
+  });
+
+  it("appends the store's identical read of a hand-made latest event", async () => {
+    const handMade = await appendRawEvent(prisma, args(node("PAID"), EventSource.HAND_LOADED));
+    const store = await appendRawEvent(prisma, args(node("PAID"), EventSource.INCREMENTAL));
+    expect(store.inserted).toBe(true);
+    expect(store.payloadChanged).toBe(false);
+    expect(store.rawEventId).not.toBe(handMade.rawEventId);
+    const latest = await prisma.shopifyRawEvent.findFirst({
+      where: { storeId: STORE, shopifyGid: GID },
+      orderBy: { id: "desc" },
+      select: { source: true },
+    });
+    expect(latest?.source).toBe(EventSource.INCREMENTAL);
+    expect(await countEvents()).toBe(2);
+  });
+
+  it("skips a hand-made identical re-load of a hand-made latest event", async () => {
+    await appendRawEvent(prisma, args(node("PAID"), EventSource.HAND_LOADED));
+    const reload = await appendRawEvent(prisma, args(node("PAID"), EventSource.TEST_LOADED));
+    expect(reload.inserted).toBe(false);
+    expect(reload.payloadChanged).toBe(false);
     expect(await countEvents()).toBe(1);
   });
 
@@ -55,6 +92,7 @@ describeDb("appendRawEvent", () => {
     await appendRawEvent(prisma, args(node("PAID")));
     const changed = await appendRawEvent(prisma, args(node("REFUNDED")));
     expect(changed.inserted).toBe(true);
+    expect(changed.payloadChanged).toBe(true);
     expect(await countEvents()).toBe(2);
   });
 
@@ -63,6 +101,7 @@ describeDb("appendRawEvent", () => {
     await appendRawEvent(prisma, args(node("REFUNDED"))); // v2 (latest)
     const revert = await appendRawEvent(prisma, args(node("PAID"))); // back to v1 — differs from v2
     expect(revert.inserted).toBe(true);
+    expect(revert.payloadChanged).toBe(true);
     expect(await countEvents()).toBe(3);
   });
 
@@ -74,6 +113,7 @@ describeDb("appendRawEvent", () => {
     try {
       const [r1, r2] = await Promise.all([appendRawEvent(a, args(node("PAID"))), appendRawEvent(b, args(node("PAID")))]);
       expect([r1.inserted, r2.inserted].filter(Boolean)).toHaveLength(1); // exactly one insert
+      expect([r1.payloadChanged, r2.payloadChanged].filter(Boolean)).toHaveLength(1);
       expect(await countEvents()).toBe(1);
     } finally {
       await a.$disconnect();
