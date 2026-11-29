@@ -29,10 +29,11 @@ before the deadline; unconfirmed places are released on it.
   basis; a leader gets 403 ("Program leads cannot manually add participants",
   `app/api/programs/[id]/participants/route.ts`).
 - **Claims are rows.** `PENDING` and `ACTIVE` count against capacity
-  (`ENROLLED_PARTICIPANT` = status not `WITHDRAWN`, `lib/person/filters.ts:5`),
-  under the program row lock (`lockProgramForClaim`, `lib/program/capacity.ts:40`).
-  Under claim-first (`docs/in-design/CLAIM_FIRST_PROGRAM_SEATS.md`) that count is
-  the only gate.
+  (`ENROLLED_PARTICIPANT` = status not `WITHDRAWN`, `lib/person/filters.ts`),
+  under the program row lock (`lockProgramForClaim`, `lib/program/capacity.ts`).
+  The claim-first proposal (`docs/in-design/CLAIM_FIRST_PROGRAM_SEATS.md`, not
+  yet landed) would make that count the only gate. A reservation counts either
+  way, so this design does not depend on it.
 - **Unpaid claims are chased.** `cron/pending-participants` warns an unpaid
   claim and escalates it to the Board.
 - **Emails are templates.** `EmailTemplate` rows keyed by a registry
@@ -98,9 +99,10 @@ Each segment is its own `Program` row, with its own price, dates, capacity and
 roster. Segments in one year need distinct names ("Robotics — Fall Training").
 Nobody skips a segment in practice (Summer is free).
 
-**List opt-outs are keyed on the list address (owner, Q7, reconciled with
-the membership-sync design).** `docs/in-design/MEMBERSHIP_SYNC.md` keys a
-person's opt-out on the list address (or Slack channel id), not on a program or
+**List opt-outs are keyed on the list address (owner, Q7).** This is a
+requirement on the membership-sync design, which is still a proposal
+(`docs/in-design/MEMBERSHIP_SYNC.md`, not yet landed); check what it lands as
+before building against it. It keys a person's opt-out on the list address (or Slack channel id), not on a program or
 the chain. Teams reuse their address across years, so an opt-out carries forward
 as the team does; a new address is a new list. The chain only feeds who is
 desired on a list, never whose opt-out applies. Yearly handling is that design's
@@ -488,6 +490,8 @@ the roster gate does.
 ## 9. Build order
 
 Each line is one PR. `[mig]` migration, `[sec]` boundary-only, `[app]` feature.
+Step numbers are fixed IDs, not landing order: step 8 lands between steps 2
+and 5, as it says.
 
 1. `[app]` P9 copy (#156): copy a program, no price.
 2. `[mig]` `Program.previousRunId`, `Program.ongoing` and `ongoingReminderSentAt`, the reservation columns, the two
