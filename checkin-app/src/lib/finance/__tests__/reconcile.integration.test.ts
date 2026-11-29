@@ -309,14 +309,14 @@ describe("forward recovery", () => {
         const { processId } = await makeApplicant({ email: `denied-resolved-${TAG}@ex.com`, status: "ACTIVE", household: "DENIED", paid: true, shopifyOrderId: `${TAG}-denied-resolved-first` });
         orderLineVariantIds.mockResolvedValue([MEMBERSHIP_VARIANT]);
         const scanned = order({ legacyId: oid, noteAttributes: attrs({ Membership_Process_ID: String(processId) }) });
-        ordersChangedSince.mockResolvedValue([scanned]);
+        ordersSyncedAfter.mockResolvedValue([scanned]);
         await runReconcile();
         const raised = await prisma.paymentException.findFirstOrThrow({ where: { kind: "DENIED_HOUSEHOLD_ACTIVITY", processId } });
         expect(raised.shopifyOrderId).toBe(oid);
         await prisma.paymentException.update({ where: { id: raised.id }, data: { status: "RESOLVED", resolvedAt: new Date(), resolutionNote: "Board: refunded by hand" } });
 
         notifyBoard.mockClear();
-        ordersChangedSince.mockResolvedValue([{ ...scanned, updatedAt: new Date() }]);
+        ordersSyncedAfter.mockResolvedValue([{ ...scanned, updatedAt: new Date(), lastSyncedAt: new Date() }]);
         await runReconcile();
         expect(notifyBoard).not.toHaveBeenCalledWith("DENIED_HOUSEHOLD_ACTIVITY", expect.anything(), raised.id);
         const after = await prisma.paymentException.findUniqueOrThrow({ where: { id: raised.id } });
@@ -329,7 +329,7 @@ describe("forward recovery", () => {
         const { processId } = await makeApplicant({ email: `denied-two-${TAG}@ex.com`, status: "ACTIVE", household: "DENIED", paid: true, shopifyOrderId: `${TAG}-denied-two-first` });
         orderLineVariantIds.mockResolvedValue([MEMBERSHIP_VARIANT]);
         const ids = [`${TAG}-denied-two-a`, `${TAG}-denied-two-b`];
-        ordersChangedSince.mockResolvedValue(ids.map((legacyId) => order({ legacyId, noteAttributes: attrs({ Membership_Process_ID: String(processId) }) })));
+        ordersSyncedAfter.mockResolvedValue(ids.map((legacyId) => order({ legacyId, noteAttributes: attrs({ Membership_Process_ID: String(processId) }) })));
 
         await runReconcile();
         const rows = await prisma.paymentException.findMany({ where: { kind: "DENIED_HOUSEHOLD_ACTIVITY", processId }, select: { shopifyOrderId: true } });
