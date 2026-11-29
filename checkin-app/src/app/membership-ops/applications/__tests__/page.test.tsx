@@ -387,6 +387,89 @@ describe("AdminMembershipPage", () => {
         expect(screen.getByText(/waiting on the household's check review/)).toBeInTheDocument();
     });
 
+    describe("cross-links between a household application and its check review", () => {
+        const application = { ...rows[0], kind: "INITIAL" };
+        const named = { ...startedReview(1), attestations: [reviewRow.attestations[0]] };
+        const unnamed = { ...startedReview(1), subjectPerson: null };
+        const lineOf = (link: HTMLElement) => link.closest("p");
+
+        beforeEach(() => {
+            Element.prototype.scrollIntoView = jest.fn();
+        });
+
+        it("names the review a household waits on, and the application the review counts toward", async () => {
+            mockFetchJson({ "/api/membership-ops/applications": { processes: [application, named] } });
+            renderPage();
+            await screen.findByText("Awaiting Family");
+
+            expect(lineOf(screen.getByRole("link", { name: "#7" }))).toHaveTextContent(
+                "Background check — waiting on Person 1's review, #7 (1 of 2 approvals).",
+            );
+            expect(lineOf(screen.getByRole("link", { name: "#1" }))).toHaveTextContent("For: New membership, Awaiting Family, #1");
+            expect(screen.queryByText(/waiting on the household's check review/)).not.toBeInTheDocument();
+        });
+
+        it("says an unnamed review waits for a reviewer to name the person", async () => {
+            mockFetchJson({ "/api/membership-ops/applications": { processes: [application, unnamed] } });
+            renderPage();
+            await screen.findByText("Awaiting Family");
+
+            expect(lineOf(screen.getByRole("link", { name: "#7" }))).toHaveTextContent(
+                "Background check — waiting on a reviewer to name the person, #7.",
+            );
+        });
+
+        it("lists each review a household waits on", async () => {
+            const second = { ...unnamed, id: 9 };
+            mockFetchJson({ "/api/membership-ops/applications": { processes: [application, named, second] } });
+            renderPage();
+            await screen.findByText("Awaiting Family");
+
+            expect(screen.getByRole("link", { name: "#7" })).toBeInTheDocument();
+            expect(screen.getByRole("link", { name: "#9" })).toBeInTheDocument();
+            expect(screen.getAllByRole("link", { name: "#1" })).toHaveLength(2);
+        });
+
+        it("shows no For line on a review that counts toward no open application", async () => {
+            mockFetchJson({ "/api/membership-ops/applications": { processes: [{ ...named, subjectPerson: { id: 50, name: "Person 50", householdId: 1 } }] } });
+            renderPage();
+            await screen.findByText("Person 50");
+
+            expect(screen.queryByText(/For:/)).not.toBeInTheDocument();
+        });
+
+        it("clears a status filter that hides the target, then scrolls to it and highlights it", async () => {
+            search = "status=PENDING_EXTERNAL_ACTION";
+            mockFetchJson({ "/api/membership-ops/applications": { processes: [application, named] } });
+            const { rerender } = renderPage();
+            await screen.findByText("Awaiting Family");
+            expect(screen.queryByText("Person 1")).not.toBeInTheDocument();
+
+            fireEvent.click(screen.getByRole("link", { name: "#7" }));
+            expect(replace).toHaveBeenCalledWith("/membership-ops/applications", { scroll: false });
+            rerender(rewrapped());
+
+            const card = await waitFor(() => {
+                const el = document.getElementById("application-7");
+                expect(el).toHaveAttribute("data-highlighted", "true");
+                return el as HTMLElement;
+            });
+            expect(card.scrollIntoView).toHaveBeenCalled();
+            expect(card).toHaveFocus();
+        });
+
+        it("scrolls to a visible target without touching the filter", async () => {
+            mockFetchJson({ "/api/membership-ops/applications": { processes: [application, named] } });
+            renderPage();
+            await screen.findByText("Awaiting Family");
+
+            fireEvent.click(screen.getByRole("link", { name: "#1" }));
+
+            await waitFor(() => expect(document.getElementById("application-1")).toHaveAttribute("data-highlighted", "true"));
+            expect(replace).not.toHaveBeenCalled();
+        });
+    });
+
     it("clears a still-open check review's approvals, with a reason, as the wrong person", async () => {
         setSession({ id: 99, householdId: 99, isBoardMember: true });
         const fetchMock = mockFetchJson({
