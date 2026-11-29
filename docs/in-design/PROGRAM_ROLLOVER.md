@@ -27,7 +27,7 @@ before the deadline; unconfirmed places are released on it.
 - **Leaders cannot enroll.** `POST api/programs/[id]/participants` admits the
   person, their household lead, the Board, a sysadmin, and Board/Finance with a
   basis; a leader gets 403 ("Program leads cannot manually add participants",
-  `api/programs/[id]/participants/route.ts`).
+  `app/api/programs/[id]/participants/route.ts`).
 - **Claims are rows.** `PENDING` and `ACTIVE` count against capacity
   (`ENROLLED_PARTICIPANT` = status not `WITHDRAWN`, `lib/person/filters.ts:5`),
   under the program row lock (`lockProgramForClaim`, `lib/program/capacity.ts:40`).
@@ -58,7 +58,8 @@ Rules that shape the design (program rules in the rules register):
 
 1. **A run knows the run it follows** (§3).
 2. **The Board starts the next run** with "Start next run": a copy (the P9 copy,
-   #156) plus the link. The copy carries no price. The Board prices it.
+   #156) plus the link. The copy carries no price; the Board enters the new
+   run's price, or marks it free, on the same form.
 3. **The Board switches reservations on** for the run. The Board sets its
    **confirmation deadline**, one date for the whole program, and the leader
    sets its reminder schedule (§4).
@@ -144,11 +145,14 @@ part.
 carries people over.
 
 "Start next run" on a program the Board (or a sysadmin) can edit creates a new
-`Program` in one transaction:
+`Program` in one transaction. Its form asks for the new run's dates and
+price the way the new-program form does: a "Free" checkbox, or the member and
+non-member prices. A free run has both prices null, as on `main`, so the form
+leaves no third "not priced yet" state.
 
 | Copied | Not copied | Reset |
 |---|---|---|
-| name, age band, `orgMemberOnly`, `publiclyVisible`, `maxParticipants`, `announceOnOpen`, `reservationsEnabled`, `ongoing` | prices, Shopify ids and every stock/sale-sweep column, `offSaleAt`, `confirmationDeadline` | `phase = PLANNING`, `enrollmentStatus = CLOSED`, dates and `appliesToYear` from the form, `announcedAt = null`, `ongoingReminderSentAt = null` |
+| name, age band, `orgMemberOnly`, `publiclyVisible`, `maxParticipants`, `announceOnOpen`, `reservationsEnabled`, `ongoing`, `confirmationReminderDays` (to be saved again, Q23) | the previous run's prices (the form sets them), Shopify ids and every stock/sale-sweep column, `offSaleAt`, `confirmationDeadline` | `phase = PLANNING`, `enrollmentStatus = CLOSED`, dates and `appliesToYear` from the form, `announcedAt = null`, `ongoingReminderSentAt = null` |
 | program leader, program administrators, core and ordinary volunteers, as they stand. Nobody is dropped: a lapsed background check or eligibility shows on the audit screen (§4a), never as an automatic removal | | |
 
 New columns on `Program`:
@@ -181,8 +185,9 @@ confirmationRemindersSent    Int[]     @default([])     // days-before already s
       new deadline has already passed and which was never sent — "The
       14-days-before reminder will not be sent." Moving the deadline earlier
       is the usual cause.
-- A run with no price set takes no reservations, so a family always sees the
-  price it would confirm at.
+- Free runs take reservations like priced ones (Summer is free); confirming
+  one makes the place `ACTIVE` (§6). Every run has its price from the form, so
+  a family always sees the price it would confirm at.
 
 **Decided (owner, Q16):** the reminder schedule is set on each program by its
 program leader. A run with reservations switched on cannot be opened for
@@ -286,7 +291,8 @@ model ProgramAdministrator {
 A separate table, not a flag on `ProgramVolunteer`, because an administrator
 need not volunteer, and `isCore` on that table already drives security scope.
 The security boundary gains one claim (`programsAdministered`) and one resolver
-case, used only by the reservation and carry-over routes.
+case, used by the routes §8 opens to administrators (reserve, carry-over,
+unreserve) and by the people picker and roster.
 
 **Decided (owner, Q33):** administrators are on both the program's full team
 list and its mentors-only list, as its leader and core volunteers are. An
@@ -508,8 +514,8 @@ Each line is one PR. `[mig]` migration, `[sec]` boundary-only, `[app]` feature.
    300–500-line feature PR.
 8. `[app]` Household archive refusal for administrators: `archiveRefusal`
    (`lib/household/archiveAction.ts`) refuses while a member is a program
-   administrator of a program in the current or a future membership year, as it
-   already refuses for program volunteers and leaders. It lands after step 2 and
+   administrator of a program in the current or a future membership year,
+   beside its refusals for program volunteers and leaders. It lands after step 2 and
    no later than step 5, so the archive never misses an administrator.
 
 Issue references: step 1 closes #156; the last of steps 2–6 and 8 closes #1248; every
@@ -537,7 +543,7 @@ Numbers are fixed; a settled question is struck, not renumbered.
 | ~~Q14~~ | ~~Emergency contact.~~ **Settled with Q15:** checked at confirmation. | — | — |
 | ~~Q15~~ | ~~A leader creating enrollments.~~ **Decided:** a leader may reserve (including their own household) on a run the Board has switched on; every reservation needs the family's confirmation by the shared deadline. | — | — |
 | ~~Q16~~ | ~~Reminder schedule.~~ **Decided:** set per program by its leader; a run with reservations on cannot open or go on sale until it is set (§4). | — | — |
-| ~~Q17~~ | ~~Who sets the deadline.~~ **Decided:** the Board and the program leader both set it; latest edit stands, no override. **Held by Q28's default:** until the Board answers Q28, only the Board sets it (§4). | — | — |
+| ~~Q17~~ | ~~Who sets the deadline.~~ **Decided:** only the Board (or a sysadmin) sets and moves it while Q28 stands at its default (§4). If the Board answers Q28 yes, the program leader may also set it, latest edit standing, no override. | — | — |
 | ~~Q18~~ | ~~Moving the deadline or switching off.~~ **Decided:** switching off refused while reservations exist; only the Board moves the deadline while any are outstanding; warnings on a past date and on skipped reminders (§4). | — | — |
 | ~~Q19~~ | ~~What a reserved person is.~~ **Decided:** on the roster marked reserved; may check in at the kiosk; may sign up for sessions (§5). | — | — |
 | ~~Q20~~ | ~~Reserving beyond carry-over.~~ **Settled by Q26:** anyone the existing people picker returns; administrators added to it (§5). | — | — |
@@ -561,7 +567,8 @@ Numbers are fixed; a settled question is struck, not renumbered.
 Design for issue #1248 (backlog P25), with the leader-reserves-a-place half of
 #1235 (backlog P2). Every owner question in §10 is settled; two wait on the
 Board (Q28, Q31; B33 and B34 in the Board's question list), and the design
-records the owner's default for each until then: no to both. Paths are under
+records the owner's default for each until then: no to both. Code read at
+`main` `42e828cc5`. Paths are under
 `checkin-app/src/` unless they start with `docs/`.
 
 The P25 backlog entry asks for automatic carry-over of the last run's
