@@ -1,14 +1,15 @@
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import type { Prisma, OrgMembershipProcess } from "@/generated/prisma/client";
-import { certifyPaymentPlan, PaymentError } from "@/lib/membership/payment";
+import { certifyPaymentPlan, yearVariantId, PaymentError } from "@/lib/membership/payment";
+import { applicationStepRefusal, renewalProductMissingMessage } from "@/lib/membership/grantRefusals";
 import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import type { DbClient } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { ensureHouseholdMembership, type HouseholdStatus } from "@/lib/membership/householdStatus";
 import { householdApplicationOpenOrBlockedWhere, createRenewalProcess, liveMembershipYear } from "@/lib/membership/renewal";
 import { orgToday } from "@/lib/appSettings";
-import { NO_MEMBERSHIP_YEAR_REFUSAL } from "@/lib/programYear";
+import { membershipYearLabel, NO_MEMBERSHIP_YEAR_REFUSAL } from "@/lib/programYear";
 
 /**
  * The Board's grant control for one membership year: it either maps a payment
@@ -45,7 +46,8 @@ export function grantMessage(result: GrantResult): string {
     return `${what} ${result.opened ? "opened" : "already open"}: the family completes it, then grant once it reaches payment.`;
 }
 
-const IN_FLIGHT_WHERE: Prisma.OrgMembershipProcessWhereInput = {
+/** The application a grant acts on: the household's newest one matching this. */
+export const grantInFlightWhere: Prisma.OrgMembershipProcessWhereInput = {
     OR: [
         { kind: "INITIAL", status: { in: [...IN_FLIGHT_INITIAL] } },
         { kind: "RENEWAL", status: { in: [...IN_FLIGHT_RENEWAL] } },
@@ -72,17 +74,14 @@ export async function grantMembership(
     const membership = await ensureHouseholdMembership(prisma, householdId);
 
     const existing = await prisma.orgMembershipProcess.findFirst({
-        where: { orgMembershipId: membership.id, ...IN_FLIGHT_WHERE },
+        where: { orgMembershipId: membership.id, ...grantInFlightWhere },
         orderBy: { id: "desc" },
     });
 
     if (existing) {
-        if (existing.status === "PENDING_BG_CLEARANCE") {
-            throw new PaymentError("wrong_phase", "This application is already paid and is waiting for its background check.");
-        }
         // COI is enforced inside certifyPaymentPlan, which also refuses any status but PENDING_PAYMENT.
         if (existing.status !== "PENDING_PAYMENT") {
-            throw new PaymentError("wrong_phase", `The household's application is at ${existing.status}; it can be granted once it reaches payment.`);
+            throw new PaymentError("wrong_phase", applicationStepRefusal(existing.status));
         }
         // The certify row records the reason and the granted year in its own transaction.
         await certifyPaymentPlan(existing.id, actor.actorId, { reason: actor.reason, year, acknowledgeYearMismatch, grant: true });
@@ -111,10 +110,16 @@ async function openingYear(): Promise<number> {
     return liveYear;
 }
 
-/** A lapsed ACTIVE household renews for the live year; one already paid for it has nothing to pay. */
+/**
+ * A lapsed ACTIVE household renews for the live year; one already paid for it has nothing to pay.
+ * The renewal pays for that year, so it opens only while the year has a store product.
+ */
 async function openRenewal(orgMembershipId: number, liveYear: number): Promise<GrantResult> {
     const settled = await prisma.orgMembershipProcess.findFirst({ where: { orgMembershipId, ...settledThisCycleWhere(liveYear) }, select: { id: true } });
     if (settled) throw new PaymentError("wrong_phase", "This household has already paid for the current membership year.");
+    if (!(await yearVariantId(liveYear))) {
+        throw new PaymentError("wrong_phase", renewalProductMissingMessage(membershipYearLabel(liveYear)));
+    }
     const process = await createRenewalProcess(orgMembershipId, liveYear);
     if (!process) throw new PaymentError("wrong_phase", "This household's membership changed while you were looking at it. Reload and try again.");
     return { paid: false, process, opened: true };

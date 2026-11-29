@@ -378,6 +378,21 @@ defineRoute({
     ],
 });
 
+// Each running membership year whose Shopify product families with an unpaid
+// application for that year can't pay through, for the Board's error chip on the
+// applications and membership settings pages. Names a year and a cause, never a
+// household or person, so the grant stops at internal.
+defineRoute({
+    endpoint: 'GET /api/membership-ops/membership-products',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'problems',
+    returns: ['MembershipProductProblem'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:internal', 'public']],
+        ['isBoardMember', ['everyones:internal', 'public']],
+    ],
+});
+
 // Board's volunteer roster: households on volunteer dues + the emails designated
 // ahead of signup. Exposes household leads' addresses and the designated
 // addresses (VolunteerRosterRow.email and VolunteerRosterDesignation.email are
@@ -398,6 +413,40 @@ defineRoute({
     // assembled by the route from OrgMembership, Household, Person,
     // OrgMembershipProcess and VolunteerDesignation.
     returns: ['VolunteerRosterRow'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:pii', 'everyones:internal', 'member', 'public']],
+        ['isBoardMember', ['everyones:pii', 'everyones:internal', 'member', 'public']],
+    ],
+});
+
+// The Roles screen: every person in a live household or holding a role, with
+// their email, role flags, youth flag and Key Volunteer Agreement standing.
+// Sysadmin and board only, the set that grants and revokes roles. 'personal'
+// is granted for isYouth alone; the date of birth it is derived from never
+// leaves.
+defineRoute({
+    endpoint: 'GET /api/roles',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'people',
+    // Bag: { RoleHolder }, assembled by the route from Person, PersonRole and
+    // OrgMembershipProcess.
+    returns: ['RoleHolder'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public']],
+        ['isBoardMember', ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public']],
+    ],
+});
+
+// Grant or revoke one person's roles, or (sysadmin only, checked in the route)
+// their staging access. The target comes from the request body, so the role
+// gate is the whole subject boundary. Returns the target's updated RoleHolder
+// row without isYouth or the agreement standing, so no 'personal' grant.
+defineRoute({
+    endpoint: 'PATCH /api/roles',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'user',
+    // Bag: { RoleHolder }.
+    returns: ['RoleHolder'],
     orderedView: [
         ['isSysadmin',    ['everyones:pii', 'everyones:internal', 'member', 'public']],
         ['isBoardMember', ['everyones:pii', 'everyones:internal', 'member', 'public']],
