@@ -4,7 +4,7 @@ jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 
-import { screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
 import { renderWithProviders, setSession, resetRtl } from "@/test-helpers/rtl";
 import PaymentProblemsPage from "../page";
@@ -488,5 +488,74 @@ describe("finance-ops/payments — payment check after a sync", () => {
 
         expect(lastMessage()).toMatch(/2 order\(s\) couldn't be checked/);
         expect(lastShown()).toMatchObject({ color: "red", autoClose: false });
+    });
+});
+
+describe("finance-ops/payments — load failure", () => {
+    const LOAD_FAILED = "payment-problems-load-failed";
+    const problem = (id: number, familyName: string) => ({
+        id, kind: "MISSING_PAYMENT", severity: "WARN", status: "OPEN", shopifyOrderId: null, processId: null,
+        programId: null, personId: null, detectedAt: OLD_START, familyName, familyEmail: null, programName: null,
+        detail: null, live: null,
+    });
+
+    /** Each GET of the problem rows replies per `loads`, last repeating; every PATCH succeeds. */
+    function mockLoads(loads: GetReply[]) {
+        let i = 0;
+        global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = typeof input === "string" ? input : input.toString();
+            const reply = (status: number, body: unknown) =>
+                ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) }) as Response;
+            if (url.includes("/api/finance-ops/s-read/sync")) return reply(503, {});
+            if (url.match(/\/api\/finance-ops\/payments\/\d+$/) && init?.method === "PATCH") return reply(200, { success: true });
+            if (url.endsWith("/api/finance-ops/payments")) {
+                const l = loads[Math.min(i++, loads.length - 1)];
+                return reply(l.status, l.body ?? {});
+            }
+            return reply(404, {});
+        }) as unknown as typeof fetch;
+    }
+
+    beforeEach(() => (notifications.hide as jest.Mock).mockClear());
+
+    const loadFailedChips = () => shown.mock.calls.filter(([c]) => c.id === LOAD_FAILED).map(([c]) => c);
+
+    it("shows a red chip that stays when the rows fail to load", async () => {
+        mockLoads([{ status: 403, body: { error: "Forbidden" } }]);
+        renderWithProviders(<PaymentProblemsPage />);
+
+        await waitFor(() => expect(loadFailedChips()).toHaveLength(1));
+        expect(loadFailedChips()[0]).toMatchObject({
+            color: "red",
+            autoClose: false,
+            message: "Failed to load payment problems. You may not have access.",
+        });
+        expect(notifications.hide).not.toHaveBeenCalledWith(LOAD_FAILED);
+    });
+
+    it("clears the chip and shows the rows once a later load works", async () => {
+        mockLoads([
+            { status: 200, body: [problem(1, "Rivera")] },
+            { status: 403, body: { error: "Forbidden" } },
+            { status: 200, body: [problem(2, "Okafor")] },
+        ]);
+        renderWithProviders(<PaymentProblemsPage />);
+
+        const acknowledge = await screen.findByRole("button", { name: "Acknowledge" });
+        await act(async () => {
+            fireEvent.click(acknowledge);
+        });
+        await waitFor(() => expect(loadFailedChips()).toHaveLength(1));
+        (notifications.hide as jest.Mock).mockClear();
+
+        fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+        const dialog = await screen.findByRole("dialog");
+        await act(async () => {
+            fireEvent.click(within(dialog).getByRole("button", { name: "Resolve" }));
+        });
+
+        expect(await screen.findByText("Okafor")).toBeInTheDocument();
+        expect(notifications.hide).toHaveBeenCalledWith(LOAD_FAILED);
+        expect(loadFailedChips()).toHaveLength(1);
     });
 });
