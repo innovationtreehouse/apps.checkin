@@ -1,53 +1,20 @@
 "use client";
 
 import { useState, useEffect, useCallback } from 'react';
-import { Badge, Button, Group, Modal, Stack, Text, Textarea } from '@mantine/core';
+import { Stack } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { clearError, errorMessage, HttpError, showError, showSuccess } from '@checkin/component-ui';
 import { api } from '@/lib/api';
 import { AlertBanner } from '@/components/admin/AlertBanner';
-import { DataTable, type DataTableColumn } from '@/components/admin/DataTable';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { FINANCE_TOOL_ROLES } from '@/lib/nav/sections/revenueOps';
-import { relTime } from '@/lib/time';
-import { useOrgTime } from '@/components/TimezoneProvider';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
-import { formatCents } from '@checkin/money';
 import { PageLoader } from "@/components/ui/PageLoader";
 import { MatchAuditPanel } from "@/components/admin/MatchAuditPanel";
-
-// Mirrors the flat shape returned by GET /api/finance-ops/payments.
-type PaymentException = {
-  id: number;
-  kind: string;
-  severity: 'WARN' | 'CRITICAL';
-  status: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
-  shopifyOrderId: string | null;
-  processId: number | null;
-  programId: number | null;
-  personId: number | null;
-  detectedAt: string;
-  familyName: string | null;
-  familyEmail: string | null;
-  programName: string | null;
-  detail: string | null;
-  live: {
-    financialStatus: string | null;
-    totalCents: number;
-    totalRefundedCents: number;
-    cancelledAt: string | null;
-  } | null;
-};
-
-// Mirrors GET /api/finance-ops/s-read/sync. `status` is s-read's enum, read verbatim
-// — treat anything outside the known set as "no longer running" (see isTerminal).
-type SyncRun = {
-  status: string;
-  kind: string;
-  startedAt: string;
-  finishedAt: string | null;
-  error: string | null;
-};
+import type { PaymentException, SyncRun, SyncStatus } from './payments';
+import { PaymentProblemsTable } from './PaymentProblemsTable';
+import { PaymentsSyncHeader } from './PaymentsSyncHeader';
+import { ResolveProblemModal } from './ResolveProblemModal';
 
 // Mirrors POST /api/finance-ops/payments/reconcile.
 type ReconcileRun = { configured: boolean; ordersScanned: number; reversalsRaised: number; failed: number };
@@ -56,9 +23,6 @@ type ReconcileRun = { configured: boolean; ordersScanned: number; reversalsRaise
 // is unwired or unreadable); `{ ok: true, run: null }` means it succeeded and the mirror
 // simply has no runs. Keeping them apart is the whole point — see fetchSyncRun.
 type SyncFetch = { ok: true; run: SyncRun | null } | { ok: false };
-
-// Mirrors GET /api/finance-ops/s-read/sync/status.
-type SyncStatus = { scheduled: SyncRun | null; running: SyncRun | null; laterRepair: SyncRun | null };
 
 // Polling budget after a manual sync: 20 × 6s ≈ 2 minutes. Bounded on purpose —
 // every poll queries the mirror and keeps the scale-to-zero Aurora cluster awake,
@@ -78,24 +42,7 @@ const isTerminal = (status: string) => status !== 'RUNNING';
 // The chip saying the daily check held the lease; a later check that runs clears it.
 const CHECK_HELD_KEY = 'payment-check-held';
 
-/** "12 min ago (completed)". */
-function describeRun(run: SyncRun): string {
-  return `${relTime(run.finishedAt ?? run.startedAt)} (${run.status.toLowerCase()})`;
-}
-
-/** A running daily read's line, the last finished daily read's line, then a repair's line when one finished after it. */
-function describeSyncStatus({ scheduled, running, laterRepair }: SyncStatus): string[] {
-  const lines = running ? [`Daily Shopify read running, started ${relTime(running.startedAt)}.`] : [];
-  lines.push(`Last daily Shopify read: ${scheduled ? describeRun(scheduled) : 'never'}.`);
-  if (laterRepair) {
-    const who = laterRepair.kind === 'BACKFILL' ? 'Backfilled' : 'Repaired by a sysadmin';
-    lines.push(`${who} ${describeRun(laterRepair)}.`);
-  }
-  return lines;
-}
-
 export default function PaymentProblemsPage() {
-  const { formatDateTime } = useOrgTime();
   const { ready, loading: authLoading } = useRequireRole(FINANCE_TOOL_ROLES);
 
   const [rows, setRows] = useState<PaymentException[]>([]);
@@ -298,138 +245,36 @@ export default function PaymentProblemsPage() {
 
   if (!ready) return null;
 
-  const columns: DataTableColumn<PaymentException>[] = [
-    {
-      header: 'Severity',
-      sortBy: (row) => row.severity,
-      render: (row) => (
-        <Badge color={row.severity === 'CRITICAL' ? 'red' : 'yellow'} variant="light">
-          {row.severity}
-        </Badge>
-      ),
-    },
-    {
-      header: 'Problem',
-      sortBy: (row) => row.kind,
-      render: (row) => (
-        <>
-          <Text fw={500}>{row.kind.replace(/_/g, ' ')}</Text>
-          {row.programName && <Text size="sm" c="dimmed">{row.programName}</Text>}
-          {row.detail && <Text size="sm" c="dimmed">{row.detail}</Text>}
-        </>
-      ),
-    },
-    {
-      header: 'Family',
-      sortBy: (row) => row.familyName?.toLowerCase() ?? row.familyEmail?.toLowerCase() ?? '',
-      render: (row) => (
-        <>
-          <Text fw={500}>{row.familyName ?? '—'}</Text>
-          {row.familyEmail && <Text size="sm" c="dimmed">{row.familyEmail}</Text>}
-        </>
-      ),
-    },
-    {
-      header: 'Live payment',
-      render: (row) =>
-        row.live ? (
-          <>
-            <Text size="sm">{row.live.financialStatus ?? 'unknown'}</Text>
-            <Text size="sm" c="dimmed">
-              {formatCents(row.live.totalCents)}
-              {row.live.totalRefundedCents > 0 && ` (−${formatCents(row.live.totalRefundedCents)} refunded)`}
-              {row.live.cancelledAt && ' · cancelled'}
-            </Text>
-          </>
-        ) : (
-          <Text size="sm" c="dimmed">{row.shopifyOrderId ? `Order ${row.shopifyOrderId}` : 'No order'}</Text>
-        ),
-    },
-    {
-      header: 'Detected',
-      sortBy: (row) => row.detectedAt,
-      render: (row) => <Text size="sm" c="dimmed">{formatDateTime(row.detectedAt)}</Text>,
-    },
-    {
-      header: 'Actions',
-      align: 'right',
-      render: (row) => (
-        <Group justify="flex-end" gap="xs" wrap="nowrap">
-          {row.status === 'OPEN' && (
-            <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => patch(row.id, 'acknowledge')}>
-              Acknowledge
-            </Button>
-          )}
-          <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => handleResolve(row)}>
-            Resolve
-          </Button>
-        </Group>
-      ),
-    },
-  ];
-
   return (
     <Stack>
-      <Group justify="space-between" align="flex-start" wrap="nowrap">
-        <Text c="dimmed">
-          Reconciler-detected Shopify payment problems awaiting board review. Nothing here is changed
-          automatically — acknowledge to mark a problem as seen, or resolve once you&apos;ve handled it
-          (e.g. in Shopify or on the membership record).
-        </Text>
-        <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
-          {checkOwed && (
-            <Button variant="light" onClick={refreshProblems} loading={checking} disabled={syncing}>
-              Run the payment check
-            </Button>
-          )}
-          <Button variant="light" onClick={triggerSync} loading={syncing} disabled={checking}>
-            Sync Shopify now
-          </Button>
-        </Group>
-      </Group>
-
-      <Text size="sm" c="dimmed">
-        Shopify data syncs automatically once a day. If you&apos;ve just changed something in Shopify
-        and want it reflected here sooner, sync now.
-      </Text>
-      {syncStatus && describeSyncStatus(syncStatus).map((line) => (
-        <Text key={line} size="sm" c="dimmed">{line}</Text>
-      ))}
+      <PaymentsSyncHeader
+        checkOwed={checkOwed}
+        checking={checking}
+        syncing={syncing}
+        syncStatus={syncStatus}
+        onRunCheck={refreshProblems}
+        onSync={triggerSync}
+      />
 
       <AlertBanner message={message} tone="error" />
 
-      <DataTable
-        columns={columns}
+      <PaymentProblemsTable
         rows={rows}
-        getRowKey={(row) => row.id}
-        emptyMessage="No open payment problems."
+        busyId={busyId}
+        onAcknowledge={(id) => patch(id, 'acknowledge')}
+        onResolve={handleResolve}
       />
 
       <MatchAuditPanel />
 
-      <Modal
+      <ResolveProblemModal
         opened={resolveOpened}
         onClose={closeResolve}
-        title={<Text span fw={700} fz="lg">Resolve Payment Problem</Text>}
-        centered
-      >
-        <Text mb="sm">
-          Mark this {pendingResolve?.kind.replace(/_/g, ' ').toLowerCase()} problem as resolved. Add a note
-          describing what was done.
-        </Text>
-        <Textarea
-          value={note}
-          onChange={(e) => setNote(e.currentTarget.value)}
-          placeholder="What did you do to resolve this? (optional)"
-          autosize
-          minRows={3}
-          mb="lg"
-        />
-        <Group justify="flex-end">
-          <Button variant="default" onClick={closeResolve}>Cancel</Button>
-          <Button onClick={confirmResolve}>Resolve</Button>
-        </Group>
-      </Modal>
+        problemKind={pendingResolve?.kind}
+        note={note}
+        onNoteChange={setNote}
+        onConfirm={confirmResolve}
+      />
     </Stack>
   );
 }
