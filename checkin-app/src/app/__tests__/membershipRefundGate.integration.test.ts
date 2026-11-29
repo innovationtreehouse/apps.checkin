@@ -86,6 +86,7 @@ describe('a refunded order never activates', () => {
     beforeAll(async () => {
         await wipe();
         restorePolicy = await setBgRecheckPolicy();
+        await prisma.boardSettings.update({ where: { id: 1 }, data: { boardEmailAddress: `board-list-${TAG}@example.com` } });
         revA = await makePerson('RevA', { isBackgroundCheckReviewer: true });
         revB = await makePerson('RevB', { isBackgroundCheckReviewer: true });
         board = await makePerson('Board', { isBoardMember: true });

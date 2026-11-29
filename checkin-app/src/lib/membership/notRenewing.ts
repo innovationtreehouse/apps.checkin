@@ -4,7 +4,7 @@ import type { TxClient } from "@/lib/db-client";
 import { ServiceError } from "@checkin/component-kit";
 import { config } from "@/lib/config";
 import { personActor } from "@/lib/auditActor";
-import { emailBoardMembers } from "@/lib/emailRecipients";
+import { emailList } from "@/lib/emailRecipients";
 import { isYouth } from "@/lib/time";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { RENEWAL_UNDERWAY, settledThisCycleWhere } from "@/lib/membership/lifecycle";
@@ -114,12 +114,12 @@ export async function markNotRenewing(personId: number, now = new Date()) {
 
     if (changed) {
         const household = await prisma.household.findUnique({ where: { id: lead.householdId }, select: { name: true } });
-        await emailBoardMembers("board.notRenewing", {
+        await emailList("board", "board.notRenewing", {
             householdName: household?.name ?? `#${lead.householdId}`,
             personName: lead.name,
             year: membershipYearLabel(year),
             actionLink: `${config.baseUrl()}/membership-ops/households/${lead.householdId}`,
-        }, "Not-renewing board ping failed:");
+        });
     }
     return membership;
 }

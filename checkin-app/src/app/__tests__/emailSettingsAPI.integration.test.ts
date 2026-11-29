@@ -106,35 +106,11 @@ describe('Email sender-identity settings API', () => {
         expect(s.emailReplyToAddress).toBeNull();
     });
 
-    it('GET returns scholarshipNotifyEmail', async () => {
+    it('GET omits the scholarship notify list', async () => {
         asBoard(boardId);
         const res = await EMAIL_GET(jsonReq('GET'));
         expect(res.status).toBe(200);
-        expect((await res.json()).settings).toHaveProperty('scholarshipNotifyEmail');
-    });
-
-    it('PUT round-trips a valid scholarshipNotifyEmail comma-list', async () => {
-        asBoard(boardId);
-        const put = await EMAIL_PUT(jsonReq('PUT', { scholarshipNotifyEmail: 'finance@example.org, board@example.org' }));
-        expect(put.status).toBe(200);
-        expect((await put.json()).settings.scholarshipNotifyEmail).toBe('finance@example.org, board@example.org');
-    });
-
-    it('rejects a malformed scholarshipNotifyEmail and keeps the previous value', async () => {
-        asBoard(boardId);
-        await EMAIL_PUT(jsonReq('PUT', { scholarshipNotifyEmail: 'finance@example.org' }));
-        const bad = await EMAIL_PUT(jsonReq('PUT', { scholarshipNotifyEmail: 'not-an-email' }));
-        expect(bad.status).toBe(400);
-        const after = (await (await EMAIL_GET(jsonReq('GET'))).json()).settings;
-        expect(after.scholarshipNotifyEmail).toBe('finance@example.org');
-    });
-
-    it('blank scholarshipNotifyEmail clears to null', async () => {
-        asBoard(boardId);
-        await EMAIL_PUT(jsonReq('PUT', { scholarshipNotifyEmail: 'finance@example.org' }));
-        const cleared = await EMAIL_PUT(jsonReq('PUT', { scholarshipNotifyEmail: '' }));
-        expect(cleared.status).toBe(200);
-        expect((await cleared.json()).settings.scholarshipNotifyEmail).toBeNull();
+        expect((await res.json()).settings).not.toHaveProperty('scholarshipNotifyEmail');
     });
 
     it('PUT round-trips the scholarship ACK subject + both bodies', async () => {

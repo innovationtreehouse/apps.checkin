@@ -1,7 +1,7 @@
 import prisma from "@/lib/prisma";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
-import { emailBoardMembers } from "@/lib/emailRecipients";
+import { emailList } from "@/lib/emailRecipients";
 import { orgToday } from "@/lib/appSettings";
 import { reportShopifyFailure } from "@/lib/shopify/client";
 import { setProgramProductOffSale } from "@/lib/shopify/stock";
@@ -129,12 +129,12 @@ async function notifyUnpaidClaims(now: Date): Promise<number> {
             data: { unpaidClaimsNotifiedAt: now },
         });
         if (count === 0 || program.participants.length === 0) continue;
-        const delivered = await emailBoardMembers("board.unpaidClaims", {
+        const delivered = await emailList("board", "board.unpaidClaims", {
             programName: program.name,
             names: program.participants.map((p) => p.person.name ?? "Unnamed").join("\n"),
             actionLink: `${config.baseUrl()}/program-ops/programs/${program.id}`,
-        }, "Unpaid-claims board ping failed:");
-        if (delivered === 0) {
+        });
+        if (!delivered) {
             await prisma.program.updateMany({
                 where: { id: program.id, unpaidClaimsNotifiedAt: now },
                 data: { unpaidClaimsNotifiedAt: null },

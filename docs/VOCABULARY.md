@@ -115,9 +115,9 @@ Rules:
   "this household asked for help with a fee" and is set by a scholarship request too.
   Which ask it was lives in `scholarshipRequestKind` (`SCHOLARSHIP` / `PAYMENT_PLAN` /
   `UNSURE`, null on requests predating the column). Granted terms stay out of the app.
-- **Scholarship Review Team** — the board-designated recipients of scholarship / payment-plan
-  request notifications (`BoardSettings.scholarshipNotifyEmail`; falls back to all board members
-  when unset). The canonical UI/copy term — **retire "Finance Committee"** for this concept.
+- **Scholarship Review Team** — the recipients of scholarship / payment-plan request
+  notifications: the finance list (`BoardSettings.financeAlertEmailAddress`). Unset, nothing is
+  sent. The canonical UI/copy term — **retire "Finance Committee"** for this concept.
 
 **Bucket vs account** (two separate QuickBooks dimensions). Every booked line has an account; a line has a bucket only when it belongs to one. General income and organization-level gifts book with no bucket, so with no Class:
 - **Bucket** — a budget that spending, income or a gift is booked to; posts under its **QuickBooks Class** (`quickBooksClassId`, empty until finance sets it, and lines in a bucket without one wait). Answers *whose budget*. `BudgetOwner`. Buckets are created and mapped to a Class on **Budgets**; a line is assigned to one on the expense's **Assign bucket** step or by **Part Buckets** (expenses), on **Item Categories** (income), and on the donation **Unassigned** and **In-kind Queue** screens (gifts). Retire "budget owner" in UI copy.

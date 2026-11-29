@@ -21,6 +21,7 @@ jest.mock("@/lib/prisma", () => ({
 }));
 jest.mock("@/lib/cronRuns", () => ({ getCronJobStatuses: jest.fn() }));
 jest.mock("@/lib/email-templates/send", () => ({ sendTemplated: jest.fn() }));
+jest.mock("@/lib/logger", () => ({ ...jest.requireActual("@/lib/logger"), logBackendError: jest.fn() }));
 jest.mock("@checkin/receipt", () => ({ stuckItems: jest.fn(), problemNotices: jest.fn(), retryStuckItem: jest.fn() }));
 jest.mock("@checkin/expense", () => ({ stuckItems: jest.fn(), retryStuckItem: jest.fn() }));
 jest.mock("@checkin/bulk-donation", () => ({ stuckItems: jest.fn(), retryStuckItem: jest.fn(), getOrgId: jest.fn(), manualInKindService: { loadInventory: jest.fn() } }));
@@ -75,7 +76,7 @@ beforeEach(() => {
     prisma.orgMembershipProcess.findMany = jest.fn().mockResolvedValue([]);
     prisma.clearanceStepFailure.findMany = jest.fn().mockResolvedValue([]);
     countEmailFailures.mockResolvedValue(0);
-    findSettings.mockResolvedValue({ alertEmailAddress: "alerts@example.org", boardEmailAddress: "board@example.org" });
+    findSettings.mockResolvedValue({ financeAlertEmailAddress: "finance@example.org", sysadminEmailAddress: "sysadmins@example.org", boardEmailAddress: "board@example.org" });
     jest.mocked(getCronJobStatuses).mockResolvedValue([{ job: "nightly", lastSuccessAt: hoursAgo(1), stale: false }]);
     jest.mocked(sendTemplated).mockResolvedValue(true);
     currentPostingWarnings.mockResolvedValue([]);
@@ -424,7 +425,7 @@ describe("sendProblemsDigest", () => {
     it("emails the calling run's own failures, which no run record holds yet", async () => {
         await sendProblemsDigest(NOW, ["Nightly close could not check out visit 7, person 3"]);
 
-        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["alerts@example.org"]);
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
         expect(digestCtx().items).toBe("Nightly close could not check out visit 7, person 3");
     });
 
@@ -459,7 +460,7 @@ describe("sendProblemsDigest", () => {
         const [key, to] = jest.mocked(sendTemplated).mock.calls[0];
         const ctx = digestCtx();
         expect(key).toBe("ops.problemsDigest");
-        expect(to).toBe("alerts@example.org");
+        expect(to).toBe("sysadmins@example.org");
         expect(ctx.count).toBe("1");
         expect(ctx.items).toContain("old");
         expect(ctx.items).not.toContain("new");
@@ -470,7 +471,7 @@ describe("sendProblemsDigest", () => {
 
         await sendProblemsDigest(NOW);
 
-        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["alerts@example.org"]);
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
         expect(digestCtx().items).toBe("Receipt reading failed 3 times in the last day");
         expect(jest.mocked(sendTemplated).mock.calls).toHaveLength(1);
     });
@@ -480,7 +481,7 @@ describe("sendProblemsDigest", () => {
 
         await sendProblemsDigest(NOW);
 
-        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["alerts@example.org"]);
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
         expect(digestCtx().items).toBe("Emails failed to send: 1 in the last day");
     });
 
@@ -491,7 +492,7 @@ describe("sendProblemsDigest", () => {
 
         await sendProblemsDigest(NOW);
 
-        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["alerts@example.org"]);
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
         expect(digestCtx().items).toBe("Could not read the stuck items in gifts.\nFailed email sends could not be counted.");
     });
 
@@ -500,7 +501,7 @@ describe("sendProblemsDigest", () => {
 
         await sendProblemsDigest(NOW);
 
-        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["alerts@example.org", "board@example.org"]);
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
     });
 
     it("counts a job that has not run on time", async () => {
@@ -519,7 +520,7 @@ describe("sendProblemsDigest", () => {
 
         await sendProblemsDigest(NOW);
 
-        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["alerts@example.org"]);
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
         expect(digestCtx().items).toMatch(/^Scheduled job reconcile-shopify: last run reported failures, /);
         expect(digestCtx().items).not.toContain("item(s) failed");
     });
@@ -560,8 +561,8 @@ describe("sendProblemsDigest", () => {
         expect(digestCtx().items).toMatch(/^Scheduled job nightly: last ran /);
     });
 
-    it("an unset address sends nothing, with no fallback", async () => {
-        findSettings.mockResolvedValue({ alertEmailAddress: " ", boardEmailAddress: null });
+    it("an unset list sends nothing, with no fallback to another list", async () => {
+        findSettings.mockResolvedValue({ financeAlertEmailAddress: "finance@example.org", sysadminEmailAddress: " ", boardEmailAddress: null });
         expense.stuckItems.mockResolvedValue([{ id: "e1", step: "intake", href: null, failedAt: hoursAgo(20 * 24) }]);
 
         await sendProblemsDigest(NOW);

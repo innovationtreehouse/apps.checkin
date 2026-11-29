@@ -6,7 +6,7 @@ import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { correctCloseTime } from "@/lib/attendance/close";
 import { editSignificance, deleteSignificance } from "@/lib/visit/significance";
 import { visitSubject } from "@/lib/visit/scope";
-import { emailBoardMembers } from "@/lib/emailRecipients";
+import { emailList } from "@/lib/emailRecipients";
 import { logBackendError } from "@/lib/logger";
 import { formatDateTime } from "@/lib/time";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
@@ -33,7 +33,7 @@ async function loadEditableVisit(id: number, actorId: number) {
 function flagBoard(kind: "edit" | "delete", visitId: number, actorName: string, byProxy: boolean, score: number, detail: string) {
     // Fire-and-forget (errors logged and swallowed inside the helper): the
     // flag is oversight, never a gate on the member's response.
-    void emailBoardMembers("attendance.selfCorrectionFlag", {
+    void emailList("board", "attendance.selfCorrectionFlag", {
         scope: byProxy ? "household" : "self",
         change: kind,
         visitId: String(visitId),
@@ -42,7 +42,7 @@ function flagBoard(kind: "edit" | "delete", visitId: number, actorName: string, 
         whose: byProxy ? "a household member's" : "one of their own",
         score: String(score),
         detail,
-    }, "Self-correction board flag failed:");
+    });
 }
 
 export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]', async ({ req, auth, params }) => {

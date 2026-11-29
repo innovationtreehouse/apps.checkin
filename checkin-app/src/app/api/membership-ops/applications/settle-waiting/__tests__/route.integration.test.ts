@@ -12,7 +12,7 @@ import { POST } from '../route';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
-jest.mock('@/lib/emailRecipients', () => ({ ...jest.requireActual('@/lib/emailRecipients'), emailBoardMembers: jest.fn().mockResolvedValue(1) }));
+jest.mock('@/lib/emailRecipients', () => ({ ...jest.requireActual('@/lib/emailRecipients'), emailList: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
     recordUnreportedReversalOnProcess: jest.fn().mockResolvedValue(undefined),

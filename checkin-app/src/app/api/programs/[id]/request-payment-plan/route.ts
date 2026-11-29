@@ -197,7 +197,6 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             await notifyReviewTeam(
                 "scholarship.programReview",
                 { personName, programName, requestKind: scholarshipRequestKindLabel(kind), actionLink: `${base}/finance-ops/payment-plan` },
-                "Scholarship review-team notify failed (program request):",
             );
             // A participant with no household can't have leads to ack — skip the
             // ack, review-team notify above still fired.
