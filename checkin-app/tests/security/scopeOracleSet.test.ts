@@ -66,6 +66,7 @@ const ORACLES = [
     'mail-alias-routes.test.ts',
     'member-tier.test.ts',
     'membership-application-strip.test.ts',
+    'membership-ops-reads.test.ts',
     'payment-plans-strip.test.ts',
     'private-read-refusals.test.ts',
     'problems-dismiss-route.test.ts',
