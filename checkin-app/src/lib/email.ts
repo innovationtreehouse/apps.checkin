@@ -44,6 +44,7 @@ export function createSendGate(minGapMs: number): () => Promise<void> {
 /** Resend's API rate limit; the gate is per process. */
 export const EMAIL_SENDS_PER_SECOND = 2;
 const waitForSendSlot = createSendGate(1000 / EMAIL_SENDS_PER_SECOND);
+const RATE_LIMIT_RETRY_MS = 1000;
 
 /** Stand-in shown on /dev/sent-mail when no sender is configured. */
 const UNCONFIGURED_FROM = '(no From configured)';
@@ -84,15 +85,22 @@ export async function sendEmail(to: string, rawSubject: string, html: string, he
     }
 
     try {
-        await waitForSendSlot();
-        const { error } = await resend.emails.send({
+        const message = {
             from,
             to,
             subject,
             html,
             ...(replyTo ? { replyTo } : {}),
             ...(headers ? { headers } : {}),
-        });
+        };
+        await waitForSendSlot();
+        let { error } = await resend.emails.send(message);
+        if (error?.name === 'rate_limit_exceeded') {
+            // Resend's rate window is one second: wait it out, then retry once.
+            await new Promise((r) => setTimeout(r, RATE_LIMIT_RETRY_MS));
+            await waitForSendSlot();
+            ({ error } = await resend.emails.send(message));
+        }
 
         if (error) {
             console.error(`[Email Error] Failed to send to ${to}:`, error);
