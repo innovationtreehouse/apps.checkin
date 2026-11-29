@@ -165,7 +165,8 @@ async function cancelEvents(tx: TxClient, actorId: number, events: Event[]): Pro
                     arrivedVia: v.arrivedVia, departedVia: v.departedVia,
                     associatedEventId: v.associatedEventId
                 },
-                newData: { associatedEventId: null, type: "event_cancelled" },
+                // An unlink moves no time, so it scores 0 and never flags.
+                newData: { associatedEventId: null, type: "event_cancelled", significance: editSignificance(v, v) },
             }))
         });
     }
@@ -303,7 +304,11 @@ export async function manualEditAttendance(
                             arrivedVia: v.arrivedVia, departedVia: v.departedVia,
                             associatedEventId: eventId
                         },
-                        newData: { associatedEventId: null, type: "lead_attendance_correction", status: "Absent" },
+                        // An unlink moves no time, so it scores 0 and never flags.
+                        newData: {
+                            associatedEventId: null, type: "lead_attendance_correction", status: "Absent",
+                            significance: editSignificance(v, v),
+                        },
                     }))
                 });
             }
