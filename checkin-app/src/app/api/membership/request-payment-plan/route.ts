@@ -61,6 +61,7 @@ export const POST = withAuth({}, async (req, auth) => {
             { householdId: String(householdId), requestKind: scholarshipRequestKindLabel(kind), actionLink: `${base}/finance-ops/membership-payment-plan` },
         );
 
+        // Responses carry only success: the process row holds @sensitivity:internal zoho and shopify ids.
         if (process.isPaymentPlanRequested) {
             // A repeat with a new kind corrects the kind and tells the review team; anything else changes nothing.
             if (!kind || kind === process.scholarshipRequestKind) return NextResponse.json({ success: true });
