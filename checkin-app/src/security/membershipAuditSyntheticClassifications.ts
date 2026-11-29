@@ -1,6 +1,6 @@
 /**
  * Non-Prisma response models the membership audit lists and the caller's own
- * membership reads ship through handler() (the catalogSyntheticClassifications.ts
+ * renewal read ship through handler() (the catalogSyntheticClassifications.ts
  * pattern). They keep each route's wire shape and list only the fields that
  * leave.
  *
@@ -16,12 +16,6 @@
  * household no lead has claimed, or one with no lead, Household's id and name
  * (or a member's name standing in for it), and its `members` with an email.
  *
- * MembershipPaymentLink — GET /api/membership/payment: the fee the household
- * pays (`amountCents`, one of BoardSettings' `public` fee columns), the finance
- * contact address (BoardSettings' `public` financeContactEmail), and the
- * Shopify `checkoutUrl`, `internal` because it embeds the volunteer-family
- * discount code, BoardSettings' `internal` volunteerFamilyDiscountCode.
- *
  * RenewalStatus — GET /api/membership/renewal-status: whether the caller's
  * household has a renewal awaiting confirmation (`renewalDue`, read from
  * OrgMembershipProcess' `internal` status), its due date (`dueDate`, from the
@@ -30,8 +24,8 @@
  * notRenewingYear).
  *
  * None of these models is row-scoped: the views that read them grant
- * `everyones` tokens, and the two membership reads answer only about the
- * caller's own household.
+ * `everyones` tokens, and the renewal read answers only about the caller's
+ * own household.
  *
  * Hand-authored, not generated: this describes an API response, not a table.
  * This is a security-boundary artifact — changes ship in a boundary PR.
@@ -50,11 +44,6 @@ export const classifications = {
   UnclaimedHousehold: {
     id: "public",
     name: "public",
-  },
-  MembershipPaymentLink: {
-    amountCents: "public",
-    checkoutUrl: "internal",
-    financeContactEmail: "public",
   },
   RenewalStatus: {
     renewalDue: "internal",

@@ -1272,26 +1272,6 @@ defineRoute({
     ],
 });
 
-// The caller's membership fee, checkout link and finance contact. Admits a
-// household lead, a sysadmin or the board. The route body still refuses a
-// caller with no household who is not on the board, which this gate cannot
-// express. The link embeds the volunteer-family discount code, so the view
-// reaches `internal`; the handler answers only for the caller's own household.
-const MEMBERSHIP_PAYMENT_TOKENS = ['everyones:internal', 'public'] as const;
-
-defineRoute({
-    endpoint: 'GET /api/membership/payment',
-    authorize: 'household-lead',
-    envelope: null,
-    // Bag: { MembershipPaymentLink }.
-    returns: ['MembershipPaymentLink'],
-    orderedView: [
-        ['isBoardMember', MEMBERSHIP_PAYMENT_TOKENS],
-        ['isSysadmin',    MEMBERSHIP_PAYMENT_TOKENS],
-        ['householdLead', MEMBERSHIP_PAYMENT_TOKENS],
-    ],
-});
-
 // The login-time renewal banner: whether the caller's household has a renewal
 // awaiting confirmation, when it is due and whether the household said it
 // won't renew. Any session is admitted and the handler reads only the caller's

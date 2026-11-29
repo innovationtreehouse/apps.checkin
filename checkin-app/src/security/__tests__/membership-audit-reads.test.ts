@@ -3,7 +3,7 @@
  */
 /**
  * Admission and view for the membership audit lists and the caller's own
- * membership fee and renewal reads (registry.ts). Each case sends a request
+ * renewal read (registry.ts). Each case sends a request
  * through handler() with the real authenticateRequest; only next-auth's
  * getServerSession is stubbed (jest.setup.js mocks it). A refused caller never
  * reaches the impl.
@@ -19,7 +19,6 @@ const mockSession = getServerSession as jest.MockedFunction<typeof getServerSess
 
 const MISSING_CONTACT = 'GET /api/membership-audit/households-missing-contact';
 const UNCLAIMED = 'GET /api/membership-audit/unclaimed-households';
-const PAYMENT = 'GET /api/membership/payment';
 const RENEWAL = 'GET /api/membership/renewal-status';
 
 type Flag = 'isFinance' | 'isBoardMember' | 'isInventoryManager' | 'isSysadmin' | 'isOperations' | 'isKeyholder' | 'isBackgroundCheckReviewer';
@@ -136,48 +135,6 @@ describe('household contact rows', () => {
                 expect([model, field, tierOf(model, field)]).toEqual([model, field, tierOf('Household', field)]);
             }
         }
-    });
-});
-
-describe(PAYMENT, () => {
-    const link = { amountCents: 12000, checkoutUrl: 'https://store.test/cart/1:1?discount=VOL', financeContactEmail: 'finance@x.test' };
-
-    it.each([
-        ['a household lead', { householdId: 7, householdLead: true }],
-        ['a sysadmin', { householdId: 7, isSysadmin: true }],
-        ['BOARD', { isBoardMember: true }],
-    ] as const)('lets %s read the fee and checkout link', async (_who, claims) => {
-        const { res } = await call(PAYMENT, claims, { MembershipPaymentLink: link });
-        expect(res.status).toBe(200);
-        expect(await res.json()).toEqual(link);
-    });
-
-    it.each([
-        ['a household member who is not a lead', { householdId: 7, householdLead: false }],
-        ['a keyholder', { householdId: 7, isKeyholder: true }],
-        ['FINANCE', { householdId: 7, isFinance: true }],
-        ['an operations volunteer', { householdId: 7, isOperations: true }],
-        ['a person with no household', {}],
-    ] as const)('403s %s without running the impl', async (_who, claims) => {
-        const { res, impl } = await call(PAYMENT, claims, { MembershipPaymentLink: link });
-        expect(res.status).toBe(403);
-        expect(impl).not.toHaveBeenCalled();
-    });
-
-    it('401s a signed-out caller', async () => {
-        const { res, impl } = await call(PAYMENT, null, { MembershipPaymentLink: link });
-        expect(res.status).toBe(401);
-        expect(impl).not.toHaveBeenCalled();
-    });
-
-    it('refuses a kiosk', async () => {
-        expect(await admitsKiosk(PAYMENT)).toBe(false);
-    });
-
-    it('keeps the checkout link at the discount code tier and the amounts at the fee tier', () => {
-        expect(tierOf('MembershipPaymentLink', 'checkoutUrl')).toBe(tierOf('BoardSettings', 'volunteerFamilyDiscountCode'));
-        expect(tierOf('MembershipPaymentLink', 'amountCents')).toBe(tierOf('BoardSettings', 'standardMembershipFeeCents'));
-        expect(tierOf('MembershipPaymentLink', 'financeContactEmail')).toBe(tierOf('BoardSettings', 'financeContactEmail'));
     });
 });
 
