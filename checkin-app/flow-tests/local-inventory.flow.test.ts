@@ -9,11 +9,20 @@ import { loginAs, api, type Session } from "./helpers";
 const VIEWER = "boardmember@example.com";
 const MANAGER = "inventory.manager@example.com";
 const NON_VIEWER = "parent.family@example.com";
+/** A catalog viewer through the keyholder role, which is not one of the receiving roles. */
+const STOCK_VIEWER = "keyholder1@example.com";
 
 const VIEWER_READS = [
   "/api/inventory/locations",
   "/api/inventory/org-items",
   "/api/inventory/org-items/count",
+  "/api/inventory/receive-queue",
+  "/api/inventory/inventory-log",
+  "/api/inventory/inventory-log/count",
+  "/api/inventory/received-inventory-deltas",
+  "/api/inventory/received-inventory-deltas/count",
+];
+const RECEIVING_READS = [
   "/api/inventory/receive-queue",
   "/api/inventory/inventory-log",
   "/api/inventory/inventory-log/count",
@@ -81,6 +90,14 @@ describe("local inventory — route auth", () => {
     }
     for (const path of MANAGER_READS) {
       expect([path, (await api(viewer, path)).status]).toEqual([path, 403]);
+    }
+  });
+
+  it("serves the stock reads to a catalog viewer outside the receiving roles and denies receiving", async () => {
+    const viewer = await loginAs(STOCK_VIEWER);
+    for (const path of VIEWER_READS) {
+      const expected = RECEIVING_READS.includes(path) ? 403 : 200;
+      expect([path, (await api(viewer, path)).status]).toEqual([path, expected]);
     }
   });
 
