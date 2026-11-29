@@ -1,11 +1,5 @@
 # Program rollover and leader reservations
 
-Design for issue #1248 (backlog P25), with the leader-reserves-a-place half of
-#1235 (backlog P2). Every owner question in §10 is settled; two wait on the
-Board (Q28, Q31; B33 and B34 in the Board's question list), and the design records the owner's default for each until
-then: no to both. Code read at `main` `8858af535`. Paths are under
-`checkin-app/src/` unless they start with `docs/`.
-
 ## Problem
 
 Some programs run in a line of segments, year after year, with mostly the same
@@ -32,7 +26,8 @@ before the deadline; unconfirmed places are released on it.
 - **No copy.** P9 / #156 ("Copy a Program") is open with no code.
 - **Leaders cannot enroll.** `POST api/programs/[id]/participants` admits the
   person, their household lead, the Board, a sysadmin, and Board/Finance with a
-  basis; a leader gets 403 (`participants/route.ts:84`).
+  basis; a leader gets 403 ("Program leads cannot manually add participants",
+  `api/programs/[id]/participants/route.ts`).
 - **Claims are rows.** `PENDING` and `ACTIVE` count against capacity
   (`ENROLLED_PARTICIPANT` = status not `WITHDRAWN`, `lib/person/filters.ts:5`),
   under the program row lock (`lockProgramForClaim`, `lib/program/capacity.ts:40`).
@@ -153,7 +148,7 @@ carries people over.
 
 | Copied | Not copied | Reset |
 |---|---|---|
-| name, age band, `orgMemberOnly`, `publiclyVisible`, `maxParticipants`, `announceOnOpen`, `reservationsEnabled`, `ongoing` | prices, Shopify ids and every stock/sale-sweep column, `offSaleAt`, `confirmationDeadline` | `phase = PLANNING`, `enrollmentStatus = CLOSED`, dates and `appliesToYear` from the form, `announcedAt = null` |
+| name, age band, `orgMemberOnly`, `publiclyVisible`, `maxParticipants`, `announceOnOpen`, `reservationsEnabled`, `ongoing` | prices, Shopify ids and every stock/sale-sweep column, `offSaleAt`, `confirmationDeadline` | `phase = PLANNING`, `enrollmentStatus = CLOSED`, dates and `appliesToYear` from the form, `announcedAt = null`, `ongoingReminderSentAt = null` |
 | program leader, program administrators, core and ordinary volunteers, as they stand. Nobody is dropped: a lapsed background check or eligibility shows on the audit screen (§4a), never as an automatic removal | | |
 
 New columns on `Program`:
@@ -249,7 +244,7 @@ the unpaid chase, the checkout and the payment views all read it that way.
 
 The cost is that every reader of `status` must handle `RESERVED`. Places that
 read "not `ACTIVE`" as "unpaid" would misread it. The build PR greps every
-`status` reader (nine literal `"PENDING"` matches outside tests today, plus
+`status` reader (every literal `"PENDING"` match outside tests, plus
 `enrollmentState.ts`, the roster, the leader's views, attendance, RSVPs, the
 membership-sync population once it ships) and decides each one.
 
@@ -336,7 +331,7 @@ deadline, the place is released as usual.
 
 **Settled by Q26 (Q20):** a leader or administrator reserves anyone the existing
 people picker returns. `GET api/programs/[id]/eligible-participants` already
-admits a program leader (`registry.ts:260`): a name-or-id search over live
+admits a program leader (its `defineRoute` entry in `security/registry.ts`): a name-or-id search over live
 households, names only, excluding people already on the program, filtered to
 settled members on a members-only run. The security PR adds administrators to
 it. Nothing else about the picker changes.
@@ -560,3 +555,17 @@ Numbers are fixed; a settled question is struck, not renumbered.
 | ~~Q32~~ | ~~Ongoing checkbox.~~ **Decided:** Board only, from the approved budget template; "Start next run" copies it; the Board is reminded from 30 days before an ongoing run ends while it has no next run, then weekly (§3). | — | — |
 | ~~Q33~~ | ~~Administrators on the mentor list.~~ **Decided:** a program's administrators are on both its full team list and its mentors-only list, as its leader and core volunteers are. Someone who is an administrator and also a parent of an enrolled child appears on a list once. A requirement on the membership-sync design. | — | — |
 | ~~Q34~~ | ~~Which lists Q29 governs.~~ **Decided:** the participant and family side of every list: the team list's participants and household leads, or the participants and parents lists if the sync splits it. A child carried over and still `RESERVED` keeps their household lead on the parents list. Mentors are not carried over: the mentors list, and the staff on the team list, follow who is the program's leader, core volunteer or administrator in the app right now; someone removed from the staff leaves at the next sync. "Start next run" copies all the staff by default (§4), so the new run's mentors start as the previous run's; removing one from the new run takes them off. The external list holds addresses typed in by hand, not people on a run, so Q29 does not apply to it. A requirement on the membership-sync design. | — | — |
+
+## Appendix: provenance
+
+Design for issue #1248 (backlog P25), with the leader-reserves-a-place half of
+#1235 (backlog P2). Every owner question in §10 is settled; two wait on the
+Board (Q28, Q31; B33 and B34 in the Board's question list), and the design
+records the owner's default for each until then: no to both. Paths are under
+`checkin-app/src/` unless they start with `docs/`.
+
+The P25 backlog entry asks for automatic carry-over of the last run's
+participants and a first-refusal enrollment window. This design meets both
+through owner decisions: carry-over is a leader action with the previous roster
+ticked by default (Q2, Q9), so the leader can untick graduates, and the shared
+confirmation deadline is the first-refusal window (§4).
