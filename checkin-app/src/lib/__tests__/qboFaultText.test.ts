@@ -36,6 +36,8 @@ describe.each([
     ['GET /api/expense/expenses/[id]', 'Expense', ['isBoardMember', 'authenticated']],
     ['GET /api/income/payouts/[gid]', 'PayoutReconciliation', ['isBoardMember']],
     ['GET /api/income/reconciliation', 'PayoutReconciliation', ['isBoardMember']],
+    ['GET /api/donations/in-kind/receipt/[id]', 'InKindGiftDetailView', ['isBoardMember']],
+    ['GET /api/donations/in-kind/manual/[id]', 'InKindGiftDetailView', ['isBoardMember']],
 ] as const)('%s', (endpoint, model, others) => {
     const row = { id: 7, qbLastError: 'QuickBooks refused: code 6240 (request tid-1)', reason: 'QuickBooks refused: code 6240 (request tid-1)', qbFaultText: WORDS };
 
@@ -52,6 +54,12 @@ describe.each([
         const out = stripValue(model, row, tokensFor(endpoint, role), CTX) as Record<string, unknown>;
         expect(out).not.toHaveProperty('qbFaultText');
     });
+});
+
+it('keeps the in-kind posting row finance tier, and leaves it to the gift detail view to carry', () => {
+    expect(tierOf('InKindPosting', 'qbFaultText')).toBe('finance');
+    const raw = [...allRoutes(), ...allFileRoutes()].filter(([, spec]) => ('returns' in spec ? spec.returns ?? [] : []).includes('InKindPosting'));
+    expect(raw.map(([endpoint]) => endpoint)).toEqual([]);
 });
 
 it('no view but finance can see a fault text field on any route', () => {
