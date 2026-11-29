@@ -15,7 +15,7 @@ import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { isYouth } from "@/lib/time";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { TREEHOUSE_SIGN_IN_REFUSAL, putsTreehouseSignInInFamily } from "@/lib/household/treehouseAccount";
+import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { leaderEmailClearRefusal } from "@/lib/programs/leaderEligibility";
 
 export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
@@ -110,9 +110,6 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
             if (!emailChangeReason) {
                 return apiError("Give a reason for changing this person's email.", 400);
             }
-            if (await putsTreehouseSignInInFamily(prisma, householdId, updateData.email)) {
-                return apiError(TREEHOUSE_SIGN_IN_REFUSAL, 409);
-            }
             if (await refuseSelfGrant(prisma, auth.user.id, { personId: id, householdId }, {
                 table: "Person",
                 attempted: { email: updateData.email ?? null },
@@ -131,6 +128,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
 
         const updatedParticipant = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholds(tx, [householdId]);
+            if (emailChanged && await refusesTreehouseSignIn(tx, { id, householdId }, updateData.email)) throw new TreehouseSignInError();
             if (emailChanged && body.email) await removeAliasesForSignInEmail(tx, body.email, personActor(auth.user.id), "board_email_change");
             const unlinked = emailChanged ? (await tx.account.deleteMany({ where: { userId: id } })).count : 0;
             const updated = await tx.person.update({
@@ -186,7 +184,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
 
         return NextResponse.json({ participant: formatted });
     } catch (error) {
-        if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
+        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseSignInError) return apiError(error.message, error.status);
         if (isEmailInUseError(error, requestedEmail)) {
             return apiError(EMAIL_IN_USE_REFUSAL, 400);
         }

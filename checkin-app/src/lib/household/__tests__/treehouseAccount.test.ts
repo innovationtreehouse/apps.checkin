@@ -1,4 +1,4 @@
-import { holdsTreehouseAccount, isTreehouseHousehold, putsTreehouseSignInInFamily } from "@/lib/household/treehouseAccount";
+import { holdsTreehouseAccount, isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import type { DbClient } from "@/lib/db-client";
 
 function dbWith(emails: (string | null)[]): DbClient {
@@ -27,19 +27,38 @@ describe("isTreehouseHousehold", () => {
     });
 });
 
-describe("putsTreehouseSignInInFamily", () => {
-    it("is true for a Treehouse address given to someone in a family's household", async () => {
-        await expect(putsTreehouseSignInInFamily(dbWith(["lead@example.com"]), 5, "staff@innovationtreehouse.org")).resolves.toBe(true);
+describe("refusesTreehouseSignIn", () => {
+    function db(emails: (string | null)[], others: number): DbClient {
+        return {
+            person: {
+                findMany: jest.fn().mockResolvedValue(emails.map((email) => ({ email }))),
+                count: jest.fn().mockResolvedValue(others),
+            },
+        } as unknown as DbClient;
+    }
+    const person = { id: 1, householdId: 5 };
+    const ORG = "desk@innovationtreehouse.org";
+
+    it("refuses a Treehouse address for someone in a family's household", async () => {
+        await expect(refusesTreehouseSignIn(db(["lead@example.com"], 2), person, ORG)).resolves.toBe(true);
     });
 
-    it("is false inside the Treehouse account's own household", async () => {
-        await expect(putsTreehouseSignInInFamily(dbWith(["staff@innovationtreehouse.org"]), 5, "desk@innovationtreehouse.org")).resolves.toBe(false);
+    it("refuses one for someone alone in a household that isn't a Treehouse account's", async () => {
+        await expect(refusesTreehouseSignIn(db([], 0), person, ORG)).resolves.toBe(true);
     });
 
-    it("is false for an ordinary address or none, without reading the household", async () => {
-        const db = dbWith(["lead@example.com"]);
-        await expect(putsTreehouseSignInInFamily(db, 5, "new@example.com")).resolves.toBe(false);
-        await expect(putsTreehouseSignInInFamily(db, 5, null)).resolves.toBe(false);
-        expect(db.person.findMany).not.toHaveBeenCalled();
+    it("refuses a second one in a household that already holds a Treehouse account and others", async () => {
+        await expect(refusesTreehouseSignIn(db(["staff@innovationtreehouse.org", "kid@example.com"], 2), person, ORG)).resolves.toBe(true);
+    });
+
+    it("allows the Treehouse account, alone in its own household, a new Treehouse address", async () => {
+        await expect(refusesTreehouseSignIn(db(["staff@innovationtreehouse.org"], 0), person, ORG)).resolves.toBe(false);
+    });
+
+    it("allows an ordinary address or none, without reading the household", async () => {
+        const client = db(["lead@example.com"], 2);
+        await expect(refusesTreehouseSignIn(client, person, "new@example.com")).resolves.toBe(false);
+        await expect(refusesTreehouseSignIn(client, person, null)).resolves.toBe(false);
+        expect(client.person.count).not.toHaveBeenCalled();
     });
 });

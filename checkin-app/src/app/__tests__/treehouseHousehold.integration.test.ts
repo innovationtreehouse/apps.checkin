@@ -250,3 +250,36 @@ describe("self-service add", () => {
         expect(await prisma.person.count({ where: { householdId: staffHouseholdId } })).toBe(1);
     });
 });
+
+describe("a family household that already holds a Treehouse account", () => {
+    let kinId: number;
+
+    beforeEach(async () => {
+        // A household mixed before these refusals existed: a family lead and a staff address side by side.
+        const kin = await prisma.person.create({
+            data: { name: `${TAG} Mixed Kin`, isDeclaredAdult: true, email: `kin-${TAG}@example.com`, householdId: familyHouseholdId },
+        });
+        kinId = kin.id;
+        await prisma.person.create({
+            data: { name: `${TAG} Mixed Staff`, isDeclaredAdult: true, email: `parent-${TAG}@innovationtreehouse.org`, householdId: familyHouseholdId },
+        });
+    });
+
+    it("refuses a non-staff lead's self-service add", async () => {
+        session.mockResolvedValue({ user: { id: familyLeadId, email: `lead-${TAG}@example.com` } });
+        const res = await addHouseholdMember(jsonReq("/api/household", "PATCH", { memberName: `${TAG} Kid`, memberOver25: true }));
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe(TREEHOUSE_HOUSEHOLD_REFUSAL);
+        expect(await prisma.person.count({ where: { householdId: familyHouseholdId } })).toBe(3);
+    });
+
+    it("refuses the Board giving a second member a Treehouse address", async () => {
+        const res = await editParticipant(
+            jsonReq(`/api/membership-ops/participants/${kinId}`, "PUT", { email: `kin-${TAG}@innovationtreehouse.org`, emailChangeReason: "Address changed" }),
+            { params: Promise.resolve({ id: String(kinId) }) },
+        );
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe(TREEHOUSE_SIGN_IN_REFUSAL);
+        expect((await prisma.person.findUniqueOrThrow({ where: { id: kinId }, select: { email: true } })).email).toBe(`kin-${TAG}@example.com`);
+    });
+});

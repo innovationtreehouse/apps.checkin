@@ -27,7 +27,7 @@ import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { TREEHOUSE_SIGN_IN_REFUSAL, putsTreehouseSignInInFamily } from "@/lib/household/treehouseAccount";
+import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 
 class BecameTrustedError extends Error {}
@@ -135,12 +135,10 @@ export const PATCH = withAuth(
             if (emailChanged && await isDesignatedEmail(prisma, email)) {
                 return apiError(await designatedEmailRefusalForBoard(), 400);
             }
-            if (emailChanged && await putsTreehouseSignInInFamily(prisma, householdId, email)) {
-                return apiError(TREEHOUSE_SIGN_IN_REFUSAL, 409);
-            }
 
             const { updatedHouseholdMember, leadRejection, deniedLead, warning, promoted } = await prisma.$transaction(async (tx) => {
                 await lockLiveHouseholds(tx, [householdId]);
+                if (emailChanged && await refusesTreehouseSignIn(tx, { id: participantId, householdId }, email)) throw new TreehouseSignInError();
                 if (email && !holdsGrant && email.toLowerCase() !== targetHouseholdMember.email?.toLowerCase()) {
                     await removeAliasesForSignInEmail(tx, email, personActor(userId), "household_card_edit");
                 }
@@ -258,7 +256,7 @@ export const PATCH = withAuth(
             }, { status: 200 });
 
         } catch (error: unknown) {
-            if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
+            if (error instanceof ArchivedHouseholdError || error instanceof TreehouseSignInError) return apiError(error.message, error.status);
             if (error instanceof HouseholdLeadLimitError) {
                 return apiError(error.message, 400);
             }

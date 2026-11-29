@@ -20,14 +20,28 @@ export async function isTreehouseHousehold(db: DbClient, householdId: number): P
     return holdsTreehouseAccount(people);
 }
 
-/** Whether giving `email` to someone in this household would put a Treehouse account in a family's household. */
-export async function putsTreehouseSignInInFamily(db: DbClient, householdId: number, email: unknown): Promise<boolean> {
-    return typeof email === "string" && isOrgAccount({ email }) && !(await isTreehouseHousehold(db, householdId));
+/**
+ * Whether giving `email` to this person would put a Treehouse sign-in in a household
+ * with anyone else in it, or in a family's household. Only the Treehouse account,
+ * alone in its own household, holds one.
+ */
+export async function refusesTreehouseSignIn(db: DbClient, person: { id: number; householdId: number }, email: unknown): Promise<boolean> {
+    if (typeof email !== "string" || !isOrgAccount({ email })) return false;
+    const others = await db.person.count({ where: { householdId: person.householdId, id: { not: person.id } } });
+    return others > 0 || !(await isTreehouseHousehold(db, person.householdId));
 }
 
 /** Whether a new member with `email` would bring a Treehouse account into a household; it never may. */
 export function joinsWithTreehouseSignIn(email: unknown): boolean {
     return typeof email === "string" && isOrgAccount({ email });
+}
+
+/** A Treehouse sign-in was refused for someone, found under the household lock. */
+export class TreehouseSignInError extends Error {
+    readonly status = 409;
+    constructor() {
+        super(TREEHOUSE_SIGN_IN_REFUSAL);
+    }
 }
 
 /** A person was refused a place in a Treehouse account's household. */

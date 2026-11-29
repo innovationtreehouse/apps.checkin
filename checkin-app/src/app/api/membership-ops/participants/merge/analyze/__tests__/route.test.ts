@@ -14,7 +14,7 @@ jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
-        person: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn() },
+        person: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), count: jest.fn().mockResolvedValue(0) },
         program: { findMany: jest.fn().mockResolvedValue([]) },
         tool: { findMany: jest.fn().mockResolvedValue([]) },
         event: { findMany: jest.fn().mockResolvedValue([]) },

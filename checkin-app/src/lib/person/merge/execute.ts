@@ -15,7 +15,7 @@ import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { anyMergedAway } from "@/lib/person/archivedPeople";
 import { isBlankEmail, leadsUnfinishedProgram, LEADER_EMAIL_REQUIRED, LEADER_NEEDS_EMAIL } from "@/lib/programs/leaderEligibility";
-import { isTreehouseHousehold, putsTreehouseSignInInFamily } from "@/lib/household/treehouseAccount";
+import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
 import {
     KEEP_INCLUDE,
@@ -185,7 +185,7 @@ async function treehouseMergeRefusal(db: DbClient, keep: KeepSubject, merge: Mer
 /** A merge that gives a keeper in a family's household a Treehouse sign-in, as a refusal, or null. */
 async function treehouseSignInMergeRefusal(db: DbClient, keep: KeepSubject, keeperUpdate: Record<string, unknown>): Promise<MergeRefusal | null> {
     if (!("email" in keeperUpdate)) return null;
-    return await putsTreehouseSignInInFamily(db, keep.householdId, keeperUpdate.email) ? { status: 409, error: TREEHOUSE_SIGN_IN_MERGE_REFUSAL } : null;
+    return await refusesTreehouseSignIn(db, keep, keeperUpdate.email) ? { status: 409, error: TREEHOUSE_SIGN_IN_MERGE_REFUSAL } : null;
 }
 
 /** A merge that would change a disputed person's check facts, as a refusal, or null. */
