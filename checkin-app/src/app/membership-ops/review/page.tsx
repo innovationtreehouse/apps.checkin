@@ -3,11 +3,10 @@
 import { useState } from "react";
 import { useSession } from "next-auth/react";
 import { Card, Checkbox, Container, Stack, Text, Textarea, Title } from "@mantine/core";
-import { notifications } from "@mantine/notifications";
-import { LoadError, showSuccess } from "@checkin/component-ui";
+import { errorMessage, FAILURE_TEXT, HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { modals } from "@mantine/modals";
 import { type AlertTone } from "@/components/admin/AlertBanner";
-import { useLoad } from "@/lib/api";
+import { api, useLoad } from "@/lib/api";
 import { notifyNavRefresh } from "@/lib/nav-refresh";
 
 import { PageLoader } from "@/components/ui/PageLoader";
@@ -15,6 +14,12 @@ import { ApprovedList } from "./ApprovedList";
 import { QueueCard } from "./QueueCard";
 import { RejectedList } from "./RejectedList";
 import { applicantLabel, approvalsSoFar, personName, type QueueItem } from "./reviewQueue";
+
+/** The route's words for a failure, else this action's own text. */
+const failureText = (e: unknown, fallback: string) => {
+  const text = errorMessage(e);
+  return text === FAILURE_TEXT ? fallback : text;
+};
 
 export default function MembershipReviewPage() {
   const { data: session, status: sessionStatus } = useSession();
@@ -42,22 +47,12 @@ export default function MembershipReviewPage() {
   const changeToApprove = async (processId: number) => {
     setBusyId(processId);
     try {
-      const res = await fetch("/api/membership/reviews", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ processId, result: "APPROVE" }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        showSuccess("Your answer is now an approval. The review needs one more reviewer to clear.");
-        notifyNavRefresh();
-      } else {
-        notifications.show({ color: "red", message: data.error || "Could not change your answer.", autoClose: false });
-      }
-      reload();
-      reloadRejected();
-    } catch {
-      notifications.show({ color: "red", message: "Network error.", autoClose: false });
+      await api("/api/membership/reviews", { method: "POST", body: JSON.stringify({ processId, result: "APPROVE" }) });
+      showSuccess("Your answer is now an approval. The review needs one more reviewer to clear.");
+      notifyNavRefresh();
+    } catch (e) {
+      showError(failureText(e, "Could not change your answer."));
+      if (e instanceof HttpError) { reload(); reloadRejected(); }
     } finally {
       setBusyId(null);
     }
@@ -83,23 +78,17 @@ export default function MembershipReviewPage() {
   const resetReview = async (processId: number, reason: string, wrongPerson: boolean, closeAsWrongPerson = false) => {
     setBusyId(processId);
     try {
-      const res = await fetch("/api/membership-ops/applications/review-override", {
+      await api("/api/membership-ops/applications/review-override", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ processId, action: "reset", reason, wrongPerson, closeAsWrongPerson }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        showSuccess(closeAsWrongPerson ? "Review closed as opened for the wrong person." : "Review started over — reviewers have been notified.");
-        // A repeated reset passes the server's check once the review is open, so the row stays busy until it re-reads.
-        await Promise.all([reload(), reloadMine()]);
-        notifyNavRefresh();
-      } else {
-        notifications.show({ color: "red", message: data.error || "Could not reset this review.", autoClose: false });
-        await Promise.all([reload(), reloadMine()]);
-      }
-    } catch {
-      notifications.show({ color: "red", message: "Network error.", autoClose: false });
+      showSuccess(closeAsWrongPerson ? "Review closed as opened for the wrong person." : "Review started over — reviewers have been notified.");
+      // A repeated reset passes the server's check once the review is open, so the row stays busy until it re-reads.
+      await Promise.all([reload(), reloadMine()]);
+      notifyNavRefresh();
+    } catch (e) {
+      showError(failureText(e, "Could not reset this review."));
+      if (e instanceof HttpError) await Promise.all([reload(), reloadMine()]);
     } finally {
       setBusyId(null);
     }
@@ -131,7 +120,7 @@ export default function MembershipReviewPage() {
       closeOnConfirm: false,
       onConfirm: () => {
         if (!reason.trim()) {
-          notifications.show({ color: "red", message: "A reason is required to start a review over.", autoClose: false });
+          showError("A reason is required to start a review over.");
           return;
         }
         modals.close(modalId);
@@ -159,7 +148,7 @@ export default function MembershipReviewPage() {
       closeOnConfirm: false,
       onConfirm: () => {
         if (!reason.trim()) {
-          notifications.show({ color: "red", message: "A reason is required to close a review as opened for the wrong person.", autoClose: false });
+          showError("A reason is required to close a review as opened for the wrong person.");
           return;
         }
         modals.close(modalId);
@@ -171,22 +160,12 @@ export default function MembershipReviewPage() {
   const undoApproval = async (processId: number, reason: string) => {
     setBusyId(processId);
     try {
-      const res = await fetch("/api/membership/reviews/undo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ processId, reason }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        showSuccess("Your approval was withdrawn. The review is waiting for reviewers again.");
-        notifyNavRefresh();
-      } else {
-        notifications.show({ color: "red", message: data.error || "Could not undo your approval.", autoClose: false });
-      }
-      reload();
-      reloadMine();
-    } catch {
-      notifications.show({ color: "red", message: "Network error.", autoClose: false });
+      await api("/api/membership/reviews/undo", { method: "POST", body: JSON.stringify({ processId, reason }) });
+      showSuccess("Your approval was withdrawn. The review is waiting for reviewers again.");
+      notifyNavRefresh();
+    } catch (e) {
+      showError(failureText(e, "Could not undo your approval."));
+      if (e instanceof HttpError) { reload(); reloadMine(); }
     } finally {
       setBusyId(null);
     }
@@ -210,7 +189,7 @@ export default function MembershipReviewPage() {
       closeOnConfirm: false,
       onConfirm: () => {
         if (!reason.trim()) {
-          notifications.show({ color: "red", message: "A reason is required to undo an approval.", autoClose: false });
+          showError("A reason is required to undo an approval.");
           return;
         }
         modals.close(modalId);
@@ -222,21 +201,12 @@ export default function MembershipReviewPage() {
   const dismissReview = async (processId: number, reason: string) => {
     setBusyId(processId);
     try {
-      const res = await fetch("/api/membership/reviews/dismiss", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ processId, reason }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        notifications.show({ message: "Dismissed: the check is no longer marked started." });
-        notifyNavRefresh();
-      } else {
-        notifications.show({ color: "red", message: data.error || "Could not dismiss this check review.", autoClose: false });
-      }
-      reload();
-    } catch {
-      notifications.show({ color: "red", message: "Network error.", autoClose: false });
+      await api("/api/membership/reviews/dismiss", { method: "POST", body: JSON.stringify({ processId, reason }) });
+      showSuccess("Dismissed: the check is no longer marked started.");
+      notifyNavRefresh();
+    } catch (e) {
+      showError(failureText(e, "Could not dismiss this check review."));
+      if (e instanceof HttpError) reload();
     } finally {
       setBusyId(null);
     }
@@ -259,7 +229,7 @@ export default function MembershipReviewPage() {
       closeOnConfirm: false,
       onConfirm: () => {
         if (!reason.trim()) {
-          notifications.show({ color: "red", message: "A reason is required to dismiss a check review.", autoClose: false });
+          showError("A reason is required to dismiss a check review.");
           return;
         }
         modals.close(modalId);
@@ -273,25 +243,22 @@ export default function MembershipReviewPage() {
     setBusyId(processId);
     setMessage(undefined);
     try {
-      const res = await fetch("/api/membership/reviews", {
+      await api("/api/membership/reviews", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ processId, result, isMarkedVolunteerFamily: !!volunteer[processId], note: reviewNotes[processId]?.trim() || undefined, subjectPersonIds: subjectIdsFor(processId) }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        showSuccess(result === "APPROVE" ? "Attestation recorded — thank you." : "Recorded. The board has been notified.");
-        setSubjects((s) => { const next = { ...s }; delete next[processId]; return next; });
+      showSuccess(result === "APPROVE" ? "Attestation recorded — thank you." : "Recorded. The board has been notified.");
+      setSubjects((s) => { const next = { ...s }; delete next[processId]; return next; });
+      notifyNavRefresh();
+    } catch (e) {
+      if (e instanceof HttpError && e.code === "already_attested") {
+        showError(failureText(e, "Already attested."));
         reload();
-        notifyNavRefresh();
-      } else if (data.code === "already_attested") {
-        notifications.show({ color: "red", message: data.error || "Already attested.", autoClose: false });
-        reload();
+      } else if (e instanceof HttpError) {
+        setMessage({ processId, text: failureText(e, "Could not record your attestation."), tone: "error" });
       } else {
-        setMessage({ processId, text: data.error || "Could not record your attestation.", tone: "error" });
+        showError(errorMessage(e));
       }
-    } catch {
-      notifications.show({ color: "red", message: "Network error.", autoClose: false });
     } finally {
       setBusyId(null);
     }
