@@ -54,6 +54,12 @@ test("copies an alert address into an unset finance list", async () => {
     ]);
 });
 
+test("leaves a set finance list when the alert address is unset", async () => {
+    await expect(runWith(null, "finance@example.com")).resolves.toEqual([
+        { alertEmailAddress: null, financeAlertEmailAddress: "finance@example.com" },
+    ]);
+});
+
 test("leaves a finance list that already matches", async () => {
     await expect(runWith("alerts@example.com", "alerts@example.com")).resolves.toEqual([
         { alertEmailAddress: "alerts@example.com", financeAlertEmailAddress: "alerts@example.com" },

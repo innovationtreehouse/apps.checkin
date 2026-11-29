@@ -505,7 +505,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     if (newBase !== before.nonOrgMemberPriceCents) {
         const ok = await syncProgramPrice(updatedProgram, newBase);
         if (!ok) {
-            const priceWarning = "Program saved, but the Shopify price is out of date — admins have been emailed. Set the price by hand in Shopify on both the public and reserved-seat products.";
+            const priceWarning = "Program saved, but the Shopify price is out of date — the sysadmin list has been emailed. Set the price by hand in Shopify on both the public and reserved-seat products.";
             warning = warning ? `${warning} ${priceWarning}` : priceWarning;
         }
     }

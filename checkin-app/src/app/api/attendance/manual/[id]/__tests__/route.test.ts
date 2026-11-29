@@ -152,7 +152,7 @@ describe("PATCH /api/attendance/manual/[id]", () => {
         const audit = auditCreate.mock.calls[0][0].data;
         expect(audit.oldData).toEqual({ id: 42, arrivedAt: live.arrivedAt, departedAt: live.departedAt, arrivedVia: "SCANNER", departedVia: "WEB" });
         expect(audit.newData.significance.flagged).toBe(true);
-        expect(emailBoardMembers).toHaveBeenCalledTimes(1);
+        expect(emailList).toHaveBeenCalledTimes(1);
     });
 
     it("refuses an open visit: only the kiosk or the 11 PM close ends one", async () => {

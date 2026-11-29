@@ -102,11 +102,10 @@ async function hideFinishedProducts(now: Date): Promise<number> {
 
 /**
  * One week after a sale ends (saleEndedAt is stamped on the off-sale date's
- * daily run), emails the board the claims still unpaid — once
+ * daily run), emails the Board list the claims still unpaid — once
  * per program. The conditional claim on unpaidClaimsNotifiedAt makes a
- * concurrent or repeated run a no-op. The claim is released when no Board
- * member's send was accepted, so the next run retries; one accepted send
- * counts as told, because a retry would mail the others again every day.
+ * concurrent or repeated run a no-op. The claim is released when the Board
+ * list's send is not accepted or the list is unset, so the next run retries.
  */
 async function notifyUnpaidClaims(now: Date): Promise<number> {
     const weekAgo = new Date(now.getTime() - NOTIFY_AFTER_MS);
