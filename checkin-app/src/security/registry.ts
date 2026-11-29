@@ -758,6 +758,21 @@ defineRoute({
     ],
 });
 
+// The needs-to-re-sign list on the membership compliance page: households and
+// adults whose membership signature this cycle is below the minimum. It sits
+// with the compliance page's other lists, sysadmin-or-board. Names, versions and
+// whether a request is open; no contact detail, as the Board follows up in person.
+defineRoute({
+    endpoint: 'GET /api/membership-audit/agreement-resign',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'rows',
+    returns: ['AgreementResignRow'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:internal', 'public']],
+        ['isBoardMember', ['everyones:internal', 'public']],
+    ],
+});
+
 // Board's membership payment-plan approval queue. Returns PENDING_PAYMENT
 // OrgMembershipProcess rows the household asked to pay by plan, with the
 // membership + household nested. Board/finance only, no sysadmin, and they hold
@@ -1242,6 +1257,32 @@ defineRoute({
     authorize: { anyRole: ['isBoardMember'] },
     envelope: null,
     returns: ['KeyVolunteerVersionBump'],
+    orderedView: [
+        ['isBoardMember', ['everyones:internal', 'public']],
+    ],
+});
+
+// Adopted versions of the membership agreement and the Key Volunteer Agreement.
+// The list is the settings card's: membership settings is sysadmin-or-board, and
+// a sysadmin places each file. Adoption is the Board's alone, as the bump above;
+// a preview and a confirmed adoption share the response. No person leaves.
+defineRoute({
+    endpoint: 'GET /api/settings/membership/agreement-versions',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'versions',
+    returns: ['AgreementVersion'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:internal', 'public']],
+        ['isBoardMember', ['everyones:internal', 'public']],
+    ],
+});
+
+defineRoute({
+    endpoint: 'POST /api/settings/membership/agreement-versions',
+    authorize: { anyRole: ['isBoardMember'] },
+    envelope: null,
+    // Bag: { AgreementVersionAdoption } with its version (AgreementVersion).
+    returns: ['AgreementVersionAdoption', 'AgreementVersion'],
     orderedView: [
         ['isBoardMember', ['everyones:internal', 'public']],
     ],
