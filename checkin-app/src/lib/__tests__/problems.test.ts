@@ -572,8 +572,17 @@ describe("sendProblemsDigest", () => {
 
     it("never throws", async () => {
         const logged = jest.spyOn(console, "error").mockImplementation(() => undefined);
-        findSettings.mockRejectedValue(new Error("db down"));
+        jest.mocked(getCronJobStatuses).mockRejectedValue(new Error("db down"));
         await expect(sendProblemsDigest(NOW)).resolves.toBeUndefined();
         expect(logged).toHaveBeenCalledWith("[problems] daily email failed:", expect.any(Error));
+    });
+
+    it("never throws when the list read fails", async () => {
+        const logged = jest.spyOn(console, "error").mockImplementation(() => undefined);
+        findSettings.mockRejectedValue(new Error("db down"));
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "intake", href: null, failedAt: hoursAgo(20 * 24) }]);
+        await expect(sendProblemsDigest(NOW)).resolves.toBeUndefined();
+        expect(sendTemplated).not.toHaveBeenCalled();
+        expect(logged).toHaveBeenCalledWith("emailList sysadmin ops.problemsDigest failed:", expect.any(Error));
     });
 });
