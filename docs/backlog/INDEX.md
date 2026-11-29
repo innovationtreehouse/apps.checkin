@@ -317,6 +317,8 @@ Not dropped (they're valid), not backlog (no plan to build). Revisit only if pri
 
 **Segment pricing retired (2026-11-19), removed from buckets:** **CO1** member-segment pricing (#270, #278) · **CO2** payment-webhook validation (#278, #2694) · **CO3** guest-checkout full price (#1291). All four issues are closed. Program member pricing is gated by household-bound minted codes judged at the money event (`docs/architecture/PROGRAM_CAPACITY_AND_SCHOLARSHIPS.md` §2), the webhook checks the product, the amount check was dropped by decision, and the volunteer membership code stays redeemable by anyone holding it, with reconciliation flagging unentitled use, by register rule. CO3 only arose under segment pricing.
 
+**PL9** — SWR / data-fetching migration tail → BUILT (#1308 closed): pages load through `useLoad`, and the kit's behaviour is documented in `packages/component-ui/README.md`.
+
 **RB5** — Key Volunteer role → BUILT (#1317): `KEY_VOLUNTEER` is Board-granted, opens the Key Volunteer Agreement, and gates the grant of Board, BG reviewer and Finance.
 
 **M15** — certifier ∈ member-family → BUILT: `POST /api/shop/certifications` requires both the certifier (sysadmin/board exempt) and the target to belong to an active member family.
@@ -337,7 +339,7 @@ stamps the old blanket write left behind.
 
 **Attendance correction surface — SHIPPED, removed from buckets:** **AT3** staff visit management (#1478/#1254) · **AT5** self-correction of own hours (#1357/#1256) · **AT12** correction-review screen (#1560/#1258) · the legacy `SYSTEM` visit source dropped (#1256 contract stage). Residuals are AT15–AT17.
 
-**Household archive — SHIPPED, removed from buckets:** **M4** archive family (#1228) · **M19** archived households hidden from active views (#1232). The Board archives and unarchives a household; archiving is refused while anything still ties it to the organisation, and an archived household refuses every change. The owner's rulings superseded the interview's two-state model (invalid/duplicate vs idle/aged-out, self-reactivation) and list unsubscribe on archive.
+**Household archive — SHIPPED, removed from buckets:** **M4** archive family (#1228) · **M19** archived households hidden from active views (#1232). The Board archives and unarchives a household, and a member's sign-in unarchives it unless its membership is denied; archiving is refused while anything still ties it to the organisation, and an archived household refuses every change. The owner's rulings superseded the interview's two-state model (invalid/duplicate vs idle/aged-out, self-reactivation) and list unsubscribe on archive.
 
 **Merged/resolved (2026-08-01):** **RB16** boundary-isolation required-check → DONE — #1132 (CODEOWNERS gate) + #1133 (isolation job now a required status check on main) both closed. Was Q38.
 

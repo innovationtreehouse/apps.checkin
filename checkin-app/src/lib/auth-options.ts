@@ -1,4 +1,5 @@
 import { NextAuthOptions } from "next-auth";
+import { orgToday } from "@/lib/appSettings";
 import type { JWT } from "next-auth/jwt";
 import GoogleProvider from "next-auth/providers/google";
 import CredentialsProvider from "next-auth/providers/credentials";
@@ -14,6 +15,7 @@ import { assignParticipantClaims } from "@/lib/authClaims";
 import { ROLE_FLAGS, setRoleFlag, trustStatus } from "@/lib/roles";
 import { addHouseholdLead } from "@/lib/household/leads";
 import { householdWithMembership } from "@/lib/household/archived";
+import { unarchiveOnSignIn } from "@/lib/household/archiveAction";
 import { withAuroraResumeRetry } from "@/lib/auroraResumeRetry";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { mintPersonId } from "@/lib/person/mintId";
@@ -465,11 +467,15 @@ export const authOptions: NextAuthOptions = {
                         dbParticipant.roles.push({ role: "SYSADMIN" });
                     }
 
-                    // Row security returns an archived household as null.
+                    // Row security returns an archived household as null. A member's own sign-in
+                    // unarchives it; a dev impersonating them does not.
+                    if (!dbParticipant.household && !token.impersonatedBy) {
+                        await withAuroraResumeRetry(() => unarchiveOnSignIn(dbParticipant.householdId, dbParticipant.id));
+                    }
                     dbParticipant.household ??= await householdWithMembership(dbParticipant.householdId);
                     // Stamp authority claims, applying the household login gate (a board
                     // "Deny Membership" forces denied=true and strips every role flag).
-                    assignParticipantClaims(token, dbParticipant);
+                    assignParticipantClaims(token, dbParticipant, await orgToday());
                 }
             } else if (token.id) {
                 // On every subsequent request (no `user` present), re-sync authority
@@ -513,7 +519,7 @@ export const authOptions: NextAuthOptions = {
                 // within the token's refresh window (updateAge), not only at next sign-in.
                 // assignParticipantClaims forces denied=true and clears all roles when DENIED.
                 dbParticipant.household ??= await householdWithMembership(dbParticipant.householdId);
-                assignParticipantClaims(token, dbParticipant);
+                assignParticipantClaims(token, dbParticipant, await orgToday());
             }
             return token;
         },

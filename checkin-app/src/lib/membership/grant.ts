@@ -1,7 +1,9 @@
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import type { Prisma, OrgMembershipProcess } from "@/generated/prisma/client";
-import { certifyPaymentPlan, PaymentError } from "@/lib/membership/payment";
+import { certifyPaymentPlan, liveYearVariantId, PaymentError } from "@/lib/membership/payment";
+import { membershipYearLabel } from "@/lib/programYear";
+import { applicationStepRefusal, renewalProductMissingMessage } from "@/lib/membership/grantRefusals";
 import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import type { DbClient } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
@@ -10,9 +12,10 @@ import { householdApplicationOpenOrBlockedWhere, createRenewalProcess, liveMembe
 import { orgToday } from "@/lib/appSettings";
 
 /**
- * Board grant of one membership year: money only.
+ * The Board's grant control for one membership year: it either maps a payment
+ * or opens an application, never both.
  *
- * Pays the household's in-flight application through the same certify path a
+ * Mapping a payment certifies the household's in-flight application through the same certify path a
  * board-recorded payment takes, so the household goes ACTIVE only when that
  * application converges — paid AND background check cleared. It never writes the
  * household's status itself and never skips the check.
@@ -22,7 +25,7 @@ import { orgToday } from "@/lib/appSettings";
  * - An in-flight application at an earlier step can't be paid yet (the family still
  *   owes details, the signature or the check consent): refused with the step.
  * - No in-flight application: one is opened for the family to complete, and the
- *   board grants again once it reaches payment. An ACTIVE household that hasn't
+ *   board grants once it reaches payment. An ACTIVE household that hasn't
  *   paid for the live year gets a renewal, in or out of renewal season; any other
  *   household gets an INITIAL at INTAKE.
  * - A BLOCKED application: refused. Only a board reset or override moves it on.
@@ -32,7 +35,17 @@ export type GrantResult =
     | { paid: true; process: OrgMembershipProcess }
     | { paid: false; process: OrgMembershipProcess; opened: boolean };
 
-const IN_FLIGHT_WHERE: Prisma.OrgMembershipProcessWhereInput = {
+/** Names the effect a grant took; only a mapped payment says "Granted". */
+export function grantMessage(result: GrantResult): string {
+    if (result.paid) {
+        return result.process.status === "ACTIVE" ? "Granted: the membership is active." : "Granted: the membership activates once the background check clears.";
+    }
+    const what = result.process.kind === "RENEWAL" ? "Renewal" : "Application";
+    return `${what} ${result.opened ? "opened" : "already open"}: the family completes it, then grant once it reaches payment.`;
+}
+
+/** The application a grant acts on: the household's newest one matching this. */
+export const grantInFlightWhere: Prisma.OrgMembershipProcessWhereInput = {
     OR: [
         { kind: "INITIAL", status: { in: [...IN_FLIGHT_INITIAL] } },
         { kind: "RENEWAL", status: { in: [...IN_FLIGHT_RENEWAL] } },
@@ -58,17 +71,14 @@ export async function grantMembership(
     const membership = await ensureHouseholdMembership(prisma, householdId);
 
     const existing = await prisma.orgMembershipProcess.findFirst({
-        where: { orgMembershipId: membership.id, ...IN_FLIGHT_WHERE },
+        where: { orgMembershipId: membership.id, ...grantInFlightWhere },
         orderBy: { id: "desc" },
     });
 
     if (existing) {
-        if (existing.status === "PENDING_BG_CLEARANCE") {
-            throw new PaymentError("wrong_phase", "This application is already paid and is waiting for its background check.");
-        }
         // COI is enforced inside certifyPaymentPlan, which also refuses any status but PENDING_PAYMENT.
         if (existing.status !== "PENDING_PAYMENT") {
-            throw new PaymentError("wrong_phase", `The household's application is at ${existing.status}; it can be granted once it reaches payment.`);
+            throw new PaymentError("wrong_phase", applicationStepRefusal(existing.status));
         }
         // The certify row records the reason and the granted year in its own transaction.
         await certifyPaymentPlan(existing.id, actor.actorId, { reason: actor.reason, year });
@@ -88,12 +98,20 @@ export async function grantMembership(
     return { paid: false, ...opened };
 }
 
-/** A lapsed ACTIVE household renews; one already paid for the live year has nothing to pay. */
+/**
+ * A lapsed ACTIVE household renews; one already paid for the live year has nothing to pay.
+ * The renewal pays for the live year, so it opens only while that year has a store product.
+ */
 async function openRenewal(orgMembershipId: number): Promise<GrantResult> {
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
-    const liveYear = liveMembershipYear(settings?.orgMembershipYearBoundary, await orgToday());
+    const boundary = settings?.orgMembershipYearBoundary;
+    const today = await orgToday();
+    const liveYear = liveMembershipYear(boundary, today);
     const settled = await prisma.orgMembershipProcess.findFirst({ where: { orgMembershipId, ...settledThisCycleWhere(liveYear) }, select: { id: true } });
     if (settled) throw new PaymentError("wrong_phase", "This household has already paid for the current membership year.");
+    if (liveYear !== null && !(await liveYearVariantId(boundary, today))) {
+        throw new PaymentError("wrong_phase", renewalProductMissingMessage(membershipYearLabel(liveYear)));
+    }
     const process = await createRenewalProcess(orgMembershipId);
     if (!process) throw new PaymentError("wrong_phase", "This household's membership changed while you were looking at it. Reload and try again.");
     return { paid: false, process, opened: true };

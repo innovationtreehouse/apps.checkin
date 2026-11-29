@@ -8,8 +8,9 @@ import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { membershipYearCycle, coveredThrough, bgValidUntilBoundary, grantableYears } from "@/lib/membership/renewal";
 import { grantableApplicationWhere, settledThisCycleWhere } from "@/lib/membership/lifecycle";
-import { PaymentError } from "@/lib/membership/payment";
-import { grantMembership } from "@/lib/membership/grant";
+import { liveYearVariantId, PaymentError } from "@/lib/membership/payment";
+import { grantInFlightWhere, grantMembership, grantMessage } from "@/lib/membership/grant";
+import { liveMembershipYear, membershipYearLabel } from "@/lib/programYear";
 import { ensureHouseholdMembership, setHouseholdStatus } from "@/lib/membership/householdStatus";
 import { notifyBoardOfDenial } from "@/lib/membership/denial";
 import { personActor } from "@/lib/auditActor";
@@ -216,6 +217,8 @@ export const GET = withAuth(
                 ...(q && { take: 20 })
             });
 
+            const applicationStep = await applicationStepsBeforePayment(households.flatMap((h) => (h.orgMembership ? [h.orgMembership.id] : [])));
+
             const recheckMonths = settings?.bgRecheckMonths ?? 0;
             const bgSettings = { orgMembershipYearBoundary: settings?.orgMembershipYearBoundary ?? null, bgRecheckMonths: recheckMonths };
 
@@ -241,6 +244,7 @@ export const GET = withAuth(
                     ...h,
                     orgMembership: h.orgMembership ? orgMembership : null,
                     awaitingPayment,
+                    applicationStep: (membershipId !== undefined && applicationStep.get(membershipId)) || null,
                     settledForComingYear,
                     bgValidUntil,
                     notRenewing: notRenewingYear != null && notRenewingAt ? { year: notRenewingYear, since: notRenewingAt } : null,
@@ -248,9 +252,15 @@ export const GET = withAuth(
                 };
             });
 
+            const liveYear = liveMembershipYear(settings?.orgMembershipYearBoundary, today);
+            const renewalProductMissing = liveYear !== null && !(await liveYearVariantId(settings?.orgMembershipYearBoundary, today))
+                ? membershipYearLabel(liveYear)
+                : null;
+
             return NextResponse.json({
                 households: withGrantable,
                 grantYears: grantableYears(settings?.orgMembershipYearBoundary, today),
+                renewalProductMissing,
             });
         } catch (error) {
             logger.error("Failed to fetch households:", error);
@@ -258,6 +268,21 @@ export const GET = withAuth(
         }
     }
 );
+
+/** The step of each membership's grant-target application, where that step is before payment. */
+async function applicationStepsBeforePayment(membershipIds: number[]): Promise<Map<number, string>> {
+    if (membershipIds.length === 0) return new Map();
+    const rows = await prisma.orgMembershipProcess.findMany({
+        where: { orgMembershipId: { in: membershipIds }, ...grantInFlightWhere },
+        orderBy: { id: "desc" },
+        select: { orgMembershipId: true, status: true },
+    });
+    const newest = new Map<number, string>();
+    for (const row of rows) {
+        if (row.orgMembershipId !== null && !newest.has(row.orgMembershipId)) newest.set(row.orgMembershipId, row.status);
+    }
+    return new Map([...newest].filter(([, status]) => status !== "PENDING_PAYMENT"));
+}
 
 /** When each membership's current "won't renew" note was made, from its audit row. */
 async function notRenewingNotedAt(noted: { id: number; year: number }[]): Promise<Map<number, Date>> {
@@ -341,9 +366,9 @@ export const POST = withAuth(
                 return NextResponse.json({ success: true, membership: await prisma.orgMembership.findUnique({ where: { id: outcome } }) });
             }
 
-            // A grant pays an application (money only) and records the year on the button pressed.
+            // The year's control: pays an application awaiting payment, or opens a renewal or joining application.
             if (year !== undefined) {
-                if (!trimmedReason) return apiError("A reason is required to certify a payment", 400);
+                if (!trimmedReason) return apiError("A reason is required to grant a year or open an application.", 400);
                 const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
                 if (!grantableYears(settings?.orgMembershipYearBoundary, await orgToday()).some((y) => y.year === year)) {
                     return apiError("That membership year can't be granted now. Reload the page and try again.", 400);
@@ -353,9 +378,7 @@ export const POST = withAuth(
                     return NextResponse.json({
                         success: true,
                         ...result,
-                        message: result.paid
-                            ? (result.process.status === "ACTIVE" ? "Granted: the membership is active." : "Granted: the membership activates once the background check clears.")
-                            : "Application opened: the family completes it, then grant again once it reaches payment.",
+                        message: grantMessage(result),
                     });
                 } catch (e) {
                     if (e instanceof PaymentError) {
