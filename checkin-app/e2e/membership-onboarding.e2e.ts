@@ -269,7 +269,7 @@ test.describe("membership onboarding in the browser", () => {
     });
   });
 
-  test("M7: a denied household is shut out, and a restore closes its application", async ({ browser }) => {
+  test("M7: a denied household is shut out, its application closed by the denial", async ({ browser }) => {
     const email = await settledFamily();
     await submittedApplication(email);
     const { name } = await persona(email);
