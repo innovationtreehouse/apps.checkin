@@ -9,20 +9,20 @@ import { closePersonAgreementOnLead } from "@/lib/membership/personAgreementTrig
 
 /**
  * Shared household-lead ownership check. Loads the person and
- * decides whether they may manage their household. `canManage` folds in the
- * sysadmin override, matching every call site's `!isLead && !isSysadmin` guard.
- * Returns null when the user has no household. Callers own the error strings
+ * decides whether they may manage their household. `isLead` is the person's own
+ * lead flag; `canManage` folds in the sysadmin override, matching every call
+ * site's `!isLead && !isSysadmin` guard. Returns null when the user has no household. Callers own the error strings
  * (they differ per route), so this returns facts, not responses.
  */
 export async function householdLeadship(
     userId: number,
-): Promise<{ householdId: number; canManage: boolean } | null> {
+): Promise<{ householdId: number; isLead: boolean; canManage: boolean } | null> {
     const user = await prisma.person.findUnique({
         where: { id: userId },
         select: { householdId: true, isHouseholdLead: true, isSysadmin: true },
     });
     if (!user?.householdId) return null;
-    return { householdId: user.householdId, canManage: user.isHouseholdLead || user.isSysadmin };
+    return { householdId: user.householdId, isLead: user.isHouseholdLead, canManage: user.isHouseholdLead || user.isSysadmin };
 }
 
 /**
