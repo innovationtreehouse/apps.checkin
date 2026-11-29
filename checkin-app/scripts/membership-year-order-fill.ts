@@ -12,16 +12,18 @@
  *   npx tsx scripts/membership-year-order-fill.ts --picks picks.csv --write
  *
  * The picks file is CSV with the header `processId,year,boardPersonId`, one row
- * per application on the Board list.
+ * per application on the Board list. A pick's year must be one the membership
+ * settings screen offers: the year in progress or the next one, with its variant.
  */
 import { readFileSync } from "fs";
 import type { PrismaClient } from "../src/generated/prisma/client";
 import { personActor, recordAudit, systemActor, type AuditActor } from "../src/lib/auditActor";
 import { config } from "../src/lib/config";
 import prisma from "../src/lib/prisma";
+import { membershipYearLabel, variantSlotYears } from "../src/lib/programYear";
 import { getAccessToken, shopifyFetch, SHOPIFY_API_VERSION } from "../src/lib/shopify/client";
 
-export type FillDb = Pick<PrismaClient, "orgMembershipProcess" | "membershipYearVariant" | "person" | "$transaction">;
+export type FillDb = Pick<PrismaClient, "orgMembershipProcess" | "membershipYearVariant" | "person" | "boardSettings" | "$transaction">;
 
 export type Candidate = {
     id: number;
@@ -214,14 +216,25 @@ export function parsePicks(text: string): BoardPick[] {
     return picks;
 }
 
+/** The years the membership settings screen offers: the year in progress and the next, each where its variant is set. */
+export async function loadPickableYears(db: FillDb, now: Date): Promise<number[]> {
+    const settings = await db.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
+    const boundary = settings?.orgMembershipYearBoundary;
+    if (!boundary) return [];
+    const rows = await db.membershipYearVariant.findMany({ where: { membershipYear: { in: variantSlotYears(boundary, now) } }, select: { membershipYear: true } });
+    return rows.map((r) => r.membershipYear).sort((a, b) => a - b);
+}
+
 export type CheckedPicks = { pending: BoardPick[]; alreadyWritten: BoardPick[] };
 
 /**
  * Splits the picks into those still to write and those whose row already holds the picked year,
- * so a re-run of the same file is safe. Refuses any other pick that isn't for a listed row, and
- * any pick not made by a Board member. Throws listing every refusal.
+ * so a re-run of the same file is safe. Refuses any other pick that isn't for a listed row, any
+ * pick for a year not in `pickableYears`, and any pick not made by a Board member. Throws listing
+ * every refusal.
  */
-export async function checkPicks(db: FillDb, picks: BoardPick[], resolutions: Resolution[]): Promise<CheckedPicks> {
+export async function checkPicks(db: FillDb, picks: BoardPick[], resolutions: Resolution[], pickableYears: number[]): Promise<CheckedPicks> {
+    const offered = pickableYears.length ? pickableYears.map(membershipYearLabel).join(" or ") : "none: no year in settings has its variant set";
     const listed = new Set(resolutions.filter((r) => r.outcome === "listed").map((r) => r.candidate.id));
     const unlistedIds = picks.filter((p) => !listed.has(p.processId)).map((p) => p.processId);
     const storedYears = new Map(
@@ -238,7 +251,10 @@ export async function checkPicks(db: FillDb, picks: BoardPick[], resolutions: Re
     const checked: CheckedPicks = { pending: [], alreadyWritten: [] };
     for (const p of picks) {
         if (!boardMembers.has(p.boardPersonId)) errors.push(`person ${p.boardPersonId} (pick for application ${p.processId}) is not a Board member`);
-        if (listed.has(p.processId)) checked.pending.push(p);
+        if (listed.has(p.processId)) {
+            if (pickableYears.includes(p.year)) checked.pending.push(p);
+            else errors.push(`application ${p.processId}: ${p.year} is not a year the membership settings offer (${offered})`);
+        }
         else if (storedYears.get(p.processId) === p.year) checked.alreadyWritten.push(p);
         else errors.push(`application ${p.processId} is not on the Board list`);
     }
@@ -298,7 +314,7 @@ export function parseArgs(argv: string[]): Args {
 }
 
 /** Runs the fill and returns its report lines. Writes only when `args.write` is set. */
-export async function run(db: FillDb, shopify: ShopifyAccess, args: Args, readPicksFile: (path: string) => string): Promise<string[]> {
+export async function run(db: FillDb, shopify: ShopifyAccess, args: Args, readPicksFile: (path: string) => string, now: Date = new Date()): Promise<string[]> {
     const out: string[] = [];
     await shopify.assertScopes();
     const candidates = await loadCandidates(db);
@@ -312,7 +328,7 @@ export async function run(db: FillDb, shopify: ShopifyAccess, args: Args, readPi
 
     if (args.picksPath) {
         const picks = parsePicks(readPicksFile(args.picksPath));
-        const { pending, alreadyWritten } = await checkPicks(db, picks, resolutions);
+        const { pending, alreadyWritten } = await checkPicks(db, picks, resolutions, await loadPickableYears(db, now));
         out.push("", `Board picks to write (${pending.length}):`);
         for (const p of pending) out.push(`  application ${p.processId} -> ${p.year}, picked by person ${p.boardPersonId}`);
         if (alreadyWritten.length) {

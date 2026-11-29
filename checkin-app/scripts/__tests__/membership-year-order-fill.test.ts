@@ -7,6 +7,7 @@ import {
     assertOrderScopes,
     checkPicks,
     formatBoardList,
+    loadPickableYears,
     orderReader,
     parseArgs,
     parsePicks,
@@ -22,6 +23,10 @@ const VARIANT_YEARS = new Map([
     [V2025, 2025],
 ]);
 const PROGRAM_VARIANT = "5551";
+const BOUNDARY = new Date("2000-09-01T00:00:00Z");
+/** On this day the settings screen offers 2024 (in progress) and 2025. */
+const NOW = new Date("2025-03-01T12:00:00Z");
+const PICKABLE = [2024, 2025];
 
 function candidate(over: Partial<Candidate> = {}): Candidate {
     return { id: 1, kind: "RENEWAL", paidAt: new Date("2025-07-30T15:00:00Z"), shopifyOrderId: "777", householdId: 40, householdName: "Rivera", ...over };
@@ -45,7 +50,7 @@ type ProcessRow = {
 };
 
 /** An in-memory stand-in for the three tables the script reads, with writes recorded. */
-function fakeDb(rows: ProcessRow[], opts: { boardMemberIds?: number[] } = {}) {
+function fakeDb(rows: ProcessRow[], opts: { boardMemberIds?: number[]; boundary?: Date | null } = {}) {
     const audits: { data: Record<string, unknown> }[] = [];
     const isOpen = (r: ProcessRow) => r.paidAt !== null && r.appliesToYear === null;
     const updateMany = jest.fn(async ({ where, data }: { where: { id: number }; data: { appliesToYear: number } }) => {
@@ -64,7 +69,14 @@ function fakeDb(rows: ProcessRow[], opts: { boardMemberIds?: number[] } = {}) {
             ),
             updateMany,
         },
-        membershipYearVariant: { findMany: jest.fn(async () => [...VARIANT_YEARS].map(([shopifyVariantId, membershipYear]) => ({ shopifyVariantId, membershipYear }))) },
+        membershipYearVariant: {
+            findMany: jest.fn(async (arg?: { where?: { membershipYear: { in: number[] } } }) =>
+                [...VARIANT_YEARS]
+                    .filter(([, year]) => !arg?.where || arg.where.membershipYear.in.includes(year))
+                    .map(([shopifyVariantId, membershipYear]) => ({ shopifyVariantId, membershipYear })),
+            ),
+        },
+        boardSettings: { findUnique: jest.fn(async () => ({ orgMembershipYearBoundary: opts.boundary === undefined ? BOUNDARY : opts.boundary })) },
         person: { findMany: jest.fn(async ({ where }: { where: { id: { in: number[] } } }) => where.id.in.filter((id) => (opts.boardMemberIds ?? []).includes(id)).map((id) => ({ id }))) },
         $transaction: jest.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
     };
@@ -196,7 +208,7 @@ describe("checkPicks", () => {
 
     it("accepts a Board member's pick for a listed row", async () => {
         const { db } = fakeDb([], { boardMemberIds: [7] });
-        await expect(checkPicks(db, [{ processId: 12, year: 2024, boardPersonId: 7 }], listed)).resolves.toEqual({
+        await expect(checkPicks(db, [{ processId: 12, year: 2024, boardPersonId: 7 }], listed, PICKABLE)).resolves.toEqual({
             pending: [{ processId: 12, year: 2024, boardPersonId: 7 }],
             alreadyWritten: [],
         });
@@ -205,7 +217,7 @@ describe("checkPicks", () => {
     it("refuses a pick for a row its order settles, or for a row not waiting for a year", async () => {
         const { db } = fakeDb([], { boardMemberIds: [7] });
         await expect(
-            checkPicks(db, [{ processId: 13, year: 2025, boardPersonId: 7 }, { processId: 99, year: 2025, boardPersonId: 7 }], [...listed, ...matched]),
+            checkPicks(db, [{ processId: 13, year: 2025, boardPersonId: 7 }, { processId: 99, year: 2025, boardPersonId: 7 }], [...listed, ...matched], PICKABLE),
         ).rejects.toThrow(/application 13 is not on the Board list[\s\S]*application 99 is not on the Board list/);
     });
 
@@ -215,13 +227,31 @@ describe("checkPicks", () => {
             { processId: 20, year: 2024, boardPersonId: 7 },
             { processId: 21, year: 2024, boardPersonId: 7 },
         ];
-        await expect(checkPicks(db, picks.slice(0, 1), listed)).resolves.toEqual({ pending: [], alreadyWritten: [picks[0]] });
-        await expect(checkPicks(db, picks, listed)).rejects.toThrow(/application 21 is not on the Board list/);
+        await expect(checkPicks(db, picks.slice(0, 1), listed, PICKABLE)).resolves.toEqual({ pending: [], alreadyWritten: [picks[0]] });
+        await expect(checkPicks(db, picks, listed, PICKABLE)).rejects.toThrow(/application 21 is not on the Board list/);
+    });
+
+    it("refuses a pick for a year the settings screen doesn't offer", async () => {
+        const { db } = fakeDb([], { boardMemberIds: [7] });
+        await expect(checkPicks(db, [{ processId: 12, year: 2062, boardPersonId: 7 }], listed, PICKABLE)).rejects.toThrow(
+            /application 12: 2062 is not a year the membership settings offer \(2024-2025 or 2025-2026\)/,
+        );
     });
 
     it("refuses a pick by someone who is not a Board member", async () => {
         const { db } = fakeDb([], { boardMemberIds: [7] });
-        await expect(checkPicks(db, [{ processId: 12, year: 2024, boardPersonId: 8 }], listed)).rejects.toThrow(/person 8 .* is not a Board member/);
+        await expect(checkPicks(db, [{ processId: 12, year: 2024, boardPersonId: 8 }], listed, PICKABLE)).rejects.toThrow(/person 8 .* is not a Board member/);
+    });
+});
+
+describe("loadPickableYears", () => {
+    it("offers the year in progress and the next, where each has its variant", async () => {
+        await expect(loadPickableYears(fakeDb([]).db, NOW)).resolves.toEqual([2024, 2025]);
+        await expect(loadPickableYears(fakeDb([]).db, new Date("2025-10-01T12:00:00Z"))).resolves.toEqual([2025]);
+    });
+
+    it("offers no year when no boundary is set", async () => {
+        await expect(loadPickableYears(fakeDb([], { boundary: null }).db, NOW)).resolves.toEqual([]);
     });
 });
 
@@ -307,7 +337,7 @@ describe("run", () => {
     it("with --picks and --write, writes each pick with the picking Board member as the actor", async () => {
         const { db, rows, audits } = fakeDb([row({ id: 1 }), row({ id: 2, shopifyOrderId: null }), row({ id: 3, shopifyOrderId: "404" })], { boardMemberIds: [7] });
         const picks = "processId,year,boardPersonId\n2,2025,7";
-        const out = await run(db, access(ordersReader({ "777": [V2024] })), { write: true, picksPath: "picks.csv" }, () => picks);
+        const out = await run(db, access(ordersReader({ "777": [V2024] })), { write: true, picksPath: "picks.csv" }, () => picks, NOW);
 
         expect(rows.map((r) => r.appliesToYear)).toEqual([null, 2025, null]);
         expect(audits).toEqual([
@@ -346,7 +376,7 @@ describe("run", () => {
     it("re-runs a partly written picks file, writing only the picks still pending", async () => {
         const { db, rows, audits } = fakeDb([row({ id: 2, shopifyOrderId: null, appliesToYear: 2025 }), row({ id: 3, shopifyOrderId: null })], { boardMemberIds: [7] });
         const picks = "processId,year,boardPersonId\n2,2025,7\n3,2024,7";
-        const out = await run(db, access(ordersReader({})), { write: true, picksPath: "picks.csv" }, () => picks);
+        const out = await run(db, access(ordersReader({})), { write: true, picksPath: "picks.csv" }, () => picks, NOW);
 
         expect(rows.map((r) => r.appliesToYear)).toEqual([2025, 2024]);
         expect(audits.map((a) => a.data.affectedEntityId)).toEqual([3]);
@@ -358,7 +388,7 @@ describe("run", () => {
         const { db, rows, updateMany } = fakeDb([row({ id: 2, shopifyOrderId: null }), row({ id: 3, shopifyOrderId: null })], { boardMemberIds: [7] });
         const picks = "processId,year,boardPersonId\n2,2025,7\n3,2025,8";
 
-        await expect(run(db, access(ordersReader({})), { write: true, picksPath: "picks.csv" }, () => picks)).rejects.toThrow(/person 8/);
+        await expect(run(db, access(ordersReader({})), { write: true, picksPath: "picks.csv" }, () => picks, NOW)).rejects.toThrow(/person 8/);
         expect(updateMany).not.toHaveBeenCalled();
         expect(rows.map((r) => r.appliesToYear)).toEqual([null, null]);
     });
