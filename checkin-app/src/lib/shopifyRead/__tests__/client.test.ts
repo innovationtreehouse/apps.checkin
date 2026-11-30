@@ -101,7 +101,8 @@ describe('wiring', () => {
         expect(client.isConfigured()).toBe(false);
         expect(await client.latestSyncRun()).toBeNull();
         expect(await client.scheduledReadState()).toBeNull();
-        expect(await client.ordersChangedSince(null)).toEqual([]);
+        expect(await client.ordersSyncedAfter(null)).toEqual([]);
+        expect(await client.mirrorNow()).toBeNull();
         expect(await client.ordersByLegacyIds(['123'])).toEqual([]);
         expect(await client.minRealOrderLegacyId()).toBeNull();
         await expect(client.countSyncRuns()).rejects.toThrow(/not configured/);
@@ -160,15 +161,16 @@ describe('latestSyncRun', () => {
 });
 
 describe('syncStatus', () => {
-    type Where = { kind: unknown; finishedAt?: unknown };
+    type Where = { kind: unknown; status: unknown; finishedAt?: unknown; startedAt?: unknown };
+    const isRunning = (where: Where) => where.status === 'RUNNING';
     const at = (iso: string) => new Date(iso);
     const daily = { status: 'FAILED', kind: 'INCREMENTAL', startedAt: at('2026-11-23T06:00:00Z'), finishedAt: at('2026-11-23T06:05:00Z'), counts: null, error: 'boom' };
     const repair = { status: 'COMPLETED', kind: 'ADMIN', startedAt: at('2026-11-23T08:00:00Z'), finishedAt: at('2026-11-23T08:10:00Z'), counts: null, error: null };
 
     it('reads the latest finished daily read, then only a repair that finished after it', async () => {
-        db.syncRun.findFirst.mockImplementation(async ({ where }: { where: Where }) => (where.kind === 'INCREMENTAL' ? daily : repair));
+        db.syncRun.findFirst.mockImplementation(async ({ where }: { where: Where }) => (isRunning(where) ? null : where.kind === 'INCREMENTAL' ? daily : repair));
 
-        expect(await freshClient().syncStatus()).toEqual({ scheduled: daily, laterRepair: repair });
+        expect(await freshClient().syncStatus()).toEqual({ scheduled: daily, running: null, laterRepair: repair });
         const [scheduled, later] = db.syncRun.findFirst.mock.calls.map((c) => c[0]);
         expect(scheduled).toMatchObject({
             where: { kind: 'INCREMENTAL', status: { not: 'RUNNING' }, objectScope: { not: 'retention' } },
@@ -181,16 +183,37 @@ describe('syncStatus', () => {
     });
 
     it('reports no repair when none finished after the daily read', async () => {
-        db.syncRun.findFirst.mockImplementation(async ({ where }: { where: Where }) => (where.kind === 'INCREMENTAL' ? daily : null));
+        db.syncRun.findFirst.mockImplementation(async ({ where }: { where: Where }) => (isRunning(where) ? null : where.kind === 'INCREMENTAL' ? daily : null));
 
-        expect(await freshClient().syncStatus()).toEqual({ scheduled: daily, laterRepair: null });
+        expect(await freshClient().syncStatus()).toEqual({ scheduled: daily, running: null, laterRepair: null });
     });
 
     it('reports no daily read when none has finished, and any finished repair', async () => {
         db.syncRun.findFirst.mockImplementation(async ({ where }: { where: Where }) => (where.kind === 'INCREMENTAL' ? null : repair));
 
-        expect(await freshClient().syncStatus()).toEqual({ scheduled: null, laterRepair: repair });
+        expect(await freshClient().syncStatus()).toEqual({ scheduled: null, running: null, laterRepair: repair });
         expect(db.syncRun.findFirst.mock.calls[1][0].where.finishedAt).toEqual({ not: null });
+    });
+
+    it('reports a daily read still running after the last finished one, without hiding how that one ended', async () => {
+        const inFlight = { status: 'RUNNING', kind: 'INCREMENTAL', startedAt: at('2026-11-24T06:00:00Z'), finishedAt: null, counts: null, error: null };
+        db.syncRun.findFirst.mockImplementation(async ({ where }: { where: Where }) => (isRunning(where) ? inFlight : where.kind === 'INCREMENTAL' ? daily : null));
+
+        expect(await freshClient().syncStatus()).toEqual({ scheduled: daily, running: inFlight, laterRepair: null });
+        const runningQuery = db.syncRun.findFirst.mock.calls.map((c) => c[0]).find((q) => isRunning(q.where));
+        expect(runningQuery).toMatchObject({
+            where: { kind: 'INCREMENTAL', status: 'RUNNING', objectScope: { not: 'retention' }, startedAt: { gt: daily.startedAt } },
+            orderBy: { startedAt: 'desc' },
+        });
+    });
+
+    it('reports a running daily read when none has finished yet', async () => {
+        const inFlight = { status: 'RUNNING', kind: 'INCREMENTAL', startedAt: at('2026-11-24T06:00:00Z'), finishedAt: null, counts: null, error: null };
+        db.syncRun.findFirst.mockImplementation(async ({ where }: { where: Where }) => (isRunning(where) ? inFlight : null));
+
+        expect(await freshClient().syncStatus()).toEqual({ scheduled: null, running: inFlight, laterRepair: null });
+        const runningQuery = db.syncRun.findFirst.mock.calls.map((c) => c[0]).find((q) => isRunning(q.where));
+        expect(runningQuery.where).not.toHaveProperty('startedAt');
     });
 });
 
@@ -239,6 +262,7 @@ describe('order reads', () => {
         discountCodes: [],
         cancelledAt: null,
         updatedAt: new Date('2026-07-01T00:00:00Z'),
+        lastSyncedAt: new Date('2026-07-01T00:05:00Z'),
         noteAttributes: [{ key: 'Program_ID', value: '7' }, { key: 'Odd', value: 5 }, 'junk'],
     };
 
@@ -257,19 +281,31 @@ describe('order reads', () => {
         expect((await freshClient().ordersByLegacyIds(['1']))[0].noteAttributes).toBeNull();
     });
 
-    it('ordersChangedSince skips test and injected orders and reads oldest-first past the cursor', async () => {
-        const since = new Date('2026-07-01T00:00:00Z');
-        await freshClient().ordersChangedSince(since, 50);
+    it('ordersSyncedAfter skips test and injected orders and reads past the cursor by sync stamp then GID', async () => {
+        const syncedAt = new Date('2026-07-01T00:00:00Z');
+        await freshClient().ordersSyncedAfter({ syncedAt, orderGid: 'gid://shopify/Order/5' }, 50);
         const args = db.shopOrder.findMany.mock.calls[0][0];
 
-        expect(args.where).toEqual({ test: false, ...API_SOURCE, updatedAt: { gt: since } });
-        expect(args.orderBy).toEqual({ updatedAt: { sort: 'asc', nulls: 'first' } });
+        expect(args.where).toEqual({
+            test: false,
+            AND: [
+                API_SOURCE,
+                { OR: [{ lastSyncedAt: { gt: syncedAt } }, { lastSyncedAt: syncedAt, shopifyGid: { gt: 'gid://shopify/Order/5' } }] },
+            ],
+        });
+        expect(args.orderBy).toEqual([{ lastSyncedAt: 'asc' }, { shopifyGid: 'asc' }]);
         expect(args.take).toBe(50);
     });
 
-    it('ordersChangedSince(null) reads from the beginning', async () => {
-        await freshClient().ordersChangedSince(null);
-        expect(whereOf(db.shopOrder.findMany)).toEqual({ test: false, ...API_SOURCE });
+    it('ordersSyncedAfter(null) reads from the beginning', async () => {
+        await freshClient().ordersSyncedAfter(null);
+        expect(whereOf(db.shopOrder.findMany)).toEqual({ test: false, AND: [API_SOURCE, {}] });
+    });
+
+    it("mirrorNow reads the mirror database's clock", async () => {
+        const now = new Date('2026-11-24T12:00:00Z');
+        db.$queryRaw.mockResolvedValue([{ now }]);
+        expect(await freshClient().mirrorNow()).toBe(now);
     });
 
     it('ordersByLegacyIds ignores test and injected orders and short-circuits an empty list', async () => {

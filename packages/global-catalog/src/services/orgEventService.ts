@@ -17,12 +17,13 @@ export async function recordTransition(
   tx: Tx,
   workflowType: WorkflowType,
   recordId: number,
+  orgId: string | null,
   fromStatus: string,
   toStatus: string,
   transitionedByUserId: number | null,
   note?: string
 ): Promise<void> {
-  await orgEventRepo.recordTransition(tx, workflowType, recordId, fromStatus, toStatus, transitionedByUserId, note);
+  await orgEventRepo.recordTransition(tx, workflowType, recordId, orgId, fromStatus, toStatus, transitionedByUserId, note);
 }
 
 export async function emitOrgEvent(

@@ -10,8 +10,9 @@
  *                             'member' and 'public'; anon holds only 'public'.
  *   'roster'                — flat; the view receives the rows of the route's
  *                             `rosterModels`. A view without it gets none of them.
- *   '<scope>:<tier>'        — tier ∈ {pii, personal, internal, hardship}; the
- *                             grant applies on rows where the caller holds <scope>
+ *   '<scope>:<tier>'        — tier ∈ {pii, personal, internal, hardship,
+ *                             finance}; the grant applies on rows where the
+ *                             caller holds <scope>
  *
  * Sensitive-tier SEMANTICS (which fields go where):
  *   'pii'      — contact-identity band (email, phone, googleId). Routinely
@@ -28,6 +29,10 @@
  *                or was refused help with a fee (a payment plan, a scholarship,
  *                a comp). Board and finance views only, plus the family's own
  *                rows; never a sysadmin or another staff role by default.
+ *   'finance'  — text only finance may read, such as a QuickBooks fault's own
+ *                words. Registration accepts 'everyones:finance' on an
+ *                isFinance view entry only, and no file route or outbound
+ *                surface carries it.
  *   scope = 'everyones'     — broad grant; held on every row by default, but a
  *                             row-scoped model missing its scope key fails
  *                             closed and does NOT hold it (see scopesHeld)
@@ -40,7 +45,7 @@
  *   - field.tier === 'secret'        → never
  *   - field.tier === 'public'        → iff view includes 'public'
  *   - field.tier === 'member'        → iff view includes 'member'
- *   - otherwise (pii/personal/internal/hardship):
+ *   - otherwise (pii/personal/internal/hardship/finance):
  *       iff view includes 'everyones:<tier>',
  *       OR view includes '<scope>:<tier>' for some <scope> the caller holds
  *       on this row.
@@ -59,7 +64,7 @@ export { CLASSIFICATION_SOURCES, classifications, relations, marks } from './cla
 export type Models = keyof typeof classifications;
 export type FieldsOf<M extends Models> = keyof (typeof classifications)[M];
 
-export type SensitiveTier = 'pii' | 'personal' | 'internal' | 'hardship';
+export type SensitiveTier = 'pii' | 'personal' | 'internal' | 'hardship' | 'finance';
 export type Tier = 'public' | 'member' | SensitiveTier | 'secret';
 
 const SCOPES = [
@@ -118,7 +123,10 @@ export const ROLES = [
 export type Role = (typeof ROLES)[number];
 
 const SCOPE_NAMES: ReadonlySet<string> = new Set(SCOPES);
-const VALID_SENSITIVE_TIERS = new Set<SensitiveTier>(['pii', 'personal', 'internal', 'hardship']);
+const VALID_SENSITIVE_TIERS = new Set<SensitiveTier>(['pii', 'personal', 'internal', 'hardship', 'finance']);
+type OutboundTier = Exclude<SensitiveTier, 'finance'>;
+// The finance tier never leaves the app.
+const OUTBOUND_TIERS: ReadonlySet<string> = new Set<OutboundTier>(['pii', 'personal', 'internal', 'hardship']);
 
 export function parseToken(
     t: string,
@@ -189,6 +197,12 @@ export type Authorize =
     | 'program-core-volunteer'
     | 'household-lead'
     | 'household-member'
+    // A lead of the caller's own household, read from the database. No sysadmin
+    // or board admit.
+    | 'household-lead-only'
+    // A lead of the household whose membership application (OrgMembershipProcess)
+    // id is the named field of the JSON request body. No sysadmin or board admit.
+    | { householdLeadOnly: { application: { body: string } } }
     | 'kiosk'
     // A scheduled job holding the named machine secret (CRON_SECRET_ENV). Only
     // `Authorization: Bearer <secret>` admits; a session never does.
@@ -203,6 +217,11 @@ export const CRON_SECRET_ENV = {
     'bg-settle': 'BG_SETTLE_CRON_SECRET',
 } as const;
 export type CronSecretName = keyof typeof CRON_SECRET_ENV;
+
+/** The JSON body field a gate reads its target id from, or null when the gate reads no body. */
+export function authorizeBodyField(authorize: Authorize): string | null {
+    return typeof authorize === 'object' && 'householdLeadOnly' in authorize ? authorize.householdLeadOnly.application.body : null;
+}
 
 /**
  * Response envelope:
@@ -280,7 +299,7 @@ export interface RouteSpec {
  */
 export interface OutboundSpec {
     surface: string;
-    tiers: readonly ('public' | SensitiveTier)[];
+    tiers: readonly ('public' | OutboundTier)[];
 }
 
 /**
@@ -377,7 +396,8 @@ function roleNeeds(role: Role): Partial<CtxNeeds> {
 }
 
 function authorizeNeeds(authorize: Authorize): Partial<CtxNeeds> {
-    if (typeof authorize !== 'string') return {}; // anyRole reads session flags; cronSecret reads a header
+    // anyRole reads session flags; cronSecret reads a header; householdLeadOnly reads the database.
+    if (typeof authorize !== 'string') return {};
     switch (authorize) {
         case 'public':
         case 'authenticated':
@@ -392,6 +412,7 @@ function authorizeNeeds(authorize: Authorize): Partial<CtxNeeds> {
         case 'certifier':
         case 'household-lead':
         case 'household-member':
+        case 'household-lead-only':
         case 'kiosk':
             return {};
         case 'program-lead-mentor':
@@ -478,6 +499,14 @@ const _fileRoutes = new Map<string, RegisteredFileRoute>();
 const _fileOnlyFields = new Set<string>();
 const _outbounds = new Map<string, OutboundSpec>();
 
+/** Why a view entry may not hold this token, or null: the finance tier is finance's alone, on every row. */
+export function financeTokenError(role: Role, token: ReturnType<typeof parseToken>): string | null {
+    if (token === null || typeof token === 'string' || token.tier !== 'finance') return null;
+    if (role !== 'isFinance') return `the finance tier is granted only to the isFinance view, not '${role}'`;
+    if (token.scope !== 'everyones') return `the finance tier is granted only as 'everyones:finance', not '${token.scope}:finance'`;
+    return null;
+}
+
 function assertValidRegistration(endpoint: string, orderedView: readonly OrderedViewEntry[]): void {
     if (_routes.has(endpoint) || _fileRoutes.has(endpoint)) {
         throw new Error(`Duplicate route registration: ${endpoint}`);
@@ -492,15 +521,21 @@ function assertValidRegistration(endpoint: string, orderedView: readonly Ordered
         }
         seenRoles.add(role);
         for (const tok of tokens) {
-            if (parseToken(tok) === null) {
+            const parsed = parseToken(tok);
+            if (parsed === null) {
                 throw new Error(`Route ${endpoint}: invalid token '${tok}'`);
             }
+            const error = financeTokenError(role, parsed);
+            if (error) throw new Error(`Route ${endpoint}: ${error}`);
         }
     }
 }
 
 export function defineRoute(spec: RouteSpec): RouteSpec {
     assertValidRegistration(spec.endpoint, spec.orderedView);
+    if (authorizeBodyField(spec.authorize) !== null && spec.endpoint.startsWith('GET ')) {
+        throw new Error(`Route ${spec.endpoint}: a GET has no body for its gate to read`);
+    }
     const rosterError = rosterDeclarationError(spec);
     if (rosterError) throw new Error(`Route ${spec.endpoint}: ${rosterError}`);
     const declarationErrors = financeViewErrors(spec);
@@ -521,7 +556,13 @@ export function defineFileRoute(spec: FileRouteSpec): FileRouteSpec {
     if (authorize === ('public' as Authorize) || authorize === ('kiosk' as Authorize)) {
         throw new Error(`File route ${endpoint}: authorize '${authorize}' is not allowed`);
     }
+    if (authorizeBodyField(authorize) !== null) {
+        throw new Error(`File route ${endpoint}: a GET has no body for its gate to read`);
+    }
     assertValidRegistration(endpoint, spec.orderedView);
+    if (spec.orderedView.some(([, tokens]) => tokens.some((t) => t.endsWith(':finance')))) {
+        throw new Error(`File route ${endpoint}: the finance tier is text, never a served file`);
+    }
     if (spec.orderedView.some(([, tokens]) => tokens.includes('roster'))) {
         throw new Error(`File route ${endpoint}: the 'roster' token has no meaning on a file route`);
     }
@@ -532,6 +573,9 @@ export function defineFileRoute(spec: FileRouteSpec): FileRouteSpec {
     }
     if (tier === 'secret') {
         throw new Error(`File route ${endpoint}: ${file.model}.${file.field} is secret and never leaves`);
+    }
+    if (tier === 'finance') {
+        throw new Error(`File route ${endpoint}: ${file.model}.${file.field} is in the finance tier, which is text, never a served file`);
     }
     _fileRoutes.set(endpoint, { ...spec, ctxNeeds: deriveCtxNeeds({ ...spec, returns: [file.model] }) });
     _fileOnlyFields.add(`${file.model}.${file.field}`);
@@ -567,7 +611,7 @@ export function defineOutbound(spec: OutboundSpec): OutboundSpec {
         throw new Error(`Duplicate outbound surface: ${spec.surface}`);
     }
     for (const t of spec.tiers) {
-        if (t !== 'public' && !VALID_SENSITIVE_TIERS.has(t as SensitiveTier)) {
+        if (t !== 'public' && !OUTBOUND_TIERS.has(t)) {
             throw new Error(`Outbound ${spec.surface}: invalid tier '${t}'`);
         }
     }

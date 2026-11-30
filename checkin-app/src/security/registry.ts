@@ -361,6 +361,36 @@ defineRoute({
     ],
 });
 
+// Board's temporary list of paid joining applications and renewals with no
+// appliesToYear, and the years the Board may set on one. Board only, as refund
+// and settle-waiting here: the year a payment bought is a membership decision.
+// The bag is { OrgMembershipProcess } with orgMembership (OrgMembership →
+// household Household), plus { MembershipYearVariant } for the years offered.
+// The grant stops at internal: paidAt and shopifyOrderId are internal, the
+// household's name is public, and no pii/personal field is needed. Release 2
+// of the membership-year change deletes both entries with the page.
+defineRoute({
+    endpoint: 'GET /api/membership-ops/applications-with-no-year',
+    authorize: { anyRole: ['isBoardMember'] },
+    envelope: null,
+    returns: ['OrgMembershipProcess', 'OrgMembership', 'Household', 'MembershipYearVariant'],
+    orderedView: [
+        ['isBoardMember', ['everyones:internal', 'public']],
+    ],
+});
+
+// The Board sets the year on one application from that list. Responds with the
+// application's id and new appliesToYear only.
+defineRoute({
+    endpoint: 'POST /api/membership-ops/applications-with-no-year',
+    authorize: { anyRole: ['isBoardMember'] },
+    envelope: null,
+    returns: ['OrgMembershipProcess'],
+    orderedView: [
+        ['isBoardMember', ['everyones:internal', 'public']],
+    ],
+});
+
 // Board's in-flight membership applications. Exposes every applicant household's
 // PII (parents + children names/emails), so only isSysadmin/board may see it, and
 // the field grant is explicit per role.
@@ -375,6 +405,21 @@ defineRoute({
     orderedView: [
         ['isSysadmin',    ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public']],
         ['isBoardMember', ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public']],
+    ],
+});
+
+// Each running membership year whose Shopify product families with an unpaid
+// application for that year can't pay through, for the Board's error chip on the
+// applications and membership settings pages. Names a year and a cause, never a
+// household or person, so the grant stops at internal.
+defineRoute({
+    endpoint: 'GET /api/membership-ops/membership-products',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'problems',
+    returns: ['MembershipProductProblem'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:internal', 'public']],
+        ['isBoardMember', ['everyones:internal', 'public']],
     ],
 });
 
@@ -398,6 +443,40 @@ defineRoute({
     // assembled by the route from OrgMembership, Household, Person,
     // OrgMembershipProcess and VolunteerDesignation.
     returns: ['VolunteerRosterRow'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:pii', 'everyones:internal', 'member', 'public']],
+        ['isBoardMember', ['everyones:pii', 'everyones:internal', 'member', 'public']],
+    ],
+});
+
+// The Roles screen: every person in a live household or holding a role, with
+// their email, role flags, youth flag and Key Volunteer Agreement standing.
+// Sysadmin and board only, the set that grants and revokes roles. 'personal'
+// is granted for isYouth alone; the date of birth it is derived from never
+// leaves.
+defineRoute({
+    endpoint: 'GET /api/roles',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'people',
+    // Bag: { RoleHolder }, assembled by the route from Person, PersonRole and
+    // OrgMembershipProcess.
+    returns: ['RoleHolder'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public']],
+        ['isBoardMember', ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public']],
+    ],
+});
+
+// Grant or revoke one person's roles, or (sysadmin only, checked in the route)
+// their staging access. The target comes from the request body, so the role
+// gate is the whole subject boundary. Returns the target's updated RoleHolder
+// row without isYouth or the agreement standing, so no 'personal' grant.
+defineRoute({
+    endpoint: 'PATCH /api/roles',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'user',
+    // Bag: { RoleHolder }.
+    returns: ['RoleHolder'],
     orderedView: [
         ['isSysadmin',    ['everyones:pii', 'everyones:internal', 'member', 'public']],
         ['isBoardMember', ['everyones:pii', 'everyones:internal', 'member', 'public']],
@@ -1112,6 +1191,33 @@ defineRoute({
     orderedView: NOT_RENEWING_VIEW,
 });
 
+// The membership fee, checkout link and finance contact for the caller's own
+// household. A household lead only: no sysadmin or board member who isn't one.
+// Every admitted caller is a lead, so the view is 'authenticated'; the row is
+// the caller's own household's, and the route takes no household id.
+defineRoute({
+    endpoint: 'GET /api/membership/payment',
+    authorize: 'household-lead-only',
+    envelope: null,
+    returns: ['MembershipPaymentLink'],
+    orderedView: [
+        ['authenticated', ['everyones:internal', 'public']],
+    ],
+});
+
+// A family asks for a scholarship or payment plan on its application awaiting
+// payment. Only a lead of that application's household, named by the body's
+// processId: no sysadmin or board member who isn't one.
+defineRoute({
+    endpoint: 'POST /api/membership/request-payment-plan',
+    authorize: { householdLeadOnly: { application: { body: 'processId' } } },
+    envelope: null,
+    returns: ['PaymentPlanRequestResult'],
+    orderedView: [
+        ['authenticated', ['public']],
+    ],
+});
+
 // App-localization singleton (timezone/locale) — sysadmin-only surface,
 // wholly public-tier data; the gate is about who may see admin settings
 // screens, not the fields. Declared public-only ON PURPOSE: AppSettings is the
@@ -1202,6 +1308,92 @@ defineRoute({
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
     envelope: null,
     orderedView: [],
+});
+
+// Attendance trends: per-period counts and hours, no person or visit row.
+// Sysadmin, board and operations, the set withAuth admits today; operations'
+// reach into attendance is aggregate, and this is that aggregate.
+const FACILITY_TRENDS_TOKENS = ['everyones:internal', 'public'] as const;
+
+defineRoute({
+    endpoint: 'GET /api/facility/trends',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember', 'isOperations'] },
+    envelope: null,
+    // Bag: { FacilityTrends } with buckets and totals (FacilityTrendBucket).
+    returns: ['FacilityTrends', 'FacilityTrendBucket'],
+    orderedView: [
+        ['isSysadmin',    FACILITY_TRENDS_TOKENS],
+        ['isBoardMember', FACILITY_TRENDS_TOKENS],
+        ['isOperations',  FACILITY_TRENDS_TOKENS],
+    ],
+});
+
+// Front-desk emergency contact sheet: every household with a member, its
+// emergency contacts, its leads' phone and email, and who is in the building.
+// Keyholders read it on shift, so they hold the same grant as the board:
+// contacts are `personal`, lead phone and email `pii`, the kiosk link and a
+// contact's `invalid` flag `internal`.
+const SAFETY_CONTACTS_TOKENS = ['everyones:pii', 'everyones:personal', 'everyones:internal', 'public'] as const;
+
+defineRoute({
+    endpoint: 'GET /api/safety/emergency-contacts',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember', 'isKeyholder'] },
+    envelope: null,
+    // Bag: { SafetyContactSheet } with households (SafetyContactHousehold →
+    // emergencyContacts SafetyEmergencyContact, householdMembers
+    // SafetyHouseholdMember, leads HouseholdContactPerson) and building (BuildingLink).
+    returns: ['SafetyContactSheet', 'SafetyContactHousehold', 'SafetyEmergencyContact', 'SafetyHouseholdMember', 'HouseholdContactPerson', 'BuildingLink'],
+    orderedView: [
+        ['isSysadmin',    SAFETY_CONTACTS_TOKENS],
+        ['isBoardMember', SAFETY_CONTACTS_TOKENS],
+        ['isKeyholder',   SAFETY_CONTACTS_TOKENS],
+    ],
+});
+
+// Membership audit: households with no valid emergency contact, with the
+// phone and email of the leads the board chases. Sysadmin and board.
+defineRoute({
+    endpoint: 'GET /api/membership-audit/households-missing-contact',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'households',
+    // Bag: { MissingContactHousehold } with leads (HouseholdContactPerson).
+    returns: ['MissingContactHousehold', 'HouseholdContactPerson'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:pii', 'public']],
+        ['isBoardMember', ['everyones:pii', 'public']],
+    ],
+});
+
+// Membership audit: households no lead has claimed, or with no lead, and the
+// email of each member who has one. Sysadmin and board.
+defineRoute({
+    endpoint: 'GET /api/membership-audit/unclaimed-households',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'households',
+    // Bag: { UnclaimedHousehold } with members (HouseholdContactPerson).
+    returns: ['UnclaimedHousehold', 'HouseholdContactPerson'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:pii', 'public']],
+        ['isBoardMember', ['everyones:pii', 'public']],
+    ],
+});
+
+// The login-time renewal banner: whether the caller's household has a renewal
+// awaiting confirmation, when it is due and whether the household said it
+// won't renew. Any session is admitted and the handler reads only the caller's
+// own household. Renewal is lead-driven, so only a lead's view reaches the
+// `internal` flags; anyone else keeps `public` alone, and the clients read a
+// missing `renewalDue` as false.
+defineRoute({
+    endpoint: 'GET /api/membership/renewal-status',
+    authorize: 'authenticated',
+    envelope: null,
+    // Bag: { RenewalStatus }.
+    returns: ['RenewalStatus'],
+    orderedView: [
+        ['householdLead', ['everyones:internal', 'public']],
+        ['authenticated', ['public']],
+    ],
 });
 
 // ─── Outbound surfaces ─────────────────────────────────────────────────────

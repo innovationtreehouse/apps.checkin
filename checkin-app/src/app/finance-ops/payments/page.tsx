@@ -5,7 +5,6 @@ import { Badge, Button, Group, Modal, Stack, Text, Textarea } from '@mantine/cor
 import { useDisclosure } from '@mantine/hooks';
 import { clearError, errorMessage, HttpError, showError, showSuccess } from '@checkin/component-ui';
 import { api } from '@/lib/api';
-import { AlertBanner } from '@/components/admin/AlertBanner';
 import { DataTable, type DataTableColumn } from '@/components/admin/DataTable';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { FINANCE_TOOL_ROLES } from '@/lib/nav/sections/revenueOps';
@@ -58,7 +57,7 @@ type ReconcileRun = { configured: boolean; ordersScanned: number; reversalsRaise
 type SyncFetch = { ok: true; run: SyncRun | null } | { ok: false };
 
 // Mirrors GET /api/finance-ops/s-read/sync/status.
-type SyncStatus = { scheduled: SyncRun | null; laterRepair: SyncRun | null };
+type SyncStatus = { scheduled: SyncRun | null; running: SyncRun | null; laterRepair: SyncRun | null };
 
 // Polling budget after a manual sync: 20 × 6s ≈ 2 minutes. Bounded on purpose —
 // every poll queries the mirror and keeps the scale-to-zero Aurora cluster awake,
@@ -78,14 +77,18 @@ const isTerminal = (status: string) => status !== 'RUNNING';
 // The chip saying the daily check held the lease; a later check that runs clears it.
 const CHECK_HELD_KEY = 'payment-check-held';
 
+// The chip saying the problem rows didn't load; the next load that works clears it.
+const LOAD_FAILED_KEY = 'payment-problems-load-failed';
+
 /** "12 min ago (completed)". */
 function describeRun(run: SyncRun): string {
   return `${relTime(run.finishedAt ?? run.startedAt)} (${run.status.toLowerCase()})`;
 }
 
-/** The daily read's line, then a repair's line when one finished after it. */
-function describeSyncStatus({ scheduled, laterRepair }: SyncStatus): string[] {
-  const lines = [`Last daily Shopify read: ${scheduled ? describeRun(scheduled) : 'never'}.`];
+/** A running daily read's line, the last finished daily read's line, then a repair's line when one finished after it. */
+function describeSyncStatus({ scheduled, running, laterRepair }: SyncStatus): string[] {
+  const lines = running ? [`Daily Shopify read running, started ${relTime(running.startedAt)}.`] : [];
+  lines.push(`Last daily Shopify read: ${scheduled ? describeRun(scheduled) : 'never'}.`);
   if (laterRepair) {
     const who = laterRepair.kind === 'BACKFILL' ? 'Backfilled' : 'Repaired by a sysadmin';
     lines.push(`${who} ${describeRun(laterRepair)}.`);
@@ -99,7 +102,6 @@ export default function PaymentProblemsPage() {
 
   const [rows, setRows] = useState<PaymentException[]>([]);
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState("");
   const [resolveOpened, { open: openResolve, close: closeResolve }] = useDisclosure(false);
   const [pendingResolve, setPendingResolve] = useState<PaymentException | null>(null);
   const [note, setNote] = useState("");
@@ -143,12 +145,13 @@ export default function PaymentProblemsPage() {
     .then(async (res) => {
       if (res.ok) {
         setRows(await res.json());
+        clearError(LOAD_FAILED_KEY);
       } else {
-        setMessage("Failed to load payment problems. You may not have access.");
+        showError("Failed to load payment problems. You may not have access.", { key: LOAD_FAILED_KEY });
       }
     })
     .catch(() => {
-      showError("Network error loading payment problems.");
+      showError("Network error loading payment problems.", { key: LOAD_FAILED_KEY });
     })
     .finally(() => {
       setLoading(false);
@@ -394,8 +397,6 @@ export default function PaymentProblemsPage() {
       {syncStatus && describeSyncStatus(syncStatus).map((line) => (
         <Text key={line} size="sm" c="dimmed">{line}</Text>
       ))}
-
-      <AlertBanner message={message} tone="error" />
 
       <DataTable
         columns={columns}

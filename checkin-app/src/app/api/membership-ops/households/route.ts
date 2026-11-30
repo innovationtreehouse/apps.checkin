@@ -8,12 +8,13 @@ import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { membershipYearCycle, coveredThrough, bgValidUntilBoundary, grantableYears } from "@/lib/membership/renewal";
 import { grantableApplicationWhere, settledThisCycleWhere } from "@/lib/membership/lifecycle";
-import { PaymentError } from "@/lib/membership/payment";
-import { grantMembership, grantMessage } from "@/lib/membership/grant";
+import { liveYearVariantId, PaymentError } from "@/lib/membership/payment";
+import { grantInFlightWhere, grantMembership, grantMessage } from "@/lib/membership/grant";
+import { liveMembershipYear, membershipYearLabel } from "@/lib/programYear";
 import { ensureHouseholdMembership, setHouseholdStatus } from "@/lib/membership/householdStatus";
 import { notifyBoardOfDenial } from "@/lib/membership/denial";
 import { personActor } from "@/lib/auditActor";
-import { closeForRestore, lockOpenApplications } from "@/lib/membership/archive";
+import { closeHouseholdApplications, lockOpenApplications } from "@/lib/membership/archive";
 import { ReviewError } from "@/lib/membership/review";
 import { lockBoardRoles } from "@/lib/roles";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
@@ -215,6 +216,8 @@ export const GET = withAuth(
                 ...(q && { take: 20 })
             });
 
+            const applicationStep = await applicationStepsBeforePayment(households.flatMap((h) => (h.orgMembership ? [h.orgMembership.id] : [])));
+
             const recheckMonths = settings?.bgRecheckMonths ?? 0;
             const bgSettings = { orgMembershipYearBoundary: settings?.orgMembershipYearBoundary ?? null, bgRecheckMonths: recheckMonths };
 
@@ -240,6 +243,7 @@ export const GET = withAuth(
                     ...h,
                     orgMembership: h.orgMembership ? orgMembership : null,
                     awaitingPayment,
+                    applicationStep: (membershipId !== undefined && applicationStep.get(membershipId)) || null,
                     settledForComingYear,
                     bgValidUntil,
                     notRenewing: notRenewingYear != null && notRenewingAt ? { year: notRenewingYear, since: notRenewingAt } : null,
@@ -247,9 +251,15 @@ export const GET = withAuth(
                 };
             });
 
+            const liveYear = liveMembershipYear(settings?.orgMembershipYearBoundary, now);
+            const renewalProductMissing = liveYear !== null && !(await liveYearVariantId(settings?.orgMembershipYearBoundary, now))
+                ? membershipYearLabel(liveYear)
+                : null;
+
             return NextResponse.json({
                 households: withGrantable,
                 grantYears: grantableYears(settings?.orgMembershipYearBoundary, now),
+                renewalProductMissing,
             });
         } catch (error) {
             logger.error("Failed to fetch households:", error);
@@ -257,6 +267,21 @@ export const GET = withAuth(
         }
     }
 );
+
+/** The step of each membership's grant-target application, where that step is before payment. */
+async function applicationStepsBeforePayment(membershipIds: number[]): Promise<Map<number, string>> {
+    if (membershipIds.length === 0) return new Map();
+    const rows = await prisma.orgMembershipProcess.findMany({
+        where: { orgMembershipId: { in: membershipIds }, ...grantInFlightWhere },
+        orderBy: { id: "desc" },
+        select: { orgMembershipId: true, status: true },
+    });
+    const newest = new Map<number, string>();
+    for (const row of rows) {
+        if (row.orgMembershipId !== null && !newest.has(row.orgMembershipId)) newest.set(row.orgMembershipId, row.status);
+    }
+    return new Map([...newest].filter(([, status]) => status !== "PENDING_PAYMENT"));
+}
 
 /** When each membership's current "won't renew" note was made, from its audit row. */
 async function notRenewingNotedAt(noted: { id: number; year: number }[]): Promise<Map<number, Date>> {
@@ -295,8 +320,8 @@ export const POST = withAuth(
             const trimmedReason = typeof reason === "string" ? reason.trim() : "";
 
             // Deny / restore — a separate legal act from grant/revoke. Denying blocks login for
-            // every member of the household (enforced in the auth layer). Restore is "undeny":
-            // DENIED → NONE only, closing the household's open applications.
+            // every member of the household (enforced in the auth layer) and closes its unpaid
+            // applications. Restore is "undeny": DENIED → NONE only, refused while a refund is owed.
             if (typeof deny === "boolean") {
                 const outcome = await prisma.$transaction(async (tx) => {
                     if (deny) {
@@ -312,19 +337,23 @@ export const POST = withAuth(
                         });
                         if (boardMemberInHousehold) return "boardMember" as const;
                     }
+                    // Membership, household, then applications: the order lib/lockOrder.ts states.
                     if (deny) {
                         const membership = await ensureHouseholdMembership(tx, householdId);
+                        const openApplications = await lockOpenApplications(tx, membership.id);
                         const applied = await setHouseholdStatus(tx, membership.id, { from: ["NONE", "ACTIVE", "REVOKED"], to: "DENIED", actor, reason: trimmedReason || "board deny" });
-                        return applied ? membership.id : "notApplied" as const;
+                        if (!applied) return "notApplied" as const;
+                        await closeHouseholdApplications(tx, openApplications, actor, "deny");
+                        return membership.id;
                     }
-                    // Membership, household, then applications: the order lib/lockOrder.ts states.
-                    const membership = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true } });
-                    if (!membership) return "notApplied" as const;
-                    const openApplications = await lockOpenApplications(tx, membership.id);
+                    const found = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true } });
+                    if (!found) return "notApplied" as const;
+                    const openApplications = await lockOpenApplications(tx, found.id);
+                    const membership = await tx.orgMembership.findUniqueOrThrow({ where: { id: found.id }, select: { id: true, status: true } });
+                    if (membership.status !== "DENIED") return "notApplied" as const;
+                    if (openApplications.some((p) => p.paidAt)) return "refundOwed" as const;
                     const applied = await setHouseholdStatus(tx, membership.id, { from: ["DENIED"], to: "NONE", actor, reason: trimmedReason || "board restore" });
-                    if (!applied) return "notApplied" as const;
-                    await closeForRestore(tx, openApplications, actor);
-                    return membership.id;
+                    return applied ? membership.id : "notApplied" as const;
                 }).catch((e: unknown) => {
                     if (e instanceof ReviewError) return e;
                     throw e;
@@ -332,6 +361,9 @@ export const POST = withAuth(
                 if (outcome instanceof ReviewError) return apiError(outcome.message, 409);
                 if (outcome === "boardMember") {
                     return apiError("This household includes a board member. Remove the board role before denying membership.", 409);
+                }
+                if (outcome === "refundOwed") {
+                    return apiError("This household has an application with a payment recorded. Refund it in Shopify and record the refund first, then restore the household.", 409);
                 }
                 if (outcome === "notApplied") {
                     return apiError(deny ? "This household is already denied." : "Only a denied household can be restored.", 409);
