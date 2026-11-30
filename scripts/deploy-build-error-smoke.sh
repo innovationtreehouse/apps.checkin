@@ -161,4 +161,13 @@ else
   echo "::error::dev-data-check.mjs did not reach its refusal; output follows"; printf '%s\n' "$data_check"; failed=1
 fi
 
+# The agreement adoption bundle loads in the image and refuses a run that names no adopter.
+adopt=$(docker run --rm --network "$NET" "${DB_ENV[@]}" "$RUNNER_IMAGE" \
+  node checkin-app/adopt-agreement-versions.mjs 2>&1 || true)
+if grep -q '^adopt-agreement-versions refused: --adopted-by=' <<<"$adopt"; then
+  echo "ok   adopt-agreement-versions.mjs -> refused a run with no adopter"
+else
+  echo "::error::adopt-agreement-versions.mjs did not reach its refusal; output follows"; printf '%s\n' "$adopt"; failed=1
+fi
+
 exit "$failed"
