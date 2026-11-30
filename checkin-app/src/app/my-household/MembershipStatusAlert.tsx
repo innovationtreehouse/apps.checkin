@@ -20,7 +20,7 @@ export default function MembershipStatusAlert({ orgMembership, renewalDue, valid
   const router = useRouter();
   const lapsed = isMembershipLapsed(validUntil, useOrgTime().today());
 
-  if (renewalDue || orgMembership?.status === 'REVOKED') {
+  if (renewalDue || orgMembership?.status === 'REVOKED' || (orgMembership?.status === 'ACTIVE' && lapsed)) {
     return (
       <Alert color="blue" mb="lg">
         <Group justify="space-between" align="center" wrap="wrap">

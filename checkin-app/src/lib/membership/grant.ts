@@ -98,20 +98,35 @@ export async function grantMembership(
     return { paid: false, ...opened };
 }
 
+export type RenewalBar = { reason: "settled" } | { reason: "no_product"; yearLabel: string };
+
 /**
- * A lapsed ACTIVE household renews; one already paid for the live year has nothing to pay.
- * The renewal pays for the live year, so it opens only while that year has a store product.
+ * The live membership year (null with no boundary set) and why a renewal for it
+ * can't open for this household: already paid for it, or no store product to pay
+ * through. Out of renewal season the live year is the one in progress, so an
+ * unpaid household is lapsed; in season it is the coming year.
  */
-async function openRenewal(orgMembershipId: number): Promise<GrantResult> {
+export async function liveYearRenewalBar(orgMembershipId: number): Promise<{ liveYear: number | null; bar: RenewalBar | null }> {
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
     const boundary = settings?.orgMembershipYearBoundary;
     const today = await orgToday();
     const liveYear = liveMembershipYear(boundary, today);
     const settled = await prisma.orgMembershipProcess.findFirst({ where: { orgMembershipId, ...settledThisCycleWhere(liveYear) }, select: { id: true } });
-    if (settled) throw new PaymentError("wrong_phase", "This household has already paid for the current membership year.");
+    if (settled) return { liveYear, bar: { reason: "settled" } };
     if (liveYear !== null && !(await liveYearVariantId(boundary, today))) {
-        throw new PaymentError("wrong_phase", renewalProductMissingMessage(membershipYearLabel(liveYear)));
+        return { liveYear, bar: { reason: "no_product", yearLabel: membershipYearLabel(liveYear) } };
     }
+    return { liveYear, bar: null };
+}
+
+/**
+ * A lapsed ACTIVE household renews; one already paid for the live year has nothing to pay.
+ * The renewal pays for the live year, so it opens only while that year has a store product.
+ */
+async function openRenewal(orgMembershipId: number): Promise<GrantResult> {
+    const { bar } = await liveYearRenewalBar(orgMembershipId);
+    if (bar?.reason === "settled") throw new PaymentError("wrong_phase", "This household has already paid for the current membership year.");
+    if (bar?.reason === "no_product") throw new PaymentError("wrong_phase", renewalProductMissingMessage(bar.yearLabel));
     const process = await createRenewalProcess(orgMembershipId);
     if (!process) throw new PaymentError("wrong_phase", "This household's membership changed while you were looking at it. Reload and try again.");
     return { paid: false, process, opened: true };
