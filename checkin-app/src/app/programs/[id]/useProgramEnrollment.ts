@@ -45,6 +45,8 @@ export type ProgramDetail = {
   // for member pricing even though viewerIsMember is true.
   viewerIsMember?: boolean;
   viewerMemberPricingEligible?: boolean;
+  // False while no lead of the viewer's household is a known adult: nobody in it enrolls.
+  viewerHasAdultLead?: boolean;
 };
 
 type HouseholdMember = { id: number; name: string | null; dateOfBirth: string | null; isDeclaredAdult?: boolean };

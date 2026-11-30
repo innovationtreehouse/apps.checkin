@@ -120,6 +120,19 @@ describe("ProgramEnrollmentPage", () => {
         );
     });
 
+    it("tells a household with no adult lead that an adult must sign up, in place of Enroll", async () => {
+        setSession({ id: 101, ageBand: 'adult' });
+        mockFetchJson({
+            "/api/household/intake": intakeWithContact, "/api/household": household,
+            "/api/programs/10": baseProgram({ viewerHasAdultLead: false }),
+        });
+        renderPage();
+
+        await screen.findByText("Robotics Club");
+        expect(screen.getByText("A parent or other adult needs to sign up and add you before your household can apply.")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Enroll" })).not.toBeInTheDocument();
+    });
+
     // A youth is shown no payment obligation, action, or status — their own or
     // their household's. The refusal is an absence, not a door that won't open:
     // the CTA names who may act and never mentions money, on free and paid alike.

@@ -3,7 +3,7 @@ import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import type { TxClient } from "@/lib/db-client";
-import { addHouseholdLead, removeHouseholdLead, HouseholdLeadLimitError, HouseholdLeadYouthError, HouseholdLeadDeniedError } from "@/lib/household/leads";
+import { addHouseholdLead, removeHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadYouthError, HouseholdLeadDeniedError } from "@/lib/household/leads";
 import { apiError } from "@/lib/api-response";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type GrantAttempt, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
@@ -102,7 +102,7 @@ export const POST = withAuth(
             if (error instanceof HouseholdLeadLimitError) {
                 return apiError(error.message, 400);
             }
-            if (error instanceof HouseholdLeadYouthError) {
+            if (error instanceof HouseholdLeadYouthError || error instanceof HouseholdLeadAgeUnknownError) {
                 return apiError(error.message, 400);
             }
             if (error instanceof HouseholdLeadDeniedError) {

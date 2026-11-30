@@ -13,6 +13,7 @@ import ExternalActionPanel from "./ExternalActionPanel";
 import PaymentPanel from "./PaymentPanel";
 import KeyVolunteerAgreementPanel from "./KeyVolunteerAgreementPanel";
 import BackgroundChecksPanel from "./BackgroundChecksPanel";
+import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 
 export default function MembershipPage() {
   const {
@@ -108,7 +109,9 @@ export default function MembershipPage() {
               family, then walk you through signing a contract, a background check, and payment. You
               can stop and resume anytime.
             </Text>
-            {state?.isLead ? (
+            {state?.hasAdultLead === false ? (
+              <Text c="dimmed">{NO_ADULT_LEAD_REFUSAL}</Text>
+            ) : state?.isLead ? (
               <Button disabled={saving} loading={saving} onClick={startApplication}>Start application</Button>
             ) : (
               <Text c="dimmed">Only a household lead can start the membership application. Ask your household&apos;s lead to begin.</Text>

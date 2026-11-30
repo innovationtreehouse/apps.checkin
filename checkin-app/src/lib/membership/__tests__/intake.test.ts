@@ -83,7 +83,7 @@ const { getExternalStatus } = require('@/lib/membership/external');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { upsertPrimaryContact, reconcileHouseholdConflicts } = require('@/lib/emergencyContacts/service');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { addHouseholdLead, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, MAX_HOUSEHOLD_LEADS } = require('@/lib/household/leads');
+const { addHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, MAX_HOUSEHOLD_LEADS } = require('@/lib/household/leads');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { settleAfterEvent } = require('@/lib/membership/settleHouseholdBg');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -115,6 +115,47 @@ describe('startIntake race guard', () => {
         txQueryRaw.mockResolvedValueOnce([{ status }]);
         txMembershipProcess.findMany.mockResolvedValue(open);
     }
+
+    // The household's leads, as householdHasAdultLead reads them.
+    beforeEach(() => mockPerson.findMany.mockResolvedValue([{ dateOfBirth: new Date('1985-03-01'), isDeclaredAdult: false }]));
+    afterEach(() => mockPerson.findMany.mockResolvedValue([]));
+
+    describe('a household needs a lead known to be 18 or over', () => {
+        it('a household whose only lead is under 18 is refused, and no application opens', async () => {
+            underLock('NONE', []);
+            mockPerson.findMany.mockResolvedValue([{ dateOfBirth: new Date('2012-06-01'), isDeclaredAdult: false }]);
+
+            await expect(startIntake(1)).rejects.toMatchObject({
+                code: 'no_adult_lead',
+                message: 'A parent or other adult needs to sign up and add you before your household can apply.',
+            });
+            expect(txMembershipProcess.create).not.toHaveBeenCalled();
+        });
+
+        it('a lead with no age on file does not count as an adult', async () => {
+            underLock('NONE', []);
+            mockPerson.findMany.mockResolvedValue([{ dateOfBirth: null, isDeclaredAdult: false }]);
+
+            await expect(startIntake(1)).rejects.toMatchObject({ code: 'no_adult_lead' });
+            expect(txMembershipProcess.create).not.toHaveBeenCalled();
+        });
+
+        it('a lead declared over 25 is an adult lead', async () => {
+            underLock('NONE', []);
+            mockPerson.findMany.mockResolvedValue([{ dateOfBirth: null, isDeclaredAdult: true }]);
+            txMembershipProcess.create.mockResolvedValue({ id: 103 });
+
+            await expect(startIntake(1)).resolves.toEqual({ id: 103 });
+        });
+
+        it('reads the leads of the caller\'s household', async () => {
+            underLock('NONE', []);
+            txMembershipProcess.create.mockResolvedValue({ id: 104 });
+
+            await startIntake(1);
+            expect(mockPerson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { householdId: 7, isHouseholdLead: true } }));
+        });
+    });
 
     it('a second in-flight INITIAL start (existing found under the lock) returns the existing process, no duplicate create', async () => {
         const existingProcess = { id: 99, orgMembershipId: 42, kind: 'INITIAL', status: 'INTAKE' };
@@ -300,6 +341,25 @@ describe('getIntakeState', () => {
         expect(state.prefill.household?.emergencyContactName).toBe('Aunt');
     });
 
+    it('a household whose only lead is under 18 has no adult lead', async () => {
+        prisma.person.findUnique.mockResolvedValue({
+            id: 1,
+            householdId: 7,
+            isHouseholdLead: true,
+            household: {
+                name: 'Youth Household',
+                householdMembers: [{ id: 1, name: 'Teen', email: 't@x.com', dateOfBirth: new Date('2011-04-01'), isDeclaredAdult: false, allergies: null, isHouseholdLead: true }],
+                orgMembership: null,
+                emergencyContacts: [],
+            },
+        });
+
+        const state = await getIntakeState(1);
+
+        expect(state.isLead).toBe(true);
+        expect(state.hasAdultLead).toBe(false);
+    });
+
     it("a non-lead member gets names and the address, but no ages, allergies, emails or emergency contact", async () => {
         prisma.person.findUnique.mockResolvedValue({
             id: 3,
@@ -320,6 +380,7 @@ describe('getIntakeState', () => {
         const state = await getIntakeState(3);
 
         expect(state.isLead).toBe(false);
+        expect(state.hasAdultLead).toBe(true);
         expect(state.hasEmergencyContact).toBe(true);
         expect(state.prefill.household).toEqual(expect.objectContaining({
             name: 'Test Household', line1: '1 Main St', city: 'Austin',
@@ -780,6 +841,16 @@ describe('saveIntake', () => {
 
         expect(prisma.person.create).toHaveBeenCalled();
         expect(result.rejections).toEqual([{ section: 'secondaryParent', code: 'youth', message: expect.stringContaining('under 18') }]);
+    });
+
+    it('a second parent with no age is a rejection, kept as a household member', async () => {
+        prisma.person.create.mockResolvedValue({ id: 55 });
+        addHouseholdLead.mockRejectedValue(new HouseholdLeadAgeUnknownError(7, 55));
+
+        const result = await saveIntake(1, { secondaryParent: { name: 'No Age Yet' } });
+
+        expect(prisma.person.create).toHaveBeenCalled();
+        expect(result.rejections).toEqual([{ section: 'secondaryParent', code: 'age_unknown', message: expect.stringContaining('date of birth') }]);
     });
 
     it('raises a denied promotion only after the transaction commits', async () => {

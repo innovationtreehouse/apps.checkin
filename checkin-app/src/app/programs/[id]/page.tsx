@@ -8,6 +8,7 @@ import { PageLoader } from "@/components/ui/PageLoader";
 import { useProgramEnrollment } from './useProgramEnrollment';
 import ProgramDetailsCard from './ProgramDetailsCard';
 import EnrollmentPicker from './EnrollmentPicker';
+import { NO_ADULT_LEAD_REFUSAL } from '@/lib/household/adultLead';
 
 export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -122,7 +123,9 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
         <Center mt="xl">
           {!showEnrollmentSelection ? (
             <Group justify="center" wrap="wrap">
-              {session ? (
+              {session && program.viewerHasAdultLead === false ? (
+                <Text c="dimmed" ta="center">{NO_ADULT_LEAD_REFUSAL}</Text>
+              ) : session ? (
                 <Button size="md" onClick={startEnrollmentProcess} disabled={(isClosed && !canResume && !ageUnknown) || viewerIsYouth}>
                   {/* A payment-pending household reads "Continue enrollment" — the
                       button resumes their checkout (see the pending picker state),

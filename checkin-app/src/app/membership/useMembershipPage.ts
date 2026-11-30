@@ -41,6 +41,8 @@ export interface MembershipProcess {
 export interface IntakeState {
   hasHousehold: boolean;
   isLead: boolean;
+  /** Whether a lead of the household is known to be 18 or over; without one nobody can apply. */
+  hasAdultLead: boolean;
   membershipStatus: OrgMembershipStatus | null;
   process: MembershipProcess | null;
   external: ExternalStatus | null;

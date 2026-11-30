@@ -29,6 +29,7 @@ function state(overrides: Record<string, unknown>) {
   return {
     hasHousehold: false,
     isLead: true,
+    hasAdultLead: true,
     membershipStatus: null,
     process: null,
     external: null,
@@ -76,6 +77,15 @@ describe("membership page", () => {
     renderWithProviders(<MembershipPage />);
 
     expect(await screen.findByText("Only a household lead can start the membership application.", { exact: false })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start application" })).not.toBeInTheDocument();
+  });
+
+  it("tells a household with no adult lead that an adult must sign up, in place of Start", async () => {
+    setSession({ id: 1 });
+    mockFetchJson({ "/api/membership": state({ hasAdultLead: false }) });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText("A parent or other adult needs to sign up and add you before your household can apply.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start application" })).not.toBeInTheDocument();
   });
 

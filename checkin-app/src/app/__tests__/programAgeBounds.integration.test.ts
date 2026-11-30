@@ -77,8 +77,9 @@ describe('Program Age Bounds Integration Tests', () => {
         });
         testAdminId = admin.id;
 
-        // Eligible-age youth live in a household with an adult lead: only a lead
-        // may enroll a participant under 18.
+        // Youth and no-DOB participants live in a household with an adult lead: only a
+        // lead may enroll a participant under 18, and a household without an adult lead
+        // enrolls nobody. Each adult self-enroller leads their own household.
         const guardianHousehold = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
         const guardian = await prisma.person.create({
             data: {
@@ -97,17 +98,17 @@ describe('Program Age Bounds Integration Tests', () => {
         validUserId = pValid.id;
 
         const pUnder = await prisma.person.create({
-            data: { email: 'underage-test@example.com', name: 'Underage Test', dateOfBirth: dob12, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+            data: { email: 'underage-test@example.com', name: 'Underage Test', dateOfBirth: dob12, householdId: guardianHousehold.id }
         });
         underageUserId = pUnder.id;
 
         const pOver = await prisma.person.create({
-            data: { email: 'overage-test@example.com', name: 'Overage Test', dateOfBirth: dob20, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+            data: { email: 'overage-test@example.com', name: 'Overage Test', dateOfBirth: dob20, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         overageUserId = pOver.id;
 
         const pNoDob = await prisma.person.create({
-            data: { email: 'no-dob-test@example.com', name: 'No DOB Test', household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+            data: { email: 'no-dob-test@example.com', name: 'No DOB Test', householdId: guardianHousehold.id }
         });
         noDobUserId = pNoDob.id;
 
@@ -117,17 +118,17 @@ describe('Program Age Bounds Integration Tests', () => {
         exactlyMinUserId = pExactlyMin.id;
 
         const pExactlyMax = await prisma.person.create({
-            data: { email: 'exactly-max-age-test@example.com', name: 'Exactly Max Age Test', dateOfBirth: dobExactly18, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+            data: { email: 'exactly-max-age-test@example.com', name: 'Exactly Max Age Test', dateOfBirth: dobExactly18, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         exactlyMaxUserId = pExactlyMax.id;
 
         const pTurns14Tomorrow = await prisma.person.create({
-            data: { email: 'turns-14-tomorrow-age-test@example.com', name: 'Turns 14 Tomorrow Test', dateOfBirth: dobTurns14Tomorrow, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+            data: { email: 'turns-14-tomorrow-age-test@example.com', name: 'Turns 14 Tomorrow Test', dateOfBirth: dobTurns14Tomorrow, householdId: guardianHousehold.id }
         });
         turns14TomorrowUserId = pTurns14Tomorrow.id;
 
         const pTurned19Yesterday = await prisma.person.create({
-            data: { email: 'turned-19-yesterday-age-test@example.com', name: 'Turned 19 Yesterday Test', dateOfBirth: dobTurned19Yesterday, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+            data: { email: 'turned-19-yesterday-age-test@example.com', name: 'Turned 19 Yesterday Test', dateOfBirth: dobTurned19Yesterday, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         turned19YesterdayUserId = pTurned19Yesterday.id;
 

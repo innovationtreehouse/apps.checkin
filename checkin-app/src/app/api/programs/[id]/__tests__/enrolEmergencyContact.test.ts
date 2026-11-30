@@ -7,6 +7,7 @@
 import type { NextRequest } from "next/server";
 import prisma from "@/lib/prisma";
 import { NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
+import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 import { changeProgramStockWith } from "@/lib/shopify/stock";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { POST as enrol } from "../participants/route";
@@ -95,7 +96,8 @@ beforeEach(() => {
     db.program.findUnique.mockResolvedValue(program);
     db.person.findUnique.mockResolvedValue({ dateOfBirth: new Date("2015-01-01"), isDeclaredAdult: false, householdId: HOUSEHOLD });
     db.person.findFirst.mockResolvedValue({ id: LEAD.id, dateOfBirth: null, isDeclaredAdult: true });
-    db.person.findMany.mockResolvedValue([{ householdId: HOUSEHOLD }]);
+    // The household's rows, read for its id and, as its leads, for their ages.
+    db.person.findMany.mockResolvedValue([{ householdId: HOUSEHOLD, dateOfBirth: null, isDeclaredAdult: true }]);
     db.programParticipant.findUnique.mockResolvedValue(null);
     db.programParticipant.create.mockResolvedValue({ programId: program.id, personId: CHILD, status: "ACTIVE" });
     db.programParticipant.updateMany.mockResolvedValue({ count: 1 });
@@ -223,5 +225,63 @@ describe("a household lead who isn't a known adult", () => {
         expect(res.status).toBe(403);
         expect((await res.json()).error).toMatch(message);
         expect(db.programParticipant.updateMany).not.toHaveBeenCalled();
+    });
+});
+
+// While no lead of the household is a known adult, nobody in it enrolls anyone.
+describe("a household with no adult lead", () => {
+    const YOUTH_LEAD = { id: LEAD.id, dateOfBirth: new Date("2011-01-01"), isDeclaredAdult: false };
+
+    beforeEach(() => {
+        db.emergencyContact.count.mockResolvedValue(1);
+        db.person.findMany.mockResolvedValue([{ householdId: HOUSEHOLD, ...YOUTH_LEAD }]);
+    });
+
+    it("refuses its youth lead enrolling a child", async () => {
+        db.person.findFirst.mockResolvedValue(YOUTH_LEAD);
+        const res = await enrol(post({ participantId: CHILD }), params);
+        expect(res.status).toBe(403);
+        expect((await res.json()).error).toBe(NO_ADULT_LEAD_REFUSAL);
+        expect(db.programParticipant.create).not.toHaveBeenCalled();
+    });
+
+    it("refuses a member enrolling themselves", async () => {
+        db.person.findUnique.mockResolvedValue({ dateOfBirth: new Date("1990-01-01"), isDeclaredAdult: false, householdId: HOUSEHOLD });
+        db.person.findFirst.mockResolvedValue(null);
+        const res = await enrol(post({ participantId: LEAD.id }), params);
+        expect(res.status).toBe(403);
+        expect((await res.json()).error).toBe(NO_ADULT_LEAD_REFUSAL);
+        expect(db.programParticipant.create).not.toHaveBeenCalled();
+    });
+
+    it("counts a lead with no age as no adult", async () => {
+        db.person.findMany.mockResolvedValue([{ householdId: HOUSEHOLD, dateOfBirth: null, isDeclaredAdult: false }]);
+        db.person.findFirst.mockResolvedValue({ id: LEAD.id, dateOfBirth: null, isDeclaredAdult: false });
+        const res = await enrol(post({ participantId: CHILD }), params);
+        expect(res.status).toBe(403);
+        expect((await res.json()).error).toBe(NO_ADULT_LEAD_REFUSAL);
+    });
+
+    it("leaves the Board's enrollment from outside the household unchanged", async () => {
+        mockSession.user = BOARD;
+        db.person.findFirst.mockResolvedValue(null);
+        const res = await enrol(post({ participantId: CHILD }), params);
+        expect(res.status).toBe(200);
+        expect(db.programParticipant.create).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("a household with an adult lead", () => {
+    beforeEach(() => db.emergencyContact.count.mockResolvedValue(1));
+
+    it.each([
+        ["18 or over by date of birth", { dateOfBirth: new Date("1985-01-01"), isDeclaredAdult: false }],
+        ["declared over 25", { dateOfBirth: null, isDeclaredAdult: true }],
+    ])("enrolls a child when its lead is %s", async (_label, age) => {
+        db.person.findMany.mockResolvedValue([{ householdId: HOUSEHOLD, ...age }]);
+        db.person.findFirst.mockResolvedValue({ id: LEAD.id, ...age });
+        const res = await enrol(post({ participantId: CHILD }), params);
+        expect(res.status).toBe(200);
+        expect(db.programParticipant.create).toHaveBeenCalledTimes(1);
     });
 });

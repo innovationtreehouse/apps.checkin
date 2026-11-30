@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@/generated/prisma/client";
-import { addHouseholdLead } from "@/lib/household/leads";
+import { addFoundingHouseholdLead, addHouseholdLead } from "@/lib/household/leads";
 import { KEY_VOLUNTEER_GATED_FLAGS, setRoleFlag, type RoleFlag } from "@/lib/roles";
 import { systemActor } from "@/lib/auditActor";
 import { programNameFields } from "@/lib/programs/nameKey";
@@ -224,7 +224,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
         },
     });
     // A solo adult is their own household's lead, as sign-up makes every new adult.
-    await addHouseholdLead(prisma, certifiedAdult.householdId, certifiedAdult.id);
+    await addFoundingHouseholdLead(prisma, certifiedAdult.householdId, certifiedAdult.id);
     await seedEmergencyContact(prisma, certifiedAdult.householdId);
 
     // No carte-blanche "may certify others" role exists. This persona is a plain
@@ -240,7 +240,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
             household: { create: { name: "Tool Certifier Household", orgMembership: { create: { status: "ACTIVE" } } } },
         },
     });
-    await addHouseholdLead(prisma, toolCertifier.householdId, toolCertifier.id);
+    await addFoundingHouseholdLead(prisma, toolCertifier.householdId, toolCertifier.id);
 
     const bgReviewer = await prisma.person.upsert({
         where: { email: "bg.reviewer@example.com" },
@@ -311,7 +311,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
             household: { create: { name: "Age Step Household" } },
         },
     });
-    await addHouseholdLead(prisma, ageStep.householdId, ageStep.id);
+    await addFoundingHouseholdLead(prisma, ageStep.householdId, ageStep.id);
 
     // 3. Household assignments & leads
     await prisma.person.update({ where: { id: parentFamily.id }, data: { householdId: household1.id } });

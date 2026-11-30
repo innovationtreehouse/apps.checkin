@@ -195,6 +195,8 @@ describe('Multi-select household enrollment (integration)', () => {
             })).id;
             await prisma.programParticipant.create({ data: { programId: pricedProgramId, personId: depBId, status: 'PENDING', pendingSince: new Date() } });
             await prisma.person.update({ where: { id: leadId }, data: { dateOfBirth: null, isDeclaredAdult: false } });
+            // A second, adult lead keeps the household able to enroll at all, so the refusal is about this lead's own age.
+            await prisma.person.update({ where: { id: depAId }, data: { isHouseholdLead: true } });
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } });
         });
 
