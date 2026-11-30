@@ -109,11 +109,17 @@ jest.mock('next-auth/next', () => ({
   getServerSession: jest.fn(() => Promise.resolve(null)),
 }));
 
-// Mock auth-options to prevent cascading ESM imports
-// (GoogleProvider → openid-client → jose uses ESM exports that Jest can't handle)
-jest.mock('@/lib/auth-options', () => ({
-  authOptions: {},
-}));
+// auth-options reads these when it builds its providers at import.
+process.env.NEXTAUTH_SECRET ??= 'test-nextauth-secret';
+process.env.GOOGLE_CLIENT_ID ??= 'test-google-client-id';
+process.env.GOOGLE_CLIENT_SECRET ??= 'test-google-client-secret';
+
+// Node-environment suites get the real authOptions. Under jsdom its server-only
+// imports (jose, @panva/hkdf, @aws-sdk/*) resolve to browser ESM builds Jest
+// cannot parse, so jsdom suites get an empty stub.
+jest.mock('@/lib/auth-options', () => (
+  typeof document === 'undefined' ? jest.requireActual('@/lib/auth-options') : { authOptions: {} }
+));
 
 // Default safety net for `@/lib/prisma`: in unit tests we should never hit a
 // real database. Suites that legitimately need DB behavior live in
