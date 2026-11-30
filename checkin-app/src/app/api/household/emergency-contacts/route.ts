@@ -9,12 +9,14 @@ import { apiError } from "@/lib/api-response";
 import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
+import { handler, ApiResponseError, unauthorized } from "@/security/handler";
 
-export const GET = withAuth({}, async (_req, auth) => {
+export const GET = handler('GET /api/household/emergency-contacts', async ({ auth }) => {
+    if (auth.type !== "session") throw unauthorized();
     const hh = await leadHousehold(auth.user.id);
-    if (typeof hh !== "number") return apiError(hh.error, hh.status);
+    if (typeof hh !== "number") throw new ApiResponseError(hh.status, hh.error);
     const contacts = await listContacts(prisma, hh);
-    return NextResponse.json({ contacts: contacts.map(present) });
+    return { LeadEmergencyContact: contacts.map((c) => ({ ...present(c), householdId: hh })) };
 });
 
 export const POST = withAuth({}, async (req, auth) => {

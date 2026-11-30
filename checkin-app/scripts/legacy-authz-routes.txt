@@ -49,7 +49,6 @@ GET /api/health/db
 GET /api/health
 PATCH /api/household/emergency-contacts/[contactId]
 DELETE /api/household/emergency-contacts/[contactId]
-GET /api/household/emergency-contacts
 POST /api/household/emergency-contacts
 GET /api/household/intake
 POST /api/household/intake
@@ -87,8 +86,6 @@ POST /api/outreach/process-batch
 POST /api/outreach/send
 POST /api/outreach/status
 POST /api/outreach/test-send
-GET /api/people/search
-GET /api/profile/onboarding-status
 POST /api/profile/onboarding
 PATCH /api/profile
 POST /api/programs/[id]/discount-code

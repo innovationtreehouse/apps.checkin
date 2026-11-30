@@ -88,7 +88,6 @@ const AUTHZ_TESTED = new Set<string>([
     'membership-ops/participants/[id]/household',
     'membership-ops/participants/merge',
     'membership/reviews',
-    'people/search',
     'programs',
     // POST deny-path (401 anon / 403 non-board) in authzRoleRejection.integration.test.ts.
     'programs/[id]/sync-shopify',
