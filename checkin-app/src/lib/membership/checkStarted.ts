@@ -1,3 +1,4 @@
+import type { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
 import { personActor } from "@/lib/auditActor";
@@ -128,21 +129,32 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
 }
 
 /**
+ * The open reviews that cover these people's checks: one naming any of them with the
+ * check started, or one requested for `householdId` that names nobody yet, which
+ * stands for its leads (`reviewCountsToward` on the applications page).
+ */
+function startedReviewsWhere(personIds: number[], householdId: number | null): Prisma.OrgMembershipProcessWhereInput[] {
+    const named: Prisma.OrgMembershipProcessWhereInput = { subjectPersonId: { in: personIds }, bgConsentAt: { not: null } };
+    return householdId === null ? [named] : [named, { subjectPersonId: null, requestedForHouseholdId: householdId }];
+}
+
+/**
  * The rows /membership offers for marking: the caller's own, and for a household
  * lead each other member of their household who is not a known minor. A row needs
- * marking while none of its person's open or blocked reviews has the check started
+ * marking while none of its person's open or blocked reviews has the check started,
+ * it is not a lead's row in a household with an open review not yet naming anyone,
  * and they hold no clearance valid at the start of the year their household
  * application is for (the live year when none is open); anything
  * else, including a known minor's own row, is "nothing to do".
  */
 export async function checkStartedRows(callerId: number): Promise<CheckStartedRow[]> {
-    const select = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, lastBackgroundCheck: true } as const;
-    const caller = await prisma.person.findUnique({ where: { id: callerId }, select: { ...select, householdId: true, isHouseholdLead: true } });
+    const personSelect = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, isHouseholdLead: true, lastBackgroundCheck: true } as const;
+    const caller = await prisma.person.findUnique({ where: { id: callerId }, select: { ...personSelect, householdId: true } });
     if (!caller) return [];
     const now = new Date();
     const today = await orgToday(now);
     const others = caller.isHouseholdLead && caller.householdId !== null
-        ? (await prisma.person.findMany({ where: { householdId: caller.householdId, id: { not: callerId } }, orderBy: { id: "asc" }, select })).filter((p) => !isKnownMinor(p, today))
+        ? (await prisma.person.findMany({ where: { householdId: caller.householdId, id: { not: callerId } }, orderBy: { id: "asc" }, select: personSelect })).filter((p) => !isKnownMinor(p, today))
         : [];
     const people = [caller, ...others];
     const app = caller.householdId === null ? null : await prisma.orgMembershipProcess.findFirst({
@@ -153,14 +165,16 @@ export async function checkStartedRows(callerId: number): Promise<CheckStartedRo
     const [threshold, flagged] = await Promise.all([
         checkValidForApplication(app ?? { appliesToYear: null, createdAt: now }),
         prisma.orgMembershipProcess.findMany({
-            where: { kind: "PERSON_BG", subjectPersonId: { in: people.map((p) => p.id) }, bgConsentAt: { not: null }, ...personBgOpen.where },
+            where: { kind: "PERSON_BG", ...personBgOpen.where, OR: startedReviewsWhere(people.map((p) => p.id), caller.householdId) },
             select: { subjectPersonId: true },
         }),
     ]);
     const started = new Set(flagged.map((r) => r.subjectPersonId));
+    const leadReviewUnnamed = started.has(null);
     return people.map((p) => {
         const cleared = !!threshold && !!p.lastBackgroundCheck && p.lastBackgroundCheck >= threshold;
-        const needs = !started.has(p.id) && !cleared && !isKnownMinor(p, today);
+        const covered = started.has(p.id) || (leadReviewUnnamed && p.isHouseholdLead);
+        const needs = !covered && !cleared && !isKnownMinor(p, today);
         return { personId: p.id, name: p.name, state: needs ? "NEEDS_MARKING" : "NOTHING_TO_DO" };
     });
 }
@@ -172,10 +186,15 @@ export interface OwnBackgroundCheck {
     deepLinkUrl: string | null;
 }
 
-/** The caller's own check as the /membership Background checks panel shows it. */
+/**
+ * The caller's own check as the /membership Background checks panel shows it. A lead's
+ * check counts as started while their household's review waits to be named.
+ */
 export async function getOwnBackgroundCheck(personId: number): Promise<OwnBackgroundCheck> {
+    const person = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true, isHouseholdLead: true } });
+    const leadsHousehold = person?.isHouseholdLead ? person.householdId : null;
     const started = await prisma.orgMembershipProcess.count({
-        where: { kind: "PERSON_BG", subjectPersonId: personId, bgConsentAt: { not: null }, ...personBgOpen.where },
+        where: { kind: "PERSON_BG", ...personBgOpen.where, OR: startedReviewsWhere([personId], leadsHousehold) },
     });
     return { checkStarted: started > 0, deepLinkUrl: await backgroundCheckProvider.getConsentDeepLink() };
 }

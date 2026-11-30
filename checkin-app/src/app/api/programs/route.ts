@@ -234,7 +234,8 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         if (!mentor) {
             return apiError("Program Leader not found", 400);
         }
-        if (!isLeaderAgeEligible(mentor, await orgToday())) {
+        const today = await orgToday();
+        if (!isLeaderAgeEligible(mentor, today)) {
             return apiError("Program Leader must be at least 23 years old", 400);
         }
         const noEmail = leaderEmailRefusal(mentor);
@@ -295,7 +296,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
             const priceRefusal = copyPriceRefusal({ free: body.free, memberCents: mPrice, nonMemberCents: nmPrice, orgMemberOnly: orgMemberOnly === true });
             if (priceRefusal) return apiError(priceRefusal, 400);
             if (await refuseCopiedVolunteers(auth.user.id, copySource)) return apiError(SELF_GRANT_REFUSAL_MESSAGE, 403);
-            const lapsed = await countLapsedChecks(copySource.volunteers);
+            const lapsed = await countLapsedChecks(copySource.volunteers, today);
             if (lapsed > 0 && body.acknowledgeCheck !== true) {
                 return NextResponse.json({ error: lapsedCheckMessage(lapsed), code: CHECK_ACKNOWLEDGEMENT_CODE }, { status: 409 });
             }
@@ -337,7 +338,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
                 affectedEntityId: created.id,
                 newData: copySource ? { ...created, copiedFromProgramId: copySource.id } : created
             });
-            const ackIds = await copyVolunteers(tx, created.id, copiedVolunteers, auth.user.id, body.acknowledgeCheck === true);
+            const ackIds = await copyVolunteers(tx, created.id, copiedVolunteers, auth.user.id, body.acknowledgeCheck === true, today);
             return { created, ackIds };
         });
         await openPersonAgreementOnEngage(mentorId);

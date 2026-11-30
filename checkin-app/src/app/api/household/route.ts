@@ -49,15 +49,14 @@ export const GET = handler('GET /api/household', async ({ auth }) => {
 
     if (!user) throw notFound("User not found");
 
-    const now = new Date();
-    const today = await orgToday(now);
+    const today = await orgToday();
     const settings = user.household
         ? await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true, bgRecheckMonths: true } })
         : null;
     const bgTracked = !!settings?.orgMembershipYearBoundary && isRecheckPolicySet(settings.bgRecheckMonths);
     const membership = user.household?.orgMembership;
     // A note for a year that has passed means nothing, so the page never sees it.
-    if (membership?.notRenewingYear != null && !noteStands(membership.notRenewingYear, settings?.orgMembershipYearBoundary, now)) {
+    if (membership?.notRenewingYear != null && !noteStands(membership.notRenewingYear, settings?.orgMembershipYearBoundary, today)) {
         membership.notRenewingYear = null;
     }
 
@@ -73,7 +72,7 @@ export const GET = handler('GET /api/household', async ({ auth }) => {
             // Every adult carries bgStatus while the policy is set, so its presence says nothing about a check
             // on file. Only the computed status leaves, never the date; the stripper keeps it for the person and their lead.
             if (!settings || !bgTracked || !isAdult) return { ...peer, emailLocked: isEmailLocked(m) };
-            const status = bgStatus(lastBackgroundCheck, settings, now, today);
+            const status = bgStatus(lastBackgroundCheck, settings, today);
             return { ...peer, emailLocked: isEmailLocked(m), bgStatus: { personId: m.id, ...(status && { status }) } };
         }),
     };

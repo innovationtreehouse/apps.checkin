@@ -2,7 +2,7 @@
 
 import { Alert, Group } from "@mantine/core";
 import { ActiveFilterNotice, StatusFilterBadge } from "@/components/StatusFilter";
-import { NOT_RENEWING, statusColor, statusLabel, type ProcessRow } from "./applicationRows";
+import { NOT_RENEWING, blockedCount, statusColor, statusLabel, type ProcessRow } from "./applicationRows";
 
 export function ApplicationsLegend({ rows, active, toggle, clear, showArchived }: {
   rows: readonly ProcessRow[];
@@ -12,6 +12,7 @@ export function ApplicationsLegend({ rows, active, toggle, clear, showArchived }
   showArchived: boolean;
 }) {
   const statusCounts = rows.reduce<Record<string, number>>((acc, r) => { acc[r.status] = (acc[r.status] || 0) + 1; return acc; }, {});
+  if (statusCounts.BLOCKED) statusCounts.BLOCKED = blockedCount(rows);
   // The status-filter badges/notice are meaningless on the closed view (every
   // row is ARCHIVED) — the filter itself is ignored there too.
   const notRenewingCount = rows.filter((r) => r.notRenewing).length;
@@ -20,7 +21,7 @@ export function ApplicationsLegend({ rows, active, toggle, clear, showArchived }
     <>
       {rows.length > 0 && !showArchived && (
         <>
-          {rows.some((r) => r.status === "BLOCKED") && (
+          {statusCounts.BLOCKED > 0 && (
             <Alert
               color="red"
               variant="light"
@@ -29,7 +30,7 @@ export function ApplicationsLegend({ rows, active, toggle, clear, showArchived }
               title="Click to filter to blocked applications"
               style={{ cursor: "pointer" }}
             >
-              🚨 {rows.filter((r) => r.status === "BLOCKED").length} application(s) blocked at
+              🚨 {statusCounts.BLOCKED} application(s) blocked at
               background review — board attention needed.
             </Alert>
           )}

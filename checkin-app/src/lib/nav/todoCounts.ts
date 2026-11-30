@@ -19,6 +19,7 @@ import { expiringApprovals } from "@/lib/trusted-adult/filters";
 import { buildingLink } from "@/lib/kioskSeen";
 import { collectLibraryCounts, type LibraryCounts } from "@/lib/navLibraryCounts";
 import { variantSlotYears } from "@/lib/programYear";
+import { orgToday } from "@/lib/appSettings";
 import { liveMembershipYear } from "@/lib/membership/renewal";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { householdLeadsWhere } from "@/lib/household/leads";
@@ -447,13 +448,14 @@ async function leadCounts(userId: number): Promise<TodoCounts["lead"]> {
 }
 
 /**
- * How many of the live year and the coming year have no variant row, counting a year
- * once when they are the same. With no boundary there is no year to ask about.
+ * How many of the live year and the coming year on `today`, an org calendar day, have
+ * no variant row, counting a year once when they are the same. With no boundary there
+ * is no year to ask about.
  */
-export async function variantYearsUnset(boundary: Date | null | undefined, now: Date): Promise<number> {
-    const live = liveMembershipYear(boundary, now);
+export async function variantYearsUnset(boundary: Date | null | undefined, today: Date): Promise<number> {
+    const live = liveMembershipYear(boundary, today);
     if (!boundary || live === null) return 0;
-    const years = [...new Set([live, variantSlotYears(boundary, now)[1]])];
+    const years = [...new Set([live, variantSlotYears(boundary, today)[1]])];
     const rows = await prisma.membershipYearVariant.findMany({
         where: { membershipYear: { in: years } },
         select: { membershipYear: true },
@@ -551,7 +553,7 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         countUnhealthyCronJobs(),
     ]);
     const settingsMisconfig =
-        (await variantYearsUnset(boardSettings?.orgMembershipYearBoundary, new Date())) +
+        (await variantYearsUnset(boardSettings?.orgMembershipYearBoundary, await orgToday())) +
         (boardSettings?.volunteerFamilyDiscountCode ? 0 : 1) +
         (isRecheckPolicySet(boardSettings?.bgRecheckMonths) ? 0 : 1) +
         (boardSettings?.orgMembershipYearBoundary ? 0 : 1);

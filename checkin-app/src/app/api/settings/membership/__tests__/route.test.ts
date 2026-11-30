@@ -5,6 +5,7 @@ import { PUT } from '../route';
 import { getServerSession } from 'next-auth/next';
 import prisma from '@/lib/prisma';
 import { variantSlotYears } from '@/lib/programYear';
+import { APP_TIMEZONE, calendarDayIn } from '@/lib/time';
 import { settleApplicationsAwaitingCheck } from '@/lib/membership/settleHouseholdBg';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -64,7 +65,7 @@ describe('PUT /api/settings/membership releaseLibrary', () => {
 
 describe('PUT /api/settings/membership membershipYearVariants', () => {
     const boundary = new Date('2000-09-01T00:00:00.000Z');
-    const [inProgress, coming] = variantSlotYears(boundary, new Date());
+    const [inProgress, coming] = variantSlotYears(boundary, calendarDayIn(new Date(), APP_TIMEZONE));
     const row = (over = {}) => ({ membershipYear: coming, shopifyVariantId: ' 222 ', productUrl: ' https://x/y ', ...over });
 
     beforeEach(() => {

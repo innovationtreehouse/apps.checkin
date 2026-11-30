@@ -39,6 +39,7 @@ import * as membershipAuditSynthetic from './membershipAuditSyntheticClassificat
 import * as householdPeopleSynthetic from './householdPeopleSyntheticClassifications';
 import * as membershipPaymentSynthetic from './membershipPaymentSyntheticClassifications';
 import * as roleHolderSynthetic from './roleHolderSyntheticClassifications';
+import * as membershipOpsSynthetic from './membershipOpsSyntheticClassifications';
 import * as shopifyReadGenerated from './generated/shopify-read-classifications';
 import * as shopifyReadSynthetic from './shopifyReadSyntheticClassifications';
 
@@ -80,6 +81,7 @@ export const CLASSIFICATION_SOURCES = [
     { source: 'household-people-synthetic', classifications: householdPeopleSynthetic.classifications, relations: householdPeopleSynthetic.relations, marks: householdPeopleSynthetic.marks },
     { source: 'membership-payment-synthetic', classifications: membershipPaymentSynthetic.classifications, relations: membershipPaymentSynthetic.relations, marks: membershipPaymentSynthetic.marks },
     { source: 'role-holder-synthetic', classifications: roleHolderSynthetic.classifications, relations: roleHolderSynthetic.relations, marks: roleHolderSynthetic.marks },
+    { source: 'membership-ops-synthetic', classifications: membershipOpsSynthetic.classifications, relations: membershipOpsSynthetic.relations, marks: membershipOpsSynthetic.marks },
     { source: 'shopify-read', classifications: shopifyReadGenerated.classifications, relations: shopifyReadGenerated.relations, marks: shopifyReadGenerated.marks },
     { source: 'shopify-read-synthetic', classifications: shopifyReadSynthetic.classifications, relations: shopifyReadSynthetic.relations, marks: shopifyReadSynthetic.marks },
 ] as const;
