@@ -40,15 +40,10 @@ export const POST = withAuth({}, async (req, auth) => {
             return apiError("Membership application not found", 404);
         }
 
-        // Authorization: only a sysadmin/board member or a lead of this process's
-        // household may request a payment plan. Without this gate any authenticated
-        // user could flip isPaymentPlanRequested on an arbitrary application (IDOR).
-        const currentUserId = auth.user.id;
-        const isSysAdminOrBoard = auth.user.isSysadmin || auth.user.isBoardMember;
-        const isHouseholdLead = process.orgMembership.household.householdMembers.some((p) => p.id === currentUserId);
-
-        if (!isSysAdminOrBoard && !isHouseholdLead) {
-            return apiError("Forbidden: Not authorized to request a payment plan for this membership", 403);
+        // Only a lead of this application's household may file or change the request.
+        const isHouseholdLead = process.orgMembership.household.householdMembers.some((p) => p.id === auth.user.id);
+        if (!isHouseholdLead) {
+            return apiError("Forbidden: Only a household lead can ask for a scholarship or payment plan", 403);
         }
 
         if (process.status !== 'PENDING_PAYMENT') {

@@ -1,9 +1,9 @@
 /**
  * @jest-environment node
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { specTrace, startSpecTrace, traceOnCommit } from '../specTrace';
 
 // process.env.NODE_ENV is typed read-only; tests need to vary it at runtime
@@ -51,6 +51,25 @@ describe('specTrace', () => {
         startSpecTrace(file);
         specTrace('ScanCommit', { p: 1 });
         expect(existsSync(file)).toBe(false);
+    });
+
+    it('is started only by tests: no other app module under src calls startSpecTrace', () => {
+        const src = join(__dirname, '..', '..');
+        const isTest = (path: string) =>
+            /\.test\.tsx?$/.test(path) || path.split(sep).includes('__tests__') || path.split(sep).includes('__mocks__');
+        const callers: string[] = [];
+        const walk = (dirPath: string) => {
+            for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
+                const path = join(dirPath, entry.name);
+                if (entry.isDirectory()) walk(path);
+                else if (/\.[cm]?[jt]sx?$/.test(entry.name) && !isTest(path)
+                    && /\bstartSpecTrace\b/.test(readFileSync(path, 'utf8'))) {
+                    callers.push(relative(src, path).split(sep).join('/'));
+                }
+            }
+        };
+        walk(src);
+        expect(callers).toEqual(['lib/specTrace.ts']);
     });
 
     describe('traceOnCommit', () => {

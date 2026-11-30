@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { leadMembersWhere } from "@/lib/household/leads";
 import { config, DEV_MOCK_MEMBERSHIP_VARIANT_ID } from "@/lib/config";
 import { activateByProcessId, type ActivateOutcome, type MembershipLine } from "@/lib/membership/payment";
 import { liveMembershipYear } from "@/lib/membership/renewal";
@@ -171,7 +172,7 @@ async function resolveMembershipProcess(order: MirrorOrder): Promise<ResolvedPro
 
     const email = order.customerEmail?.toLowerCase().trim();
     if (!email) return "none";
-    const leads = await prisma.person.findMany({ where: { email, isHouseholdLead: true }, select: { householdId: true } });
+    const leads = await prisma.person.findMany({ where: { email, ...leadMembersWhere() }, select: { householdId: true } });
     const householdIds = [...new Set(leads.map((l) => l.householdId))];
     if (householdIds.length === 0) return "none";
 
@@ -229,6 +230,7 @@ export async function reconcileForwardMembership(order: MirrorOrder): Promise<bo
             await raiseDeniedHouseholdActivity({
                 householdId: membership.householdId,
                 processId: proc.id,
+                shopifyOrderId: order.legacyId || null,
                 what: `Shopify membership payment (order ${order.legacyId || "?"}) on application #${proc.id}, found by the nightly reconcile`,
             });
         } else {

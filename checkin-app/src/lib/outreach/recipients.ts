@@ -2,6 +2,7 @@ import prisma from "@/lib/prisma";
 import { settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import { notRenewingTargetYear } from "@/lib/membership/notRenewing";
 import { orgToday } from "@/lib/appSettings";
+import { leadMembersWhere } from "@/lib/household/leads";
 import type { Prisma } from "@/generated/prisma/client";
 import type { EmailType } from "@/lib/outreach/render";
 
@@ -26,7 +27,7 @@ export interface RecipientSnapshot {
 export function outreachAudienceWhere(emailType: EmailType, boundary: Date | null | undefined, today: Date): Prisma.PersonWhereInput {
     const year = notRenewingTargetYear(boundary, today);
     const where: Prisma.PersonWhereInput = {
-        isHouseholdLead: true,
+        ...leadMembersWhere(),
         household: {
             archivedAt: null,
             orgMembership: {

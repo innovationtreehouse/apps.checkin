@@ -9,7 +9,7 @@ import { join, relative, sep } from 'node:path';
  * filters by nothing but programId/personId counts that row as an enrollment:
  * the person stays on rosters, capacity counts, compliance lists, and their scan
  * still resolves to the program's events. This test finds every ProgramParticipant
- * read in src/app + src/lib and requires each one to either filter on status in
+ * read in src/app, src/lib and src/security and requires each one to either filter on status in
  * its own query (ENROLLED_PARTICIPANT, a status literal, or an enrollmentState
  * STATES/fromWhere definition), or be named in ALLOWLIST with a reviewed reason.
  *
@@ -30,7 +30,7 @@ import { join, relative, sep } from 'node:path';
  */
 
 const SRC = join(__dirname, '..');
-const ROOTS = ['app', 'lib'].map((d) => join(SRC, d));
+const ROOTS = ['app', 'lib', 'security'].map((d) => join(SRC, d));
 
 /**
  * Files whose ProgramParticipant reads deliberately include WITHDRAWN rows.

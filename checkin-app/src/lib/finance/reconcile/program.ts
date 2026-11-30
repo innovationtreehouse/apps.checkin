@@ -1,6 +1,7 @@
 import prisma from "@/lib/prisma";
 import type { DbClient } from "@/lib/db-client";
 import { logger } from "@/lib/logger";
+import { leadMembersWhere } from "@/lib/household/leads";
 import { unentitledMemberCodeUse } from "@/lib/programs/memberDiscountCode";
 import { fromWhere } from "@/lib/programs/enrollmentState";
 import { programVariantIds } from "@/lib/programs/variants";
@@ -177,7 +178,7 @@ export async function reconcileForwardProgram(order: MirrorOrder): Promise<boole
     if (!isPaid(order)) return false;
     const email = order.customerEmail?.toLowerCase().trim();
     if (!email) return false;
-    const leads = await prisma.person.findMany({ where: { email, isHouseholdLead: true }, select: { householdId: true } });
+    const leads = await prisma.person.findMany({ where: { email, ...leadMembersWhere() }, select: { householdId: true } });
     const householdIds = [...new Set(leads.map((l) => l.householdId))];
     if (householdIds.length === 0) return false;
 
