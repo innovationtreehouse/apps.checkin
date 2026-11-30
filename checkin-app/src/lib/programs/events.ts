@@ -3,7 +3,7 @@ import { Prisma, type Event, type Visit } from "@/generated/prisma/client";
 import { parseVisitTime, departureAfterArrival, withinMaxDuration } from "@/lib/visitTimes";
 import { LIVE_VISIT } from "@/lib/visit/filters";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
-import { editSignificance, deleteSignificance } from "@/lib/visit/significance";
+import { editSignificance, deleteSignificance, createSignificance } from "@/lib/visit/significance";
 import { intervalsOverlap } from "@/lib/attendanceConflicts";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
 import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
@@ -479,7 +479,7 @@ export async function manualEditAttendance(
                     tableName: "Visit",
                     affectedEntityId: created.id,
                     secondaryAffectedEntity: targetId,
-                    newData: { ...createTimes, type: "lead_attendance_correction", status: "Present", ...overlapFlag(overlaps.closedIds) }
+                    newData: { ...createTimes, type: "lead_attendance_correction", status: "Present", ...overlapFlag(overlaps.closedIds, createSignificance()) }
                 }
             });
         }
