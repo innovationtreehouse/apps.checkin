@@ -169,6 +169,36 @@ describe("Board person merge", () => {
         expect(lead.email).toBe(`lead-${TAG}@example.com`);
     });
 
+    describe("two records of the Treehouse account in its own household", () => {
+        let duplicateId: number;
+        beforeEach(async () => {
+            const duplicate = await prisma.person.create({ data: { name: `${TAG} Staff duplicate`, isDeclaredAdult: true, householdId: staffHouseholdId } });
+            duplicateId = duplicate.id;
+        });
+
+        it.each([
+            ["the account", () => [staffId, duplicateId]],
+            ["the duplicate with no sign-in", () => [duplicateId, staffId]],
+        ])("merges them keeping %s, and analyze blocks neither direction", async (_keeper, ids) => {
+            const [keepId, mergeId] = ids();
+            expect((await (await analyze(keepId, mergeId)).json()).membershipBlock).toEqual({ aAsKeeper: null, bAsKeeper: null });
+
+            const res = await merge(keepId, mergeId);
+            expect(res.status).toBe(200);
+            expect(await prisma.person.findUnique({ where: { id: mergeId }, select: { id: true } })).toBeNull();
+            const keeper = await prisma.person.findUniqueOrThrow({ where: { id: keepId }, select: { email: true, householdId: true } });
+            expect(keeper).toEqual({ email: `front-desk-${TAG}@innovationtreehouse.org`, householdId: staffHouseholdId });
+        });
+
+        it("still refuses handing the duplicate the sign-in while someone else is in the household", async () => {
+            await prisma.person.create({ data: { name: `${TAG} Kin`, isDeclaredAdult: true, householdId: staffHouseholdId } });
+            const res = await merge(duplicateId, staffId);
+            expect(res.status).toBe(409);
+            expect((await res.json()).error).toMatch(/Treehouse account's sign-in/);
+            expect(await prisma.person.findUnique({ where: { id: staffId }, select: { id: true } })).not.toBeNull();
+        });
+    });
+
     it("still merges a record from another household into an ordinary household", async () => {
         const preview = await (await analyze(familyLeadId, loneId)).json();
         expect(preview.membershipBlock.aAsKeeper).toBeNull();

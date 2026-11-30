@@ -109,7 +109,7 @@ export const GET = withAuth(
                     && await isTreehouseHousehold(prisma, keep.household.id) ? TREEHOUSE_MERGE_REFUSAL : null;
             // A keeper with no sign-in of its own always takes the other side's; one with its own takes it only by choice, which the POST refuses.
             const signInBlock = async (keep: typeof pA, merge: typeof pA) =>
-                keep.household && !hasIdentity(keep) && await refusesTreehouseSignIn(prisma, { id: keep.id, householdId: keep.household.id }, merge.email)
+                keep.household && !hasIdentity(keep) && await refusesTreehouseSignIn(prisma, { id: keep.id, householdId: keep.household.id }, merge.email, merge.id)
                     ? TREEHOUSE_SIGN_IN_MERGE_REFUSAL : null;
             const [aTreehouse, bTreehouse, aSignIn, bSignIn] = await Promise.all([
                 treehouseBlock(pA, b), treehouseBlock(pB, a), signInBlock(pA, pB), signInBlock(pB, pA),

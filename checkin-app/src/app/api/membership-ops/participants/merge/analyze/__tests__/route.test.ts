@@ -26,7 +26,7 @@ jest.mock('@/lib/prisma', () => ({
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const mockSession = require('next-auth/next').getServerSession;
 const db = prisma as unknown as {
-    person: { findUnique: jest.Mock; findFirst: jest.Mock; findMany: jest.Mock };
+    person: { findUnique: jest.Mock; findFirst: jest.Mock; findMany: jest.Mock; count: jest.Mock };
     backgroundCheckAttestation: { findMany: jest.Mock };
 };
 
@@ -176,5 +176,37 @@ describe('GET merge/analyze Treehouse account household', () => {
         const { membershipBlock } = await analyze();
         expect(membershipBlock).toEqual({ aAsKeeper: null, bAsKeeper: null });
         expect(db.person.findMany).not.toHaveBeenCalled();
+    });
+    describe('two records of the Treehouse account in its own household', () => {
+        const ORG = 'front-desk@innovationtreehouse.org';
+
+        /** Person 1 (no sign-in) and person 2 (the Treehouse account) in household 10, with `kin` more people. */
+        function mockSharedHousehold(kin: number[]) {
+            const members = [1, 2, ...kin];
+            db.person.findUnique.mockImplementation(async ({ where, select }: { where: { id: number }; select: Record<string, unknown> }) => {
+                if ('lastBackgroundCheck' in select) return { lastBackgroundCheck: null };
+                const householdMembers = members.map((id) => ({ id, name: `Person ${id}`, isHouseholdLead: id === 2 }));
+                const email = where.id === 2 ? ORG : null;
+                return { id: where.id, name: `Person ${where.id}`, email, googleId: null, household: { id: 10, name: 'HH 10', orgMembership: null, householdMembers }, _count: {} };
+            });
+            db.person.findMany.mockResolvedValue([{ email: ORG }]);
+            db.person.count.mockImplementation(async ({ where }: { where: { id: { notIn: number[] } } }) =>
+                members.filter((id) => !where.id.notIn.includes(id)).length);
+        }
+
+        afterEach(() => db.person.count.mockReset().mockResolvedValue(0));
+
+        it('blocks neither direction: the merge deletes the other record, leaving the keeper alone', async () => {
+            mockSharedHousehold([]);
+            const { membershipBlock } = await analyze();
+            expect(membershipBlock).toEqual({ aAsKeeper: null, bAsKeeper: null });
+        });
+
+        it('still blocks the keeper with no sign-in from taking the Treehouse sign-in while anyone else stays', async () => {
+            mockSharedHousehold([3]);
+            const { membershipBlock } = await analyze();
+            expect(membershipBlock.aAsKeeper).toMatch(/Treehouse account's sign-in/);
+            expect(membershipBlock.bAsKeeper).toBeNull();
+        });
     });
 });

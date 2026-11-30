@@ -23,11 +23,13 @@ export async function isTreehouseHousehold(db: DbClient, householdId: number): P
 /**
  * Whether giving `email` to this person would put a Treehouse sign-in in a household
  * with anyone else in it, or in a family's household. Only the Treehouse account,
- * alone in its own household, holds one.
+ * alone in its own household, holds one. `leavingId` names a record the same change
+ * deletes, such as the merged-away side of a merge, which doesn't count as anyone else.
  */
-export async function refusesTreehouseSignIn(db: DbClient, person: { id: number; householdId: number }, email: unknown): Promise<boolean> {
+export async function refusesTreehouseSignIn(db: DbClient, person: { id: number; householdId: number }, email: unknown, leavingId?: number): Promise<boolean> {
     if (typeof email !== "string" || !isOrgAccount({ email })) return false;
-    const others = await db.person.count({ where: { householdId: person.householdId, id: { not: person.id } } });
+    const notCounted = leavingId === undefined ? [person.id] : [person.id, leavingId];
+    const others = await db.person.count({ where: { householdId: person.householdId, id: { notIn: notCounted } } });
     return others > 0 || !(await isTreehouseHousehold(db, person.householdId));
 }
 

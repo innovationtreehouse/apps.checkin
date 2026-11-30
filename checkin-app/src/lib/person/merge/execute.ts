@@ -140,7 +140,7 @@ export async function prepareMerge(
     const keeperUpdate = planKeeperUpdate(keep, merge, parsed.choices);
     if ('error' in keeperUpdate) return { refused: { status: 400, error: keeperUpdate.error } };
 
-    const signInBlock = await treehouseSignInMergeRefusal(prisma, keep, keeperUpdate.data);
+    const signInBlock = await treehouseSignInMergeRefusal(prisma, keep, merge, keeperUpdate.data);
     if (signInBlock) return { refused: signInBlock };
 
     const disputedBlock = await disputedCheckRefusal(prisma, keep, merge, keeperUpdate.data);
@@ -183,9 +183,9 @@ async function treehouseMergeRefusal(db: DbClient, keep: KeepSubject, merge: Mer
 }
 
 /** A merge that gives a keeper in a family's household a Treehouse sign-in, as a refusal, or null. */
-async function treehouseSignInMergeRefusal(db: DbClient, keep: KeepSubject, keeperUpdate: Record<string, unknown>): Promise<MergeRefusal | null> {
+async function treehouseSignInMergeRefusal(db: DbClient, keep: KeepSubject, merge: MergeSubject, keeperUpdate: Record<string, unknown>): Promise<MergeRefusal | null> {
     if (!("email" in keeperUpdate)) return null;
-    return await refusesTreehouseSignIn(db, keep, keeperUpdate.email) ? { status: 409, error: TREEHOUSE_SIGN_IN_MERGE_REFUSAL } : null;
+    return await refusesTreehouseSignIn(db, keep, keeperUpdate.email, merge.id) ? { status: 409, error: TREEHOUSE_SIGN_IN_MERGE_REFUSAL } : null;
 }
 
 /** A merge that would change a disputed person's check facts, as a refusal, or null. */
@@ -367,7 +367,7 @@ async function recheckSubjects(tx: TxClient, plan: MergePlan, actor: Authenticat
     const parsed = parseFieldChoices(keep, merge, plan.choices);
     const keeperUpdate = 'error' in parsed ? parsed : planKeeperUpdate(keep, merge, parsed.choices);
     if ('error' in keeperUpdate) throw new MergeRefusedError(CHANGED_WHILE_MERGING);
-    const signInBlock = await treehouseSignInMergeRefusal(tx, keep, keeperUpdate.data);
+    const signInBlock = await treehouseSignInMergeRefusal(tx, keep, merge, keeperUpdate.data);
     if (signInBlock) throw new MergeRefusedError(signInBlock);
     const disputedBlock = await disputedCheckRefusal(tx, keep, merge, keeperUpdate.data);
     if (disputedBlock) throw new MergeRefusedError(disputedBlock);

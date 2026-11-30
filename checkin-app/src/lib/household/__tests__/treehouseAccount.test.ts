@@ -55,6 +55,12 @@ describe("refusesTreehouseSignIn", () => {
         await expect(refusesTreehouseSignIn(db(["staff@innovationtreehouse.org"], 0), person, ORG)).resolves.toBe(false);
     });
 
+    it("leaves a record the same change deletes out of the count of others", async () => {
+        const client = db(["staff@innovationtreehouse.org"], 0);
+        await expect(refusesTreehouseSignIn(client, person, ORG, 2)).resolves.toBe(false);
+        expect(client.person.count).toHaveBeenCalledWith({ where: { householdId: 5, id: { notIn: [1, 2] } } });
+    });
+
     it("allows an ordinary address or none, without reading the household", async () => {
         const client = db(["lead@example.com"], 2);
         await expect(refusesTreehouseSignIn(client, person, "new@example.com")).resolves.toBe(false);
