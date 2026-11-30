@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Alert, Badge, Button, Card, Center, Checkbox, Loader, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { useUnsavedGuard, shallowEqual } from "@/components/UnsavedChangesProvider";
@@ -23,9 +23,18 @@ interface Settings {
   sysadminEmailAddress: string | null;
   bgReviewerEmailAddress: string | null;
   financeContactEmail: string | null;
-  scholarshipAckSubject: string | null;
-  scholarshipAckMembershipBody: string | null;
-  scholarshipAckProgramBody: string | null;
+}
+
+interface TemplateRow {
+  key: string;
+  subject: string;
+  body: string;
+}
+
+/** A saved part of a template row, or "" when the row is missing or the part is blank. */
+function savedPart(rows: TemplateRow[], key: string, part: "subject" | "body"): string {
+  const value = rows.find((row) => row.key === key)?.[part] ?? "";
+  return value.trim() ? value : "";
 }
 
 const HEADER_ERROR = 'Enter an email address or "Name <addr@domain>".';
@@ -71,7 +80,14 @@ export default function EmailSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
-  const { data, error, reload } = useLoad<{ settings: Settings }>(ready ? "/api/settings/email" : null);
+  const { data: settingsData, error: settingsError, reload: reloadSettings } = useLoad<{ settings: Settings }>(ready ? "/api/settings/email" : null);
+  const { data: templatesData, error: templatesError, reload: reloadTemplates } = useLoad<{ templates: TemplateRow[] }>(ready ? "/api/settings/templates" : null);
+  const data = useMemo(
+    () => (settingsData && templatesData ? { settings: settingsData.settings, templates: templatesData.templates } : null),
+    [settingsData, templatesData],
+  );
+  const error = settingsError ?? templatesError;
+  const reload = () => Promise.all([reloadSettings(), reloadTemplates()]);
 
   const wasSet = !!(initial?.emailFrom || initial?.emailReplyTo);
   const locked = wasSet && !unlocked;
@@ -130,7 +146,7 @@ export default function EmailSettingsPage() {
   const current = { emailFrom, emailReplyTo, financeAlert, boardAddress, sysadminList, bgReviewerList, financeContact, ackSubject, ackMembershipBody, ackProgramBody };
   const isDirty = !!initial && !shallowEqual(initial, current);
   useUnsavedGuard(isDirty);
-  useSeedForm(data, isDirty, ({ settings }) => {
+  useSeedForm(data, isDirty, ({ settings, templates }) => {
     const snap = {
       emailFrom: settings.emailFromAddress ?? "",
       emailReplyTo: settings.emailReplyToAddress ?? "",
@@ -139,9 +155,9 @@ export default function EmailSettingsPage() {
       sysadminList: settings.sysadminEmailAddress ?? "",
       bgReviewerList: settings.bgReviewerEmailAddress ?? "",
       financeContact: settings.financeContactEmail ?? "",
-      ackSubject: settings.scholarshipAckSubject ?? "",
-      ackMembershipBody: settings.scholarshipAckMembershipBody ?? "",
-      ackProgramBody: settings.scholarshipAckProgramBody ?? "",
+      ackSubject: savedPart(templates, "scholarship.ackMembership", "subject"),
+      ackMembershipBody: savedPart(templates, "scholarship.ackMembership", "body"),
+      ackProgramBody: savedPart(templates, "scholarship.ackProgram", "body"),
     };
     setEmailFrom(snap.emailFrom);
     setEmailReplyTo(snap.emailReplyTo);

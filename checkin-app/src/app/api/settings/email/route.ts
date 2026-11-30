@@ -6,7 +6,7 @@ import { isValidEmailHeader, parseEmailHeaderList } from "@/lib/emailHeader";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { handler } from "@/security/handler";
 import { personActor, recordAudit } from "@/lib/auditActor";
-import { readTemplateFields, unknownTokenError, writeTemplateFields, type FieldTargets } from "@/lib/email-templates/settingsFields";
+import { unknownTokenError, writeTemplateFields, type FieldTargets } from "@/lib/email-templates/settingsFields";
 
 export const dynamic = "force-dynamic";
 
@@ -36,15 +36,14 @@ const ACK_TARGETS: FieldTargets<AckField> = {
     scholarshipAckProgramBody: [{ key: "scholarship.ackProgram", part: "body" }],
 };
 
-/** The sender settings, with the ACK copy read from its `EmailTemplate` rows. */
-async function readSettings() {
-    const settings = await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {}, select: SELECT });
-    return { ...settings, ...(await readTemplateFields(ACK_TARGETS)) };
+function readSettings() {
+    return prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {}, select: SELECT });
 }
 
 /** GET /api/settings/email — outbound-email sender identity (BoardSettings singleton).
  *  Registry-governed: admission anyRole sysadmin/board; envelope 'settings'.
- *  The narrow SELECT stays as defense in depth. */
+ *  The narrow SELECT stays as defense in depth. The page reads the ACK copy from
+ *  GET /api/settings/templates. */
 export const GET = handler('GET /api/settings/email', async () => {
     return { BoardSettings: await readSettings() };
 });
