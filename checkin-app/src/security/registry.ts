@@ -761,16 +761,18 @@ defineRoute({
 
 // Board compliance dashboard: households out of compliance with their leads'
 // phone and email, the person lists (checks due, dates of birth missing,
-// disputed checks, agreements owed), position holders, and check dates that
-// trace to no named person. Sysadmin and board, the set withAuth admits today.
+// disputed checks, agreements owed), position holders, checks about to lapse,
+// and check dates that trace to no named person. Sysadmin and board, the set withAuth admits today.
 const MEMBERSHIP_OPS_TOKENS = ['everyones:pii', 'everyones:personal', 'everyones:internal', 'public'] as const;
 
 defineRoute({
     endpoint: 'GET /api/membership-audit/compliance',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
     envelope: null,
-    // Bag: { CompliancePage } with its nine lists (membershipOpsSyntheticClassifications.ts).
-    returns: ['CompliancePage', 'ComplianceHousehold', 'ComplianceLead', 'CompliancePerson', 'CompliancePositionHolder', 'ComplianceBlanketStamp', 'ComplianceStampedLead', 'ComplianceMergeInherited'],
+    // Bag: { CompliancePage } with its nine lists and upcomingLapses
+    // (ComplianceUpcomingLapses → people ComplianceUpcomingLapse), from
+    // membershipOpsSyntheticClassifications.ts.
+    returns: ['CompliancePage', 'ComplianceHousehold', 'ComplianceLead', 'CompliancePerson', 'CompliancePositionHolder', 'ComplianceUpcomingLapses', 'ComplianceUpcomingLapse', 'ComplianceBlanketStamp', 'ComplianceStampedLead', 'ComplianceMergeInherited'],
     orderedView: [
         ['isSysadmin',    MEMBERSHIP_OPS_TOKENS],
         ['isBoardMember', MEMBERSHIP_OPS_TOKENS],
