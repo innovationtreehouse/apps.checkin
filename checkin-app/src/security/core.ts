@@ -197,6 +197,12 @@ export type Authorize =
     | 'program-core-volunteer'
     | 'household-lead'
     | 'household-member'
+    // A lead of the caller's own household, read from the database. No sysadmin
+    // or board admit.
+    | 'household-lead-only'
+    // A lead of the household whose membership application (OrgMembershipProcess)
+    // id is the named field of the JSON request body. No sysadmin or board admit.
+    | { householdLeadOnly: { application: { body: string } } }
     | 'kiosk'
     // A scheduled job holding the named machine secret (CRON_SECRET_ENV). Only
     // `Authorization: Bearer <secret>` admits; a session never does.
@@ -211,6 +217,11 @@ export const CRON_SECRET_ENV = {
     'bg-settle': 'BG_SETTLE_CRON_SECRET',
 } as const;
 export type CronSecretName = keyof typeof CRON_SECRET_ENV;
+
+/** The JSON body field a gate reads its target id from, or null when the gate reads no body. */
+export function authorizeBodyField(authorize: Authorize): string | null {
+    return typeof authorize === 'object' && 'householdLeadOnly' in authorize ? authorize.householdLeadOnly.application.body : null;
+}
 
 /**
  * Response envelope:
@@ -385,7 +396,8 @@ function roleNeeds(role: Role): Partial<CtxNeeds> {
 }
 
 function authorizeNeeds(authorize: Authorize): Partial<CtxNeeds> {
-    if (typeof authorize !== 'string') return {}; // anyRole reads session flags; cronSecret reads a header
+    // anyRole reads session flags; cronSecret reads a header; householdLeadOnly reads the database.
+    if (typeof authorize !== 'string') return {};
     switch (authorize) {
         case 'public':
         case 'authenticated':
@@ -400,6 +412,7 @@ function authorizeNeeds(authorize: Authorize): Partial<CtxNeeds> {
         case 'certifier':
         case 'household-lead':
         case 'household-member':
+        case 'household-lead-only':
         case 'kiosk':
             return {};
         case 'program-lead-mentor':
@@ -520,6 +533,9 @@ function assertValidRegistration(endpoint: string, orderedView: readonly Ordered
 
 export function defineRoute(spec: RouteSpec): RouteSpec {
     assertValidRegistration(spec.endpoint, spec.orderedView);
+    if (authorizeBodyField(spec.authorize) !== null && spec.endpoint.startsWith('GET ')) {
+        throw new Error(`Route ${spec.endpoint}: a GET has no body for its gate to read`);
+    }
     const rosterError = rosterDeclarationError(spec);
     if (rosterError) throw new Error(`Route ${spec.endpoint}: ${rosterError}`);
     const declarationErrors = financeViewErrors(spec);
@@ -539,6 +555,9 @@ export function defineFileRoute(spec: FileRouteSpec): FileRouteSpec {
     }
     if (authorize === ('public' as Authorize) || authorize === ('kiosk' as Authorize)) {
         throw new Error(`File route ${endpoint}: authorize '${authorize}' is not allowed`);
+    }
+    if (authorizeBodyField(authorize) !== null) {
+        throw new Error(`File route ${endpoint}: a GET has no body for its gate to read`);
     }
     assertValidRegistration(endpoint, spec.orderedView);
     if (spec.orderedView.some(([, tokens]) => tokens.some((t) => t.endsWith(':finance')))) {
