@@ -45,6 +45,10 @@ const ALLOWLIST: Record<string, string> = {
     'lib/finance/matchAudit.ts': 'Order-match audit: a historical report over which orders claimed which enrollments. A withdrawn row still claimed its order.',
     'app/api/finance-ops/s-read/match-audit/track/route.ts': 'Order-claim check: "has any enrollment claimed this order". A withdrawn row still holds its order; filtering it would report the order unmatched.',
 
+    // ── an OR whose second arm reaches rows outside the enrolled statuses ────
+    'lib/programs/memberDiscountCode.ts': 'Member-code entitlement check: its OR arm on shopifyOrderId finds the rows this order already stamped, so a redelivered order still matches them after they leave PENDING.',
+    'lib/programs/events.ts': 'Attendance correction: its OR arm on endedAt finds a person withdrawn after the session began, who was enrolled when it ran.',
+
     // ── sweeps that must see every row ────────────────────────────────────────
     'lib/lifecycleDrift.ts': 'Invariant scanner and auto-heal over every enrollment row. It must see a WITHDRAWN row to check the invariants on it.',
 
@@ -160,8 +164,9 @@ const COMBINATORS = new Set(['AND', 'OR', 'NOT']);
 /**
  * Whether a where clause filters on the ProgramParticipant's own status: a status
  * condition, ENROLLED_PARTICIPANT spread, or an enrollmentState STATES/fromWhere
- * term at its top level or inside a top-level AND/OR/NOT. A status key nested
- * under a relation (`program: { status: ... }`) filters the related row, not this one.
+ * term at its top level, in any term of a top-level AND/NOT, or in every branch
+ * of a top-level OR, since one unfiltered branch lets any status through. A status
+ * key nested under a relation (`program: { status: ... }`) filters the related row, not this one.
  */
 function filtersOwnStatus(where: string): boolean {
     if (!where.startsWith('{')) return STATUS_FILTER_RE.test(where);
@@ -170,7 +175,7 @@ function filtersOwnStatus(where: string): boolean {
         if (!key) return STATUS_FILTER_RE.test(value);
         if (COMBINATORS.has(key)) {
             const terms = value.startsWith('[') ? topLevelEntries(value).map((e) => e.value) : [value];
-            return terms.some(filtersOwnStatus);
+            return key === 'OR' ? terms.every(filtersOwnStatus) : terms.some(filtersOwnStatus);
         }
         return false;
     });
@@ -220,7 +225,8 @@ describe('drift guard scanner', () => {
     it.each([
         ['an ENROLLED_PARTICIPANT spread', 'prisma.programParticipant.findMany({ where: { programId, ...ENROLLED_PARTICIPANT } })'],
         ['a status literal', 'tx.programParticipant.count({ where: { programId, status: "ACTIVE" } })'],
-        ['a status term inside OR', 'db.programParticipant.findFirst({ where: { personId, OR: [fromWhere("ACTIVE"), fromWhere("WITHDRAWN")] } })'],
+        ['a status term in every OR branch', 'db.programParticipant.findFirst({ where: { personId, OR: [fromWhere("ACTIVE"), fromWhere("WITHDRAWN")] } })'],
+        ['a status term in one AND term', 'db.programParticipant.findFirst({ where: { AND: [{ personId }, { status: "ACTIVE" }] } })'],
         ['a filtered quantifier', 'prisma.person.findMany({ where: { programParticipants: { some: { programId, ...ENROLLED_PARTICIPANT } } } })'],
         ['a filtered relation select', 'prisma.program.findMany({ select: { participants: { where: ENROLLED_PARTICIPANT, select: { personId: true } } } })'],
     ])('passes %s', (_, src) => {
@@ -233,6 +239,7 @@ describe('drift guard scanner', () => {
         ['a status: true select', 'prisma.programParticipant.findMany({ where: { programId }, select: { status: true } })'],
         ['a status filter only in a later call', 'prisma.programParticipant.findMany(args); prisma.event.findMany({ where: { status: "ACTIVE" } })'],
         ['a relation filtered only on the related program', 'prisma.person.findMany({ include: { programParticipants: { where: { program: { status: "ACTIVE" } } } } })'],
+        ['a status term in only one OR branch', 'db.programParticipant.findFirst({ where: { personId, OR: [{ status: "PENDING" }, { shopifyOrderId }] } })'],
         ['a bare relation include', 'prisma.person.findMany({ include: { programParticipants: true } })'],
     ])('flags %s', (_, src) => {
         expect(hasUnfilteredRead(src)).toBe(true);
