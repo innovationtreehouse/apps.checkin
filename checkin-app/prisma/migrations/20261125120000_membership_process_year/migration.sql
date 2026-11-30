@@ -24,41 +24,16 @@ BEGIN
   END IF;
 END $$;
 
+-- >>> YEAR FILL START
 -- Paid household rows: the year the family bought.
 UPDATE "OrgMembershipProcess"
 SET "membershipYear" = "appliesToYear"
-WHERE kind IN ('INITIAL', 'RENEWAL') AND "paidAt" IS NOT NULL AND "membershipYear" IS NULL
-  AND EXISTS (SELECT 1 FROM "BoardSettings" WHERE id = 1 AND "orgMembershipYearBoundary" IS NOT NULL);
+WHERE kind IN ('INITIAL', 'RENEWAL') AND "paidAt" IS NOT NULL AND "membershipYear" IS NULL;
 
--- Unpaid household rows: the live year on the org's calendar day of creation. The year y's
--- renewal window opens at the boundary's month and day in y, moved back two calendar months
--- with JavaScript's day rollover; the live year is y from then until year y+1's window opens.
-WITH cfg AS (
-  SELECT extract(month FROM b."orgMembershipYearBoundary")::int AS bm,
-         extract(day   FROM b."orgMembershipYearBoundary")::int AS bd,
-         a.timezone AS tz
-  FROM "BoardSettings" b CROSS JOIN "AppSettings" a
-  WHERE b.id = 1 AND a.id = 1 AND b."orgMembershipYearBoundary" IS NOT NULL
-),
-d AS (
-  SELECT o.id, cfg.bm, cfg.bd,
-         ((o."createdAt" AT TIME ZONE 'UTC') AT TIME ZONE cfg.tz)::date AS day
-  FROM "OrgMembershipProcess" o CROSS JOIN cfg
-  WHERE o.kind IN ('INITIAL', 'RENEWAL') AND o."paidAt" IS NULL AND o."membershipYear" IS NULL
-),
-live AS (
-  SELECT id,
-    CASE WHEN day >= (make_date(extract(year FROM day)::int + 1, bm, 1) - interval '2 months')::date + (bd - 1)
-           THEN extract(year FROM day)::int + 1
-         WHEN day >= (make_date(extract(year FROM day)::int, bm, 1) - interval '2 months')::date + (bd - 1)
-           THEN extract(year FROM day)::int
-         ELSE extract(year FROM day)::int - 1 END AS year
-  FROM d
-)
-UPDATE "OrgMembershipProcess" o
-SET "membershipYear" = live.year
-FROM live
-WHERE o.id = live.id;
+-- Unpaid household rows: 2026-2027, the owner's fixed year for every application not yet paid.
+UPDATE "OrgMembershipProcess"
+SET "membershipYear" = 2026
+WHERE kind IN ('INITIAL', 'RENEWAL') AND "paidAt" IS NULL AND "membershipYear" IS NULL;
 
 -- Existing agreements, by the owner's fixed cutoff: signed on or after July 15, 2026 on the
 -- org's calendar day is 2026-2027, signed earlier is 2025-2026; still open is 2026-2027;
@@ -77,5 +52,6 @@ UPDATE "OrgMembershipProcess"
 SET "membershipYear" = 2025
 WHERE kind = 'PERSON_AGREEMENT' AND "membershipYear" IS NULL AND "contractSignedAt" IS NULL
   AND status = 'ARCHIVED';
+-- <<< YEAR FILL END
 
 COMMIT;
