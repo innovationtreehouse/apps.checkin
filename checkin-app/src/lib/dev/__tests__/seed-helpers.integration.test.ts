@@ -165,7 +165,7 @@ describe("dev seed-helpers (integration)", () => {
                 where: { OR: [{ name: { startsWith: "Seed: " } }, { name: "Woodworking 101" }] },
                 _count: true,
             });
-            expect(seeded).toHaveLength(10);
+            expect(seeded).toHaveLength(11);
             expect(seeded.every((g) => g._count === 1)).toBe(true);
         });
 
