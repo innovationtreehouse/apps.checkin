@@ -71,10 +71,12 @@ describe("archiveHousehold program administrator refusal", () => {
         );
     });
 
-    it("looks at every program when no membership-year boundary is set", async () => {
+    it("looks at unfinished programs, as for volunteers and leaders, when no membership-year boundary is set", async () => {
         tx.boardSettings.findUnique.mockResolvedValue(null);
         await archiveHousehold(7, 1);
-        expect(tx.programAdministrator.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { person: { householdId: 7 }, program: {} } }));
+        expect(tx.programAdministrator.findFirst).toHaveBeenCalledWith(
+            expect.objectContaining({ where: { person: { householdId: 7 }, program: { phase: { not: "FINISHED" } } } }),
+        );
     });
 });
 

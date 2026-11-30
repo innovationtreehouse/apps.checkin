@@ -13,11 +13,11 @@ const refuse = (message: string) => new ServiceError(409, message);
 const UNFINISHED = { phase: { not: "FINISHED" as const } };
 const LIVE_BUCKET = { archivedAt: null };
 
-/** Programs in the membership year in progress or later; every program when no year boundary is set. */
+/** Programs in the membership year in progress or later; unfinished programs, as for volunteers and leaders, when no year boundary is set. */
 async function currentOrFutureYearPrograms(tx: TxClient) {
     const settings = await tx.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
     const boundary = settings?.orgMembershipYearBoundary;
-    if (!boundary) return {};
+    if (!boundary) return UNFINISHED;
     return { appliesToYear: { gte: membershipYearOf(boundary, await orgToday(new Date(), tx)) } };
 }
 
