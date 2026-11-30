@@ -138,7 +138,7 @@ jobs:
           # second parent is the event's head; GitHub rebuilds the merge ref
           # asynchronously, so a stale one is refused rather than audited.
           if ! MERGE_HEAD_SHA=$(git rev-parse --verify HEAD^2) || [ "$MERGE_HEAD_SHA" != "$HEAD_SHA" ]; then
-            echo "::error::The checked-out merge ref's second parent (${MERGE_HEAD_SHA:-unresolved}) is not the PR head $HEAD_SHA — the merge ref lags this event. Re-run the job once GitHub has rebuilt refs/pull/N/merge."
+            echo "::error::The checked-out merge ref's second parent (${MERGE_HEAD_SHA:-unresolved}) is not the PR head $HEAD_SHA — the merge ref lags this event. A re-run reuses this event's merge commit, so push a new commit or close and reopen the PR."
             exit 1
           fi
 
