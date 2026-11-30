@@ -6,7 +6,8 @@ import { getCronJobStatuses } from "@/lib/cronRuns";
 import type { TemplateCtx } from "@/lib/email-templates/registry";
 import { sendTemplated } from "@/lib/email-templates/send";
 import prisma from "@/lib/prisma";
-import { dismissProblem, getProblems, LIBRARY_DB_VARS, retryProblem, sendProblemsDigest, SHOPIFY_READ_STALE_AFTER_MS, UNPAID_PAYOUT_LINES_MAX } from "../problems";
+import { upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
+import { dismissProblem, getProblems, LIBRARY_DB_VARS, retryProblem, sendProblemsDigest, SHOPIFY_READ_STALE_AFTER_MS, UNPAID_PAYOUT_LINES_MAX, UPCOMING_LAPSES_HREF } from "../problems";
 
 // Model objects made on first use and open to assignment, $transaction included, which the shared mock does not take.
 jest.mock("@/lib/prisma", () => ({
@@ -29,7 +30,7 @@ jest.mock("@checkin/local-inventory", () => ({ stuckItems: jest.fn(), retryStuck
 jest.mock("@/lib/finance/postingRuns", () => ({ currentPostingWarnings: jest.fn() }));
 jest.mock("@/lib/membership/positionCheck", () => ({ checkEmailStuckItems: jest.fn(), retryCheckEmail: jest.fn() }));
 jest.mock("@/lib/shopifyRead/client", () => ({ scheduledReadState: jest.fn(), unpaidPayoutsPastRereadWindow: jest.fn(), PAYOUT_REREAD_WINDOW_DAYS: 30 }));
-jest.mock("@/lib/appSettings", () => ({ resolveDisplayTimezone: jest.fn() }));
+jest.mock("@/lib/appSettings", () => ({ resolveDisplayTimezone: jest.fn(), orgToday: jest.fn() }));
 
 const receipt = jest.requireMock<{ stuckItems: jest.Mock; problemNotices: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/receipt");
 const expense = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/expense");
@@ -39,7 +40,7 @@ const inventory = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest
 const { currentPostingWarnings } = jest.requireMock<{ currentPostingWarnings: jest.Mock }>("@/lib/finance/postingRuns");
 const positionCheck = jest.requireMock<{ checkEmailStuckItems: jest.Mock; retryCheckEmail: jest.Mock }>("@/lib/membership/positionCheck");
 const { scheduledReadState, unpaidPayoutsPastRereadWindow } = jest.requireMock<{ scheduledReadState: jest.Mock; unpaidPayoutsPastRereadWindow: jest.Mock }>("@/lib/shopifyRead/client");
-const { resolveDisplayTimezone } = jest.requireMock<{ resolveDisplayTimezone: jest.Mock }>("@/lib/appSettings");
+const { resolveDisplayTimezone, orgToday } = jest.requireMock<{ resolveDisplayTimezone: jest.Mock; orgToday: jest.Mock }>("@/lib/appSettings");
 
 const NOW = new Date("2026-11-08T08:00:00Z");
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3600_000);
@@ -417,6 +418,77 @@ describe("the unpaid Shopify payouts line", () => {
         await sendProblemsDigest(NOW);
 
         expect(digestCtx().items).toContain("Shopify payout of Oct 1, 2026 still in transit after 30 days");
+    });
+});
+
+describe("the upcoming check lapses line", () => {
+    const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+    const lapseSettings = { orgMembershipYearBoundary: day("2000-09-01"), bgRecheckMonths: 24 };
+    const adult = { dateOfBirth: day("1980-01-01"), isDeclaredAdult: false };
+    const findPeople = jest.fn();
+    const lapseLines = async () => (await getProblems(NOW, { forPage: true })).notices.filter((n) => n.href === UPCOMING_LAPSES_HREF);
+
+    beforeEach(() => {
+        findSettings.mockResolvedValue(lapseSettings);
+        prisma.person.findMany = findPeople;
+        findPeople.mockResolvedValue([
+            { id: 1, name: "A", householdId: 10, ...adult, lastBackgroundCheck: day("2025-07-10") },
+            { id: 2, name: "B", householdId: 11, ...adult, lastBackgroundCheck: day("2025-08-31") },
+            { id: 3, name: "C", householdId: 12, ...adult, lastBackgroundCheck: day("2026-01-01") },
+        ]);
+    });
+
+    it("counts the adults the compliance page lists, linking to that list, with no names", async () => {
+        const today = day("2027-06-15");
+        orgToday.mockResolvedValue(today);
+        const view = await upcomingCheckLapses(lapseSettings, today);
+
+        expect(view.policySet && view.people.length).toBe(2);
+        expect(await lapseLines()).toEqual([{ text: "2 adults' background checks lapse before Sep 1, 2027", href: UPCOMING_LAPSES_HREF }]);
+    });
+
+    it("reads one adult in the singular", async () => {
+        orgToday.mockResolvedValue(day("2027-06-15"));
+        findPeople.mockResolvedValue([{ id: 1, name: "A", householdId: 10, ...adult, lastBackgroundCheck: day("2025-07-10") }]);
+        expect((await lapseLines())[0]?.text).toBe("1 adult's background check lapses before Sep 1, 2027");
+    });
+
+    it("shows from exactly three months before the boundary", async () => {
+        orgToday.mockResolvedValue(day("2027-06-01"));
+        expect(await lapseLines()).toHaveLength(1);
+    });
+
+    it("shows nothing the day before the window opens, without reading anyone", async () => {
+        orgToday.mockResolvedValue(day("2027-05-31"));
+        expect(await lapseLines()).toEqual([]);
+        expect(findPeople).not.toHaveBeenCalled();
+    });
+
+    it("shows nothing on the boundary day, when the next boundary is a year out", async () => {
+        orgToday.mockResolvedValue(day("2027-09-01"));
+        expect(await lapseLines()).toEqual([]);
+    });
+
+    it("shows nothing while the recheck window or the boundary is unset", async () => {
+        orgToday.mockResolvedValue(day("2027-06-15"));
+        findSettings.mockResolvedValue({ ...lapseSettings, bgRecheckMonths: 0 });
+        expect(await lapseLines()).toEqual([]);
+        findSettings.mockResolvedValue({ ...lapseSettings, orgMembershipYearBoundary: null });
+        expect(await lapseLines()).toEqual([]);
+    });
+
+    it("shows nothing when no check lapses before the boundary", async () => {
+        orgToday.mockResolvedValue(day("2027-06-15"));
+        findPeople.mockResolvedValue([]);
+        expect(await lapseLines()).toEqual([]);
+    });
+
+    it("never reaches the daily email", async () => {
+        orgToday.mockResolvedValue(day("2027-06-15"));
+        expect((await getProblems(NOW)).notices).toEqual([]);
+        await sendProblemsDigest(NOW);
+        expect(findPeople).not.toHaveBeenCalled();
+        expect(sendTemplated).not.toHaveBeenCalled();
     });
 });
 

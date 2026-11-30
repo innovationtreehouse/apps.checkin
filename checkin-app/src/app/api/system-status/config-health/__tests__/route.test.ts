@@ -23,15 +23,16 @@ jest.mock('@/lib/membership/legacyCheckFlagHealth', () => ({
 }));
 
 jest.mock('@/lib/problems', () => ({
-    getProblems: async () => ({
+    getProblems: jest.fn(async () => ({
         items: [{ library: 'expense', id: 'e1', step: 'intake', href: '/receipts/e1', failedAt: new Date('2026-11-01T12:00:00.000Z') }],
         unread: ['gifts'],
         notices: ['Receipt reading failed 3 times in the last day'],
-    }),
+    })),
 }));
 
 import { GET } from '../route';
 import prisma from '@/lib/prisma';
+import { getProblems } from '@/lib/problems';
 
 const LAST_SUCCESS = new Date('2026-08-06T09:00:00.000Z');
 
@@ -109,5 +110,10 @@ describe('GET /api/system-status/config-health — auth gate', () => {
             unread: ['gifts'],
             notices: ['Receipt reading failed 3 times in the last day'],
         });
+    });
+
+    it('asks for the Problems page\'s own lines, which the daily email leaves out', async () => {
+        await call({ type: 'session', user: { isSysadmin: true, isBoardMember: false } });
+        expect(getProblems).toHaveBeenCalledWith(expect.any(Date), { forPage: true });
     });
 });

@@ -1,4 +1,5 @@
 import type { PositionHolderRow } from "@/lib/membership/positionHolders";
+import type { UpcomingLapses } from "@/lib/membership/upcomingCheckLapses";
 
 export type Lead = { id: number; name: string | null; phone: string | null; email: string | null };
 export type Household = {
@@ -38,6 +39,7 @@ export type ComplianceAnswer = {
   peopleMissingDob?: PersonRow[];
   peopleWithDisputedCheck?: PersonRow[];
   positionHolders?: PositionHolderRow[];
+  upcomingLapses?: UpcomingLapses;
   blanketStamped?: BlanketStampedRow[];
   mergeInheritedBgChecks?: MergeInheritedRow[];
   peopleAwaitingAgreement?: PersonRow[];
