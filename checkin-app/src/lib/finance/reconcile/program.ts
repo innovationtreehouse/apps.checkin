@@ -8,6 +8,7 @@ import { programVariantIds } from "@/lib/programs/variants";
 import { verifyCheckout } from "@/lib/programs/checkoutSignature";
 import * as mirror from "@/lib/shopifyRead/client";
 import type { MirrorOrder } from "@/lib/shopifyRead/client";
+import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
 import { raisePaymentException, type PaymentExceptionKind } from "./exceptions";
 import { isPaid, isReversed } from "./orderStatus";
 
@@ -156,13 +157,12 @@ export async function reconcileForwardProgram(order: MirrorOrder): Promise<boole
     }
 
     // Preferred: the cart attributes the enroll flow's checkout link set — the same
-    // keys the orders/paid webhook credits. CheckMeIn_Account_ID is a comma-separated
-    // person list, matching the webhook's own parse.
+    // keys the orders/paid webhook credits.
     const programRaw = mirror.orderAttr(order, "Program_ID");
     const accountRaw = mirror.orderAttr(order, "CheckMeIn_Account_ID");
     if (programRaw && accountRaw) {
         const programId = parseInt(programRaw, 10);
-        const ids = accountRaw.split(",").map((s) => parseInt(s.trim(), 10)).filter((n) => !isNaN(n));
+        const ids = parseCheckinAccountIds(accountRaw);
         if (isNaN(programId) || ids.length === 0) {
             if (isPaid(order)) await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: order.legacyId });
             return true;

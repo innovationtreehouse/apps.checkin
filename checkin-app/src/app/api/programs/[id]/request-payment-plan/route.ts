@@ -148,7 +148,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             // Only a failed -1 falls back; any other error is a 500.
             if (!(error instanceof StockNotRecordedError)) throw error;
             outcome.held = 0;
-            // The -1 could not be recorded (the stock writer has alerted the board), so neither
+            // The -1 could not be recorded (the stock writer has alerted the sysadmin list), so neither
             // was the hold. A fresh request stands without one: PENDING_HOLD_FAILED
             // { status: PENDING, inventoryHeldAt: null, isPaymentPlanRequested: true,
             // paymentPlanDeniedAt: null } — a legitimate state, NOT a bug: the board finishes
@@ -167,7 +167,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             if (retried) {
                 // Applicant-facing: never tell them to retry — the request is
                 // recorded and the board finalizes it. Nothing is required of them.
-                warning = "Your scholarship / payment-plan request has been recorded and the board notified. A seat-reservation step needs a board member to finish it — nothing more is required from you.";
+                warning = "Your scholarship / payment-plan request has been recorded and the Scholarship Review Team notified. A seat-reservation step needs a board member to finish it — nothing more is required from you.";
             } else {
                 // A concurrent request placed the hold after this one's -1 failed: that request recorded it, and its kind stands.
                 const row = await prisma.programParticipant.findUnique({
@@ -197,7 +197,6 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             await notifyReviewTeam(
                 "scholarship.programReview",
                 { personName, programName, requestKind: scholarshipRequestKindLabel(kind), actionLink: `${base}/finance-ops/payment-plan` },
-                "Scholarship review-team notify failed (program request):",
             );
             // A participant with no household can't have leads to ack — skip the
             // ack, review-team notify above still fired.

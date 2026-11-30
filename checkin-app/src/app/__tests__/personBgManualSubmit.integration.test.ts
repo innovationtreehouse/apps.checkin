@@ -30,6 +30,7 @@ jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>
 const sendEmailMock = sendEmail as jest.Mock;
 
 const TAG = 'person-bg-submit-test';
+const REVIEWER_LIST = `reviewers-${TAG}@example.com`;
 const RECHECK_MONTHS = 12;
 const BOUNDARY_SEED = new Date('2000-09-01');
 const ADULT_DOB = new Date('1990-01-01');
@@ -112,6 +113,7 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
     beforeAll(async () => {
         await cleanup();
         restoreBoardSettings = await snapshotBoardSettings();
+        await prisma.boardSettings.upsert({ where: { id: 1 }, update: { bgReviewerEmailAddress: REVIEWER_LIST }, create: { id: 1, bgReviewerEmailAddress: REVIEWER_LIST } });
         await setRecheckMonths(RECHECK_MONTHS);
 
         const hhA = await makeHousehold('revA');
@@ -145,8 +147,8 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
         // Audit: the open (CREATE) + the consent mark (EDIT) both landed on this process.
         const audits = await prisma.auditLog.count({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: proc!.id } });
         expect(audits).toBeGreaterThanOrEqual(1);
-        // First submit pinged reviewers.
-        expect(sendEmailMock.mock.calls.length).toBeGreaterThan(0);
+        // First submit pinged the reviewer list alone.
+        expect(sendEmailMock.mock.calls.map((c) => c[0])).toContain(REVIEWER_LIST);
 
         // Idempotent: a second submit does not double-open and does not re-ping.
         sendEmailMock.mockClear();

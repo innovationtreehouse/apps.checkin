@@ -14,6 +14,7 @@ import { isAdultAsOf } from "@/lib/household/secondLead";
 import { LIVE_VISIT } from "@/lib/visit/filters";
 import { bgObligatedWhere, ENROLLED_PARTICIPANT, recentProgramWhere } from "@/lib/person/filters";
 import { positionHolders } from "@/lib/membership/positionHolders";
+import { upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
 
 export const dynamic = "force-dynamic";
 
@@ -55,6 +56,9 @@ function mergeSourceIdentities(s: { mergedArchive: { fromId: number; snapshot: u
  *   peopleWithDisputedCheck — people whose own check review is rejected, or whose
  *                          rejection was sent back and has not cleared (BG_DISPUTED).
  *                          Listed whatever the policy: a dispute ignores the window.
+ *   upcomingLapses       — check-obligated people whose check counts today but not
+ *                          at the start of the next membership year, with the day it
+ *                          lapses. Says the policy is unset instead of listing.
  *   positionHolders      — everyone holding a volunteer, program-leader, bucket or
  *                          role position, one row per person with their positions
  *                          and whether their check is valid at the start of the
@@ -79,7 +83,7 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
     const bgRecheckMonths = settings?.bgRecheckMonths;
     const boundary = settings?.orgMembershipYearBoundary ?? null;
-    const liveYear = liveMembershipYear(boundary, now);
+    const liveYear = liveMembershipYear(boundary, today);
 
     // householdId -> Set<reason>
     const reasons = new Map<number, Set<string>>();
@@ -229,7 +233,7 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
 
     // 4c. Position holders, judged against the start of the year each serves in.
     const positionHolderRows = isRecheckPolicySet(bgRecheckMonths) && settings?.orgMembershipYearBoundary
-        ? await positionHolders(prisma, settings.orgMembershipYearBoundary, bgRecheckMonths, now, today)
+        ? await positionHolders(prisma, settings.orgMembershipYearBoundary, bgRecheckMonths, today)
         : [];
 
     // 5. Blanket-stamped background checks: a household clearance with no per-adult
@@ -424,9 +428,10 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
     }));
 
     const agreementLists = { peopleAwaitingAgreement, peopleFreeTimeWithoutAgreement };
+    const upcomingLapses = await upcomingCheckLapses(settings, today);
 
     if (reasons.size === 0) {
-        return NextResponse.json({ households: [], peopleNeedingBgCheck, peopleMissingDob, peopleWithDisputedCheck, positionHolders: positionHolderRows, blanketStamped, mergeInheritedBgChecks, ...agreementLists });
+        return NextResponse.json({ households: [], peopleNeedingBgCheck, peopleMissingDob, peopleWithDisputedCheck, positionHolders: positionHolderRows, upcomingLapses, blanketStamped, mergeInheritedBgChecks, ...agreementLists });
     }
 
     const households = await prisma.household.findMany({
@@ -464,5 +469,5 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         };
     });
 
-    return NextResponse.json({ households: result, peopleNeedingBgCheck, peopleMissingDob, peopleWithDisputedCheck, positionHolders: positionHolderRows, blanketStamped, mergeInheritedBgChecks, ...agreementLists });
+    return NextResponse.json({ households: result, peopleNeedingBgCheck, peopleMissingDob, peopleWithDisputedCheck, positionHolders: positionHolderRows, upcomingLapses, blanketStamped, mergeInheritedBgChecks, ...agreementLists });
 });

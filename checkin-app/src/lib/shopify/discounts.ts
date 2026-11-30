@@ -122,7 +122,7 @@ export async function mintMemberDiscountCode(
         return sentCode;
     } catch (error) {
         console.error("[Shopify Error] Failed to mint member discount code:", error);
-        // Quieter than reportShopifyFailure (no admin email): a per-checkout mint
+        // Quieter than reportShopifyFailure (no sysadmin-list email): a per-checkout mint
         // failure degrades gracefully to an undiscounted link (never blocks
         // checkout) rather than signaling a structural integration break —
         // logged for Link Status visibility, not urgent enough to page the board

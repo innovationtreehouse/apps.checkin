@@ -206,7 +206,8 @@ export default function AdminParticipantsIndex() {
           onChange={(e) => setSearchQuery(e.currentTarget.value)}
         />
 
-        <Box mt="lg">          {search.error ? (
+        <Box mt="lg">
+          {search.error ? (
             <LoadError what="people" message={search.error} onRetry={search.reload} />
           ) : results.length > 0 ? (
             <PeopleTable

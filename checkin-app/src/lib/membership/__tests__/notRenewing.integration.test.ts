@@ -11,10 +11,10 @@ import { beginRenewal } from '@/lib/membership/renewal';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
-jest.mock('@/lib/emailRecipients', () => ({ emailBoardMembers: jest.fn().mockResolvedValue(1) }));
+jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn().mockResolvedValue(true) }));
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { emailBoardMembers } = require('@/lib/emailRecipients');
+const { emailList } = require('@/lib/emailRecipients');
 
 const TAG = 'not-renewing-test';
 let restoreSettings: () => Promise<void> = async () => {};
@@ -68,7 +68,7 @@ describe('not renewing', () => {
         await markNotRenewing(f.leadId);
         await markNotRenewing(f.leadId);
         expect(await noteOf(f.orgMembershipId)).toBe(year);
-        expect(emailBoardMembers).toHaveBeenCalledTimes(1);
+        expect(emailList).toHaveBeenCalledTimes(1);
 
         await clearNotRenewing(f.leadId);
         expect(await noteOf(f.orgMembershipId)).toBeNull();

@@ -43,6 +43,30 @@ describe("membership-audit/compliance page", () => {
     expect(container.textContent).not.toContain("8/14/2024");
   });
 
+  it("lists each upcoming lapse by name, household and the day it lapses, under its own anchor", async () => {
+    mockFetchJson({
+      "/api/membership-audit/compliance": {
+        upcomingLapses: {
+          policySet: true,
+          boundary: "2027-09-01T00:00:00.000Z",
+          people: [{ personId: 5, name: "Jo Lapse", householdId: 9, lastBackgroundCheck: "2025-07-10T00:00:00.000Z", lapsesOn: "2027-07-11T00:00:00.000Z" }],
+        },
+      },
+    });
+    const { container } = renderPage();
+    await screen.findByText("Jo Lapse");
+
+    expect(container.querySelector("#upcoming-lapses")).not.toBeNull();
+    expect(container.textContent).toContain("Lapses 7/11/2027 · Household #9");
+  });
+
+  it("says the policy is unset instead of listing upcoming lapses", async () => {
+    mockFetchJson({ "/api/membership-audit/compliance": { upcomingLapses: { policySet: false } } });
+    renderPage();
+
+    expect(await screen.findByText(/no lapse dates can be worked out/)).toBeInTheDocument();
+  });
+
   it("renders the everyone-in-compliance empty state", async () => {
     mockFetchJson({ "/api/membership-audit/compliance": {} });
     renderPage();
@@ -84,6 +108,33 @@ describe("membership-audit/compliance page", () => {
 
     expect(await screen.findByText("Rivera Household")).toBeInTheDocument();
     expect(fetchMock.mock.calls.at(-1)?.[0]).toBe("/api/membership-audit/compliance?bgClearedSince=2026-07-01");
+  });
+
+  it("shows a UTC-midnight merge-inherited check date as its own calendar day to a viewer west of UTC", async () => {
+    // Jest's process timezone stays UTC, so default the formatter to a western zone instead.
+    const original = Date.prototype.toLocaleDateString;
+    const westOfUtc = jest.spyOn(Date.prototype, "toLocaleDateString").mockImplementation(function (
+      this: Date,
+      locales?: Intl.LocalesArgument,
+      options?: Intl.DateTimeFormatOptions,
+    ) {
+      return original.call(this, locales, { timeZone: "America/Chicago", ...options });
+    });
+    try {
+      mockFetchJson({
+        "/api/membership-audit/compliance": {
+          mergeInheritedBgChecks: [
+            { personId: 20, name: "Jo Chen", householdId: 4, lastBackgroundCheck: "2026-06-01T00:00:00.000Z", fromName: "Jo Chen (duplicate)" },
+          ],
+        },
+      });
+      renderPage();
+
+      expect(await screen.findByText(/Checked 6\/1\/2026/)).toBeInTheDocument();
+      expect(screen.queryByText(/5\/31\/2026/)).not.toBeInTheDocument();
+    } finally {
+      westOfUtc.mockRestore();
+    }
   });
 
   it("shows merge-inherited dates as a separate, permanent list", async () => {

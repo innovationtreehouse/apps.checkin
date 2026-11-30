@@ -507,7 +507,7 @@ async function alertStockPush(programId: number, variantId: string, reason: stri
 /**
  * Land whatever the program owes Shopify, under its stock lease. Waits for a busy
  * lease by polling (no connection held) until the cap. Sets or clears
- * `shopifyStockPushNeededAt`, alerts the board, never throws. Returns false when
+ * `shopifyStockPushNeededAt`, alerts the sysadmin list, never throws. Returns false when
  * something is still owed or unconfirmed because of a failure.
  */
 async function pushProgramStock(
@@ -689,7 +689,7 @@ export class StockNotRecordedError extends Error {}
  * takes the same lock) never counts a change whose delta is not yet owed, a
  * reader never sees the change without its delta, and a crash cannot keep one
  * without the other. `change` returns the delta; a failure rolls both back and
- * throws. A failed carry write alerts the board and throws {@link StockNotRecordedError}. Returns whether the push landed (a recorded
+ * throws. A failed carry write alerts the sysadmin list and throws {@link StockNotRecordedError}. Returns whether the push landed (a recorded
  * delta that did not land stays owed and flagged, as with {@link changeProgramStock}).
  */
 export async function changeProgramStockWith<T>(
@@ -896,7 +896,7 @@ export async function settleUnconfirmedStock(
  * A zero or null base is never pushed: a $0 public variant gives seats away in
  * the store. That case is reported to admins like any other failure.
  *
- * Never throws: on failure logs + emails admins via reportShopifyFailure and
+ * Never throws: on failure logs + emails the sysadmin list via reportShopifyFailure and
  * returns false, so the caller can warn that Shopify's price is out of date.
  */
 export async function syncProgramPrice(
@@ -998,7 +998,7 @@ export async function setProgramInventory(
  * Called by the sale sweep (lib/programs/saleSweep.ts) on the off-sale date for
  * programs that have a reserved-seat product. Nothing re-lists it automatically.
  *
- * Never throws: logs + emails the admin via reportShopifyFailure and returns
+ * Never throws: logs + emails the sysadmin list via reportShopifyFailure and returns
  * false, so the sweep retries on its next run.
  */
 export async function setProgramProductOffSale(

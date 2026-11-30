@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { withCron } from "@/lib/cronAuth";
 import prisma from "@/lib/prisma";
 import { STATES } from "@/lib/programs/enrollmentState";
-import { resolveHouseholdRecipients, emailBoardMembers } from "@/lib/emailRecipients";
+import { resolveHouseholdRecipients, emailList } from "@/lib/emailRecipients";
 import { sendTemplated } from "@/lib/email-templates/send";
 
 /**
@@ -39,12 +39,12 @@ function digestLines(rows: DigestRow[]): string {
  *  rows land in front of a human instead of a removal happening unattended. */
 async function sendLeadershipDigest(approaching: DigestRow[], overdue: DigestRow[]): Promise<void> {
     if (approaching.length === 0 && overdue.length === 0) return;
-    await emailBoardMembers("board.pendingDigest", {
+    await emailList("board", "board.pendingDigest", {
         approachingCount: String(approaching.length),
         overdueCount: String(overdue.length),
         approachingList: digestLines(approaching),
         overdueList: digestLines(overdue),
-    }, "Non-payment leadership digest failed:");
+    });
 }
 
 export const GET = withCron(async () => {

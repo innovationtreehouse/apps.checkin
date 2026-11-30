@@ -495,11 +495,15 @@ and 5, as it says.
 
 1. `[app]` P9 copy (#156): copy a program, no price.
 2. `[mig]` `Program.previousRunId`, `Program.ongoing` and `ongoingReminderSentAt`, the reservation columns, the two
-   `ProgramParticipant` columns, `ProgramAdministrator`, `ReservationNotice`,
-   and `RESERVED` added to the enum. Additive. It ships a release ahead of
-   anything that writes `RESERVED`: an old task in the drain window that reads
-   a `RESERVED` row fails on the unknown enum value.
-3. `[app]` Every `status` reader handles `RESERVED` (§5). No writer yet.
+   `ProgramParticipant` columns, `ProgramAdministrator` and `ReservationNotice`.
+   Additive, with no writer.
+3. `[mig]` `[app]` `RESERVED` added to the enum, and every `status` reader
+   handles it (§5), `enrollmentState.ts` included. The enum value ships here
+   because `enrollmentState.ts` checks its status union against the enum at
+   compile time, so the value and its handling cannot land apart. No writer
+   yet. It reaches prod a release ahead of step 5, the first writer of
+   `RESERVED`: an old task in the drain window that reads a `RESERVED` row
+   fails on the unknown enum value.
 4. `[sec]` The `programsAdministered` claim and resolver case, the
    `ProgramAdministrator` scope binding, registry entries for the routes in §8,
    administrators admitted to the people picker, and the administrators'

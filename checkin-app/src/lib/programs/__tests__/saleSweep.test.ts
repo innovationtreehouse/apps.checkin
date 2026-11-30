@@ -14,7 +14,7 @@ jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn() }));
 jest.mock('@/lib/programs/storeClosed', () => ({ isProgramStoreClosed: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/shopify/stock', () => ({ setProgramProductOffSale: jest.fn() }));
 jest.mock('@/lib/shopify/client', () => ({ reportShopifyFailure: jest.fn() }));
-jest.mock('@/lib/emailRecipients', () => ({ emailBoardMembers: jest.fn() }));
+jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn() }));
 
 const findMany = jest.mocked(prisma.program.findMany);
 

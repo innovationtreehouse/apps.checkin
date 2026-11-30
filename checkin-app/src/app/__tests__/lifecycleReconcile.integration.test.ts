@@ -28,6 +28,7 @@ import { GET as CRON_GET } from '@/app/api/cron/lifecycle-reconcile/route';
 import { runLifecycleReconcile, scanLifecycleViolations } from '@/lib/lifecycleDrift';
 import { GET as LIFECYCLE_GET } from '@/app/api/system-status/lifecycle/route';
 import prisma from '@/lib/prisma';
+import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { toRow, validate } from '@/lib/programs/enrollmentState';
 import { getServerSession } from 'next-auth/next';
 
@@ -55,7 +56,7 @@ const TAG = 'lifecycle-reconcile-test';
 const VARIANT = `dev-mock-variant-${TAG}`;
 const ADMIN_EMAIL = `self-${TAG}@example.com`;
 
-/** The digests the seeded sysadmin received in this test. */
+/** The digests the sysadmin list received in this test. */
 const digests = () => sendSpy.mock.calls
     .filter((c) => c[0] === 'lifecycle.driftDigest' && c[1] === ADMIN_EMAIL)
     .map((c) => c[2] as { newList: string; stillPresentList: string });
@@ -64,8 +65,11 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
     let programId: number;
     let selfId: number;
     const processIds: number[] = [];
+    let restoreBoardSettings: () => Promise<void> = async () => {};
 
     beforeAll(async () => {
+        restoreBoardSettings = await snapshotBoardSettings();
+        await prisma.boardSettings.upsert({ where: { id: 1 }, update: { sysadminEmailAddress: ADMIN_EMAIL }, create: { id: 1, sysadminEmailAddress: ADMIN_EMAIL } });
         const self = await prisma.person.create({
             data: { name: 'LCR Self', email: ADMIN_EMAIL, isSysadmin: true, household: { create: { name: 'HH' } } },
         });
@@ -77,6 +81,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
     });
 
     afterAll(async () => {
+        await restoreBoardSettings();
         await prisma.programParticipant.deleteMany({ where: { programId } });
         await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: programId } });

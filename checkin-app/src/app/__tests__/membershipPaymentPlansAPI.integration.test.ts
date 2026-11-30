@@ -424,14 +424,12 @@ describe('Membership payment-plan routes', () => {
     });
 
     describe('email behavior', () => {
-        // Pin the review-team address so these counts are hermetic: unset, the
-        // fallback emails EVERY isBoardMember row, and other suites' board
-        // personas share the DB in a full CI run.
+        // The review team is the finance list.
         const REVIEW_TEAM = `review-team-${TAG}@example.com`;
         let restoreBoardSettings: () => Promise<void> = async () => {};
         beforeAll(async () => {
             restoreBoardSettings = await snapshotBoardSettings();
-            await prisma.boardSettings.upsert({ where: { id: 1 }, update: { scholarshipNotifyEmail: REVIEW_TEAM }, create: { id: 1, scholarshipNotifyEmail: REVIEW_TEAM } });
+            await prisma.boardSettings.upsert({ where: { id: 1 }, update: { financeAlertEmailAddress: REVIEW_TEAM }, create: { id: 1, financeAlertEmailAddress: REVIEW_TEAM } });
         });
         afterAll(async () => {
             await restoreBoardSettings();

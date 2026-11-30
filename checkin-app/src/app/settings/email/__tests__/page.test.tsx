@@ -31,7 +31,6 @@ describe("EmailSettingsPage", () => {
     expect(JSON.parse(putOpts!.body as string)).toEqual({
       emailFromAddress: "Org <no-reply@org.test>",
       emailReplyToAddress: "board@org.test",
-      scholarshipNotifyEmail: null,
       financeAlertEmailAddress: null,
       boardEmailAddress: null,
       sysadminEmailAddress: null,
@@ -41,6 +40,15 @@ describe("EmailSettingsPage", () => {
       scholarshipAckMembershipBody: null,
       scholarshipAckProgramBody: null,
     });
+  });
+
+  it("has no scholarship review notifications field", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
+    renderWithProviders(<EmailSettingsPage />);
+
+    await screen.findByLabelText(/From address/i);
+    expect(screen.queryByLabelText(/Scholarship review notifications/i)).not.toBeInTheDocument();
   });
 
   it("already set: From and Reply-To locked until the confirm checkbox unlocks them; other fields stay editable", async () => {
@@ -115,7 +123,6 @@ describe("EmailSettingsPage", () => {
     expect(JSON.parse(putOpts!.body as string)).toEqual({
       emailFromAddress: null,
       emailReplyToAddress: "info@org.test, ops@org.test",
-      scholarshipNotifyEmail: null,
       financeAlertEmailAddress: null,
       boardEmailAddress: null,
       sysadminEmailAddress: null,
@@ -139,36 +146,6 @@ describe("EmailSettingsPage", () => {
     expect(await screen.findByText(/Enter an email address/i)).toBeInTheDocument();
     // Only the initial GET happened — no PUT was attempted.
     expect(fetchMock.mock.calls.some(([, opts]) => opts?.method === "PUT")).toBe(false);
-  });
-
-  it("Scholarship review notifications: renders, loads its value, and trims into the PUT body", async () => {
-    setSession({ id: 1, isSysadmin: true });
-    const fetchMock = mockFetchJson({
-      "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null, scholarshipNotifyEmail: "finance@org.test" } },
-    });
-    renderWithProviders(<EmailSettingsPage />);
-
-    const notify = await screen.findByLabelText(/Scholarship review notifications/i);
-    expect(notify).toHaveValue("finance@org.test");
-
-    fireEvent.change(notify, { target: { value: " board@org.test, ops@org.test  " } });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/settings/email", expect.objectContaining({ method: "PUT" })));
-    const [, putOpts] = fetchMock.mock.calls.find(([, opts]) => opts?.method === "PUT")!;
-    expect(JSON.parse(putOpts!.body as string)).toEqual({
-      emailFromAddress: null,
-      emailReplyToAddress: null,
-      scholarshipNotifyEmail: "board@org.test, ops@org.test",
-      financeAlertEmailAddress: null,
-      boardEmailAddress: null,
-      sysadminEmailAddress: null,
-      bgReviewerEmailAddress: null,
-      financeContactEmail: null,
-      scholarshipAckSubject: null,
-      scholarshipAckMembershipBody: null,
-      scholarshipAckProgramBody: null,
-    });
   });
 
   it("Scholarship ACK fields: render with default-copy placeholders, load configured values, and trim into the PUT body", async () => {
@@ -199,7 +176,6 @@ describe("EmailSettingsPage", () => {
     expect(JSON.parse(putOpts!.body as string)).toEqual({
       emailFromAddress: null,
       emailReplyToAddress: null,
-      scholarshipNotifyEmail: null,
       financeAlertEmailAddress: null,
       boardEmailAddress: null,
       sysadminEmailAddress: null,
@@ -209,19 +185,6 @@ describe("EmailSettingsPage", () => {
       scholarshipAckMembershipBody: null,
       scholarshipAckProgramBody: "Thanks for applying to {{programName}}!",
     });
-  });
-
-  it("Scholarship review notifications: a malformed value shows an inline error and blocks save", async () => {
-    setSession({ id: 1, isSysadmin: true });
-    const fetchMock = mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null, scholarshipNotifyEmail: null } } });
-    renderWithProviders(<EmailSettingsPage />);
-
-    const notify = await screen.findByLabelText(/Scholarship review notifications/i);
-    fireEvent.change(notify, { target: { value: "not-an-email" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-
-    expect(await screen.findByText(/Enter one or more comma-separated addresses/i)).toBeInTheDocument();
-    expect(fetchMock.mock.calls.some(([, opts]) => opts?.method === "PUT")).toBe(false);
   });
 
   it("Finance alert address: saves one address, and a malformed one shows an inline error and blocks save", async () => {
@@ -343,7 +306,7 @@ describe("EmailSettingsPage", () => {
     expect(JSON.parse(putOpts!.body as string)).toMatchObject({ [field]: "list@org.test" });
   });
 
-  it("says each required address must be set, shows no separate alert address field, and leaves the scholarship list optional", async () => {
+  it("says each required address must be set and shows no separate alert address field", async () => {
     setSession({ id: 1, isSysadmin: true });
     mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
     renderWithProviders(<EmailSettingsPage />);
@@ -352,7 +315,6 @@ describe("EmailSettingsPage", () => {
     for (const label of [/^Finance alert address/i, /^Board address/i, /^Sysadmin list/i, /^Background-check reviewer list/i, /^Finance contact address/i]) {
       expect(screen.getByLabelText(label)).toHaveAccessibleDescription(/Must be set\./);
     }
-    expect(screen.getByLabelText(/Scholarship review notifications/i)).not.toHaveAccessibleDescription(/Must be set/);
     expect(screen.queryByLabelText(/^Alert address/i)).not.toBeInTheDocument();
   });
 });

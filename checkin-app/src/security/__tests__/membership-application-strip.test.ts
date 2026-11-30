@@ -87,6 +87,31 @@ describe('MembershipApplicationRow', () => {
         expect(out).not.toHaveProperty('shopifyInvoiceUrl');
     });
 
+    it.each(['isSysadmin', 'isBoardMember'])("keeps a person-level review's requested household for a %s, stripped as Household", (role) => {
+        const personReview = {
+            ...applicationRow,
+            kind: 'PERSON_BG',
+            requestedForHouseholdId: 10,
+            orgMembership: null,
+            requestedForHousehold: {
+                name: 'Rivera',
+                line1: '1 Main St',
+                householdMembers: [{ id: 7, name: 'Ana Rivera', email: 'ana@example.com', isHouseholdLead: true }],
+            },
+        };
+        const out = stripValue('MembershipApplicationRow', personReview, tokensFor(APPLICATIONS, role), ctx()) as Record<string, unknown>;
+        expect(out.requestedForHousehold).toEqual({
+            name: 'Rivera',
+            line1: '1 Main St',
+            householdMembers: [{ id: 7, name: 'Ana Rivera', email: 'ana@example.com', isHouseholdLead: true }],
+        });
+        const publicOnly = stripValue('MembershipApplicationRow', personReview, ['public'], ctx()) as Record<string, unknown>;
+        expect(publicOnly.requestedForHousehold).toEqual({
+            name: 'Rivera',
+            householdMembers: [{ id: 7, name: 'Ana Rivera', isHouseholdLead: true }],
+        });
+    });
+
     it('a public-only view keeps no notRenewing', () => {
         const out = stripValue('MembershipApplicationRow', applicationRow, ['public'], ctx()) as Record<string, unknown>;
         expect(out).not.toHaveProperty('notRenewing');

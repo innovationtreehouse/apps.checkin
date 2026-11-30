@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
-import { emailBoardMembers } from "@/lib/emailRecipients";
+import { emailList } from "@/lib/emailRecipients";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
 import { leadMembersWhere } from "@/lib/household/leads";
@@ -14,32 +14,32 @@ import { isYouth } from "@/lib/time";
  */
 
 /**
- * Email board members that a household which ALREADY PAID did not pass
+ * Email the Board list that a household which ALREADY PAID did not pass
  * background-check review, so a refund can be arranged out-of-band. Fires in
  * BOTH orderings — a reject after the payment landed (review.ts) and a payment
  * webhook that lands after the reject (payment.ts). (We never move money
  * automatically.)
  */
 export async function notifyBoardPaidReject(processId: number): Promise<void> {
-    await emailBoardMembers("board.paidReject", {
+    await emailList("board", "board.paidReject", {
         processId: String(processId),
         actionLink: `${config.baseUrl()}/membership-ops/applications`,
-    }, "Paid-reject board ping failed:");
+    });
 }
 
 /**
- * Email board members that a household's background-check settle failed after its event and the
+ * Email the Board list that a household's background-check settle failed after its event and the
  * application is now stuck, waiting on a Retry from System Status. Ids only. Never throws.
  */
 export async function notifyBoardSettleStuck(processId: number): Promise<void> {
-    await emailBoardMembers("board.bgSettleStuck", {
+    await emailList("board", "board.bgSettleStuck", {
         processId: String(processId),
         actionLink: `${config.baseUrl()}/system-status/health`,
-    }, "Stuck-settle board ping failed:");
+    });
 }
 
 /**
- * Email board members that a check review was rejected where no paid application
+ * Email the Board list that a check review was rejected where no paid application
  * was blocked: an ACTIVE household, one with no open application, or one
  * whose open application is unpaid. Nothing changes on the membership; the Board decides.
  * Never throws: it runs after the decision has committed.
@@ -55,16 +55,16 @@ export async function notifyBoardCheckRejected(reviewId: number): Promise<void> 
     });
     const person = review?.subjectPerson;
     if (!person) return;
-    await emailBoardMembers("board.checkRejected", {
+    await emailList("board", "board.checkRejected", {
         personName: person.name,
         householdName: person.household.name,
         reviewId: String(reviewId),
         actionLink: `${config.baseUrl()}/membership-ops/applications`,
-    }, "Check-rejected board ping failed:");
+    });
 }
 
 /**
- * Email board members about each household lead a save has just shown to be under 18.
+ * Email the Board list about each household lead a save has just shown to be under 18.
  * `before` is each saved person's date of birth before the save; only a lead who was
  * not a youth then is named, so re-saving the same date sends nothing. Call after the
  * save commits. Never throws.
@@ -84,11 +84,11 @@ export async function notifyBoardOfYouthLeads(before: { id: number; dateOfBirth:
         return;
     }
     for (const lead of leads.filter((p) => isYouth(p.dateOfBirth, today))) {
-        await emailBoardMembers("board.youthHouseholdLead", {
+        await emailList("board", "board.youthHouseholdLead", {
             personName: lead.name,
             householdName: lead.household.name,
             actionLink: `${config.baseUrl()}/membership-ops/households/${lead.household.id}`,
-        }, "Youth-lead board ping failed:");
+        });
     }
 }
 
@@ -128,10 +128,10 @@ export async function notifyBoardPaymentException(
     exceptionId: number,
 ): Promise<void> {
     if (severity !== "CRITICAL") return; // WARN → dashboard + red-dot only.
-    await emailBoardMembers("board.paymentException", {
+    await emailList("board", "board.paymentException", {
         kind,
         blurb: EXCEPTION_BLURB[kind] ?? "a payment problem was detected",
         exceptionId: String(exceptionId),
         actionLink: `${config.baseUrl()}/finance-ops/payments`,
-    }, "Payment-exception board ping failed:");
+    });
 }

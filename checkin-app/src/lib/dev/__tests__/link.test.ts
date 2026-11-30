@@ -28,6 +28,7 @@ const products = new Map<string, AdminProduct>();
 
 jest.mock("@/lib/config", () => ({
     config: {
+        ...jest.requireActual("@/lib/config").config,
         checkinEnv: () => env(),
         shopifyStoreDomain: () => "dev-store.myshopify.com",
         resendApiKey: () => undefined,

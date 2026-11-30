@@ -221,6 +221,9 @@ model Person {
   budgetOwnerTreasurerships BudgetOwnerTreasurer[]
   mailAliases         PersonMailAlias[]
   programParticipants ProgramParticipant[]
+  placesReserved      ProgramParticipant[]         @relation("ProgramParticipantReservedBy")
+  programsAdministered ProgramAdministrator[]
+  reservationNotices  ReservationNotice[]
   programsLed         Program[]                    @relation("ProgramLeadMentor")
   instancesLed        ProgramInstance[]            @relation("InstanceLeadMentor")
   rsvps               RSVP[]
@@ -850,31 +853,28 @@ model BoardSettings {
   /// go to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
-  /// Where a new scholarship / payment-plan request is announced (the "Scholarship
-  /// Review Team"). Comma-separated list of one or more addresses, each a bare
-  /// address or "Name <addr@domain>" — same shape as emailReplyToAddress. NULL =
-  /// fall back to emailing every board member (the board IS the review team until
-  /// this is configured).
+  /// @deprecated Unread and unwritten; scholarship requests go to financeAlertEmailAddress.
   /// @sensitivity:internal
   scholarshipNotifyEmail     String?
-  /// Group address for finance and QuickBooks alerts. NULL = unset; System Status
-  /// shows the gap. @sensitivity:internal
+  /// @deprecated Unread and unwritten; finance alerts go to financeAlertEmailAddress.
+  /// @sensitivity:internal
   alertEmailAddress          String?
   /// The Board's group address. @sensitivity:internal
   boardEmailAddress          String?
   /// The address members see for finance questions. @sensitivity:public
   financeContactEmail        String?
-  /// Finance's group address: finance alerts, the daily Problems email, and
-  /// scholarship and payment-plan requests. @sensitivity:internal
+  /// Finance's group address: finance alerts and scholarship and payment-plan
+  /// requests. @sensitivity:internal
   financeAlertEmailAddress   String?
-  /// The sysadmins' group address. @sensitivity:internal
+  /// The sysadmins' group address: the daily Problems email, Shopify failures and
+  /// the lifecycle drift digest. @sensitivity:internal
   sysadminEmailAddress       String?
-  /// The background-check reviewers' group address. @sensitivity:internal
+  /// The background-check reviewers' group address: applications awaiting review.
+  /// @sensitivity:internal
   bgReviewerEmailAddress     String?
   /// Subject line for the scholarship / payment-plan request ACK — the applicant's
   /// only automatic email (scholarshipEmails.ts). NULL or blank = the default copy
-  /// in lib/scholarshipEmails.ts. Set on Settings → Email, same section as
-  /// scholarshipNotifyEmail. @sensitivity:internal
+  /// in lib/scholarshipEmails.ts. Set on Settings → Email. @sensitivity:internal
   scholarshipAckSubject      String?
   /// ACK body for a membership-fee request (POST /api/membership/request-payment-plan).
   /// Plain text: rendered by HTML-escaping then splitting into `<p>` paragraphs — never
@@ -1265,8 +1265,37 @@ model Program {
   /// @sensitivity:internal
   shopifySyncToken          String?
 
+  /// The run this one follows; unique, so a run has at most one successor.
+  /// @sensitivity:public
+  previousRunId             Int?      @unique
+  previousRun               Program?  @relation("ProgramRunChain", fields: [previousRunId], references: [id])
+  nextRun                   Program?  @relation("ProgramRunChain")
+  /// Board-set: a next run is expected after this one ends.
+  /// @sensitivity:public
+  ongoing                   Boolean   @default(false)
+  /// Last "ongoing run has no next run" reminder sent to the Board.
+  /// @sensitivity:internal
+  ongoingReminderSentAt     DateTime?
+  /// Board-set: leaders and program administrators may reserve places.
+  /// @sensitivity:public
+  reservationsEnabled       Boolean   @default(false)
+  /// The one date every reservation on this run must be confirmed by.
+  /// @sensitivity:public
+  confirmationDeadline      DateTime? @db.Date
+  /// Leader-set: days before the deadline on which to remind unconfirmed families.
+  /// @sensitivity:public
+  confirmationReminderDays  Int[]     @default([])
+  /// When the leader saved the reminder schedule; null means not saved yet.
+  /// @sensitivity:internal
+  confirmationRemindersSetAt DateTime?
+  /// Days-before already reminded; cleared when the deadline or schedule changes.
+  /// @sensitivity:internal
+  confirmationRemindersSent Int[]     @default([])
+
   volunteers   ProgramVolunteer[]
+  administrators ProgramAdministrator[]
   participants ProgramParticipant[]
+  reservationNotices ReservationNotice[]
   events       Event[]
   instances    ProgramInstance[]
 
@@ -1401,11 +1430,58 @@ model ProgramParticipant {
   /// Same tier as pendingSince — a workflow timestamp lead mentors need.
   /// @sensitivity:personal
   endedAt              DateTime?
+  /// Who reserved the place: the program leader, an administrator, or the Board.
+  /// @sensitivity:personal
+  reservedById         Int?
+  /// @sensitivity:personal
+  reservedAt           DateTime?
 
-  program Program     @relation(fields: [programId], references: [id])
-  person  Person @relation(fields: [personId], references: [id])
+  program    Program @relation(fields: [programId], references: [id])
+  person     Person  @relation(fields: [personId], references: [id])
+  reservedBy Person? @relation("ProgramParticipantReservedBy", fields: [reservedById], references: [id])
 
   @@id([programId, personId])
+}
+
+/// A person who may reserve places on one program, and nothing else on it.
+model ProgramAdministrator {
+  /// @sensitivity:public
+  programId Int
+  /// @sensitivity:public
+  personId  Int
+
+  program Program @relation(fields: [programId], references: [id])
+  person  Person  @relation(fields: [personId], references: [id])
+
+  @@id([programId, personId])
+  @@index([personId])
+}
+
+enum ReservationNoticeKind {
+  RESERVED
+  RELEASED
+}
+
+/// One reserve or unreserve, queued for the household's nightly summary.
+model ReservationNotice {
+  /// @sensitivity:public
+  id        Int                   @id @default(autoincrement())
+  /// @sensitivity:public
+  personId  Int
+  /// @sensitivity:public
+  programId Int
+  /// @sensitivity:public
+  kind      ReservationNoticeKind
+  /// @sensitivity:public
+  createdAt DateTime              @default(now())
+  /// Null until the nightly summary has sent it.
+  /// @sensitivity:public
+  sentAt    DateTime?
+
+  person  Person  @relation(fields: [personId], references: [id])
+  program Program @relation(fields: [programId], references: [id], onDelete: Cascade)
+
+  @@index([sentAt])
 }
 
 model Event {
