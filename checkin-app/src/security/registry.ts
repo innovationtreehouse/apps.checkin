@@ -1455,8 +1455,9 @@ defineRoute({
 
 // The caller's enrollments, or a household lead's household's. Any session is
 // admitted; the handler reads only the caller or the members of the household
-// they lead. The payment-plan flag reaches a lead on their own household's
-// rows only.
+// they lead. The view grants the payment-plan flag to any lead on their own
+// household's rows; the handler ships it only to a lead who is a known adult
+// (seesHouseholdPaymentStatus), which no role here can express.
 defineRoute({
     endpoint: 'GET /api/programs/mine',
     authorize: 'authenticated',
