@@ -67,7 +67,6 @@ export const GET = handler('GET /api/settings/email', async () => {
  * actually deliver.
  */
 export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     let body: {
         emailFromAddress?: string | null;
         emailReplyToAddress?: string | null;

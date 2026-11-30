@@ -72,9 +72,6 @@ export const POST = withAuth(
             if (!reason) {
                 return apiError("A reason is required to certify a payment", 400);
             }
-            if (auth.type !== 'session') {
-                return apiError("Unauthorized", 401);
-            }
 
             // Certifies the plan and activates without a Shopify payment (holding for
             // background clearance if not yet cleared). Under the row lock it refuses a

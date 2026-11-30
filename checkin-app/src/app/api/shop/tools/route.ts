@@ -6,13 +6,9 @@ import { apiError } from "@/lib/api-response";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
 
-export const GET = withAuth({}, async (_req, auth) => {
-    // withAuth funnels the denied-household check (auth.ts) and rejects kiosk —
-    // a raw getServerSession would let a board-denied member keep reading shop data.
-    if (auth.type !== 'session') {
-        return apiError("Unauthorized", 401);
-    }
-
+// withAuth funnels the denied-household check (auth.ts) and rejects kiosk —
+// a raw getServerSession would let a board-denied member keep reading shop data.
+export const GET = withAuth({}, async () => {
     try {
         const tools = await prisma.tool.findMany({
             orderBy: { name: 'asc' },
@@ -33,9 +29,6 @@ export const GET = withAuth({}, async (_req, auth) => {
 });
 
 export const POST = withAuth({}, async (req, auth) => {
-    if (auth.type !== 'session') {
-        return apiError("Unauthorized", 401);
-    }
     const session = { user: auth.user };
 
     const isAuthorized = session.user?.isSysadmin || session.user?.isBoardMember;

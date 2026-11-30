@@ -28,7 +28,6 @@ import { parseParticipantId, readObjectBody } from "@/app/api/programs/[id]/requ
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 
 export const POST = withAuth({}, async (req, auth, { params }: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await params;
 
     try {
@@ -337,7 +336,6 @@ async function isLeadOfParticipant(actorId: number, participantId: number): Prom
 }
 
 export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await params;
 
     try {

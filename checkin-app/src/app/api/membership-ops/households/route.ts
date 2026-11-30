@@ -324,7 +324,6 @@ export const POST = withAuth(
     { roles: ['isSysadmin', 'isBoardMember'] },
     async (req, auth) => {
         try {
-            if (auth.type !== "session") return apiError("Unauthorized", 401);
             const body = await req.json();
             const { householdId, active, deny, year, reason } = body;
 

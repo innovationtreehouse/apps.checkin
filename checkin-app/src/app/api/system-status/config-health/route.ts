@@ -30,7 +30,6 @@ export const dynamic = "force-dynamic";
  *                  (lib/problems.ts), with its page-only lines. Rides here for the same reason.
  */
 export const GET = withAuth({}, async (_req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     if (!(auth.user.isSysadmin || auth.user.isBoardMember)) return apiError("Forbidden", 403);
     const [settings, quickBooks, mailbox, legacyCheckFlag, cronJobs, problems] = await Promise.all([
         prisma.boardSettings.findUnique({ where: { id: 1 }, select: REQUIRED_EMAIL_SELECT }),
