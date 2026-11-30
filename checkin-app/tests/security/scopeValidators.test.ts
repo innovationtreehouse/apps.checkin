@@ -139,6 +139,11 @@ describe('coverage-only bindings stay inert', () => {
         'UnconfirmedStockRow',
         'UnconfirmedStockSettlement',
         'FinanceViewLog',
+        'CompliancePerson',
+        'CompliancePositionHolder',
+        'ComplianceStampedLead',
+        'ComplianceMergeInherited',
+        'ComplianceBlanketStamp',
     ];
     const views = [
         ...[...allRoutes()].map(([endpoint, spec]) => ({ endpoint, models: spec.returns ?? [], orderedView: spec.orderedView })),
