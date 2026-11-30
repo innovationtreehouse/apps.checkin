@@ -17,9 +17,13 @@ const settleModule = () => import("@/lib/membership/settleHouseholdBg");
 // Code says "archive"; the board sees "Close application" / "Reopen". "Archive" is
 // reserved for archiving a household.
 
+/** Refuses an actor in any household the process touches: its applicant's and, for a check review, the one it was requested for. */
 async function assertNoConflict(process: OrgMembershipProcess, actorId: number, verb: "close" | "reopen") {
-    if (await hasHouseholdConflict(prisma, actorId, await applicantHousehold(prisma, process))) {
-        throw new ReviewError("same_household_applicant", `You cannot ${verb} your own household's application — someone outside your household must.`);
+    for (const householdId of await reviewHouseholds(prisma, process)) {
+        if (await hasHouseholdConflict(prisma, actorId, householdId)) {
+            const what = process.kind === "PERSON_BG" ? "the check review of someone in your own household" : "your own household's application";
+            throw new ReviewError("same_household_applicant", `You cannot ${verb} ${what} — someone outside your household must.`);
+        }
     }
 }
 
@@ -36,7 +40,8 @@ function closeRefusal(process: OrgMembershipProcess): string | null {
  * Board "Close application": moves a long-idle, unpaid application to ARCHIVED so it
  * drops off every live list. The step it was closed from is captured on the row
  * (`archivedFromStatus`) in the same write; who/when go to AuditLog. Closing an
- * already-closed application is a no-op.
+ * already-closed application is a no-op. The households it touches are then settled,
+ * as after a Dismiss or a Reopen.
  *
  * The Zoho signing request stays live on purpose: Zoho charges per request, so
  * close/reopen never recall or recreate one. The webhook ignores a closed application,
@@ -55,7 +60,7 @@ export async function archiveApplication(processId: number, actorId: number) {
         throw new ReviewError("wrong_phase", "This check review still carries a rejection, so it cannot be closed. It needs a decision from two new reviewers.");
     }
 
-    await prisma.$transaction(async (tx) => {
+    const closed = await prisma.$transaction(async (tx) => {
         // CAS on the status just read, still unpaid: a payment or reject landing in
         // between makes this a no-op instead of closing a paid or blocked row.
         const { count } = await tx.orgMembershipProcess.updateMany({
@@ -63,9 +68,9 @@ export async function archiveApplication(processId: number, actorId: number) {
             data: { status: "ARCHIVED", archivedFromStatus: process.status, stageEnteredAt: new Date(), isPaymentPlanRequested: false },
         });
         if (count !== 1) {
-            // A concurrent close of this application won; it wrote the audit row.
+            // A concurrent close of this application won; it wrote the audit row and settles.
             const now = await tx.orgMembershipProcess.findUnique({ where: { id: processId }, select: { status: true } });
-            if (now?.status === "ARCHIVED") return;
+            if (now?.status === "ARCHIVED") return false;
             throw new ReviewError("wrong_phase", "This application changed while you were looking at it. Reload and try again.");
         }
         await tx.auditLog.create({
@@ -78,7 +83,14 @@ export async function archiveApplication(processId: number, actorId: number) {
                 newData: { status: "ARCHIVED" },
             },
         });
+        return true;
     });
+    if (closed) {
+        const { settleAfterEvent } = await settleModule();
+        for (const id of await reviewHouseholds(prisma, process)) {
+            await settleAfterEvent(id, "close", {}, { processId });
+        }
+    }
     return { status: "ARCHIVED" as const };
 }
 

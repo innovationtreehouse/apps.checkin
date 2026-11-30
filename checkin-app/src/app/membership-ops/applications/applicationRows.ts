@@ -116,11 +116,26 @@ export const releasable = (r: ProcessRow, rows: readonly ProcessRow[]) =>
   r.kind !== "PERSON_BG" && r.status === "BLOCKED" && !!r.orgMembership &&
   !rows.some((p) => p.kind === "PERSON_BG" && p.status === "BLOCKED" && p.subjectPerson?.householdId === r.orgMembership?.householdId);
 
-// A per-person process has no household; it is named for its subject person.
-export const processLabel = (r: ProcessRow) => {
+// Blocked rows, one per rejection: a household application blocked by a listed check
+// review shares that review's rejection, so only the review counts.
+export const blockedCount = (rows: readonly ProcessRow[]) =>
+  rows.filter((r) => r.status === "BLOCKED" && (r.kind === "PERSON_BG" || !r.orgMembership || releasable(r, rows))).length;
+
+const householdName = (householdId: number, hh: NonNullable<ProcessRow["orgMembership"]>["household"]) => {
+  const parents = (hh?.householdMembers || []).filter((p) => p.isHouseholdLead).map((p) => p.name || p.email).filter(Boolean);
+  return hh?.name || parents.join(" & ") || `Household #${householdId}`;
+};
+
+// A per-person process has no household; it is named for its subject person. A check
+// review naming nobody yet is named for the household it was requested for, read off
+// that household's own application row in `rows`.
+export const processLabel = (r: ProcessRow, rows: readonly ProcessRow[] = []) => {
   if (!r.orgMembership && r.subjectPerson) return r.subjectPerson.name || `Person #${r.subjectPerson.id}`;
-  const hh = r.orgMembership?.household;
-  if (!hh) return `Household #${r.orgMembership?.householdId ?? "?"}`;
-  const parents = (hh.householdMembers || []).filter((p) => p.isHouseholdLead).map((p) => p.name || p.email).filter(Boolean);
-  return hh.name || parents.join(" & ") || `Household #${r.orgMembership?.householdId}`;
+  if (!r.orgMembership && r.requestedForHouseholdId !== null) {
+    const householdId = r.requestedForHouseholdId;
+    const own = rows.find((h) => h.orgMembership?.householdId === householdId && h.orgMembership.household);
+    return `${householdName(householdId, own?.orgMembership?.household ?? null)} — person not yet named`;
+  }
+  if (!r.orgMembership) return "Household #?";
+  return householdName(r.orgMembership.householdId, r.orgMembership.household);
 };
