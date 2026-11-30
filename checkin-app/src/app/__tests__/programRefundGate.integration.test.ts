@@ -11,6 +11,7 @@ import { reconcileForwardProgram } from '@/lib/finance/reconcile/program';
 import * as mirror from '@/lib/shopifyRead/client';
 import type { MirrorOrder } from '@/lib/shopifyRead/client';
 import prisma from '@/lib/prisma';
+import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { adjustProgramInventory } from '@/lib/shopify/stock';
 import { sendEmail } from '@/lib/email';
 
@@ -54,16 +55,20 @@ describe('a refunded order never activates a program place', () => {
     const statusOf = async (personId: number) =>
         (await prisma.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId } } })).status;
 
+    let restoreBoardSettings: () => Promise<void> = async () => {};
+
     beforeAll(async () => {
+        // The Board list receives the CRITICAL email.
+        restoreBoardSettings = await snapshotBoardSettings();
+        await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: `board-${TAG}@example.com` }, create: { id: 1, boardEmailAddress: `board-${TAG}@example.com` } });
         householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
-        // A board member to receive the CRITICAL email.
-        await prisma.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, isBoardMember: true, householdId } });
         programId = (await prisma.program.create({
             data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT, claimantShopifyVariantId: CLAIMANT, maxParticipants: 2 },
         })).id;
     });
 
     afterAll(async () => {
+        await restoreBoardSettings();
         await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
         for (const t of ['ShopifyOrderReversal', 'ShopifyRefundRestock']) {
             await prisma.auditLog.deleteMany({ where: { tableName: t, newData: { path: ['orderLegacyId'], string_starts_with: `${TAG}-` } } });

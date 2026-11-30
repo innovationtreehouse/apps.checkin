@@ -2,7 +2,7 @@ import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { config } from "@/lib/config";
 import { getCronJobStatuses, type CronJobStatus } from "@/lib/cronRuns";
-import { sendTemplated } from "@/lib/email-templates/send";
+import { emailList } from "@/lib/emailRecipients";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { unreadLine } from "@/lib/problemsLines";
@@ -247,8 +247,6 @@ export async function getProblems(now = new Date()): Promise<{ items: Problem[];
     return { items: listed, unread, notices };
 }
 
-const address = (value: string | null | undefined): string | null => value?.trim() || null;
-
 /** A job whose latest run reported failures; a late job is listed as late instead. */
 export const failingJob = (j: CronJobStatus): j is CronJobStatus & { lastError: string; lastErrorAt: Date } =>
     Boolean(j.lastError && j.lastErrorAt) && !j.stale;
@@ -265,18 +263,17 @@ async function quickBooksPostingLines(): Promise<string[]> {
 
 /**
  * The daily email: while anything has been stuck more than a day, a job has not run on time or its
- * latest run reported failures, or a library has a line of its own, the alert address gets the list; the Board address gets a copy once anything has been stuck more than
- * two weeks. Ids, steps and dates only. An unset address sends nothing. Never throws.
+ * latest run reported failures, or a library has a line of its own, the sysadmin list gets the list; the Board list gets a copy once anything has been stuck more than
+ * two weeks. Ids, steps and dates only. An unset list sends nothing. Never throws.
  * `tonight` is the calling run's own failures, which its run record does not hold yet.
  *
  * ponytail: it sends on every nightly run, so a same-night rerun of the nightly job sends it twice.
  */
 export async function sendProblemsDigest(now = new Date(), tonight: string[] = []): Promise<void> {
     try {
-        const [{ items, unread, notices }, jobs, settings, quickBooks, timeZone] = await Promise.all([
+        const [{ items, unread, notices }, jobs, quickBooks, timeZone] = await Promise.all([
             getProblems(now),
             getCronJobStatuses(),
-            prisma.boardSettings.findUnique({ where: { id: 1 }, select: { alertEmailAddress: true, boardEmailAddress: true } }),
             quickBooksPostingLines(),
             resolveDisplayTimezone(),
         ]);
@@ -298,11 +295,9 @@ export async function sendProblemsDigest(now = new Date(), tonight: string[] = [
         ];
         const ctx = { count: String(lines.length), items: lines.join("\n"), actionLink: `${config.baseUrl()}/system-status/health` };
 
-        const alertTo = address(settings?.alertEmailAddress);
-        const boardTo = address(settings?.boardEmailAddress);
         const forBoard = stuck.some((i) => age(i.failedAt) > BOARD_AFTER_MS) || stale.some((j) => age(j.lastSuccessAt) > BOARD_AFTER_MS);
-        if (alertTo) await sendTemplated("ops.problemsDigest", alertTo, ctx);
-        if (boardTo && forBoard) await sendTemplated("ops.problemsDigest", boardTo, ctx);
+        await emailList("sysadmin", "ops.problemsDigest", ctx);
+        if (forBoard) await emailList("board", "ops.problemsDigest", ctx);
     } catch (err) {
         logger.error("[problems] daily email failed:", err);
     }

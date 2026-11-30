@@ -54,7 +54,6 @@ export const POST = withAuth({}, async (req, auth) => {
         const notifyReview = () => notifyReviewTeam(
             "scholarship.membershipReview",
             { householdId: String(householdId), requestKind: scholarshipRequestKindLabel(kind), actionLink: `${base}/finance-ops/membership-payment-plan` },
-            "Scholarship review-team notify failed (membership request):",
         );
 
         // Responses carry only success: the process row holds @sensitivity:internal zoho and shopify ids.

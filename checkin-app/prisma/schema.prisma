@@ -850,31 +850,28 @@ model BoardSettings {
   /// go to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
-  /// Where a new scholarship / payment-plan request is announced (the "Scholarship
-  /// Review Team"). Comma-separated list of one or more addresses, each a bare
-  /// address or "Name <addr@domain>" — same shape as emailReplyToAddress. NULL =
-  /// fall back to emailing every board member (the board IS the review team until
-  /// this is configured).
+  /// @deprecated Unread and unwritten; scholarship requests go to financeAlertEmailAddress.
   /// @sensitivity:internal
   scholarshipNotifyEmail     String?
-  /// Group address for finance and QuickBooks alerts. NULL = unset; System Status
-  /// shows the gap. @sensitivity:internal
+  /// @deprecated Unread and unwritten; finance alerts go to financeAlertEmailAddress.
+  /// @sensitivity:internal
   alertEmailAddress          String?
   /// The Board's group address. @sensitivity:internal
   boardEmailAddress          String?
   /// The address members see for finance questions. @sensitivity:public
   financeContactEmail        String?
-  /// Finance's group address: finance alerts, the daily Problems email, and
-  /// scholarship and payment-plan requests. @sensitivity:internal
+  /// Finance's group address: finance alerts and scholarship and payment-plan
+  /// requests. @sensitivity:internal
   financeAlertEmailAddress   String?
-  /// The sysadmins' group address. @sensitivity:internal
+  /// The sysadmins' group address: the daily Problems email, Shopify failures and
+  /// the lifecycle drift digest. @sensitivity:internal
   sysadminEmailAddress       String?
-  /// The background-check reviewers' group address. @sensitivity:internal
+  /// The background-check reviewers' group address: applications awaiting review.
+  /// @sensitivity:internal
   bgReviewerEmailAddress     String?
   /// Subject line for the scholarship / payment-plan request ACK — the applicant's
   /// only automatic email (scholarshipEmails.ts). NULL or blank = the default copy
-  /// in lib/scholarshipEmails.ts. Set on Settings → Email, same section as
-  /// scholarshipNotifyEmail. @sensitivity:internal
+  /// in lib/scholarshipEmails.ts. Set on Settings → Email. @sensitivity:internal
   scholarshipAckSubject      String?
   /// ACK body for a membership-fee request (POST /api/membership/request-payment-plan).
   /// Plain text: rendered by HTML-escaping then splitting into `<p>` paragraphs — never

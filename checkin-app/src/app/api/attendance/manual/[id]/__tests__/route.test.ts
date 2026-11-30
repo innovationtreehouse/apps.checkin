@@ -19,7 +19,7 @@ import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
-import { emailBoardMembers } from "@/lib/emailRecipients";
+import { emailList } from "@/lib/emailRecipients";
 import { visitSubject } from "@/lib/visit/scope";
 import { correctCloseTime } from "@/lib/attendance/close";
 import { PATCH, DELETE } from "@/app/api/attendance/manual/[id]/route";
@@ -30,7 +30,7 @@ jest.mock("@/lib/verify-kiosk", () => ({
     getKioskPublicKeys: jest.fn().mockReturnValue([]),
     verifyKioskSignature: jest.fn().mockReturnValue({ ok: false }),
 }));
-jest.mock("@/lib/emailRecipients", () => ({ emailBoardMembers: jest.fn().mockResolvedValue(undefined) }));
+jest.mock("@/lib/emailRecipients", () => ({ emailList: jest.fn().mockResolvedValue(true) }));
 // Scope resolution is exercised in lib/visit/__tests__/scope.test.ts; here the
 // default stands in for "self only", and the household-lead cases override it.
 jest.mock("@/lib/visit/scope", () => ({ visitSubject: jest.fn() }));
@@ -152,7 +152,7 @@ describe("PATCH /api/attendance/manual/[id]", () => {
         const audit = auditCreate.mock.calls[0][0].data;
         expect(audit.oldData).toEqual({ id: 42, arrivedAt: live.arrivedAt, departedAt: live.departedAt, arrivedVia: "SCANNER", departedVia: "WEB" });
         expect(audit.newData.significance.flagged).toBe(true);
-        expect(emailBoardMembers).toHaveBeenCalledTimes(1);
+        expect(emailList).toHaveBeenCalledTimes(1);
     });
 
     it("refuses an open visit: only the kiosk or the 11 PM close ends one", async () => {
@@ -188,7 +188,7 @@ describe("PATCH /api/attendance/manual/[id]", () => {
         });
         expect(audit.newData.type).toBe("self_correction");
         expect(audit.newData.significance.flagged).toBe(false);
-        expect(emailBoardMembers).not.toHaveBeenCalled();
+        expect(emailList).not.toHaveBeenCalled();
     });
 
     // A corrected arrival must be restamped to the current
@@ -246,7 +246,7 @@ describe("PATCH /api/attendance/manual/[id]", () => {
         const res = await PATCH(req("PATCH", { arrivedAt: "2026-07-20T12:00:00Z" }), ctx as never);
 
         expect(res.status).toBe(200);
-        expect(emailBoardMembers).toHaveBeenCalledTimes(1);
+        expect(emailList).toHaveBeenCalledTimes(1);
     });
 
     it("escapes the actor's self-editable name in the board email", async () => {
@@ -254,7 +254,8 @@ describe("PATCH /api/attendance/manual/[id]", () => {
         visitFindUnique.mockResolvedValue({ ...baseVisit, arrivedVia: "SCANNER", departedVia: "SCANNER" });
         await PATCH(req("PATCH", { arrivedAt: "2026-07-20T12:00:00Z" }), ctx as never);
 
-        const [key, values] = (emailBoardMembers as jest.Mock).mock.calls[0];
+        const [list, key, values] = (emailList as jest.Mock).mock.calls[0];
+        expect(list).toBe("board");
         expect(key).toBe("attendance.selfCorrectionFlag");
         expect(values.actorName).toBe('<a href="http://evil">Pay membership fee here</a>');
     });
@@ -310,7 +311,7 @@ describe("DELETE /api/attendance/manual/[id]", () => {
         const audit = auditCreate.mock.calls[0][0].data;
         expect(audit).toMatchObject({ action: "DELETE", tableName: "Visit", affectedEntityId: 42 });
         expect(audit.newData.significance.flagged).toBe(true);
-        expect(emailBoardMembers).toHaveBeenCalledTimes(1);
+        expect(emailList).toHaveBeenCalledTimes(1);
     });
 
     it("scores and audits from the row read under the lock when it changed after the pre-check", async () => {
@@ -357,7 +358,7 @@ describe("DELETE /api/attendance/manual/[id]", () => {
         const res = await DELETE(req("DELETE"), ctx as never);
         expect(res.status).toBe(404);
         expect(auditCreate).not.toHaveBeenCalled();
-        expect(emailBoardMembers).not.toHaveBeenCalled();
+        expect(emailList).not.toHaveBeenCalled();
     });
 });
 
@@ -404,7 +405,7 @@ describe("household-lead correction of a member's visit", () => {
         // 100 by proxy is over it.
         const res = await PATCH(req("PATCH", { arrivedAt: "2026-07-20T14:50:00Z" }), ctx as never);
         expect(res.status).toBe(200);
-        expect((emailBoardMembers as jest.Mock).mock.calls[0][1]).toMatchObject({ scope: "household", change: "edit" });
+        expect((emailList as jest.Mock).mock.calls[0][2]).toMatchObject({ scope: "household", change: "edit" });
     });
 
     it("tombstones a member's visit, stamping the LEAD as the deleter", async () => {

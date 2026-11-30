@@ -2,8 +2,7 @@
 // the pinned API versions, and the shared failure report.
 // Tokens expire after 24 hours and are cached in-memory.
 
-import prisma from "@/lib/prisma";
-import { sendTemplated } from "@/lib/email-templates/send";
+import { emailList } from "@/lib/emailRecipients";
 import { logIntegrationError } from "@/lib/logger";
 import { redactSecrets } from "@checkin/utils";
 import { config } from "@/lib/config";
@@ -102,7 +101,7 @@ export const SHOPIFY_INVENTORY_API_VERSION = "2026-04";
 
 /**
  * Shared failure path for Shopify write operations: log to IntegrationErrorLog
- * (System Status > Link Status) and best-effort email admins/board, with the
+ * (System Status > Link Status) and best-effort email the sysadmin list, with the
  * error text redacted (redactSecrets) since it leaves the app. Never
  * throws — callers return false/null regardless of whether this succeeds.
  */
@@ -114,29 +113,8 @@ export async function reportShopifyFailure(
 ): Promise<void> {
     await logIntegrationError("shopify", error, { operation, ...context });
 
-    try {
-        const admins = await prisma.person.findMany({
-            where: {
-                OR: [{ isSysadmin: true }, { isBoardMember: true }],
-                email: { not: null },
-            },
-            select: { email: true }
-        });
-
-        const emailPromises = admins
-            .map(a => a.email)
-            .filter((e): e is string => typeof e === 'string' && e.length > 0)
-            .map(email =>
-                sendTemplated("shopify.error", email, {
-                    intro: emailIntro,
-                    errorDetail: redactSecrets(error instanceof Error ? error.message : String(error)),
-                })
-            );
-
-        if (emailPromises.length > 0) {
-            await Promise.all(emailPromises);
-        }
-    } catch (dbError) {
-        console.error("Failed to send Shopify error notifications:", dbError);
-    }
+    await emailList("sysadmin", "shopify.error", {
+        intro: emailIntro,
+        errorDetail: redactSecrets(error instanceof Error ? error.message : String(error)),
+    });
 }

@@ -13,7 +13,6 @@ export const dynamic = "force-dynamic";
 const SELECT = {
     emailFromAddress: true,
     emailReplyToAddress: true,
-    scholarshipNotifyEmail: true,
     financeAlertEmailAddress: true,
     boardEmailAddress: true,
     sysadminEmailAddress: true,
@@ -53,19 +52,17 @@ export const GET = handler('GET /api/settings/email', async () => {
 });
 
 /**
- * PUT /api/settings/email — set the Resend From override, Reply-To, the
- * Scholarship Review Team notify address, the finance alert, Board, sysadmin and
+ * PUT /api/settings/email — set the Resend From override, Reply-To, the finance alert, Board, sysadmin and
  * background-check reviewer group addresses, the finance contact address, and the scholarship ACK subject/bodies (saved to their
  * `EmailTemplate` rows and their BoardSettings columns; the subject is all three ACK rows').
- * Body may include emailFromAddress, emailReplyToAddress, scholarshipNotifyEmail,
+ * Body may include emailFromAddress, emailReplyToAddress,
  * financeAlertEmailAddress, boardEmailAddress, sysadminEmailAddress, bgReviewerEmailAddress,
  * financeContactEmail (string|null), scholarshipAckSubject, scholarshipAckMembershipBody, and
  * scholarshipAckProgramBody. emailFromAddress is a single address shape (bare or
- * `Name <addr@domain>`). scholarshipNotifyEmail/emailReplyToAddress may be a
+ * `Name <addr@domain>`). emailReplyToAddress may be a
  * comma-separated list of one or more addresses, each in that same shape (e.g.
  * "info@x.org, ops@x.org") — replies can fan out to more than one inbox.
- * The five group and contact addresses are each one bare address. financeAlertEmailAddress
- * also writes alertEmailAddress, the column the senders read. The ACK
+ * The five group and contact addresses are each one bare address. The ACK
  * subject/bodies are plain text (HTML-escaped when sent, not interpreted as markup) capped at
  * ACK_BODY_MAX_LEN chars. A malformed value rejects the whole update (400) so the
  * previous value survives. Blank/empty clears back to null (env default From; no
@@ -77,7 +74,6 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
     let body: {
         emailFromAddress?: string | null;
         emailReplyToAddress?: string | null;
-        scholarshipNotifyEmail?: string | null;
         financeAlertEmailAddress?: string | null;
         boardEmailAddress?: string | null;
         sysadminEmailAddress?: string | null;
@@ -106,20 +102,12 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         }
         data.emailReplyToAddress = replyTo || null;
     }
-    if (body.scholarshipNotifyEmail !== undefined) {
-        const v = body.scholarshipNotifyEmail?.trim();
-        if (v && !parseEmailHeaderList(v)) {
-            return apiError("scholarshipNotifyEmail must be a comma-separated list of email addresses (each an address or \"Name <addr@domain>\")", 400);
-        }
-        data.scholarshipNotifyEmail = v || null; // blank clears to null
-    }
     for (const field of ADDRESS_FIELDS) {
         if (body[field] === undefined) continue;
         const v = body[field]?.trim();
         if (v && !isValidEmail(v)) return apiError(`${field} must be an email address`, 400);
         data[field] = v || null;
     }
-    if (data.financeAlertEmailAddress !== undefined) data.alertEmailAddress = data.financeAlertEmailAddress;
     if (body.scholarshipAckSubject !== undefined) {
         const v = body.scholarshipAckSubject?.trim();
         if (v && v.length > ACK_BODY_MAX_LEN) return apiError(`scholarshipAckSubject must be ${ACK_BODY_MAX_LEN} characters or fewer`, 400);
