@@ -178,3 +178,21 @@ describe('GET merge/analyze Treehouse account household', () => {
         expect(db.person.findMany).not.toHaveBeenCalled();
     });
 });
+
+describe('GET merge/analyze gate', () => {
+    beforeEach(() => db.person.findUnique.mockClear());
+
+    it('refuses an anonymous caller with 401', async () => {
+        mockSession.mockResolvedValue(null);
+        const res = await GET(new Request('http://localhost/api/membership-ops/participants/merge/analyze?a=1&b=2') as unknown as NextRequest);
+        expect(res.status).toBe(401);
+        expect(db.person.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('refuses a caller who is neither sysadmin nor board with 403', async () => {
+        mockSession.mockResolvedValue({ user: { id: 9, isKeyholder: true, isOperations: true } });
+        const res = await GET(new Request('http://localhost/api/membership-ops/participants/merge/analyze?a=1&b=2') as unknown as NextRequest);
+        expect(res.status).toBe(403);
+        expect(db.person.findUnique).not.toHaveBeenCalled();
+    });
+});

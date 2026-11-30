@@ -33,7 +33,7 @@ export type HouseholdRowActions = {
   renewalProductMissing: string | null | undefined;
   navigate: (href: string) => void;
   onEdit: (householdId: number) => void;
-  onRevoke: (householdId: number) => void;
+  onRevoke: (householdId: number, lapsed: boolean) => void;
   onSetDenied: (householdId: number, deny: boolean) => void;
   onOpenGrant: (householdId: number, pending: PendingGrant) => void;
 };
@@ -44,6 +44,7 @@ export function HouseholdRow({
 }: HouseholdRowActions & { household: Household }) {
   const status = household.orgMembership?.status;
   const hasActiveMembership = status === "ACTIVE";
+  const lapsed = isMembershipLapsed(household.validUntil, today);
   const isDenied = status === "DENIED";
   const hasBoardMember = household.householdMembers?.some((p) => p.isBoardMember) ?? false;
   // Conflict of interest: no actor may grant, revoke, deny or restore their own
@@ -57,7 +58,7 @@ export function HouseholdRow({
   const settledForComingYear = household.settledForComingYear === true;
   const awaitingPayment = household.awaitingPayment === true;
   const showGrantInProgress = !!yearInProgress && (isBoard || !awaitingPayment) &&
-    (!hasActiveMembership || (!isStaffHousehold && (awaitingPayment || isMembershipLapsed(household.validUntil, today))));
+    (!hasActiveMembership || (!isStaffHousehold && (awaitingPayment || lapsed)));
   const inProgressEffect = effectFor(awaitingPayment, status);
   const inProgressRefusal = refusalFor(inProgressEffect, household.applicationStep, renewalProductMissing);
 
@@ -108,7 +109,7 @@ export function HouseholdRow({
       <Table.Td>
         {isDenied ? (
           <Text c="red" fw={700}>Denied</Text>
-        ) : hasActiveMembership && isMembershipLapsed(household.validUntil, today) ? (
+        ) : hasActiveMembership && lapsed ? (
           <Tooltip label="Active, but no membership fee for the current membership year is recorded here">
             <Text c="orange" fw={700} style={{ cursor: "default" }}>Lapsed</Text>
           </Tooltip>
@@ -120,7 +121,7 @@ export function HouseholdRow({
       </Table.Td>
       <Table.Td>{fmtDate(household.orgMembership?.memberSince)}</Table.Td>
       <Table.Td>
-        <Text c={isMembershipLapsed(household.validUntil, today) ? "red" : undefined} fw={isMembershipLapsed(household.validUntil, today) ? 700 : undefined}>
+        <Text c={lapsed ? "red" : undefined} fw={lapsed ? 700 : undefined}>
           {fmtDate(household.validUntil)}
         </Text>
       </Table.Td>
@@ -165,7 +166,7 @@ export function HouseholdRow({
                 color="red"
                 disabled={ownHouseholdConflict}
                 title={ownHouseholdConflict ? ownHouseholdTitle : undefined}
-                onClick={() => onRevoke(household.id)}
+                onClick={() => onRevoke(household.id, lapsed)}
               >
                 Revoke Membership
               </Button>}

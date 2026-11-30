@@ -53,13 +53,6 @@ const { settleAfterEvent } = require('@/lib/membership/settleHouseholdBg');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { liveYearVariantId } = require('@/lib/membership/payment');
 
-// Mirrors the module-private monthsBefore in renewal.ts.
-function monthsBefore(date: Date, months: number): Date {
-    const d = new Date(date);
-    d.setUTCMonth(d.getUTCMonth() - months);
-    return d;
-}
-
 beforeEach(() => jest.clearAllMocks());
 
 describe('bgValidUntilBoundary', () => {
@@ -301,13 +294,26 @@ describe('runRenewalSweep skip-probe shape', () => {
         await runRenewalSweep(now);
 
         const arg = prisma.orgMembership.findMany.mock.calls[0][0];
-        const windowStart = monthsBefore(new Date(Date.UTC(2026, 7, 1)), 2);
+        // The window opened on Jun 1, at midnight in Chicago (CDT, UTC-5).
+        const windowStart = new Date('2026-06-01T05:00:00Z');
         expect(arg.select.processes.where).toEqual({
             OR: [
                 { kind: 'RENEWAL', status: { in: [...IN_FLIGHT_RENEWAL] } },
                 handledThisCycleWhere(2026, windowStart),
             ],
         });
+    });
+
+    it('opens the window at the org\'s midnight, not UTC\'s', async () => {
+        const boundary = new Date(Date.UTC(2000, 7, 1)); // Aug 1: the window opens Jun 1
+        prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: boundary });
+        prisma.orgMembership.findMany.mockResolvedValue([]);
+        liveYearVariantId.mockResolvedValue('111');
+
+        // 8 PM on May 31 in Chicago, already Jun 1 in UTC.
+        const result = await runRenewalSweep(new Date('2026-06-01T01:00:00Z'));
+        expect(result).toEqual({ opened: 0, skipped: 0, reason: 'not yet within renewal window' });
+        expect(prisma.orgMembership.findMany).not.toHaveBeenCalled();
     });
 });
 

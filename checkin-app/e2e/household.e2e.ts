@@ -35,6 +35,10 @@ test.describe("household lead in the browser", () => {
       await page.getByRole("button", { name: "Save / Invite" }).click();
       await expect(memberCard(page, adult)).toContainText("Adult");
 
+      const secondLead = page.getByRole("dialog", { name: `Make ${adult} a second lead?` });
+      await secondLead.getByRole("button", { name: "No", exact: true }).click();
+      await expect(secondLead).toBeHidden();
+
       await page.getByRole("button", { name: "+ Add Household Member" }).click();
       await page.getByLabel("Full Name").fill(youth);
       await page.getByLabel("Date of Birth").fill(youthBirthDate());

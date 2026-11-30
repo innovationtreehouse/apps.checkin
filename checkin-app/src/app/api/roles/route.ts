@@ -156,6 +156,7 @@ export const PATCH = handler('PATCH /api/roles', async ({ req, auth }) => {
 
     if (Object.keys(requested).length === 0 && !settingStaging) throw badRequest("No valid role fields provided");
 
+    const today = await orgToday();
     try {
         const result = await prisma.$transaction(async (tx) => {
             const target = await tx.person.findUnique({
@@ -171,7 +172,7 @@ export const PATCH = handler('PATCH /api/roles', async ({ req, auth }) => {
                 const written = await setRoleFlag(tx, targetUserId, field, on, actor);
                 recallRequestIds.push(...written.recallRequestIds);
                 if (on && written.changed) {
-                    const ackId = await gatePositionCheck(tx, { personId: targetUserId, position: FLAG_TO_KIND[field], actorId: actor.id, acknowledged: acknowledgeCheck === true });
+                    const ackId = await gatePositionCheck(tx, { personId: targetUserId, position: FLAG_TO_KIND[field], actorId: actor.id, acknowledged: acknowledgeCheck === true, today });
                     if (ackId !== null) checkAcknowledgementIds.push(ackId);
                 }
             }

@@ -585,8 +585,8 @@ model OrgMembershipProcess {
   zohoClaimedAt         DateTime?
   /// @sensitivity:internal
   contractSignedAt      DateTime?
-  /// The BoardSettings.keyVolunteerAgreementVersion a KEY_VOLUNTEER_AGREEMENT
-  /// opened at. Null on every other kind.
+  /// The agreement version: the one a KEY_VOLUNTEER_AGREEMENT opened at, or the one
+  /// a signed membership agreement is recorded at. Null on every other row.
   /// @sensitivity:internal
   agreementVersion      Int?
   /// Hex SHA-256 of the PDF bytes sent to Zoho for this row's request. Null when
@@ -833,7 +833,7 @@ model BoardSettings {
   /// Current version of the Key Volunteer Agreement; a signature counts only at
   /// this version.
   /// @sensitivity:public
-  keyVolunteerAgreementVersion Int     @default(1)
+  keyVolunteerAgreementVersion Int     @default(2)
   /// DEV-INSTANCE-ONLY override for where contract signing requests go:
   /// 'debug' routes them to the in-app mock interstitial (/dev/zoho-sign) even
   /// when real Zoho creds are set; 'zoho' or NULL uses whatever the env

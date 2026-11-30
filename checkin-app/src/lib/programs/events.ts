@@ -3,7 +3,7 @@ import { Prisma, type Event, type Visit } from "@/generated/prisma/client";
 import { parseVisitTime, departureAfterArrival, withinMaxDuration } from "@/lib/visitTimes";
 import { LIVE_VISIT } from "@/lib/visit/filters";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
-import { editSignificance, deleteSignificance } from "@/lib/visit/significance";
+import { editSignificance, deleteSignificance, createSignificance } from "@/lib/visit/significance";
 import { intervalsOverlap } from "@/lib/attendanceConflicts";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
 import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
@@ -251,7 +251,7 @@ export async function manualEditAttendance(
         const [enrolled, volunteering] = await Promise.all([
             // Someone who has withdrawn stays correctable for sessions that started before they left.
             prisma.programParticipant.findFirst({
-                where: { programId: event.programId, personId: targetId, OR: [ENROLLED_PARTICIPANT, { endedAt: { gt: event.startAt } }] },
+                where: { programId: event.programId, personId: targetId, OR: [ENROLLED_PARTICIPANT, { status: "WITHDRAWN", endedAt: { gt: event.startAt } }] },
                 select: { personId: true },
             }),
             prisma.programVolunteer.findFirst({ where: { programId: event.programId, personId: targetId }, select: { personId: true } }),
@@ -479,7 +479,7 @@ export async function manualEditAttendance(
                     tableName: "Visit",
                     affectedEntityId: created.id,
                     secondaryAffectedEntity: targetId,
-                    newData: { ...createTimes, type: "lead_attendance_correction", status: "Present", ...overlapFlag(overlaps.closedIds) }
+                    newData: { ...createTimes, type: "lead_attendance_correction", status: "Present", ...overlapFlag(overlaps.closedIds, createSignificance()) }
                 }
             });
         }

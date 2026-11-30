@@ -64,6 +64,10 @@ export const SCOPE_BINDINGS = {
         led_households: { field: 'personId', inCtx: 'ledHouseholdMemberIds' },
     },
     EmergencyContactWarning: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    // A lead's own household contacts and the caller's onboarding answer,
+    // row-scoped (see ROW_SCOPE_KEY) so a row without its key fails closed.
+    LeadEmergencyContact: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    OnboardingStatus: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     Program: {
         their_program_participants: { field: 'id', inCtx: ['programsLed', 'programsCoreVolIn'] },
     },
@@ -140,6 +144,8 @@ export const SCOPE_BINDINGS = {
         their_own: { field: 'personId', eqCtx: 'selfId' },
         led_households: { field: 'personId', inCtx: 'ledHouseholdMemberIds' },
     },
+    // The /api/programs/mine enrollments: a lead's own household's rows.
+    MyProgramEnrollment: { led_households: { field: 'personId', inCtx: 'ledHouseholdMemberIds' } },
     ToolStatus: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     Account: { their_own: { field: 'userId', eqCtx: 'selfId' } },
     Session: { their_own: { field: 'userId', eqCtx: 'selfId' } },
@@ -154,6 +160,14 @@ export const SCOPE_BINDINGS = {
     // view is sysadmin-or-board with everyones grants, so no route grants a
     // their_households token on it.
     VolunteerRosterRow: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    // Bound for coverage on each row's natural key; Board-only by tier-grant
+    // control. The compliance dashboard's only view is sysadmin-or-board with
+    // everyones grants, so these bindings resolve but no view grants their token.
+    CompliancePerson: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    CompliancePositionHolder: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    ComplianceStampedLead: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    ComplianceMergeInherited: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    ComplianceBlanketStamp: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
     // Bound for coverage; Board-only by tier-grant control. The needs-to-re-sign
     // list's only view is sysadmin-or-board with everyones grants.
     AgreementResignRow: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
@@ -207,6 +221,8 @@ export const ROW_SCOPE_KEY: Record<string, string> = {
     HouseholdPageHousehold: 'id',
     HouseholdPeer: 'householdId',
     EmergencyContactWarning: 'householdId',
+    LeadEmergencyContact: 'householdId',
+    OnboardingStatus: 'personId',
 };
 
 /**

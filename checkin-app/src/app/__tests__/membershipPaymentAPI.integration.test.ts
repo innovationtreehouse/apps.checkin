@@ -190,7 +190,7 @@ describe('Membership payment API', () => {
         const res = await PAYMENT(paymentReq());
         expect(res.status).toBe(403);
         const body = await res.json();
-        expect(body.error).toMatch(/household lead/);
+        expect(body.error).toBe('Forbidden');
         expect(body.amountCents).toBeUndefined();
         expect(body.checkoutUrl).toBeUndefined();
     });

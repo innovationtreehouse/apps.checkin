@@ -10,7 +10,8 @@ import { personActor, systemActor } from "@/lib/auditActor";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { membershipYearLabel, membershipYearOf, membershipYearStart, nextBoundary, upcomingBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear, RENEWAL_LEAD_MONTHS } from "@/lib/programYear";
-import { orgToday } from "@/lib/appSettings";
+import { resolveDisplayTimezone } from "@/lib/appSettings";
+import { calendarDayIn, dayStartIn } from "@/lib/time";
 import { lockProcessRows } from "@/lib/lockOrder";
 
 export { nextBoundary, upcomingBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear };
@@ -143,7 +144,8 @@ export async function runRenewalSweep(now: Date) {
         return { opened: 0, skipped: 0, reason: "no membership-year boundary configured" };
     }
 
-    const today = await orgToday(now);
+    const timeZone = await resolveDisplayTimezone();
+    const today = calendarDayIn(now, timeZone);
     const { boundary, windowStart, inSeason } = renewalWindow(settings.orgMembershipYearBoundary, today);
     if (!inSeason) {
         return { opened: 0, skipped: 0, reason: "not yet within renewal window" };
@@ -170,7 +172,7 @@ export async function runRenewalSweep(now: Date) {
                 where: {
                     OR: [
                         { kind: "RENEWAL", status: { in: [...IN_FLIGHT_RENEWAL] } },
-                        handledThisCycleWhere(comingYear, windowStart),
+                        handledThisCycleWhere(comingYear, dayStartIn(windowStart, timeZone)),
                     ],
                 },
                 select: { id: true },
@@ -233,7 +235,7 @@ export async function beginRenewal(processId: number, actorId: number) {
                 data: { ...personActor(actorId), action: "EDIT", tableName: "OrgMembershipProcess", affectedEntityId: processId, oldData: { status: "PENDING_RENEWAL" }, newData: { status: "PENDING_EXTERNAL_ACTION" } },
             });
             // Confirming the renewal takes back a "won't renew" note.
-            await clearNotRenewingInTx(tx, orgMembershipId, actorId);
+            await clearNotRenewingInTx(tx, orgMembershipId, personActor(actorId));
         }
         return count === 1 ? ("moved" as const) : null;
     });

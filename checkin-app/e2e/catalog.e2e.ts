@@ -30,10 +30,17 @@ async function noProblems(watch: PageWatch, where: string): Promise<void> {
 
 const itemRow = (page: Page, name: string) => page.getByRole("row").filter({ hasText: name });
 
+/** The body of a GET the manager must be served. */
+async function read<T>(manager: Session, path: string): Promise<T> {
+  const res = await api<T>(manager, path);
+  expect([path, res.status]).toEqual([path, 200]);
+  return res.json;
+}
+
 /** A letter no category holds, archived ones included: a category keeps its letter for good. */
 async function freeLetter(manager: Session): Promise<string> {
-  const categories = await api<Array<{ letter: string }>>(manager, "/api/catalog/categories?includeArchived=true");
-  const taken = new Set(categories.json.map((c) => c.letter));
+  const categories = await read<Array<{ letter: string }>>(manager, "/api/catalog/categories?includeArchived=true");
+  const taken = new Set(categories.map((c) => c.letter));
   const letter = [..."ZYXWVUTSRQPONMLKJIHGFEDCBA"].find((l) => !taken.has(l));
   if (!letter) throw new Error("every category letter is taken; reseed the stack");
   return letter;
@@ -41,21 +48,21 @@ async function freeLetter(manager: Session): Promise<string> {
 
 /** Archives the category named `name`, which is as far as a category can be removed. */
 const archiveCategory = (manager: Session, name: string): Undo => async () => {
-  const categories = await api<Array<{ id: number; name: string }>>(manager, "/api/catalog/categories");
-  const created = categories.json.find((c) => c.name === name);
+  const categories = await read<Array<{ id: number; name: string }>>(manager, "/api/catalog/categories");
+  const created = categories.find((c) => c.name === name);
   if (created) expect((await send(manager, "POST", `/api/catalog/categories/${created.id}/archive`)).status).toBe(200);
 };
 
 /** A pending provisional-item proposal, made by proposing a receipt line as a new item in Receiving. */
 async function proposal(manager: Session, proposedName: string): Promise<void> {
-  const categories = await api<Array<{ id: number; letter: string }>>(manager, "/api/catalog/categories");
-  const category = categories.json.find((c) => c.letter === "N");
-  const subcategories = await api<Array<{ id: number; categoryId: number; number: number }>>(manager, "/api/catalog/subcategories");
-  const subcategory = subcategories.json.find((s) => s.categoryId === category?.id && s.number === 10);
+  const categories = await read<Array<{ id: number; letter: string }>>(manager, "/api/catalog/categories");
+  const category = categories.find((c) => c.letter === "N");
+  const subcategories = await read<Array<{ id: number; categoryId: number; number: number }>>(manager, "/api/catalog/subcategories");
+  const subcategory = subcategories.find((s) => s.categoryId === category?.id && s.number === 10);
   if (!category || !subcategory) throw new Error("seeded category N/10 not found");
   const { receivedId } = await inReceiving(manager, `E2E Catalog proposal ${stamp()}`, [{ description: proposedName, quantity: 1, unitPrice: 6 }]);
-  const detail = await api<{ ReceivedReceiptLineStatus: Array<{ id: number }> }>(manager, `/api/workflow-mapping/receipts/${receivedId}`);
-  const [line] = detail.json.ReceivedReceiptLineStatus;
+  const detail = await read<{ ReceivedReceiptLineStatus: Array<{ id: number }> }>(manager, `/api/workflow-mapping/receipts/${receivedId}`);
+  const [line] = detail.ReceivedReceiptLineStatus;
   const proposed = await send(manager, "POST", `/api/workflow-mapping/receipts/${receivedId}/lines/${line.id}/propose`, {
     proposedName,
     proposedCategoryId: category.id,

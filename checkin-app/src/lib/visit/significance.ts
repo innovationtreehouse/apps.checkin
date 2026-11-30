@@ -70,6 +70,11 @@ export function editSignificance(
     return { score: Math.round(score), flagged: score >= FLAG_THRESHOLD };
 }
 
+/** A hand-added or restored visit overwrites nothing, so it scores 0; an overlap with a closed visit flags it separately. */
+export function createSignificance(): Significance {
+    return { score: 0, flagged: false };
+}
+
 /**
  * A delete always flags — the floor. Score reflects how much recorded time
  * vanished; a still-open visit has no recorded end, so it scores against time

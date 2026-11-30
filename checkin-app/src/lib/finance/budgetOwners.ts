@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { orgToday } from "@/lib/appSettings";
 import type { Prisma } from "@/generated/prisma/client";
 import { badRequest, forbidden, notFound, ApiResponseError } from "@/security/handler";
 import { personActor } from "@/lib/auditActor";
@@ -259,9 +260,9 @@ async function lockLiveOrRefuse(tx: Prisma.TransactionClient, personId: number) 
 }
 
 /** Runs the background-check gate for naming `personId`, answering its 409 with the code the picker acknowledges. */
-async function gateCheck(tx: Prisma.TransactionClient, personId: number, position: Position, actorId: number, acknowledged: boolean) {
+async function gateCheck(tx: Prisma.TransactionClient, personId: number, position: Position, actorId: number, acknowledged: boolean, today: Date) {
     try {
-        return await gatePositionCheck(tx, { personId, position, actorId, acknowledged });
+        return await gatePositionCheck(tx, { personId, position, actorId, acknowledged, today });
     } catch (e) {
         if (e instanceof ServiceError) throw new ApiResponseError(e.status, e.message, e.code);
         throw e;
@@ -280,10 +281,11 @@ export async function setBucketOwner(actorId: number, budgetOwnerId: number, per
         if (subject !== null) await assertMayName(actorId, budgetOwnerId, subject);
     }
     if (before.ownerId !== personId) {
+        const today = await orgToday();
         const ackId = await prisma.$transaction(async (tx) => {
             await lockProgramBucket(tx, budgetOwnerId);
             if (personId !== null) await lockLiveOrRefuse(tx, personId);
-            const gated = personId === null ? null : await gateCheck(tx, personId, "BUDGET_OWNER", actorId, acknowledgeCheck);
+            const gated = personId === null ? null : await gateCheck(tx, personId, "BUDGET_OWNER", actorId, acknowledgeCheck, today);
             await tx.budgetOwner.update({ where: { id: budgetOwnerId }, data: { ownerId: personId } });
             await tx.auditLog.create({
                 data: {
@@ -310,12 +312,13 @@ export async function setBucketOwner(actorId: number, budgetOwnerId: number, per
 export async function setBucketTreasurer(actorId: number, budgetOwnerId: number, personId: number, on: boolean, acknowledgeCheck = false) {
     await assertMayName(actorId, budgetOwnerId, personId);
     const key = { budgetOwnerId_personId: { budgetOwnerId, personId } };
+    const today = await orgToday();
     const ackId = await prisma.$transaction(async (tx) => {
         await lockProgramBucket(tx, budgetOwnerId);
         const isTreasurer = (await tx.budgetOwnerTreasurer.findUnique({ where: key, select: { personId: true } })) !== null;
         if (isTreasurer === on) return null;
         if (on) await lockLiveOrRefuse(tx, personId);
-        const gated = on ? await gateCheck(tx, personId, "BUDGET_TREASURER", actorId, acknowledgeCheck) : null;
+        const gated = on ? await gateCheck(tx, personId, "BUDGET_TREASURER", actorId, acknowledgeCheck, today) : null;
         if (on) await tx.budgetOwnerTreasurer.create({ data: { budgetOwnerId, personId } });
         else await tx.budgetOwnerTreasurer.delete({ where: key });
         await tx.auditLog.create({

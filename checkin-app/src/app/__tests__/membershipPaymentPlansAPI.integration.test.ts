@@ -322,14 +322,14 @@ describe('Membership payment-plan routes', () => {
             expect((await RequestPost(requestReq({ processId: leadProcessId }))).status).toBe(401);
         });
 
-        it('400 when processId is missing', async () => {
+        it('403 when processId is missing', async () => {
             mockSession.mockResolvedValue({ user: { id: leadId } });
-            expect((await RequestPost(requestReq({}))).status).toBe(400);
+            expect((await RequestPost(requestReq({}))).status).toBe(403);
         });
 
-        it('404 for a non-existent process', async () => {
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-            expect((await RequestPost(requestReq({ processId: 999999999 }))).status).toBe(404);
+        it('403 for a non-existent process', async () => {
+            mockSession.mockResolvedValue({ user: { id: leadId } });
+            expect((await RequestPost(requestReq({ processId: 999999999 }))).status).toBe(403);
         });
 
         it('400 on a kind that is not one of the three, leaving the stated kind', async () => {

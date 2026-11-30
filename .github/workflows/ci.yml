@@ -740,9 +740,19 @@ jobs:
         if: needs.changes.outputs.packages == 'true'
         run: bash scripts/ci-pull-image.sh public.ecr.aws/docker/library/postgres:17-alpine
 
+      # A package with a `test:ci` script runs that instead of `test`: the
+      # finance libraries use it to run with coverage, so their 85% line floor
+      # (thresholds in each vitest.config.ts) fails this step.
       - name: Test packages
         if: needs.changes.outputs.packages == 'true'
-        run: npm run test:packages
+        run: |
+          for dir in packages/*; do
+            if jq -e '.scripts["test:ci"]' "$dir/package.json" >/dev/null; then
+              npm run test:ci -w "$dir"
+            else
+              npm run test -w "$dir" --if-present
+            fi
+          done
 
       - name: Test functions
         if: needs.changes.outputs.packages == 'true'
@@ -831,6 +841,7 @@ jobs:
         run: |
           python3 .github/scripts/ai-review-route.py route-selftest
           python3 .github/scripts/ai-review-route.py scrub-selftest
+          python3 .github/scripts/ai-review-route.py answer-selftest
 
   # Build the exact production image the dev deploy uses (Dockerfile -> `npm run build`),
   # but never push or deploy it. This gates the PR on build-only failures (e.g. a Turbopack

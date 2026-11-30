@@ -3,7 +3,7 @@ import { orgToday } from "@/lib/appSettings";
 import type { TxClient } from "@/lib/db-client";
 import { ServiceError } from "@checkin/component-kit";
 import { config } from "@/lib/config";
-import { personActor } from "@/lib/auditActor";
+import { personActor, type AuditActor } from "@/lib/auditActor";
 import { emailList } from "@/lib/emailRecipients";
 import { isYouth } from "@/lib/time";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
@@ -13,8 +13,8 @@ import { liveMembershipYear, membershipYearLabel, renewalWindow } from "@/lib/pr
 /**
  * A household lead tells the Board the household won't renew into the year the
  * next renewal run opens. The note stops that year's renewal outreach and
- * changes nothing else; either lead may undo it, and confirming the renewal
- * clears it ({@link clearNotRenewingInTx}).
+ * changes nothing else; either lead may undo it, and confirming the renewal or
+ * activating a joining application clears it ({@link clearNotRenewingInTx}).
  */
 export class NotRenewingError extends ServiceError {
     constructor(status: number, message: string, code: "not_lead" | "not_active" | "no_membership" | "already_renewed" | "renewal_underway" | "no_boundary") {
@@ -131,20 +131,20 @@ export async function clearNotRenewing(personId: number) {
         const [membership] = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM "OrgMembership" WHERE "householdId" = ${lead.householdId} FOR UPDATE`;
         if (!membership) throw new NotRenewingError(409, "Your household has no membership to change.", "no_membership");
         await lockAsLead(tx, personId, lead.householdId);
-        await clearNotRenewingInTx(tx, membership.id, personId);
+        await clearNotRenewingInTx(tx, membership.id, personActor(personId));
         return tx.orgMembership.findUniqueOrThrow({ where: { id: membership.id } });
     });
 }
 
-/** Clears any note on the membership inside the caller's transaction, with its audit row when one was set. */
-export async function clearNotRenewingInTx(tx: TxClient, orgMembershipId: number, actorId: number): Promise<void> {
+/** Clears any note on the membership inside the caller's transaction, with its audit row (and `reason`, when given) when one was set. */
+export async function clearNotRenewingInTx(tx: TxClient, orgMembershipId: number, actor: AuditActor, reason?: string): Promise<void> {
     const { count } = await tx.orgMembership.updateMany({
         where: { id: orgMembershipId, notRenewingYear: { not: null } },
         data: { notRenewingYear: null },
     });
     if (count === 1) {
         await tx.auditLog.create({
-            data: { ...personActor(actorId), action: "EDIT", tableName: "OrgMembership", affectedEntityId: orgMembershipId, newData: { notRenewingYear: null } },
+            data: { ...actor, action: "EDIT", tableName: "OrgMembership", affectedEntityId: orgMembershipId, newData: { notRenewingYear: null, ...(reason ? { reason } : {}) } },
         });
     }
 }
