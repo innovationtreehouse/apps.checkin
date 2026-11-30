@@ -147,6 +147,8 @@ export const GATE_PAIRS: GatePair[] = [
     { name: 'sub-tab /inventory/inventory-log applies route', client: tab(INVENTORY, '/inventory/inventory-log'), token: routeToken('GET /api/inventory/received-inventory-deltas') },
     { name: 'page /inventory/inventory-log applies route', client: page('/inventory/inventory-log'), token: routeToken('GET /api/inventory/received-inventory-deltas') },
     { name: 'page /inventory/merge-conflicts', client: page('/inventory/merge-conflicts'), token: 'inventory-manager' },
+    { name: 'tab /inventory/unlocated', client: tab(INVENTORY, '/inventory/unlocated'), token: 'inventory-manager' },
+    { name: 'page /inventory/unlocated', client: page('/inventory/unlocated'), token: 'inventory-manager' },
     { name: 'counts:catalog', client: counts('catalog'), token: routeToken('POST /api/catalog/provisional-items/[id]/approve') },
     { name: 'counts:local-inventory', client: counts('local-inventory'), token: routeToken('POST /api/inventory/receive-queue/[id]/fulfill') },
     { name: 'tab /inventory/receiving', client: tab(INVENTORY, '/inventory/receiving'), token: routeToken('GET /api/workflow-mapping/receipts') },
@@ -173,6 +175,14 @@ export const GATE_PAIRS: GatePair[] = [
     { name: 'volunteer canSubmitReceipts', client: canSubmitReceipts, token: 'receipt-submitter' },
     { name: 'page /receipts', client: page('/receipts'), token: 'receipt-submitter' },
     { name: 'page /finance/review', client: page('/finance/review'), token: 'finance-or-board' },
+    {
+        name: 'tab /receipt-flow',
+        client: tab(FINANCE, '/receipt-flow'),
+        token: routeToken('GET /api/receipt-flow/status'),
+        // The Finance tab shows to finance and the Board alone; the page and its route also admit an inventory manager.
+        differsFor: ['inventoryManager'],
+    },
+    { name: 'page /receipt-flow', client: page('/receipt-flow'), token: routeToken('GET /api/receipt-flow/status') },
     {
         name: 'counts:receipt',
         client: counts('receipt'),

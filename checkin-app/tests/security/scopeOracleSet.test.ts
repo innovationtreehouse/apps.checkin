@@ -26,6 +26,7 @@ const ORACLE_DIR = path.join(__dirname, '..', '..', 'src', 'security', '__tests_
 // Each entry is a model or route whose visibility nothing else asserts.
 const ORACLES = [
     'active-visitors-tombstone.test.ts',
+    'applications-with-no-year-route.test.ts',
     'budget-owner-strip.test.ts',
     'caller-context-no-id.integration.test.ts',
     'catalog-review-queue-admission.test.ts',
@@ -69,6 +70,7 @@ const ORACLES = [
     'membership-application-strip.test.ts',
     'membership-audit-reads.test.ts',
     'membership-ops-reads.test.ts',
+    'membership-payment-routes.test.ts',
     'payment-plans-strip.test.ts',
     'private-read-refusals.test.ts',
     'problems-dismiss-route.test.ts',
@@ -108,7 +110,10 @@ const ORACLES = [
 ] as const;
 
 describe('scope oracle set', () => {
-    const present = readdirSync(ORACLE_DIR).filter(f => f.endsWith('.test.ts')).sort();
+    const present = readdirSync(ORACLE_DIR, { recursive: true, encoding: 'utf8' })
+        .map(f => f.split(path.sep).join('/'))
+        .filter(f => /\.(test|spec)\.tsx?$/.test(f))
+        .sort();
 
     it('has not lost an oracle', () => {
         // Sorted set equality, so the failure names the missing file rather than
@@ -123,5 +128,11 @@ describe('scope oracle set', () => {
     it.each(ORACLES)('%s still asserts something', (name) => {
         const src = readFileSync(path.join(ORACLE_DIR, name), 'utf8');
         expect(src).toMatch(/\bexpect\(/);
+    });
+
+    // A skipped suite or case passes both checks above while asserting nothing.
+    it.each(ORACLES)('%s skips nothing', (name) => {
+        const src = readFileSync(path.join(ORACLE_DIR, name), 'utf8');
+        expect(src.match(/\b(?:describe|it|test)\.skip\b|\bx(?:describe|it|test)\b/g)).toBeNull();
     });
 });
