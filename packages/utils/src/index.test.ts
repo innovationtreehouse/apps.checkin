@@ -53,4 +53,13 @@ describe("readCapped", () => {
     await expect(readCapped(body, null, CAP, tooLarge)).rejects.toMatchObject({ status: 413 });
     expect(state.read).toBe(CAP + CHUNK.byteLength);
   });
+
+  it("reads a body held as bytes as one chunk", async () => {
+    const chunks = await readCapped(Buffer.from('{"note":"ok"}'), null, CAP, tooLarge);
+    expect(Buffer.concat(chunks).toString("utf8")).toBe('{"note":"ok"}');
+  });
+
+  it("refuses a body held as bytes past the cap with no Content-Length", async () => {
+    await expect(readCapped(new Uint8Array(CAP + 1), null, CAP, tooLarge)).rejects.toMatchObject({ status: 413 });
+  });
 });

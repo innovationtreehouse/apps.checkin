@@ -1,3 +1,4 @@
+import { USAGE_BEHAVIORS, type UsageBehavior } from "@checkin/receipt-types";
 import type { AssociateBody, ProposeBody } from "../services/lineItemService";
 
 export type LineFormKind = "associate" | "propose";
@@ -24,11 +25,15 @@ export function lineFormStart(line: { assignedGtin13: string | null; proposedNam
   };
 }
 
+function isUsageBehavior(usage: string | null): usage is UsageBehavior {
+  return (USAGE_BEHAVIORS as readonly (string | null)[]).includes(usage);
+}
+
 /** The request body for the line's associate or propose route, or null while a required field is unset. */
 export function lineFormBody(form: LineFormKind, f: LineFormFields): AssociateBody | ProposeBody | null {
   if (form === "associate") return f.gtin13 ? { gtin13: f.gtin13, conversionFactor: f.conversionFactor } : null;
   const proposedName = f.name.trim();
-  if (!proposedName || !f.categoryId || !f.subcategoryId || !f.usage) return null;
+  if (!proposedName || !f.categoryId || !f.subcategoryId || !isUsageBehavior(f.usage)) return null;
   return {
     proposedName,
     proposedCategoryId: Number(f.categoryId),

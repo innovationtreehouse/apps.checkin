@@ -162,6 +162,9 @@ export const SCOPE_BINDINGS = {
     ComplianceStampedLead: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     ComplianceMergeInherited: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     ComplianceBlanketStamp: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    // Bound for coverage; Board-only by tier-grant control. The needs-to-re-sign
+    // list's only view is sysadmin-or-board with everyones grants.
+    AgreementResignRow: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
     // Bound for coverage; finance-or-Board-only by tier-grant control. Every
     // route returning these grants only everyones tokens, so the bound scope
     // never reaches them, and none carries a finance mark, so isOwnRow never

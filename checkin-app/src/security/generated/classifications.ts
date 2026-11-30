@@ -105,6 +105,8 @@ export const classifications = {
         zohoClaimedAt: 'internal',
         contractSignedAt: 'internal',
         agreementVersion: 'internal',
+        agreementSha256: 'internal',
+        signatureSource: 'internal',
         bgConsentAt: 'internal',
         bgClearedAt: 'internal',
         bgSettleFailedAt: 'internal',
@@ -127,6 +129,20 @@ export const classifications = {
         step: 'internal',
         failedAt: 'internal',
         error: 'internal',
+    },
+    AgreementDocumentVersion: {
+        id: 'public',
+        document: 'public',
+        version: 'public',
+        s3Key: 'internal',
+        sha256: 'internal',
+        byteSize: 'internal',
+        pageCount: 'internal',
+        minimumVersion: 'public',
+        resignTiming: 'internal',
+        adoptedAt: 'public',
+        adoptedById: 'internal',
+        note: 'internal',
     },
     MembershipYearVariant: {
         membershipYear: 'public',
@@ -622,6 +638,7 @@ export const relations = {
         bgAttestationsAsSubject: { model: 'BackgroundCheckAttestation', isList: true },
         personBgProcesses: { model: 'OrgMembershipProcess', isList: true },
         zohoSigningRequests: { model: 'OrgMembershipProcess', isList: true },
+        agreementVersionsAdopted: { model: 'AgreementDocumentVersion', isList: true },
         corporationLeads: { model: 'CorporationLead', isList: true },
         corporationMembers: { model: 'CorporationMember', isList: true },
         programVolunteers: { model: 'ProgramVolunteer', isList: true },
@@ -681,6 +698,9 @@ export const relations = {
     },
     ClearanceStepFailure: {
         process: { model: 'OrgMembershipProcess', isList: false },
+    },
+    AgreementDocumentVersion: {
+        adoptedBy: { model: 'Person', isList: false },
     },
     MembershipYearVariant: {
     },

@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import { logger } from "@/lib/logger";
 import * as mirror from "@/lib/shopifyRead/client";
+import { raisePaymentException } from "./exceptions";
 import { reconcileForwardMembership } from "./membership";
 import { reconcileForwardProgram } from "./program";
 import { reconcileReversals } from "./reversals";
@@ -75,6 +76,17 @@ const RECONCILE_LEASE_MS = 15 * 60_000;
  * its transaction commits, so a row stamped later than this may not be visible yet.
  */
 const CURSOR_HOLD_BACK_MS = 5 * 60_000;
+
+/** Orders with a CHECK_FAILED row within the window, resolved ones included, at which the check counts as broken and stops. */
+const CHECK_FAILED_LIMIT = 3;
+const CHECK_FAILED_WINDOW_MS = 7 * 24 * 60 * 60_000;
+
+/** The error's class and code only, since a message can carry customer data. */
+function errorSummary(e: unknown): string {
+    if (!(e instanceof Error)) return "Unknown error";
+    const code = "code" in e && typeof e.code === "string" ? ` ${e.code}` : "";
+    return `${e.name}${code}`.slice(0, 120);
+}
 
 /** Writes made with the lease claim, such as the audit row of the run it starts. */
 export type RecordStart = (tx: TxClient) => Promise<unknown>;
@@ -156,28 +168,47 @@ async function reconcilePass(): Promise<{ result: ReconcileResult; advanceTo: mi
     const settledBy = now ? new Date(now.getTime() - CURSOR_HOLD_BACK_MS) : null;
     const orders = await mirror.ordersSyncedAfter(cursor);
     let advanceTo: mirror.MirrorCursor | null = null;
-    // Orders arrive in cursor order, so the cursor stops at the last order before the
-    // first one whose pass throws, and the next run retries from there. Later orders
-    // are still processed; re-reading them is harmless.
-    let cursorFrozen = false;
+    // Orders arrive in cursor order. An order whose pass throws becomes a CHECK_FAILED
+    // exception and the cursor moves past it. At CHECK_FAILED_LIMIT the check is broken:
+    // it stops before that order, raises one CHECK_STOPPED exception keyed on that order,
+    // and every later run stops there until it is fixed.
+    let stopped = false;
     let failed = 0;
+    let failedOrders: Set<string> | null = null;
     for (const order of orders) {
+        const orderId = order.legacyId ?? order.orderGid;
         try {
             // Both passes run: a mixed cart pays for a membership AND program seats.
             await reconcileForwardMembership(order);
             await reconcileForwardProgram(order);
         } catch (e) {
-            logger.error(`[reconcile] forward pass failed for order ${order.legacyId ?? order.orderGid}:`, e);
+            logger.error(`[reconcile] forward pass failed for order ${orderId}:`, e);
             failed++;
-            cursorFrozen = true;
+            // Counted by order, so an order read again before the cursor passes it counts once.
+            failedOrders ??= new Set(
+                (
+                    await prisma.paymentException.findMany({
+                        where: { kind: "CHECK_FAILED", detectedAt: { gte: new Date(Date.now() - CHECK_FAILED_WINDOW_MS) } },
+                        select: { shopifyOrderId: true },
+                    })
+                ).flatMap((row) => (row.shopifyOrderId ? [row.shopifyOrderId] : [])),
+            );
+            failedOrders.add(orderId);
+            if (failedOrders.size >= CHECK_FAILED_LIMIT) {
+                // Reopens a resolved row, so a check that is still stopped is never hidden.
+                await raisePaymentException("CHECK_STOPPED", { shopifyOrderId: orderId, evidence: errorSummary(e), reopen: true });
+                stopped = true;
+                break;
+            }
+            await raisePaymentException("CHECK_FAILED", { shopifyOrderId: orderId, evidence: errorSummary(e) });
         }
-        if (!cursorFrozen && settledBy && order.lastSyncedAt <= settledBy) {
+        if (settledBy && order.lastSyncedAt <= settledBy) {
             advanceTo = { syncedAt: order.lastSyncedAt, orderGid: order.orderGid };
         }
     }
 
     // A throw here leaves the cursor where it was, so the next run re-scans.
-    const reversalsRaised = await reconcileReversals();
+    const reversalsRaised = stopped ? 0 : await reconcileReversals();
 
     return {
         result: { configured: true, ordersScanned: orders.length, reversalsRaised, failed },

@@ -132,6 +132,7 @@ describe('CI gate — zero errors over the real registry', () => {
 describe('coverage-only bindings stay inert', () => {
     const COVERAGE_ONLY = [
         'VolunteerRosterRow',
+        'AgreementResignRow',
         'BudgetOwnerApprover',
         'BudgetOwnerTreasurer',
         'PersonMailAlias',
