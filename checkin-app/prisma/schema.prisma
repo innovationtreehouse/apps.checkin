@@ -213,6 +213,7 @@ model Person {
   personBgProcesses   OrgMembershipProcess[]       @relation("PersonBgSubject")
   intakeNoteAcks      OrgMembershipProcess[]       @relation("IntakeNoteReads") @ignore
   zohoSigningRequests OrgMembershipProcess[]       @relation("ZohoSigner")
+  agreementVersionsAdopted AgreementDocumentVersion[] @relation("AgreementVersionAdopter")
   corporationLeads    CorporationLead[]
   corporationMembers  CorporationMember[]
   programVolunteers   ProgramVolunteer[]
@@ -441,6 +442,9 @@ enum OrgMembershipProcessKind {
   // Per-person Key Volunteer Agreement. Like PERSON_AGREEMENT, orgMembershipId is
   // null and subjectPersonId is the signer.
   KEY_VOLUNTEER_AGREEMENT
+  // A household lead's re-signature of the membership agreement at a newly adopted
+  // version, outside the household's INITIAL/RENEWAL. orgMembershipId is set.
+  MEMBERSHIP_RESIGN
 }
 
 enum OrgMembershipProcessStatus {
@@ -582,6 +586,13 @@ model OrgMembershipProcess {
   /// opened at. Null on every other kind.
   /// @sensitivity:internal
   agreementVersion      Int?
+  /// Hex SHA-256 of the PDF bytes sent to Zoho for this row's request. Null when
+  /// no PDF was sent.
+  /// @sensitivity:internal
+  agreementSha256       String?
+  /// How this row's signature was made. Null until signed.
+  /// @sensitivity:internal
+  signatureSource       AgreementSignatureSource?
   /// When the check was marked started outside, which puts this review in the
   /// reviewers' queue. Written only on PERSON_BG; older INITIAL/RENEWAL rows keep
   /// the value they hold. Not consent, which is given in the outside tool.
@@ -675,6 +686,61 @@ model ClearanceStepFailure {
   error     String
 
   @@unique([processId, step])
+}
+
+/// One adopted version of an agreement's PDF. Insert-only: a faulty version is
+/// replaced by adopting the next one.
+model AgreementDocumentVersion {
+  /// @sensitivity:public
+  id             Int                    @id @default(autoincrement())
+  /// @sensitivity:public
+  document       AgreementDocument
+  /// @sensitivity:public
+  version        Int
+  /// Where the PDF is stored in the agreement bucket, e.g. agreements/membership/8.pdf.
+  /// @sensitivity:internal
+  s3Key          String
+  /// Hex SHA-256 of the stored PDF, computed at adoption.
+  /// @sensitivity:internal
+  sha256         String
+  /// @sensitivity:internal
+  byteSize       Int
+  /// @sensitivity:internal
+  pageCount      Int
+  /// The lowest version that counts as current once this one is adopted.
+  /// @sensitivity:public
+  minimumVersion Int
+  /// Membership only: when households re-sign, chosen when this adoption raised the minimum.
+  /// @sensitivity:internal
+  resignTiming   AgreementResignTiming?
+  /// @sensitivity:public
+  adoptedAt      DateTime               @default(now())
+  /// @sensitivity:internal
+  adoptedById    Int
+  adoptedBy      Person                 @relation("AgreementVersionAdopter", fields: [adoptedById], references: [id], onDelete: Restrict)
+  /// The Board's note on what changed.
+  /// @sensitivity:internal
+  note           String?
+
+  @@unique([document, version])
+  @@index([adoptedById])
+}
+
+enum AgreementDocument {
+  MEMBERSHIP
+  KEY_VOLUNTEER
+}
+
+enum AgreementResignTiming {
+  NEXT_RENEWAL
+  NOW
+}
+
+enum AgreementSignatureSource {
+  ZOHO
+  BOARD_RECORDED
+  GRANDFATHERED
+  MOCK
 }
 
 enum ClearanceStep {
