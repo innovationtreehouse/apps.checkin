@@ -32,7 +32,6 @@ async function refuseOwnHousehold(actorId: number, personId: number, programId: 
 }
 
 export const POST = withAuth({}, async (req, auth, { params }: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await params;
 
     try {
@@ -107,7 +106,6 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
 });
 
 export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await params;
 
     try {
@@ -159,7 +157,6 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
 });
 
 export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await params;
 
     try {

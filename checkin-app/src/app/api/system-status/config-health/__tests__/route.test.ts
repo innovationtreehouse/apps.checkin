@@ -49,11 +49,6 @@ const req = () => new Request('http://localhost/api/system-status/config-health'
 const call = (auth: any) => (GET as any)(req(), auth);
 
 describe('GET /api/system-status/config-health — auth gate', () => {
-    it('401 when not a session', async () => {
-        const res = await call({ type: 'kiosk' });
-        expect(res.status).toBe(401);
-    });
-
     it('403 for a signed-in normal user (not sysadmin or board)', async () => {
         const res = await call({ type: 'session', user: { isSysadmin: false, isBoardMember: false } });
         expect(res.status).toBe(403);

@@ -90,7 +90,7 @@ export async function notifyNewProgramAnnounced(
             // ponytail: reuse isActiveOrgMemberThrough verbatim (one definition of
             // "covered for the program year"). N indexed reads over the active-member set;
             // fires once per program, fire-and-forget — fine. If the member base grows,
-            // dedupe the horizon per householdId via membershipValidThrough.
+            // dedupe the horizon per householdId via membershipCoveredThrough.
             if (!(await isActiveOrgMemberThrough(u.id, coverageDate))) continue;
             const email = u.email;
             const name = u.name ?? "";

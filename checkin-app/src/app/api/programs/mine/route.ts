@@ -9,7 +9,6 @@ import { apiError } from "@/lib/api-response";
 import { seesHouseholdPaymentStatus } from "@/lib/programs/paymentVisibility";
 
 export const GET = withAuth({}, async (_req, auth) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     // activityMembers only reads session.user; reconstruct the minimal shape from auth.user.
     const session = { user: auth.user } as unknown as Session;
 

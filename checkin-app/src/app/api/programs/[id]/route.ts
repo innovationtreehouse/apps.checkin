@@ -266,7 +266,6 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
 // withAuth rejects unauthenticated AND denied households at admission, so a
 // denied lead mentor cannot edit their program.
 export const PATCH = withAuth({}, async (req, auth, ctx: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await ctx.params;
 
     try {

@@ -218,17 +218,20 @@ export const grantableApplicationWhere: Where = {
 /** A filter on the recorded year. `appliesToYear: null` would match every row with no year. */
 const recordedYear = (year: number | null) => year ?? { in: [] as number[] };
 
+/** A process whose membership fee is paid, for any year it recorded: {@link settledThisCycleWhere} with no year filter. */
+export const feeSettledWhere: Where = { OR: [{ status: "ACTIVE" }, membershipFeeSettledAwaitingBg.where] };
+
 /**
  * "Settled for the live membership year" — the MONEY question: a process whose
  * membership fee is paid: terminal ACTIVE, or paid and only waiting on background
  * clearance ({@link membershipFeeSettledAwaitingBg}) — that records the live year,
  * INITIAL and RENEWAL alike. ARCHIVED (a closed
  * application) is deliberately absent: only unpaid applications can be closed, so
- * it must not extend a horizon. Read by the households valid-until,
- * membershipValidThrough and the outreach audiences. No live year matches nothing.
+ * it must not extend a horizon. Read by the valid-through date, the member-pricing
+ * horizon and the outreach audiences. No live year matches nothing.
  */
 export const settledThisCycleWhere = (liveYear: number | null): Where => ({
-    OR: [{ status: "ACTIVE" }, membershipFeeSettledAwaitingBg.where],
+    ...feeSettledWhere,
     appliesToYear: recordedYear(liveYear),
 });
 

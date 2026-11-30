@@ -9,7 +9,7 @@
  *     signed each cycle), then the household is settled on its people's checks
  *     and the external advance is re-run.
  */
-import { beginRenewal, grantableYears, RenewalError, bgValidUntilBoundary, membershipYearCycle, membershipYearCycleForLabel, coveredThrough, runRenewalSweep } from '@/lib/membership/renewal';
+import { beginRenewal, grantableYears, RenewalError, bgValidUntilBoundary, membershipYearCycle, membershipYearCycleForLabel, coveredThrough, validThroughShown, runRenewalSweep } from '@/lib/membership/renewal';
 import { IN_FLIGHT_RENEWAL, handledThisCycleWhere } from '@/lib/membership/lifecycle';
 
 const mockTx = {
@@ -117,6 +117,14 @@ describe('membershipYearCycle', () => {
         const cycle = membershipYearCycle(boundary, new Date(Date.UTC(2026, 8, 15)));
         expect(coveredThrough(cycle, true)).toEqual(new Date(Date.UTC(2027, 8, 1)));
         expect(coveredThrough(cycle, false)).toEqual(new Date(Date.UTC(2026, 8, 1)));
+    });
+
+    it('validThroughShown: the end of the last settled year, the live year\'s end once settled for it', () => {
+        const cycle = membershipYearCycle(boundary, new Date(Date.UTC(2026, 8, 15))); // live year 2026
+        expect(validThroughShown(boundary, cycle, 2026)).toEqual(new Date(Date.UTC(2027, 8, 1)));
+        expect(validThroughShown(boundary, cycle, 2025)).toEqual(new Date(Date.UTC(2026, 8, 1)));
+        expect(validThroughShown(boundary, cycle, 2023)).toEqual(new Date(Date.UTC(2024, 8, 1)));
+        expect(validThroughShown(boundary, cycle, null)).toEqual(new Date(Date.UTC(2026, 8, 1)));
     });
 
     it('flips on the day the window opens, not the day before', () => {

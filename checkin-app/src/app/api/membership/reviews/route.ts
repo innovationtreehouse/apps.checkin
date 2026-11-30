@@ -60,7 +60,6 @@ export const GET = handler("GET /api/membership/reviews", async ({ req, auth }) 
 // An APPROVE from the reviewer whose rejection blocked the review changes their
 // answer: the review starts over with that approval as its first.
 export const POST = withAuth({ roles: ["isBackgroundCheckReviewer", "isBoardMember"] }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     let body: { processId?: number; result?: "APPROVE" | "REJECT"; isMarkedVolunteerFamily?: boolean; note?: string; subjectPersonIds?: number[] };
     try {
         body = await req.json();

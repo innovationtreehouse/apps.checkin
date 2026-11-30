@@ -4,7 +4,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { RENEWAL_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { logger } from "@/lib/logger";
-import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, asHouseholdProcess, handledThisCycleWhere, fromWhere } from "@/lib/membership/lifecycle";
+import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, asHouseholdProcess, handledThisCycleWhere, fromWhere, feeSettledWhere } from "@/lib/membership/lifecycle";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { personActor, systemActor } from "@/lib/auditActor";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
@@ -109,6 +109,37 @@ export function grantableYears(configuredBoundary: Date | null | undefined, toda
  */
 export function coveredThrough(cycle: { cycleStart: Date; cycleEnd: Date }, settled: boolean): Date {
     return settled ? cycle.cycleEnd : cycle.cycleStart;
+}
+
+/**
+ * The "Valid through" date a household is shown: the boundary closing the latest
+ * membership year it settled, and the live year's closing boundary once it settled
+ * that year. With no settled year on record it falls back to {@link coveredThrough}'s
+ * unsettled answer, the boundary that opened the live year.
+ */
+export function validThroughShown(
+    configuredBoundary: Date,
+    cycle: { cycleStart: Date; cycleEnd: Date },
+    lastSettledYear: number | null,
+): Date {
+    if (lastSettledYear === null) return cycle.cycleStart;
+    if (lastSettledYear >= cycle.cycleStart.getUTCFullYear()) return cycle.cycleEnd;
+    return membershipYearStart(configuredBoundary, lastSettledYear + 1);
+}
+
+/** Each membership's latest settled year ({@link feeSettledWhere}), keyed by membership id; a membership with none is absent. */
+export async function lastSettledYears(orgMembershipIds: number[]): Promise<Map<number, number>> {
+    if (orgMembershipIds.length === 0) return new Map();
+    const rows = await prisma.orgMembershipProcess.groupBy({
+        by: ["orgMembershipId"],
+        where: { orgMembershipId: { in: orgMembershipIds }, ...feeSettledWhere, appliesToYear: { not: null } },
+        _max: { appliesToYear: true },
+    });
+    const years = new Map<number, number>();
+    for (const { orgMembershipId, _max } of rows) {
+        if (orgMembershipId !== null && _max.appliesToYear !== null) years.set(orgMembershipId, _max.appliesToYear);
+    }
+    return years;
 }
 
 /**
