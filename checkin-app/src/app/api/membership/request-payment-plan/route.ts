@@ -1,9 +1,7 @@
-import { NextResponse } from "next/server";
-import { leadMembersWhere } from "@/lib/household/leads";
 import { logger } from "@/lib/logger";
-import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
-import { apiError } from "@/lib/api-response";
+import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
+import { bodyIdField } from "@/security/access-resolvers";
 import { resolveScholarshipRecipients, notifyReviewTeam, sendScholarshipAck } from "@/lib/scholarshipEmails";
 import { config } from "@/lib/config";
 import { fromWhere } from "@/lib/membership/lifecycle";
@@ -12,42 +10,37 @@ import { orgToday } from "@/lib/appSettings";
 import { ScholarshipRequestKind } from "@/generated/prisma/client";
 import { scholarshipRequestKindLabel } from "@/lib/scholarshipRequestKind";
 
-export const POST = withAuth({}, async (req, auth) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
+const SUCCESS = { PaymentPlanRequestResult: { success: true } };
+
+// The registry gate admits only a lead of the household of the body's processId.
+export const POST = handler("POST /api/membership/request-payment-plan", async ({ req, auth }) => {
+    if (auth.type !== 'session') throw unauthorized();
 
     try {
         const body = await req.json();
-        const processId = parseInt(body.processId, 10);
-        if (Number.isNaN(processId)) {
-            return apiError("processId is required", 400);
-        }
+        const processId = bodyIdField(body, "processId");
+        if (processId === null) throw badRequest("processId is required");
 
         // An absent kind records as null rather than 400 — a stale tab mid-deploy
         // still gets its request in. A present-but-wrong one is a client bug.
         const kind = body.kind;
         if (kind !== undefined && kind !== null && !Object.values(ScholarshipRequestKind).includes(kind)) {
-            return apiError("kind must be SCHOLARSHIP, PAYMENT_PLAN or UNSURE", 400);
+            throw badRequest("kind must be SCHOLARSHIP, PAYMENT_PLAN or UNSURE");
         }
 
         const process = await prisma.orgMembershipProcess.findUnique({
             where: { id: processId },
-            include: { orgMembership: { include: { household: { include: { householdMembers: { where: leadMembersWhere(), select: { id: true } } } } } } },
+            include: { orgMembership: { include: { household: { select: { id: true } } } } },
         });
 
         if (!process || !process.orgMembership?.household) {
             // orgMembership is null only for a PERSON_BG process, which has no membership fee to
             // plan, and household is null for an archived one — treat both as not-found.
-            return apiError("Membership application not found", 404);
-        }
-
-        // Only a lead of this application's household may file or change the request.
-        const isHouseholdLead = process.orgMembership.household.householdMembers.some((p) => p.id === auth.user.id);
-        if (!isHouseholdLead) {
-            return apiError("Forbidden: Only a household lead can ask for a scholarship or payment plan", 403);
+            throw notFound("Membership application not found");
         }
 
         if (process.status !== 'PENDING_PAYMENT') {
-            return apiError("This application is not awaiting payment", 409);
+            throw new ApiResponseError(409, "This application is not awaiting payment");
         }
 
         const base = config.baseUrl();
@@ -60,14 +53,14 @@ export const POST = withAuth({}, async (req, auth) => {
         // Responses carry only success: the process row holds @sensitivity:internal zoho and shopify ids.
         if (process.isPaymentPlanRequested) {
             // A repeat with a new kind corrects the kind and tells the review team; anything else changes nothing.
-            if (!kind || kind === process.scholarshipRequestKind) return NextResponse.json({ success: true });
+            if (!kind || kind === process.scholarshipRequestKind) return SUCCESS;
             // Compare-and-set on the stored kind, so of two concurrent corrections only one notifies.
             const corrected = await prisma.orgMembershipProcess.updateMany({
                 where: { id: processId, ...fromWhere('PENDING_PAYMENT'), isPaymentPlanRequested: true, scholarshipRequestKind: process.scholarshipRequestKind },
                 data: { scholarshipRequestKind: kind as ScholarshipRequestKind },
             });
             if (corrected.count > 0) await notifyReview();
-            return NextResponse.json({ success: true });
+            return SUCCESS;
         }
 
         // The request is for the year live now; approval certifies that year.
@@ -79,15 +72,16 @@ export const POST = withAuth({}, async (req, auth) => {
             where: { id: processId, ...fromWhere('PENDING_PAYMENT'), isPaymentPlanRequested: false },
             data: { isPaymentPlanRequested: true, paymentPlanYear, ...(kind ? { scholarshipRequestKind: kind as ScholarshipRequestKind } : {}) },
         });
-        if (flipped.count === 0) return NextResponse.json({ success: true });
+        if (flipped.count === 0) return SUCCESS;
 
         await notifyReview();
         const recipients = await resolveScholarshipRecipients(householdId);
         await sendScholarshipAck(recipients, "scholarship.ackMembership", {});
 
-        return NextResponse.json({ success: true });
+        return SUCCESS;
     } catch (error) {
+        if (error instanceof ApiResponseError) throw error;
         logger.error("Membership payment plan request error:", error);
-        return apiError("Failed to request payment plan", 500);
+        throw new ApiResponseError(500, "Failed to request payment plan");
     }
 });
