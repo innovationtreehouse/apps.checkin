@@ -79,6 +79,7 @@ const ORACLES = [
     'private-read-refusals.test.ts',
     'problems-dismiss-route.test.ts',
     'problems-retry-route.test.ts',
+    'program-administrator-scope.test.ts',
     'program-participant-payment-method-strip.test.ts',
     'program-participant-pending-since-strip.test.ts',
     'program-roster-age-strip.test.ts',

@@ -57,6 +57,13 @@ export interface CallerContext {
     /** Programs in which the caller, or a member of the caller's household, is an enrolled
      *  participant. Fetched only for a route whose view lists programEnrolledHousehold. */
     programsEnrolledIn?: Set<number>;
+    /** Programs the caller administers (ProgramAdministrator rows). Fetched only for a
+     *  route whose policy names an administrator role, scope or admission. */
+    programsAdministered?: Set<number>;
+    /** Enrolled participants of programsAdministered. Drives 'their_administered_participants'. */
+    participantIdsInAdministeredPrograms?: Set<number>;
+    /** Households of those participants. Drives 'their_administered_households'. */
+    householdIdsInAdministeredPrograms?: Set<number>;
 }
 
 /**
@@ -90,7 +97,7 @@ export async function buildCallerContext(auth: AuthResult, needs: CtxNeeds): Pro
     ctx.householdId = auth.user.householdId;
     ctx.isKeyholder = auth.user.isKeyholder;
 
-    const [ledPrograms, coreVols, visits, ledHouseholdMembers, householdMembers, enrolled] = await Promise.all([
+    const [ledPrograms, coreVols, visits, ledHouseholdMembers, householdMembers, enrolled, administered] = await Promise.all([
         needs.programs
             ? prisma.program.findMany({
                   where: { leadMentorId: auth.user.id },
@@ -140,6 +147,15 @@ export async function buildCallerContext(auth: AuthResult, needs: CtxNeeds): Pro
                   select: { programId: true },
               })
             : [],
+        needs.administeredPrograms
+            ? prisma.programAdministrator.findMany({
+                  where: { personId: auth.user.id },
+                  select: {
+                      programId: true,
+                      program: { select: { participants: { where: ENROLLED_PARTICIPANT, select: { personId: true } } } },
+                  },
+              })
+            : [],
     ]);
 
     for (const p of ledPrograms) {
@@ -154,6 +170,13 @@ export async function buildCallerContext(auth: AuthResult, needs: CtxNeeds): Pro
     for (const m of ledHouseholdMembers) ctx.ledHouseholdMemberIds.add(m.id);
     if (needs.householdMembers) ctx.householdMemberIds = new Set(householdMembers.map(m => m.id));
     if (needs.enrolledPrograms) ctx.programsEnrolledIn = new Set(enrolled.map(e => e.programId));
+    if (needs.administeredPrograms) {
+        ctx.programsAdministered = new Set(administered.map(a => a.programId));
+        ctx.participantIdsInAdministeredPrograms = new Set(
+            administered.flatMap(a => a.program.participants.map(pp => pp.personId)),
+        );
+    }
+    const administeredParticipants = ctx.participantIdsInAdministeredPrograms ?? new Set<number>();
 
     const scopePrograms = [...ctx.programsLed, ...ctx.programsCoreVolIn];
     await Promise.all([
@@ -181,6 +204,16 @@ export async function buildCallerContext(auth: AuthResult, needs: CtxNeeds): Pro
                   })
                   .then(events => {
                       for (const e of events) ctx.eventIdsInScopePrograms.add(e.id);
+                  })
+            : undefined,
+        needs.administeredHouseholds
+            ? prisma.person
+                  .findMany({
+                      where: { id: { in: [...administeredParticipants] } },
+                      select: { householdId: true },
+                  })
+                  .then(members => {
+                      ctx.householdIdsInAdministeredPrograms = new Set(members.map(m => m.householdId));
                   })
             : undefined,
     ]);
@@ -266,6 +299,10 @@ export function callerHoldsRole(
             const id = parseInt(params.id ?? '', 10);
             return auth.type === 'session' && !isNaN(id) && ctx.programsEnrolledIn?.has(id) === true;
         }
+        case 'programAdministrator': {
+            const id = parseInt(params.id ?? '', 10);
+            return auth.type === 'session' && !isNaN(id) && ctx.programsAdministered?.has(id) === true;
+        }
     }
 }
 
@@ -312,6 +349,19 @@ async function leadsApplicationHousehold(personId: number, processId: number): P
         }),
     ]);
     return led !== null && led === process?.orgMembership?.householdId;
+}
+
+/**
+ * Whether the caller may act for person `personId` on their own place: the person
+ * themself when an adult, or a lead of that person's household.
+ */
+async function actsForPerson(caller: { id: number; ageBand?: string }, personId: number): Promise<boolean> {
+    if (personId === caller.id) return caller.ageBand === 'adult';
+    const [led, person] = await Promise.all([
+        ledHouseholdId(caller.id),
+        prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } }),
+    ]);
+    return led !== null && led === person?.householdId;
 }
 
 /**
@@ -434,7 +484,20 @@ export async function resolveAccess(
                 const id = parseInt(params.id ?? '', 10);
                 if (isNaN(id)) return { allowed: false };
                 const isFinance = auth.type === 'session' && auth.user.isFinance === true;
-                return { allowed: callerContext.programsLed.has(id) || isAdmin || isFinance };
+                const administers = callerContext.programsAdministered?.has(id) === true;
+                return { allowed: callerContext.programsLed.has(id) || administers || isAdmin || isFinance };
+            }
+            case 'program-reservation-staff': {
+                const id = parseInt(params.id ?? '', 10);
+                if (isNaN(id)) return { allowed: false };
+                const administers = callerContext.programsAdministered?.has(id) === true;
+                return { allowed: callerContext.programsLed.has(id) || administers || isAdmin };
+            }
+            case 'person-or-household-lead': {
+                if (auth.type !== 'session') return { allowed: false };
+                const personId = Number(params.personId);
+                if (!Number.isSafeInteger(personId) || personId <= 0) return { allowed: false };
+                return { allowed: await actsForPerson(auth.user, personId) };
             }
             case 'program-core-volunteer': {
                 const id = parseInt(params.id ?? '', 10);

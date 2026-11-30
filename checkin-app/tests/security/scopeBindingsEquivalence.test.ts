@@ -180,6 +180,14 @@ const PERSONAS: Record<string, CallerContext> = {
         householdIdsInScopePrograms: new Set([2]),
         eventIdsInScopePrograms: new Set([201]),
     }),
+    // Administers program 101: participant 9, whose household 2 has lead 6.
+    programAdministrator: ctx({
+        selfId: 15,
+        householdId: 9,
+        programsAdministered: new Set([101]),
+        participantIdsInAdministeredPrograms: new Set([9]),
+        householdIdsInAdministeredPrograms: new Set([2]),
+    }),
     keyholder: ctx({
         selfId: 12,
         householdId: 6,
@@ -315,6 +323,16 @@ function eq(a: Set<string>, b: Set<string>): boolean {
  * numeric key holds nothing; otherwise everyones, plus their_households when the
  * key equals ctx.householdId.
  *
+ * The administrator scopes: the oracle predates ProgramAdministrator. Person adds
+ * their_administered_participants on id ∈ participantIdsInAdministeredPrograms,
+ * and their_administered_households on a household-lead row whose householdId ∈
+ * householdIdsInAdministeredPrograms. Program (on id) and ProgramParticipant (on
+ * programId) add their_administered_participants when it is in
+ * programsAdministered. ProgramAdministrator, which the oracle has no case for,
+ * adds their_own on personId === selfId, their_program_participants on programId
+ * in programsLed or programsCoreVolIn, and their_administered_participants on
+ * programId in programsAdministered.
+ *
  * OnboardingStatus: the oracle has no case for the onboarding-status answer. It is
  * row-scoped on personId: a non-object row or a row without a numeric personId
  * holds nothing; otherwise everyones, plus their_own when personId equals
@@ -432,6 +450,25 @@ function expectedFromSnapshot(
     ) {
         expected.add('their_program_participants');
     }
+    if (row && typeof row === 'object') {
+        const administered = (set: Set<number> | undefined, v: unknown) => typeof v === 'number' && set?.has(v) === true;
+        if (model === 'Person') {
+            if (administered(callerCtx.participantIdsInAdministeredPrograms, row.id)) expected.add('their_administered_participants');
+            if (row.isHouseholdLead === true && administered(callerCtx.householdIdsInAdministeredPrograms, row.householdId)) {
+                expected.add('their_administered_households');
+            }
+        }
+        if (model === 'Program' && administered(callerCtx.programsAdministered, row.id)) expected.add('their_administered_participants');
+        if ((model === 'ProgramParticipant' || model === 'ProgramAdministrator') && administered(callerCtx.programsAdministered, row.programId)) {
+            expected.add('their_administered_participants');
+        }
+        if (model === 'ProgramAdministrator') {
+            if (typeof row.personId === 'number' && row.personId === callerCtx.selfId) expected.add('their_own');
+            if (typeof row.programId === 'number' && (callerCtx.programsLed.has(row.programId) || callerCtx.programsCoreVolIn.has(row.programId))) {
+                expected.add('their_program_participants');
+            }
+        }
+    }
     const ownerKey = OWNER_KEYS[model];
     if (ownerKey !== undefined && row && typeof row === 'object' && typeof row[ownerKey] === 'number' && row[ownerKey] === callerCtx.selfId) {
         expected.add('their_own');
@@ -477,6 +514,6 @@ describe('scopesHeld ≡ frozen switch + intentional deltas (personas × models 
     it('covers every bound model', () => {
         // Guard against the row set silently not exercising a model.
         expect(MODELS).toEqual(expect.arrayContaining(Object.keys(SCOPE_BINDINGS)));
-        expect(Object.keys(SCOPE_BINDINGS).length).toBe(49);
+        expect(Object.keys(SCOPE_BINDINGS).length).toBe(50);
     });
 });

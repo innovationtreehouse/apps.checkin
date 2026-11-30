@@ -67,7 +67,7 @@ function cronSecretFor(endpoint: string): string {
     return value;
 }
 
-type Gate = 'public' | 'session' | 'household-member' | 'anyRole' | 'certifier' | 'program-scoped' | 'catalog-viewer' | 'receipt-submitter' | 'inventory-manager' | 'finance' | 'finance-or-board' | 'expense-approver' | 'expense-signer' | 'cron-secret' | 'household-lead-only' | 'unhandled';
+type Gate = 'public' | 'session' | 'household-member' | 'anyRole' | 'certifier' | 'program-scoped' | 'catalog-viewer' | 'receipt-submitter' | 'inventory-manager' | 'finance' | 'finance-or-board' | 'expense-approver' | 'expense-signer' | 'cron-secret' | 'household-lead-only' | 'person-or-household-lead' | 'unhandled';
 
 interface RoutePlan {
     endpoint: string;
@@ -87,9 +87,10 @@ function planAuthorize(authorize: Authorize): { gate: Gate; requiredRoles: Sessi
         return { gate: 'anyRole', requiredRoles: [...authorize.anyRole] };
     }
     // Program-scoped gates: resolveAccess admits a lead/core-vol of THIS program
-    // OR a sysadmin/board ('program-roster-staff' also Finance). A plain
+    // OR a sysadmin/board ('program-roster-staff' also Finance; it and
+    // 'program-reservation-staff' also the program's administrators). A plain
     // authenticated user holds none of these → 403.
-    if (authorize === 'program-lead-mentor' || authorize === 'program-core-volunteer' || authorize === 'program-roster-staff') {
+    if (authorize === 'program-lead-mentor' || authorize === 'program-core-volunteer' || authorize === 'program-roster-staff' || authorize === 'program-reservation-staff') {
         return { gate: 'program-scoped', requiredRoles: null };
     }
     // Catalog: 'catalog-viewer' admits any staff relationship (a plain
@@ -112,6 +113,8 @@ function planAuthorize(authorize: Authorize): { gate: Gate; requiredRoles: Sessi
     if (authorize === 'household-lead-only' || (typeof authorize === 'object' && authorize !== null && 'householdLeadOnly' in authorize)) {
         return { gate: 'household-lead-only', requiredRoles: null };
     }
+    // The person in the path, if an adult, or a lead of their household; no admin admit.
+    if (authorize === 'person-or-household-lead') return { gate: 'person-or-household-lead', requiredRoles: null };
     // household-lead / kiosk: not in the current registry. Surfaced as
     // 'unhandled' so a future route can't be silently skipped — it'll fail the
     // explicit guard test below.
@@ -413,6 +416,12 @@ describe('Registry route admission gates', () => {
                     expect((await call(plan)).status).toBe(403);
                 });
             }
+            if (plan.gate === 'person-or-household-lead') {
+                itServed('rejects a sysadmin and board member acting for someone else with 403', async () => {
+                    mockSession.mockResolvedValue({ user: { ...plainUser, isSysadmin: true, isBoardMember: true } });
+                    expect((await call(plan)).status).toBe(403);
+                });
+            }
             // session / household-member / public gates have no role-level
             // under-privileged caller — any authenticated (resp. any) caller is
             // admitted by design, so there is no 403 to assert. Field-level
@@ -450,6 +459,9 @@ describe('Registry route admission gates', () => {
                     // handler fn adds an inline staff-only roster gate the registry grammar
                     // can't express ([id] is an event id). An admin clears that inline gate.
                     mockSession.mockResolvedValue({ user: { ...plainUser, isSysadmin: true } });
+                } else if (plan.gate === 'person-or-household-lead') {
+                    // The adult named by [personId] acts for themself.
+                    mockSession.mockResolvedValue({ user: { ...plainUser, id: otherPersonId, ageBand: 'adult' } });
                 } else if (plan.endpoint === 'GET /api/membership/payment') {
                     mockSession.mockResolvedValue({ user: payingLeadUser });
                 } else if (plan.gate === 'household-lead-only' || plan.routePath === '/api/membership/not-renewing' || plan.endpoint === 'PATCH /api/household') {

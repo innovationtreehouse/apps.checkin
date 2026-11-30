@@ -219,6 +219,14 @@ defineRoute({
                                   'their_program_households:pii',
                                   'their_program_households:personal',
                                   'member', 'public', 'roster']],
+        // An administrator chases families who have not confirmed: the roster with
+        // its reserved/confirmed/paid marks, and the contact details (pii) of adult
+        // participants and household leads. Its own scopes, so it carries none of
+        // the leader's personal band (dates of birth, emergency contacts) and no
+        // field on how anyone pays.
+        ['programAdministrator', ['their_administered_participants:pii',
+                                  'their_administered_households:pii',
+                                  'member', 'public', 'roster']],
         ['programEnrolledHousehold', ['their_own:pii', 'their_own:personal', 'public', 'roster']],
         ['authenticated',        ['their_own:pii', 'their_own:personal', 'public']],
         ['anyone',               ['public']],
@@ -264,8 +272,9 @@ defineRoute({
 });
 
 // Staff directory SEARCH for un-enrolled participants to add to a program.
-// Admission ('program-roster-staff': the program's lead mentor, sysadmin, board,
-// or finance, which enrolls from the roster) is the real boundary. The search returns names only (owner ruling)
+// Admission ('program-roster-staff': the program's lead mentor or administrators,
+// who reserve from it, sysadmin, board, or finance, which enrolls from the roster)
+// is the real boundary. The search returns names only (owner ruling)
 // as EligibleCandidate rows: id, name and a computed
 // age-fit label, all public. Person is not in the bag, so no email or date of
 // birth can leave even if the query over-selects.
@@ -280,6 +289,116 @@ defineRoute({
         ['isBoardMember',     ['public']],
         ['isFinance',         ['public']],
         ['programLeadMentor', ['public']],
+        ['programAdministrator', ['public']],
+    ],
+});
+
+// ─── Program rollover and reservations ───
+
+const BOARD_PROGRAM_VIEW: readonly OrderedViewEntry[] = [
+    ['isSysadmin',    ['everyones:pii', 'everyones:personal', 'everyones:internal', 'public']],
+    ['isBoardMember', ['everyones:pii', 'everyones:personal', 'everyones:internal', 'public']],
+];
+
+// Every response model on the reservation staff routes is public; admission to
+// the run's reservation staff (leader, administrators, sysadmin, board) is the
+// boundary.
+const RESERVATION_STAFF_VIEW: readonly OrderedViewEntry[] = [
+    ['isSysadmin',           ['public']],
+    ['isBoardMember',        ['public']],
+    ['programLeadMentor',    ['public']],
+    ['programAdministrator', ['public']],
+];
+
+// "Start next run": the Board creates the run that follows program [id].
+// Bag: { Program }, the new run.
+defineRoute({
+    endpoint: 'POST /api/programs/[id]/next-run',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'program',
+    returns: ['Program'],
+    orderedView: BOARD_PROGRAM_VIEW,
+});
+
+// Reserve one person, or the ticked carry-over list, on run [id].
+// Bag: { ReservationBatch }.
+defineRoute({
+    endpoint: 'POST /api/programs/[id]/reservations',
+    authorize: 'program-reservation-staff',
+    envelope: null,
+    returns: ['ReservationBatch'],
+    orderedView: RESERVATION_STAFF_VIEW,
+});
+
+// The previous run's roster with a verdict per person against run [id]. The
+// handler reads the previous run only through [id]'s previousRunId, so a leader
+// or administrator of [id] never names another run.
+// Bag: { CarryOverCandidate }.
+defineRoute({
+    endpoint: 'GET /api/programs/[id]/carry-over',
+    authorize: 'program-reservation-staff',
+    envelope: 'candidates',
+    returns: ['CarryOverCandidate'],
+    orderedView: RESERVATION_STAFF_VIEW,
+});
+
+// Unreserve: removes a RESERVED row only; a confirmed or paid place stays on the
+// leave path. No bag: the response carries no model data.
+defineRoute({
+    endpoint: 'DELETE /api/programs/[id]/reservations/[personId]',
+    authorize: 'program-reservation-staff',
+    envelope: null,
+    orderedView: RESERVATION_STAFF_VIEW,
+});
+
+// A program's administrators: the leader appoints and removes them, and the Board
+// and sysadmins may too. Bag: { ProgramAdministrator } with person (Person). The
+// leader sees names; the Board's view adds contact details.
+const ADMINISTRATORS_VIEW: readonly OrderedViewEntry[] = [
+    ['isSysadmin',        ['everyones:pii', 'public']],
+    ['isBoardMember',     ['everyones:pii', 'public']],
+    ['programLeadMentor', ['public']],
+];
+defineRoute({
+    endpoint: 'GET /api/programs/[id]/administrators',
+    authorize: 'program-lead-mentor',
+    envelope: 'administrators',
+    returns: ['ProgramAdministrator', 'Person'],
+    orderedView: ADMINISTRATORS_VIEW,
+});
+defineRoute({
+    endpoint: 'POST /api/programs/[id]/administrators',
+    authorize: 'program-lead-mentor',
+    envelope: 'administrator',
+    returns: ['ProgramAdministrator', 'Person'],
+    orderedView: ADMINISTRATORS_VIEW,
+});
+defineRoute({
+    endpoint: 'DELETE /api/programs/[id]/administrators',
+    authorize: 'program-lead-mentor',
+    envelope: null,
+    orderedView: ADMINISTRATORS_VIEW,
+});
+
+// The family confirms or declines a reservation: the person, if an adult, or a
+// lead of their household (no Board or sysadmin admit; confirming is the family's
+// enrollment). Confirm's bag is { ProgramParticipant }, the place now PENDING or
+// ACTIVE; decline removes the row and returns no model data.
+defineRoute({
+    endpoint: 'POST /api/programs/[id]/reservations/[personId]/confirm',
+    authorize: 'person-or-household-lead',
+    envelope: 'participant',
+    returns: ['ProgramParticipant'],
+    orderedView: [
+        ['authenticated', ['public']],
+    ],
+});
+defineRoute({
+    endpoint: 'POST /api/programs/[id]/reservations/[personId]/decline',
+    authorize: 'person-or-household-lead',
+    envelope: null,
+    orderedView: [
+        ['authenticated', ['public']],
     ],
 });
 

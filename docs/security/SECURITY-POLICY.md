@@ -53,6 +53,9 @@ Schema annotations classify *data*. Registry views grant *access* in the form of
 | `their_households` | "their households' …" — caller and row owner share a household |
 | `led_households` | "their led households' …" — caller is a **lead** of the row owner's household. Strictly narrower than `their_households`: a non-lead member of the same household does not hold it. Use it where acting for another member is the capability, not merely sharing a home |
 | `their_program_participants` | "their program participants' …" — caller leads/coreVols a program containing the row owner |
+| `their_program_households` | "their program households' …" — caller leads/coreVols a program a member of the row's household is enrolled in; on Person, only household-lead rows |
+| `their_administered_participants` | "their administered participants' …" — caller is a program administrator (`ProgramAdministrator`) of a program containing the row owner, or of the row's program. Separate from `their_program_participants`, so an administrator holds no leader or core-volunteer grant |
+| `their_administered_households` | "their administered households' …" — on Person, a household lead of a participant in a program the caller administers |
 | `all_current_visitors` | "all current visitors' …" — keyholder view of people currently in the building |
 
 **Token grammar:**
