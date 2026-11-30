@@ -221,6 +221,7 @@ function emptyTallies() {
         archivedMerges: 0,
         roleGrants: 0,
         bucketOwners: 0,
+        agreementAdoptions: 0,
         roles: { migrated: 0, deduped: 0 },
         bgAttestationSubjects: { migrated: 0, left: 0 },
         programParticipants: { migrated: 0, left: 0 },
@@ -524,6 +525,8 @@ async function moveRemainingRelations(tx: TxClient, keepId: number, mergeId: num
     // constraint on toId, so a plain updateMany.
     moved.archivedMerges = (await tx.personMerge.updateMany({ where: { toId: mergeId }, data: { toId: keepId } })).count;
     moved.bucketOwners = (await tx.budgetOwner.updateMany({ where: { ownerId: mergeId }, data: { ownerId: keepId } })).count;
+    // Which Board member adopted an agreement version; RESTRICT, so a row left behind blocks the delete.
+    moved.agreementAdoptions = (await tx.agreementDocumentVersion.updateMany({ where: { adoptedById: mergeId }, data: { adoptedById: keepId } })).count;
     return kva.recallRequestIds;
 }
 
