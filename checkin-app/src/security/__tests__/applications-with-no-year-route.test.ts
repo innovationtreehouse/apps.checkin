@@ -59,7 +59,7 @@ async function call(endpoint: string, claims: Claims | null, bag: ModelBag) {
 
 const PAID_AT = '2025-07-30T15:00:00.000Z';
 
-/** A row as a careless select might return it: the listed fields plus hardship, personal and checkout-link fields. */
+/** A row as a careless select might return it: the listed fields plus hardship fields and the personal-tier checkout link. */
 const LIST_BAG: ModelBag = {
     OrgMembershipProcess: [
         {
@@ -71,7 +71,7 @@ const LIST_BAG: ModelBag = {
             scholarshipRequestKind: 'SCHOLARSHIP',
             paymentPlanYear: 2025,
             shopifyInvoiceUrl: 'https://shop.example/invoice/1',
-            orgMembership: { household: { id: 40, name: 'Rivera', address: '1 Elm St' } },
+            orgMembership: { household: { id: 40, name: 'Rivera' } },
         },
     ],
     MembershipYearVariant: [{ membershipYear: 2025 }],
