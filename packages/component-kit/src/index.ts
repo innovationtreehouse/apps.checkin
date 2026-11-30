@@ -9,6 +9,7 @@
  * has no relative imports: Turbopack resolves only the package's `.` export.
  */
 import { dbFailureKind } from "@checkin/pg-kit";
+import { MAX_INT4 } from "@checkin/component-kit/int4";
 import type { ZodType } from "zod";
 
 const SERVICE_ERROR = Symbol.for("@checkin/component-kit/ServiceError");
@@ -119,8 +120,6 @@ export async function settleCounts<T extends Record<string, unknown>>(
   });
   return settled;
 }
-
-const MAX_INT4 = 2_147_483_647;
 
 /** A positive int4 path or query id: decimal digits only, so `0x1f`, `1e2`, ` 42` and `2147483648` are a 400. */
 export function parseId(raw: string | null | undefined, label = "id"): number {

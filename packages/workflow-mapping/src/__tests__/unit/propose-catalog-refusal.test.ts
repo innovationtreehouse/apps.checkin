@@ -1,4 +1,4 @@
-/** Propose keeps the status of an HTTP error the catalog binding throws, and answers any other catalog failure as 502. */
+/** Propose answers a payload outside the catalog contract as 400, keeps the status of an HTTP error the binding throws, and answers any other catalog failure as 502. */
 import { httpError, ServiceError } from "@checkin/component-kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CatalogReader, CatalogSubmissions } from "../../contract";
@@ -50,6 +50,15 @@ describe("proposeProvisionalItem catalog refusals", () => {
       status: 400,
       fields: ["proposedUsageBehavior"],
     });
+    expect(updateEditableLine).not.toHaveBeenCalled();
+  });
+
+  it("answers a payload outside the contract as 400 without calling the catalog", async () => {
+    await expect(lineItemService.proposeProvisionalItem(1, 2, { ...BODY, proposedName: "" })).rejects.toMatchObject({
+      status: 400,
+      fields: ["proposedName"],
+    });
+    expect(proposeProvisionalItem).not.toHaveBeenCalled();
     expect(updateEditableLine).not.toHaveBeenCalled();
   });
 

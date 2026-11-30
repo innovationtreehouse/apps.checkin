@@ -125,7 +125,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
             let waiting = 0;
             for (let i = 0; i < 250 && waiting === 0; i++) {
                 await new Promise((resolve) => setTimeout(resolve, 20));
-                [{ waiting }] = await tx.$queryRaw<{ waiting: number }[]>`SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted`;
+                [{ waiting }] = await tx.$queryRaw<{ waiting: number }[]>`SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`;
             }
             expect(waiting).toBeGreaterThan(0);
         }, { timeout: 10_000 });
