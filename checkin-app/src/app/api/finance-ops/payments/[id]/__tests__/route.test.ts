@@ -178,6 +178,13 @@ describe('PATCH /api/finance-ops/payments/[id] — request body', () => {
         expect(prisma.paymentException.updateMany).not.toHaveBeenCalled();
         expect(prisma.auditLog.create).not.toHaveBeenCalled();
     });
+
+    it('takes an explicit null note as no note', async () => {
+        exception.personId = 20;
+        const res = await callWithBody(JSON.stringify({ action: 'resolve', note: null }));
+        expect(res.status).toBe(200);
+        expect((prisma.paymentException.updateMany as jest.Mock).mock.calls[0][0].data).toMatchObject({ resolutionNote: null });
+    });
 });
 
 describe('PATCH /api/finance-ops/payments/[id] — status change and audit commit together', () => {
