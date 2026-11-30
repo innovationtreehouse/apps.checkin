@@ -65,6 +65,7 @@ describe("proposeProvisionalItem catalog refusals", () => {
   });
 
   it("allocates the GTIN once the payload passes and proposes it", async () => {
+    proposeProvisionalItem.mockResolvedValue(undefined);
     await lineItemService.proposeProvisionalItem(1, 2, BODY);
     expect(allocateProvisionalGtin).toHaveBeenCalledTimes(1);
     expect(proposeProvisionalItem).toHaveBeenCalledWith(expect.objectContaining({ provisionalGtin13: "0200002700001", proposedName: "Towels" }));
