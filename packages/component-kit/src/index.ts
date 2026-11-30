@@ -354,6 +354,20 @@ export function defineRuntime<Config extends RuntimeShape<Principal>, Principal 
   };
 }
 
+/** The org a library process serves, as stamped on the rows it writes (checkin's Org registry row). */
+export interface OrgIdentity {
+  id: string;
+  name: string;
+}
+
+/** One catalog OrgEvent row; `payload` is its stored JSON body without `eventType`. */
+export interface OrgEventRecord {
+  id: number;
+  orgId: string;
+  eventType: string;
+  payload: string;
+}
+
 /** What consuming one catalog org event came to. */
 export type OrgEventOutcome = "processed" | "duplicate" | "failed" | "skipped";
 
