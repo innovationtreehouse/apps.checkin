@@ -1,14 +1,12 @@
-import { NextResponse } from "next/server";
 import { isValidContact } from "@/lib/emergencyContacts/valid";
 import prisma from "@/lib/prisma";
-import { withAuth } from "@/lib/auth";
 import { logBackendError } from "@/lib/logger";
-import { apiError } from "@/lib/api-response";
+import { handler, ApiResponseError } from "@/security/handler";
 import { buildingLink } from "@/lib/kioskSeen";
 
 // Front-desk contact sheet: every household with at least one member to look up.
-export const GET = withAuth(
-    { roles: ['isSysadmin', 'isBoardMember', 'isKeyholder'] },
+export const GET = handler(
+    'GET /api/safety/emergency-contacts',
     async () => {
         try {
             const households = await prisma.household.findMany({
@@ -71,10 +69,10 @@ export const GET = withAuth(
                 };
             });
 
-            return NextResponse.json({ households: formattedHouseholds, building: buildingLink() });
+            return { SafetyContactSheet: { households: formattedHouseholds, building: buildingLink() } };
         } catch (error) {
             await logBackendError(error, "GET /api/safety/emergency-contacts");
-            return apiError("Internal Server Error fetching emergency contacts.", 500);
+            throw new ApiResponseError(500, "Internal Server Error fetching emergency contacts.");
         }
     }
 );

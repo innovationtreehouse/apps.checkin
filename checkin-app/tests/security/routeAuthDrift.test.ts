@@ -470,7 +470,7 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
     'cron/reconcile-shopify': 'cron-gated — withCron (shared CRON_SECRET); response is per-sweep summary counts/status, no rows or person ids',
     'events/[id]': 'admission-gated — handler GET throws notFound() unless staff (sysadmin/board/leadMentor/coreVol)',
     'events/mine': 'query-shaped — self + own household only (activityMembers → where participantId in memberIds)',
-    'facility/trends': 'admin-role-gated — sysadmin/board',
+    'facility/trends': 'admin-role-gated — sysadmin/board/operations',
     'facility/visits': 'admin-role-gated — sysadmin/board',
     'finance-ops/payment-plans': 'admin-role-gated — registry authorize finance-or-board',
     'finance-ops/payment-plans/past': 'admin-role-gated — registry authorize finance-or-board',

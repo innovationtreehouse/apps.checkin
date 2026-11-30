@@ -21,6 +21,9 @@ import { GET as profile } from '@/app/api/profile/route';
 import { GET as profileVisits } from '@/app/api/profile/visits/route';
 import { GET as trustedAdultsMine } from '@/app/api/trusted-adults/mine/route';
 import { GET as trustedAdultsOperational } from '@/app/api/trusted-adults/operational/route';
+import { GET as missingContact } from '@/app/api/membership-audit/households-missing-contact/route';
+import { GET as unclaimedHouseholds } from '@/app/api/membership-audit/unclaimed-households/route';
+import { GET as renewalStatus } from '@/app/api/membership/renewal-status/route';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/auth-options', () => ({ authOptions: {} }));
@@ -102,12 +105,17 @@ describe.each<[string, Read]>([
     ['/api/profile/visits', profileVisits],
     ['/api/trusted-adults/mine', trustedAdultsMine],
     ['/api/trusted-adults/operational', trustedAdultsOperational],
+    ['/api/membership-audit/households-missing-contact', missingContact],
+    ['/api/membership-audit/unclaimed-households', unclaimedHouseholds],
+    ['/api/membership/renewal-status', renewalStatus],
 ])('GET %s with no session', (path, read) => {
     it('is refused with 401', async () => {
         signedInAs(null);
         const res = await get(read, path);
         expect(res.status).toBe(401);
         expect(await res.json()).toEqual({ error: 'Unauthorized' });
+        expect(prisma.household.findMany).not.toHaveBeenCalled();
+        expect(prisma.person.findUnique).not.toHaveBeenCalled();
     });
 });
 
@@ -141,6 +149,22 @@ describe('role-gated reads refuse a signed-in caller without the role', () => {
         expect((await get(applications, '/api/membership-ops/applications')).status).toBe(403);
         expect((await get(applications, '/api/membership-ops/applications?archived=1')).status).toBe(403);
         expect(prisma.orgMembershipProcess.findMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['a member', member], ['a keyholder', keyholder], ['finance', finance], ['a background-check reviewer', reviewer],
+    ])('GET /api/membership-audit/households-missing-contact refuses %s', async (_who, user) => {
+        signedInAs(user);
+        expect((await get(missingContact, '/api/membership-audit/households-missing-contact')).status).toBe(403);
+        expect(prisma.household.findMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['a member', member], ['a keyholder', keyholder], ['finance', finance], ['a background-check reviewer', reviewer],
+    ])('GET /api/membership-audit/unclaimed-households refuses %s', async (_who, user) => {
+        signedInAs(user);
+        expect((await get(unclaimedHouseholds, '/api/membership-audit/unclaimed-households')).status).toBe(403);
+        expect(prisma.household.findMany).not.toHaveBeenCalled();
     });
 
     it('GET /api/trusted-adults/mine refuses a caller in no household', async () => {
