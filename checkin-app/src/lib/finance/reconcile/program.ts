@@ -156,7 +156,7 @@ export async function reconcileForwardProgram(order: MirrorOrder): Promise<boole
     }
 
     // Preferred: the cart attributes the enroll flow's checkout link set — the same
-    // keys the orders/paid webhook credits, read with the webhook's own parse.
+    // keys the orders/paid webhook credits.
     const programRaw = mirror.orderAttr(order, "Program_ID");
     const accountRaw = mirror.orderAttr(order, "CheckMeIn_Account_ID");
     if (programRaw && accountRaw) {
