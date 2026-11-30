@@ -10,6 +10,11 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./int4": {
+      "types": "./src/int4.ts",
+      "import": "./src/int4.ts",
+      "default": "./src/int4.ts"
     }
   },
   "scripts": {

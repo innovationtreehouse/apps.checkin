@@ -831,6 +831,7 @@ jobs:
         run: |
           python3 .github/scripts/ai-review-route.py route-selftest
           python3 .github/scripts/ai-review-route.py scrub-selftest
+          python3 .github/scripts/ai-review-route.py answer-selftest
 
   # Build the exact production image the dev deploy uses (Dockerfile -> `npm run build`),
   # but never push or deploy it. This gates the PR on build-only failures (e.g. a Turbopack

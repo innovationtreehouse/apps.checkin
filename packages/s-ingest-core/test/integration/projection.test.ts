@@ -155,9 +155,9 @@ describeDb("projection into live tables (real Postgres)", () => {
     const { rawEventId: newerId } = await ingest(ObjectType.BALANCE_TXN, newer);
     const row = () => prisma.shopBalanceTransaction.findFirst({ where: { storeId: STORE, txnGid: TXN_GID } });
 
-    await prisma.shopBalanceTransaction.updateMany({ where: { storeId: STORE }, data: { netCents: 1, payoutGid: null } });
+    await prisma.shopBalanceTransaction.updateMany({ where: { storeId: STORE }, data: { netCents: 1, feeCents: 1, payoutGid: null } });
     await project(ObjectType.BALANCE_TXN, newer, newerId);
-    expect(await row()).toMatchObject({ netCents: 9700, payoutGid: PAYOUT_GID });
+    expect(await row()).toMatchObject({ netCents: 9700, feeCents: 300, payoutGid: PAYOUT_GID });
   });
 
   it("tags injected rows by source in the append-only log", async () => {
