@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Stack } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { clearError, errorMessage, HttpError, showError, showSuccess } from '@checkin/component-ui';
+import { clearError, errorMessage, HttpError, LoadError, showError, showSuccess } from '@checkin/component-ui';
 import { api } from '@/lib/api';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { FINANCE_TOOL_ROLES } from '@/lib/nav/sections/revenueOps';
@@ -49,6 +49,8 @@ export default function PaymentProblemsPage() {
 
   const [rows, setRows] = useState<PaymentException[]>([]);
   const [loading, setLoading] = useState(true);
+  // The latest rows load's failure; while set, LoadError stands in for the table.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [resolveOpened, { open: openResolve, close: closeResolve }] = useDisclosure(false);
   const [pendingResolve, setPendingResolve] = useState<PaymentException | null>(null);
   const [note, setNote] = useState("");
@@ -92,13 +94,18 @@ export default function PaymentProblemsPage() {
     .then(async (res) => {
       if (res.ok) {
         setRows(await res.json());
+        setLoadError(null);
         clearError(LOAD_FAILED_KEY);
       } else {
-        showError("Failed to load payment problems. You may not have access.", { key: LOAD_FAILED_KEY });
+        const message = "Failed to load payment problems. You may not have access.";
+        setLoadError(message);
+        showError(message, { key: LOAD_FAILED_KEY });
       }
     })
     .catch(() => {
-      showError("Network error loading payment problems.", { key: LOAD_FAILED_KEY });
+      const message = "Network error loading payment problems.";
+      setLoadError(message);
+      showError(message, { key: LOAD_FAILED_KEY });
     })
     .finally(() => {
       setLoading(false);
@@ -258,12 +265,16 @@ export default function PaymentProblemsPage() {
         onSync={triggerSync}
       />
 
-      <PaymentProblemsTable
-        rows={rows}
-        busyId={busyId}
-        onAcknowledge={(id) => patch(id, 'acknowledge')}
-        onResolve={handleResolve}
-      />
+      {loadError ? (
+        <LoadError what="the payment problems" message={loadError} onRetry={() => void fetchRows()} />
+      ) : (
+        <PaymentProblemsTable
+          rows={rows}
+          busyId={busyId}
+          onAcknowledge={(id) => patch(id, 'acknowledge')}
+          onResolve={handleResolve}
+        />
+      )}
 
       <MatchAuditPanel />
 
