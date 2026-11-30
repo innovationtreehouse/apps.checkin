@@ -2,6 +2,7 @@
 
 import { Badge, Button, Group, List, Stack, Table, Text, Tooltip } from '@mantine/core';
 import { sharesHousehold } from '@/lib/conflictOfInterest';
+import { isOrgAccount } from '@/lib/orgAccount';
 import { formatDateOnly } from '@/lib/time';
 import { membershipYearLabel } from '@/lib/programYear';
 import { isMembershipLapsed } from '@/lib/membership/lapsed';
@@ -50,11 +51,9 @@ export function HouseholdRow({
   const ownHouseholdConflict = sharesHousehold(meHouseholdId, household.id);
   const ownHouseholdTitle = "You can't change your own household's membership — someone outside your household must.";
   const hasBrokenEmail = household.householdMembers?.some((p) => p.emailUndeliverableAt) ?? false;
-  // Staff households (@innovationtreehouse.org) aren't program families: block
-  // adding participants and granting membership. Revoke stays allowed.
-  const isStaffHousehold = household.householdMembers?.some(
-    (p) => p.email?.toLowerCase().endsWith('@innovationtreehouse.org')
-  ) ?? false;
+  // Staff households aren't program families: block adding participants and
+  // granting membership. Revoke stays allowed.
+  const isStaffHousehold = household.householdMembers?.some((p) => isOrgAccount({ email: p.email })) ?? false;
   const settledForComingYear = household.settledForComingYear === true;
   const awaitingPayment = household.awaitingPayment === true;
   const showGrantInProgress = !!yearInProgress && (isBoard || !awaitingPayment) &&
