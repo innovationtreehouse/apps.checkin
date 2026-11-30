@@ -235,7 +235,7 @@ export async function beginRenewal(processId: number, actorId: number) {
                 data: { ...personActor(actorId), action: "EDIT", tableName: "OrgMembershipProcess", affectedEntityId: processId, oldData: { status: "PENDING_RENEWAL" }, newData: { status: "PENDING_EXTERNAL_ACTION" } },
             });
             // Confirming the renewal takes back a "won't renew" note.
-            await clearNotRenewingInTx(tx, orgMembershipId, actorId);
+            await clearNotRenewingInTx(tx, orgMembershipId, personActor(actorId));
         }
         return count === 1 ? ("moved" as const) : null;
     });
