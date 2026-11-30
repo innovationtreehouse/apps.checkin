@@ -52,6 +52,8 @@ such as its limit pre-check, does not reach import.
   already loaded, by the unique `(orgId, importSourceId)`. A receipt with a
   QuickBooks link skips the submitter step and the age check, and goes downstream
   marked `backfill`.
+  The operator scripts that prepare these batches from an old mailbox are in
+  `packages/receipt/scripts/`; `docs/ops/receipt-backfill.md` is their runbook.
 
 **File checks** (`src/lib/file-type.ts`). A file may be at most 10 MB (11 MB for
 the whole upload request), and a receipt at most 200 lines. The file's type is one
