@@ -16,9 +16,9 @@
  * CompliancePerson — one row of the person lists (needing a check, missing a
  * date of birth, disputed check, awaiting an agreement, free time without an
  * agreement): Person's id, name and household id, a program's id and name, all
- * `public`. `reason` is `personal`, since DOB_MISSING reads Person.dateOfBirth;
- * the other reasons read `internal` columns. `lastVisitAt` is
- * Visit.arrivedAt's `personal`.
+ * `public`. `reason` is `personal` whatever its value: one field carries every
+ * reason code, and the strictest source is DOB_MISSING's Person.dateOfBirth.
+ * `lastVisitAt` is Visit.arrivedAt's `personal`.
  *
  * CompliancePositionHolder — a position holder (lib/membership/positionHolders.ts):
  * Person's id, name and household id, `public`; `positions`, whose labels name
