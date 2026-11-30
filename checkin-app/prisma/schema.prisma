@@ -221,6 +221,9 @@ model Person {
   budgetOwnerTreasurerships BudgetOwnerTreasurer[]
   mailAliases         PersonMailAlias[]
   programParticipants ProgramParticipant[]
+  placesReserved      ProgramParticipant[]         @relation("ProgramParticipantReservedBy")
+  programsAdministered ProgramAdministrator[]
+  reservationNotices  ReservationNotice[]
   programsLed         Program[]                    @relation("ProgramLeadMentor")
   instancesLed        ProgramInstance[]            @relation("InstanceLeadMentor")
   rsvps               RSVP[]
@@ -1262,8 +1265,37 @@ model Program {
   /// @sensitivity:internal
   shopifySyncToken          String?
 
+  /// The run this one follows; unique, so a run has at most one successor.
+  /// @sensitivity:public
+  previousRunId             Int?      @unique
+  previousRun               Program?  @relation("ProgramRunChain", fields: [previousRunId], references: [id])
+  nextRun                   Program?  @relation("ProgramRunChain")
+  /// Board-set: a next run is expected after this one ends.
+  /// @sensitivity:public
+  ongoing                   Boolean   @default(false)
+  /// Last "ongoing run has no next run" reminder sent to the Board.
+  /// @sensitivity:internal
+  ongoingReminderSentAt     DateTime?
+  /// Board-set: leaders and program administrators may reserve places.
+  /// @sensitivity:public
+  reservationsEnabled       Boolean   @default(false)
+  /// The one date every reservation on this run must be confirmed by.
+  /// @sensitivity:public
+  confirmationDeadline      DateTime? @db.Date
+  /// Leader-set: days before the deadline on which to remind unconfirmed families.
+  /// @sensitivity:public
+  confirmationReminderDays  Int[]     @default([])
+  /// When the leader saved the reminder schedule; null means not saved yet.
+  /// @sensitivity:internal
+  confirmationRemindersSetAt DateTime?
+  /// Days-before already reminded; cleared when the deadline or schedule changes.
+  /// @sensitivity:internal
+  confirmationRemindersSent Int[]     @default([])
+
   volunteers   ProgramVolunteer[]
+  administrators ProgramAdministrator[]
   participants ProgramParticipant[]
+  reservationNotices ReservationNotice[]
   events       Event[]
   instances    ProgramInstance[]
 
@@ -1398,11 +1430,58 @@ model ProgramParticipant {
   /// Same tier as pendingSince — a workflow timestamp lead mentors need.
   /// @sensitivity:personal
   endedAt              DateTime?
+  /// Who reserved the place: the program leader, an administrator, or the Board.
+  /// @sensitivity:personal
+  reservedById         Int?
+  /// @sensitivity:personal
+  reservedAt           DateTime?
 
-  program Program     @relation(fields: [programId], references: [id])
-  person  Person @relation(fields: [personId], references: [id])
+  program    Program @relation(fields: [programId], references: [id])
+  person     Person  @relation(fields: [personId], references: [id])
+  reservedBy Person? @relation("ProgramParticipantReservedBy", fields: [reservedById], references: [id])
 
   @@id([programId, personId])
+}
+
+/// A person who may reserve places on one program, and nothing else on it.
+model ProgramAdministrator {
+  /// @sensitivity:public
+  programId Int
+  /// @sensitivity:public
+  personId  Int
+
+  program Program @relation(fields: [programId], references: [id])
+  person  Person  @relation(fields: [personId], references: [id])
+
+  @@id([programId, personId])
+  @@index([personId])
+}
+
+enum ReservationNoticeKind {
+  RESERVED
+  RELEASED
+}
+
+/// One reserve or unreserve, queued for the household's nightly summary.
+model ReservationNotice {
+  /// @sensitivity:public
+  id        Int                   @id @default(autoincrement())
+  /// @sensitivity:public
+  personId  Int
+  /// @sensitivity:public
+  programId Int
+  /// @sensitivity:public
+  kind      ReservationNoticeKind
+  /// @sensitivity:public
+  createdAt DateTime              @default(now())
+  /// Null until the nightly summary has sent it.
+  /// @sensitivity:public
+  sentAt    DateTime?
+
+  person  Person  @relation(fields: [personId], references: [id])
+  program Program @relation(fields: [programId], references: [id], onDelete: Cascade)
+
+  @@index([sentAt])
 }
 
 model Event {
