@@ -9,12 +9,13 @@ import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { configureBulkDonation } from "../../runtime";
 import { ingestInKind, recordInKindDonor } from "../../inKind";
-import type { CapitalDesignation, CapitalPeriods, InKindCapital, InKindDirectory, InKindDonor, OwnerInfo } from "../../contract";
+import type { CapitalDesignation, CapitalPeriods, InKindCapital, InKindDirectory, OwnerInfo } from "../../contract";
 import { inKind } from "../../routes";
 import { TEST_ORG_ID } from "../helpers/factories";
 
 const orgId = TEST_ORG_ID;
 const R1 = "33333333-3333-4333-8333-333333333333";
+const R2 = "44444444-4444-4444-8444-444444444444";
 const UPLOADER = 7;
 const FINANCE = 10;
 const RECORDER = 30;
@@ -63,9 +64,9 @@ function post(body: unknown): Request {
 
 const get = (query = "") => new Request(`http://test/api/donations/in-kind${query}`);
 
-function receipt(): CompletedReceipt {
+function receipt(receiptId: string): CompletedReceipt {
   return {
-    receiptId: R1,
+    receiptId,
     orgId,
     submitterId: UPLOADER,
     vendorName: "Hardware Co",
@@ -88,10 +89,10 @@ function receipt(): CompletedReceipt {
   };
 }
 
-async function receiptGift(): Promise<number> {
-  await ingestInKind(receipt());
-  await recordInKindDonor(orgId, R1, { firstName: "Jane", lastName: "Doe", companyName: null }, 0);
-  return (await db.inKindDonation.findUniqueOrThrow({ where: { orgId_receiptId: { orgId, receiptId: R1 } } })).id;
+async function receiptGift(receiptId = R1): Promise<number> {
+  await ingestInKind(receipt(receiptId));
+  await recordInKindDonor(orgId, receiptId, { firstName: "Jane", lastName: "Doe", companyName: null }, 0);
+  return (await db.inKindDonation.findUniqueOrThrow({ where: { orgId_receiptId: { orgId, receiptId } } })).id;
 }
 
 const ACCEPT = { outcome: "accept", bucketId: 1, confirmOutsideDonorHousehold: true, confirmGoodsReceived: true };
@@ -100,7 +101,7 @@ const MANUAL = {
   donationDate: "2026-10-02",
   lines: [{ gtin13: DRILL, quantity: 1, suggestedValueCents: 4000 }],
 };
-const allowDonor = async (_donor: InKindDonor) => undefined;
+const allowDonor = async () => undefined;
 
 beforeEach(async () => {
   await db.workflowEvent.deleteMany({});
@@ -168,14 +169,17 @@ describeDb("queue and gift page", () => {
 
 describeDb("listByBucket", () => {
   it("shows every accepted gift to a see-all caller, and only an approver's own buckets otherwise", async () => {
-    const id = await receiptGift();
-    await inKind.decide("receipt")({ req: post(ACCEPT), params: { id: String(id) } });
+    const robotics = await receiptGift(R1);
+    const shop = await receiptGift(R2);
+    await inKind.decide("receipt")({ req: post(ACCEPT), params: { id: String(robotics) } });
+    await inKind.decide("receipt")({ req: post({ ...ACCEPT, bucketId: 2 }), params: { id: String(shop) } });
 
-    expect((await inKind.listByBucket(true)({ req: get(), params: {} })).InKindBucketGiftView).toEqual([
-      expect.objectContaining({ id, budgetOwnerId: 1, totalValueCents: 2500 }),
-    ]);
+    const all = (await inKind.listByBucket(true)({ req: get(), params: {} })).InKindBucketGiftView as { id: number; budgetOwnerId: number }[];
+    expect(all.map((g) => [g.id, g.budgetOwnerId])).toEqual([[robotics, 1], [shop, 2]]);
     as(APPROVER);
-    expect((await inKind.listByBucket(false)({ req: get(), params: {} })).InKindBucketGiftView).toEqual([]);
+    expect((await inKind.listByBucket(false)({ req: get(), params: {} })).InKindBucketGiftView).toEqual([
+      expect.objectContaining({ id: shop, budgetOwnerId: 2, totalValueCents: 2500 }),
+    ]);
     as(FINANCE);
     expect((await inKind.listByBucket(false)({ req: get(), params: {} })).InKindBucketGiftView).toEqual([]);
   });
