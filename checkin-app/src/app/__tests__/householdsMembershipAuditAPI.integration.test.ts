@@ -311,7 +311,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
 
     it("refuses revoke, deny and restore on the actor's OWN household", async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        for (const body of [{ active: false }, { deny: true }, { deny: false }]) {
+        for (const body of [{ active: false }, { deny: true }, { deny: false }].map((b) => ({ ...b, reason: 'test' }))) {
             const res = await post({ householdId: boardHouseholdId, ...body });
             expect(res.status).toBe(403);
         }
@@ -534,7 +534,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('revokes an active household, sets REVOKED, and writes an audit row', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
 
-        const res = await post({ householdId: activeHouseholdId, active: false });
+        const res = await post({ householdId: activeHouseholdId, active: false, reason: 'payment lapsed' });
         expect(res.status).toBe(200);
 
         const membership = await prisma.orgMembership.findUnique({ where: { householdId: activeHouseholdId } });
@@ -547,14 +547,14 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         expect(audit).not.toBeNull();
         expect(audit!.actorId).toBe(boardId);
         expect((audit!.oldData as { status: string }).status).toBe('ACTIVE');
-        expect((audit!.newData as { status: string }).status).toBe('REVOKED');
+        expect(audit!.newData).toMatchObject({ status: 'REVOKED', reason: 'payment lapsed' });
     });
 
     it('revoke never overwrites a deny that landed first', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold('revokeafterdeny');
         const m = await prisma.orgMembership.create({ data: { householdId, status: 'DENIED' } });
-        const res = await post({ householdId, active: false });
+        const res = await post({ householdId, active: false, reason: 'payment lapsed' });
         expect(res.status).toBe(200);
         expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.id } })).status).toBe('DENIED');
     });
