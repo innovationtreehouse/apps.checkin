@@ -48,7 +48,7 @@ describe('notifyBoardOfYouthLeads', () => {
     it('emails the Board about a lead whose saved date shows them under 18', async () => {
         findPeople.mockResolvedValue([{ name: 'Sam Lee', dateOfBirth: yearsAgo(15), household: { id: 9, name: 'Lee' } }]);
         await notifyBoardOfYouthLeads([{ id: 7, dateOfBirth: null }]);
-        expect(findPeople).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [7] }, isHouseholdLead: true } }));
+        expect(findPeople.mock.calls[0][0].where).toStrictEqual({ id: { in: [7] }, isHouseholdLead: true });
         expect(email).toHaveBeenCalledWith('board', 'board.youthHouseholdLead', {
             personName: 'Sam Lee',
             householdName: 'Lee',

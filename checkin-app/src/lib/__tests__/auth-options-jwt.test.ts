@@ -154,6 +154,14 @@ describe('jwt() callback — revocation enforcement on refresh', () => {
         expect(result).toEqual({});
     });
 
+    it('token carries no email while the person has one ⇒ returns an empty token', async () => {
+        mockFindUnique.mockResolvedValue(dbParticipant());
+
+        const result = await callRefresh({ id: 7, email: undefined, isBoardMember: true });
+
+        expect(result).toEqual({});
+    });
+
     it('same email in different case ⇒ session kept', async () => {
         mockFindUnique.mockResolvedValue(dbParticipant());
 

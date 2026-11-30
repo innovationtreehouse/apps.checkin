@@ -3,6 +3,7 @@ import { orgToday } from "@/lib/appSettings";
 import { emailList } from "@/lib/emailRecipients";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
+import { leadMembersWhere } from "@/lib/household/leads";
 import { isYouth } from "@/lib/time";
 
 /**
@@ -75,7 +76,7 @@ export async function notifyBoardOfYouthLeads(before: { id: number; dateOfBirth:
     let leads;
     try {
         leads = await prisma.person.findMany({
-            where: { id: { in: newlyYouth }, isHouseholdLead: true },
+            where: { id: { in: newlyYouth }, ...leadMembersWhere() },
             select: { name: true, dateOfBirth: true, household: { select: { id: true, name: true } } },
         });
     } catch (error) {
