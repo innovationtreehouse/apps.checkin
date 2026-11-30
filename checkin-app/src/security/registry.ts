@@ -1376,8 +1376,9 @@ defineRoute({
 // The staff people directory and the lead-mentor and badge pickers: every
 // live person, with contact details, role flags and household. Sysadmin,
 // board and operations, the set withAuth admits today. Operations holds the
-// contacts view only: no date of birth, age declaration, background-check
-// date or anything else `internal`.
+// contacts view: names, contact details, role pills and the badge year, and
+// no date of birth, age declaration, background-check date or anything else
+// `internal`.
 const PEOPLE_SEARCH_ADMIN_TOKENS = ['everyones:pii', 'everyones:personal', 'everyones:internal', 'public'] as const;
 
 defineRoute({

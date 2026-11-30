@@ -22,11 +22,13 @@
  * modes: the `people` list.
  *
  * PeopleSearchPerson — one person, at Person's tiers. `isMember` comes from
- * OrgMembership.status (`public`). The role flags come from rolesToFlags: the
- * ones with a Person column take that column's tier, the rest PersonRole.role's
- * `internal`. `leaderIneligibility` is the leader-eligibility reason, read from
- * the background-check date, so `internal`. `year`, the roster mode's badge
- * year, is read from OrgMembershipProcess.status, so `internal`.
+ * OrgMembership.status (`public`). The role flags (rolesToFlags) and `year`,
+ * the roster mode's printed badge year, are `public` by the owner's decision:
+ * Operations prints badges and reads the directory's role pills. Only these
+ * derived fields are public; Person's and PersonRole's role columns and
+ * OrgMembershipProcess.status keep their own tiers. `leaderIneligibility` is
+ * the leader-eligibility reason, read from the background-check date, so
+ * `internal`.
  *
  * PeopleSearchHousehold / PeopleSearchHouseholdMember — the person's household
  * (Household's id and name) and its members' id, name, email and lead flag at
@@ -70,16 +72,16 @@ export const classifications = {
     isDeclaredAdult: "internal",
     lastBackgroundCheck: "internal",
     isMember: "public",
-    isSysadmin: "internal",
+    isSysadmin: "public",
     isBoardMember: "public",
-    isKeyholder: "internal",
-    isBackgroundCheckReviewer: "internal",
-    isOperations: "internal",
-    isInventoryManager: "internal",
-    isFinance: "internal",
-    isKeyVolunteer: "internal",
+    isKeyholder: "public",
+    isBackgroundCheckReviewer: "public",
+    isOperations: "public",
+    isInventoryManager: "public",
+    isFinance: "public",
+    isKeyVolunteer: "public",
     leaderIneligibility: "internal",
-    year: "internal",
+    year: "public",
   },
   PeopleSearchHousehold: {
     id: "public",
