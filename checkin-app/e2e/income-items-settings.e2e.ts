@@ -31,7 +31,8 @@ async function noProblems(watch: PageWatch, where: string): Promise<void> {
 
 /** A live bucket on a stand-in Class: an existing one, restored if archived, or a new one on the first free Class. */
 async function itemBucket(finance: Session): Promise<{ name: string; undo: Undo }> {
-  const buckets = await api<Bucket[]>(finance, "/api/budget-owners");
+  // Live buckets list first, so a live one wins over an archived one on the same Class.
+  const buckets = await api<Bucket[]>(finance, "/api/budget-owners?includeArchived=1");
   expect(buckets.status).toBe(200);
   const existing = buckets.json.find((b) => b.quickBooksClassId !== null && STAND_IN_CLASSES.includes(b.quickBooksClassId));
   const archive = (id: number) => async () => {
