@@ -1,6 +1,7 @@
 "use client";
 
 import { Badge, Card, Group, Stack, Text, Title } from "@mantine/core";
+import { formatDateOnly } from "@/lib/time";
 import type { MergeInheritedRow } from "./compliance";
 
 export function MergeInheritedSection({ rows }: { rows: MergeInheritedRow[] }) {
@@ -19,7 +20,7 @@ export function MergeInheritedSection({ rows }: { rows: MergeInheritedRow[] }) {
             <div>
               <Text fw={600} fz="lg">{p.name}</Text>
               <Text size="sm" c="dimmed">
-                Checked {new Date(p.lastBackgroundCheck).toLocaleDateString()} · from {p.fromName}
+                Checked {formatDateOnly(p.lastBackgroundCheck)} · from {p.fromName}
                 {" · "}Household #{p.householdId}
               </Text>
             </div>
