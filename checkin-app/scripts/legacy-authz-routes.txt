@@ -59,7 +59,6 @@ POST /api/household/lead
 DELETE /api/household/lead
 PATCH /api/household/member
 PATCH /api/household/settings
-GET /api/household/visits
 GET /api/kioskdisplay/certifications
 GET /api/membership-audit/compliance
 GET /api/membership-audit/households-missing-contact
