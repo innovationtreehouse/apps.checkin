@@ -173,7 +173,7 @@ jobs:
           # lint reads the root eslint.config.mjs; its plugins resolve through
           # package-lock.json, already listed. Every package and function
           # tsconfig extends the root tsconfig.base.json.
-          if grep -qE '^(packages/|[^/]+-function/|package(-lock)?\.json$|eslint\.config\.mjs$|tsconfig\.base\.json$|\.github/workflows/ci\.yml$|\.github/actions/ecr-public-login/|scripts/(test-)?check-library-boundaries\.(mjs|sh)$|checkin-app/prisma/schema\.prisma$)' <<<"$changed"; then
+          if grep -qE '^(packages/|[^/]+-function/|package(-lock)?\.json$|eslint\.config\.mjs$|tsconfig\.base\.json$|\.github/workflows/ci\.yml$|\.github/actions/ecr-public-login/|scripts/(test-)?check-library-boundaries\.(mjs|sh)$|scripts/check-prisma-layer-versions\.mjs$|layers/prisma-runtime/nodejs/package(-lock)?\.json$|checkin-app/prisma/schema\.prisma$)' <<<"$changed"; then
             echo "A package/function workspace (or this workflow) changed — running the Vitest tier."
             echo "packages=true" >> "$GITHUB_OUTPUT"
           else
@@ -726,6 +726,11 @@ jobs:
         run: |
           npm run check:library-boundaries
           bash scripts/test-check-library-boundaries.sh
+
+      # The functions' tests load the root tree's Prisma runtime; Lambda loads the layer's.
+      - name: Prisma layer versions match the root tree
+        if: needs.changes.outputs.packages == 'true'
+        run: npm run check:prisma-layer-versions
 
       - name: Log in to Amazon ECR Public
         if: needs.changes.outputs.packages == 'true'
