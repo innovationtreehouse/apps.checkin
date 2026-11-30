@@ -1,20 +1,21 @@
 import { getServerSession } from "next-auth";
 import { config } from "@/lib/config";
 
-const findUnique = jest.fn();
-jest.mock("@/lib/prisma", () => ({ __esModule: true, default: { org: { findUnique } } }));
+const findMany = jest.fn();
+jest.mock("@/lib/prisma", () => ({ __esModule: true, default: { org: { findMany } } }));
 
 // The library's root entry pulls in its generated Prisma client, which the jest env does not build.
 jest.mock("@checkin/global-catalog", () => ({}));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/config", () => ({
-  config: { isStaging: jest.fn(() => false), isDeployedDev: jest.fn(() => false) },
+  config: { isStaging: jest.fn(() => false), isDeployedDev: jest.fn(() => false), orgId: jest.fn(() => "treehouse") },
   isStagingAccessAllowed: jest.requireActual("@/lib/config").isStagingAccessAllowed,
   isVerifiedOrgAccount: jest.requireActual("@/lib/config").isVerifiedOrgAccount,
 }));
 
 const mockSession = getServerSession as jest.Mock;
 const mockIsStaging = config.isStaging as jest.Mock;
+const mockOrgId = config.orgId as jest.Mock;
 
 type Host = typeof import("../host");
 
@@ -23,28 +24,54 @@ describe("getOrg", () => {
   const withFreshHost = (run: (host: Host) => Promise<void>) =>
     jest.isolateModulesAsync(async () => run(await import("../host")));
 
-  beforeEach(() => findUnique.mockReset());
+  const TREEHOUSE = { id: "treehouse", name: "Treehouse" };
 
-  it("resolves the seeded Org row on first use and caches it", () =>
+  beforeEach(() => {
+    findMany.mockReset();
+    mockOrgId.mockReturnValue("treehouse");
+  });
+
+  it("resolves the one configured Org row on first use and caches it", () =>
     withFreshHost(async ({ getOrg }) => {
-      findUnique.mockResolvedValue({ id: "treehouse", name: "Treehouse" });
-      await expect(getOrg()).resolves.toEqual({ id: "treehouse", name: "Treehouse" });
+      findMany.mockResolvedValue([TREEHOUSE]);
+      await expect(getOrg()).resolves.toEqual(TREEHOUSE);
       await getOrg();
-      expect(findUnique).toHaveBeenCalledTimes(1);
+      expect(findMany).toHaveBeenCalledTimes(1);
+    }));
+
+  it("resolves the org a deployment configures", () =>
+    withFreshHost(async ({ getOrg }) => {
+      mockOrgId.mockReturnValue("acme");
+      findMany.mockResolvedValue([{ id: "acme", name: "Acme" }]);
+      await expect(getOrg()).resolves.toEqual({ id: "acme", name: "Acme" });
     }));
 
   it("fails on a DB error instead of returning a default org, and retries next time", () =>
     withFreshHost(async ({ getOrg }) => {
-      findUnique.mockRejectedValueOnce(new Error("db unreachable"));
+      findMany.mockRejectedValueOnce(new Error("db unreachable"));
       await expect(getOrg()).rejects.toThrow("db unreachable");
-      findUnique.mockResolvedValueOnce({ id: "treehouse", name: "Treehouse" });
-      await expect(getOrg()).resolves.toEqual({ id: "treehouse", name: "Treehouse" });
+      findMany.mockResolvedValueOnce([TREEHOUSE]);
+      await expect(getOrg()).resolves.toEqual(TREEHOUSE);
     }));
 
-  it("fails when the Org row is not seeded", () =>
+  it("fails when the Org registry is empty", () =>
     withFreshHost(async ({ getOrg }) => {
-      findUnique.mockResolvedValue(null);
-      await expect(getOrg()).rejects.toThrow(/Org row "treehouse" not found/);
+      findMany.mockResolvedValue([]);
+      await expect(getOrg()).rejects.toThrow(/Org registry is empty; seed the configured org "treehouse"/);
+    }));
+
+  it("fails when the one Org row is not the configured org, and caches nothing", () =>
+    withFreshHost(async ({ getOrg }) => {
+      findMany.mockResolvedValue([{ id: "acme", name: "Acme" }]);
+      await expect(getOrg()).rejects.toThrow(/holds "acme", not the configured org "treehouse"/);
+      await expect(getOrg()).rejects.toThrow(/not the configured org/);
+      expect(findMany).toHaveBeenCalledTimes(2);
+    }));
+
+  it("fails when the Org registry holds two rows, even if one is the configured org", () =>
+    withFreshHost(async ({ getOrg }) => {
+      findMany.mockResolvedValue([{ id: "acme", name: "Acme" }, TREEHOUSE]);
+      await expect(getOrg()).rejects.toThrow(/more than one row; this deployment serves only the configured org "treehouse"/);
     }));
 });
 

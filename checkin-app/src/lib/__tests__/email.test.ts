@@ -22,7 +22,7 @@ jest.mock('../logger', () => ({
 }));
 
 import { sendEmail } from '../email';
-import { maskRecipient, runPaced } from '../email';
+import { createSendGate, maskRecipient, runPaced } from '../email';
 
 // process.env.NODE_ENV is typed read-only; tests need to vary it at runtime
 const setNodeEnv = (value: string | undefined) => {
@@ -150,6 +150,8 @@ describe('sendEmail send-failure contract (Resend configured)', () => {
     let logSpy: jest.SpyInstance;
 
     beforeEach(() => {
+        // Fake timers keep the send gate's waits out of real time.
+        jest.useFakeTimers();
         jest.resetModules();
         sendMock.mockReset();
         doMockIdentity = { from: 'test@test.com' };
@@ -177,6 +179,7 @@ describe('sendEmail send-failure contract (Resend configured)', () => {
     });
 
     afterEach(() => {
+        jest.useRealTimers();
         errorSpy.mockRestore();
         logSpy.mockRestore();
         jest.dontMock('../config.ts');
@@ -245,7 +248,9 @@ describe('sendEmail send-failure contract (Resend configured)', () => {
         expect(sendMock.mock.calls[0][0]).not.toHaveProperty('replyTo');
         expect(sendMock.mock.calls[0][0]).not.toHaveProperty('headers');
 
-        await send('to@test.com', 'Subject', '<p>hi</p>', { 'Auto-Submitted': 'auto-replied' });
+        const second = send('to@test.com', 'Subject', '<p>hi</p>', { 'Auto-Submitted': 'auto-replied' });
+        await jest.advanceTimersByTimeAsync(500);
+        await second;
         expect(sendMock.mock.calls[1][0]).toMatchObject({ headers: { 'Auto-Submitted': 'auto-replied' } });
     });
 
@@ -319,6 +324,96 @@ describe('sendEmail send-failure contract (Resend configured)', () => {
         expect((error as Error).message).toBe('network down');
         expect(context).toEqual({ to: 'b***@test.com', subject: 'Subject' });
         expect(JSON.stringify(context)).not.toContain(html);
+    });
+
+    it('starts concurrent sends to Resend at most 2 per second, in call order', async () => {
+        const startedAt: number[] = [];
+        sendMock.mockImplementation(async () => {
+            startedAt.push(Date.now());
+            return { data: { id: '1' }, error: null };
+        });
+        const { sendEmail: send } = await import('../email');
+        const t0 = Date.now();
+
+        const all = Promise.all([0, 1, 2, 3].map((i) => send(`to${i}@test.com`, 'Subject', '<p>hi</p>')));
+        await jest.advanceTimersByTimeAsync(0);
+        expect(sendMock).toHaveBeenCalledTimes(1);
+
+        await jest.advanceTimersByTimeAsync(1500);
+        expect(await all).toEqual([true, true, true, true]);
+        expect(startedAt.map((t) => t - t0)).toEqual([0, 500, 1000, 1500]);
+        expect(sendMock.mock.calls.map((c) => c[0].to)).toEqual(['to0@test.com', 'to1@test.com', 'to2@test.com', 'to3@test.com']);
+    });
+
+    it('retries once, a second later, when Resend rejects a send for rate limiting', async () => {
+        const startedAt: number[] = [];
+        sendMock
+            .mockImplementationOnce(async () => {
+                startedAt.push(Date.now());
+                return { data: null, error: { name: 'rate_limit_exceeded', message: 'Too many requests' } };
+            })
+            .mockImplementationOnce(async () => {
+                startedAt.push(Date.now());
+                return { data: { id: '1' }, error: null };
+            });
+        const { sendEmail: send } = await import('../email');
+        const t0 = Date.now();
+
+        const result = send('to@test.com', 'Subject', '<p>hi</p>');
+        await jest.advanceTimersByTimeAsync(1000);
+
+        expect(await result).toBe(true);
+        expect(startedAt.map((t) => t - t0)).toEqual([0, 1000]);
+        expect(sendMock.mock.calls[1][0]).toEqual(sendMock.mock.calls[0][0]);
+        expect(logIntegrationErrorMock).not.toHaveBeenCalled();
+    });
+
+    it('returns false and logs once when the retry is rate-limited too', async () => {
+        sendMock.mockResolvedValue({ data: null, error: { name: 'rate_limit_exceeded', message: 'Too many requests' } });
+        const { sendEmail: send } = await import('../email');
+
+        const result = send('to@test.com', 'Subject', '<p>hi</p>');
+        await jest.advanceTimersByTimeAsync(1000);
+
+        expect(await result).toBe(false);
+        expect(sendMock).toHaveBeenCalledTimes(2);
+        expect(logIntegrationErrorMock).toHaveBeenCalledTimes(1);
+        expect(String(logIntegrationErrorMock.mock.calls[0][1])).toContain('Too many requests');
+    });
+});
+
+describe('createSendGate', () => {
+    beforeEach(() => {
+        jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    it('lets the first caller through at once and spaces the rest by the gap', async () => {
+        const gate = createSendGate(500);
+        const t0 = Date.now();
+        const passedAt: number[] = [];
+        const waits = [0, 1, 2].map(() => gate().then(() => passedAt.push(Date.now() - t0)));
+
+        await jest.advanceTimersByTimeAsync(0);
+        expect(passedAt).toEqual([0]);
+
+        await jest.advanceTimersByTimeAsync(1000);
+        await Promise.all(waits);
+        expect(passedAt).toEqual([0, 500, 1000]);
+    });
+
+    it('does not delay a caller who arrives after the gap has passed', async () => {
+        const gate = createSendGate(500);
+        await gate();
+        await jest.advanceTimersByTimeAsync(800);
+
+        const setTimeoutSpy = jest.spyOn(global, 'setTimeout');
+        await gate();
+        expect(setTimeoutSpy).not.toHaveBeenCalled();
+        setTimeoutSpy.mockRestore();
     });
 });
 

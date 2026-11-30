@@ -45,9 +45,9 @@ export async function leadHousehold(
 export const MAX_HOUSEHOLD_LEADS = 2;
 
 /**
- * The person-level "is a household lead" predicate, for filters that already sit
- * under a household (`householdMembers: { where | some | none }`) or carry their
- * own `householdId`.
+ * The person-level "is a household lead" predicate. Spread it into any Person filter,
+ * including one under a household relation (`householdMembers: { where | some | none }`);
+ * use {@link householdLeadsWhere} when the household is known.
  */
 export const leadMembersWhere = () => ({ isHouseholdLead: true }) as const;
 

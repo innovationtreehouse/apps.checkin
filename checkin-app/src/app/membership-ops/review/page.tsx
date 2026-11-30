@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useSession } from "next-auth/react";
-import { Alert, Button, Card, Checkbox, Container, Group, Radio, Stack, Text, Textarea, Title } from "@mantine/core";
+import { Card, Checkbox, Container, Stack, Text, Textarea, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { LoadError, showSuccess } from "@checkin/component-ui";
 import { modals } from "@mantine/modals";
@@ -11,21 +11,10 @@ import { useLoad } from "@/lib/api";
 import { notifyNavRefresh } from "@/lib/nav-refresh";
 
 import { PageLoader } from "@/components/ui/PageLoader";
-interface Person {
-    id: number;
-    name: string | null;
-    email: string | null;
-}
-// Shape returned by GET /api/membership/reviews (security-stripped model rows).
-// Every item is a check review. One with a person returns them (name + household);
-// one a household asked for also returns that household and its leads, the people
-// its first reviewer names from. Children are never sent.
-interface QueueItem {
-  id: number;
-  subjectPerson: { id: number; name: string | null; householdId: number | null; household: { name: string | null } | null } | null;
-  requestedForHousehold: { name: string | null; householdMembers: Person[] } | null;
-  _count: { attestations: number };
-}
+import { ApprovedList } from "./ApprovedList";
+import { QueueCard } from "./QueueCard";
+import { RejectedList } from "./RejectedList";
+import { applicantLabel, approvalsSoFar, personName, type QueueItem } from "./reviewQueue";
 
 export default function MembershipReviewPage() {
   const { data: session, status: sessionStatus } = useSession();
@@ -46,11 +35,9 @@ export default function MembershipReviewPage() {
   const [showMine, setShowMine] = useState(false);
   // Reviews this reviewer already approved that have not cleared.
   const { data: mineAnswer, error: mineError, reload: reloadMine } = useLoad<{ queue?: QueueItem[] }>(showMine ? "/api/membership/reviews?mine=1" : null);
-  const mine = mineAnswer?.queue ?? [];
   const [showRejected, setShowRejected] = useState(false);
   // Blocked reviews whose rejection is this reviewer's.
   const { data: rejectedAnswer, error: rejectedError, reload: reloadRejected } = useLoad<{ queue?: QueueItem[] }>(showRejected ? "/api/membership/reviews?rejected=1" : null);
-  const rejected = rejectedAnswer?.queue ?? [];
 
   const changeToApprove = async (processId: number) => {
     setBusyId(processId);
@@ -310,15 +297,6 @@ export default function MembershipReviewPage() {
     }
   };
 
-  // Who this review is about — its person, else the household that asked for it.
-  const applicantLabel = (item: QueueItem) =>
-    item.subjectPerson
-      ? item.subjectPerson.name || `Person #${item.subjectPerson.id}`
-      : item.requestedForHousehold?.name || `Household (review #${item.id})`;
-
-  // A queue review only ever holds approvals.
-  const approvalsSoFar = (item: QueueItem) => item._count.attestations;
-
   // The person this reviewer is deciding on — the named one, else the lead they picked.
   const chosenSubject = (item: QueueItem) => item.subjectPerson?.id ?? subjects[item.id] ?? null;
 
@@ -330,12 +308,6 @@ export default function MembershipReviewPage() {
     const item = queue.find((q) => q.id === processId);
     const picked = item && !item.subjectPerson ? subjects[processId] : undefined;
     return picked === undefined ? [] : [picked];
-  };
-
-  const personName = (item: QueueItem, personId: number) => {
-    if (item.subjectPerson?.id === personId) return item.subjectPerson.name || `Person #${personId}`;
-    const p = (item.requestedForHousehold?.householdMembers ?? []).find((m) => m.id === personId);
-    return p?.name || p?.email || `Person #${personId}`;
   };
 
   // Attesting is a one-click, two-of-two decision, and the SECOND approval
@@ -418,55 +390,26 @@ export default function MembershipReviewPage() {
       />
 
       {showRejected && (
-        <Stack mt="md">
-          {rejectedError && <LoadError what="the reviews you rejected" message={rejectedError} onRetry={reloadRejected} />}
-          {rejectedAnswer === null ? null : rejected.length === 0 ? (
-            <Text size="sm" c="dimmed">None — no blocked review carries your rejection.</Text>
-          ) : rejected.map((item) => (
-            <Card key={item.id} withBorder radius="md" padding="lg" bg="var(--mantine-color-gray-0)">
-              <Text fw={700}>{applicantLabel(item)}</Text>
-              <Text size="xs" c="dimmed" mt={4}>You rejected this, so it is blocked.</Text>
-              <Group mt="sm">
-                <Button size="xs" variant="default" loading={busyId === item.id} onClick={() => confirmChangeToApprove(item)}>
-                  Change to approve
-                </Button>
-              </Group>
-            </Card>
-          ))}
-        </Stack>
+        <RejectedList
+          rejectedAnswer={rejectedAnswer}
+          rejectedError={rejectedError}
+          reloadRejected={reloadRejected}
+          busyId={busyId}
+          onChangeToApprove={confirmChangeToApprove}
+        />
       )}
 
       {showMine && (
-        <Stack mt="md">
-          {mineError && <LoadError what="the reviews you approved" message={mineError} onRetry={reloadMine} />}
-          {mineAnswer === null ? null : mine.length === 0 ? (
-            <Text size="sm" c="dimmed">None — every review you approved has cleared.</Text>
-          ) : mine.map((item) => (
-            <Card key={item.id} withBorder radius="md" padding="lg" bg="var(--mantine-color-gray-0)">
-              <Text fw={700}>{applicantLabel(item)}</Text>
-              <Text size="xs" c="dimmed" mt={4}>
-                You approved this. {approvalsSoFar(item)}/2 approvals so far.
-              </Text>
-              <Group mt="sm">
-                <Button size="xs" variant="default" loading={busyId === item.id} onClick={() => confirmUndo(item)}>
-                  Undo my approval
-                </Button>
-                {canReset ? (
-                  <>
-                    <Button size="xs" variant="default" loading={busyId === item.id} onClick={() => confirmReset(item)}>
-                      Start review over
-                    </Button>
-                    <Button size="xs" variant="default" color="red" loading={busyId === item.id} onClick={() => confirmCloseWrongPerson(item)}>
-                      Close: opened for the wrong person
-                    </Button>
-                  </>
-                ) : (
-                  <Text size="xs" c="dimmed">A board member can start this review over.</Text>
-                )}
-              </Group>
-            </Card>
-          ))}
-        </Stack>
+        <ApprovedList
+          mineAnswer={mineAnswer}
+          mineError={mineError}
+          reloadMine={reloadMine}
+          busyId={busyId}
+          canReset={canReset}
+          onUndo={confirmUndo}
+          onReset={confirmReset}
+          onCloseWrongPerson={confirmCloseWrongPerson}
+        />
       )}
 
       {loadError && <Stack mt="md"><LoadError what="the review queue" message={loadError} onRetry={reload} /></Stack>}
@@ -477,92 +420,24 @@ export default function MembershipReviewPage() {
         </Card>
       ) : (
         <Stack mt="md">
-          {queue.map((item) => {
-            const subject = item.subjectPerson;
-            const requested = item.requestedForHousehold;
-            const leads = requested?.householdMembers ?? [];
-            return (
-            <Card key={item.id} withBorder radius="md" padding="lg">
-              <Text fw={700} fz="lg">{applicantLabel(item)}</Text>
-              <Text size="sm" c="dimmed" mt={4}>
-                {subject
-                  ? `Background check for ${subject.name || `Person #${subject.id}`} · ${subject.household?.name ? `Household: ${subject.household.name}` : "No household on file"}`
-                  : leads.length > 0
-                    ? leads.map((p) => `${p.name || "—"}${p.email ? ` <${p.email}>` : ""}`).join(", ")
-                    : "No household lead on file."}
-              </Text>
-              <Text size="xs" c="dimmed" mt={4}>{approvalsSoFar(item)}/2 approvals so far.</Text>
-
-              {/* Whose report did you read? A review a household asked for names nobody
-                  until its first decision, approve or reject; the server refuses one
-                  without a name. Once named, a later reviewer decides on that person. */}
-              {!subject && (
-                <Stack gap={4} mt="md">
-                  {leads.length === 0 ? (
-                    <Text size="sm" c="dimmed">No household leads on file — this review cannot be decided.</Text>
-                  ) : (
-                    <Radio.Group
-                      label="Whose check did you review?"
-                      description="One adult. A second adult's own check is tracked separately."
-                      value={String(subjects[item.id] ?? "")}
-                      onChange={(v) => pickSubject(item.id, Number(v))}
-                    >
-                      <Stack gap={4} mt={4}>
-                        {leads.map((p) => (
-                          <Radio key={p.id} value={String(p.id)} label={p.name || p.email || `Person #${p.id}`} />
-                        ))}
-                      </Stack>
-                    </Radio.Group>
-                  )}
-                </Stack>
-              )}
-
-              {/* The volunteer-only mark is offered only on a review of one of the requesting household's leads. */}
-              {requested && (!subject || leads.some((p) => p.id === subject.id)) && (
-                <Checkbox
-                  my="md"
-                  checked={!!volunteer[item.id]}
-                  onChange={(e) => { const checked = e.currentTarget.checked; setVolunteer((v) => ({ ...v, [item.id]: checked })); }}
-                  label="This is a volunteer only family (no students)"
-                />
-              )}
-
-              <Textarea
-                mt="md"
-                label="Notes"
-                placeholder="Optional for approval, required for rejection"
-                value={reviewNotes[item.id] ?? ""}
-                onChange={(e) => { const value = e.currentTarget.value; setReviewNotes((n) => ({ ...n, [item.id]: value })); }}
-                autosize
-                minRows={2}
-              />
-
-              <Group gap="sm" wrap="wrap" mt="md">
-                <Button
-                  disabled={busyId === item.id || (!subject && chosenSubject(item) === null)}
-                  loading={busyId === item.id}
-                  onClick={() => confirmSubmit(item, "APPROVE")}
-                >
-                  Attest — approve this person
-                </Button>
-                <Button color="red" variant="light" disabled={busyId === item.id || !reviewNotes[item.id]?.trim() || chosenSubject(item) === null} onClick={() => confirmSubmit(item, "REJECT")}>
-                  Reject
-                </Button>
-                {approvalsSoFar(item) === 0 && (
-                  <Button variant="subtle" disabled={busyId === item.id} onClick={() => confirmDismiss(item)}>
-                    Dismiss: opened by mistake
-                  </Button>
-                )}
-              </Group>
-
-              {message?.processId === item.id && (
-                <Alert color={message.tone === "success" ? "treehouseGreen" : "red"} variant="light" mt="md">
-                  {message.text}
-                </Alert>
-              )}
-            </Card>
-            );
-          })}
+          {queue.map((item) => (
+            <QueueCard
+              key={item.id}
+              item={item}
+              busyId={busyId}
+              pickedSubject={subjects[item.id]}
+              chosenSubject={chosenSubject(item)}
+              volunteer={!!volunteer[item.id]}
+              note={reviewNotes[item.id]}
+              message={message?.processId === item.id ? message : undefined}
+              onPick={(personId) => pickSubject(item.id, personId)}
+              onVolunteer={(checked) => setVolunteer((v) => ({ ...v, [item.id]: checked }))}
+              onNote={(value) => setReviewNotes((n) => ({ ...n, [item.id]: value }))}
+              onApprove={() => confirmSubmit(item, "APPROVE")}
+              onReject={() => confirmSubmit(item, "REJECT")}
+              onDismiss={() => confirmDismiss(item)}
+            />
+          ))}
         </Stack>
       )}
     </Container>

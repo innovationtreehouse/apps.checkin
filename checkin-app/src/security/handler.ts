@@ -30,7 +30,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authenticateRequest } from '@/lib/auth';
 import { apiError } from '@/lib/api-response';
 import type { AuthResult } from '@/types/auth';
-import { getRoute, hiddenRosterModels, type Role, type Token } from './core';
+import { authorizeBodyField, getRoute, hiddenRosterModels, type Role, type Token } from './core';
 import { buildCallerContext, callerHoldsRole, resolveAccess } from './access-resolvers';
 import { stripBag } from './stripper';
 import { pageViewFoldErrors, recordView, viewedRecords } from './financeView';
@@ -106,6 +106,8 @@ export function handler<P extends Record<string, string> = Record<string, string
         const { allowJoinPending } = spec;
         const auth = await authenticateRequest(req, undefined, { allowJoinPending });
         const callerCtx = await buildCallerContext(auth, spec.ctxNeeds);
+        // A clone, so the handler fn can still read the body itself.
+        const requestBody = authorizeBodyField(spec.authorize) === null ? undefined : await req.clone().json().catch(() => undefined);
 
         const { allowed } = await resolveAccess(spec.authorize, {
             auth,
@@ -113,6 +115,7 @@ export function handler<P extends Record<string, string> = Record<string, string
             callerContext: callerCtx,
             authorization: req.headers.get('authorization'),
             allowJoinPending,
+            body: requestBody,
         });
         if (!allowed) {
             return apiError(

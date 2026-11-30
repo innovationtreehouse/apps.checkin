@@ -39,6 +39,7 @@ import {
 import { stripValue } from '@/security/stripper';
 import { SCOPE_BINDINGS } from '@/security/scopeBindings';
 import type { AuthResult, AuthenticatedUser } from '@/types/auth';
+import prisma from '@/lib/prisma';
 // Side-effect import: registers every route via defineRoute() so allRoutes()
 // yields the real policy surface.
 import '@/security/registry';
@@ -47,6 +48,18 @@ import '@/security/registry';
 // CallerContext, so masked ≡ full still holds; this stub keeps the "no real DB"
 // invariant (jest.setup rejects the real client).
 jest.mock('@/lib/finance/bucketApprovers', () => ({ bucketsApprovedBy: jest.fn(async () => []) }));
+
+// The household-lead-only gate reads leadership and an application's household from the
+// database, independent of CallerContext, so masked ≡ full still holds. Persona 6 leads
+// household 2, which owns application 100.
+Object.assign(prisma.person, {
+    findUnique: jest.fn(async ({ where }: { where: { id: number } }) =>
+        where.id === 6 ? { householdId: 2, isHouseholdLead: true } : null),
+});
+Object.assign(prisma.orgMembershipProcess, {
+    findUnique: jest.fn(async ({ where }: { where: { id: number } }) =>
+        where.id === 100 ? { orgMembership: { householdId: 2 } } : null),
+});
 
 // ─── Personas: fully-populated contexts + matching AuthResults ────────────────
 
