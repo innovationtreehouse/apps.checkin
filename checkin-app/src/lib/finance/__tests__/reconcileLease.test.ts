@@ -4,7 +4,7 @@
 /**
  * One reconcile pass at a time: a pass that finds the lease held scans nothing, and
  * only the lease holder moves the cursor, in the statement that frees the lease. The
- * cursor stays behind the mirror's clock and before the first order that failed.
+ * cursor stays behind the mirror's clock, and before the order that stops the check.
  */
 const updateMany = jest.fn();
 const findUnique = jest.fn();

@@ -115,7 +115,7 @@ const EXCEPTION_BLURB: Record<string, string> = {
 
 /**
  * Escalate a payment reconciliation problem to the board. CRITICAL (a chargeback,
- * or a refund that stops an activation) emails immediately; WARN-level problems are surfaced on the finance-ops payments
+ * a refund that stops an activation, or a stopped daily check) emails immediately; WARN-level problems are surfaced on the finance-ops payments
  * dashboard + the red-dot count only, so a routine refund doesn't put mail in five
  * inboxes. The reconciler that raises these runs once daily, so the dashboard is
  * itself effectively a daily digest — a separate WARN digest email would just be
