@@ -172,6 +172,22 @@ describe("AdminMembershipPage", () => {
         expect(screen.queryByText(/Household #/)).not.toBeInTheDocument();
     });
 
+    it("names an unnamed check review for its requested household when that household has no application card", async () => {
+        const unnamed = {
+            ...reviewRow,
+            id: 9,
+            attestations: [],
+            subjectPerson: null,
+            requestedForHouseholdId: 7,
+            requestedForHousehold: { name: "Rivera", householdMembers: [{ id: 71, name: "Ana Rivera", email: null, isHouseholdLead: true }] },
+        };
+        mockFetchJson({ "/api/membership-ops/applications": { processes: [...rows, unnamed] } });
+        renderPage();
+
+        expect(await screen.findByText("Rivera — person not yet named")).toBeInTheDocument();
+        expect(screen.queryByText(/Household #/)).not.toBeInTheDocument();
+    });
+
     it("shows an empty state when there are no in-flight applications", async () => {
         mockFetchJson({ "/api/membership-ops/applications": { processes: [] } });
         renderPage();
