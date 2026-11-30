@@ -13,12 +13,9 @@ export const dynamic = "force-dynamic";
 export const GET = withAuth({}, async (_req, auth) => {
     if (auth.type !== "session") return apiError("Unauthorized", 401);
 
-    // The membership fee figure and the live checkout link are the household lead's to see
-    // (canManage folds in sysadmin), plus the board — matching request-payment-plan.
-    // Every other household member, youth included, resolves the same household
-    // here, so without this gate they would get the amount and the checkout URL.
+    // Only a lead of the caller's own household sees the fee and checkout link.
     const household = await householdLeadship(auth.user.id);
-    if (!household?.canManage && !auth.user.isBoardMember) {
+    if (!household?.isLead) {
         return apiError("Forbidden: Only a household lead can view the membership fee", 403);
     }
 

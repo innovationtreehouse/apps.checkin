@@ -326,6 +326,8 @@ export default function AdminHouseholdsPage() {
                       >
                         + Add Participant
                       </Button>
+                    </Group>
+                    <Group gap="xs" wrap="nowrap">
                       {isDenied ? (
                         <Button
                           size="xs" fz={15}
