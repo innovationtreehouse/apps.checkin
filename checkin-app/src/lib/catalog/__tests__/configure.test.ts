@@ -1,7 +1,7 @@
 import type { CatalogPrincipal, CatalogRuntimeConfig } from "@checkin/global-catalog";
 
-const findUnique = jest.fn();
-jest.mock("@/lib/prisma", () => ({ __esModule: true, default: { org: { findUnique } } }));
+const findMany = jest.fn();
+jest.mock("@/lib/prisma", () => ({ __esModule: true, default: { org: { findMany } } }));
 
 // The library's root entry pulls in its generated Prisma client, which the
 // jest env does not build; only configureCatalog is needed, to capture the config.
@@ -27,22 +27,22 @@ async function boot(): Promise<CatalogRuntimeConfig> {
 }
 
 beforeEach(() => {
-  findUnique.mockReset();
+  findMany.mockReset();
   configureCatalog.mockReset();
 });
 
 describe("configureCatalogRuntime", () => {
   it("boots without touching the database", async () => {
-    findUnique.mockRejectedValue(new Error("db unreachable"));
+    findMany.mockRejectedValue(new Error("db unreachable"));
     await boot();
-    expect(findUnique).not.toHaveBeenCalled();
+    expect(findMany).not.toHaveBeenCalled();
   });
 
-  it("gives the catalog the host's org, resolved from the seeded Org row", async () => {
+  it("gives the catalog the host's org, resolved from the one seeded Org row", async () => {
     const org = { id: "treehouse", name: "Innovation Treehouse" };
-    findUnique.mockResolvedValue(org);
+    findMany.mockResolvedValue([org]);
     await expect((await boot()).org()).resolves.toEqual(org);
-    expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "treehouse" } }));
+    expect(findMany).toHaveBeenCalledTimes(1);
   });
 
   it("gives the catalog the host's principal", async () => {
