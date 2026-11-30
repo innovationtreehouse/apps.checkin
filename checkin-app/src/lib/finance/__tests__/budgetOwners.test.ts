@@ -177,14 +177,14 @@ describe('the background-check gate', () => {
     test('gates a new owner in the transaction and emails after it commits', async () => {
         jest.mocked(gatePositionCheck).mockResolvedValue(41);
         await setBucketOwner(5, 9, 3, true);
-        expect(gatePositionCheck).toHaveBeenCalledWith(tx, { personId: 3, position: 'BUDGET_OWNER', actorId: 5, acknowledged: true });
+        expect(gatePositionCheck).toHaveBeenCalledWith(tx, { personId: 3, position: 'BUDGET_OWNER', actorId: 5, acknowledged: true, today: expect.any(Date) });
         expect(emailAfterAssignment).toHaveBeenCalledWith([41], 5);
     });
 
     test('gates a new treasurer in the transaction and emails after it commits', async () => {
         jest.mocked(gatePositionCheck).mockResolvedValue(42);
         await setBucketTreasurer(1, 7, 3, true, true);
-        expect(gatePositionCheck).toHaveBeenCalledWith(tx, { personId: 3, position: 'BUDGET_TREASURER', actorId: 1, acknowledged: true });
+        expect(gatePositionCheck).toHaveBeenCalledWith(tx, { personId: 3, position: 'BUDGET_TREASURER', actorId: 1, acknowledged: true, today: expect.any(Date) });
         expect(emailAfterAssignment).toHaveBeenCalledWith([42], 1);
     });
 
