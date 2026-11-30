@@ -1,14 +1,12 @@
-import { handler, unauthorized } from "@/security/handler";
-import { bumpKeyVolunteerAgreementVersion } from "@/lib/membership/keyVolunteer";
+import { ApiResponseError, handler } from "@/security/handler";
 
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/settings/membership/key-volunteer-version — the Board marks the Key
- * Volunteer Agreement materially changed. Every Key Volunteer is asked to sign
- * the new version; nobody loses a role.
+ * POST /api/settings/membership/key-volunteer-version — refused. Each Key
+ * Volunteer Agreement version is an adopted file with its own minimum, so a bare
+ * counter bump can no longer make a new version.
  */
-export const POST = handler("POST /api/settings/membership/key-volunteer-version", async ({ auth }) => {
-    if (auth.type !== "session") throw unauthorized();
-    return { KeyVolunteerVersionBump: await bumpKeyVolunteerAgreementVersion(auth.user.id) };
+export const POST = handler("POST /api/settings/membership/key-volunteer-version", async () => {
+    throw new ApiResponseError(410, "A new Key Volunteer Agreement version is now adopted with its file, not by this button.");
 });
