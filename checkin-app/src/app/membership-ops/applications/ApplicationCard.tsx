@@ -1,10 +1,10 @@
 "use client";
 
-import { Alert, Button, Card, Group, Text } from "@mantine/core";
+import { Alert, Anchor, Button, Card, Group, Text } from "@mantine/core";
 import { StatusFilterBadge } from "@/components/StatusFilter";
 import {
-  NOT_RENEWING, approvals, awaitingBg, closable, householdCheckStarted, kindLabel, leadsOf, processLabel, refundable,
-  releasable, statusColor, statusLabel, waitingOnCheckReview, type ProcessRow,
+  NOT_RENEWING, applicationsFor, approvals, awaitingBg, closable, householdCheckStarted, kindLabel, leadsOf, processLabel,
+  refundable, releasable, reviewsFor, statusColor, statusLabel, waitingOnCheckReview, type ProcessRow,
 } from "./applicationRows";
 import {
   confirmArchive, confirmCloseWrongPerson, confirmDismiss, confirmMarkLead, confirmRelease, confirmReopenWrongPerson,
@@ -25,7 +25,51 @@ export interface ApplicationActions {
   handleRefund: (processId: number) => void;
 }
 
-export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, active, toggle, showArchived, yearRefusal, actions }: {
+export const applicationAnchor = (id: number) => `application-${id}`;
+
+function JumpLink({ id, onJump }: { id: number; onJump: (id: number) => void }) {
+  return (
+    <Anchor href={`#${applicationAnchor(id)}`} onClick={(e) => { e.preventDefault(); onJump(id); }}>
+      #{id}
+    </Anchor>
+  );
+}
+
+// The household card's line naming each check review it waits on.
+function CheckReviewWait({ r, rows, onJump }: { r: ProcessRow; rows: readonly ProcessRow[]; onJump: (id: number) => void }) {
+  const reviews = reviewsFor(r, rows);
+  if (reviews.length === 0) {
+    return <Text size="sm" c="dimmed" mt="md">Background check (in parallel) — waiting on the household&apos;s check review.</Text>;
+  }
+  return reviews.map((p) => (
+    <Text key={p.id} size="sm" c="dimmed" mt="md">
+      {p.subjectPerson ? (
+        <>Background check — waiting on {p.subjectPerson.name || `Person #${p.subjectPerson.id}`}&apos;s review, <JumpLink id={p.id} onJump={onJump} /> ({approvals(p)} of 2 approvals).</>
+      ) : (
+        <>Background check — waiting on a reviewer to name the person, <JumpLink id={p.id} onJump={onJump} />.</>
+      )}
+    </Text>
+  ));
+}
+
+// The check review card's line naming each household application it counts toward.
+function CountsToward({ r, rows, onJump }: { r: ProcessRow; rows: readonly ProcessRow[]; onJump: (id: number) => void }) {
+  const applications = applicationsFor(r, rows);
+  if (applications.length === 0) return null;
+  return (
+    <Text size="sm" mt={4}>
+      For:{" "}
+      {applications.map((h, i) => (
+        <span key={h.id}>
+          {i > 0 && "; "}
+          {kindLabel(h.kind)}, {processLabel(h)}, <JumpLink id={h.id} onJump={onJump} />
+        </span>
+      ))}
+    </Text>
+  );
+}
+
+export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, active, toggle, showArchived, yearRefusal, highlighted, onJump, actions }: {
   r: ProcessRow;
   rows: readonly ProcessRow[];
   isBoardMember: boolean;
@@ -35,6 +79,8 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
   toggle: (value: string) => void;
   showArchived: boolean;
   yearRefusal: string | null;
+  highlighted: boolean;
+  onJump: (id: number) => void;
   actions: ApplicationActions;
 }) {
   const wrongPersonClose = isBoardMember && r.kind === "PERSON_BG" && (
@@ -45,7 +91,15 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
   const resetReview = () => confirmResetReview(r, (reason, wrongPerson) => actions.resetReview(r.id, reason, wrongPerson));
 
   return (
-    <Card withBorder radius="md" padding="lg">
+    <Card
+      id={applicationAnchor(r.id)}
+      tabIndex={-1}
+      withBorder
+      radius="md"
+      padding="lg"
+      data-highlighted={highlighted || undefined}
+      style={highlighted ? { borderColor: "var(--mantine-color-yellow-6)", boxShadow: "0 0 0 2px var(--mantine-color-yellow-4)" } : undefined}
+    >
       <Group justify="space-between" align="center" wrap="wrap">
         <div>
           <Text fw={700} fz="lg">{processLabel(r)}</Text>
@@ -53,6 +107,7 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
             {kindLabel(r.kind)} · application #{r.id}
             {r.orgMembership?.isVolunteerFamily && <Text component="span" c="green"> · volunteer</Text>}
           </Text>
+          {r.kind === "PERSON_BG" && <CountsToward r={r} rows={rows} onJump={onJump} />}
         </div>
         <Group gap="xs">
           {r.notRenewing && (
@@ -116,11 +171,7 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
         </Group>
       )}
 
-      {waitingOnCheckReview(r, rows) && (
-        <Text size="sm" c="dimmed" mt="md">
-          Background check (in parallel) — waiting on the household&apos;s check review.
-        </Text>
-      )}
+      {waitingOnCheckReview(r, rows) && <CheckReviewWait r={r} rows={rows} onJump={onJump} />}
 
       {r.status === "PENDING_PAYMENT" && (
         <Group mt="md" gap="md" wrap="wrap" align="center">

@@ -68,18 +68,35 @@ export const awaitingBg = (r: ProcessRow) =>
 
 export const leadsOf = (r: ProcessRow) => (r.orgMembership?.household?.householdMembers ?? []).filter((p) => p.isHouseholdLead);
 
-// A household's check is started when an open review has a lead's check started, or a
-// review it asked for waits to be named, or the application carries the legacy flag.
-// Mirrors householdCheckStarted on the server, from rows this page already has.
-export const householdCheckStarted = (r: ProcessRow, rows: readonly ProcessRow[]) => {
-  const householdId = r.orgMembership?.householdId;
-  if (householdId === undefined) return false;
-  if (r.bgConsentAt) return true;
-  const leadIds = new Set(leadsOf(r).map((p) => p.id));
-  return rows.some((p) =>
-    p.kind === "PERSON_BG" && (p.status === "PENDING_BG_REVIEW" || p.status === "BLOCKED") &&
-    ((!!p.bgConsentAt && !!p.subjectPerson && leadIds.has(p.subjectPerson.id)) || (!p.subjectPerson && p.requestedForHouseholdId === householdId)));
+const openCheckReview = (p: ProcessRow) => p.kind === "PERSON_BG" && (p.status === "PENDING_BG_REVIEW" || p.status === "BLOCKED");
+
+// A check review counts toward a household application when it is open and its subject is a
+// lead with the check started, or it is unnamed and was requested for that household.
+export const reviewCountsToward = (p: ProcessRow, h: ProcessRow) => {
+  const householdId = h.orgMembership?.householdId;
+  if (householdId === undefined || !openCheckReview(p)) return false;
+  if (!p.subjectPerson) return p.requestedForHouseholdId === householdId;
+  const subjectId = p.subjectPerson.id;
+  return !!p.bgConsentAt && leadsOf(h).some((l) => l.id === subjectId);
 };
+
+// A household's check is started when an open review counts toward its application, or the
+// application carries the legacy flag. Mirrors householdCheckStarted on the server, from rows
+// this page already has.
+export const householdCheckStarted = (r: ProcessRow, rows: readonly ProcessRow[]) => {
+  if (r.orgMembership?.householdId === undefined) return false;
+  return !!r.bgConsentAt || rows.some((p) => reviewCountsToward(p, r));
+};
+
+// The check reviews a household application waits on.
+export const reviewsFor = (h: ProcessRow, rows: readonly ProcessRow[]) => rows.filter((p) => reviewCountsToward(p, h));
+
+const openHouseholdApplication = (h: ProcessRow) =>
+  h.kind !== "PERSON_BG" && !!h.orgMembership && !h.bgClearedAt && h.status !== "ACTIVE" && h.status !== "ARCHIVED";
+
+// The open household applications a check review counts toward.
+export const applicationsFor = (p: ProcessRow, rows: readonly ProcessRow[]) =>
+  rows.filter((h) => openHouseholdApplication(h) && reviewCountsToward(p, h));
 
 // A household application with its check started and not cleared waits on its people's check reviews.
 export const waitingOnCheckReview = (r: ProcessRow, rows: readonly ProcessRow[]) =>

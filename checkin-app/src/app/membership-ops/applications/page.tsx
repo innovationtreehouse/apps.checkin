@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, Suspense } from "react";
+import { useEffect, useRef, useState, Suspense } from "react";
 import { Button, Card, Center, Loader, Stack, Switch, Text } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { errorMessage, HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
@@ -13,7 +13,7 @@ import { useStatusFilter } from "@/components/StatusFilter";
 import { reopenYearRefusal } from "@/lib/programYear";
 import { useMembershipYearBoundary } from "@/app/program-ops/ProgramYearField";
 import { NOT_RENEWING, processLabel, statusLabel, type ProcessRow } from "./applicationRows";
-import { ApplicationCard, type ApplicationActions } from "./ApplicationCard";
+import { ApplicationCard, applicationAnchor, type ApplicationActions } from "./ApplicationCard";
 import { ApplicationsLegend } from "./ApplicationsLegend";
 import { SettleWaitingButton } from "./SettleWaitingButton";
 import { CertifyDialog } from "./CertifyDialog";
@@ -130,6 +130,29 @@ function ApplicationsBoard() {
 
   const visibleRows = rows.filter((r) => showArchived || !active || (active === NOT_RENEWING ? r.notRenewing : r.status === active));
 
+  // A cross-link clears a status filter that hides its target, then scrolls to it and highlights it briefly.
+  const [highlight, setHighlight] = useState<{ id: number } | null>(null);
+  const pendingScroll = useRef<number | null>(null);
+  const jump = (id: number) => {
+    if (!visibleRows.some((r) => r.id === id)) clear();
+    pendingScroll.current = id;
+    setHighlight({ id });
+  };
+  // Runs again once a cleared filter has rendered the target.
+  useEffect(() => {
+    const id = pendingScroll.current;
+    const card = id === null ? null : document.getElementById(applicationAnchor(id));
+    if (!card) return;
+    pendingScroll.current = null;
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.focus({ preventScroll: true });
+  }, [highlight, active]);
+  useEffect(() => {
+    if (!highlight) return;
+    const timer = setTimeout(() => setHighlight(null), 2000);
+    return () => clearTimeout(timer);
+  }, [highlight]);
+
   return (
     <Stack>
       <Text c="dimmed">
@@ -179,6 +202,8 @@ function ApplicationsBoard() {
               toggle={toggle}
               showArchived={showArchived}
               yearRefusal={showArchived ? yearRefusal(r) : null}
+              highlighted={highlight?.id === r.id}
+              onJump={jump}
               actions={actions}
             />
           ))}
