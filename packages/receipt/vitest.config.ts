@@ -14,6 +14,8 @@ export default defineConfig({
     // DB-backed suites share one receipt DB and clean via clearAll at their own start, so
     // files must not run in parallel against each other.
     fileParallelism: false,
+    // v8 coverage slows the mail-intake flood-limit suites past the 5s default.
+    testTimeout: 15_000,
     coverage: {
       provider: "v8",
       include: ["src/**"],
