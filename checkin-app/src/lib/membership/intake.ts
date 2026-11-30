@@ -10,6 +10,7 @@ import { IN_FLIGHT_INITIAL_STATUSES } from "@/lib/membership/phases";
 import { getExternalStatus, advanceExternalIfComplete } from "@/lib/membership/external";
 import { getOwnBackgroundCheck } from "@/lib/membership/checkStarted";
 import { householdApplicationOpenOrBlockedWhere } from "@/lib/membership/renewal";
+import { renewalOpenable } from "@/lib/membership/leadRenewal";
 import { ensureHouseholdMembership, lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { findOpenPersonAgreement } from "@/lib/membership/personAgreementTriggers";
@@ -147,12 +148,15 @@ export async function getIntakeState(userId: number) {
     // member household still has one to sign.
     const ownAgreement = await findOpenPersonAgreement(userId);
     const ownBackgroundCheck = await getOwnBackgroundCheck(userId);
+    const isLead = leadIds.has(userId);
+    const mayOpenRenewal = isLead && membership?.status === "ACTIVE" && !process && await renewalOpenable(membership.id);
 
     return {
         hasHousehold: !!household,
-        isLead: leadIds.has(userId),
+        isLead,
         hasAdultLead: hasAdultLead(parents, today),
         membershipStatus: membership?.status ?? null,
+        mayOpenRenewal,
         process: process ? { id: process.id, kind: process.kind, status: process.status, isPaymentPlanRequested: process.isPaymentPlanRequested } : null,
         external,
         personAgreement: ownAgreement ? { id: ownAgreement.id, started: !!ownAgreement.zohoEnvelopeId } : null,

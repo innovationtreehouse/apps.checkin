@@ -273,6 +273,7 @@ still the applicant's only automatic email.
 |---|---|---|---|
 | Program request (fresh hold) | `POST /api/programs/[id]/request-payment-plan` | ✅ the finance list (`financeAlertEmailAddress`) | ✅ ack (leads ∪ participant), ungated |
 | Membership request | `POST /api/membership/request-payment-plan` | ✅ | ✅ ack (leads only), ungated |
+| Membership request, repeat with a different kind | `POST /api/membership/request-payment-plan` | ✅ re-notify showing the corrected kind | — (no second ack) |
 | Program approve | `POST /api/finance-ops/payment-plans` | — | **no automatic email** |
 | Program deny | `POST /api/finance-ops/payment-plans/refuse` | — | **no automatic email** |
 | Membership approve (certify) | `POST /api/finance-ops/membership-payment-plans` | — | **no automatic email** |

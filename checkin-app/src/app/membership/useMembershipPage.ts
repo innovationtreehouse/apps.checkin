@@ -44,6 +44,8 @@ export interface IntakeState {
   /** Whether a lead of the household is known to be 18 or over; without one nobody can apply. */
   hasAdultLead: boolean;
   membershipStatus: OrgMembershipStatus | null;
+  /** The caller is a lead of an ACTIVE household with no open application, and its renewal for the live year can open now. */
+  mayOpenRenewal?: boolean;
   process: MembershipProcess | null;
   external: ExternalStatus | null;
   /** The caller's own unsigned individual agreement, independent of the household's. */
@@ -428,12 +430,31 @@ export function useMembershipPage() {
     }
   };
 
+  const openRenewal = async () => {
+    setSaving(true);
+    flash("");
+    try {
+      const res = await fetch("/api/membership/renew", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ open: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) { load(); notifyNavRefresh(); }
+      else { flash(apiError(data, "Could not open your renewal."), true); load(); }
+    } catch {
+      networkError();
+    } finally {
+      setSaving(false);
+    }
+  };
+
   useUnsavedGuard(unsaved);
 
   return {
     session, sessionStatus, state, loading, loadError, saving, setSaving, message, fieldErrors, clearErr, form, saveLocked,
     warnings: saveLocked ? [UNREAD_SAVE_WARNING, ...warnings] : warnings,
-    load, startApplication, save, submit, startSigning, renew,
+    load, startApplication, save, submit, startSigning, renew, openRenewal,
     payment: {
       payment, paymentError: paymentLoad.error, reloadPayment: paymentLoad.reload,
       awaitingPayment, clearAwaitingPayment, handlePayClick, onMockPaid, onMockFailed,

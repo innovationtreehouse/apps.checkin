@@ -13,6 +13,7 @@ import { setHouseholdStatus, raiseDeniedHouseholdActivity, type HouseholdStatus 
 import { isOrderReversed } from "@/lib/finance/reconcile/exceptions";
 import { recordUnreportedReversal } from "@/lib/finance/reconcile/liveOrder";
 import { liveMembershipYear } from "@/lib/membership/renewal";
+import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { endedPaymentPlanYearRefusal } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
 import { householdHasDisputedCheck } from "@/lib/membership/checkStanding";
@@ -292,6 +293,10 @@ async function settle(
                     : { status: heldAt, via: opts.via, paid: true, ...(unsigned ? { contractSigned: false } : {}), ...(disputed ? { bgCleared: false, reason: "a person in the household has a disputed background check" } : {}), ...(certificationNote ? { certificationNote } : {}), ...approvalAudit, ...grantAudit },
             },
         });
+        // A joining application's activation makes the household a member again, which takes back a "won't renew" note.
+        if (activating && process.kind === "INITIAL") {
+            await clearNotRenewingInTx(tx, process.orgMembershipId, actor, `joining application #${processId} activated`);
+        }
         return activating
             ? { outcome: "active" as const, householdId: membership.householdId, isInitial: process.kind === "INITIAL" }
             : { outcome: "held" as const, ...(disputed ? { householdId: membership.householdId, disputed } : {}) };

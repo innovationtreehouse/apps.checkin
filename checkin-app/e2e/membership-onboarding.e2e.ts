@@ -279,6 +279,7 @@ test.describe("membership onboarding in the browser", () => {
       await page.goto("/membership-ops/households");
       await page.getByPlaceholder(HOUSEHOLD_FILTER).fill(name);
       await household(page).getByRole("button", { name: "Deny Membership" }).click();
+      await dialog(page).getByLabel("Reason").fill("Safeguarding concern");
       await dialog(page).getByRole("button", { name: "Deny Membership" }).click();
       await expect(household(page)).toContainText("Denied");
     });
@@ -295,6 +296,8 @@ test.describe("membership onboarding in the browser", () => {
       await page.goto("/membership-ops/households");
       await page.getByPlaceholder(HOUSEHOLD_FILTER).fill(name);
       await household(page).getByRole("button", { name: "Restore Access" }).click();
+      await dialog(page).getByLabel("Reason").fill("Appeal upheld");
+      await dialog(page).getByRole("button", { name: "Restore Access" }).click();
       await expect(page.getByText("Membership restored.")).toBeVisible();
 
       await closedApplications(page);

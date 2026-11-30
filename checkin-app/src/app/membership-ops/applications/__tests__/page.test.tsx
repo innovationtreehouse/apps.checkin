@@ -172,6 +172,22 @@ describe("AdminMembershipPage", () => {
         expect(screen.queryByText(/Household #/)).not.toBeInTheDocument();
     });
 
+    it("names an unnamed check review for its requested household when that household has no application card", async () => {
+        const unnamed = {
+            ...reviewRow,
+            id: 9,
+            attestations: [],
+            subjectPerson: null,
+            requestedForHouseholdId: 7,
+            requestedForHousehold: { name: "Rivera", householdMembers: [{ id: 71, name: "Ana Rivera", email: null, isHouseholdLead: true }] },
+        };
+        mockFetchJson({ "/api/membership-ops/applications": { processes: [...rows, unnamed] } });
+        renderPage();
+
+        expect(await screen.findByText("Rivera — person not yet named")).toBeInTheDocument();
+        expect(screen.queryByText(/Household #/)).not.toBeInTheDocument();
+    });
+
     it("shows an empty state when there are no in-flight applications", async () => {
         mockFetchJson({ "/api/membership-ops/applications": { processes: [] } });
         renderPage();
@@ -775,6 +791,28 @@ describe("failed load", () => {
         mockFetchJson({ "/api/membership-ops/applications": { processes: [] } });
         fireEvent.click(screen.getByRole("button", { name: "Retry" }));
         expect(await screen.findByText("No in-flight membership applications.")).toBeInTheDocument();
+    });
+});
+
+describe("failed year-boundary load", () => {
+    it("shows the boundary error with a retry on the closed view", async () => {
+        mockFetchJson({
+            "/api/membership-ops/applications?archived=1": { processes: archivedRows },
+            "/api/membership-ops/applications": { processes: rows },
+        });
+        renderPage();
+        await screen.findByText("Awaiting Family");
+        expect(screen.queryByText("Couldn't load the membership year boundary")).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByLabelText("Show closed applications"));
+        expect(await screen.findByText("Couldn't load the membership year boundary")).toBeInTheDocument();
+
+        mockFetchJson({
+            "/api/settings/membership": { settings: { BoardSettings: { orgMembershipYearBoundary: "2020-08-01T00:00:00.000Z" } } },
+            "/api/membership-ops/applications?archived=1": { processes: archivedRows },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        await waitFor(() => expect(screen.queryByText("Couldn't load the membership year boundary")).not.toBeInTheDocument());
     });
 });
 

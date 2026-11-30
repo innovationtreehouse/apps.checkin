@@ -148,6 +148,8 @@ function routeFileExists(routePath: string): boolean {
 describe('Registry route admission gates', () => {
     let plainUser: AuthenticatedUser;
     let leadUser: AuthenticatedUser;
+    let payingLeadUser: AuthenticatedUser;
+    let payingMembershipId: number;
     let programId: number;
     let eventId: number;
     let bucketId: number;
@@ -200,6 +202,22 @@ describe('Registry route admission gates', () => {
         householdIds.push(lead.householdId);
         leadUser = { ...plainUser, id: lead.id, email: lead.email ?? '', householdId: lead.householdId };
 
+        // GET /api/membership/payment answers 409 unless the lead's household has an application awaiting payment.
+        const payingLead = await prisma.person.create({
+            data: {
+                name: 'Authz Paying Lead',
+                email: `paying-lead-${TAG}@example.com`,
+                isHouseholdLead: true,
+                household: { create: { name: `Paying Lead ${TAG}` } },
+            },
+        });
+        participantIds.push(payingLead.id);
+        householdIds.push(payingLead.householdId);
+        payingLeadUser = { ...plainUser, id: payingLead.id, email: payingLead.email ?? '', householdId: payingLead.householdId };
+        const payingMembership = await prisma.orgMembership.create({ data: { householdId: payingLead.householdId, status: 'NONE' } });
+        payingMembershipId = payingMembership.id;
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: payingMembership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT' } });
+
         // [personId] target outside the caller and their household, so
         // self/own-household edit guards never decide the case.
         const other = await prisma.person.create({
@@ -249,6 +267,8 @@ describe('Registry route admission gates', () => {
         await prisma.budgetOwnerTreasurer.deleteMany({ where: { budgetOwnerId: bucketId } });
         await prisma.budgetOwner.deleteMany({ where: { id: bucketId } });
         await prisma.program.deleteMany({ where: { id: programId } });
+        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: payingMembershipId } });
+        await prisma.orgMembership.deleteMany({ where: { id: payingMembershipId } });
         await prisma.person.deleteMany({ where: { id: { in: participantIds } } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
     });
@@ -267,7 +287,9 @@ describe('Registry route admission gates', () => {
                     : programId,
         );
         const valueFor = (name: string) => (name === 'personId' ? String(otherPersonId) : idValue);
-        const url = `http://localhost${plan.routePath.replace(/\[(\w+)\]/g, (_, name: string) => valueFor(name))}`;
+        // The merge preview answers 400 without the two people it compares.
+        const query = plan.endpoint === 'GET /api/membership-ops/participants/merge/analyze' ? `?a=${plainUser.id}&b=${otherPersonId}` : '';
+        const url = `http://localhost${plan.routePath.replace(/\[(\w+)\]/g, (_, name: string) => valueFor(name))}${query}`;
         const hasParams = /\[(\w+)\]/.test(plan.routePath);
         const ctx = hasParams
             ? { params: Promise.resolve(Object.fromEntries(
@@ -428,6 +450,8 @@ describe('Registry route admission gates', () => {
                     // handler fn adds an inline staff-only roster gate the registry grammar
                     // can't express ([id] is an event id). An admin clears that inline gate.
                     mockSession.mockResolvedValue({ user: { ...plainUser, isSysadmin: true } });
+                } else if (plan.endpoint === 'GET /api/membership/payment') {
+                    mockSession.mockResolvedValue({ user: payingLeadUser });
                 } else if (plan.gate === 'household-lead-only' || plan.routePath === '/api/membership/not-renewing' || plan.endpoint === 'PATCH /api/household') {
                     mockSession.mockResolvedValue({ user: leadUser });
                 } else {

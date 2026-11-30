@@ -121,7 +121,7 @@ async function linkOwnFirst(orgId: string, gift: GiftRef, read: HeldPosting, act
 
 /** Finance's pick, checked: a JournalEntry crediting in-kind income and debiting no books-map role's account, or a clearing-account pair, each for the gift's value. */
 async function readMatch(run: Run, gift: GiftToBook, input: Extract<InKindQbResolveInput, { action: "match" }>): Promise<Settlement> {
-  const key = inKindKey(run.orgId, gift.source, gift.id);
+  const key = inKindKey(run.client.env, run.orgId, gift.source, gift.id);
   if ("journalEntryId" in input) {
     const [je] = await run.client.journalEntriesByIds([input.journalEntryId]);
     if (!je) throw new ServiceError(422, `QuickBooks has no JournalEntry ${input.journalEntryId}`);

@@ -9,6 +9,7 @@
  * has no relative imports: Turbopack resolves only the package's `.` export.
  */
 import { dbFailureKind } from "@checkin/pg-kit";
+import { MAX_INT4 } from "@checkin/component-kit/int4";
 import type { ZodType } from "zod";
 
 const SERVICE_ERROR = Symbol.for("@checkin/component-kit/ServiceError");
@@ -119,8 +120,6 @@ export async function settleCounts<T extends Record<string, unknown>>(
   });
   return settled;
 }
-
-const MAX_INT4 = 2_147_483_647;
 
 /** A positive int4 path or query id: decimal digits only, so `0x1f`, `1e2`, ` 42` and `2147483648` are a 400. */
 export function parseId(raw: string | null | undefined, label = "id"): number {
@@ -353,6 +352,20 @@ export function defineRuntime<Config extends RuntimeShape<Principal>, Principal 
       if (orgId !== (await getOrgId())) throw new Error(`orgId ${orgId} is not this org`);
     },
   };
+}
+
+/** The org a library process serves, as stamped on the rows it writes (checkin's Org registry row). */
+export interface OrgIdentity {
+  id: string;
+  name: string;
+}
+
+/** One catalog OrgEvent row; `payload` is its stored JSON body without `eventType`. */
+export interface OrgEventRecord {
+  id: number;
+  orgId: string;
+  eventType: string;
+  payload: string;
 }
 
 /** What consuming one catalog org event came to. */

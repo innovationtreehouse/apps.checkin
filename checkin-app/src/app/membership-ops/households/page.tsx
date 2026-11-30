@@ -15,11 +15,19 @@ import { PageLoader } from "@/components/ui/PageLoader";
 import { householdQueryMatcher, personQueryMatcher } from "@/lib/searchId";
 import type { GrantYear, Household, PendingGrant } from './households';
 import { HouseholdsTable } from './HouseholdsTable';
-import { DenyMembershipModal } from './DenyMembershipModal';
+import { StatusReasonModal, type PendingStatusAction, type StatusAction } from './StatusReasonModal';
 import { GrantModal } from './GrantModal';
 
 const fallbackSuccess = ({ effect, year }: PendingGrant) =>
   effect === "grant" ? `Granted ${year.label}.` : effect === "openRenewal" ? "Renewal opened." : "Application opened.";
+
+const LAPSED_REVOKE_REASON = "payment lapsed";
+
+const STATUS_SUCCESS: Record<StatusAction, string> = {
+  deny: 'Membership denied — members can no longer log in.',
+  restore: 'Membership restored.',
+  revoke: 'Membership revoked.',
+};
 
 export default function AdminHouseholdsPage() {
   const { user: me, ready, loading: authLoading } = useRequireRole(MEMBERSHIP_OPS_ADMIN_ROLES);
@@ -36,24 +44,42 @@ export default function AdminHouseholdsPage() {
   const [yearInProgress, comingYear] = data?.grantYears ?? [];
   const [editHouseholdId, setEditHouseholdId] = useState<number | null>(null);
   const [filter, setFilter] = useState("");
-  const [confirmDenyOpened, { open: openConfirmDeny, close: closeConfirmDeny }] = useDisclosure(false);
-  const [pendingDenyHouseholdId, setPendingDenyHouseholdId] = useState<number | null>(null);
+  const [pendingStatus, setPendingStatus] = useState<PendingStatusAction | null>(null);
+  const [statusReason, setStatusReason] = useState("");
   const [grantOpened, { open: openGrantModal, close: closeGrantModal }] = useDisclosure(false);
   const [pendingGrantHouseholdId, setPendingGrantHouseholdId] = useState<number | null>(null);
   const [grantReason, setGrantReason] = useState("");
   // The effect and year the reason modal confirms.
   const [pendingGrant, setPendingGrant] = useState<PendingGrant | null>(null);
 
-  const revokeMembership = async (householdId: number) => {
-    clearError('revoke-membership');
+  // Revoking a lapsed household starts from the usual reason; the Board can edit it.
+  const openRevoke = (householdId: number, lapsed: boolean) => {
+    setStatusReason(lapsed ? LAPSED_REVOKE_REASON : "");
+    setPendingStatus({ householdId, action: "revoke" });
+  };
+
+  // Deny blocks login for every member of the household; restore returns it to NONE so
+  // they can log in again with no privileges. Separate from grant/revoke.
+  const openSetDenied = (householdId: number, deny: boolean) => {
+    setStatusReason("");
+    setPendingStatus({ householdId, action: deny ? "deny" : "restore" });
+  };
+
+  const confirmStatus = async () => {
+    const reason = statusReason.trim();
+    if (pendingStatus === null || !reason) return;
+    const { householdId, action } = pendingStatus;
+    setPendingStatus(null);
+    const errorKey = `${action}-membership`;
+    clearError(errorKey);
     try {
       await api('/api/membership-ops/households', {
         method: 'POST',
-        body: JSON.stringify({ householdId, active: false })
+        body: JSON.stringify(action === "revoke" ? { householdId, active: false, reason } : { householdId, deny: action === "deny", reason })
       });
-      showSuccess('Membership revoked.');
+      showSuccess(STATUS_SUCCESS[action]);
     } catch (e) {
-      showError(errorMessage(e), { key: 'revoke-membership' });
+      showError(errorMessage(e), { key: errorKey });
     }
   };
 
@@ -85,38 +111,6 @@ export default function AdminHouseholdsPage() {
     const reason = grantReason.trim();
     setPendingGrantHouseholdId(null);
     await grant(householdId, reason, pendingGrant);
-  };
-
-  // Deny blocks login for every member of the household; restore (deny=false) returns it
-  // to NONE so they can log in again with no privileges. Separate from grant/revoke.
-  const setDenied = async (householdId: number, deny: boolean) => {
-    if (deny) {
-      setPendingDenyHouseholdId(householdId);
-      openConfirmDeny();
-      return;
-    }
-    await doSetDenied(householdId, false);
-  };
-
-  const doSetDenied = async (householdId: number, deny: boolean) => {
-    clearError('deny-membership');
-    try {
-      await api('/api/membership-ops/households', {
-        method: 'POST',
-        body: JSON.stringify({ householdId, deny })
-      });
-      showSuccess(deny ? 'Membership denied — members can no longer log in.' : 'Membership restored.');
-    } catch (e) {
-      showError(errorMessage(e), { key: 'deny-membership' });
-    }
-  };
-
-  const confirmDeny = async () => {
-    if (pendingDenyHouseholdId === null) return;
-    closeConfirmDeny();
-    const householdId = pendingDenyHouseholdId;
-    setPendingDenyHouseholdId(null);
-    await doSetDenied(householdId, true);
   };
 
   if (authLoading) {
@@ -168,8 +162,8 @@ export default function AdminHouseholdsPage() {
         renewalProductMissing={data?.renewalProductMissing}
         navigate={(href) => router.push(href)}
         onEdit={setEditHouseholdId}
-        onRevoke={revokeMembership}
-        onSetDenied={setDenied}
+        onRevoke={openRevoke}
+        onSetDenied={openSetDenied}
         onOpenGrant={openGrant}
       />}
 
@@ -179,10 +173,12 @@ export default function AdminHouseholdsPage() {
         onClose={() => setEditHouseholdId(null)}
       />
 
-      <DenyMembershipModal
-        opened={confirmDenyOpened}
-        onClose={closeConfirmDeny}
-        onConfirm={confirmDeny}
+      <StatusReasonModal
+        pending={pendingStatus}
+        onClose={() => setPendingStatus(null)}
+        reason={statusReason}
+        setReason={setStatusReason}
+        onConfirm={confirmStatus}
       />
 
       <GrantModal

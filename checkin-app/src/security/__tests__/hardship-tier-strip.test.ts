@@ -67,6 +67,7 @@ const OWN_SCOPES: ReadonlySet<string> = new Set(['their_own', 'led_households'])
 const PROGRAM_PAGE = 'GET /api/programs/[id]';
 const PAYMENT_PLANS = 'GET /api/finance-ops/payment-plans';
 const MEMBERSHIP_PAYMENT_PLANS = 'GET /api/finance-ops/membership-payment-plans';
+const MY_PROGRAMS = 'GET /api/programs/mine';
 
 const participantRow = {
     programId: 7,
@@ -106,6 +107,7 @@ describe('hardship tier: which fields carry it', () => {
             ProgramParticipant: [...HARDSHIP_FIELDS.ProgramParticipant].sort(),
             ProgramPaymentPlanDecision: [...HARDSHIP_FIELDS.ProgramPaymentPlanDecision].sort(),
             MembershipPaymentPlanDecision: [...HARDSHIP_FIELDS.MembershipPaymentPlanDecision].sort(),
+            MyProgramEnrollment: ['isPaymentPlanRequested'],
         });
     });
 
@@ -134,7 +136,7 @@ describe('hardship tier: no staff view but the Board and finance holds it', () =
         expect(offenders).toEqual([]);
     });
 
-    it('the finance queues are the routes that grant it', () => {
+    it("the finance queues and the family's own enrollments are the routes that grant it", () => {
         const granting = new Set(
             views.filter(([, , tokens]) => tokens.some((t) => t.endsWith(':hardship'))).map(([endpoint]) => endpoint),
         );
@@ -143,7 +145,8 @@ describe('hardship tier: no staff view but the Board and finance holds it', () =
             `${MEMBERSHIP_PAYMENT_PLANS}/past`,
             PAYMENT_PLANS,
             `${PAYMENT_PLANS}/past`,
-        ]);
+            MY_PROGRAMS,
+        ].sort());
     });
 });
 
@@ -242,10 +245,18 @@ describe('hardship tier: the decided requests on the Past views', () => {
 });
 
 describe('hardship tier: the family keeps its own view', () => {
-    it('their household reads their requests on routes outside the stripper', () => {
-        // My activities and the household to-do list read the request directly,
-        // limited to the caller's own household; no tier strips them.
-        expect(getRoute('GET /api/programs/mine')).toBeUndefined();
+    it("a household lead reads the request on their own household's enrollments and no one else's", () => {
+        const tokens = tokensFor(MY_PROGRAMS, 'householdLead');
+        expect(tokens.filter((t) => t.endsWith(':hardship'))).toEqual(['led_households:hardship']);
+        const lead = ctx({ ledHouseholdMemberIds: new Set([501]) });
+        const own = stripValue('MyProgramEnrollment', { programId: 7, personId: 501, isPaymentPlanRequested: true }, tokens, lead) as Record<string, unknown>;
+        expect(own.isPaymentPlanRequested).toBe(true);
+        const other = stripValue('MyProgramEnrollment', { programId: 7, personId: 502, isPaymentPlanRequested: true }, tokens, lead) as Record<string, unknown>;
+        expect(other).not.toHaveProperty('isPaymentPlanRequested');
+    });
+
+    it('any other session gets no hardship grant on its enrollments', () => {
+        expect(tokensFor(MY_PROGRAMS, 'authenticated').some((t) => t.endsWith(':hardship'))).toBe(false);
     });
 
     it('a their_own:hardship grant reaches the person themself and no one else', () => {

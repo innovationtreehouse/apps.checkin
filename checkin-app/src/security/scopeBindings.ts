@@ -64,6 +64,10 @@ export const SCOPE_BINDINGS = {
         led_households: { field: 'personId', inCtx: 'ledHouseholdMemberIds' },
     },
     EmergencyContactWarning: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    // A lead's own household contacts and the caller's onboarding answer,
+    // row-scoped (see ROW_SCOPE_KEY) so a row without its key fails closed.
+    LeadEmergencyContact: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    OnboardingStatus: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     Program: {
         their_program_participants: { field: 'id', inCtx: ['programsLed', 'programsCoreVolIn'] },
     },
@@ -140,6 +144,8 @@ export const SCOPE_BINDINGS = {
         their_own: { field: 'personId', eqCtx: 'selfId' },
         led_households: { field: 'personId', inCtx: 'ledHouseholdMemberIds' },
     },
+    // The /api/programs/mine enrollments: a lead's own household's rows.
+    MyProgramEnrollment: { led_households: { field: 'personId', inCtx: 'ledHouseholdMemberIds' } },
     ToolStatus: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     Account: { their_own: { field: 'userId', eqCtx: 'selfId' } },
     Session: { their_own: { field: 'userId', eqCtx: 'selfId' } },
@@ -215,6 +221,8 @@ export const ROW_SCOPE_KEY: Record<string, string> = {
     HouseholdPageHousehold: 'id',
     HouseholdPeer: 'householdId',
     EmergencyContactWarning: 'householdId',
+    LeadEmergencyContact: 'householdId',
+    OnboardingStatus: 'personId',
 };
 
 /**

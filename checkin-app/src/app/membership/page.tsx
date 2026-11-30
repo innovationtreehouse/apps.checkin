@@ -18,7 +18,7 @@ import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 export default function MembershipPage() {
   const {
     session, sessionStatus, state, loading, loadError, saving, setSaving, message, warnings, fieldErrors, clearErr, form, saveLocked,
-    load, startApplication, save, submit, startSigning, renew, payment,
+    load, startApplication, save, submit, startSigning, renew, openRenewal, payment,
   } = useMembershipPage();
   const confirmNav = useConfirmNav();
 
@@ -99,7 +99,16 @@ export default function MembershipPage() {
       {state?.ownBackgroundCheck && <BackgroundChecksPanel selfId={session.user.id} ownCheck={state.ownBackgroundCheck} onMarked={load} />}
 
       {!state?.process ? (
-        isActive ? (
+        isActive && state.mayOpenRenewal ? (
+          <Card withBorder radius="md" padding="xl" maw={640}>
+            <Title order={2}>Renew your membership</Title>
+            <Text c="dimmed" my="md">
+              Your household membership is due for renewal. Start the renewal here, then confirm
+              it and pay as usual.
+            </Text>
+            <Button disabled={saving} loading={saving} onClick={openRenewal}>Renew</Button>
+          </Card>
+        ) : isActive ? (
           <Card withBorder radius="md" padding="xl">
             <Title order={2}>You&apos;re a member 🎉</Title>
             <Text c="dimmed" mt="sm">Your household membership is active. Thank you for being part of the Treehouse!</Text>

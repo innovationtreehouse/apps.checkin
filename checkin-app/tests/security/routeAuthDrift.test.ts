@@ -482,7 +482,7 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
         'everyone inside, kiosk labels only; tools-certification.md: levels displayed in the shop area, matrix readable by keyholders)',
     'membership-audit/compliance': 'admin-role-gated — withAuth roles [sysadmin, board]; reads ProgramParticipant/Volunteer to flag people needing a background check',
     'membership-audit/turning-18': 'admin-role-gated — registry authorize anyRole [sysadmin, board]; reads ProgramParticipant to mark which 18-year-olds are enrolled in a program',
-    'membership-ops/households': 'admin-role-gated — withAuth roles [sysadmin, board]; ?id= branch includes each member ProgramParticipant for the household detail view',
+    'membership-ops/households': 'admin-role-gated — sysadmin/board; ?id= branch includes each member ProgramParticipant for the household detail view',
     'membership-ops/participants/merge/analyze': 'admin-role-gated — sysadmin/board',
     'my-programs/conflicts': "query-shaped — any session, but getLeadConflicts reads only visits anchored to events in programs the caller leads (program.leadMentorId); a non-leader gets []",
     'nav/todo-counts': 'query-shaped — counts scoped to caller (own household + programs the caller leads)',

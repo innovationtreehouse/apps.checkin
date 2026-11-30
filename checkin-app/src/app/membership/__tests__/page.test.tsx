@@ -326,6 +326,23 @@ describe("membership page", () => {
     );
   });
 
+  it("offers an active household's lead the Renew button when its renewal can open, and opens it", async () => {
+    setSession({ id: 1 });
+    const fetchMock = mockFetchJson({
+      "/api/membership/renew": { process: { id: 5, kind: "RENEWAL", status: "PENDING_RENEWAL" } },
+      "/api/membership": state({ membershipStatus: "ACTIVE", mayOpenRenewal: true }),
+    });
+    renderWithProviders(<MembershipPage />);
+    await screen.findByText("Renew your membership");
+    expect(screen.queryByText("You're a member 🎉", { exact: false })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Renew" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/membership/renew", expect.objectContaining({ method: "POST", body: JSON.stringify({ open: true }) })),
+    );
+  });
+
   it("renders the renewal-pending-background-check state", async () => {
     setSession({ id: 1 });
     mockFetchJson({ "/api/membership": state({ process: { id: 1, kind: "RENEWAL", status: "RENEWAL_PENDING_BG" } }) });
