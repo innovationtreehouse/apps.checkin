@@ -72,11 +72,9 @@ POST /api/membership-ops/applications/review-override
 POST /api/membership-ops/applications/unarchive
 POST /api/membership-ops/contacts
 PATCH /api/membership-ops/households/[id]
-GET /api/membership-ops/households
 POST /api/membership-ops/households
 POST /api/membership-ops/participants/[id]/household
 PUT /api/membership-ops/participants/[id]
-GET /api/membership-ops/participants/merge/analyze
 POST /api/membership-ops/participants/merge
 POST /api/membership-ops/participants
 POST /api/membership/contract/sign

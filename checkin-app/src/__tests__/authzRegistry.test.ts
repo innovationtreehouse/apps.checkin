@@ -90,7 +90,6 @@ const AUTHZ_TESTED = new Set<string>([
     'membership-ops/participants/[id]',
     'membership-ops/participants/[id]/household',
     'membership-ops/participants/merge',
-    'membership-ops/participants/merge/analyze',
     'membership/reviews',
     'people/search',
     'programs',

@@ -199,6 +199,22 @@ describe("GET /api/membership-ops/households", () => {
     });
 });
 
+describe("GET /api/membership-ops/households gate", () => {
+    it("refuses an anonymous caller with 401", async () => {
+        mockSession.mockResolvedValue(null);
+        const res = await GET(request("http://localhost/api/membership-ops/households"));
+        expect(res.status).toBe(401);
+        expect(db.household.findMany).not.toHaveBeenCalled();
+    });
+
+    it("refuses a caller who is neither sysadmin nor board with 403", async () => {
+        signIn({ isKeyholder: true, isOperations: true });
+        const res = await GET(request("http://localhost/api/membership-ops/households?id=10"));
+        expect(res.status).toBe(403);
+        expect(db.household.findUnique).not.toHaveBeenCalled();
+    });
+});
+
 describe("admin routes returning a Household row", () => {
     it("PATCH /api/membership-ops/households/[id]", async () => {
         signIn(SYSADMIN_ONLY);
