@@ -49,8 +49,8 @@ const visitFor = (id: number, personId: number, eventId: number) => ({
 const ctxFor = (event: ReturnType<typeof sessionAt>) => ({
     event,
     actorId: ACTOR,
-    isSysAdminOrBoard: false,
-    isLeadMentor: true,
+    isSysAdminOrBoard: true,
+    isLeadMentor: false,
     isCoreVolunteer: false,
 }) as unknown as EventEditContext;
 

@@ -6,6 +6,7 @@ import { reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { isOrgAccount } from "@/lib/orgAccount";
+import { TREEHOUSE_SIGN_IN_REFUSAL, TreehouseHouseholdError, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { HOUSEHOLD_PEER_SELECT, HOUSEHOLD_PEER_WITH_EMAIL_LOCK_SELECT } from "@/lib/household/participantProjection";
 import { householdLeadship, setsHouseholdAges } from "@/lib/household/leads";
 import { isEmailLocked } from "@/lib/person/emailLock";
@@ -91,11 +92,9 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
     if (auth.type !== 'session') throw unauthorized();
     const userId = auth.user.id;
 
-    // Internal staff (@innovationtreehouse.org) accounts are not real member families,
-    // so they may not build out a household with extra members via self-service. The
-    // admin participant-add flow (isSysadmin/isBoardMember) is separate and stays open.
+    // A Treehouse account is not a member family, so its household holds only that account.
     if (isOrgAccount(auth.user)) {
-        throw forbidden("Staff accounts cannot add household members. Use the membership-ops participant tools instead.");
+        throw forbidden("Staff accounts cannot add household members.");
     }
 
     const body = (await req.json().catch(() => null)) ?? {};
@@ -108,6 +107,8 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
     if (!hh.canManage) throw forbidden("Only household leads can add members");
 
     if (memberEmail && !isValidEmail(memberEmail)) throw badRequest("Invalid email format");
+
+    if (joinsWithTreehouseSignIn(memberEmail)) throw new ApiResponseError(409, TREEHOUSE_SIGN_IN_REFUSAL);
 
     if (memberEmail && await isDesignatedEmail(prisma, memberEmail)) {
         throw badRequest(await designatedEmailRefusalForBoard());
@@ -131,6 +132,7 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
     try {
         const { member, warning } = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholds(tx, [householdId]);
+            if (await isTreehouseHousehold(tx, householdId)) throw new TreehouseHouseholdError();
             if (memberEmail) await removeAliasesForSignInEmail(tx, memberEmail, personActor(userId), "household_add_member");
             // Always create a fresh member — never reparent an existing account by
             // email. Real account linking happens at Google sign-in via
@@ -174,7 +176,7 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
         // error framed around login-time linking — do NOT attach the existing
         // account, and do NOT confirm it exists.
         if (isPrismaError(error, 'P2002')) throw badRequest(EMAIL_IN_USE_REFUSAL);
-        if (error instanceof ArchivedHouseholdError) throw new ApiResponseError(error.status, error.message);
+        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseHouseholdError) throw new ApiResponseError(error.status, error.message);
         throw error;
     }
 });
