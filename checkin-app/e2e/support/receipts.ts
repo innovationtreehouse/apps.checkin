@@ -79,12 +79,17 @@ export async function expenseFrom(manager: Session, retailer: string, lines: Man
 
 /**
  * Runs the line decision that resolves the receipt on `page`, then reopens the receipt. The page
- * returns to the queue once the receipt resolves, so the receipt's own state is read only after.
+ * returns to `returnTo` once the receipt resolves, so the receipt's own state is read only after.
+ * `returnTo` is the path and query the receipt was opened `from`, or the queue when it had none.
  */
-export async function resolveAndReopen(page: Page, decide: () => Promise<void>): Promise<void> {
+export async function resolveAndReopen(
+  page: Page,
+  decide: () => Promise<void>,
+  returnTo = "/inventory/receiving",
+): Promise<void> {
   const receipt = page.url();
   await decide();
   await expect(page.getByText("Receipt resolved")).toBeVisible();
-  await page.waitForURL((url) => url.pathname === "/inventory/receiving");
+  await page.waitForURL((url) => `${url.pathname}${url.search}` === returnTo);
   await page.goto(receipt);
 }
