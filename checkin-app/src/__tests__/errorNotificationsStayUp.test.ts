@@ -72,12 +72,13 @@ const isRed = (arg: string) => /color:[^,}]*["']red["']/.test(arg);
 const staysUp = (arg: string) => /autoClose:[^,}]*\bfalse\b/.test(arg);
 
 describe('error notifications stay up', () => {
+    // The lint ban keeps raw calls out of pages, so the kit's showSuccess and showKeyed are what it finds.
     it('finds the notification calls it scans', () => {
         const total = ROOTS.flatMap((r) => walk(r)).reduce(
             (n, f) => n + showCalls(readFileSync(f, 'utf8')).length,
             0,
         );
-        expect(total).toBeGreaterThan(10);
+        expect(total).toBeGreaterThanOrEqual(2);
     });
 
     it('reads a whole call when a string or comment in it holds a paren', () => {
