@@ -154,6 +154,14 @@ export const SCOPE_BINDINGS = {
     // view is sysadmin-or-board with everyones grants, so no route grants a
     // their_households token on it.
     VolunteerRosterRow: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    // Bound for coverage on each row's natural key; Board-only by tier-grant
+    // control. The compliance dashboard's only view is sysadmin-or-board with
+    // everyones grants, so these bindings resolve but no view grants their token.
+    CompliancePerson: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    CompliancePositionHolder: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    ComplianceStampedLead: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    ComplianceMergeInherited: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    ComplianceBlanketStamp: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
     // Bound for coverage; Board-only by tier-grant control. The needs-to-re-sign
     // list's only view is sysadmin-or-board with everyones grants.
     AgreementResignRow: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
