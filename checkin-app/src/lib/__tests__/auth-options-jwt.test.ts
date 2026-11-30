@@ -74,9 +74,6 @@ jest.mock('@/lib/roles', () => ({
     setRoleFlag: jest.fn(),
 }));
 
-// jest.setup.js globally mocks @/lib/auth-options to `{}`; unmock to get the real callbacks.
-jest.unmock('@/lib/auth-options');
-
 import { authOptions, PERSONA_MINT_PROVIDER_ID, SESSION_EXPIRED, SESSION_MAX_AGE_SECONDS } from '@/lib/auth-options';
 import { FLAG_TO_KIND, type RoleFlag } from '@/lib/roles';
 import { unarchiveOnSignIn } from '@/lib/household/archiveAction';
