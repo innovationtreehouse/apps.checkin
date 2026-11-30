@@ -71,7 +71,7 @@ test.describe("in-kind gifts in the browser", () => {
     const gift = page.getByRole("row").filter({ has: page.locator(`a[href="${giftHref}"]`) });
     await expect(gift).toContainText("Waiting to be accepted");
     await gift.getByRole("button", { name: "Decide" }).click();
-    await expect(page.getByRole("cell", { name: description })).toBeVisible();
+    await expect(page.getByRole("cell", { name: description, exact: true })).toBeVisible();
     await page.getByRole("textbox", { name: "Budget bucket" }).click();
     await page.getByRole("option", { name: bucketName, exact: true }).click();
     await page.getByLabel("I am not the donor and do not share a household with them.").check();
