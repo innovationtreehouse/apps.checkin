@@ -6,6 +6,7 @@
  */
 
 import { GET as EMAIL_GET, PUT as EMAIL_PUT } from '@/app/api/settings/email/route';
+import { GET as TEMPLATES_GET } from '@/app/api/settings/templates/route';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
@@ -24,6 +25,19 @@ function jsonReq(method: string, body?: unknown) {
 
 const TAG = 'email-settings-test';
 const ACK_KEYS = ['scholarship.ackMembership', 'scholarship.ackProgram', 'scholarship.ackProgramHoldFailed'];
+
+/** The ACK copy as the settings page reads it: the saved rows from GET /api/settings/templates. */
+async function ackCopy() {
+    const res = await TEMPLATES_GET(jsonReq('GET'));
+    expect(res.status).toBe(200);
+    const rows: { key: string; subject: string; body: string }[] = (await res.json()).templates;
+    const row = (key: string) => rows.find((r) => r.key === key);
+    return {
+        subject: row('scholarship.ackMembership')?.subject ?? null,
+        membershipBody: row('scholarship.ackMembership')?.body ?? null,
+        programBody: row('scholarship.ackProgram')?.body ?? null,
+    };
+}
 
 describe('Email sender-identity settings API', () => {
     let boardId: number, plainId: number;
@@ -121,15 +135,12 @@ describe('Email sender-identity settings API', () => {
             scholarshipAckProgramBody: 'Custom program body for {{programName}}.',
         }));
         expect(put.status).toBe(200);
-        const saved = (await put.json()).settings;
-        expect(saved.scholarshipAckSubject).toBe('Custom subject');
-        expect(saved.scholarshipAckMembershipBody).toBe('Custom membership body.');
-        expect(saved.scholarshipAckProgramBody).toBe('Custom program body for {{programName}}.');
 
-        const after = (await (await EMAIL_GET(jsonReq('GET'))).json()).settings;
-        expect(after.scholarshipAckSubject).toBe('Custom subject');
-        expect(after.scholarshipAckMembershipBody).toBe('Custom membership body.');
-        expect(after.scholarshipAckProgramBody).toBe('Custom program body for {{programName}}.');
+        expect(await ackCopy()).toEqual({
+            subject: 'Custom subject',
+            membershipBody: 'Custom membership body.',
+            programBody: 'Custom program body for {{programName}}.',
+        });
 
         const rows = await prisma.emailTemplate.findMany({ where: { key: { in: ACK_KEYS } }, orderBy: { key: 'asc' } });
         expect(rows.map(({ key, subject, body, updatedBy }) => ({ key, subject, body, updatedBy }))).toEqual([
@@ -157,7 +168,7 @@ describe('Email sender-identity settings API', () => {
         const bad = await EMAIL_PUT(jsonReq('PUT', { scholarshipAckSubject: 'About {{programName}}' }));
         expect(bad.status).toBe(400);
         expect((await bad.json()).error).toMatch(/programName/);
-        expect((await (await EMAIL_GET(jsonReq('GET'))).json()).settings.scholarshipAckSubject).toBe('Before');
+        expect((await ackCopy()).subject).toBe('Before');
     });
 
     it('blank ACK fields clear back to null (default copy applies)', async () => {
@@ -165,10 +176,7 @@ describe('Email sender-identity settings API', () => {
         await EMAIL_PUT(jsonReq('PUT', { scholarshipAckSubject: 'x', scholarshipAckMembershipBody: 'y', scholarshipAckProgramBody: 'z' }));
         const cleared = await EMAIL_PUT(jsonReq('PUT', { scholarshipAckSubject: '', scholarshipAckMembershipBody: '  ', scholarshipAckProgramBody: '' }));
         expect(cleared.status).toBe(200);
-        const s = (await cleared.json()).settings;
-        expect(s.scholarshipAckSubject).toBeNull();
-        expect(s.scholarshipAckMembershipBody).toBeNull();
-        expect(s.scholarshipAckProgramBody).toBeNull();
+        expect(await ackCopy()).toEqual({ subject: null, membershipBody: null, programBody: null });
         expect(await prisma.emailTemplate.count({ where: { key: { in: ACK_KEYS } } })).toBe(0);
     });
 
@@ -178,7 +186,6 @@ describe('Email sender-identity settings API', () => {
         const tooLong = 'x'.repeat(5001);
         const bad = await EMAIL_PUT(jsonReq('PUT', { scholarshipAckMembershipBody: tooLong }));
         expect(bad.status).toBe(400);
-        const after = (await (await EMAIL_GET(jsonReq('GET'))).json()).settings;
-        expect(after.scholarshipAckMembershipBody).toBe('Good body.');
+        expect((await ackCopy()).membershipBody).toBe('Good body.');
     });
 });
