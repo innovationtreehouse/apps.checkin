@@ -121,7 +121,7 @@ describe("runAgreementVersionAdoption", () => {
     it("reads the two version keys", async () => {
         const client = db();
         client.$transaction.mockResolvedValue({ outcome: "already-adopted" });
-        const readFile = jest.fn(() => pdf(1));
+        const readFile = jest.fn((_file: (typeof FIRST_VERSIONS)[number]) => pdf(1));
         await runAgreementVersionAdoption(client as unknown as PrismaClient, 5, { readFile, production: true });
         expect(readFile.mock.calls.map(([f]) => f.s3Key)).toEqual(["agreements/membership/7.pdf", "agreements/key-volunteer/2.pdf"]);
     });
