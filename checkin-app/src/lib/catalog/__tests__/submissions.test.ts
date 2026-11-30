@@ -1,6 +1,7 @@
 /**
  * @jest-environment node
  */
+import { catalogProvisionalItemProposalSchema, USAGE_BEHAVIORS, type CatalogProvisionalItemProposal } from '@checkin/receipt-types';
 import { createCatalogSubmissions } from '../submissions';
 
 const createItemReferenceProposal = jest.fn();
@@ -42,15 +43,29 @@ describe('catalog submissions bound to the catalog', () => {
 
     it('stamps the org on a provisional-item proposal', async () => {
         createProvisionalItem.mockResolvedValue({ id: 3 });
-        const proposal = { provisionalGtin13: '2000000000015', proposedName: 'Bolt', proposedUsageBehavior: 'Durable', localUserId: 7 };
+        const proposal: CatalogProvisionalItemProposal = { provisionalGtin13: '2000000000015', proposedName: 'Bolt', proposedUsageBehavior: 'Durable', localUserId: 7 };
         expect(await submissions.proposeProvisionalItem(proposal)).toBeUndefined();
         expect(createProvisionalItem).toHaveBeenCalledWith({ ...proposal, orgId: 'treehouse', orgName: 'Treehouse' });
     });
 
-    it('rejects a payload outside the contract before calling the catalog', async () => {
+    it('refuses a payload outside the contract as a 400 before calling the catalog', async () => {
         const stray = { gtin13: 'G', localUserId: 7, orgId: 'elsewhere' };
-        await expect(submissions.proposeItemReference(stray)).rejects.toThrow();
+        await expect(submissions.proposeItemReference(stray)).rejects.toMatchObject({ status: 400 });
         expect(createItemReferenceProposal).not.toHaveBeenCalled();
+    });
+
+    it('names the refused field in the 400', async () => {
+        await expect(submissions.reportConflict({ itemReferenceId: 1, existingGtin13: '', proposedGtin13: 'B', receiptId: '9', lineItemId: 2 }))
+            .rejects.toMatchObject({ status: 400, fields: ['existingGtin13'] });
+        expect(reportConflict).not.toHaveBeenCalled();
+    });
+
+    it('accepts only a catalog usage behavior on a provisional-item proposal', () => {
+        const proposal = { provisionalGtin13: '2000000000015', proposedName: 'Bolt', localUserId: 7 };
+        for (const proposedUsageBehavior of USAGE_BEHAVIORS) {
+            expect(catalogProvisionalItemProposalSchema.safeParse({ ...proposal, proposedUsageBehavior }).success).toBe(true);
+        }
+        expect(catalogProvisionalItemProposalSchema.safeParse({ ...proposal, proposedUsageBehavior: 'Consumable' }).success).toBe(false);
     });
 
     it('lets a catalog error propagate', async () => {
