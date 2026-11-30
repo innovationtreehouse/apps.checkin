@@ -234,7 +234,8 @@ export const settledThisCycleWhere = (liveYear: number | null): Where => ({
 
 /**
  * "Nothing more to open this cycle" — the SWEEP question: ACTIVE for the live year,
- * OR ARCHIVED in-window — the board already closed this cycle's application, and
+ * OR ARCHIVED at or after `windowStart`, the instant the renewal window opened at the
+ * org's midnight — the board already closed this cycle's application, and
  * opening another would pester a family it just closed out. An archive buys nothing
  * and has no year, so that arm keeps its date. Only runRenewalSweep's skip-test
  * reads this wider set; money horizons never do.

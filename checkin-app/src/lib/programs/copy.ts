@@ -69,10 +69,10 @@ export async function loadCopySource(programId: number): Promise<CopySource | nu
     };
 }
 
-/** How many of the volunteers are not current on the background check their position needs. */
-export async function countLapsedChecks(volunteers: readonly CopiedVolunteer[]): Promise<number> {
+/** How many of the volunteers are not current, on `today` (an org calendar day), on the background check their position needs. */
+export async function countLapsedChecks(volunteers: readonly CopiedVolunteer[], today: Date): Promise<number> {
     let lapsed = 0;
-    for (const v of volunteers) if (await lacksCurrentCheck(prisma, v.personId)) lapsed++;
+    for (const v of volunteers) if (await lacksCurrentCheck(prisma, v.personId, today)) lapsed++;
     return lapsed;
 }
 
@@ -105,7 +105,7 @@ export async function refuseCopiedVolunteers(actorId: number, source: CopySource
  * Writes the volunteers onto the new program, each through the hand-add's
  * background-check gate. Returns the acknowledgement ids, one per person.
  */
-export async function copyVolunteers(tx: TxClient, programId: number, volunteers: readonly CopiedVolunteer[], actorId: number, acknowledged: boolean): Promise<number[]> {
+export async function copyVolunteers(tx: TxClient, programId: number, volunteers: readonly CopiedVolunteer[], actorId: number, acknowledged: boolean, today: Date): Promise<number[]> {
     const ackIds: number[] = [];
     for (const v of volunteers) {
         const created = await tx.programVolunteer.create({ data: { programId, personId: v.personId, isCore: v.isCore } });
@@ -116,7 +116,7 @@ export async function copyVolunteers(tx: TxClient, programId: number, volunteers
             secondaryAffectedEntity: programId,
             newData: created,
         });
-        const ackId = await gatePositionCheck(tx, { personId: v.personId, position: v.isCore ? "CORE_VOLUNTEER" : "PROGRAM_VOLUNTEER", programId, actorId, acknowledged });
+        const ackId = await gatePositionCheck(tx, { personId: v.personId, position: v.isCore ? "CORE_VOLUNTEER" : "PROGRAM_VOLUNTEER", programId, actorId, acknowledged, today });
         if (ackId !== null) ackIds.push(ackId);
     }
     return ackIds;
