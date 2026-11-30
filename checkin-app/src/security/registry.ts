@@ -1562,6 +1562,92 @@ defineRoute({
     ],
 });
 
+// A program lead's overlapping-visit conflicts. Any session is admitted and
+// the handler returns only clusters anchored to an event the caller leads, []
+// for anyone else. A cluster's sibling visit carries no person key and often no
+// event, so no scope binds it: the visit times ride everyones:personal and the
+// handler's lead filter is the only row guard.
+defineRoute({
+    endpoint: 'GET /api/my-programs/conflicts',
+    authorize: 'authenticated',
+    envelope: 'conflicts',
+    // Bag: { AttendanceConflict } with visits (ConflictVisit).
+    returns: ['AttendanceConflict', 'ConflictVisit'],
+    orderedView: [
+        ['authenticated', ['everyones:personal', 'public']],
+    ],
+});
+
+// The caller's enrollments, or a household lead's household's. Any session is
+// admitted; the handler reads only the caller or the members of the household
+// they lead. The view grants the payment-plan flag to any lead on their own
+// household's rows; the handler ships it only to a lead who is a known adult
+// (seesHouseholdPaymentStatus), which no role here can express.
+defineRoute({
+    endpoint: 'GET /api/programs/mine',
+    authorize: 'authenticated',
+    envelope: null,
+    // Bag: { MyProgramEnrollment } with person (ActivityPerson), program (ActivityProgram).
+    returns: ['MyProgramEnrollment', 'ActivityPerson', 'ActivityProgram'],
+    orderedView: [
+        ['householdLead', ['led_households:hardship', 'public']],
+        ['authenticated', ['public']],
+    ],
+});
+
+// The caller's upcoming sessions, one row per participant: the caller, or each
+// member of the household a lead leads. Any session is admitted and the handler
+// reads only those people. Every field is public.
+defineRoute({
+    endpoint: 'GET /api/events/mine',
+    authorize: 'authenticated',
+    envelope: null,
+    // Bag: { MyEventRow } with program (ActivityProgram), participant (ActivityPerson).
+    returns: ['MyEventRow', 'ActivityProgram', 'ActivityPerson'],
+    orderedView: [
+        ['authenticated', ['public']],
+    ],
+});
+
+// The in-app red-dot counts. Any session is admitted and the handler zeroes
+// each count the caller's roles don't reach. Only the roles that reach a count
+// have a view; any other session matches none and receives no count.
+const NOTIFICATION_TOKENS = ['everyones:internal', 'public'] as const;
+
+defineRoute({
+    endpoint: 'GET /api/notifications',
+    authorize: 'authenticated',
+    envelope: null,
+    // Bag: { Notifications } with membership (MembershipNotificationCounts),
+    // emergencyContacts (EmergencyContactNotificationCounts).
+    returns: ['Notifications', 'MembershipNotificationCounts', 'EmergencyContactNotificationCounts'],
+    orderedView: [
+        ['isSysadmin',                NOTIFICATION_TOKENS],
+        ['isBoardMember',             NOTIFICATION_TOKENS],
+        ['isBackgroundCheckReviewer', NOTIFICATION_TOKENS],
+        ['isKeyholder',               NOTIFICATION_TOKENS],
+    ],
+});
+
+// The outreach send panel: the in-flight send and the last completed one, with
+// per-status item counts. Board, sysadmin and operations, the set withAuth
+// admits today.
+const OUTREACH_STATUS_TOKENS = ['everyones:internal', 'public'] as const;
+
+defineRoute({
+    endpoint: 'GET /api/outreach/status',
+    authorize: { anyRole: ['isBoardMember', 'isSysadmin', 'isOperations'] },
+    envelope: null,
+    // Bag: { OutreachStatus } with inFlight and lastCompleted (OutreachSend →
+    // counts OutreachSendCounts).
+    returns: ['OutreachStatus', 'OutreachSend', 'OutreachSendCounts'],
+    orderedView: [
+        ['isBoardMember', OUTREACH_STATUS_TOKENS],
+        ['isSysadmin',    OUTREACH_STATUS_TOKENS],
+        ['isOperations',  OUTREACH_STATUS_TOKENS],
+    ],
+});
+
 // ─── Outbound surfaces ─────────────────────────────────────────────────────
 // A surface's tiers are enforced only for a caller that goes through
 // outboundCall(), and an entry's comment says when that is so. Every other

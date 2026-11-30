@@ -8,12 +8,13 @@ import prisma from "@/lib/prisma";
 import { POST } from "../route";
 
 jest.mock("@/lib/auth", () => ({
-    withAuth: (_o: unknown, h: (req: unknown, auth: unknown) => unknown) =>
-        (req: unknown) => h(req, { type: "session", user: { id: 2, isSysadmin: false, isBoardMember: false } }),
+    authenticateRequest: jest.fn(async () => ({ type: "session", user: { id: 2, isSysadmin: false, isBoardMember: false } })),
 }));
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
+        // Person 2 leads household 5, the application's household, so the lead gate admits them.
+        person: { findUnique: jest.fn(async () => ({ householdId: 5, isHouseholdLead: true })) },
         orgMembershipProcess: { findUnique: jest.fn(), updateMany: jest.fn() },
         boardSettings: { findUnique: jest.fn() },
     },

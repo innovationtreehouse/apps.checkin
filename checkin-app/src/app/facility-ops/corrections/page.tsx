@@ -120,9 +120,8 @@ function VisitTimes({ v }: { v: VisitPick }) {
   );
 }
 
-// A row with no significance was never scored — a create, or a writer that
-// predates scoring. That is NOT the same as "reviewed and found insignificant",
-// so it gets its own muted label.
+// A row with no significance was written before its path was scored. That is
+// NOT the same as "reviewed and found insignificant", so it gets its own muted label.
 function ScoreBadge({ sig }: { sig?: { score: number; flagged: boolean } }) {
   if (!sig) return <Text c="dimmed" size="sm">Not scored</Text>;
   return sig.flagged

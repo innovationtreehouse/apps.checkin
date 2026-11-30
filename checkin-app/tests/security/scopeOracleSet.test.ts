@@ -73,6 +73,8 @@ const ORACLES = [
     'membership-audit-reads.test.ts',
     'membership-ops-reads.test.ts',
     'membership-payment-routes.test.ts',
+    'my-activity-reads.test.ts',
+    'notifications-outreach-reads.test.ts',
     'payment-plans-strip.test.ts',
     'private-read-refusals.test.ts',
     'problems-dismiss-route.test.ts',
@@ -135,6 +137,6 @@ describe('scope oracle set', () => {
     // A skipped or focused suite or case passes both checks above while asserting nothing, or silences the rest of its file.
     it.each(ORACLES)('%s skips nothing', (name) => {
         const src = readFileSync(path.join(ORACLE_DIR, name), 'utf8');
-        expect(src.match(/\b(?:describe|it|test)\.(?:skip|only)\b|\bx(?:describe|it|test)\b/g)).toBeNull();
+        expect(src.match(/\b(?:describe|it|test)\.(?:skip|only)\b|\bx(?:describe|it|test)\b|\bf(?:describe|it)\b/g)).toBeNull();
     });
 });

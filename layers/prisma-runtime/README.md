@@ -52,5 +52,14 @@ version used by `prisma generate` in `packages/s-ingest-core` and
 npm run build:prisma-layer        # -> layers/prisma-runtime/prisma-runtime-layer.zip
 ```
 
+The build runs `npm ci --omit=dev` against the committed
+[`nodejs/package-lock.json`](./nodejs/package-lock.json), so every build ships the same
+dependency tree. After changing a version in `nodejs/package.json`, regenerate the
+lockfile in `nodejs/` and commit both files together:
+
+```sh
+npm install --package-lock-only --omit=dev
+```
+
 Then publish the zip as a new `aws_lambda_layer_version` and point the functions at its
 ARN — see [`infra/lambda-packaging.tf.example`](../../infra/lambda-packaging.tf.example).
