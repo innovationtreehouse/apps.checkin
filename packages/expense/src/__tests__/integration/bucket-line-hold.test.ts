@@ -8,7 +8,7 @@ import { db } from "../../db";
 import { describeDb } from "../helpers/db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, seedPartOwner, ORG } from "../helpers/seed";
 import { holdBucketLines } from "../../services/signoffService";
-import { assignOwner, financeAssign, resolveUnknown } from "../../services/approvalService";
+import { assignOwner, financeAssign } from "../../services/approvalService";
 import { initFinancialFlow } from "../../lib/financial-flow";
 
 const BUCKET = 7;
@@ -37,10 +37,6 @@ const paths: [string, () => Promise<() => Promise<void>>][] = [
   ["assignOwner", async () => {
     const { id, approvalId } = await line("assign_ownership", null, "pending");
     return () => assignOwner(FINANCE, id, approvalId, BUCKET);
-  }],
-  ["resolveUnknown", async () => {
-    const { id, approvalId } = await line("assign_ownership", null, "unknown");
-    return () => resolveUnknown(FINANCE, id, approvalId, BUCKET);
   }],
   ["financeAssign", async () => {
     const { id, approvalId } = await line("owner_approval", 100, "exception_raised");

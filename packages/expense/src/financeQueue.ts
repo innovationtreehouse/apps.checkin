@@ -28,7 +28,6 @@ export type FinanceQueueReasonCode = ReasonCode | "INTAKE_FAILED" | "TREASURER_S
 /** Each reason's chip label, in the order a tab's list sorts by. */
 export const FINANCE_QUEUE_REASONS: Record<FinanceQueueReasonCode, string> = {
   BUCKET_TO_ASSIGN: "Bucket to assign",
-  BUCKET_UNKNOWN: "Bucket unknown",
   OWNER_EXCEPTION: "Exception raised by a budget owner",
   CAPITAL_REVIEW: "Capital review",
   CAPITAL_THRESHOLDS_UNSET: "Capital thresholds not set",

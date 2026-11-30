@@ -126,7 +126,6 @@ GET /api/expense/expenses/[id]/signoffs
 GET /api/expense/expenses/[id]/line-item-approvals
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/raise-exception
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/reject
-POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/resolve-unknown
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/finance-assign
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/assign-owner
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/approve
