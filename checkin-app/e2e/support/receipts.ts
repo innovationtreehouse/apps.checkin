@@ -1,5 +1,6 @@
 /** Receipt setup over HTTP, for specs whose subject is a later page than the upload, and the step that resolves one in the browser. */
 import { expect, type Page } from "@playwright/test";
+import { returnPath } from "@/lib/returnPath";
 import { api, BASE, differentPurchases, untilRead, type Session } from "../../flow-tests/helpers";
 
 export interface UploadedReceipt { id: string; state: string }
@@ -80,12 +81,12 @@ export async function expenseFrom(manager: Session, retailer: string, lines: Man
 /**
  * Runs the line decision that resolves the receipt on `page`, then reopens the receipt. The page
  * returns to `returnTo` once the receipt resolves, so the receipt's own state is read only after.
- * `returnTo` is the path and query the receipt was opened `from`, or the queue when it had none.
+ * `returnTo` defaults to where the page itself returns: its `from` parameter, or the queue.
  */
 export async function resolveAndReopen(
   page: Page,
   decide: () => Promise<void>,
-  returnTo = "/inventory/receiving",
+  returnTo = returnPath(new URL(page.url()).searchParams.get("from") ?? undefined, "/inventory/receiving"),
 ): Promise<void> {
   const receipt = page.url();
   await decide();
