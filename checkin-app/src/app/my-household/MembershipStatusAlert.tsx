@@ -7,10 +7,9 @@ import { isMembershipLapsed } from '@/lib/membership/lapsed';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import type { OrgMembership } from './household';
 
-// An existing member — still ACTIVE with an open renewal, or already
-// REVOKED/lapsed — gets the "Renew now" nudge; a household that never
-// joined gets the join prompt; an ACTIVE member with nothing due gets
-// the plain member badge.
+// A household with a renewal open, or an ACTIVE one that has lapsed, gets the
+// "Renew now" nudge; a revoked household with none gets the join prompt, as does
+// one that never joined; an ACTIVE member with nothing due gets the member badge.
 export default function MembershipStatusAlert({ orgMembership, renewalDue, validUntil, viewerIsLead }: {
   orgMembership: OrgMembership | null | undefined;
   renewalDue: boolean;
@@ -20,7 +19,7 @@ export default function MembershipStatusAlert({ orgMembership, renewalDue, valid
   const router = useRouter();
   const lapsed = isMembershipLapsed(validUntil, useOrgTime().today());
 
-  if (renewalDue || orgMembership?.status === 'REVOKED' || (orgMembership?.status === 'ACTIVE' && lapsed)) {
+  if (renewalDue || (orgMembership?.status === 'ACTIVE' && lapsed)) {
     return (
       <Alert color="blue" mb="lg">
         <Group justify="space-between" align="center" wrap="wrap">
@@ -51,7 +50,7 @@ export default function MembershipStatusAlert({ orgMembership, renewalDue, valid
   return (
     <Alert color="blue" mb="lg">
       <Group justify="space-between" align="center" wrap="wrap">
-        <Text c="dimmed">Your household isn&apos;t a member yet.</Text>
+        <Text c="dimmed">{orgMembership?.status === 'REVOKED' ? "Your household isn't a member." : "Your household isn't a member yet."}</Text>
         {viewerIsLead && <Button size="xs" fz={15} onClick={() => router.push('/membership')}>Join the Treehouse!</Button>}
       </Group>
     </Alert>

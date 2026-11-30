@@ -57,8 +57,11 @@ export function HouseholdRow({
   const isStaffHousehold = household.householdMembers?.some((p) => isOrgAccount({ email: p.email })) ?? false;
   const settledForComingYear = household.settledForComingYear === true;
   const awaitingPayment = household.awaitingPayment === true;
+  // Unpaid for the live year, which the grant opens a renewal for. Inside the renewal
+  // window the live year is the coming one, which the coming-year control handles.
+  const unpaidForLiveYear = !comingYear && lapsed;
   const showGrantInProgress = !!yearInProgress && (isBoard || !awaitingPayment) &&
-    (!hasActiveMembership || (!isStaffHousehold && (awaitingPayment || lapsed)));
+    (!hasActiveMembership || (!isStaffHousehold && (awaitingPayment || unpaidForLiveYear)));
   const inProgressEffect = effectFor(awaitingPayment, status);
   const inProgressRefusal = refusalFor(inProgressEffect, household.applicationStep, renewalProductMissing);
 

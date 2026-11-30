@@ -6,7 +6,7 @@ import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { membershipYearCycle, coveredThrough, bgValidUntilBoundary, grantableYears } from "@/lib/membership/renewal";
+import { membershipYearCycle, bgValidUntilBoundary, grantableYears, lastSettledYears, validThroughShown } from "@/lib/membership/renewal";
 import { grantableApplicationWhere, settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import { liveYearVariantId, PaymentError } from "@/lib/membership/payment";
 import { grantInFlightWhere, grantMembership, grantMessage } from "@/lib/membership/grant";
@@ -32,10 +32,10 @@ export const dynamic = 'force-dynamic';
 // terms of a single primary contact, so map the household's primary valid contact
 // back onto the flat emergencyContactName/Phone shape the client expects.
 
-// "Valid until" is DERIVED, never stored: coveredThrough over the live membership
-// year — the boundary closing it when the household settled for it, else the one
-// that opened it. Deriving keeps it consistent with everything else the boundary
-// drives (renewal sweep, badge years, pricing) with nothing to hand-update.
+// "Valid until" is DERIVED, never stored: validThroughShown — the boundary closing the
+// live membership year when the household settled for it, else the one closing the
+// latest year it settled. Deriving keeps it consistent with everything else the
+// boundary drives (renewal sweep, badge years, pricing) with nothing to hand-update.
 function withFlatContact<T extends { emergencyContacts: { name: string; phone: string }[] }>(h: T) {
     const primary = h.emergencyContacts[0] ?? null;
     const { emergencyContacts: _drop, ...rest } = h;
@@ -145,6 +145,15 @@ export const GET = handler(
                     signerName: signer?.name?.trim() || signer?.email || null,
                 };
 
+                const membership = household.orgMembership;
+                const validUntil = membership?.status === "ACTIVE" && detailCycle && settings?.orgMembershipYearBoundary
+                    ? validThroughShown(
+                          settings.orgMembershipYearBoundary,
+                          detailCycle,
+                          detailSettled ? detailCycle.cycleStart.getUTCFullYear() : (await lastSettledYears([membership.id])).get(membership.id) ?? null,
+                      )
+                    : null;
+
                 return { OpsHouseholdsPage: {
                     signing,
                     household: {
@@ -153,7 +162,7 @@ export const GET = handler(
                         householdLeads,
                         bgValidUntil: householdBgValidUntil,
                     },
-                    validUntil: household.orgMembership?.status === "ACTIVE" && detailCycle ? coveredThrough(detailCycle, detailSettled) : null,
+                    validUntil,
                 } };
             }
 
@@ -228,6 +237,10 @@ export const GET = handler(
                 return m && noteStands(m.notRenewingYear, settings?.orgMembershipYearBoundary, today) ? [{ id: m.id, year: m.notRenewingYear }] : [];
             }));
 
+            // The latest settled year of each ACTIVE household not settled for the live year, for its valid-until.
+            const lapsedYears = await lastSettledYears(households.flatMap((h) =>
+                h.orgMembership?.status === "ACTIVE" && !h.orgMembership.processes.some((p) => p.status !== "PENDING_PAYMENT") ? [h.orgMembership.id] : []));
+
             const withGrantable = households.map((h) => {
                 // Split the single OR probe by status: PENDING_PAYMENT awaits a grant;
                 // any other row is a fee-paid process, so the live year is settled.
@@ -249,7 +262,13 @@ export const GET = handler(
                     settledForComingYear,
                     bgValidUntil,
                     notRenewing: notRenewingYear != null && notRenewingAt ? { year: notRenewingYear, since: notRenewingAt } : null,
-                    validUntil: h.orgMembership?.status === "ACTIVE" && cycle ? coveredThrough(cycle, settledForComingYear) : null,
+                    validUntil: h.orgMembership?.status === "ACTIVE" && cycle && settings?.orgMembershipYearBoundary
+                        ? validThroughShown(
+                              settings.orgMembershipYearBoundary,
+                              cycle,
+                              settledForComingYear ? cycle.cycleStart.getUTCFullYear() : lapsedYears.get(h.orgMembership.id) ?? null,
+                          )
+                        : null,
                 };
             });
 
