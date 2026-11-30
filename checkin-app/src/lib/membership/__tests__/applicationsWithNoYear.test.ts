@@ -66,6 +66,17 @@ describe("listApplicationsWithNoYear", () => {
             expect.objectContaining({ where: { kind: { in: ["INITIAL", "RENEWAL"] }, paidAt: { not: null }, appliesToYear: null } }),
         );
     });
+
+    // The route's view grants internal, which covers Household's address lines, so this select is what keeps them out.
+    it("selects only the listed fields and the household's id and name", async () => {
+        findProcesses.mockResolvedValue([]);
+        await listApplicationsWithNoYear();
+        expect(findProcesses).toHaveBeenCalledWith(
+            expect.objectContaining({
+                select: { id: true, kind: true, paidAt: true, shopifyOrderId: true, orgMembership: { select: { household: { select: { id: true, name: true } } } } },
+            }),
+        );
+    });
 });
 
 describe("setApplicationYear", () => {
