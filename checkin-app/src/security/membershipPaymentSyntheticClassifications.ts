@@ -12,7 +12,7 @@
  * PaymentPlanRequestResult — POST /api/membership/request-payment-plan:
  * `{ success: true }`, a constant that names no household, application or person.
  *
- * Every tier is pinned by __tests__/membership-payment-strip.test.ts.
+ * Every tier is pinned by __tests__/membership-payment-routes.test.ts.
  *
  * Hand-authored, not generated: this describes an API response, not a table.
  * This is a security-boundary artifact — changes ship in a boundary PR.
