@@ -18,43 +18,7 @@ jest.mock('@/lib/finance/bucketApprovers', () => ({ bucketsApprovedBy: jest.fn()
  * Library tabs no pair covers yet. A new library tab adds a pair naming its href, or joins this
  * list on purpose; pairing one removes it from here.
  */
-const UNPAIRED_LIBRARY_TABS = [
-    '/books-map',
-    '/catalog/categories',
-    '/catalog/conversion-challenges',
-    '/catalog/item-reference-proposals',
-    '/catalog/items',
-    '/catalog/learned-references',
-    '/catalog/provisional-items',
-    '/catalog/reference-conflicts',
-    '/donations/account-map',
-    '/donations/comment-rules',
-    '/donations/events',
-    '/donations/holds',
-    '/donations/in-kind',
-    '/donations/in-kind-gifts',
-    '/donations/transactions',
-    '/donations/unassigned',
-    '/donations/uploads',
-    '/expense/account-mapping',
-    '/expense/capital-seed',
-    '/expense/expenses',
-    '/expense/ownership-map',
-    '/expense/qb-accounts',
-    '/finance/mail-aliases',
-    '/income/exclusions',
-    '/income/items',
-    '/income/settings',
-    '/inventory/locations',
-    '/inventory/org-events',
-    '/inventory/provisional-items',
-    '/programs-i-lead/in-kind-gifts',
-    '/receipts/confirm',
-    '/receipts/mail',
-    '/receipts/settings',
-    '/receipts/upload',
-    '/settings/receipt-reading',
-];
+const UNPAIRED_LIBRARY_TABS: string[] = [];
 
 /** Every nav tab and sub-tab a library owns, across all section descriptors. */
 function libraryTabHrefs(): string[] {

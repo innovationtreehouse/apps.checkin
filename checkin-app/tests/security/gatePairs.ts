@@ -9,9 +9,13 @@ import type { TodoCounts } from '@/lib/nav/todoCounts';
 import { PAGES } from '@/components/pageRegistry';
 import type { NavSection } from '@/lib/nav/types';
 import { linkGate } from '@/lib/nav/gates';
+import { DONATIONS } from '@/lib/nav/sections/donations';
 import { FINANCE } from '@/lib/nav/sections/finance';
 import { INVENTORY } from '@/lib/nav/sections/inventory';
+import { MY_RECEIPTS } from '@/lib/nav/sections/myReceipts';
+import { PROGRAMS_I_LEAD } from '@/lib/nav/sections/programsILead';
 import { REVENUE_OPS } from '@/lib/nav/sections/revenueOps';
+import { SETTINGS } from '@/lib/nav/sections/settings';
 import { canSeeCatalog, canSubmitReceipts } from '@/lib/volunteer';
 import { LIBRARY_COUNT_PROVIDERS } from '@/lib/navLibraryCounts';
 import { LIBRARY_KEYS, type LibraryKey } from '@/lib/libraryRelease';
@@ -194,4 +198,68 @@ export const GATE_PAIRS: GatePair[] = [
     // The provider runs for every signed-in viewer; the approver rule it reports is paired on the page above.
     { name: 'counts:expense', client: counts('expense'), token: 'authenticated' },
     { name: 'counts:bulk-donation', client: counts('bulk-donation'), token: routeToken('PATCH /api/donations/transactions/[id]/owner') },
+    { name: 'sub-tab /catalog/items', client: tab(INVENTORY, '/catalog/items'), token: routeToken('GET /api/catalog/items') },
+    { name: 'sub-tab /catalog/categories', client: tab(INVENTORY, '/catalog/categories'), token: routeToken('GET /api/catalog/categories') },
+    // Any catalog viewer reads learned references; the tab is for the manager who archives them.
+    { name: 'sub-tab /catalog/learned-references', client: tab(INVENTORY, '/catalog/learned-references'), token: routeToken('POST /api/catalog/item-references/[id]/archive') },
+    { name: 'sub-tab /catalog/provisional-items', client: tab(INVENTORY, '/catalog/provisional-items'), token: routeToken('GET /api/catalog/provisional-items') },
+    { name: 'sub-tab /catalog/item-reference-proposals', client: tab(INVENTORY, '/catalog/item-reference-proposals'), token: routeToken('GET /api/catalog/proposals/item-references') },
+    { name: 'sub-tab /catalog/reference-conflicts', client: tab(INVENTORY, '/catalog/reference-conflicts'), token: routeToken('GET /api/catalog/reference-conflicts') },
+    { name: 'sub-tab /catalog/conversion-challenges', client: tab(INVENTORY, '/catalog/conversion-challenges'), token: routeToken('GET /api/catalog/conversion-challenges') },
+    { name: 'sub-tab /inventory/locations', client: tab(INVENTORY, '/inventory/locations'), token: routeToken('GET /api/inventory/locations') },
+    { name: 'sub-tab /inventory/provisional-items', client: tab(INVENTORY, '/inventory/provisional-items'), token: routeToken('GET /api/inventory/provisional-items') },
+    { name: 'sub-tab /inventory/org-events', client: tab(INVENTORY, '/inventory/org-events'), token: routeToken('GET /api/inventory/received-org-events') },
+    { name: 'sub-tab /donations/uploads', client: tab(DONATIONS, '/donations/uploads'), token: routeToken('GET /api/donations/uploaded-files') },
+    { name: 'sub-tab /donations/transactions', client: tab(DONATIONS, '/donations/transactions'), token: routeToken('GET /api/donations/transactions') },
+    { name: 'sub-tab /donations/unassigned', client: tab(DONATIONS, '/donations/unassigned'), token: routeToken('GET /api/donations/transactions/unassigned') },
+    { name: 'sub-tab /donations/holds', client: tab(DONATIONS, '/donations/holds'), token: routeToken('GET /api/donations/disbursement-holds') },
+    { name: 'sub-tab /donations/events', client: tab(DONATIONS, '/donations/events'), token: routeToken('GET /api/donations/disbursement-events') },
+    { name: 'sub-tab /donations/comment-rules', client: tab(DONATIONS, '/donations/comment-rules'), token: routeToken('GET /api/donations/comment-rules') },
+    { name: 'sub-tab /donations/account-map', client: tab(DONATIONS, '/donations/account-map'), token: routeToken('GET /api/donations/account-map') },
+    { name: 'sub-tab /donations/in-kind', client: tab(DONATIONS, '/donations/in-kind'), token: routeToken('GET /api/donations/in-kind/queue') },
+    { name: 'sub-tab /donations/in-kind-gifts', client: tab(DONATIONS, '/donations/in-kind-gifts'), token: routeToken('GET /api/donations/in-kind/manual') },
+    {
+        name: 'tab /programs-i-lead/in-kind-gifts',
+        client: tab(PROGRAMS_I_LEAD, '/programs-i-lead/in-kind-gifts'),
+        token: routeToken('GET /api/donations/in-kind/by-bucket'),
+        // FINANCE and BOARD read every gift from Donations, not Programs I Lead.
+        differsFor: ['board', 'finance'],
+    },
+    {
+        name: 'tab /expense/expenses',
+        client: tab(FINANCE, '/expense/expenses'),
+        token: routeToken('GET /api/expense/expenses'),
+        // A bucket approver reads their own buckets' expenses from Programs I Lead, not Finance.
+        differsFor: ['leadActiveAdult', 'leadActiveYouth', 'leadInactiveAdult', 'treasurer'],
+    },
+    { name: 'tab /expense/account-mapping', client: tab(FINANCE, '/expense/account-mapping'), token: routeToken('GET /api/expense/account-mapping') },
+    { name: 'tab /expense/qb-accounts', client: tab(FINANCE, '/expense/qb-accounts'), token: routeToken('GET /api/expense/qb-accounts') },
+    { name: 'tab /expense/ownership-map', client: tab(FINANCE, '/expense/ownership-map'), token: routeToken('GET /api/expense/ownership-map') },
+    {
+        name: 'tab /expense/capital-seed',
+        client: tab(FINANCE, '/expense/capital-seed'),
+        token: routeToken('POST /api/expense/capital-assets/seed'),
+        // The tab shows to the whole Finance section; only FINANCE may seed.
+        differsFor: ['board'],
+    },
+    { name: 'tab /books-map', client: tab(FINANCE, '/books-map'), token: routeToken('GET /api/books-map') },
+    { name: 'tab /receipts/mail', client: tab(FINANCE, '/receipts/mail'), token: routeToken('GET /api/receipts/mail-items') },
+    { name: 'tab /receipts/settings', client: tab(FINANCE, '/receipts/settings'), token: routeToken('GET /api/receipts/settings') },
+    { name: 'tab /finance/mail-aliases', client: tab(FINANCE, '/finance/mail-aliases'), token: routeToken('GET /api/finance/mail-aliases') },
+    { name: 'sub-tab /income/items', client: tab(REVENUE_OPS, '/income/items'), token: routeToken('GET /api/income/items') },
+    { name: 'sub-tab /income/exclusions', client: tab(REVENUE_OPS, '/income/exclusions'), token: routeToken('GET /api/income/qb-exclusions') },
+    { name: 'sub-tab /income/settings', client: tab(REVENUE_OPS, '/income/settings'), token: routeToken('GET /api/income/settings') },
+    { name: 'tab /receipts/upload', client: tab(MY_RECEIPTS, '/receipts/upload'), token: routeToken('POST /api/receipts/upload') },
+    {
+        name: 'tab /receipts/confirm',
+        client: tab(MY_RECEIPTS, '/receipts/confirm'),
+        token: routeToken('GET /api/receipts/confirmations'),
+        // The tab shows to adults and the Board; the confirmation routes admit any signed-in person and the library decides.
+        differsFor: [
+            'bgReviewer', 'finance', 'inventoryManager', 'keyholder', 'leadActiveYouth', 'noClaims', 'operations',
+            'staffAccount', 'staffDomainUnverified', 'staffHdOffDomainEmail', 'sysadmin', 'volunteerFamilyActiveYouth', 'youth',
+        ],
+    },
+    // Every receipt submitter reads the switch; the tab is for those who turn it off and on.
+    { name: 'tab /settings/receipt-reading', client: tab(SETTINGS, '/settings/receipt-reading'), token: routeToken('PUT /api/receipts/settings/ocr') },
 ];
