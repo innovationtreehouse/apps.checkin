@@ -5,13 +5,13 @@
  * provisional parts, whose names are, and search asks the catalog which GTINs a name matches.
  */
 import { formatGtinDisplay, isValidGtin13, parseGtinInput } from "@checkin/gtin";
-import { catalogSettingsMessage, httpError, mapServiceErrors, parseBody, query } from "@checkin/component-kit";
+import { catalogSettingsMessage, httpError, mapServiceErrors, pageArgs, parseBody, query } from "@checkin/component-kit";
 import { z } from "zod";
 import type { Prisma } from "../generated/prisma/client";
 import { db } from "../lib/db";
 import { catalogHasActiveItem, catalogSearchGtins, getOrgId, getPrincipal, getServices, unlocatedWhere } from "../runtime";
 import type { InventoryRouteHandler } from "../contract";
-import { pageArgs, provisionalNames } from "./_shared";
+import { provisionalNames } from "./_shared";
 
 const include = { location: true, backstockLocation: true } as const;
 

@@ -147,6 +147,19 @@ export function query(req: Request): URLSearchParams {
   return new URL(req.url).searchParams;
 }
 
+/** `page` (1-based, default 1) and `limit` (1–200, default 50) from a list query; unparseable values take the default. */
+export function pageParams(sp: URLSearchParams): { page: number; limit: number } {
+  const page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
+  const limit = Math.min(200, Math.max(1, Number.parseInt(sp.get("limit") ?? "50", 10) || 50));
+  return { page, limit };
+}
+
+/** `pageParams` as Prisma skip/take. */
+export function pageArgs(sp: URLSearchParams): { skip: number; take: number } {
+  const { page, limit } = pageParams(sp);
+  return { skip: (page - 1) * limit, take: limit };
+}
+
 /**
  * What kind of failure an outside call met, which decides who acts and whether the item is
  * charged a try: `system` a service or our infrastructure is down, `connection` a credential
