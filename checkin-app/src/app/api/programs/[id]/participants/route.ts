@@ -8,7 +8,7 @@ import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { sendNotification } from "@/lib/notifications";
 import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
 import { deleteAndReleaseHold, type ExitOptions, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, ProgramCapacityError, withdrawParticipant } from "@/lib/program/capacity";
-import { checkProgramAge, isKnownAdult } from "@/lib/programAge";
+import { checkProgramAge, hasKnownAge, isKnownAdult } from "@/lib/programAge";
 import { hasHouseholdConflict, sharesHousehold } from "@/lib/conflictOfInterest";
 import { householdHasAdultLead, householdLeadship, householdLeadsWhere } from "@/lib/household/leads";
 import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
@@ -80,8 +80,10 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             return apiError("Forbidden: Not authorized to enroll this participant. Program leads cannot manually add participants.", 403);
         }
 
-        // While no lead of the household is a known adult, nobody in it enrolls anyone.
-        if (!basis && (isSelfEnrollment || leadRecord) && participantData
+        // While no lead of the household is a known adult, nobody in it enrolls anyone. An
+        // actor with no age on file is asked for it by the refusals below instead.
+        const actorAge = isSelfEnrollment ? participantData : leadRecord;
+        if (!basis && actorAge && hasKnownAge(actorAge) && participantData
             && !(await householdHasAdultLead(prisma, participantData.householdId, today))) {
             return apiError(NO_ADULT_LEAD_REFUSAL, 403);
         }

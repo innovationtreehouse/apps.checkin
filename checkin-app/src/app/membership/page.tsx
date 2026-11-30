@@ -50,6 +50,9 @@ export default function MembershipPage() {
   const isIntake = inStatus === "INTAKE";
   const isActive = state?.membershipStatus === "ACTIVE";
   const isRenewal = state?.process?.kind === "RENEWAL";
+  // A lead with no age on file may start: the application form asks for it.
+  const primary = state?.prefill.primaryParent;
+  const ownAgeUnknown = !!primary && !primary.dob && !primary.over25;
   // Steps whose every action is the lead's — household details, contract signing,
   // membership fee and checkout. Each backing route refuses a
   // non-lead, so rendering the controls for one would only produce a 403.
@@ -109,7 +112,7 @@ export default function MembershipPage() {
               family, then walk you through signing a contract, a background check, and payment. You
               can stop and resume anytime.
             </Text>
-            {state?.hasAdultLead === false ? (
+            {state?.hasAdultLead === false && !ownAgeUnknown ? (
               <Text c="dimmed">{NO_ADULT_LEAD_REFUSAL}</Text>
             ) : state?.isLead ? (
               <Button disabled={saving} loading={saving} onClick={startApplication}>Start application</Button>

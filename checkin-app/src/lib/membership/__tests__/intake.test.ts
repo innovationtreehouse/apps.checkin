@@ -123,6 +123,7 @@ describe('startIntake race guard', () => {
     describe('a household needs a lead known to be 18 or over', () => {
         it('a household whose only lead is under 18 is refused, and no application opens', async () => {
             underLock('NONE', []);
+            prisma.person.findUnique.mockResolvedValue({ ...user, dateOfBirth: new Date('2012-06-01'), isDeclaredAdult: false });
             mockPerson.findMany.mockResolvedValue([{ dateOfBirth: new Date('2012-06-01'), isDeclaredAdult: false }]);
 
             await expect(startIntake(1)).rejects.toMatchObject({
@@ -132,12 +133,22 @@ describe('startIntake race guard', () => {
             expect(txMembershipProcess.create).not.toHaveBeenCalled();
         });
 
-        it('a lead with no age on file does not count as an adult', async () => {
+        it('a lead of known age beside a lead with no age is refused: the one with no age does not count', async () => {
             underLock('NONE', []);
-            mockPerson.findMany.mockResolvedValue([{ dateOfBirth: null, isDeclaredAdult: false }]);
+            prisma.person.findUnique.mockResolvedValue({ ...user, dateOfBirth: new Date('2012-06-01'), isDeclaredAdult: false });
+            mockPerson.findMany.mockResolvedValue([{ dateOfBirth: new Date('2012-06-01'), isDeclaredAdult: false }, { dateOfBirth: null, isDeclaredAdult: false }]);
 
             await expect(startIntake(1)).rejects.toMatchObject({ code: 'no_adult_lead' });
             expect(txMembershipProcess.create).not.toHaveBeenCalled();
+        });
+
+        it('a caller with no age on file may start: the form asks for it', async () => {
+            underLock('NONE', []);
+            prisma.person.findUnique.mockResolvedValue({ ...user, dateOfBirth: null, isDeclaredAdult: false });
+            mockPerson.findMany.mockResolvedValue([{ dateOfBirth: null, isDeclaredAdult: false }]);
+            txMembershipProcess.create.mockResolvedValue({ id: 105 });
+
+            await expect(startIntake(1)).resolves.toEqual({ id: 105 });
         });
 
         it('a lead declared over 25 is an adult lead', async () => {
@@ -150,6 +161,7 @@ describe('startIntake race guard', () => {
 
         it('reads the leads of the caller\'s household', async () => {
             underLock('NONE', []);
+            prisma.person.findUnique.mockResolvedValue({ ...user, dateOfBirth: new Date('1985-03-01'), isDeclaredAdult: false });
             txMembershipProcess.create.mockResolvedValue({ id: 104 });
 
             await startIntake(1);
@@ -1015,10 +1027,32 @@ describe('submitIntake', () => {
         prisma.boardSettings.findUnique.mockResolvedValue(null);
         prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
         prisma.orgMembershipProcess.findUniqueOrThrow.mockResolvedValue({ id: 11, status: 'PENDING_EXTERNAL_ACTION' });
+        mockPerson.findMany.mockResolvedValue([{ dateOfBirth: null, isDeclaredAdult: true }]);
     });
+
+    afterEach(() => mockPerson.findMany.mockResolvedValue([]));
 
     afterAll(() => {
         prisma.$transaction.mockImplementation((cb: (tx: unknown) => unknown) => cb(tx));
+    });
+
+    it('refuses a household with no adult lead, and moves nothing on', async () => {
+        prisma.person.findUnique.mockResolvedValue({ ...inFlightUser, dateOfBirth: new Date('2012-06-01'), isDeclaredAdult: false });
+        mockPerson.findMany.mockResolvedValue([{ dateOfBirth: new Date('2012-06-01'), isDeclaredAdult: false }]);
+
+        await expect(submitIntake(1)).rejects.toMatchObject({ code: 'no_adult_lead' });
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('asks a caller with no age on file for theirs', async () => {
+        prisma.person.findUnique.mockResolvedValue({ ...inFlightUser, dateOfBirth: null, isDeclaredAdult: false });
+        mockPerson.findMany.mockResolvedValue([{ dateOfBirth: null, isDeclaredAdult: false }]);
+
+        await expect(submitIntake(1)).rejects.toMatchObject({
+            code: 'own_age_unknown',
+            message: 'Add your date of birth, or confirm you are over 25, before your household can apply.',
+        });
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
     });
 
     it('writes the status and its audit row in one transaction', async () => {

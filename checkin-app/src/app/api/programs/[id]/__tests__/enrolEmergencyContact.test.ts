@@ -254,12 +254,22 @@ describe("a household with no adult lead", () => {
         expect(db.programParticipant.create).not.toHaveBeenCalled();
     });
 
-    it("counts a lead with no age as no adult", async () => {
+    it("asks a lead with no age on file for theirs", async () => {
         db.person.findMany.mockResolvedValue([{ householdId: HOUSEHOLD, dateOfBirth: null, isDeclaredAdult: false }]);
         db.person.findFirst.mockResolvedValue({ id: LEAD.id, dateOfBirth: null, isDeclaredAdult: false });
         const res = await enrol(post({ participantId: CHILD }), params);
         expect(res.status).toBe(403);
-        expect((await res.json()).error).toBe(NO_ADULT_LEAD_REFUSAL);
+        expect((await res.json()).error).toMatch(/Add your date of birth/);
+        expect(db.programParticipant.create).not.toHaveBeenCalled();
+    });
+
+    it("asks a member with no age on file enrolling themselves for theirs", async () => {
+        db.person.findUnique.mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: false, householdId: HOUSEHOLD });
+        db.person.findFirst.mockResolvedValue(null);
+        const res = await enrol(post({ participantId: LEAD.id }), params);
+        expect(res.status).toBe(403);
+        expect((await res.json()).error).toMatch(/Add your date of birth/);
+        expect(db.programParticipant.create).not.toHaveBeenCalled();
     });
 
     it("leaves the Board's enrollment from outside the household unchanged", async () => {

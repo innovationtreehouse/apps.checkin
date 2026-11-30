@@ -123,7 +123,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
         <Center mt="xl">
           {!showEnrollmentSelection ? (
             <Group justify="center" wrap="wrap">
-              {session && program.viewerHasAdultLead === false ? (
+              {session && program.viewerHasAdultLead === false && !ageUnknown ? (
                 <Text c="dimmed" ta="center">{NO_ADULT_LEAD_REFUSAL}</Text>
               ) : session ? (
                 <Button size="md" onClick={startEnrollmentProcess} disabled={(isClosed && !canResume && !ageUnknown) || viewerIsYouth}>
