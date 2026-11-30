@@ -72,6 +72,8 @@ const ORACLES = [
     'membership-audit-reads.test.ts',
     'membership-ops-reads.test.ts',
     'membership-payment-routes.test.ts',
+    'my-activity-reads.test.ts',
+    'notifications-outreach-reads.test.ts',
     'payment-plans-strip.test.ts',
     'private-read-refusals.test.ts',
     'problems-dismiss-route.test.ts',

@@ -37,6 +37,8 @@ import * as membershipApplicationSynthetic from './membershipApplicationSyntheti
 import * as facilitySafetySynthetic from './facilitySafetySyntheticClassifications';
 import * as membershipAuditSynthetic from './membershipAuditSyntheticClassifications';
 import * as membershipPaymentSynthetic from './membershipPaymentSyntheticClassifications';
+import * as myActivitySynthetic from './myActivitySyntheticClassifications';
+import * as notificationsOutreachSynthetic from './notificationsOutreachSyntheticClassifications';
 import * as roleHolderSynthetic from './roleHolderSyntheticClassifications';
 import * as membershipOpsSynthetic from './membershipOpsSyntheticClassifications';
 import * as shopifyReadGenerated from './generated/shopify-read-classifications';
@@ -78,6 +80,8 @@ export const CLASSIFICATION_SOURCES = [
     { source: 'facility-safety-synthetic', classifications: facilitySafetySynthetic.classifications, relations: facilitySafetySynthetic.relations, marks: facilitySafetySynthetic.marks },
     { source: 'membership-audit-synthetic', classifications: membershipAuditSynthetic.classifications, relations: membershipAuditSynthetic.relations, marks: membershipAuditSynthetic.marks },
     { source: 'membership-payment-synthetic', classifications: membershipPaymentSynthetic.classifications, relations: membershipPaymentSynthetic.relations, marks: membershipPaymentSynthetic.marks },
+    { source: 'my-activity-synthetic', classifications: myActivitySynthetic.classifications, relations: myActivitySynthetic.relations, marks: myActivitySynthetic.marks },
+    { source: 'notifications-outreach-synthetic', classifications: notificationsOutreachSynthetic.classifications, relations: notificationsOutreachSynthetic.relations, marks: notificationsOutreachSynthetic.marks },
     { source: 'role-holder-synthetic', classifications: roleHolderSynthetic.classifications, relations: roleHolderSynthetic.relations, marks: roleHolderSynthetic.marks },
     { source: 'membership-ops-synthetic', classifications: membershipOpsSynthetic.classifications, relations: membershipOpsSynthetic.relations, marks: membershipOpsSynthetic.marks },
     { source: 'shopify-read', classifications: shopifyReadGenerated.classifications, relations: shopifyReadGenerated.relations, marks: shopifyReadGenerated.marks },
