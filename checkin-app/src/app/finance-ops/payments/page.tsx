@@ -5,7 +5,6 @@ import { Stack } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { clearError, errorMessage, HttpError, showError, showSuccess } from '@checkin/component-ui';
 import { api } from '@/lib/api';
-import { AlertBanner } from '@/components/admin/AlertBanner';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { FINANCE_TOOL_ROLES } from '@/lib/nav/sections/revenueOps';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
@@ -42,12 +41,14 @@ const isTerminal = (status: string) => status !== 'RUNNING';
 // The chip saying the daily check held the lease; a later check that runs clears it.
 const CHECK_HELD_KEY = 'payment-check-held';
 
+// The chip saying the problem rows didn't load; the next load that works clears it.
+const LOAD_FAILED_KEY = 'payment-problems-load-failed';
+
 export default function PaymentProblemsPage() {
   const { ready, loading: authLoading } = useRequireRole(FINANCE_TOOL_ROLES);
 
   const [rows, setRows] = useState<PaymentException[]>([]);
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState("");
   const [resolveOpened, { open: openResolve, close: closeResolve }] = useDisclosure(false);
   const [pendingResolve, setPendingResolve] = useState<PaymentException | null>(null);
   const [note, setNote] = useState("");
@@ -91,12 +92,13 @@ export default function PaymentProblemsPage() {
     .then(async (res) => {
       if (res.ok) {
         setRows(await res.json());
+        clearError(LOAD_FAILED_KEY);
       } else {
-        setMessage("Failed to load payment problems. You may not have access.");
+        showError("Failed to load payment problems. You may not have access.", { key: LOAD_FAILED_KEY });
       }
     })
     .catch(() => {
-      showError("Network error loading payment problems.");
+      showError("Network error loading payment problems.", { key: LOAD_FAILED_KEY });
     })
     .finally(() => {
       setLoading(false);
@@ -255,8 +257,6 @@ export default function PaymentProblemsPage() {
         onRunCheck={refreshProblems}
         onSync={triggerSync}
       />
-
-      <AlertBanner message={message} tone="error" />
 
       <PaymentProblemsTable
         rows={rows}

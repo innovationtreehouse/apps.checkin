@@ -26,6 +26,7 @@ const ORACLE_DIR = path.join(__dirname, '..', '..', 'src', 'security', '__tests_
 // Each entry is a model or route whose visibility nothing else asserts.
 const ORACLES = [
     'active-visitors-tombstone.test.ts',
+    'applications-with-no-year-route.test.ts',
     'budget-owner-strip.test.ts',
     'caller-context-no-id.integration.test.ts',
     'catalog-review-queue-admission.test.ts',
@@ -45,6 +46,7 @@ const ORACLES = [
     'expense-reimbursee-vendor-routes.test.ts',
     'expense-strip.test.ts',
     'expense-test-data-route.test.ts',
+    'facility-safety-reads.test.ts',
     'facility-visits-route.test.ts',
     'file-route.test.ts',
     'finance-tier.test.ts',
@@ -66,6 +68,7 @@ const ORACLES = [
     'mail-alias-routes.test.ts',
     'member-tier.test.ts',
     'membership-application-strip.test.ts',
+    'membership-audit-reads.test.ts',
     'payment-plans-strip.test.ts',
     'private-read-refusals.test.ts',
     'problems-dismiss-route.test.ts',

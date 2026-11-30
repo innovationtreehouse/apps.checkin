@@ -195,20 +195,20 @@ describe('Membership payment API', () => {
         expect(body.checkoutUrl).toBeUndefined();
     });
 
-    it('still serves a board member who is not a household lead', async () => {
+    it('refuses a board member who is not a household lead', async () => {
         asBoard(gateNonLeadId);
         const res = await PAYMENT(paymentReq());
-        expect(res.status).toBe(200);
-        expect((await res.json()).amountCents).toBe(10000);
+        expect(res.status).toBe(403);
+        expect((await res.json()).amountCents).toBeUndefined();
     });
 
-    it('still serves a sysadmin who is not a household lead', async () => {
+    it('refuses a sysadmin who is not a household lead', async () => {
         await prisma.person.update({ where: { id: gateNonLeadId }, data: { isSysadmin: true } });
         try {
             asUser(gateNonLeadId);
             const res = await PAYMENT(paymentReq());
-            expect(res.status).toBe(200);
-            expect((await res.json()).amountCents).toBe(10000);
+            expect(res.status).toBe(403);
+            expect((await res.json()).amountCents).toBeUndefined();
         } finally {
             await prisma.person.update({ where: { id: gateNonLeadId }, data: { isSysadmin: false } });
         }
