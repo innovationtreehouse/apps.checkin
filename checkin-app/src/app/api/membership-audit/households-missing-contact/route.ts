@@ -1,6 +1,7 @@
 import { leadMembersWhere } from "@/lib/household/leads";
 import prisma from "@/lib/prisma";
-import { handler } from "@/security/handler";
+import { logBackendError } from "@/lib/logger";
+import { handler, ApiResponseError } from "@/security/handler";
 import { findHouseholdsMissingValidContact } from "@/lib/emergencyContacts/service";
 
 export const dynamic = "force-dynamic";
@@ -12,8 +13,17 @@ export const dynamic = "force-dynamic";
  * only hydrates the ids it returns.
  */
 export const GET = handler("GET /api/membership-audit/households-missing-contact", async () => {
+    try {
+        return { MissingContactHousehold: await missingContactHouseholds() };
+    } catch (error) {
+        await logBackendError(error, "GET /api/membership-audit/households-missing-contact");
+        throw new ApiResponseError(500, "Internal Server Error");
+    }
+});
+
+async function missingContactHouseholds() {
     const ids = await findHouseholdsMissingValidContact();
-    if (ids.length === 0) return { MissingContactHousehold: [] };
+    if (ids.length === 0) return [];
 
     const households = await prisma.household.findMany({
         where: { id: { in: ids } },
@@ -28,7 +38,7 @@ export const GET = handler("GET /api/membership-audit/households-missing-contact
         orderBy: { name: "asc" },
     });
 
-    const result = households.map((h) => ({
+    return households.map((h) => ({
         id: h.id,
         name: h.name,
         leads: h.householdMembers.map((p) => ({
@@ -38,6 +48,4 @@ export const GET = handler("GET /api/membership-audit/households-missing-contact
             email: p.email,
         })),
     }));
-
-    return { MissingContactHousehold: result };
-});
+}

@@ -9,6 +9,7 @@ import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import prisma from '@/lib/prisma';
 import type { AuthenticatedUser } from '@/types/auth';
+import { logBackendError } from '@/lib/logger';
 import { getKeyVolunteerSelfStatus } from '@/lib/membership/keyVolunteer';
 import { householdQuestion } from '@/lib/household/joinQuestion';
 import { GET as bgAttestations } from '@/app/api/membership-audit/bg-attestations/route';
@@ -260,5 +261,16 @@ describe('caller-scoped reads ignore a request naming someone else', () => {
         expect(res.status).toBe(200);
         expect(await res.json()).toEqual({ trustedAdults: [] });
         expect(prisma.trustedAdult.findMany).not.toHaveBeenCalled();
+    });
+});
+
+describe('GET /api/membership-audit/households-missing-contact failure', () => {
+    it('logs the error and answers 500', async () => {
+        signedInAs({ ...member, isBoardMember: true });
+        jest.mocked(prisma.household.findMany).mockRejectedValueOnce(new Error('db down'));
+        const res = await get(missingContact, '/api/membership-audit/households-missing-contact');
+        expect(res.status).toBe(500);
+        expect(await res.json()).toEqual({ error: 'Internal Server Error' });
+        expect(logBackendError).toHaveBeenCalledWith(expect.any(Error), 'GET /api/membership-audit/households-missing-contact');
     });
 });
