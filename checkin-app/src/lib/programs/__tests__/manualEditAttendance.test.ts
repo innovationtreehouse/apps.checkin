@@ -105,6 +105,10 @@ it('records the arrival and departure source of a detached badged visit', async 
                 arrivedVia: 'SCANNER', departedVia: 'FACILITY_CLOSE',
                 associatedEventId: 5,
             },
+            newData: {
+                associatedEventId: null, type: 'lead_attendance_correction', status: 'Absent',
+                significance: { score: 0, flagged: false },
+            },
         })],
     });
 });
