@@ -12,6 +12,7 @@ const base: ProcessRow = {
   paidAt: null,
   attestations: [],
   requestedForHouseholdId: null,
+  requestedForHousehold: null,
   subjectPerson: null,
   orgMembership: null,
   notRenewing: false,
@@ -44,6 +45,7 @@ const unnamed = (id: number, householdId: number, extra: Partial<ProcessRow> = {
   status: "PENDING_BG_REVIEW",
   bgConsentAt: "2026-01-02T00:00:00.000Z",
   requestedForHouseholdId: householdId,
+  requestedForHousehold: { name: `Family ${householdId}`, householdMembers: [lead(householdId * 10 + 1)] },
   ...extra,
 });
 
@@ -147,15 +149,20 @@ describe("householdCheckStarted", () => {
 
 describe("processLabel", () => {
   it("names a review that names nobody for the household it was requested for", () => {
-    expect(processLabel(unnamed(5, 3), [application(1, 3), unnamed(5, 3)])).toBe("Family 3 — person not yet named");
+    expect(processLabel(unnamed(5, 3))).toBe("Family 3 — person not yet named");
   });
 
-  it("falls back to the household's number when its application is not listed", () => {
-    expect(processLabel(unnamed(5, 3), [application(1, 4)])).toBe("Household #3 — person not yet named");
+  it("names it for its household's leads when the household has no name", () => {
+    expect(processLabel(unnamed(5, 3, { requestedForHousehold: { name: null, householdMembers: [lead(31), lead(32), adult(33)] } })))
+      .toBe("Lead 31 & Lead 32 — person not yet named");
+  });
+
+  it("falls back to the household's number when its household is missing", () => {
+    expect(processLabel(unnamed(5, 3, { requestedForHousehold: null }))).toBe("Household #3 — person not yet named");
   });
 
   it("names a named review for its person", () => {
-    expect(processLabel(named(5, 31), [application(1, 3)])).toBe("Person 31");
+    expect(processLabel(named(5, 31))).toBe("Person 31");
   });
 });
 

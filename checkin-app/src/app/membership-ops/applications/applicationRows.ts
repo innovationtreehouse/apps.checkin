@@ -12,6 +12,10 @@ export interface Attestation {
   subjectPersonId: number | null;
   isMarkedVolunteerFamily: boolean;
 }
+export interface HouseholdView {
+  name: string | null;
+  householdMembers: Person[];
+}
 export interface ProcessRow {
   id: number;
   kind: string;
@@ -24,11 +28,12 @@ export interface ProcessRow {
   paidAt: string | null;
   attestations: Attestation[];
   requestedForHouseholdId: number | null;
+  requestedForHousehold: HouseholdView | null;
   subjectPerson: { id: number; name: string | null; householdId: number | null } | null;
   orgMembership: {
     householdId: number;
     isVolunteerFamily: boolean;
-    household: { name: string | null; householdMembers: Person[] } | null;
+    household: HouseholdView | null;
   } | null;
   // A renewal for the year its household has said it won't renew into.
   notRenewing: boolean;
@@ -121,20 +126,17 @@ export const releasable = (r: ProcessRow, rows: readonly ProcessRow[]) =>
 export const blockedCount = (rows: readonly ProcessRow[]) =>
   rows.filter((r) => r.status === "BLOCKED" && (r.kind === "PERSON_BG" || !r.orgMembership || releasable(r, rows))).length;
 
-const householdName = (householdId: number, hh: NonNullable<ProcessRow["orgMembership"]>["household"]) => {
+const householdName = (householdId: number, hh: HouseholdView | null) => {
   const parents = (hh?.householdMembers || []).filter((p) => p.isHouseholdLead).map((p) => p.name || p.email).filter(Boolean);
   return hh?.name || parents.join(" & ") || `Household #${householdId}`;
 };
 
 // A per-person process has no household; it is named for its subject person. A check
-// review naming nobody yet is named for the household it was requested for, read off
-// that household's own application row in `rows`.
-export const processLabel = (r: ProcessRow, rows: readonly ProcessRow[] = []) => {
+// review naming nobody yet is named for the household it was requested for.
+export const processLabel = (r: ProcessRow) => {
   if (!r.orgMembership && r.subjectPerson) return r.subjectPerson.name || `Person #${r.subjectPerson.id}`;
   if (!r.orgMembership && r.requestedForHouseholdId !== null) {
-    const householdId = r.requestedForHouseholdId;
-    const own = rows.find((h) => h.orgMembership?.householdId === householdId && h.orgMembership.household);
-    return `${householdName(householdId, own?.orgMembership?.household ?? null)} — person not yet named`;
+    return `${householdName(r.requestedForHouseholdId, r.requestedForHousehold)} — person not yet named`;
   }
   if (!r.orgMembership) return "Household #?";
   return householdName(r.orgMembership.householdId, r.orgMembership.household);
