@@ -35,8 +35,10 @@
  * Person's tiers. Its `orgMembership` is Prisma's OrgMembership.
  *
  * PeopleRosterYears — the `roster=years` mode: the membership years with a
- * settled process (`years`, counted from OrgMembershipProcess.status, so
- * `internal`) and the current one (`current`, from the `public` year boundary).
+ * settled process (`years`) and the current one (`current`, from the `public`
+ * year boundary). `years` holds only year labels, the same label as the badge
+ * year, so it is `public` like that year; OrgMembershipProcess.status keeps
+ * its own tier.
  *
  * Hand-authored, not generated: this describes an API response, not a table.
  * This is a security-boundary artifact — changes ship in a boundary PR.
@@ -94,7 +96,7 @@ export const classifications = {
     isHouseholdLead: "public",
   },
   PeopleRosterYears: {
-    years: "internal",
+    years: "public",
     current: "public",
   },
 } as const;

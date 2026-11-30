@@ -262,14 +262,14 @@ describe(SEARCH, () => {
         }
     });
 
-    it('gives operations the badge year, and keeps the roster years list from them', async () => {
+    it('gives operations the badge year and the roster years list', async () => {
         const roster = { people: [{ id: 20, name: 'Lee Rivera', nickname: 'Lee', year: '2026-2027' }] };
         const ops = await call(SEARCH, { isOperations: true }, { PeopleSearchPage: roster });
         expect(await ops.res.json()).toEqual(roster);
 
         const years = { years: ['2026-2027'], current: '2026-2027' };
         const opsYears = await call(SEARCH, { isOperations: true }, { PeopleRosterYears: years });
-        expect(await opsYears.res.json()).toEqual({ current: '2026-2027' });
+        expect(await opsYears.res.json()).toEqual(years);
         const boardYears = await call(SEARCH, { isBoardMember: true }, { PeopleRosterYears: years });
         expect(await boardYears.res.json()).toEqual(years);
     });
@@ -314,10 +314,11 @@ describe(SEARCH, () => {
         expect(await res.json()).toEqual(page);
     });
 
-    it('makes the derived role pills and badge year public, leaving their source columns as they are', () => {
+    it('makes the derived role pills, badge year and roster years public, leaving their source columns as they are', () => {
         for (const field of [...Object.keys(flags), 'year']) {
             expect([field, tierOf('PeopleSearchPerson', field)]).toEqual([field, 'public']);
         }
+        expect(tierOf('PeopleRosterYears', 'years')).toBe('public');
         for (const field of ['isSysadmin', 'isKeyholder', 'isBackgroundCheckReviewer']) {
             expect([field, tierOf('Person', field)]).toEqual([field, 'internal']);
         }
@@ -331,7 +332,6 @@ describe(SEARCH, () => {
         }
         expect(tierOf('PeopleSearchPerson', 'isMember')).toBe(tierOf('OrgMembership', 'status'));
         expect(tierOf('PeopleSearchPerson', 'leaderIneligibility')).toBe(tierOf('Person', 'lastBackgroundCheck'));
-        expect(tierOf('PeopleRosterYears', 'years')).toBe(tierOf('OrgMembershipProcess', 'status'));
         for (const field of ['id', 'name']) {
             expect([field, tierOf('PeopleSearchHousehold', field)]).toEqual([field, tierOf('Household', field)]);
         }
