@@ -8,13 +8,14 @@ below merges.
 When a family's store order is refunded, cancelled or disputed, the app writes
 down "this order's money went back" so that no later payment or background-check
 step can ever turn that order into an active membership or program place. The
-same note stops it even after the Board resolves the refund flag. Two more notes
-work the same way: "this refund's restocked seats have been settled for this
-program" and "this test order's seats have been given back for this program".
-Each must exist at most once, because the store resends its notifications and a
-second settlement would move stock a second time.
+same note stops it even after the Board resolves the refund flag. Three more
+notes work the same way: "this refund put these lines back in stock", "this
+refund's restocked seats have been settled for this program" and "this test
+order's seats have been given back for this program". Each must exist at most
+once, because the store resends its notifications and a second copy would move
+stock a second time.
 
-All three notes are rows in the general audit log, told apart by a label and
+All four notes are rows in the general audit log, told apart by a label and
 found by searching inside each row's free-form data. Nothing in the database
 stops a second copy. "Once" holds only because every writer first takes a
 named lock, searches, and inserts only if it found nothing. A future writer that
@@ -24,7 +25,7 @@ and no test fails until two notifications race in production.
 
 ## Objective
 
-Each of the three facts lives in its own table whose unique key is the thing
+Each of the four facts lives in its own table whose unique key is the thing
 that must happen once. A second insert of the same fact is refused by the
 database, whoever writes it and whether or not they took a lock. The one lock
 that also protects an ordering (a refund arriving while a payment activates)
@@ -34,13 +35,15 @@ stays, and the doc states exactly what ordering it keeps.
 
 - **Families and the Board:** no visible change. A refunded order still never
   activates; a resent refund still moves stock once.
-- **Code:** three small tables. Two of the three locks go away; the claim
+- **Code:** four small tables. The claim and restock-record locks go away; each
   becomes one insert that reports whether it won. The reversal lock stays,
   because uniqueness alone cannot order a refund against an activation that is
   still in flight (§3).
 - **Data:** the first migration copies every existing note the current code can
   see into the new tables, so the move is safe for whatever production already
   holds. Nothing is read from production to design it.
+- **Audit log:** once the move is complete, these facts are no longer written
+  to the audit log. The new tables are the record.
 - **Releases:** two. The first creates and fills the tables and runs both
   old and new bookkeeping side by side, so pods still running the previous
   release during the deploy drain stay correct. The second copies once more to
@@ -53,23 +56,19 @@ stays, and the doc states exactly what ordering it keeps.
 | Fact | Audit label | Written by | Read by | "Once" today |
 |---|---|---|---|---|
 | Order reversed | `ShopifyOrderReversal` | `recordReversal` (`finance/reconcile/exceptions.ts`) | `isOrderReversed` (payment, background-check settle, program activation, enrol-by-hand) | advisory lock class 3 on the order id, then JSON search on `newData.shopifyOrderId`, then insert |
-| Refund restock settled for a program | `ShopifyRefundSettlement` | `claimRefundSettlement` → `claimOnce` (`finance/reconcile/reversals.ts`) | only the claim itself | advisory lock class 2 on `"<refundId>:<programId>"`, then JSON search on `newData.key` + `secondaryAffectedEntity`, then insert |
+| Lines a refund restocked | `ShopifyRefundRestock` | `recordRestock` (`finance/reconcile/reversals.ts`) | `claimRecordedRestocks` (refusal of a reversed activation, test-order return) | advisory lock class 2 on `"restock:<refundId>"`, then JSON search on `newData.refundId`, then one row per line |
+| Refund restock settled for a program | `ShopifyRefundSettlement` | `claimRefundSettlement` → `claimOnce` | only the claim itself | advisory lock class 2 on `"<refundId>:<programId>"`, then JSON search on `newData.key` + `secondaryAffectedEntity`, then insert |
 | Test order's seats given back for a program | `ShopifyTestOrderStock` | `returnTestOrderStock` → `claimOnce` | the claim, and `testOrderStockReturned` | advisory lock class 2 on `"test-order:<order>:<programId>"`, same search |
-
-A fourth note, the per-refund record of which lines were restocked
-(`ShopifyRefundRestock`, written by `recordRestock`), uses the same
-lock-search-insert pattern. It is not in the G9 finding; question Q1 asks whether
-it moves too.
 
 Ordinary history reads of the audit log (who spent a seat, what a membership
 did) are real audit reads and stay as they are.
 
 ## 2. The tables
 
-All three are internal bookkeeping with no route reading them. Every field is
-`/// @sensitivity:internal`. None carries a foreign key: a note must outlive what
-it names, as the audit row did, and the copy (§5) must never fail on a program or
-order that no longer exists.
+All four are internal bookkeeping with no route reading them. Every field is
+`/// @sensitivity:internal`. None points at a program, order or person by
+foreign key: a note must outlive what it names, as the audit row did, and the
+copy (§5) must never fail on a program or order that no longer exists.
 
 ```prisma
 /// An order whose money went back. Once a row exists, no payment or clearance
@@ -78,6 +77,26 @@ model OrderReversal {
   shopifyOrderId String   @id
   kind           String?  // first reversal kind seen; null only on a copied row that named none
   recordedAt     DateTime @default(now())
+}
+
+/// A refund that put store lines back in stock, recorded once per refund.
+model RefundRestock {
+  refundId      String              @id
+  orderLegacyId String
+  recordedAt    DateTime            @default(now())
+  lines         RefundRestockLine[]
+  @@index([orderLegacyId])
+}
+
+/// One restocked line of a refund. A refund can restock the same variant on
+/// two lines that name different children, so lines have no natural key.
+model RefundRestockLine {
+  id        Int           @id @default(autoincrement())
+  refundId  String
+  variantId String
+  quantity  Int
+  refund    RefundRestock @relation(fields: [refundId], references: [refundId], onDelete: Cascade)
+  @@index([refundId])
 }
 
 /// A refund's restocked seats, settled once per program.
@@ -98,9 +117,13 @@ model TestOrderStockReturn {
 ```
 
 The unique keys are the primary keys: `OrderReversal` on `shopifyOrderId`,
-`RefundRestockSettlement` on `(refundId, programId)`, `TestOrderStockReturn` on
-`(orderLegacyId, programId)`. `testOrderStockReturned(order, program)` becomes a
-primary-key lookup instead of a JSON search.
+`RefundRestock` on `refundId`, `RefundRestockSettlement` on
+`(refundId, programId)`, `TestOrderStockReturn` on `(orderLegacyId, programId)`.
+A refund's lines are written in the same transaction as its `RefundRestock` row
+and only when that row was newly inserted, so the header's key makes the whole
+set of lines once-only. `testOrderStockReturned(order, program)` becomes a
+primary-key lookup, and `claimRecordedRestocks` reads lines by the indexed
+`orderLegacyId` instead of a JSON search.
 
 `kind` keeps today's behaviour: the first reversal recorded on an order wins, a
 later chargeback on a refunded order adds nothing. No reader uses `kind`; it is
@@ -108,7 +131,7 @@ there for a person reading the table.
 
 ## 3. Insert-once, and the one lock that stays
 
-### 3.1 The two claims: the lock goes
+### 3.1 The claims and the restock record: the lock goes
 
 A claim is one statement:
 
@@ -127,6 +150,10 @@ on the first's uncommitted row. If the first commits, the second inserts
 nothing; if the first rolls back, the second inserts. That is the whole job the
 advisory lock and the search did, now done by the index. A writer that forgets
 any lock cannot duplicate.
+
+Recording a refund's restocked lines is the same insert on `RefundRestock`,
+followed in the same transaction by `createMany` of its lines only when the
+header insert returned 1.
 
 What the lock never did and this does not do either: the claim is taken before
 the stock moves, so a crash between the two loses the settlement rather than
@@ -189,14 +216,14 @@ same time as A. After the second release:
 | Step | A (payment) | D1 (refund 900) | D2 (refund 900, redelivered) |
 |---|---|---|---|
 | 1 | takes program 7's stock lock, takes order 5001's reversal lock, finds no `OrderReversal` row | | |
-| 2 | | records the restocked lines of refund 900; calls `recordReversal`: waits on 5001's lock | records nothing new for refund 900; waits on 5001's lock |
+| 2 | | inserts `RefundRestock(900)`, 1 row, and its line; calls `recordReversal`: waits on 5001's lock | `RefundRestock(900)` insert waits on D1's row, then 0 rows: no lines written; waits on 5001's lock |
 | 3 | marks child 42 ACTIVE with order 5001; commits; lock released | | |
 | 4 | | gets the lock; inserts `OrderReversal(5001, REFUND)`, 1 row; commits | gets the lock; insert hits the key, 0 rows; commits |
 | 5 | | finds child 42's place on order 5001; raises REFUND for the Board | same lookup; the flag upsert finds D1's row, nothing new |
 | 6 | | inserts `RefundRestockSettlement(900, 7)`, 1 row: takes the restocked seat back off sale (−1) | same insert waits on D1's uncommitted row, then 0 rows: skips |
 
-Stock moved once, one flag was raised, and child 42 stays enrolled under the
-flag until the Board decides, as today.
+Stock moved once, the refund's line was recorded once, one flag was raised, and
+child 42 stays enrolled under the flag until the Board decides, as today.
 
 If instead D1 reaches step 4 before A's check, A finds the `OrderReversal` row
 and refuses. Its refusal path records the reversal again (0 rows), raises
@@ -216,11 +243,17 @@ once.
 The first migration creates the tables and copies every existing note the
 current code would see. "Would see" is exact: the copy matches on the same
 fields today's searches match on, so the move neither unblocks an order nor
-blocks a new one.
+blocks a new one, and counts the same restocked seats.
 
 - `OrderReversal`: audit rows labelled `ShopifyOrderReversal` whose
   `newData.shopifyOrderId` is a JSON string. `kind` from `newData.kind` (null if
   absent), `recordedAt` from the row's timestamp. Earliest row per order wins.
+- `RefundRestock` and `RefundRestockLine`: rows labelled `ShopifyRefundRestock`
+  whose `newData` has string `refundId`, `orderLegacyId` and `variantId` and a
+  numeric `quantity` (the rows `claimRecordedRestocks` parses today). One
+  `RefundRestock` per refund id, taking `orderLegacyId` and `recordedAt` from its
+  earliest row; one `RefundRestockLine` per audit row, so a refund's seat total
+  is the same sum today's reader takes.
 - `RefundRestockSettlement`: rows labelled `ShopifyRefundSettlement`. The
   program is `secondaryAffectedEntity`; the refund id is `newData.key` with its
   trailing `:<programId>` removed. Rows whose key does not end that way are ones
@@ -230,13 +263,16 @@ blocks a new one.
   `test-order:` prefix and the trailing `:<programId>` removed. Same rule for
   keys that do not parse.
 
-Each copy is `INSERT ... SELECT DISTINCT ON (<key>) ... ORDER BY <key>, id ON
-CONFLICT DO NOTHING`, so it tolerates duplicates already in the audit log
-(keeping the earliest) and can run again safely. The migration is wrapped in
-`BEGIN; ... COMMIT;`, has no destructive step, and needs no row counts from
-production. `migration-safety.yml` applies it to a populated database; an
-integration test in the implementation PR inserts legacy audit rows of each kind
-(including a malformed key and a duplicate) and asserts what the copy produces.
+Each keyed copy is `INSERT ... SELECT DISTINCT ON (<key>) ... ORDER BY <key>, id
+ON CONFLICT DO NOTHING`, so it tolerates duplicates already in the audit log
+(keeping the earliest) and can run again safely. Restock lines are copied only
+for refunds whose `RefundRestock` row the same statement run inserted, so a
+second run adds no lines. The migration is wrapped in `BEGIN; ... COMMIT;`, has
+no destructive step, and needs no row counts from production.
+`migration-safety.yml` applies it to a populated database; an integration test
+in the implementation PR inserts legacy audit rows of each kind (including a
+malformed key and a duplicate) and asserts what the copy produces, including
+that running it twice changes nothing.
 
 ## 6. Release order
 
@@ -246,17 +282,20 @@ the audit-log bookkeeping. They read it, and they write only to it.
 
 ### Release 1: expand, copy, run both
 
-Migration: create the three tables and run the §5 copy.
+Migration: create the four tables and run the §5 copy.
 
-Code, for each of the three facts:
+Code, for each of the four facts:
 
 - **Read** (`isOrderReversed`, `testOrderStockReturned`): true if the new table
-  has the row **or** the audit log has the old note.
+  has the row **or** the audit log has the old note. `claimRecordedRestocks`
+  reads the order's refunds from `RefundRestock` and adds any refund found only
+  in the audit log, so a refund present in both counts once.
 - **Claim / record**: in one transaction, take the same advisory lock as today
-  (class 3 for a reversal, class 2 for a claim); if the audit log already has the
-  old note, the fact is already recorded; otherwise insert into the new table
-  with `skipDuplicates` and, if that inserted a row, also write the audit row
-  exactly as today. A claim is won only when the new-table insert returned 1.
+  (class 3 for a reversal, class 2 for a claim or a restock record); if the audit
+  log already has the old note, the fact is already recorded; otherwise insert
+  into the new table with `skipDuplicates` and, if that inserted a row, also
+  write the audit row(s) exactly as today. A claim is won only when the
+  new-table insert returned 1.
 
 Why each piece is needed during the drain:
 
@@ -283,12 +322,13 @@ tables themselves, so nothing is missed.
 Code deleted:
 
 - the audit-log searches: `ledgerRow` in `exceptions.ts`, the `auditLog.findFirst`
-  in `claimOnce` and in `testOrderStockReturned`;
-- the advisory lock in `claimOnce` and, with it, `REFUND_SETTLEMENT_ADVISORY_CLASS`
-  (unless Q1 leaves the restock record on the audit log, which still uses it);
-- the audit-row writes for the three labels, if Q2 is answered "stop";
-- the label constants `REVERSAL_LEDGER_TABLE`, `REFUND_SETTLEMENT_TABLE`,
-  `TEST_ORDER_STOCK_TABLE`;
+  in `claimOnce`, `recordRestock` and `testOrderStockReturned`, the
+  `auditLog.findMany` and `restockRow` parser in `claimRecordedRestocks`;
+- the advisory locks in `claimOnce` and `recordRestock`, and with them
+  `REFUND_SETTLEMENT_ADVISORY_CLASS`;
+- the audit-row writes for all four labels;
+- the label constants `REVERSAL_LEDGER_TABLE`, `REFUND_RESTOCK_TABLE`,
+  `REFUND_SETTLEMENT_TABLE`, `TEST_ORDER_STOCK_TABLE`;
 - test clean-up that deletes audit rows by these labels
   (`membershipRefundGate`, `programRefundGate`, `programRefundRace`,
   `reconcile`, `paidBeforeSigning`, `paidBlockResume`,
@@ -305,69 +345,19 @@ nothing.
 
 - Concurrent claims of one key with no lock taken: exactly one wins (replaces
   the lock-based concurrency tests for claims).
+- Two concurrent records of one refund's restocked lines with no lock taken:
+  one `RefundRestock` row and one set of lines.
 - The existing reversal-vs-activation race tests stay and keep passing with the
   lock; one asserts two concurrent `recordReversal` calls leave one row.
 - Release 1 only: a fact present only as a legacy audit row is honoured by every
-  read and claim.
+  read and claim, and a refund present in both places counts its seats once.
 - The copy test from §5.
 - The source guard: only `recordReversal` writes `OrderReversal`.
 
-## Open questions
+## Decisions
 
-| # | Question | Recommendation |
-|---|---|---|
-| Q1 | Does the refund-restock record move too? | Yes, same releases |
-| Q2 | After release 2, do the three facts keep writing an audit row as history? | Stop |
-| Q3 | Two releases, or one? | Two |
-
-### Q1. Move the refund-restock record as well?
-
-`recordRestock` keeps, per refund, the lines the refund put back in stock, so an
-activation that arrives later can take those seats back off sale. It uses the
-same lock-search-insert pattern under lock class 2, keyed on the refund id. It
-was not named in G9, but it has the same weakness: two deliveries of refund 900
-that both skip the lock would record its lines twice, and
-`claimRecordedRestocks` would then count the restocked seats twice.
-
-Its shape differs. One refund has several lines, and the same variant can appear
-on two lines that name different children, so the unique key cannot be per
-line. It would be a `RefundRestock` row unique on `refundId`, holding the lines
-(as rows of a child table or a JSON column), written with the same
-insert-once.
-
-- **A. Move it in the same two releases (recommended).** Lock class 2 then
-  disappears entirely in release 2, and every once-only fact in this area is a
-  database guarantee.
-- **B. Leave it on the audit log.** Smaller change; lock class 2 stays for this
-  one writer, and the weakness G9 names stays for it.
-
-### Q2. Keep writing the audit rows after release 2?
-
-Release 1 must write them (§6). After release 2 nothing reads them. Each is a
-system-actor row with no person's action behind it and an affected entity of 0
-for a reversal; the new table already records when the fact was first seen.
-
-- **A. Stop (recommended).** The new tables are the record. A person auditing a
-  refund still has the Board's PaymentException row and its resolution.
-- **B. Keep writing them.** The audit log keeps one place to see every system
-  step, at the cost of a second write that nothing checks.
-
-Example: refund 900 settles program 7. Under A, the trace is the
-`RefundRestockSettlement(900, 7)` row plus the stock change. Under B there is
-also an audit row labelled `ShopifyRefundSettlement` with the same content.
-
-### Q3. Two releases, or one?
-
-The store has not issued a refund in production, so the reversal and settlement
-notes may not exist there yet. Test orders and cancellations may. With one
-release, the code would read only the new tables from the start; any note a
-draining previous-release pod writes during the deploy, a few minutes long,
-would be invisible.
-
-- **A. Two releases (recommended).** Correct for any data and any timing, at the
-  cost of one release of dual-read code. Does not depend on a fact about
-  production that may have changed by the time this ships.
-- **B. One release.** Simpler. A refund or test order arriving during the drain
-  and handled by an old pod could be settled again by a new pod on redelivery,
-  or a reversal recorded by an old pod could fail to block an activation on a new
-  pod until the nightly pass flags it.
+| # | Decision |
+|---|---|
+| D1 | The refund-restock record moves with the other three facts, in the same two releases. [Decision — Owner] |
+| D2 | After release 2, none of the four facts writes an audit row; the new tables are the record. [Decision — Owner] |
+| D3 | The move ships in two releases, so it is correct for any data and any timing during the deploy drain. [Decision — Owner] |
