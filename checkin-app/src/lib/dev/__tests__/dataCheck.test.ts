@@ -181,7 +181,8 @@ describe("runDevDataCheck linked-record traversal", () => {
                 const rows = TABLES[table].filter((r) => ids!.includes(r[where] as number));
                 if (sql.includes("count(*)")) return [{ n: rows.length }];
                 const column = /DISTINCT "(\w+)"/.exec(sql)![1];
-                const reached = rows.map((r) => r[column]).filter((v) => v !== null);
+                const notNull = new RegExp(`"${column}" IS NOT NULL`).test(sql);
+                const reached = rows.map((r) => r[column]).filter((v) => !notNull || v !== null);
                 return [...new Set(reached)].map((id) => ({ id: String(id) }));
             }),
         };
