@@ -81,7 +81,7 @@ export async function unentitledMemberCodeUse(
         where: {
             programId,
             personId: { in: personIds },
-            OR: [{ status: "PENDING" }, ...(shopifyOrderId ? [{ shopifyOrderId }] : [])],
+            OR: [{ status: "PENDING" }, { status: { in: ["ACTIVE", "WITHDRAWN"] }, shopifyOrderId: shopifyOrderId ?? { in: [] } }],
         },
         select: { personId: true, person: { select: { householdId: true } } },
     });

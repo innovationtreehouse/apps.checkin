@@ -45,10 +45,6 @@ const ALLOWLIST: Record<string, string> = {
     'lib/finance/matchAudit.ts': 'Order-match audit: a historical report over which orders claimed which enrollments. A withdrawn row still claimed its order.',
     'app/api/finance-ops/s-read/match-audit/track/route.ts': 'Order-claim check: "has any enrollment claimed this order". A withdrawn row still holds its order; filtering it would report the order unmatched.',
 
-    // ── an OR whose second arm reaches rows outside the enrolled statuses ────
-    'lib/programs/memberDiscountCode.ts': 'Member-code entitlement check: its OR arm on shopifyOrderId finds the rows this order already stamped, so a redelivered order still matches them after they leave PENDING.',
-    'lib/programs/events.ts': 'Attendance correction: its OR arm on endedAt finds a person withdrawn after the session began, who was enrolled when it ran.',
-
     // ── sweeps that must see every row ────────────────────────────────────────
     'lib/lifecycleDrift.ts': 'Invariant scanner and auto-heal over every enrollment row. It must see a WITHDRAWN row to check the invariants on it.',
 

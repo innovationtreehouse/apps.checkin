@@ -251,7 +251,7 @@ export async function manualEditAttendance(
         const [enrolled, volunteering] = await Promise.all([
             // Someone who has withdrawn stays correctable for sessions that started before they left.
             prisma.programParticipant.findFirst({
-                where: { programId: event.programId, personId: targetId, OR: [ENROLLED_PARTICIPANT, { endedAt: { gt: event.startAt } }] },
+                where: { programId: event.programId, personId: targetId, OR: [ENROLLED_PARTICIPANT, { status: "WITHDRAWN", endedAt: { gt: event.startAt } }] },
                 select: { personId: true },
             }),
             prisma.programVolunteer.findFirst({ where: { programId: event.programId, personId: targetId }, select: { personId: true } }),

@@ -135,7 +135,7 @@ describe("unentitledMemberCodeUse", () => {
         expect(participants).toHaveBeenCalledWith(
             expect.objectContaining({
                 where: expect.objectContaining({
-                    OR: [{ status: "PENDING" }, { shopifyOrderId: "ord-1" }],
+                    OR: [{ status: "PENDING" }, { status: { in: ["ACTIVE", "WITHDRAWN"] }, shopifyOrderId: "ord-1" }],
                 }),
             }),
         );
@@ -149,11 +149,15 @@ describe("unentitledMemberCodeUse", () => {
         expect(await unentitledMemberCodeUse(42, [1], ["PRG42-ABCD1234"], "ord-1")).toBe(false);
     });
 
-    it("with no order id the intersect keeps only the PENDING arm", async () => {
+    it("with no order id the order-id arm matches no row", async () => {
         settledThrough.mockResolvedValue(false);
         await unentitledMemberCodeUse(42, [1], ["PRG42-ABCD1234"], null);
         expect(participants).toHaveBeenCalledWith(
-            expect.objectContaining({ where: expect.objectContaining({ OR: [{ status: "PENDING" }] }) }),
+            expect.objectContaining({
+                where: expect.objectContaining({
+                    OR: [{ status: "PENDING" }, { status: { in: ["ACTIVE", "WITHDRAWN"] }, shopifyOrderId: { in: [] } }],
+                }),
+            }),
         );
     });
 

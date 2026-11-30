@@ -15,7 +15,7 @@ interface EnrollmentRow {
 }
 
 interface GuardWhere {
-    OR: [{ status: { not: string } }, { endedAt: { gt: Date } }];
+    OR: [{ status: { not: string } }, { status: string; endedAt: { gt: Date } }];
 }
 
 let enrollment: EnrollmentRow | null;
@@ -56,7 +56,7 @@ beforeEach(() => {
         if (!enrollment) return null;
         const [enrolled, leftAfter] = where.OR;
         const matches = enrollment.status !== enrolled.status.not
-            || (enrollment.endedAt !== null && enrollment.endedAt > leftAfter.endedAt.gt);
+            || (enrollment.status === leftAfter.status && enrollment.endedAt !== null && enrollment.endedAt > leftAfter.endedAt.gt);
         return matches ? { personId: 2 } : null;
     });
 });
