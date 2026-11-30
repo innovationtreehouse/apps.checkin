@@ -34,7 +34,9 @@ await recordIncident(prisma, {
 ## Database setup
 
 This package **owns its own migrations**, separate from `s-ingest-core`. It points at
-`MONITORING_DATABASE_URL` (a different database from any watched service).
+`MONITORING_DATABASE_URL` (a different database from any watched service). Each
+environment (dev, prod, ...) has its own monitoring database and its own
+`MONITORING_DATABASE_URL` secret; environments never share one.
 
 ```bash
 cp .env.example .env          # set MONITORING_DATABASE_URL
