@@ -287,7 +287,9 @@ describe('Registry route admission gates', () => {
                     : programId,
         );
         const valueFor = (name: string) => (name === 'personId' ? String(otherPersonId) : idValue);
-        const url = `http://localhost${plan.routePath.replace(/\[(\w+)\]/g, (_, name: string) => valueFor(name))}`;
+        // The merge preview answers 400 without the two people it compares.
+        const query = plan.endpoint === 'GET /api/membership-ops/participants/merge/analyze' ? `?a=${plainUser.id}&b=${otherPersonId}` : '';
+        const url = `http://localhost${plan.routePath.replace(/\[(\w+)\]/g, (_, name: string) => valueFor(name))}${query}`;
         const hasParams = /\[(\w+)\]/.test(plan.routePath);
         const ctx = hasParams
             ? { params: Promise.resolve(Object.fromEntries(

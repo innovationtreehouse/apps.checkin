@@ -24,6 +24,7 @@ import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
 import { householdCheckStandings } from "@/lib/membership/checkStanding";
 import { noteStands } from "@/lib/membership/notRenewing";
 import { orgToday } from "@/lib/appSettings";
+import { handler, ApiResponseError } from "@/security/handler";
 
 export const dynamic = 'force-dynamic';
 
@@ -41,9 +42,9 @@ function withFlatContact<T extends { emergencyContacts: { name: string; phone: s
     return { ...rest, emergencyContactName: primary?.name ?? null, emergencyContactPhone: primary?.phone ?? null };
 }
 
-export const GET = withAuth(
-    { roles: ['isSysadmin', 'isBoardMember'] },
-    async (req) => {
+export const GET = handler(
+    'GET /api/membership-ops/households',
+    async ({ req }) => {
         try {
             const url = new URL(req.url);
             const id = url.searchParams.get('id');
@@ -81,7 +82,7 @@ export const GET = withAuth(
                         },
                     }
                 }));
-                if (!household) return NextResponse.json({ household: null });
+                if (!household) return { OpsHouseholdsPage: { household: null } };
                 const householdLeads = household.householdMembers.filter(p => p.isHouseholdLead).map(p => ({ personId: p.id }));
 
                 // ONE settings read serves the derived valid-until and the BG "valid until" calc below.
@@ -144,7 +145,7 @@ export const GET = withAuth(
                     signerName: signer?.name?.trim() || signer?.email || null,
                 };
 
-                return NextResponse.json({
+                return { OpsHouseholdsPage: {
                     signing,
                     household: {
                         ...withFlatContact(household),
@@ -153,7 +154,7 @@ export const GET = withAuth(
                         bgValidUntil: householdBgValidUntil,
                     },
                     validUntil: household.orgMembership?.status === "ACTIVE" && detailCycle ? coveredThrough(detailCycle, detailSettled) : null,
-                });
+                } };
             }
 
             // A bare number searches ids too — the household's own, and any member's,
@@ -257,14 +258,14 @@ export const GET = withAuth(
                 ? membershipYearLabel(liveYear)
                 : null;
 
-            return NextResponse.json({
+            return { OpsHouseholdsPage: {
                 households: withGrantable,
                 grantYears: grantableYears(settings?.orgMembershipYearBoundary, today),
                 renewalProductMissing,
-            });
+            } };
         } catch (error) {
             logger.error("Failed to fetch households:", error);
-            return apiError("Failed to fetch households", 500);
+            throw new ApiResponseError(500, "Failed to fetch households");
         }
     }
 );
