@@ -77,6 +77,12 @@ the Vitest tier (`package-tests` job) as separate path-filtered lanes. Jest's
 `rootDir` is `checkin-app/`, so it never collects a sibling workspace's
 `.test.ts` — a Vitest file cannot leak into the Jest run.
 
+Finance libraries (`income`, `expense`, `receipt`, `bulk-donation`,
+`workflow-mapping`, `quickbooks`, `money`) keep at least 85% of their non-page
+lines covered, measured with the database tier on: `package-tests` runs each
+one's `test:ci` (`vitest run --coverage`), and its `vitest.config.ts`
+threshold fails the job below the floor.
+
 ## Local testing for agents
 
 Locally, run `npm run test:affected` from the repo root and nothing broader. It
