@@ -400,7 +400,8 @@ defineRoute({
     envelope: 'processes',
     // Bag: { MembershipApplicationRow } with attestations (BackgroundCheckAttestation),
     // subjectPerson (Person), membership (OrgMembership → household Household →
-    // householdMembers Person, leads flagged isHouseholdLead).
+    // householdMembers Person, leads flagged isHouseholdLead), and a person-level
+    // review's requestedForHousehold (Household, same shape).
     returns: ['MembershipApplicationRow', 'BackgroundCheckAttestation', 'OrgMembership', 'Household', 'Person'],
     orderedView: [
         ['isSysadmin',    ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public']],
