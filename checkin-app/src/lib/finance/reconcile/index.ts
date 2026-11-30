@@ -77,7 +77,7 @@ const RECONCILE_LEASE_MS = 15 * 60_000;
  */
 const CURSOR_HOLD_BACK_MS = 5 * 60_000;
 
-/** CHECK_FAILED rows within the window, resolved ones included, at which the check counts as broken and stops. */
+/** Orders with a CHECK_FAILED row within the window, resolved ones included, at which the check counts as broken and stops. */
 const CHECK_FAILED_LIMIT = 3;
 const CHECK_FAILED_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
@@ -174,7 +174,7 @@ async function reconcilePass(): Promise<{ result: ReconcileResult; advanceTo: mi
     // and every later run stops there until it is fixed.
     let stopped = false;
     let failed = 0;
-    let recentFailures: number | null = null;
+    let failedOrders: Set<string> | null = null;
     for (const order of orders) {
         const orderId = order.legacyId ?? order.orderGid;
         try {
@@ -184,11 +184,19 @@ async function reconcilePass(): Promise<{ result: ReconcileResult; advanceTo: mi
         } catch (e) {
             logger.error(`[reconcile] forward pass failed for order ${orderId}:`, e);
             failed++;
-            recentFailures ??= await prisma.paymentException.count({
-                where: { kind: "CHECK_FAILED", detectedAt: { gte: new Date(Date.now() - CHECK_FAILED_WINDOW_MS) } },
-            });
-            if (recentFailures + failed >= CHECK_FAILED_LIMIT) {
-                await raisePaymentException("CHECK_STOPPED", { shopifyOrderId: orderId, evidence: errorSummary(e) });
+            // Counted by order, so an order read again before the cursor passes it counts once.
+            failedOrders ??= new Set(
+                (
+                    await prisma.paymentException.findMany({
+                        where: { kind: "CHECK_FAILED", detectedAt: { gte: new Date(Date.now() - CHECK_FAILED_WINDOW_MS) } },
+                        select: { shopifyOrderId: true },
+                    })
+                ).flatMap((row) => (row.shopifyOrderId ? [row.shopifyOrderId] : [])),
+            );
+            failedOrders.add(orderId);
+            if (failedOrders.size >= CHECK_FAILED_LIMIT) {
+                // Reopens a resolved row, so a check that is still stopped is never hidden.
+                await raisePaymentException("CHECK_STOPPED", { shopifyOrderId: orderId, evidence: errorSummary(e), reopen: true });
                 stopped = true;
                 break;
             }

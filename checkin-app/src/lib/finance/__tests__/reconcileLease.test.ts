@@ -12,7 +12,7 @@ const ordersSyncedAfter = jest.fn();
 const mirrorNow = jest.fn();
 const forwardMembership = jest.fn();
 const reconcileReversals = jest.fn();
-const checkFailedCount = jest.fn();
+const checkFailedRows = jest.fn();
 
 jest.mock("@/lib/prisma", () => {
     const boardSettings = {
@@ -21,7 +21,7 @@ jest.mock("@/lib/prisma", () => {
     };
     return {
         __esModule: true,
-        default: { boardSettings, paymentException: { count: () => checkFailedCount() }, $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn({ boardSettings }) },
+        default: { boardSettings, paymentException: { findMany: () => checkFailedRows() }, $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn({ boardSettings }) },
     };
 });
 jest.mock("@/lib/shopifyRead/client", () => ({
@@ -51,7 +51,7 @@ beforeEach(() => {
     mirrorNow.mockResolvedValue(NOW);
     ordersSyncedAfter.mockResolvedValue([synced(1, NEW)]);
     reconcileReversals.mockResolvedValue(0);
-    checkFailedCount.mockResolvedValue(0);
+    checkFailedRows.mockResolvedValue([]);
 });
 
 describe("runReconcile lease", () => {
@@ -158,7 +158,7 @@ describe("runReconcile cursor", () => {
         const at = minutesBeforeNow(30);
         ordersSyncedAfter.mockResolvedValue([synced(1, at), synced(2, at), synced(3, at)]);
         forwardMembership.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("boom"));
-        checkFailedCount.mockResolvedValue(2);
+        checkFailedRows.mockResolvedValue([{ shopifyOrderId: "old-1" }, { shopifyOrderId: "old-2" }]);
         const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
 
         expect((await runReconcile()).failed).toBe(1);

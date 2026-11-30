@@ -15,12 +15,13 @@ const raisePaymentException = jest.fn();
 
 interface StoredException {
     kind: string;
+    shopifyOrderId: string;
     status: "OPEN" | "RESOLVED";
     detectedAt: Date;
 }
 let stored: StoredException[] = [];
 
-interface CountArgs {
+interface FindManyArgs {
     where: { kind: string; detectedAt: { gte: Date }; status?: { not: string } };
 }
 
@@ -30,8 +31,10 @@ jest.mock("@/lib/prisma", () => {
         findUnique: (...a: unknown[]) => findUnique(...a),
     };
     const paymentException = {
-        count: async ({ where }: CountArgs) =>
-            stored.filter((r) => r.kind === where.kind && r.detectedAt >= where.detectedAt.gte && r.status !== where.status?.not).length,
+        findMany: async ({ where }: FindManyArgs) =>
+            stored
+                .filter((r) => r.kind === where.kind && r.detectedAt >= where.detectedAt.gte && r.status !== where.status?.not)
+                .map((r) => ({ shopifyOrderId: r.shopifyOrderId })),
     };
     return {
         __esModule: true,
@@ -106,12 +109,12 @@ describe("reconcile CHECK_FAILED budget", () => {
     });
 
     it("stops at the third failure in 7 days with one CHECK_STOPPED, no CHECK_FAILED for it and the cursor held", async () => {
-        stored = [{ kind: "CHECK_FAILED", status: "OPEN", detectedAt: daysAgo(2) }];
+        stored = [{ kind: "CHECK_FAILED", shopifyOrderId: "old-1", status: "OPEN", detectedAt: daysAgo(2) }];
         batch([1, 2, 3]);
 
         expect(await runReconcile()).toMatchObject({ failed: 2, reversalsRaised: 0 });
         expect(raised("CHECK_FAILED")).toEqual([["CHECK_FAILED", expect.objectContaining({ shopifyOrderId: "1" })]]);
-        expect(raised("CHECK_STOPPED")).toEqual([["CHECK_STOPPED", { shopifyOrderId: "2", evidence: "StuckOrderError P2028" }]]);
+        expect(raised("CHECK_STOPPED")).toEqual([["CHECK_STOPPED", { shopifyOrderId: "2", evidence: "StuckOrderError P2028", reopen: true }]]);
         expect(reconcileForwardMembership).toHaveBeenCalledTimes(2);
         expect(reconcileReversals).not.toHaveBeenCalled();
         expect(writtenCursor()).toBe("gid://shopify/Order/1");
@@ -119,8 +122,8 @@ describe("reconcile CHECK_FAILED budget", () => {
 
     it("stops again on a later run that hits the same count", async () => {
         stored = [
-            { kind: "CHECK_FAILED", status: "OPEN", detectedAt: daysAgo(3) },
-            { kind: "CHECK_FAILED", status: "OPEN", detectedAt: daysAgo(1) },
+            { kind: "CHECK_FAILED", shopifyOrderId: "old-2", status: "OPEN", detectedAt: daysAgo(3) },
+            { kind: "CHECK_FAILED", shopifyOrderId: "old-3", status: "OPEN", detectedAt: daysAgo(1) },
         ];
         batch([1]);
 
@@ -132,8 +135,8 @@ describe("reconcile CHECK_FAILED budget", () => {
 
     it("does not count exceptions older than 7 days", async () => {
         stored = [
-            { kind: "CHECK_FAILED", status: "OPEN", detectedAt: daysAgo(8) },
-            { kind: "CHECK_FAILED", status: "OPEN", detectedAt: daysAgo(10) },
+            { kind: "CHECK_FAILED", shopifyOrderId: "old-4", status: "OPEN", detectedAt: daysAgo(8) },
+            { kind: "CHECK_FAILED", shopifyOrderId: "old-5", status: "OPEN", detectedAt: daysAgo(10) },
         ];
         batch([3]);
 
@@ -145,8 +148,8 @@ describe("reconcile CHECK_FAILED budget", () => {
 
     it("counts resolved exceptions within 7 days", async () => {
         stored = [
-            { kind: "CHECK_FAILED", status: "RESOLVED", detectedAt: daysAgo(1) },
-            { kind: "CHECK_FAILED", status: "RESOLVED", detectedAt: daysAgo(6) },
+            { kind: "CHECK_FAILED", shopifyOrderId: "old-6", status: "RESOLVED", detectedAt: daysAgo(1) },
+            { kind: "CHECK_FAILED", shopifyOrderId: "old-7", status: "RESOLVED", detectedAt: daysAgo(6) },
         ];
         batch([3]);
 
@@ -156,10 +159,22 @@ describe("reconcile CHECK_FAILED budget", () => {
         expect(writtenCursor()).toBe("gid://shopify/Order/2");
     });
 
+    it("counts an order read again before the cursor passed it once", async () => {
+        stored = [
+            { kind: "CHECK_FAILED", shopifyOrderId: "old-x", status: "OPEN", detectedAt: daysAgo(1) },
+            { kind: "CHECK_FAILED", shopifyOrderId: "3", status: "OPEN", detectedAt: daysAgo(1) },
+        ];
+        batch([3]);
+
+        await runReconcile();
+        expect(raised("CHECK_FAILED")).toHaveLength(1);
+        expect(raised("CHECK_STOPPED")).toHaveLength(0);
+    });
+
     it("does not count other kinds, CHECK_STOPPED included", async () => {
         stored = [
-            { kind: "CHECK_STOPPED", status: "OPEN", detectedAt: daysAgo(1) },
-            { kind: "REFUND", status: "OPEN", detectedAt: daysAgo(1) },
+            { kind: "CHECK_STOPPED", shopifyOrderId: "old-8", status: "OPEN", detectedAt: daysAgo(1) },
+            { kind: "REFUND", shopifyOrderId: "old-9", status: "OPEN", detectedAt: daysAgo(1) },
         ];
         batch([3]);
 
