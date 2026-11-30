@@ -32,10 +32,17 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
                 return apiError("Invalid exception ID", 400);
             }
 
-            const body = await request.json();
-            const action = body.action;
+            const body: unknown = await request.json().catch(() => null);
+            if (!body || typeof body !== 'object' || Array.isArray(body)) {
+                return apiError("Request body must be a JSON object", 400);
+            }
+            const action = 'action' in body ? body.action : undefined;
+            const note = 'note' in body ? body.note : undefined;
             if (action !== 'acknowledge' && action !== 'resolve') {
                 return apiError("action must be 'acknowledge' or 'resolve'", 400);
+            }
+            if (note !== undefined && note !== null && typeof note !== 'string') {
+                return apiError("note must be a string", 400);
             }
 
             const conflict = await exceptionConflict(id, auth.user.id, { action });
@@ -53,7 +60,7 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
                           status: 'RESOLVED' as const,
                           resolvedById: auth.user.id,
                           resolvedAt: new Date(),
-                          resolutionNote: typeof body.note === 'string' ? body.note : null,
+                          resolutionNote: typeof note === 'string' ? note : null,
                       };
 
             const updated = await prisma.$transaction(async (tx) => {
