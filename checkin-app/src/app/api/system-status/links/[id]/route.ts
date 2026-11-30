@@ -1,8 +1,9 @@
-import { NextResponse, type NextRequest } from "next/server";
+import type { NextRequest } from "next/server";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
-import { apiError } from "@/lib/api-response";
+import { apiError, apiSuccess } from "@/lib/api-response";
+import { isPrismaError } from "@/lib/prismaUniqueViolation";
 
 // Mark an integration error resolved / unresolved.
 export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
@@ -23,11 +24,13 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
                 data: { resolvedAt: resolved ? new Date() : null },
             });
 
-            // eslint-disable-next-line no-restricted-syntax -- not an error response: `error` is the updated IntegrationErrorLog record (200). ponytail: rename key to `data` when a client touch is in scope.
-            return NextResponse.json({ error: updated });
+            return apiSuccess(updated);
         } catch (error) {
+            if (isPrismaError(error, "P2025")) {
+                return apiError("That integration error no longer exists. Reload the page.", 404);
+            }
             logger.error("Failed to update integration error:", error);
-            return apiError("Internal Server Error", 500);
+            return apiError("Couldn't update the integration error. Try again.", 500);
         }
     }
 );

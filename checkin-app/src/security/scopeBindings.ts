@@ -158,6 +158,9 @@ export const SCOPE_BINDINGS = {
     // view is sysadmin-or-board with everyones grants, so no route grants a
     // their_households token on it.
     VolunteerRosterRow: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    // Bound for coverage; Board-only by tier-grant control. The needs-to-re-sign
+    // list's only view is sysadmin-or-board with everyones grants.
+    AgreementResignRow: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
     // Bound for coverage; finance-or-Board-only by tier-grant control. Every
     // route returning these grants only everyones tokens, so the bound scope
     // never reaches them, and none carries a finance mark, so isOwnRow never

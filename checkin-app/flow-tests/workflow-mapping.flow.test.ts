@@ -164,10 +164,10 @@ describe("workflow mapping — manager journey", () => {
     const before = await stock(m);
     const line = `/api/workflow-mapping/receipts/${receipt.id}/lines/${open.id}`;
 
-    // The catalog rejects a usage behavior outside its list; the failure surfaces as 502 and the line stays open.
+    // A usage behavior outside the catalog's list is refused as 400 and the line stays open.
     expect((await post(m, `${line}/propose`, {
       proposedName: "Towels", proposedCategoryId: 1, proposedSubcategoryId: 1, proposedUsageBehavior: "Consumable",
-    })).status).toBe(502);
+    })).status).toBe(400);
     expect((await post(m, `${line}/associate`, { gtin13: "" })).status).toBe(400);
 
     expect((await post(m, `${line}/non-inventory`)).status).toBe(200);
