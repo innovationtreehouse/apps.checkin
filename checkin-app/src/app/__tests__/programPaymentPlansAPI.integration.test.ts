@@ -1129,11 +1129,8 @@ describe('Program payment-plan routes', () => {
         });
     });
 
-    // scholarshipNotifyEmail is unset throughout this file, so notifyReviewTeam
-    // always falls back to emailBoardMembers — which finds exactly {boardId,
-    // board2Id} (the only two isBoardMember:true rows this suite ever creates).
     describe('email behavior', () => {
-        const REVIEW_TEAM_EMAILS = [`board-${TAG}@example.com`, `board2-${TAG}@example.com`].sort();
+        const REVIEW_TEAM_EMAILS = [`finance-${TAG}@example.com`];
         let emailProgramId: number;
         const createdPersonIds: number[] = [];
         const createdHouseholdIds: number[] = [];
@@ -1175,11 +1172,9 @@ describe('Program payment-plan routes', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `PP Email Behavior Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01') },
             });
             emailProgramId = p.id;
-            // Pin the review-team address list so the exact-recipients assertions are
-            // hermetic: unset, the fallback emails EVERY isBoardMember row, and other
-            // suites' board personas share the DB in a full CI run.
+            // The review team is the finance list.
             restoreBoardSettings = await snapshotBoardSettings();
-            await prisma.boardSettings.upsert({ where: { id: 1 }, update: { scholarshipNotifyEmail: REVIEW_TEAM_EMAILS.join(', ') }, create: { id: 1, scholarshipNotifyEmail: REVIEW_TEAM_EMAILS.join(', ') } });
+            await prisma.boardSettings.upsert({ where: { id: 1 }, update: { financeAlertEmailAddress: REVIEW_TEAM_EMAILS[0] }, create: { id: 1, financeAlertEmailAddress: REVIEW_TEAM_EMAILS[0] } });
         });
 
         afterAll(async () => {

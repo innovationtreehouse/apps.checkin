@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 import { Anchor, Button, Card, Checkbox, Group, Stack, Text, Title } from "@mantine/core";
-import { notifications } from "@mantine/notifications";
-import { useLoad } from "@/lib/api";
+import { errorMessage, FAILURE_TEXT, showError } from "@checkin/component-ui";
+import { api, useLoad } from "@/lib/api";
 import { notifyNavRefresh } from "@/lib/nav-refresh";
-import { apiError, type OwnBackgroundCheck } from "./useMembershipPage";
+import { type OwnBackgroundCheck } from "./useMembershipPage";
 
 interface CheckStartedRow {
   personId: number;
@@ -28,22 +28,14 @@ export default function BackgroundChecksPanel({ selfId, ownCheck, onMarked }: { 
   const mark = async (personId: number) => {
     setBusyId(personId);
     try {
-      const res = await fetch("/api/membership/check-started", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ personId }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        await reload();
-        if (personId === selfId) setOwnStarted(true);
-        notifyNavRefresh();
-        onMarked();
-      } else {
-        notifications.show({ color: "red", message: apiError(data, "Could not mark the check started. Please try again."), autoClose: false });
-      }
-    } catch {
-      notifications.show({ color: "red", message: "Network error. The check was not marked started; please try again.", autoClose: false });
+      await api("/api/membership/check-started", { method: "POST", body: JSON.stringify({ personId }) });
+      await reload();
+      if (personId === selfId) setOwnStarted(true);
+      notifyNavRefresh();
+      onMarked();
+    } catch (e) {
+      const text = errorMessage(e);
+      showError(text === FAILURE_TEXT ? "Could not mark the check started. Please try again." : text);
     } finally {
       setBusyId(null);
     }

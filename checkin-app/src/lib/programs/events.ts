@@ -402,7 +402,11 @@ export async function manualEditAttendance(
                     affectedEntityId: covering.id,
                     secondaryAffectedEntity: targetId,
                     oldData: { associatedEventId: null },
-                    newData: { associatedEventId: eventId, type: "lead_attendance_correction", status: "Present" },
+                    // A link moves no time, so it scores 0 and never flags.
+                    newData: {
+                        associatedEventId: eventId, type: "lead_attendance_correction", status: "Present",
+                        significance: editSignificance(covering, covering),
+                    },
                 }
             });
             return null;

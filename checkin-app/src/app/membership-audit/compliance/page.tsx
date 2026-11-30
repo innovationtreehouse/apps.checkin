@@ -12,6 +12,7 @@ import { HouseholdsSection } from "./HouseholdsSection";
 import { MergeInheritedSection } from "./MergeInheritedSection";
 import { PersonSection } from "./PersonSection";
 import { PositionHoldersSection } from "./PositionHoldersSection";
+import { UpcomingLapsesSection } from "./UpcomingLapsesSection";
 
 /**
  * Membership Audit view: households out of compliance that the system did NOT
@@ -116,6 +117,8 @@ export default function CompliancePage() {
           )
         }
       />
+
+      {data.upcomingLapses && <UpcomingLapsesSection lapses={data.upcomingLapses} />}
 
       <PositionHoldersSection rows={positionHolders} />
 

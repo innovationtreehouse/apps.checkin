@@ -10,7 +10,9 @@
  * the year the application was opened for, is `public`, the tier of
  * OrgMembershipProcess.membershipYear. No other process
  * field exists here, so a hardship or Shopify field cannot leave whatever the
- * route selects.
+ * route selects. `requestedForHousehold` is the household a person-level check
+ * review was opened for, stripped as Household like the row's orgMembership
+ * household.
  *
  * Every mirrored field's tier is pinned to its schema field's tier by
  * __tests__/membership-application-strip.test.ts.
@@ -61,6 +63,7 @@ export const relations = {
     attestations: { model: "BackgroundCheckAttestation", isList: true },
     subjectPerson: { model: "Person", isList: false },
     orgMembership: { model: "OrgMembership", isList: false },
+    requestedForHousehold: { model: "Household", isList: false },
   },
 } as const;
 

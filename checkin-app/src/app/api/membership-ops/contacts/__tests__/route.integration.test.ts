@@ -20,15 +20,8 @@ import { expectAuditRow } from '@/test-helpers/expectAuditRow';
 import { UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE } from '@/lib/household/filters';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-// jest.setup.js globally mocks @/lib/auth-options to `{}` (avoids every OTHER
-// unit test cascading into next-auth's Google/ESM provider imports). This suite
-// calls the route, which imports the REAL createParticipantWithHousehold from
-// that module — unmock it here, same as auth-options-jwt.test.ts /
-// auth-options-adapter.test.ts. Those two also stub config's Google/NextAuth
-// secret reads so the module constructs without real secrets — CI's
-// integration-tests job has no .env (gitignored) and sets none of these vars,
-// so a local dev .env's dummy values (what this suite relied on before) only
-// work on a laptop; mirror the same stub here.
+// The route imports the real createParticipantWithHousehold from auth-options,
+// which reads these secrets when it loads.
 jest.mock('@/lib/config', () => {
     const actual = jest.requireActual('@/lib/config');
     return {
@@ -42,7 +35,6 @@ jest.mock('@/lib/config', () => {
         },
     };
 });
-jest.unmock('@/lib/auth-options');
 
 // Two tags, two lifetimes (mirrors adminParticipants.integration.test.ts):
 // PERSISTENT_TAG fixtures (the actors + the duplicate-email owner) are created

@@ -393,7 +393,6 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     // Placeholder group and contact addresses for local and dev, each unless one is set.
     // Prod's are set by a person.
     const placeholderAddresses = {
-        alertEmailAddress: "alerts@example.com",
         financeAlertEmailAddress: "alerts@example.com",
         boardEmailAddress: "board@example.com",
         sysadminEmailAddress: "sysadmins@example.com",

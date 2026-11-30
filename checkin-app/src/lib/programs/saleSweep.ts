@@ -1,7 +1,7 @@
 import prisma from "@/lib/prisma";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
-import { emailBoardMembers } from "@/lib/emailRecipients";
+import { emailList } from "@/lib/emailRecipients";
 import { orgToday } from "@/lib/appSettings";
 import { reportShopifyFailure } from "@/lib/shopify/client";
 import { setProgramProductOffSale } from "@/lib/shopify/stock";
@@ -102,11 +102,10 @@ async function hideFinishedProducts(now: Date): Promise<number> {
 
 /**
  * One week after a sale ends (saleEndedAt is stamped on the off-sale date's
- * daily run), emails the board the claims still unpaid — once
+ * daily run), emails the Board list the claims still unpaid — once
  * per program. The conditional claim on unpaidClaimsNotifiedAt makes a
- * concurrent or repeated run a no-op. The claim is released when no Board
- * member's send was accepted, so the next run retries; one accepted send
- * counts as told, because a retry would mail the others again every day.
+ * concurrent or repeated run a no-op. The claim is released when the Board
+ * list's send is not accepted or the list is unset, so the next run retries.
  */
 async function notifyUnpaidClaims(now: Date): Promise<number> {
     const weekAgo = new Date(now.getTime() - NOTIFY_AFTER_MS);
@@ -129,12 +128,12 @@ async function notifyUnpaidClaims(now: Date): Promise<number> {
             data: { unpaidClaimsNotifiedAt: now },
         });
         if (count === 0 || program.participants.length === 0) continue;
-        const delivered = await emailBoardMembers("board.unpaidClaims", {
+        const delivered = await emailList("board", "board.unpaidClaims", {
             programName: program.name,
             names: program.participants.map((p) => p.person.name ?? "Unnamed").join("\n"),
             actionLink: `${config.baseUrl()}/program-ops/programs/${program.id}`,
-        }, "Unpaid-claims board ping failed:");
-        if (delivered === 0) {
+        });
+        if (!delivered) {
             await prisma.program.updateMany({
                 where: { id: program.id, unpaidClaimsNotifiedAt: now },
                 data: { unpaidClaimsNotifiedAt: null },
