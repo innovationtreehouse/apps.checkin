@@ -46,6 +46,15 @@ Board edits the sentence around it.
 - **The result** is the `sendEmail` boolean, and callers that retry a failed send branch on it.
   `sendTemplated` never rejects.
 
+## Who receives a group email
+
+An email meant for a role goes through `emailList` (`checkin-app/src/lib/emailRecipients.ts`)
+as one send to that role's list address on Settings → Email: finance, the Board, the
+sysadmins or the background-check reviewers. A list address is a group address, so no
+personal opt-out applies. When the address is unset, nothing is sent and the gap is logged;
+Settings → Email and System Status show it too. Which list a key goes to is set by its
+sender's code, not by the template.
+
 ## The one door
 
 App code may not call `sendEmail` directly. `email-templates/__tests__/sendDoor.test.ts` scans
