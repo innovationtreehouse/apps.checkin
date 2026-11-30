@@ -1491,6 +1491,77 @@ defineRoute({
     ],
 });
 
+// The caller's household emergency contacts, for the lead who manages them.
+// Any session is admitted; the handler answers only a lead of the caller's
+// household or a sysadmin in it (leadHousehold). The view matches that: a lead
+// and a sysadmin see their own household's contacts, and anyone else is
+// granted nothing, so every row reads as absent.
+const LEAD_CONTACTS_TOKENS = ['their_households:personal', 'their_households:internal', 'public'] as const;
+
+defineRoute({
+    endpoint: 'GET /api/household/emergency-contacts',
+    authorize: 'authenticated',
+    envelope: 'contacts',
+    // Bag: { LeadEmergencyContact }.
+    returns: ['LeadEmergencyContact'],
+    orderedView: [
+        ['householdLead', LEAD_CONTACTS_TOKENS],
+        ['isSysadmin',    LEAD_CONTACTS_TOKENS],
+    ],
+});
+
+// The household attendance page: the visits of the caller's household in a
+// two-week window. Any session is admitted. Arrival and departure times reach
+// the visitor themself and a lead of their household (Visit's their_own and
+// led_households), the grant PATCH /api/attendance/manual/[id] holds.
+defineRoute({
+    endpoint: 'GET /api/household/visits',
+    authorize: 'authenticated',
+    envelope: 'visits',
+    // Bag: { Visit } with person (Person) and event (Event).
+    returns: ['Visit', 'Person', 'Event'],
+    orderedView: [
+        ['authenticated', ['their_own:personal', 'led_households:personal', 'public']],
+    ],
+});
+
+// The staff people directory and the lead-mentor and badge pickers: every
+// live person, with contact details, role flags and household. Sysadmin,
+// board and operations, the set withAuth admits today. Operations holds the
+// contacts view: names, contact details, role pills and the badge year, and
+// no date of birth, age declaration, background-check date or anything else
+// `internal`.
+const PEOPLE_SEARCH_ADMIN_TOKENS = ['everyones:pii', 'everyones:personal', 'everyones:internal', 'public'] as const;
+
+defineRoute({
+    endpoint: 'GET /api/people/search',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember', 'isOperations'] },
+    envelope: null,
+    // Bag: { PeopleSearchPage } with people (PeopleSearchPerson → household
+    // PeopleSearchHousehold → householdMembers PeopleSearchHouseholdMember,
+    // orgMembership OrgMembership), or { PeopleRosterYears } for roster=years.
+    returns: ['PeopleSearchPage', 'PeopleSearchPerson', 'PeopleSearchHousehold', 'PeopleSearchHouseholdMember', 'OrgMembership', 'PeopleRosterYears'],
+    orderedView: [
+        ['isSysadmin',    PEOPLE_SEARCH_ADMIN_TOKENS],
+        ['isBoardMember', PEOPLE_SEARCH_ADMIN_TOKENS],
+        ['isOperations',  ['everyones:pii', 'public']],
+    ],
+});
+
+// The onboarding gate: whether the caller still owes a phone number or, as a
+// lead, an emergency contact. Any session is admitted and the handler reads
+// only the caller's own record and household.
+defineRoute({
+    endpoint: 'GET /api/profile/onboarding-status',
+    authorize: 'authenticated',
+    envelope: null,
+    // Bag: { OnboardingStatus }.
+    returns: ['OnboardingStatus'],
+    orderedView: [
+        ['authenticated', ['their_own:pii', 'their_own:personal', 'public']],
+    ],
+});
+
 // A program lead's overlapping-visit conflicts. Any session is admitted and
 // the handler returns only clusters anchored to an event the caller leads, []
 // for anyone else. A cluster's sibling visit carries no person key and often no

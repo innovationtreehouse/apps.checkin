@@ -308,16 +308,23 @@ function eq(a: Set<string>, b: Set<string>): boolean {
  * oracle has no case for the stock screen. Bound for coverage like Event, on
  * programId in programsLed or programsCoreVolIn.
  *
- * HouseholdPageHousehold / HouseholdPeer / EmergencyContactWarning: the oracle has
- * no case for the /api/household response models. Each is row-scoped on one key
- * (id, householdId, householdId): a non-object row or a row without a numeric key
- * holds nothing; otherwise everyones, plus their_households when the key equals
- * ctx.householdId.
+ * HouseholdPageHousehold / HouseholdPeer / EmergencyContactWarning /
+ * LeadEmergencyContact: the oracle has no case for the /api/household and
+ * /api/household/emergency-contacts response models. Each is row-scoped on one key
+ * (id, householdId, householdId, householdId): a non-object row or a row without a
+ * numeric key holds nothing; otherwise everyones, plus their_households when the
+ * key equals ctx.householdId.
+ *
+ * OnboardingStatus: the oracle has no case for the onboarding-status answer. It is
+ * row-scoped on personId: a non-object row or a row without a numeric personId
+ * holds nothing; otherwise everyones, plus their_own when personId equals
+ * ctx.selfId.
  */
 const HOUSEHOLD_ROUTE_KEYS: Record<string, string> = {
     HouseholdPageHousehold: 'id',
     HouseholdPeer: 'householdId',
     EmergencyContactWarning: 'householdId',
+    LeadEmergencyContact: 'householdId',
 };
 
 const OWNER_KEYS: Record<string, string> = {
@@ -437,6 +444,13 @@ function expectedFromSnapshot(
         if (key === callerCtx.householdId) scopes.add('their_households');
         return scopes;
     }
+    if (model === 'OnboardingStatus') {
+        const personId = row && typeof row === 'object' ? row.personId : undefined;
+        if (typeof personId !== 'number') return new Set<Scope>();
+        const scopes = new Set<Scope>(['everyones']);
+        if (personId === callerCtx.selfId) scopes.add('their_own');
+        return scopes;
+    }
     return expected;
 }
 
@@ -463,6 +477,6 @@ describe('scopesHeld ≡ frozen switch + intentional deltas (personas × models 
     it('covers every bound model', () => {
         // Guard against the row set silently not exercising a model.
         expect(MODELS).toEqual(expect.arrayContaining(Object.keys(SCOPE_BINDINGS)));
-        expect(Object.keys(SCOPE_BINDINGS).length).toBe(47);
+        expect(Object.keys(SCOPE_BINDINGS).length).toBe(49);
     });
 });

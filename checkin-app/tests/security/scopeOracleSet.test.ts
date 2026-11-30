@@ -59,6 +59,7 @@ const ORACLES = [
     'household-archive-routes.test.ts',
     'household-bg-status-strip.test.ts',
     'household-lead-program-scope.test.ts',
+    'household-people-reads.test.ts',
     'household-route-strip.test.ts',
     'impersonatedBy-inertness.test.ts',
     'income-strip.test.ts',
