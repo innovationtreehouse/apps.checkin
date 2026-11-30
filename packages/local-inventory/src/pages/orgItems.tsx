@@ -73,7 +73,7 @@ function ItemsTable({ unlocated }: { unlocated: boolean }) {
   const [q] = useDebouncedValue(search.trim(), 300);
   const filter = new URLSearchParams({ ...(q ? { q } : {}), ...(unlocated ? { unlocated: "true" } : {}) });
   const order = new URLSearchParams({ sortBy, sortDir });
-  const count = useLoad<{ total: number }>(`/org-items/count?${filter}`, { keepPrevious: true });
+  const count = useLoad<{ total: number; truncated?: boolean }>(`/org-items/count?${filter}`, { keepPrevious: true });
   const [page, setPage] = useUrlPage(count.data ? lastPage(count.data.total) : null);
   const rows = useLoad<OrgItemsBag>(`/org-items?${filter}&${order}&page=${page}&limit=${PAGE_SIZE}`, { keepPrevious: true });
   const locations = useLoad<LocationRef[]>("/locations");
@@ -195,6 +195,9 @@ function ItemsTable({ unlocated }: { unlocated: boolean }) {
       </Group>
       {rows.error && <LoadError what="inventory" message={rows.error} onRetry={reload} />}
       <CatalogNamesUnavailable lookup={catalogNames} />
+      {count.data?.truncated && (
+        <Text size="sm" c="dimmed" mb="sm" role="status">200+ matches. Refine your search to see more.</Text>
+      )}
       <Table striped highlightOnHover withTableBorder>
         <Table.Thead>
           <Table.Tr>
