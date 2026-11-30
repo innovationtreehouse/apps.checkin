@@ -262,8 +262,7 @@ describe('Admin Roles API Integration Tests', () => {
             expect(res.status).toBe(200);
 
             const data = await res.json();
-            expect(data.message).toBe("Roles updated successfully");
-            expect(data.user.isSysadmin).toBe(true);
+            expect(data).toEqual({ user: expect.objectContaining({ id: testTargetUserId, isSysadmin: true }) });
 
             const row = await prisma.person.findUnique({ where: { id: testTargetUserId } });
             expect(row?.isSysadmin).toBe(true);

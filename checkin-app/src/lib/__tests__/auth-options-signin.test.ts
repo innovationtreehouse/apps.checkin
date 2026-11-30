@@ -31,9 +31,6 @@ jest.mock('@/lib/prisma', () => ({
     default: { account: { findUnique: jest.fn() } },
 }));
 
-// jest.setup.js globally mocks @/lib/auth-options to `{}`; unmock to get the real callbacks.
-jest.unmock('@/lib/auth-options');
-
 import { authOptions, PERSONA_MINT_PROVIDER_ID, UNVERIFIED_EMAIL_SIGNIN_ERROR } from '@/lib/auth-options';
 
 type SignInCallback = NonNullable<NonNullable<typeof authOptions.callbacks>['signIn']>;

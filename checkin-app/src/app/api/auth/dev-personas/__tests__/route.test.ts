@@ -24,8 +24,7 @@ jest.mock("@/lib/config", () => {
     };
 });
 
-// jest.setup globally mocks @/lib/auth-options to `{ authOptions: {} }` (no signup helper).
-// Add the helper so the local-success path can create without a DB.
+// Stub the signup helper so the local-success path can create without a DB.
 jest.mock("@/lib/auth-options", () => ({
     authOptions: {},
     createParticipantWithHousehold: jest.fn(async () => ({ id: 42 })),

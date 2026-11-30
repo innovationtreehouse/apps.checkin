@@ -321,11 +321,11 @@ describe('classification merge keeps inventory and catalog provisional models di
 
 describe('inventory count routes', () => {
     it('return the public InventoryCount synthetic model', () => {
-        expect(classifications.InventoryCount).toEqual({ total: 'public' });
+        expect(classifications.InventoryCount).toEqual({ total: 'public', truncated: 'public' });
         for (const endpoint of [...READ_ENDPOINTS, ...RECEIVING_ENDPOINTS].filter(e => e.endsWith('/count'))) {
             expect(getRoute(endpoint)!.returns).toEqual(['InventoryCount']);
-            const out = stripValue('InventoryCount', { total: 42 }, getRoute(endpoint)!.orderedView[0][1], ctx());
-            expect(out).toEqual({ total: 42 });
+            const out = stripValue('InventoryCount', { total: 42, truncated: true }, getRoute(endpoint)!.orderedView[0][1], ctx());
+            expect(out).toEqual({ total: 42, truncated: true });
         }
     });
 });

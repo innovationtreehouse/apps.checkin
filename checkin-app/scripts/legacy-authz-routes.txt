@@ -115,8 +115,6 @@ DELETE /api/programs/[id]/volunteers
 GET /api/programs/mine
 GET /api/programs
 POST /api/programs
-GET /api/roles
-PATCH /api/roles
 GET /api/safety/emergency-contacts
 POST /api/safety/trusted-adults/decision
 POST /api/safety/trusted-adults/override
