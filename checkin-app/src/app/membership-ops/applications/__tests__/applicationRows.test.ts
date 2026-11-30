@@ -1,4 +1,4 @@
-import { applicationsFor, householdCheckStarted, reviewCountsToward, reviewsFor, type ProcessRow } from "../applicationRows";
+import { applicationsFor, blockedCount, householdCheckStarted, processLabel, reviewCountsToward, reviewsFor, type ProcessRow } from "../applicationRows";
 
 const base: ProcessRow = {
   id: 0,
@@ -142,5 +142,31 @@ describe("householdCheckStarted", () => {
 
   it("is false for a per-person process", () => {
     expect(householdCheckStarted(named(5, 11), [named(5, 11)])).toBe(false);
+  });
+});
+
+describe("processLabel", () => {
+  it("names a review that names nobody for the household it was requested for", () => {
+    expect(processLabel(unnamed(5, 3), [application(1, 3), unnamed(5, 3)])).toBe("Family 3 — person not yet named");
+  });
+
+  it("falls back to the household's number when its application is not listed", () => {
+    expect(processLabel(unnamed(5, 3), [application(1, 4)])).toBe("Household #3 — person not yet named");
+  });
+
+  it("names a named review for its person", () => {
+    expect(processLabel(named(5, 31), [application(1, 3)])).toBe("Person 31");
+  });
+});
+
+describe("blockedCount", () => {
+  const blockedReview = (householdId: number) => named(9, householdId * 10 + 1, { status: "BLOCKED", subjectPerson: { id: householdId * 10 + 1, name: "Rejected", householdId } });
+
+  it("counts one rejection once: the review, not the household application it blocks", () => {
+    expect(blockedCount([application(1, 3, { status: "BLOCKED" }), blockedReview(3)])).toBe(1);
+  });
+
+  it("counts a blocked application whose rejected person has left", () => {
+    expect(blockedCount([application(1, 3, { status: "BLOCKED" }), blockedReview(4)])).toBe(2);
   });
 });

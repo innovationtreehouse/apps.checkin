@@ -66,7 +66,7 @@ function ApplicationsBoard() {
     } catch (e) {
       // The title names the application, since the message sits away from its row.
       const row = rows.find((r) => r.id === processId);
-      showError(errorMessage(e), { key: `application-${processId}`, title: row ? processLabel(row) : `Application #${processId}` });
+      showError(errorMessage(e), { key: `application-${processId}`, title: row ? processLabel(row, rows) : `Application #${processId}` });
       if (e instanceof HttpError && e.status === 409) await reload();
     } finally {
       setBusyId(null);

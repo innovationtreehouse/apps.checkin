@@ -8,6 +8,8 @@ import type { TxClient } from '@/lib/db-client';
 import type { OrgMembershipProcess } from '@/generated/prisma/client';
 import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
 import { pickUpMissedSignature } from '@/lib/membership/external';
+import { reviewHouseholds } from '@/lib/membership/review';
+import { hasHouseholdConflict } from '@/lib/conflictOfInterest';
 
 const tx = {
     $queryRaw: jest.fn(),
@@ -32,6 +34,7 @@ jest.mock('@/lib/membership/review', () => ({
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
+jest.mock('@/lib/membership/checkStanding', () => ({ reviewHoldsRejection: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/membership/external', () => ({
     advanceExternalIfComplete: jest.fn().mockResolvedValue(null),
     pickUpMissedSignature: jest.fn().mockResolvedValue(undefined),
@@ -134,6 +137,34 @@ describe('archiveApplication (Close application)', () => {
         tx.orgMembershipProcess.findUnique.mockResolvedValue({ status: 'ARCHIVED' });
         await expect(archiveApplication(1, 2)).resolves.toEqual({ status: 'ARCHIVED' });
         expect(tx.auditLog.create).not.toHaveBeenCalled();
+        expect(settleAfterEvent).not.toHaveBeenCalled();
+    });
+
+    describe('a check review', () => {
+        const review = row({ kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', orgMembershipId: null, subjectPersonId: null, requestedForHouseholdId: 7 });
+        afterEach(() => {
+            jest.mocked(reviewHouseholds).mockResolvedValue([5]);
+            jest.mocked(hasHouseholdConflict).mockResolvedValue(false);
+        });
+
+        it('settles every household the review touches once the close commits, as Dismiss does', async () => {
+            findUnique.mockResolvedValue(review);
+            jest.mocked(reviewHouseholds).mockResolvedValue([5, 7]);
+            tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+            await archiveApplication(1, 2);
+            expect(settleAfterEvent).toHaveBeenCalledTimes(2);
+            expect(settleAfterEvent).toHaveBeenCalledWith(5, 'close', {}, { processId: 1 });
+            expect(settleAfterEvent).toHaveBeenCalledWith(7, 'close', {}, { processId: 1 });
+        });
+
+        it('refuses an actor in the household the review was requested for, not only the applicant household', async () => {
+            findUnique.mockResolvedValue(review);
+            jest.mocked(reviewHouseholds).mockResolvedValue([5, 7]);
+            jest.mocked(hasHouseholdConflict).mockImplementation(async (_db, _actor, householdId) => householdId === 7);
+            await expect(archiveApplication(1, 2)).rejects.toMatchObject({ code: 'same_household_applicant', message: expect.stringContaining('check review of someone in your own household') });
+            expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+            expect(settleAfterEvent).not.toHaveBeenCalled();
+        });
     });
 });
 
