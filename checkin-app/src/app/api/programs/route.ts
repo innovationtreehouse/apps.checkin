@@ -55,6 +55,11 @@ const PUBLIC_PROGRAM_SELECT = {
     shopifyVariantId: true,
     claimantShopifyProductId: true,
     claimantShopifyVariantId: true,
+    previousRunId: true,
+    ongoing: true,
+    reservationsEnabled: true,
+    confirmationDeadline: true,
+    confirmationReminderDays: true,
 } as const;
 
 // GET is the PUBLIC program catalog — anonymous callers legitimately get the
