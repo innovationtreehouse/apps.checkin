@@ -4,6 +4,7 @@ import { screen, fireEvent, act } from "@testing-library/react";
 import { ModalsProvider } from "@mantine/modals";
 import { renderWithProviders, mockFetchJson, resetRtl } from "@/test-helpers/rtl";
 import { pinTimezone } from "@/test-helpers/tz";
+import { TimezoneProvider } from "@/components/TimezoneProvider";
 import { jsonBody } from "@/test-helpers/jsonBody";
 import CompliancePage from "../page";
 
@@ -65,6 +66,23 @@ describe("membership-audit/compliance page", () => {
     renderPage();
 
     expect(await screen.findByText(/no lapse dates can be worked out/)).toBeInTheDocument();
+  });
+
+  it("dates a free-time visit in the org's zone, not the compiled-in one", async () => {
+    mockFetchJson({
+      "/api/membership-audit/compliance": {
+        peopleFreeTimeWithoutAgreement: [
+          { personId: 21, name: "Kai Visit", householdId: 6, programId: null, programName: null, reason: "FREE_TIME", lastVisitAt: "2026-11-30T03:00:00.000Z" },
+        ],
+      },
+    });
+    const { container } = renderWithProviders(<ModalsProvider><CompliancePage /></ModalsProvider>, {
+      wrapper: ({ children }) => <TimezoneProvider value="Asia/Tokyo">{children}</TimezoneProvider>,
+    });
+    await screen.findByText("Kai Visit");
+
+    expect(container.textContent).toContain("Last free-time visit: Nov 30, 2026");
+    expect(container.textContent).not.toContain("Nov 29, 2026");
   });
 
   it("renders the everyone-in-compliance empty state", async () => {

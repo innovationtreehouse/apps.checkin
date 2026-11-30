@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { Badge, Card, Group, Stack, Text, Title } from "@mantine/core";
-import { APP_TIMEZONE, formatDate } from "@/lib/time";
+import { useOrgTime } from "@/components/TimezoneProvider";
 import type { PersonRow } from "./compliance";
 
 /** Person-scoped section (bg-needed / DOB-missing). Program people may not be in a
@@ -20,6 +20,7 @@ export function PersonSection({
   people: PersonRow[];
   renderAction?: (p: PersonRow) => ReactNode;
 }) {
+  const { formatDate } = useOrgTime();
   if (people.length === 0) return null;
   return (
     <Stack gap="sm">
@@ -31,7 +32,7 @@ export function PersonSection({
             <div>
               <Text fw={600} fz="lg">{p.name}</Text>
               <Text size="sm" c="dimmed">
-                {p.programName && `Program: ${p.programName} · `}{p.lastVisitAt && `Last free-time visit: ${formatDate(p.lastVisitAt, { timeZone: APP_TIMEZONE, dateStyle: "medium" })} · `}Household #{p.householdId}
+                {p.programName && `Program: ${p.programName} · `}{p.lastVisitAt && `Last free-time visit: ${formatDate(p.lastVisitAt, { dateStyle: "medium" })} · `}Household #{p.householdId}
               </Text>
             </div>
             <Group gap="sm">
