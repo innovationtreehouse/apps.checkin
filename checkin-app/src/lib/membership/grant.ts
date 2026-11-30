@@ -9,6 +9,7 @@ import type { DbClient } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { ensureHouseholdMembership, type HouseholdStatus } from "@/lib/membership/householdStatus";
 import { householdApplicationOpenOrBlockedWhere, createRenewalProcess, liveMembershipYear } from "@/lib/membership/renewal";
+import { orgToday } from "@/lib/appSettings";
 
 /**
  * The Board's grant control for one membership year: it either maps a payment
@@ -104,11 +105,11 @@ export async function grantMembership(
 async function openRenewal(orgMembershipId: number): Promise<GrantResult> {
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
     const boundary = settings?.orgMembershipYearBoundary;
-    const now = new Date();
-    const liveYear = liveMembershipYear(boundary, now);
+    const today = await orgToday();
+    const liveYear = liveMembershipYear(boundary, today);
     const settled = await prisma.orgMembershipProcess.findFirst({ where: { orgMembershipId, ...settledThisCycleWhere(liveYear) }, select: { id: true } });
     if (settled) throw new PaymentError("wrong_phase", "This household has already paid for the current membership year.");
-    if (liveYear !== null && !(await liveYearVariantId(boundary, now))) {
+    if (liveYear !== null && !(await liveYearVariantId(boundary, today))) {
         throw new PaymentError("wrong_phase", renewalProductMissingMessage(membershipYearLabel(liveYear)));
     }
     const process = await createRenewalProcess(orgMembershipId);
