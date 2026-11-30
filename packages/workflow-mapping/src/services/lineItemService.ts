@@ -66,6 +66,9 @@ function contractPayload<S extends z.ZodType>(schema: S, payload: unknown): z.in
   return parsed.data;
 }
 
+/** A provisional proposal's fields, checked before a GTIN is allocated so a refused proposal spends no sequence id. */
+const provisionalProposalFieldsSchema = catalogProvisionalItemProposalSchema.omit({ provisionalGtin13: true });
+
 export const PROVISIONAL_PARTS_LIMIT = 20;
 
 export const lineItemService = {
@@ -227,11 +230,7 @@ export const lineItemService = {
     const { received, lineItem, receipt } = edit;
     const { catalogSubmissions } = ports();
 
-    const provisionalGtin13 = await viaCatalog(async () =>
-      gtin13Schema.parse(await catalogSubmissions.allocateProvisionalGtin()),
-    );
-    const proposal = contractPayload(catalogProvisionalItemProposalSchema, {
-      provisionalGtin13,
+    const fields = contractPayload(provisionalProposalFieldsSchema, {
       proposedName: body.proposedName,
       proposedCategoryId: body.proposedCategoryId,
       proposedSubcategoryId: body.proposedSubcategoryId,
@@ -242,7 +241,10 @@ export const lineItemService = {
       retailer: receipt.vendorName ?? undefined,
       conversionFactor,
     });
-    await viaCatalog(() => catalogSubmissions.proposeProvisionalItem(proposal));
+    const provisionalGtin13 = await viaCatalog(async () =>
+      gtin13Schema.parse(await catalogSubmissions.allocateProvisionalGtin()),
+    );
+    await viaCatalog(() => catalogSubmissions.proposeProvisionalItem({ ...fields, provisionalGtin13 }));
 
     // Provisional: human-entered factor; version 1 (no catalog reference yet).
     await updateEditableLine(edit, {

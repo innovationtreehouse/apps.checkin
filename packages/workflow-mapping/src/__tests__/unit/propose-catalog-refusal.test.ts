@@ -1,4 +1,4 @@
-/** Propose answers a payload outside the catalog contract as 400, keeps the status of an HTTP error the binding throws, and answers any other catalog failure as 502. */
+/** Propose answers a payload outside the catalog contract as 400 before allocating a GTIN, keeps the status of an HTTP error the binding throws, and answers any other catalog failure as 502. */
 import { httpError, ServiceError } from "@checkin/component-kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CatalogReader, CatalogSubmissions } from "../../contract";
@@ -23,10 +23,11 @@ const catalogReader: CatalogReader = {
   searchOrgProvisionalItems: async () => [],
 };
 const proposeProvisionalItem = vi.fn<CatalogSubmissions["proposeProvisionalItem"]>();
+const allocateProvisionalGtin = vi.fn<CatalogSubmissions["allocateProvisionalGtin"]>(async () => "0200002700001");
 const catalogSubmissions: CatalogSubmissions = {
   proposeItemReference: async () => ({ id: 1 }),
   reportConflict: async () => ({ id: 2 }),
-  allocateProvisionalGtin: async () => "0200002700001",
+  allocateProvisionalGtin,
   proposeProvisionalItem,
 };
 
@@ -58,8 +59,15 @@ describe("proposeProvisionalItem catalog refusals", () => {
       status: 400,
       fields: ["proposedName"],
     });
+    expect(allocateProvisionalGtin).not.toHaveBeenCalled();
     expect(proposeProvisionalItem).not.toHaveBeenCalled();
     expect(updateEditableLine).not.toHaveBeenCalled();
+  });
+
+  it("allocates the GTIN once the payload passes and proposes it", async () => {
+    await lineItemService.proposeProvisionalItem(1, 2, BODY);
+    expect(allocateProvisionalGtin).toHaveBeenCalledTimes(1);
+    expect(proposeProvisionalItem).toHaveBeenCalledWith(expect.objectContaining({ provisionalGtin13: "0200002700001", proposedName: "Towels" }));
   });
 
   it("answers a catalog ServiceError as 502", async () => {
