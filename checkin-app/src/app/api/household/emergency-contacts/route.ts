@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { createContact, listContacts, present, EmergencyContactError } from "@/lib/emergencyContacts/service";
@@ -13,10 +13,16 @@ import { handler, ApiResponseError, unauthorized } from "@/security/handler";
 
 export const GET = handler('GET /api/household/emergency-contacts', async ({ auth }) => {
     if (auth.type !== "session") throw unauthorized();
-    const hh = await leadHousehold(auth.user.id);
-    if (typeof hh !== "number") throw new ApiResponseError(hh.status, hh.error);
-    const contacts = await listContacts(prisma, hh);
-    return { LeadEmergencyContact: contacts.map((c) => ({ ...present(c), householdId: hh })) };
+    try {
+        const hh = await leadHousehold(auth.user.id);
+        if (typeof hh !== "number") throw new ApiResponseError(hh.status, hh.error);
+        const contacts = await listContacts(prisma, hh);
+        return { LeadEmergencyContact: contacts.map((c) => ({ ...present(c), householdId: hh })) };
+    } catch (error) {
+        if (error instanceof ApiResponseError) throw error;
+        await logBackendError(error, "GET /api/household/emergency-contacts");
+        throw new ApiResponseError(500, "Internal Server Error");
+    }
 });
 
 export const POST = withAuth({}, async (req, auth) => {

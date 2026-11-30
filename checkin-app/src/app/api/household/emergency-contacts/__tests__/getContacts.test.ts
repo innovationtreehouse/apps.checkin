@@ -11,9 +11,14 @@ import { getServerSession } from 'next-auth/next';
 import { GET } from '../route';
 import { leadHousehold } from '@/lib/household/leads';
 import { listContacts } from '@/lib/emergencyContacts/service';
+import { logBackendError } from '@/lib/logger';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/household/leads', () => ({ leadHousehold: jest.fn() }));
+jest.mock('@/lib/logger', () => ({
+    logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+    logBackendError: jest.fn(),
+}));
 jest.mock('@/lib/emergencyContacts/service', () => ({
     ...jest.requireActual('@/lib/emergencyContacts/service'),
     listContacts: jest.fn(),
@@ -61,5 +66,16 @@ describe('GET /api/household/emergency-contacts', () => {
         expect(res.status).toBe(403);
         expect(await res.json()).toEqual({ error: 'Only household leads can manage emergency contacts.' });
         expect(listContacts).not.toHaveBeenCalled();
+    });
+
+    it('records an unexpected failure in the error log and answers 500', async () => {
+        signIn({ householdLead: true });
+        (leadHousehold as jest.Mock).mockResolvedValue(HH);
+        const failure = new Error('db down');
+        (listContacts as jest.Mock).mockRejectedValue(failure);
+        const res = await get();
+        expect(res.status).toBe(500);
+        expect(await res.json()).toEqual({ error: 'Internal Server Error' });
+        expect(logBackendError).toHaveBeenCalledWith(failure, 'GET /api/household/emergency-contacts');
     });
 });
