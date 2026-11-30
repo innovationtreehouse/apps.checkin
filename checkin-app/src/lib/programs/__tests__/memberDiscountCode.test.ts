@@ -135,7 +135,7 @@ describe("unentitledMemberCodeUse", () => {
         expect(participants).toHaveBeenCalledWith(
             expect.objectContaining({
                 where: expect.objectContaining({
-                    OR: [{ status: "PENDING" }, { status: { in: ["ACTIVE", "WITHDRAWN"] }, shopifyOrderId: "ord-1" }],
+                    OR: [{ status: "PENDING" }, { status: { not: "PENDING" }, shopifyOrderId: "ord-1" }],
                 }),
             }),
         );
@@ -155,7 +155,7 @@ describe("unentitledMemberCodeUse", () => {
         expect(participants).toHaveBeenCalledWith(
             expect.objectContaining({
                 where: expect.objectContaining({
-                    OR: [{ status: "PENDING" }, { status: { in: ["ACTIVE", "WITHDRAWN"] }, shopifyOrderId: { in: [] } }],
+                    OR: [{ status: "PENDING" }, { status: { not: "PENDING" }, shopifyOrderId: { in: [] } }],
                 }),
             }),
         );
