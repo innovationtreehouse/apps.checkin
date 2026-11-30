@@ -140,6 +140,8 @@ export const SCOPE_BINDINGS = {
         their_own: { field: 'personId', eqCtx: 'selfId' },
         led_households: { field: 'personId', inCtx: 'ledHouseholdMemberIds' },
     },
+    // The /api/programs/mine enrollments: a lead's own household's rows.
+    MyProgramEnrollment: { led_households: { field: 'personId', inCtx: 'ledHouseholdMemberIds' } },
     ToolStatus: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     Account: { their_own: { field: 'userId', eqCtx: 'selfId' } },
     Session: { their_own: { field: 'userId', eqCtx: 'selfId' } },

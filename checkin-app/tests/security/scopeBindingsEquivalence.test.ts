@@ -285,6 +285,9 @@ function eq(a: Set<string>, b: Set<string>): boolean {
  * status. Bound like Visit: their_own on personId === selfId, and
  * led_households on personId ∈ ctx.ledHouseholdMemberIds.
  *
+ * MyProgramEnrollment.led_households: the oracle has no case for the caller's own
+ * enrollments. Bound on personId ∈ ctx.ledHouseholdMemberIds.
+ *
  * ProgramRosterAge.their_own / their_program_participants: the oracle has no case
  * for roster ages. Bound like Person on personId: their_own on personId === selfId,
  * and their_program_participants on personId ∈ ctx.participantIdsInScopePrograms.
@@ -378,6 +381,9 @@ function expectedFromSnapshot(
         if (row.personId === callerCtx.selfId) expected.add('their_own');
         if (callerCtx.ledHouseholdMemberIds.has(row.personId)) expected.add('led_households');
     }
+    if (model === 'MyProgramEnrollment' && row && typeof row === 'object' && typeof row.personId === 'number' && callerCtx.ledHouseholdMemberIds.has(row.personId)) {
+        expected.add('led_households');
+    }
     if (model === 'ProgramRosterAge' && row && typeof row === 'object' && typeof row.personId === 'number') {
         if (row.personId === callerCtx.selfId) expected.add('their_own');
         if (callerCtx.participantIdsInScopePrograms.has(row.personId)) expected.add('their_program_participants');
@@ -438,6 +444,6 @@ describe('scopesHeld ≡ frozen switch + intentional deltas (personas × models 
     it('covers every bound model', () => {
         // Guard against the row set silently not exercising a model.
         expect(MODELS).toEqual(expect.arrayContaining(Object.keys(SCOPE_BINDINGS)));
-        expect(Object.keys(SCOPE_BINDINGS).length).toBe(40);
+        expect(Object.keys(SCOPE_BINDINGS).length).toBe(41);
     });
 });
