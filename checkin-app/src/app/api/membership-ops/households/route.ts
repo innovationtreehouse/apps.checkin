@@ -324,6 +324,7 @@ export const POST = withAuth(
             // every member of the household (enforced in the auth layer) and closes its unpaid
             // applications. Restore is "undeny": DENIED → NONE only, refused while a refund is owed.
             if (typeof deny === "boolean") {
+                if (!trimmedReason) return apiError(deny ? "A reason is required to deny a household's membership." : "A reason is required to restore a denied household.", 400);
                 const outcome = await prisma.$transaction(async (tx) => {
                     if (deny) {
                         // Two separate legal actions → two separate software actions: a household
@@ -342,7 +343,7 @@ export const POST = withAuth(
                     if (deny) {
                         const membership = await ensureHouseholdMembership(tx, householdId);
                         const openApplications = await lockOpenApplications(tx, membership.id);
-                        const applied = await setHouseholdStatus(tx, membership.id, { from: ["NONE", "ACTIVE", "REVOKED"], to: "DENIED", actor, reason: trimmedReason || "board deny" });
+                        const applied = await setHouseholdStatus(tx, membership.id, { from: ["NONE", "ACTIVE", "REVOKED"], to: "DENIED", actor, reason: trimmedReason });
                         if (!applied) return "notApplied" as const;
                         await closeHouseholdApplications(tx, openApplications, actor, "deny");
                         return membership.id;
@@ -353,7 +354,7 @@ export const POST = withAuth(
                     const membership = await tx.orgMembership.findUniqueOrThrow({ where: { id: found.id }, select: { id: true, status: true } });
                     if (membership.status !== "DENIED") return "notApplied" as const;
                     if (openApplications.some((p) => p.paidAt)) return "refundOwed" as const;
-                    const applied = await setHouseholdStatus(tx, membership.id, { from: ["DENIED"], to: "NONE", actor, reason: trimmedReason || "board restore" });
+                    const applied = await setHouseholdStatus(tx, membership.id, { from: ["DENIED"], to: "NONE", actor, reason: trimmedReason });
                     return applied ? membership.id : "notApplied" as const;
                 }).catch((e: unknown) => {
                     if (e instanceof ReviewError) return e;
@@ -398,9 +399,11 @@ export const POST = withAuth(
             // Revoke is asked for by name, so a grant from a page without a year never lands here.
             if (active !== false) return apiError("Reload the page and try again.", 400);
 
+            if (!trimmedReason) return apiError("A reason is required to revoke a household's membership.", 400);
+
             // Revoke: only a household that is still ACTIVE at write time.
             const existingMembership = await prisma.orgMembership.findUnique({ where: { householdId } });
-            if (existingMembership && await setHouseholdStatus(prisma, existingMembership.id, { from: ["ACTIVE"], to: "REVOKED", actor, reason: trimmedReason || "board revoke" })) {
+            if (existingMembership && await setHouseholdStatus(prisma, existingMembership.id, { from: ["ACTIVE"], to: "REVOKED", actor, reason: trimmedReason })) {
                 return NextResponse.json({ success: true, message: "Membership deactivated" });
             }
 
