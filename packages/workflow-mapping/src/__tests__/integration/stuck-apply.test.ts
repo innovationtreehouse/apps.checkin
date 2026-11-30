@@ -97,6 +97,27 @@ describeDb("sweepStuckApplying", () => {
     expect(await stateOf(receipts[0].id)).toBe("resolved");
     expect(await stateOf(receipts[STUCK_APPLY_SWEEP_CAP].id)).toBe("applying");
   });
+
+  it("counts a receipt another caller claims mid-sweep as skipped, and leaves it to that caller", async () => {
+    const first = await leftApplying();
+    const second = await leftApplying();
+    // The first push claims the second receipt for another caller after the sweep has listed it.
+    configure({
+      ...sinks,
+      expenseSink: {
+        pushReceipt: async (r) => {
+          sinks.calls.expense.push(r);
+          if (sinks.calls.expense.length === 1) await claim(second.id, new Date());
+        },
+      },
+    });
+
+    expect(await sweepStuckApplying()).toEqual({ resolved: 1, failed: 0, applying: 0, skipped: 1, errored: 0 });
+
+    expect(sinks.calls.expense).toHaveLength(1);
+    expect(await stateOf(first.id)).toBe("resolved");
+    expect(await stateOf(second.id)).toBe("applying");
+  });
 });
 
 describeDb("a failed push from the sweep", () => {
