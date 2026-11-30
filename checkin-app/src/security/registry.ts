@@ -759,6 +759,59 @@ defineRoute({
     ],
 });
 
+// Board compliance dashboard: households out of compliance with their leads'
+// phone and email, the person lists (checks due, dates of birth missing,
+// disputed checks, agreements owed), position holders, and check dates that
+// trace to no named person. Sysadmin and board, the set withAuth admits today.
+const MEMBERSHIP_OPS_TOKENS = ['everyones:pii', 'everyones:personal', 'everyones:internal', 'public'] as const;
+
+defineRoute({
+    endpoint: 'GET /api/membership-audit/compliance',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: null,
+    // Bag: { CompliancePage } with its nine lists (membershipOpsSyntheticClassifications.ts).
+    returns: ['CompliancePage', 'ComplianceHousehold', 'ComplianceLead', 'CompliancePerson', 'CompliancePositionHolder', 'ComplianceBlanketStamp', 'ComplianceStampedLead', 'ComplianceMergeInherited'],
+    orderedView: [
+        ['isSysadmin',    MEMBERSHIP_OPS_TOKENS],
+        ['isBoardMember', MEMBERSHIP_OPS_TOKENS],
+    ],
+});
+
+// Household ops: the searchable household list, or with ?id= one household's
+// detail (address, members with check dates and dates of birth, membership,
+// signing). Sysadmin and board, the set withAuth admits today.
+defineRoute({
+    endpoint: 'GET /api/membership-ops/households',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: null,
+    // Bag: { OpsHouseholdsPage } with households or household (OpsHousehold →
+    // householdMembers OpsHouseholdMember → programParticipants OpsMemberEnrollment
+    // → program OpsEnrollmentProgram; orgMembership OpsHouseholdMembership;
+    // householdLeads OpsHouseholdLeadRef) and signing (OpsHouseholdSigning).
+    returns: ['OpsHouseholdsPage', 'OpsHousehold', 'OpsHouseholdMember', 'OpsMemberEnrollment', 'OpsEnrollmentProgram', 'OpsHouseholdMembership', 'OpsHouseholdLeadRef', 'OpsHouseholdSigning'],
+    orderedView: [
+        ['isSysadmin',    MEMBERSHIP_OPS_TOKENS],
+        ['isBoardMember', MEMBERSHIP_OPS_TOKENS],
+    ],
+});
+
+// Person-merge preview: both subjects' identity fields the picker compares,
+// their households, the collisions that block a merge, and the check date a
+// keeper would adopt. Sysadmin and board, the set withAuth admits today.
+defineRoute({
+    endpoint: 'GET /api/membership-ops/participants/merge/analyze',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: null,
+    // Bag: { MergeAnalysis } with participants (MergeSubject → household
+    // MergeSubjectHousehold → orgMembership, householdMembers) and collisions
+    // (MergeCollision).
+    returns: ['MergeAnalysis', 'MergeSubject', 'MergeSubjectHousehold', 'MergeSubjectMembership', 'MergeSubjectHouseholdMember', 'MergeCollision'],
+    orderedView: [
+        ['isSysadmin',    MEMBERSHIP_OPS_TOKENS],
+        ['isBoardMember', MEMBERSHIP_OPS_TOKENS],
+    ],
+});
+
 // The needs-to-re-sign list on the membership compliance page: households and
 // adults whose membership signature this cycle is below the minimum. It sits
 // with the compliance page's other lists, sysadmin-or-board. Names, versions and

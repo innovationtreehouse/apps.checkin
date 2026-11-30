@@ -409,6 +409,7 @@ When a change would conflict with an organisational policy, stop and escalate to
 **Architecture** (`docs/architecture/`)
 - `BACKGROUND_CHECKS.md` — how a clearance is recorded, and where a background-check date carried by a person merge came from (read before touching clearance or person-merge code).
 - `PROGRAM_CAPACITY_AND_SCHOLARSHIPS.md` — single-pool Shopify capacity model + the scholarship hold-ledger state machine (read before touching `Program`/`ProgramParticipant` capacity or payment-plan logic).
+- `EMAIL_TEMPLATES.md` — how every email is sent through `sendTemplated`: registry defaults, Board overrides, what an editor can write, and what stays with the caller (read before adding or changing an email).
 - `RECEIPT_PIPELINE.md` — one receipt from arrival to its QuickBooks entry: each hand-off between the receipt, workflow-mapping, expense and bulk-donation libraries, and the host file that binds it.
 
 **Subprojects** (each has its own `README.md`)

@@ -296,8 +296,9 @@ function eq(a: Set<string>, b: Set<string>): boolean {
  * for roster ages. Bound like Person on personId: their_own on personId === selfId,
  * and their_program_participants on personId ∈ ctx.participantIdsInScopePrograms.
  *
- * VolunteerRosterRow / AgreementResignRow.their_households: the oracle has no
- * case for the volunteer roster row or the needs-to-re-sign row. Bound for
+ * VolunteerRosterRow / ComplianceBlanketStamp / AgreementResignRow.their_households:
+ * the oracle has no case for the volunteer roster row, the compliance
+ * dashboard's blanket-stamp row or the needs-to-re-sign row. Each is bound for
  * coverage on householdId === ctx.householdId.
  *
  * OWNER_KEYS models.their_own: the oracle has no case for these finance and Board
@@ -325,6 +326,10 @@ const OWNER_KEYS: Record<string, string> = {
     PersonMailAlias: 'personId',
     ExpenseReimburseeView: 'personId',
     FinanceViewLog: 'actorId',
+    CompliancePerson: 'personId',
+    CompliancePositionHolder: 'personId',
+    ComplianceStampedLead: 'personId',
+    ComplianceMergeInherited: 'personId',
 };
 
 function expectedFromSnapshot(
@@ -403,7 +408,7 @@ function expectedFromSnapshot(
         if (callerCtx.participantIdsInScopePrograms.has(row.personId)) expected.add('their_program_participants');
     }
     if (
-        (model === 'VolunteerRosterRow' || model === 'AgreementResignRow') &&
+        (model === 'VolunteerRosterRow' || model === 'ComplianceBlanketStamp' || model === 'AgreementResignRow') &&
         row &&
         typeof row === 'object' &&
         typeof row.householdId === 'number' &&
@@ -458,6 +463,6 @@ describe('scopesHeld ≡ frozen switch + intentional deltas (personas × models 
     it('covers every bound model', () => {
         // Guard against the row set silently not exercising a model.
         expect(MODELS).toEqual(expect.arrayContaining(Object.keys(SCOPE_BINDINGS)));
-        expect(Object.keys(SCOPE_BINDINGS).length).toBe(42);
+        expect(Object.keys(SCOPE_BINDINGS).length).toBe(47);
     });
 });

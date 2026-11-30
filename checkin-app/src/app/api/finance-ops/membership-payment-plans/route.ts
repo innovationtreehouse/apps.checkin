@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { leadMembersWhere } from "@/lib/household/leads";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
+import { orgToday } from "@/lib/appSettings";
 import { withAuth } from "@/lib/auth";
 import { handler } from "@/security/handler";
 import { apiError } from "@/lib/api-response";
@@ -50,7 +51,7 @@ export const GET = handler('GET /api/finance-ops/membership-payment-plans', asyn
     // Board and finance hold everyones:internal here, so BoardSettings stays this one column.
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
     // A request with no stored year predates the column and is approved for the live year.
-    const liveYear = liveMembershipYear(settings?.orgMembershipYearBoundary, new Date());
+    const liveYear = liveMembershipYear(settings?.orgMembershipYearBoundary, await orgToday());
     return {
         OrgMembershipProcess: requests.map((r) => ({ ...r, paymentPlanYear: r.paymentPlanYear ?? liveYear })),
         BoardSettings: settings,

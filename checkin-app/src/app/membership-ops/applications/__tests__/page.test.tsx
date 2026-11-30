@@ -167,7 +167,7 @@ describe("AdminMembershipPage", () => {
         expect(screen.getByText("Checked Volunteer")).toBeInTheDocument();
         expect(screen.getByText("Key Volunteer")).toBeInTheDocument();
         expect(screen.getByText(/Membership agreement · application #11/)).toBeInTheDocument();
-        expect(screen.getByText(/Background check · application #12/)).toBeInTheDocument();
+        expect(screen.getByText(/Background check · review #12/)).toBeInTheDocument();
         expect(screen.getByText(/Key Volunteer agreement · application #13/)).toBeInTheDocument();
         expect(screen.queryByText(/Household #/)).not.toBeInTheDocument();
     });
@@ -597,6 +597,24 @@ describe("AdminMembershipPage", () => {
         await screen.findByText("Blocked Family");
         expect(screen.getAllByRole("button", { name: "Reset for re-review" }).length).toBeGreaterThan(0);
         expect(screen.queryByRole("button", { name: "Release" })).not.toBeInTheDocument();
+    });
+
+    it("counts one rejection once: the blocked review, not also the household application it blocks", async () => {
+        const rejected = { ...reviewRow, id: 6, status: "BLOCKED", requestedForHouseholdId: 3, subjectPerson: { id: 31, name: "Sam Blocked", householdId: 3 } };
+        mockFetchJson({ "/api/membership-ops/applications": { processes: [...rows, rejected] } });
+        renderPage();
+        await screen.findByText("Blocked Family");
+        expect(screen.getByText("BLOCKED: 1")).toBeInTheDocument();
+        expect(screen.getByText(/1 application\(s\) blocked/)).toBeInTheDocument();
+    });
+
+    it("words a blocked check review's own-household bar about the person, not an application", async () => {
+        setSession({ id: 99, householdId: 3, isBoardMember: true });
+        const rejected = { ...reviewRow, id: 6, status: "BLOCKED", requestedForHouseholdId: 3, subjectPerson: { id: 31, name: "Sam Blocked", householdId: 3 } };
+        mockFetchJson({ "/api/membership-ops/applications": { processes: [rejected] } });
+        renderPage();
+        expect(await screen.findByText(/You can't reset the check review of someone in your own household/)).toBeInTheDocument();
+        expect(screen.queryByText(/your own household's application/)).not.toBeInTheDocument();
     });
 
     it("disables release for the actor's own household", async () => {

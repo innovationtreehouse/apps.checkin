@@ -70,6 +70,7 @@ const ORACLES = [
     'member-tier.test.ts',
     'membership-application-strip.test.ts',
     'membership-audit-reads.test.ts',
+    'membership-ops-reads.test.ts',
     'membership-payment-routes.test.ts',
     'my-activity-reads.test.ts',
     'notifications-outreach-reads.test.ts',

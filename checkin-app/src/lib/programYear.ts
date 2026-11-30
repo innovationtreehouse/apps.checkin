@@ -18,20 +18,22 @@ export function upcomingBoundary(boundary: Date, today: Date): Date {
 
 /**
  * A scholarship/payment-plan request "lands next year" when its program starts
- * on/after the next membership-year cutoff. No cutoff configured, or no program
- * start date → unknown (false). ISO strings in (as they arrive over the wire).
+ * on/after the membership-year cutoff after `today`, an org calendar day. No cutoff
+ * configured, or no program start date → unknown (false). ISO strings in (as they
+ * arrive over the wire).
  */
-export function landsNextYear(startAt: string | null, cutoff: string | null, now: Date = new Date()): boolean {
+export function landsNextYear(startAt: string | null, cutoff: string | null, today: Date): boolean {
     if (!startAt || !cutoff) return false;
-    return new Date(startAt).getTime() >= nextBoundary(new Date(cutoff), now).getTime();
+    return new Date(startAt).getTime() >= upcomingBoundary(new Date(cutoff), today).getTime();
 }
 
 /**
- * The two member-year start dates an age report is judged against: `next` is the
- * upcoming boundary, `current` the one the org is living in (a year earlier).
+ * The two member-year start dates an age report is judged against on `today`, an org
+ * calendar day: `next` is the upcoming boundary, `current` the one the org is living
+ * in (a year earlier).
  */
-export function memberYearStarts(boundary: Date, now: Date = new Date()): { current: Date; next: Date } {
-    const next = nextBoundary(boundary, now);
+export function memberYearStarts(boundary: Date, today: Date): { current: Date; next: Date } {
+    const next = upcomingBoundary(boundary, today);
     const current = new Date(next);
     current.setUTCFullYear(current.getUTCFullYear() - 1);
     return { current, next };
@@ -63,9 +65,9 @@ export function membershipYearLabel(year: number): string {
     return `${year}-${year + 1}`;
 }
 
-/** The years the membership settings hold a variant slot for: the year in progress, then the coming year. */
-export function variantSlotYears(boundary: Date, now: Date): [number, number] {
-    const inProgress = membershipYearOf(boundary, now);
+/** The years the membership settings hold a variant slot for on `today`, an org calendar day: the year in progress, then the coming year. */
+export function variantSlotYears(boundary: Date, today: Date): [number, number] {
+    const inProgress = membershipYearOf(boundary, today);
     return [inProgress, inProgress + 1];
 }
 

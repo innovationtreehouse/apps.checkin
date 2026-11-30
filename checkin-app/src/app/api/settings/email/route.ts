@@ -6,7 +6,7 @@ import { isValidEmailHeader, parseEmailHeaderList } from "@/lib/emailHeader";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { handler } from "@/security/handler";
 import { personActor, recordAudit } from "@/lib/auditActor";
-import { readTemplateFields, unknownTokenError, writeTemplateFields, type FieldTargets } from "@/lib/email-templates/settingsFields";
+import { unknownTokenError, writeTemplateFields, type FieldTargets } from "@/lib/email-templates/settingsFields";
 
 export const dynamic = "force-dynamic";
 
@@ -18,16 +18,14 @@ const SELECT = {
     sysadminEmailAddress: true,
     bgReviewerEmailAddress: true,
     financeContactEmail: true,
-    scholarshipAckSubject: true,
-    scholarshipAckMembershipBody: true,
-    scholarshipAckProgramBody: true,
 } as const;
 
 const ACK_BODY_MAX_LEN = 5000;
 
 const ADDRESS_FIELDS = ["financeAlertEmailAddress", "boardEmailAddress", "sysadminEmailAddress", "bgReviewerEmailAddress", "financeContactEmail"] as const;
 
-type AckField = "scholarshipAckSubject" | "scholarshipAckMembershipBody" | "scholarshipAckProgramBody";
+const ACK_FIELDS = ["scholarshipAckSubject", "scholarshipAckMembershipBody", "scholarshipAckProgramBody"] as const;
+type AckField = (typeof ACK_FIELDS)[number];
 const ACK_TARGETS: FieldTargets<AckField> = {
     scholarshipAckSubject: [
         { key: "scholarship.ackMembership", part: "subject" },
@@ -38,15 +36,14 @@ const ACK_TARGETS: FieldTargets<AckField> = {
     scholarshipAckProgramBody: [{ key: "scholarship.ackProgram", part: "body" }],
 };
 
-/** The sender settings, with the ACK copy read from its `EmailTemplate` rows. */
-async function readSettings() {
-    const settings = await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {}, select: SELECT });
-    return { ...settings, ...(await readTemplateFields(ACK_TARGETS)) };
+function readSettings() {
+    return prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {}, select: SELECT });
 }
 
 /** GET /api/settings/email — outbound-email sender identity (BoardSettings singleton).
  *  Registry-governed: admission anyRole sysadmin/board; envelope 'settings'.
- *  The narrow SELECT stays as defense in depth. */
+ *  The narrow SELECT stays as defense in depth. The page reads the ACK copy from
+ *  GET /api/settings/templates. */
 export const GET = handler('GET /api/settings/email', async () => {
     return { BoardSettings: await readSettings() };
 });
@@ -54,7 +51,7 @@ export const GET = handler('GET /api/settings/email', async () => {
 /**
  * PUT /api/settings/email — set the Resend From override, Reply-To, the finance alert, Board, sysadmin and
  * background-check reviewer group addresses, the finance contact address, and the scholarship ACK subject/bodies (saved to their
- * `EmailTemplate` rows and their BoardSettings columns; the subject is all three ACK rows').
+ * `EmailTemplate` rows; the subject is all three ACK rows').
  * Body may include emailFromAddress, emailReplyToAddress,
  * financeAlertEmailAddress, boardEmailAddress, sysadminEmailAddress, bgReviewerEmailAddress,
  * financeContactEmail (string|null), scholarshipAckSubject, scholarshipAckMembershipBody, and
@@ -108,24 +105,14 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         if (v && !isValidEmail(v)) return apiError(`${field} must be an email address`, 400);
         data[field] = v || null;
     }
-    if (body.scholarshipAckSubject !== undefined) {
-        const v = body.scholarshipAckSubject?.trim();
-        if (v && v.length > ACK_BODY_MAX_LEN) return apiError(`scholarshipAckSubject must be ${ACK_BODY_MAX_LEN} characters or fewer`, 400);
-        data.scholarshipAckSubject = v || null;
-    }
-    if (body.scholarshipAckMembershipBody !== undefined) {
-        const v = body.scholarshipAckMembershipBody?.trim();
-        if (v && v.length > ACK_BODY_MAX_LEN) return apiError(`scholarshipAckMembershipBody must be ${ACK_BODY_MAX_LEN} characters or fewer`, 400);
-        data.scholarshipAckMembershipBody = v || null;
-    }
-    if (body.scholarshipAckProgramBody !== undefined) {
-        const v = body.scholarshipAckProgramBody?.trim();
-        if (v && v.length > ACK_BODY_MAX_LEN) return apiError(`scholarshipAckProgramBody must be ${ACK_BODY_MAX_LEN} characters or fewer`, 400);
-        data.scholarshipAckProgramBody = v || null;
+    const ack: Partial<Record<AckField, string | null>> = {};
+    for (const field of ACK_FIELDS) {
+        if (body[field] === undefined) continue;
+        const v = body[field]?.trim();
+        if (v && v.length > ACK_BODY_MAX_LEN) return apiError(`${field} must be ${ACK_BODY_MAX_LEN} characters or fewer`, 400);
+        ack[field] = v || null;
     }
 
-    const { scholarshipAckSubject, scholarshipAckMembershipBody, scholarshipAckProgramBody } = data;
-    const ack = { scholarshipAckSubject, scholarshipAckMembershipBody, scholarshipAckProgramBody };
     const tokenError = unknownTokenError(ACK_TARGETS, ack);
     if (tokenError) return apiError(tokenError, 400);
 
@@ -136,7 +123,7 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
             action: "EDIT",
             tableName: "BoardSettings",
             affectedEntityId: 1,
-            newData: data,
+            newData: { ...data, ...ack },
         });
     });
     const settings = await readSettings();

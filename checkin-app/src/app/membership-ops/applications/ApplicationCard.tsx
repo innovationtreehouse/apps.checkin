@@ -84,11 +84,12 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
   actions: ApplicationActions;
 }) {
   const wrongPersonClose = isBoardMember && r.kind === "PERSON_BG" && (
-    <Button size="xs" fz={15} variant="default" color="red" disabled={busy || ownHousehold} onClick={() => confirmCloseWrongPerson(r, (reason) => actions.closeWrongPerson(r.id, reason))}>
+    <Button size="xs" fz={15} variant="default" color="red" disabled={busy || ownHousehold} onClick={() => confirmCloseWrongPerson(r, rows, (reason) => actions.closeWrongPerson(r.id, reason))}>
       Close: opened for the wrong person
     </Button>
   );
-  const resetReview = () => confirmResetReview(r, (reason, wrongPerson) => actions.resetReview(r.id, reason, wrongPerson));
+  const resetReview = () => confirmResetReview(r, rows, (reason, wrongPerson) => actions.resetReview(r.id, reason, wrongPerson));
+  const isReview = r.kind === "PERSON_BG";
 
   return (
     <Card
@@ -102,9 +103,9 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
     >
       <Group justify="space-between" align="center" wrap="wrap">
         <div>
-          <Text fw={700} fz="lg">{processLabel(r)}</Text>
+          <Text fw={700} fz="lg">{processLabel(r, rows)}</Text>
           <Text size="xs" c="dimmed">
-            {kindLabel(r.kind)} · application #{r.id}
+            {kindLabel(r.kind)} · {isReview ? "review" : "application"} #{r.id}
             {r.orgMembership?.isVolunteerFamily && <Text component="span" c="green"> · volunteer</Text>}
           </Text>
           {r.kind === "PERSON_BG" && <CountsToward r={r} rows={rows} onJump={onJump} />}
@@ -163,7 +164,7 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
             </Button>
           )}
           {isBoardMember && r.attestations.length === 0 && (
-            <Button size="xs" fz={15} variant="default" disabled={busy || ownHousehold} onClick={() => confirmDismiss(r, (reason) => actions.dismissReview(r.id, reason))}>
+            <Button size="xs" fz={15} variant="default" disabled={busy || ownHousehold} onClick={() => confirmDismiss(r, rows, (reason) => actions.dismissReview(r.id, reason))}>
               Dismiss: opened by mistake
             </Button>
           )}
@@ -222,7 +223,11 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
                 <Text size="xs" c="dimmed" mt="sm">Nobody in this household is under a rejected check review now, so the Board can release it.</Text>
               )}
               {ownHousehold && (
-                <Text size="xs" c="dimmed" mt="sm">You can&apos;t reset or release your own household&apos;s application — someone outside your household must.</Text>
+                <Text size="xs" c="dimmed" mt="sm">
+                  {isReview
+                    ? "You can't reset the check review of someone in your own household — someone outside your household must."
+                    : "You can't reset or release your own household's application — someone outside your household must."}
+                </Text>
               )}
             </>
           ) : (
@@ -260,8 +265,8 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
             </Button>
           </Group>
         ) : closable(r) && (
-          <Button size="xs" fz={15} variant="subtle" color="red" disabled={busy || ownHousehold} onClick={() => confirmArchive(r, () => actions.archive(r.id))}>
-            Close application
+          <Button size="xs" fz={15} variant="subtle" color="red" disabled={busy || ownHousehold} onClick={() => confirmArchive(r, rows, () => actions.archive(r.id))}>
+            {isReview ? "Close check review" : "Close application"}
           </Button>
         )}
       </Group>

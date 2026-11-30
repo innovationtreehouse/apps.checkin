@@ -153,9 +153,9 @@ model Person {
   /// @sensitivity:personal
   notificationSettings Json?
 
-  /// Unused: nothing reads or writes it. Kept until the column drop.
-  /// @sensitivity:personal
-  emailSuppressed Boolean @default(false)
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:personal
+  emailSuppressed Boolean @default(false) @ignore
 
   /// @sensitivity:public
   householdId Int
@@ -872,33 +872,27 @@ model BoardSettings {
   /// The background-check reviewers' group address: applications awaiting review.
   /// @sensitivity:internal
   bgReviewerEmailAddress     String?
-  /// Subject line for the scholarship / payment-plan request ACK — the applicant's
-  /// only automatic email (scholarshipEmails.ts). NULL or blank = the default copy
-  /// in lib/scholarshipEmails.ts. Set on Settings → Email. @sensitivity:internal
-  scholarshipAckSubject      String?
-  /// ACK body for a membership-fee request (POST /api/membership/request-payment-plan).
-  /// Plain text: rendered by HTML-escaping then splitting into `<p>` paragraphs — never
-  /// interpreted as HTML, so saved copy cannot inject markup or script (XSS).
-  /// NULL/blank = the default copy.
-  /// @sensitivity:internal
-  scholarshipAckMembershipBody String?
-  /// ACK body for a program request (POST /api/programs/[id]/request-payment-plan).
-  /// Same plain-text rendering as scholarshipAckMembershipBody, plus one token,
-  /// `{{programName}}`. Ignored on the Shopify-seat-hold-failed branch, which always
-  /// sends its own hard-coded operational-incident copy (the subject above still
-  /// applies). NULL/blank = the default copy. @sensitivity:internal
-  scholarshipAckProgramBody String?
-  /// Opening-of-renewals campaign template (settings/outreach). Board/sysadmin/ops
-  /// editable; four tokens only ({{name}} {{deadline}} {{actionWord}} {{actionLink}}),
-  /// validated on save. @sensitivity:internal
-  outreachOpeningSubject     String?
-  /// @sensitivity:internal
-  outreachOpeningBody        String?
-  /// Reminder campaign template (settings/outreach). Same token set as
-  /// outreachOpeningSubject/Body. @sensitivity:internal
-  outreachReminderSubject    String?
-  /// @sensitivity:internal
-  outreachReminderBody       String?
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:internal
+  scholarshipAckSubject String? @ignore
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:internal
+  scholarshipAckMembershipBody String? @ignore
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:internal
+  scholarshipAckProgramBody String? @ignore
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:internal
+  outreachOpeningSubject String? @ignore
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:internal
+  outreachOpeningBody String? @ignore
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:internal
+  outreachReminderSubject String? @ignore
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:internal
+  outreachReminderBody String? @ignore
   /// @sensitivity:internal
   shopifyOrgMembershipProductId String?
   /// @sensitivity:internal
@@ -926,7 +920,7 @@ model BoardSettings {
   updatedAt                  DateTime  @updatedAt
 }
 
-/// Board-edited override of one email's copy (docs/in-design/1333-EMAIL_TEMPLATES.md).
+/// Board-edited override of one email's copy (docs/architecture/EMAIL_TEMPLATES.md).
 /// A missing row means the email sends its code default.
 model EmailTemplate {
   /// Stable email-type key, e.g. `membership.congrats`. @sensitivity:public

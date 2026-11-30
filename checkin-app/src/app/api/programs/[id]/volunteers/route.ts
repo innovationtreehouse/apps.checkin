@@ -60,6 +60,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
 
         // No eligibility gate (age/membership): a plain volunteer can be anyone.
         // Being made core (PATCH) is what requires a known adult.
+        const today = await orgToday();
         const { assignment, ackId } = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholdsOf(tx, [participantId]);
             const created = await tx.programVolunteer.create({
@@ -76,7 +77,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
                 secondaryAffectedEntity: programId,
                 newData: created
             });
-            const ackId = await gatePositionCheck(tx, { personId: participantId, position: 'PROGRAM_VOLUNTEER', programId, actorId: currentUserId, acknowledged: acknowledgeCheck === true });
+            const ackId = await gatePositionCheck(tx, { personId: participantId, position: 'PROGRAM_VOLUNTEER', programId, actorId: currentUserId, acknowledged: acknowledgeCheck === true, today });
             return { assignment: created, ackId };
         });
         await emailAfterAssignment(ackId === null ? [] : [ackId], currentUserId);
@@ -188,6 +189,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             return apiError("Forbidden: Not authorized to modify volunteers", 403);
         }
 
+        const today = await orgToday();
         // Clearing core stays open to anyone who may manage volunteers.
         if (isCore) {
             const refused = await refuseOwnHousehold(currentUserId, participantId, programId, true);
@@ -196,7 +198,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
                 where: { id: participantId },
                 select: { dateOfBirth: true, isDeclaredAdult: true }
             });
-            if (!person || !isKnownAdult(person, await orgToday())) {
+            if (!person || !isKnownAdult(person, today)) {
                 return apiError("A core volunteer must be an adult.", 400);
             }
         }
@@ -227,7 +229,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             });
             const becameCore = isCore && before?.isCore === false;
             const ackId = becameCore
-                ? await gatePositionCheck(tx, { personId: participantId, position: 'CORE_VOLUNTEER', programId, actorId: currentUserId, acknowledged: acknowledgeCheck === true })
+                ? await gatePositionCheck(tx, { personId: participantId, position: 'CORE_VOLUNTEER', programId, actorId: currentUserId, acknowledged: acknowledgeCheck === true, today })
                 : null;
             return { assignment: updated, ackId };
         });
