@@ -148,3 +148,9 @@ it('flags a restore that overlaps a closed visit for the corrections review', as
     expect((await POST(req({ visitId: 11 }))).status).toBe(200);
     expect(tx.auditLog.create.mock.calls[0][0].data.newData).toMatchObject({ overlapsVisitIds: [13], significance: { flagged: true } });
 });
+
+it('scores a restore that overlaps nothing closed as 0, not flagged', async () => {
+    expect((await POST(req({ visitId: 11 }))).status).toBe(200);
+    expect(tx.auditLog.create.mock.calls[0][0].data.newData).toMatchObject({ significance: { score: 0, flagged: false } });
+    expect(tx.auditLog.create.mock.calls[0][0].data.newData).not.toHaveProperty('overlapsVisitIds');
+});
