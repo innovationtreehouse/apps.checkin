@@ -142,6 +142,7 @@ describe('coverage-only bindings stay inert', () => {
         'FinanceViewLog',
         'CompliancePerson',
         'CompliancePositionHolder',
+        'ComplianceUpcomingLapse',
         'ComplianceStampedLead',
         'ComplianceMergeInherited',
         'ComplianceBlanketStamp',

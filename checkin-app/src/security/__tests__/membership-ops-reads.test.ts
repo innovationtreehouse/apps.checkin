@@ -104,6 +104,11 @@ const compliance = {
         lastBackgroundCheck: null,
         standing: 'NO_CHECK',
     }],
+    upcomingLapses: {
+        policySet: true,
+        boundary: '2027-09-01T00:00:00.000Z',
+        people: [{ personId: 21, name: 'Sam Rivera', householdId: 7, lastBackgroundCheck: '2024-08-15T00:00:00.000Z', lapsesOn: '2026-08-15T00:00:00.000Z' }],
+    },
     blanketStamped: [{
         processId: 40,
         householdId: 7,
@@ -239,6 +244,11 @@ describe('undeclared fields', () => {
                 households: [{ ...compliance.households[0], line1: '1 Elm St', leads: [{ ...compliance.households[0].leads[0], dateOfBirth: '1980-01-01' }] }],
                 peopleNeedingBgCheck: [{ ...compliancePerson, dateOfBirth: '2008-01-01', lastBackgroundCheck: '2020-01-01' }],
                 mergeInheritedBgChecks: [{ ...compliance.mergeInheritedBgChecks[0], snapshot: { allergies: 'nuts' } }],
+                upcomingLapses: {
+                    ...compliance.upcomingLapses,
+                    recheckMonths: 24,
+                    people: [{ ...compliance.upcomingLapses.people[0], dateOfBirth: '1990-01-01', isDeclaredAdult: true }],
+                },
             },
         });
         expect(await res.json()).toEqual(compliance);
@@ -278,6 +288,24 @@ describe('undeclared fields', () => {
     });
 });
 
+describe('the compliance upcoming-lapses answer', () => {
+    it.each([
+        ['a sysadmin', { isSysadmin: true }],
+        ['BOARD', { isBoardMember: true }],
+    ] as const)('keeps every field of the listed answer for %s', async (_who, claims) => {
+        const { res } = await call(COMPLIANCE, claims, { CompliancePage: compliance });
+        const body = await res.json();
+        expect(body.upcomingLapses).toEqual(compliance.upcomingLapses);
+        expect(Object.keys(body.upcomingLapses.people[0]).sort()).toEqual(['householdId', 'lapsesOn', 'lastBackgroundCheck', 'name', 'personId']);
+    });
+
+    it('keeps the unset-policy answer', async () => {
+        const unset = { ...compliance, upcomingLapses: { policySet: false } };
+        const { res } = await call(COMPLIANCE, { isBoardMember: true }, { CompliancePage: unset });
+        expect((await res.json()).upcomingLapses).toEqual({ policySet: false });
+    });
+});
+
 describe('mirrored fields keep their schema tiers', () => {
     it('on the compliance models', () => {
         expectMirrored('ComplianceHousehold', 'Household', ['id', 'name']);
@@ -293,6 +321,11 @@ describe('mirrored fields keep their schema tiers', () => {
         expect(tierOf('CompliancePositionHolder', 'positions')).toBe(tierOf('BudgetOwner', 'name'));
         expect(tierOf('CompliancePositionHolder', 'year')).toBe(tierOf('Program', 'appliesToYear'));
         expect(tierOf('CompliancePositionHolder', 'lastBackgroundCheck')).toBe(tierOf('Person', 'lastBackgroundCheck'));
+        expectMirrored('ComplianceUpcomingLapse', 'CompliancePerson', ['personId', 'name', 'householdId']);
+        expect(tierOf('ComplianceUpcomingLapse', 'lastBackgroundCheck')).toBe(tierOf('Person', 'lastBackgroundCheck'));
+        expect(tierOf('ComplianceUpcomingLapse', 'lapsesOn')).toBe(tierOf('Person', 'lastBackgroundCheck'));
+        expect(tierOf('ComplianceUpcomingLapses', 'policySet')).toBe(tierOf('BoardSettings', 'bgRecheckMonths'));
+        expect(tierOf('ComplianceUpcomingLapses', 'boundary')).toBe(tierOf('BoardSettings', 'orgMembershipYearBoundary'));
         expect(tierOf('ComplianceBlanketStamp', 'bgClearedAt')).toBe(tierOf('OrgMembershipProcess', 'bgClearedAt'));
         expect(tierOf('ComplianceStampedLead', 'name')).toBe(tierOf('Person', 'email'));
         expect(tierOf('ComplianceStampedLead', 'email')).toBe(tierOf('Person', 'email'));
