@@ -22,7 +22,9 @@ export function createCatalogSubmissions(org: () => Promise<OrgIdentity>): Catal
     },
 
     async reportConflict(p) {
-      return conflictResolutionService.reportConflict(catalogReferenceConflictSchema.parse(p));
+      const conflict = catalogReferenceConflictSchema.parse(p);
+      const { id: orgId } = await org();
+      return conflictResolutionService.reportConflict({ ...conflict, orgId });
     },
 
     async allocateProvisionalGtin() {

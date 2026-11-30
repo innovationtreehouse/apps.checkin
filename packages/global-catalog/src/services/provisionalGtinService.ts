@@ -141,7 +141,7 @@ export async function approveProvisionalProposal(
       mappingType: "approved_new",
     });
 
-    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.status, approvedStatus, userId);
+    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.orgId, proposal.status, approvedStatus, userId);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "provisional_approved",
       version: 1,
@@ -192,7 +192,7 @@ export async function rejectProvisionalProposal(
   await transactionWithEvents(async (tx) => {
     const claimed = await proposalRepo.transitionProvisionalItem(tx, proposalId, proposal.status, { status: rejectedStatus, reviewedByUserId: userId, reviewedAt: now, rejectionReason: reason });
     if (claimed === 0) throw new ServiceError(409, ALREADY_REVIEWED);
-    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.status, rejectedStatus, userId, reason);
+    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.orgId, proposal.status, rejectedStatus, userId, reason);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "provisional_rejected",
       version: 1,
@@ -238,7 +238,7 @@ export async function mapProvisionalToExisting(
       mappingType: "mapped_to_existing",
     });
 
-    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.status, mappedStatus, userId);
+    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.orgId, proposal.status, mappedStatus, userId);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "provisional_mapped_to_existing",
       version: 1,

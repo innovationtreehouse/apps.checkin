@@ -92,7 +92,7 @@ export async function acceptChallenge(challengeId: number, userId: number): Prom
       select: { conversionVersion: true },
     });
 
-    await recordTransition(tx, "conversion_challenge", challengeId, challenge.status, acceptedStatus, userId);
+    await recordTransition(tx, "conversion_challenge", challengeId, challenge.orgId, challenge.status, acceptedStatus, userId);
     await emitOrgEvent(tx, challenge.orgId, {
       eventType: "conversion_challenge_accepted",
       version: 1,
@@ -122,7 +122,7 @@ export async function rejectChallenge(challengeId: number, userId: number): Prom
     });
     if (count === 0) throw new ServiceError(409, ALREADY_REVIEWED);
 
-    await recordTransition(tx, "conversion_challenge", challengeId, challenge.status, rejectedStatus, userId);
+    await recordTransition(tx, "conversion_challenge", challengeId, challenge.orgId, challenge.status, rejectedStatus, userId);
     await emitOrgEvent(tx, challenge.orgId, {
       eventType: "conversion_challenge_rejected",
       version: 1,
