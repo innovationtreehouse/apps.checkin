@@ -778,6 +778,28 @@ describe("failed load", () => {
     });
 });
 
+describe("failed year-boundary load", () => {
+    it("shows the boundary error with a retry on the closed view", async () => {
+        mockFetchJson({
+            "/api/membership-ops/applications?archived=1": { processes: archivedRows },
+            "/api/membership-ops/applications": { processes: rows },
+        });
+        renderPage();
+        await screen.findByText("Awaiting Family");
+        expect(screen.queryByText("Couldn't load the membership year boundary")).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByLabelText("Show closed applications"));
+        expect(await screen.findByText("Couldn't load the membership year boundary")).toBeInTheDocument();
+
+        mockFetchJson({
+            "/api/settings/membership": { settings: { BoardSettings: { orgMembershipYearBoundary: "2020-08-01T00:00:00.000Z" } } },
+            "/api/membership-ops/applications?archived=1": { processes: archivedRows },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        await waitFor(() => expect(screen.queryByText("Couldn't load the membership year boundary")).not.toBeInTheDocument());
+    });
+});
+
 describe("Reset for re-review while the reload is in flight", () => {
     it("sends no second request on a second click", async () => {
         setSession({ id: 1, isBoardMember: true });

@@ -11,7 +11,7 @@ import { sharesHousehold } from "@/lib/conflictOfInterest";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { useStatusFilter } from "@/components/StatusFilter";
 import { reopenYearRefusal } from "@/lib/programYear";
-import { useMembershipYearBoundary } from "@/app/program-ops/ProgramYearField";
+import { useMembershipYearBoundary, YearBoundaryError } from "@/app/program-ops/ProgramYearField";
 import { NOT_RENEWING, processLabel, statusLabel, type ProcessRow } from "./applicationRows";
 import { ApplicationCard, applicationAnchor, type ApplicationActions } from "./ApplicationCard";
 import { ApplicationsLegend } from "./ApplicationsLegend";
@@ -43,8 +43,8 @@ function ApplicationsBoard() {
   const [certifyReason, setCertifyReason] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   // Mirrors the server's same-year Reopen refusal; the server stays the enforcement.
-  const { boundary } = useMembershipYearBoundary(showArchived);
-  const yearRefusal = (r: ProcessRow) => reopenYearRefusal(r.kind, new Date(r.createdAt), boundary, new Date());
+  const yearBoundary = useMembershipYearBoundary(showArchived);
+  const yearRefusal = (r: ProcessRow) => reopenYearRefusal(r.kind, new Date(r.createdAt), yearBoundary.boundary, new Date());
   const [refundOpened, { open: openRefund, close: closeRefund }] = useDisclosure(false);
   const [pendingRefund, setPendingRefund] = useState<number | null>(null);
   const [refundReason, setRefundReason] = useState("");
@@ -172,6 +172,7 @@ function ApplicationsBoard() {
       <ApplicationsLegend rows={rows} active={active} toggle={toggle} clear={clear} showArchived={showArchived} />
 
       {loadError && <LoadError what="applications" message={loadError} onRetry={reload} />}
+      <YearBoundaryError load={yearBoundary} />
 
       {data === null ? (
         !loadError && <Center py="xl"><Loader /></Center>
