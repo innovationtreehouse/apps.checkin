@@ -13,6 +13,7 @@ import { isPaid } from "@/lib/finance/reconcile/orderStatus";
 import { orderEntitlesEnrollment, type EntitlementOrder } from "@/lib/finance/reconcile/program";
 import { returnTestOrderStock } from "@/lib/finance/reconcile/reversals";
 import { isShopifyTestNotification, logRejectedShopifyWebhook, recordShopifyWebhookReceipt } from "@/lib/shopifyWebhookReceipt";
+import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
 
 interface ShopifyOrder {
     id?: number | string;
@@ -120,7 +121,7 @@ export const POST = withWebhook({ provider: "shopify", verify: (req, rawBody) =>
             outcome = `test order for program ${programIdStr} — ignored`;
             logger.info(`[SHOPIFY WEBHOOK] Test order ${order.id ?? "?"} for program ${programIdStr} — ignored`);
         } else if (accountIdStr && programIdStr) {
-            const participantIds = accountIdStr.split(',').map((id: string) => parseInt(id.trim(), 10)).filter((id: number) => !isNaN(id));
+            const participantIds = parseCheckinAccountIds(accountIdStr);
             const programId = parseInt(programIdStr, 10);
             outcome = "invalid CheckMeIn_Account_ID or Program_ID — ignored";
 

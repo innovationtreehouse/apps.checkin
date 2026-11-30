@@ -6,6 +6,7 @@ import { apiError } from "@/lib/api-response";
 import type { Prisma } from "@/generated/prisma/client";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type GrantSubject } from "@/lib/membership/selfGrantGuard";
 import { orderAttr, ordersByLegacyIds, type MirrorOrder } from "@/lib/shopifyRead/client";
+import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
 import { walkMergeChain } from "@/lib/person/mergeChain";
 import { personActor, recordAudit } from "@/lib/auditActor";
 
@@ -138,8 +139,7 @@ async function exceptionConflict(id: number, actorId: number, attempted: Prisma.
 }
 
 function orderAccountIds(order: MirrorOrder): number[] {
-    const raw = orderAttr(order, "CheckMeIn_Account_ID") ?? "";
-    return raw.split(",").map((s) => parseInt(s.trim(), 10)).filter((n) => !isNaN(n));
+    return parseCheckinAccountIds(orderAttr(order, "CheckMeIn_Account_ID") ?? "");
 }
 
 /** The person plus every record it was merged into, so a merged-away id still resolves to its survivor's household. */
