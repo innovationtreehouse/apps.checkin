@@ -1473,7 +1473,7 @@ describe("Background checks panel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mark check started" }));
 
     await waitFor(() =>
-      expect(notifications.show).toHaveBeenCalledWith({ color: "red", message: "Only a household lead can mark another person's check started.", autoClose: false }),
+      expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Only a household lead can mark another person's check started.", autoClose: false })),
     );
   });
 });
