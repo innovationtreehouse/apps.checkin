@@ -1,4 +1,4 @@
-import { catalogSettingsMessage, httpError, isServiceError } from "@checkin/component-kit";
+import { catalogSettingsMessage, httpError, isComponentHttpError, isServiceError } from "@checkin/component-kit";
 import { formatGtinDisplay, isProvisionalGtin13, isValidGtin13 } from "@checkin/gtin";
 import {
   catalogCheckReferencesSchema,
@@ -42,15 +42,17 @@ function refuseCatalogSettings(err: unknown): void {
 }
 
 /**
- * Run a catalog call. An unbound catalog or a missing catalog database is a 503 saying so; any other failure
- * surfaces as 502. A catalog ServiceError keeps its message; any other error is logged and
- * answered with a plain message.
+ * Run a catalog call. An unbound catalog or a missing catalog database is a 503 saying so, and an
+ * HTTP error the binding throws (a payload outside the submission contract is a 400) keeps its status.
+ * Any other failure surfaces as 502: a catalog ServiceError keeps its message; any other error is
+ * logged and answered with a plain message.
  */
 async function viaCatalog<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (err) {
     refuseCatalogSettings(err);
+    if (isComponentHttpError(err)) throw err;
     if (isServiceError(err)) throw httpError(502, err.message);
     console.error("[workflow-mapping] catalog call failed", err);
     throw httpError(502, "The catalog couldn't be reached; try again");

@@ -296,8 +296,9 @@ function eq(a: Set<string>, b: Set<string>): boolean {
  * for roster ages. Bound like Person on personId: their_own on personId === selfId,
  * and their_program_participants on personId ∈ ctx.participantIdsInScopePrograms.
  *
- * VolunteerRosterRow.their_households: the oracle has no case for the volunteer
- * roster row. Bound for coverage on householdId === ctx.householdId.
+ * VolunteerRosterRow / AgreementResignRow.their_households: the oracle has no
+ * case for the volunteer roster row or the needs-to-re-sign row. Bound for
+ * coverage on householdId === ctx.householdId.
  *
  * OWNER_KEYS models.their_own: the oracle has no case for these finance and Board
  * models. Each is bound for coverage on its owner key === selfId.
@@ -402,7 +403,7 @@ function expectedFromSnapshot(
         if (callerCtx.participantIdsInScopePrograms.has(row.personId)) expected.add('their_program_participants');
     }
     if (
-        model === 'VolunteerRosterRow' &&
+        (model === 'VolunteerRosterRow' || model === 'AgreementResignRow') &&
         row &&
         typeof row === 'object' &&
         typeof row.householdId === 'number' &&

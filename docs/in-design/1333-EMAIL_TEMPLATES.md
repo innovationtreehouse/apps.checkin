@@ -170,7 +170,7 @@ stand for in today's copy, so a key without a link today has no `actionLink`.
 |-----|---------|-----------|--------|
 | `checkin.receipt` | `sendCheckinNotifications` participant (`checkinReceiptTemplate`) | participant | name, emoji, visitWord, action, date, time, via |
 | `checkin.householdMember` | `sendCheckinNotifications` household leads (`householdMemberTemplate`) | household lead | leadName, memberName, emoji, arrivalWord, action, date, time, via |
-| `attendance.selfCorrectionFlag` | significant visit edit/delete (`attendance/manual/[id]`) | board | scope, change, visitId, actorName, verb, whose, score, detail |
+| `attendance.selfCorrectionFlag` | significant visit edit/delete (`attendance/manual/[id]`) | the Board address setting (nothing sent if unset) | scope, change, visitId, actorName, verb, whose, score, detail |
 
 > Resolved (flag A): `sendNotification` CHECKIN/CHECKOUT is **dead** — test-only, no prod
 > caller. The live check-in mail is the first two rows above. No `checkin.notify`/`checkout.notify`
@@ -198,7 +198,7 @@ stand for in today's copy, so a key without a link today has no `actionLink`.
 ### membership — 5
 | key | trigger | recipient | tokens |
 |-----|---------|-----------|--------|
-| `membership.reviewNeeded` | `notifyReviewers` | review team | `actionLink` (shows the URL) |
+| `membership.reviewNeeded` | `notifyReviewers` | the background-check reviewer list setting (nothing sent if unset) | `actionLink` (shows the URL) |
 | `membership.paymentOpen` | `notifyPaymentOpen` | family | `actionLink` (shows the URL) |
 | `membership.paymentOpenExistingCheck` | `notifyPaymentOpenOnExistingCheck` | family | `actionLink` (shows the URL) |
 | `membership.welcome` | `sendCongrats`, first membership | family | `actionLink` ("Visit your dashboard") |
@@ -207,19 +207,19 @@ stand for in today's copy, so a key without a link today has no `actionLink`.
 ### board — 6
 | key | trigger | recipient | tokens |
 |-----|---------|-----------|--------|
-| `board.paidReject` | `notifyBoardPaidReject` | board | processId, `actionLink` ("Open applications") |
-| `board.checkRejected` | `notifyBoardCheckRejected`, a check-review rejection that blocks no paid application | board | personName, householdName, reviewId, `actionLink` ("Open applications") |
-| `board.paymentException` | `notifyBoardPaymentException` | board | kind, **blurb**, exceptionId, `actionLink` ("Open payment problems") |
-| `board.pendingDigest` | pending-participants digest | board | approachingCount, overdueCount, approachingList, overdueList |
-| `board.unpaidClaims` | program sale sweep | board | programName, names, `actionLink` ("Open the program") |
-| `board.programAgeMisfit` | program date/age edit (`programs/update.ts`) | board | programName, count, people, `actionLink` ("Open the program") |
+| `board.paidReject` | `notifyBoardPaidReject` | the Board address setting (nothing sent if unset) | processId, `actionLink` ("Open applications") |
+| `board.checkRejected` | `notifyBoardCheckRejected`, a check-review rejection that blocks no paid application | the Board address setting (nothing sent if unset) | personName, householdName, reviewId, `actionLink` ("Open applications") |
+| `board.paymentException` | `notifyBoardPaymentException` | the Board address setting (nothing sent if unset) | kind, **blurb**, exceptionId, `actionLink` ("Open payment problems") |
+| `board.pendingDigest` | pending-participants digest | the Board address setting (nothing sent if unset) | approachingCount, overdueCount, approachingList, overdueList |
+| `board.unpaidClaims` | program sale sweep | the Board address setting (nothing sent if unset) | programName, names, `actionLink` ("Open the program") |
+| `board.programAgeMisfit` | program date/age edit (`programs/update.ts`) | the Board address setting (nothing sent if unset) | programName, count, people, `actionLink` ("Open the program") |
 
 > See sub-decision B (blurb) below.
 
 ### ops — 1
 | key | trigger | recipient | tokens |
 |-----|---------|-----------|--------|
-| `ops.problemsDigest` | daily, while an item has been stuck over a day, a job has not run on time or its latest run reported failures, a library's stuck items could not be read, or a library has a notice of its own (`sendProblemsDigest`) | the alert address setting (nothing sent if unset); also the Board address setting once a stuck item or late job has waited over 14 days | count, items, `actionLink` ("Open System Status") |
+| `ops.problemsDigest` | daily, while an item has been stuck over a day, a job has not run on time or its latest run reported failures, a library's stuck items could not be read, or a library has a notice of its own (`sendProblemsDigest`) | the sysadmin list setting (nothing sent if unset); also the Board address setting once a stuck item or late job has waited over 14 days | count, items, `actionLink` ("Open System Status") |
 
 > The digest carries ids, steps and dates only, with no error text, amounts, or donor or
 > vendor names.
@@ -227,15 +227,15 @@ stand for in today's copy, so a key without a link today has no `actionLink`.
 ### finance — 9
 | key | trigger | recipient | tokens |
 |-----|---------|-----------|--------|
-| `finance.receiptMailCeiling` | receipt mail intake hits its hold ceiling | the alert address setting (nothing sent if unset) | unresolved, refused, `actionLink` ("Open the incoming receipt queue") |
-| `finance.incomePostCap` | income run stops at its per-run cap | the alert address setting (nothing sent if unset) | created, limit, remaining, `actionLink` ("Open income reconciliation") |
-| `finance.receiptMailAgeing` | receipt mail run leaves messages unread past the window | the alert address setting (nothing sent if unset) | messages, since, `actionLink` ("Open the incoming receipt queue") |
-| `finance.incomeBucketUnusable` | a budget-owner bucket can't take sales | the alert address setting (nothing sent if unset) | bucketName, issue, itemCount, `actionLink` ("Open income items") |
-| `finance.incomeSweepIncomplete` | income orphan sweep reads a full page | the alert address setting (nothing sent if unset) | since, `actionLink` ("Open income reconciliation") |
-| `finance.expensePaymentAccount` | books-map payment account can't post | the alert address setting (nothing sent if unset) | accountId, accountKind, `actionLink` ("Open the books map") |
-| `finance.expenseSweepIncomplete` | expense orphan sweep reads a full page | the alert address setting (nothing sent if unset) | since, `actionLink` ("Open expenses") |
-| `finance.donationDepositHandOver` | daily job cannot hand a finished giving-platform batch to income; once per batch | the alert address setting (nothing sent if unset) | batches, `actionLink` ("Open booking batches") |
-| `finance.inKindSweepIncomplete` | in-kind orphan sweep reads a full page | the alert address setting (nothing sent if unset) | since, `actionLink` ("Open the in-kind queue") |
+| `finance.receiptMailCeiling` | receipt mail intake hits its hold ceiling | the finance alert address setting (nothing sent if unset) | unresolved, refused, `actionLink` ("Open the incoming receipt queue") |
+| `finance.incomePostCap` | income run stops at its per-run cap | the finance alert address setting (nothing sent if unset) | created, limit, remaining, `actionLink` ("Open income reconciliation") |
+| `finance.receiptMailAgeing` | receipt mail run leaves messages unread past the window | the finance alert address setting (nothing sent if unset) | messages, since, `actionLink` ("Open the incoming receipt queue") |
+| `finance.incomeBucketUnusable` | a budget-owner bucket can't take sales | the finance alert address setting (nothing sent if unset) | bucketName, issue, itemCount, `actionLink` ("Open income items") |
+| `finance.incomeSweepIncomplete` | income orphan sweep reads a full page | the finance alert address setting (nothing sent if unset) | since, `actionLink` ("Open income reconciliation") |
+| `finance.expensePaymentAccount` | books-map payment account can't post | the finance alert address setting (nothing sent if unset) | accountId, accountKind, `actionLink` ("Open the books map") |
+| `finance.expenseSweepIncomplete` | expense orphan sweep reads a full page | the finance alert address setting (nothing sent if unset) | since, `actionLink` ("Open expenses") |
+| `finance.donationDepositHandOver` | daily job cannot hand a finished giving-platform batch to income; once per batch | the finance alert address setting (nothing sent if unset) | batches, `actionLink` ("Open booking batches") |
+| `finance.inKindSweepIncomplete` | in-kind orphan sweep reads a full page | the finance alert address setting (nothing sent if unset) | since, `actionLink` ("Open the in-kind queue") |
 
 ### receipt — 4
 | key | trigger | recipient | tokens |
@@ -260,12 +260,12 @@ stand for in today's copy, so a key without a link today has no `actionLink`.
 ### lifecycle — 1
 | key | trigger | recipient | tokens |
 |-----|---------|-----------|--------|
-| `lifecycle.driftDigest` | lifecycle drift check finds rows off their state diagram (`lifecycleDrift`) | sysadmins and board | newCount, stillPresentCount, newList, stillPresentList, `actionLink` ("Open the Lifecycle panel") |
+| `lifecycle.driftDigest` | lifecycle drift check finds rows off their state diagram (`lifecycleDrift`) | the sysadmin list setting (nothing sent if unset) | newCount, stillPresentCount, newList, stillPresentList, `actionLink` ("Open the Lifecycle panel") |
 
 ### shopify — 1
 | key | trigger | recipient | tokens |
 |-----|---------|-----------|--------|
-| `shopify.error` | `reportShopifyFailure` (Shopify writes, sale sweep, lifecycle drift) | board/sysadmin | intro, errorDetail |
+| `shopify.error` | `reportShopifyFailure` (Shopify writes, sale sweep, lifecycle drift) | the sysadmin list setting (nothing sent if unset) | intro, errorDetail |
 
 > `intro` is the caller's one-line description of what failed. The callers pass it as plain
 > text from step 4 on (today it is HTML with `<strong>`).
@@ -273,7 +273,7 @@ stand for in today's copy, so a key without a link today has no `actionLink`.
 ### trustedAdult — 8 (flag C, fully spelled out — no "resolve at build")
 | key | trigger (`service.ts`) | recipient | tokens |
 |-----|------------------------|-----------|--------|
-| `trustedAdult.boardReview` | `notifyBoard` | board | `actionLink` ("Review it") |
+| `trustedAdult.boardReview` | `notifyBoard` | the Board address setting (nothing sent if unset) | `actionLink` ("Review it") |
 | `trustedAdult.requestInfo` | REQUEST_INFO | family | note, `actionLink` |
 | `trustedAdult.deniedRevoked` | DENY + `revokePriorApprovals` | family | adultName, `actionLink` |
 | `trustedAdult.changeNotApproved` | DENY, prior approval survives | family | adultName, until, `actionLink` |
@@ -293,8 +293,8 @@ stand for in today's copy, so a key without a link today has no `actionLink`.
 ### scholarship — 5 (flag D: folded in from `BoardSettings`)
 | key | trigger | recipient | tokens |
 |-----|---------|-----------|--------|
-| `scholarship.membershipReview` | membership request-payment-plan | review team | householdId, requestKind, `actionLink` (shows the URL) |
-| `scholarship.programReview` | program request-payment-plan | review team | personName, programName, requestKind, `actionLink` (shows the URL) |
+| `scholarship.membershipReview` | membership request-payment-plan | the finance alert address setting (nothing sent if unset) | householdId, requestKind, `actionLink` (shows the URL) |
+| `scholarship.programReview` | program request-payment-plan | the finance alert address setting (nothing sent if unset) | personName, programName, requestKind, `actionLink` (shows the URL) |
 | `scholarship.ackMembership` | `sendScholarshipAck` membership (was `DEFAULT_ACK_MEMBERSHIP_BODY`) | family | — |
 | `scholarship.ackProgram` | `sendScholarshipAck` program (was `DEFAULT_ACK_PROGRAM_BODY`) | family | programName |
 | `scholarship.ackProgramHoldFailed` | program request whose Shopify seat hold failed | family | — |

@@ -244,7 +244,7 @@ describe("ProgramDetailsPage", () => {
 
   it("shows a save's price-sync warning and sale-reopened notice until dismissed, instead of plain Saved", async () => {
     setSession({ id: 1, isSysadmin: true });
-    const warning = "Program saved, but the Shopify price is out of date — admins have been emailed. Set the price by hand in Shopify on both the public and reserved-seat products.";
+    const warning = "Program saved, but the Shopify price is out of date — the sysadmin list has been emailed. Set the price by hand in Shopify on both the public and reserved-seat products.";
     const notice = "Sale reopened. The public store product stays hidden: re-list it in Shopify by hand if it should sell again.";
     jest.mocked(notifications.show).mockClear();
     routedFetch([

@@ -7,7 +7,7 @@ import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { validateProgramAgeBounds, isLeaderAgeEligible, checkProgramAge } from "@/lib/programAge";
 import { recordSelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { emailBoardMembers } from "@/lib/emailRecipients";
+import { emailList } from "@/lib/emailRecipients";
 import { config } from "@/lib/config";
 import { parseDateOnly } from "@/lib/time";
 import { orgToday } from "@/lib/appSettings";
@@ -505,7 +505,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     if (newBase !== before.nonOrgMemberPriceCents) {
         const ok = await syncProgramPrice(updatedProgram, newBase);
         if (!ok) {
-            const priceWarning = "Program saved, but the Shopify price is out of date — admins have been emailed. Set the price by hand in Shopify on both the public and reserved-seat products.";
+            const priceWarning = "Program saved, but the Shopify price is out of date — the sysadmin list has been emailed. Set the price by hand in Shopify on both the public and reserved-seat products.";
             warning = warning ? `${warning} ${priceWarning}` : priceWarning;
         }
     }
@@ -547,10 +547,10 @@ async function flagEnrollmentsNoLongerFitting(before: Program, after: Program): 
     });
     if (misfits.length === 0) return;
 
-    await emailBoardMembers("board.programAgeMisfit", {
+    await emailList("board", "board.programAgeMisfit", {
         programName: after.name,
         count: String(misfits.length),
         people: misfits.map(m => `${m.name ?? "Unnamed"}: ${m.label} (${m.status === "ACTIVE" ? "paid" : "not paid yet"})`).join("\n"),
         actionLink: `${config.baseUrl()}/program-ops/programs/${after.id}`,
-    }, "Program age re-check board alert failed:");
+    });
 }

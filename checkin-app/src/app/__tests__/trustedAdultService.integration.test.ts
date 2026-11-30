@@ -22,6 +22,7 @@ import {
     runExpirySweep,
 } from '@/lib/trusted-adult/service';
 import prisma from '@/lib/prisma';
+import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
 const sendEmail = jest.fn().mockResolvedValue(true);
 jest.mock('@/lib/email', () => ({
@@ -39,6 +40,7 @@ describe('Trusted Adults service', () => {
     let otherLeadId = 0; // a lead, but of a different household
     let boardId = 0;
     let boardLeadId = 0; // board member who is ALSO a lead of householdId — the self-conflict actor
+    let restoreBoardSettings: () => Promise<void> = async () => {};
 
     async function wipe() {
         const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
@@ -53,6 +55,8 @@ describe('Trusted Adults service', () => {
 
     beforeAll(async () => {
         await wipe();
+        restoreBoardSettings = await snapshotBoardSettings();
+        await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: `board-${TAG}@ex.com` }, create: { id: 1, boardEmailAddress: `board-${TAG}@ex.com` } });
         const hh = await prisma.household.create({ data: { name: `Family HH ${TAG}` } });
         householdId = hh.id;
         const lead = await prisma.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
@@ -77,6 +81,7 @@ describe('Trusted Adults service', () => {
 
     afterAll(async () => {
         await wipe();
+        await restoreBoardSettings();
         await prisma.$disconnect();
     });
 

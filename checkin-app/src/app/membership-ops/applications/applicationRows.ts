@@ -51,6 +51,7 @@ const KIND_LABELS: Record<string, string> = {
   PERSON_AGREEMENT: "Membership agreement",
   PERSON_BG: "Background check",
   KEY_VOLUNTEER_AGREEMENT: "Key Volunteer agreement",
+  MEMBERSHIP_RESIGN: "Membership re-sign",
 };
 
 export const kindLabel = (kind: string) => KIND_LABELS[kind] ?? kind;
