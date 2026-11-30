@@ -83,10 +83,8 @@ POST /api/membership/contract/sign
 POST /api/membership/contract/sync
 PATCH /api/membership/intake
 POST /api/membership/intake/submit
-GET /api/membership/payment
 POST /api/membership/renew
 GET /api/membership/renewal-status
-POST /api/membership/request-payment-plan
 POST /api/membership/reviews
 GET /api/membership
 POST /api/membership
