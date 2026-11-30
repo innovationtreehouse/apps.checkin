@@ -16,15 +16,8 @@ const ROLES: BusinessRole[] = ["isBoardMember", "isSysadmin", "isOperations"];
 /** The Email Templates tab's roles: only they change email wording. */
 const EDIT_ROLES: BusinessRole[] = ["isBoardMember", "isSysadmin"];
 
-const SELECT = {
-    outreachOpeningSubject: true,
-    outreachOpeningBody: true,
-    outreachReminderSubject: true,
-    outreachReminderBody: true,
-} as const;
-
-type Field = keyof typeof SELECT;
-const FIELDS = Object.keys(SELECT) as Field[];
+const FIELDS = ["outreachOpeningSubject", "outreachOpeningBody", "outreachReminderSubject", "outreachReminderBody"] as const;
+type Field = (typeof FIELDS)[number];
 
 const TARGETS: FieldTargets<Field> = {
     outreachOpeningSubject: [{ key: "outreach.opening", part: "subject" }],
@@ -36,7 +29,7 @@ const TOKENS = REGISTRY["outreach.opening"].allowedTokens;
 
 /**
  * GET /api/settings/outreach — the saved outreach copy (null where a campaign sends its
- * default), under the BoardSettings field names, plus the current
+ * default), plus the current
  * membership-year boundary's next occurrence (read-only, for the live preview's
  * {{deadline}} — computed server-side so the client never has to re-derive upcomingBoundary()
  * and pull prisma into the bundle). Null when the boundary isn't configured yet.
@@ -51,8 +44,7 @@ export const GET = withAuth({ roles: ROLES }, async () => {
 });
 
 /**
- * PUT /api/settings/outreach — saves the outreach copy to its `EmailTemplate` rows and its
- * four BoardSettings columns. Deliberately separate from /api/settings/email (which drives
+ * PUT /api/settings/outreach — saves the outreach copy to its `EmailTemplate` rows. Deliberately separate from /api/settings/email (which drives
  * every outbound email's From/Reply-To): this route only ever writes outreach copy, and only
  * the Board and sysadmins may, as on the Email Templates tab. Validate-on-save: any `{{token}}`
  * outside {name, deadline, actionLink} rejects the WHOLE update (400), same shape as
@@ -67,7 +59,7 @@ export const PUT = withAuth({ roles: EDIT_ROLES }, async (req, auth) => {
         return apiError("Invalid JSON", 400);
     }
 
-    const data: Record<string, string | null> = {};
+    const data: Partial<Record<Field, string | null>> = {};
     for (const field of FIELDS) {
         if (body[field] === undefined) continue;
         const value = (body[field] ?? "").toString();
@@ -79,7 +71,6 @@ export const PUT = withAuth({ roles: EDIT_ROLES }, async (req, auth) => {
     }
 
     await prisma.$transaction(async (tx) => {
-        await tx.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data, select: SELECT });
         await writeTemplateFields(tx, TARGETS, data, auth.user.id);
         await recordAudit(tx, personActor(auth.user.id), { action: "EDIT", tableName: "BoardSettings", affectedEntityId: 1, newData: data });
     });
