@@ -148,13 +148,13 @@ function startedReviewsWhere(personIds: number[], householdId: number | null): P
  * else, including a known minor's own row, is "nothing to do".
  */
 export async function checkStartedRows(callerId: number): Promise<CheckStartedRow[]> {
-    const select = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, isHouseholdLead: true, lastBackgroundCheck: true } as const;
-    const caller = await prisma.person.findUnique({ where: { id: callerId }, select: { ...select, householdId: true } });
+    const personSelect = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, isHouseholdLead: true, lastBackgroundCheck: true } as const;
+    const caller = await prisma.person.findUnique({ where: { id: callerId }, select: { ...personSelect, householdId: true } });
     if (!caller) return [];
     const now = new Date();
     const today = await orgToday(now);
     const others = caller.isHouseholdLead && caller.householdId !== null
-        ? (await prisma.person.findMany({ where: { householdId: caller.householdId, id: { not: callerId } }, orderBy: { id: "asc" }, select })).filter((p) => !isKnownMinor(p, today))
+        ? (await prisma.person.findMany({ where: { householdId: caller.householdId, id: { not: callerId } }, orderBy: { id: "asc" }, select: personSelect })).filter((p) => !isKnownMinor(p, today))
         : [];
     const people = [caller, ...others];
     const app = caller.householdId === null ? null : await prisma.orgMembershipProcess.findFirst({
