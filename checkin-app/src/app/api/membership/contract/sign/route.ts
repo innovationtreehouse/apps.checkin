@@ -13,7 +13,6 @@ export const dynamic = "force-dynamic";
  * process) and returns a fresh embedded sign URL to redirect the applicant into.
  */
 export const POST = withAuth({}, async (_req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     try {
         const url = await getOrCreateContractSigningUrl(auth.user.id);
         return NextResponse.json({ url });

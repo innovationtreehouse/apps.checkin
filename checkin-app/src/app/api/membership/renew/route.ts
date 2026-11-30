@@ -19,7 +19,6 @@ function asksToOpen(body: unknown): boolean {
 // the UI reads — never the raw process row (internal-tier zoho/shopify ids and
 // stage timestamps).
 export const POST = withAuth({}, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     try {
         const open = asksToOpen(await req.json().catch(() => null));
         const process = open ? await openRenewalForUser(auth.user.id) : await beginRenewalForUser(auth.user.id);

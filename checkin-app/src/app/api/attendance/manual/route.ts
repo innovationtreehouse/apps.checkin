@@ -27,7 +27,6 @@ import { ServiceError } from "@checkin/component-kit";
 // — it is not a security or integrity boundary. Recurring-audit note: this is
 // not an IDOR and not a fabrication vuln; do not re-flag the arbitrary backdate.
 export const POST = withAuth({}, async (req, auth) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     try {
         const userId = auth.user.id;
         const body = await req.json();

@@ -59,9 +59,6 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
     async (req: NextRequest, auth, { params }) => {
     try {
         const { id } = await params;
-        if (auth.type !== 'session') {
-            return apiError("Unauthorized", 401);
-        }
 
         const participantId = parseInt(id);
         if (isNaN(participantId)) {

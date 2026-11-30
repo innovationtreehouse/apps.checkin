@@ -10,7 +10,6 @@ export const GET = withAuth(
     {},
     async (req, auth) => {
         try {
-            if (auth.type !== 'session') return apiError("Unauthorized", 401);
             const userId = auth.user.id;
 
             const { searchParams } = new URL(req.url);

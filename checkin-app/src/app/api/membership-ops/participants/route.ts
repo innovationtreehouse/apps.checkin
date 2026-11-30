@@ -38,10 +38,6 @@ class SelfGrantAddError extends Error {
 const OWN_HOUSEHOLD_ADD = "You cannot add someone to your own household — someone outside your household must.";
 
 export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (req, auth) => {
-    if (auth.type !== 'session') {
-        return apiError("Unauthorized", 401);
-    }
-
     try {
         const body = await req.json();
         const { name, email, parentEmail, parentName, parentDob, parentOver25, dob, over25, householdId } = body;

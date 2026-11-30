@@ -21,10 +21,6 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
     { roles: ['isBoardMember'] },
     async (request: NextRequest, auth, { params }) => {
-        if (auth.type !== 'session') {
-            return apiError("Unauthorized", 401);
-        }
-
         try {
             const { id: idParam } = await params;
             const id = parseInt(idParam, 10);
