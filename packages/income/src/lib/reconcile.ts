@@ -286,6 +286,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
           data: {
             status: RECON_STATUS.OPEN,
             kind: RECON_KIND.DRIFT,
+            qbFaultText: null,
             resolution: null,
             origin: null,
             depositId: null,
@@ -306,7 +307,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
         if (!cause || today <= addDays(row.payoutDate, windowDays(row.source, benevityDays))) continue;
         const saved = await tx.payoutReconciliation.update({
           where: { id: row.id },
-          data: { status: RECON_STATUS.OPEN, kind: RECON_KIND.PAYOUT_NOT_PAID },
+          data: { status: RECON_STATUS.OPEN, kind: RECON_KIND.PAYOUT_NOT_PAID, qbFaultText: null },
         });
         byKey.set(rowKey(row), saved);
         await audit(tx, orgId, "reconciliation.opened", row, saved, { userId: null, reason: cause });
@@ -351,6 +352,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
             data: {
               status: RECON_STATUS.OPEN,
               kind: RECON_KIND.AMBIGUOUS_DEPOSIT,
+              qbFaultText: null,
               payoutNetCents: fact.netCents,
               qbNote: nextNote(row.qbNote, null, ATTEMPTED_MATCH_NOTE),
             },
@@ -375,6 +377,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
             payoutNetCents: fact.netCents,
             postClaimedAt: null,
             reason: null,
+            qbFaultText: null,
             qbNote: nextNote(row?.qbNote ?? null, d.id, null),
           };
           const saved = row
@@ -417,6 +420,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
                 data: {
                   status: RECON_STATUS.OPEN,
                   kind: RECON_KIND.AMBIGUOUS_DEPOSIT,
+                  qbFaultText: null,
                   payoutNetCents: fact.netCents,
                   qbNote: nextNote(row.qbNote, null, ATTEMPTED_NET_NOTE),
                 },
@@ -433,7 +437,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
           if (row.qbCreateAttemptedAt || !CLEARING_KINDS.includes(row.kind)) continue;
           const saved = await tx.payoutReconciliation.update({
             where: { id: row.id },
-            data: { status: RECON_STATUS.WAITING, kind: null, payoutNetCents: fact.netCents },
+            data: { status: RECON_STATUS.WAITING, kind: null, qbFaultText: null, payoutNetCents: fact.netCents },
           });
           await audit(tx, orgId, "reconciliation.waiting", row, saved, { userId: null, reason: `${row.kind} cleared` });
           continue;

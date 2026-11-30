@@ -217,7 +217,7 @@ function holdForMapping(
     id,
     wait,
     (r) => postable(r) && !(isHeld(r) && r.reason === gap),
-    { status: RECON_STATUS.OPEN, kind: RECON_KIND.NEEDS_MAPPING, reason: gap },
+    { status: RECON_STATUS.OPEN, kind: RECON_KIND.NEEDS_MAPPING, reason: gap, qbFaultText: null },
     "reconciliation.needs_mapping",
     { ...actor, reason: gap },
   );
@@ -330,6 +330,7 @@ function holdingData(d: QbDeposit, origin: string): RowData {
     resolution: RECON_RESOLUTION.AUTO,
     origin,
     reason: null,
+    qbFaultText: null,
     qbNote: null,
     depositId: d.id,
     depositTxnDate: d.txnDate,
@@ -556,7 +557,7 @@ async function parkOverCap(orgId: string, id: number, netCents: number, maxCents
     id,
     false,
     (r) => r.status === RECON_STATUS.WAITING || isHeld(r),
-    { status: RECON_STATUS.OPEN, kind: RECON_KIND.OVER_CAP, reason: null },
+    { status: RECON_STATUS.OPEN, kind: RECON_KIND.OVER_CAP, reason: null, qbFaultText: null },
     "reconciliation.over_cap",
     { userId: null, reason: `net ${netCents} cents is over the per-run cap of ${maxCents}` },
   );
