@@ -5,6 +5,7 @@ import {
   catalogItemReferenceProposalSchema,
   catalogProvisionalItemProposalSchema,
   catalogReferenceConflictSchema,
+  USAGE_BEHAVIORS,
 } from "@checkin/receipt-types";
 import { z } from "zod";
 import { activeCatalogItemSchema, createdIdSchema, gtin13Schema, orgProvisionalItemSchema, orgProvisionalPartsSchema, refCheckResultSchema, type OrgProvisionalPart } from "../contract";
@@ -24,7 +25,7 @@ export const ProposeBodySchema = z.object({
   proposedName: z.string().min(1),
   proposedCategoryId: z.number().int().positive(),
   proposedSubcategoryId: z.number().int().positive(),
-  proposedUsageBehavior: z.string().min(1),
+  proposedUsageBehavior: z.enum(USAGE_BEHAVIORS),
   // Human-entered: inventory units per receipt-line unit. Integer, default 1.
   conversionFactor: z.number().int().positive().optional(),
 });

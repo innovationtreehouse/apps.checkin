@@ -346,7 +346,7 @@ describe('Membership payment-plan routes', () => {
 
         it('403 (IDOR) when an unrelated user requests on another household\'s membership', async () => {
             const fresh = await makeProc('IdorTarget', { requested: false, withLead: true });
-            mockSession.mockResolvedValue({ user: { id: otherId } }); // not board, not this household's lead
+            mockSession.mockResolvedValue({ user: { id: otherId } }); // not this household's lead
             const res = await RequestPost(requestReq({ processId: fresh.processId }));
             expect(res.status).toBe(403);
 
@@ -409,14 +409,17 @@ describe('Membership payment-plan routes', () => {
             expect(proc?.scholarshipRequestKind).toBe('PAYMENT_PLAN');
         });
 
-        it('200 when a board member requests on any household', async () => {
-            const fresh = await makeProc('BoardReq', { requested: false, withLead: true });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        it.each([
+            ['a board member', { isBoardMember: true }],
+            ['a sysadmin', { isSysadmin: true }],
+        ])('403 when %s who is not a lead of the household requests', async (_label, flags) => {
+            const fresh = await makeProc('AdminReq', { requested: false, withLead: true });
+            mockSession.mockResolvedValue({ user: { id: otherId, ...flags } });
             const res = await RequestPost(requestReq({ processId: fresh.processId }));
-            expect(res.status).toBe(200);
+            expect(res.status).toBe(403);
 
             const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: fresh.processId } });
-            expect(proc?.isPaymentPlanRequested).toBe(true);
+            expect(proc?.isPaymentPlanRequested).toBe(false);
         });
     });
 

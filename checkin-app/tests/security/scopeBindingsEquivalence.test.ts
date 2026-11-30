@@ -203,7 +203,7 @@ const ROWS: Array<{ label: string; row: unknown }> = [
     { label: 'present but no scope keys', row: { id: 1, name: 'X' } },
     {
         label: "caller-5 own / in-program / active",
-        row: { id: 5, householdId: 2, participantId: 5, personId: 5, programId: 100, eventId: 200, userId: 5, actorId: 5, departedAt: null },
+        row: { id: 5, householdId: 2, participantId: 5, personId: 5, programId: 100, eventId: 200, userId: 5, actorId: 5, reimburseePersonId: 5, departedAt: null },
     },
     {
         // isHouseholdLead exercises Person.their_program_households (hh 2 is in
@@ -211,19 +211,19 @@ const ROWS: Array<{ label: string; row: unknown }> = [
         // WITHOUT the flag, and row id 7 carries the flag in an out-of-scope
         // household — together the positive and both negatives.
         label: 'household co-member + household lead (hh 2)',
-        row: { id: 6, householdId: 2, isHouseholdLead: true, participantId: 6, personId: 6, programId: 100, eventId: 200, userId: 6, actorId: 6, departedAt: null },
+        row: { id: 6, householdId: 2, isHouseholdLead: true, participantId: 6, personId: 6, programId: 100, eventId: 200, userId: 6, actorId: 6, reimburseePersonId: 6, departedAt: null },
     },
     {
         label: 'program participant / coreVol prog / active visitor',
-        row: { id: 9, householdId: 2, participantId: 9, personId: 9, programId: 101, eventId: 201, userId: 9, actorId: 9, departedAt: null },
+        row: { id: 9, householdId: 2, participantId: 9, personId: 9, programId: 101, eventId: 201, userId: 9, actorId: 9, reimburseePersonId: 9, departedAt: null },
     },
     {
         label: "another's / out-of-program / departed / household lead",
-        row: { id: 7, householdId: 99, isHouseholdLead: true, participantId: 7, personId: 7, programId: 88, eventId: 88, userId: 7, actorId: 7, departedAt: new Date() },
+        row: { id: 7, householdId: 99, isHouseholdLead: true, participantId: 7, personId: 7, programId: 88, eventId: 88, userId: 7, actorId: 7, reimburseePersonId: 7, departedAt: new Date() },
     },
     {
         label: "lead's own program (Program row id 100)",
-        row: { id: 100, householdId: 4, participantId: 10, personId: 10, programId: 100, eventId: 200, userId: 10, actorId: 10, uploadedByUserId: 10, departedAt: null },
+        row: { id: 100, householdId: 4, participantId: 10, personId: 10, programId: 100, eventId: 200, userId: 10, actorId: 10, uploadedByUserId: 10, reimburseePersonId: 10, departedAt: null },
     },
 ];
 
@@ -275,6 +275,10 @@ function eq(a: Set<string>, b: Set<string>): boolean {
  * Receipt / ReceiptView / ReceiptLineView / ReceiptDuplicateNotice.their_own: the
  * oracle has no case for receipt models. Each is bound `their_own` on uploadedByUserId === selfId, so on
  * such a row the resolver adds their_own.
+ *
+ * ReceiptConfirmationView / ReceiptConfirmationLineView / ReceiptReimbursedView.their_own:
+ * the oracle has no case for the reimbursee's models. Each is bound `their_own` on
+ * reimburseePersonId === selfId, so on such a row the resolver adds their_own.
  *
  * KeyVolunteerSelfStatus / KeyVolunteerSigning.their_own: the oracle has no case for
  * Key Volunteer Agreement models. Each is bound `their_own` on personId === selfId,
@@ -365,6 +369,15 @@ function expectedFromSnapshot(
         typeof row === 'object' &&
         typeof row.uploadedByUserId === 'number' &&
         row.uploadedByUserId === callerCtx.selfId
+    ) {
+        expected.add('their_own');
+    }
+    if (
+        (model === 'ReceiptConfirmationView' || model === 'ReceiptConfirmationLineView' || model === 'ReceiptReimbursedView') &&
+        row &&
+        typeof row === 'object' &&
+        typeof row.reimburseePersonId === 'number' &&
+        row.reimburseePersonId === callerCtx.selfId
     ) {
         expected.add('their_own');
     }

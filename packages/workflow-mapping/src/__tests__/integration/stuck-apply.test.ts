@@ -23,11 +23,19 @@ beforeEach(async () => {
 });
 
 const claim = (id: number, applyClaimedAt: Date) => db.receivedReceipt.update({ where: { id }, data: { applyClaimedAt } });
+const pastClaimTtl = () => new Date(Date.now() - APPLY_CLAIM_TTL_MS - 1_000);
+// A receipt last written longer ago than the claim TTL, as one a crash left behind.
+const untouched = (id: number) => db.receivedReceipt.update({ where: { id }, data: { updatedAt: pastClaimTtl() } });
+const leftApplying = async () => {
+  const r = await makeReceipt({ state: "applying" });
+  await untouched(r.id);
+  return r;
+};
 const stateOf = async (id: number) => (await db.receivedReceipt.findUniqueOrThrow({ where: { id } })).state;
 
 describeDb("sweepStuckApplying", () => {
   it("pushes an unclaimed applying receipt and resolves it", async () => {
-    const r = await makeReceipt({ state: "applying" });
+    const r = await leftApplying();
     await makeLineStatus(r.id, { recognitionStatus: "recognized", assignedGtin13: "0000000000017" });
 
     expect(await sweepStuckApplying()).toEqual({ resolved: 1, failed: 0, applying: 0, skipped: 0, errored: 0 });
@@ -35,6 +43,16 @@ describeDb("sweepStuckApplying", () => {
     expect(sinks.calls.inventory).toHaveLength(1);
     expect(sinks.calls.expense).toHaveLength(1);
     expect(await stateOf(r.id)).toBe("resolved");
+  });
+
+  it("leaves an unclaimed receipt written within the claim TTL for the apply about to claim it", async () => {
+    const r = await makeReceipt({ state: "applying" });
+    await makeLineStatus(r.id, { recognitionStatus: "recognized", assignedGtin13: "0000000000017" });
+
+    expect(await sweepStuckApplying()).toEqual({ resolved: 0, failed: 0, applying: 0, skipped: 0, errored: 0 });
+
+    expect(sinks.calls.expense).toHaveLength(0);
+    expect(await receiptService.apply(r.id)).toEqual({ state: "resolved" });
   });
 
   it("leaves a receipt with a fresh lease alone", async () => {
@@ -51,7 +69,7 @@ describeDb("sweepStuckApplying", () => {
   it("takes over a stale lease and releases it", async () => {
     const r = await makeReceipt({ state: "applying" });
     await makeLineStatus(r.id, { recognitionStatus: "recognized", assignedGtin13: "0000000000017" });
-    await claim(r.id, new Date(Date.now() - APPLY_CLAIM_TTL_MS - 1_000));
+    await claim(r.id, pastClaimTtl());
 
     expect((await sweepStuckApplying()).resolved).toBe(1);
 
@@ -71,7 +89,7 @@ describeDb("sweepStuckApplying", () => {
 
   it("pushes at most the cap per run, oldest first", async () => {
     const receipts = [];
-    for (let i = 0; i <= STUCK_APPLY_SWEEP_CAP; i++) receipts.push(await makeReceipt({ state: "applying" }));
+    for (let i = 0; i <= STUCK_APPLY_SWEEP_CAP; i++) receipts.push(await leftApplying());
 
     expect((await sweepStuckApplying()).resolved).toBe(STUCK_APPLY_SWEEP_CAP);
 
@@ -115,7 +133,7 @@ describeDb("a failed push from the sweep", () => {
 
   const row = (id: number) => db.receivedReceipt.findUniqueOrThrow({ where: { id } });
   const stuckReceipt = async () => {
-    const r = await makeReceipt({ state: "applying" });
+    const r = await leftApplying();
     await makeLineStatus(r.id, { recognitionStatus: "recognized", assignedGtin13: "0000000000017" });
     return r;
   };

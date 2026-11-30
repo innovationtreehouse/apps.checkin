@@ -2,43 +2,20 @@
 import type { AuditContext } from "../workflows/disbursement.actor";
 import { httpError, isComponentHttpError, zodHttpError } from "@checkin/component-kit";
 import type { ZodType } from "zod";
+import { readCapped } from "@checkin/utils";
 import { getPrincipal } from "../runtime";
 
 /** The largest JSON body the in-kind routes read (64 KB). */
 export const MAX_BODY_BYTES = 64 * 1024;
 
-/** Read the body, stopping as soon as it passes `maxBytes`. */
-async function readCapped(req: Request, maxBytes: number): Promise<string> {
-  if (Number(req.headers.get("content-length")) > maxBytes) throw httpError(413, "Request body too large");
-  if (!req.body) return "";
-  // ponytail: a body without a web stream (a polyfilled test Request) is read whole, then measured.
-  if (typeof req.body.getReader !== "function") {
-    const text = await req.text();
-    if (Buffer.byteLength(text) > maxBytes) throw httpError(413, "Request body too large");
-    return text;
-  }
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > maxBytes) {
-      await reader.cancel();
-      throw httpError(413, "Request body too large");
-    }
-    chunks.push(value);
-  }
-  // Buffer.from on the underlying ArrayBuffer accepts chunks from any realm (a test VM included).
-  return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString("utf8");
-}
+const tooLarge = () => httpError(413, "Request body too large");
 
 /** component-kit's parseBody, but the body is read with a 64 KB cap. */
 export async function parseBodyCapped<T>(req: Request, schema: ZodType<T>): Promise<T> {
   let raw: unknown;
   try {
-    raw = JSON.parse(await readCapped(req, MAX_BODY_BYTES));
+    const chunks = await readCapped(req.body, req.headers.get("content-length"), MAX_BODY_BYTES, tooLarge);
+    raw = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch (err) {
     if (isComponentHttpError(err)) throw err;
     throw httpError(400, "Invalid JSON body");

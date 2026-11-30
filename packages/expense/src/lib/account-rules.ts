@@ -13,21 +13,21 @@ function matchesRule(rule: AccountMapping, info: CatalogInfo, item: { isDelayed:
   return true;
 }
 
-/** The rules a line matches: those naming its exact GTIN-13 when any do, else every rule that covers it. */
+/**
+ * The rules a line matches: those naming its exact GTIN-13 when any do, else every rule that covers it.
+ * A capital line, bought or given, matches only rules marked capital, the only rules that may name a fixed-asset account.
+ */
 export function matchingRules(rules: AccountMapping[], info: CatalogInfo, item: { isDelayed: boolean; isCapital: boolean }): AccountMapping[] {
-  const matches = rules.filter((rule) => matchesRule(rule, info, item));
+  const candidates = item.isCapital ? rules.filter((r) => r.isCapital === true) : rules;
+  const matches = candidates.filter((rule) => matchesRule(rule, info, item));
   const exact = matches.filter((r) => r.partNumber === info.gtin13);
   return exact.length > 0 ? exact : matches;
 }
 
-/**
- * A donated part's account: the one rule that covers it, matched as a line that is not delayed.
- * Donated equipment matches only rules marked capital, the only rules that may name a fixed-asset account.
- */
+/** A donated part's account: the one rule that covers it, matched as a line that is not delayed. */
 export function donatedPartAccount(rules: AccountMapping[], info: CatalogInfo | null, isCapital: boolean): { accountId: string } | { reason: string } {
   if (!info) return { reason: "The catalog has no category and subcategory for this part" };
-  const candidates = isCapital ? rules.filter((r) => r.isCapital === true) : rules;
-  const matches = matchingRules(candidates, info, { isDelayed: false, isCapital });
+  const matches = matchingRules(rules, info, { isDelayed: false, isCapital });
   if (matches.length === 1) return { accountId: matches[0].qbAccount };
   if (matches.length > 1) return { reason: `${matches.length} account rules match this part` };
   return { reason: isCapital ? "No account rule marked capital covers this donated equipment" : "No account rule covers this part" };

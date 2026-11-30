@@ -28,11 +28,11 @@ describe('catalog submissions bound to the catalog', () => {
         expect(createItemReferenceProposal).toHaveBeenCalledWith({ ...proposal, orgId: 'treehouse', orgName: 'Treehouse' });
     });
 
-    it('passes a conflict report through', async () => {
+    it('stamps the org on a conflict report', async () => {
         reportConflict.mockResolvedValue({ id: 5 });
         const conflict = { itemReferenceId: 1, existingGtin13: 'A', proposedGtin13: 'B', receiptId: '9', lineItemId: 2 };
         expect(await submissions.reportConflict(conflict)).toEqual({ id: 5 });
-        expect(reportConflict).toHaveBeenCalledWith(conflict);
+        expect(reportConflict).toHaveBeenCalledWith({ ...conflict, orgId: 'treehouse' });
     });
 
     it('returns the allocated provisional GTIN', async () => {

@@ -208,6 +208,42 @@ describe('hardship tier: the Board and finance keep it', () => {
     });
 });
 
+describe('hardship tier: the decided requests on the Past views', () => {
+    const PAST = {
+        ProgramPaymentPlanDecision: `${PAYMENT_PLANS}/past`,
+        MembershipPaymentPlanDecision: `${MEMBERSHIP_PAYMENT_PLANS}/past`,
+    } as const;
+    // Each row names the caller (person 501, household 3) so an own-scope binding would match it.
+    const decisionRows = {
+        ProgramPaymentPlanDecision: { id: 1, programId: 7, personId: 501, personName: 'Sam', programName: 'Robotics', outcome: 'APPROVED', decidedAt: '2026-01-07T00:00:00.000Z', decidedById: 9, decidedByName: 'Pat' },
+        MembershipPaymentPlanDecision: { id: 2, processId: 12, householdId: 3, householdName: 'Lee', outcome: 'DENIED', decidedAt: '2026-01-07T00:00:00.000Z', decidedById: 9, decidedByName: 'Pat' },
+    } as const;
+    const models = Object.keys(PAST) as Array<keyof typeof PAST>;
+    const caller = ctx({ selfId: 501, householdId: 3, ledHouseholdMemberIds: new Set([501]) });
+
+    it.each(models.flatMap((m) => (['isFinance', 'isBoardMember'] as const).map((role) => [m, role] as const)))(
+        '%s as %s keeps the outcome and its date',
+        (model, role) => {
+            const out = stripValue(model, decisionRows[model], tokensFor(PAST[model], role), ctx()) as Record<string, unknown>;
+            for (const f of HARDSHIP_FIELDS[model]) expect(out[f]).toBe(decisionRows[model][f]);
+        },
+    );
+
+    it.each(models)('%s loses the outcome and its date under the same view without the hardship token', (model) => {
+        const tokens = tokensFor(PAST[model], 'isFinance').filter((t) => t !== 'everyones:hardship');
+        const out = stripValue(model, decisionRows[model], tokens, ctx()) as Record<string, unknown>;
+        for (const f of HARDSHIP_FIELDS[model]) expect(out).not.toHaveProperty(f);
+        expect(out.decidedByName).toBe('Pat');
+    });
+
+    it.each(models)('%s holds no own scope, so no family token reaches its outcome', (model) => {
+        expect([...scopesHeld(model, decisionRows[model], caller)]).toEqual(['everyones']);
+        const familyTokens: readonly Token[] = ['their_own:hardship', 'their_households:hardship', 'led_households:hardship', 'public'];
+        const out = stripValue(model, decisionRows[model], familyTokens, caller) as Record<string, unknown>;
+        for (const f of HARDSHIP_FIELDS[model]) expect(out).not.toHaveProperty(f);
+    });
+});
+
 describe('hardship tier: the family keeps its own view', () => {
     it("a household lead reads the request on their own household's enrollments and no one else's", () => {
         const tokens = tokensFor(MY_PROGRAMS, 'householdLead');
