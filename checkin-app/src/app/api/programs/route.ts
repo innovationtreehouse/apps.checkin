@@ -27,7 +27,8 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { emailAfterAssignment } from "@/lib/membership/positionCheck";
-import { copyPriceRefusal, copyVolunteers, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
+import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
+import { copyPriceRefusal, copyVolunteers, countLapsedChecks, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
 
 
 // Public catalog projection: every Program column whose `/// @sensitivity:` tier
@@ -289,6 +290,10 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
             const priceRefusal = copyPriceRefusal({ free: body.free, memberCents: mPrice, nonMemberCents: nmPrice, orgMemberOnly: orgMemberOnly === true });
             if (priceRefusal) return apiError(priceRefusal, 400);
             if (await refuseCopiedVolunteers(auth.user.id, copySource)) return apiError(SELF_GRANT_REFUSAL_MESSAGE, 403);
+            const lapsed = await countLapsedChecks(copySource.volunteers);
+            if (lapsed > 0 && body.acknowledgeCheck !== true) {
+                return NextResponse.json({ error: lapsedCheckMessage(lapsed), code: CHECK_ACKNOWLEDGEMENT_CODE }, { status: 409 });
+            }
         }
         const copiedVolunteers = copySource?.volunteers ?? [];
 
@@ -327,7 +332,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
                 affectedEntityId: created.id,
                 newData: copySource ? { ...created, copiedFromProgramId: copySource.id } : created
             });
-            const ackIds = await copyVolunteers(tx, created.id, copiedVolunteers, auth.user.id);
+            const ackIds = await copyVolunteers(tx, created.id, copiedVolunteers, auth.user.id, body.acknowledgeCheck === true);
             return { created, ackIds };
         });
         await openPersonAgreementOnEngage(mentorId);
@@ -373,9 +378,12 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         }
 
         const skipped = copySource?.skippedVolunteerIds.length ?? 0;
-        if (skipped > 0) {
-            responseObj.copyNotice = `${skipped} volunteer${skipped === 1 ? " was" : "s were"} not copied because their household is archived.`;
-        }
+        const demoted = copySource?.demotedCoreIds.length ?? 0;
+        const notices = [
+            skipped > 0 && `${skipped} volunteer${skipped === 1 ? " was" : "s were"} not copied because their household is archived.`,
+            demoted > 0 && `${demoted} core volunteer${demoted === 1 ? " was" : "s were"} copied as ${demoted === 1 ? "a plain volunteer" : "plain volunteers"}: a core volunteer must be an adult.`,
+        ].filter(Boolean);
+        if (notices.length > 0) responseObj.copyNotice = notices.join(" ");
 
         return NextResponse.json(responseObj);
     } catch (error: unknown) {

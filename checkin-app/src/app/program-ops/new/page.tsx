@@ -4,7 +4,8 @@ import { Suspense, useState } from 'react';
 import { NEW_PROGRAM_ROLES } from '@/lib/nav/sections/programOps';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Alert, Box, Button, Card, Checkbox, Group, NumberInput, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
-import { errorMessage, LoadError, showError, showWarning } from '@checkin/component-ui';
+import { errorMessage, HttpError, LoadError, showError, showWarning } from '@checkin/component-ui';
+import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { api, useLoad } from '@/lib/api';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
@@ -104,6 +105,9 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
   const [publiclyVisible, setPubliclyVisible] = useState(initial.publiclyVisible);
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  // Set when the copy's volunteers include lapsed checks; the copy waits for the Board's acknowledgement.
+  const [lapsedNotice, setLapsedNotice] = useState<string | null>(null);
+  const [acknowledgeCheck, setAcknowledgeCheck] = useState(false);
 
   // Program Leader selection state (the EntityPicker owns the transient query/results)
   const [leadMentorId, setLeadMentorId] = useState(initial.leadMentorId);
@@ -128,7 +132,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
       const data = await api<{ program: { id: number }; copyNotice?: string }>('/api/programs', {
         method: 'POST',
         body: JSON.stringify({
-          ...(source && { copyFromProgramId: source.id, free: isFree }),
+          ...(source && { copyFromProgramId: source.id, free: isFree, acknowledgeCheck }),
           name,
           startAt,
           endAt,
@@ -147,8 +151,12 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
       if (data.copyNotice) showWarning(data.copyNotice, { title: "Program copied" });
       router.push(`/program-ops/programs/${data.program.id}`);
     } catch (e) {
-      showError(errorMessage(e), { title: source ? "Couldn't copy program" : "Couldn't create program" });
       setSaving(false);
+      if (source && e instanceof HttpError && e.code === CHECK_ACKNOWLEDGEMENT_CODE && !acknowledgeCheck) {
+        setLapsedNotice(e.message);
+        return;
+      }
+      showError(errorMessage(e), { title: source ? "Couldn't copy program" : "Couldn't create program" });
     }
   };
 
@@ -169,7 +177,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
         {source ? (
           <Text c="dimmed" mb="lg">
             Copying {source.name}. Its leader, volunteers, age range, capacity and visibility carry over; enrollments, events and the store listing do not.
-            Set the new dates and price. Volunteers not current on a background check are copied and emailed how to start one.
+            Set the new dates and price.
           </Text>
         ) : (
           <Text c="dimmed" mb="lg">
@@ -291,8 +299,19 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
               />
             )}
 
+            {lapsedNotice && (
+              <Alert color="yellow" variant="light">
+                <Checkbox
+                  checked={acknowledgeCheck}
+                  onChange={(e) => setAcknowledgeCheck(e.currentTarget.checked)}
+                  label="Copy these volunteers anyway"
+                  description={lapsedNotice}
+                />
+              </Alert>
+            )}
+
             <Group justify="flex-end">
-              <Button type="submit" disabled={saving || !name.trim() || !leadMentorId || !startAt || !endAt || !maxParticipants || datesInvalid || yearMissing || priceMissing} loading={saving}>
+              <Button type="submit" disabled={saving || (!!lapsedNotice && !acknowledgeCheck) || !name.trim() || !leadMentorId || !startAt || !endAt || !maxParticipants || datesInvalid || yearMissing || priceMissing} loading={saving}>
                 {source ? "Copy Program" : "Create Program"}
               </Button>
             </Group>

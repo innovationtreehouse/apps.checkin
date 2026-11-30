@@ -3,7 +3,9 @@
  *
  * POST /api/programs with `copyFromProgramId` copies a program: the form's
  * fields, the source's announce opt-in and its volunteers, never its price,
- * enrollments or store ids. A copy states its price or Free.
+ * enrollments or store ids. A copy states its price or Free, and each volunteer
+ * passes the hand-add's gates: a lapsed check is acknowledged, a core volunteer
+ * who is not a known adult is copied as a plain one.
  */
 
 import { POST } from '@/app/api/programs/route';
@@ -13,6 +15,7 @@ import type { NextRequest } from 'next/server';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { COPY_PRICE_REQUIRED } from '@/lib/programs/copy';
 import { SELF_GRANT_REFUSAL_MESSAGE } from '@/lib/membership/selfGrantGuard';
+import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
@@ -31,10 +34,11 @@ describe('copying a program', () => {
     let leadId: number;
     let coreId: number;
     let plainId: number;
+    let youthCoreId: number;
     let sourceId: number;
     const householdIds: number[] = [];
 
-    const adult = async (label: string, extra: { isBoardMember?: boolean } = {}) => {
+    const adult = async (label: string, extra: { isBoardMember?: boolean; isDeclaredAdult?: boolean; dateOfBirth?: Date } = {}) => {
         const p = await prisma.person.create({
             data: { email: `${label}-${TAG}@example.com`, name: label, isDeclaredAdult: true, ...extra, household: { create: { name: `${TAG} ${label}` } } },
         });
@@ -64,6 +68,7 @@ describe('copying a program', () => {
         leadId = await adult('lead');
         coreId = await adult('core');
         plainId = await adult('plain');
+        youthCoreId = await adult('youthcore', { isDeclaredAdult: false, dateOfBirth: new Date('2015-03-01') });
         const source = await prisma.program.create({
             data: {
                 appliesToYear: 2026,
@@ -81,7 +86,7 @@ describe('copying a program', () => {
                 maxParticipants: 12,
                 orgMemberPriceCents: 15000,
                 shopifyProductId: 'gid://shopify/Product/source',
-                volunteers: { create: [{ personId: coreId, isCore: true }, { personId: plainId, isCore: false }] },
+                volunteers: { create: [{ personId: coreId, isCore: true }, { personId: plainId, isCore: false }, { personId: youthCoreId, isCore: true }] },
             },
         });
         sourceId = source.id;
@@ -96,7 +101,7 @@ describe('copying a program', () => {
         const programIds = programs.map((p) => p.id);
         await prisma.programVolunteer.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.program.deleteMany({ where: { id: { in: programIds } } });
-        const personIds = [boardId, leadId, coreId, plainId];
+        const personIds = [boardId, leadId, coreId, plainId, youthCoreId];
         await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: { in: personIds } }, { affectedEntityId: { in: personIds } }] } });
         await prisma.person.deleteMany({ where: { id: { in: personIds } } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
@@ -113,10 +118,20 @@ describe('copying a program', () => {
         expect((await copy({ copyFromProgramId: 2147483647, free: true })).status).toBe(404);
     });
 
+    it('asks for an acknowledgement naming how many volunteers have a lapsed check', async () => {
+        const res = await copy({ free: true });
+        expect(res.status).toBe(409);
+        const body = await res.json();
+        expect(body.code).toBe(CHECK_ACKNOWLEDGEMENT_CODE);
+        expect(body.error).toMatch(/^2 volunteers aren't current/);
+        expect(await prisma.program.count({ where: { name: `${TAG} next` } })).toBe(0);
+    });
+
     it('copies the form, the announce opt-in and the volunteers, and nothing of the old run', async () => {
-        const res = await copy({ memberPrice: '175' });
+        const res = await copy({ memberPrice: '175', acknowledgeCheck: true });
         expect(res.status).toBe(200);
-        const { program } = await res.json();
+        const { program, copyNotice } = await res.json();
+        expect(copyNotice).toMatch(/1 core volunteer was copied as a plain volunteer/);
 
         const copied = await prisma.program.findUniqueOrThrow({ where: { id: program.id }, include: { volunteers: { orderBy: { personId: 'asc' } } } });
         expect(copied).toMatchObject({
@@ -138,14 +153,17 @@ describe('copying a program', () => {
             offSaleAt: null,
         });
         expect(copied.volunteers.map(({ personId, isCore }) => ({ personId, isCore }))).toEqual(
-            [{ personId: coreId, isCore: true }, { personId: plainId, isCore: false }].sort((a, b) => a.personId - b.personId),
+            [{ personId: coreId, isCore: true }, { personId: plainId, isCore: false }, { personId: youthCoreId, isCore: false }].sort((a, b) => a.personId - b.personId),
         );
 
         const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'Program', action: 'CREATE', affectedEntityId: program.id } });
         expect(audit.newData).toMatchObject({ copiedFromProgramId: sourceId });
 
         const source = await prisma.program.findUniqueOrThrow({ where: { id: sourceId }, include: { volunteers: true } });
-        expect(source.volunteers).toHaveLength(2);
+        expect(source.volunteers).toHaveLength(3);
+
+        const acks = await prisma.auditLog.findMany({ where: { tableName: 'BG_CHECK_ACKNOWLEDGED', affectedEntityId: { in: [coreId, plainId] } } });
+        expect(acks).toHaveLength(2);
         expect(source.orgMemberPriceCents).toBe(15000);
     });
 

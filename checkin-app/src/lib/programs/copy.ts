@@ -1,7 +1,9 @@
 import prisma from "@/lib/prisma";
 import type { TxClient } from "@/lib/db-client";
 import { refuseSelfGrant } from "@/lib/membership/selfGrantGuard";
-import { gatePositionCheck } from "@/lib/membership/positionCheck";
+import { gatePositionCheck, lacksCurrentCheck } from "@/lib/membership/positionCheck";
+import { isKnownAdult } from "@/lib/programAge";
+import { orgToday } from "@/lib/appSettings";
 import { personActor, recordAudit } from "@/lib/auditActor";
 
 export const COPY_PRICE_REQUIRED = "Set the new program's price, or mark it free.";
@@ -17,6 +19,8 @@ export type CopySource = {
     volunteers: CopiedVolunteer[];
     /** Volunteers left behind because their household is archived. */
     skippedVolunteerIds: number[];
+    /** Core volunteers copied as plain volunteers because they are not now a known adult. */
+    demotedCoreIds: number[];
 };
 
 /**
@@ -32,25 +36,49 @@ export function copyPriceRefusal(price: { free: unknown; memberCents: number | n
     return null;
 }
 
-/** The program to copy and its live-household volunteers, or null when it doesn't exist. */
+/**
+ * The program to copy and the volunteers a hand-add would accept, or null when it
+ * doesn't exist. As in the volunteers route, an archived household's member is not
+ * added and a core volunteer must be a known adult; the copy skips or demotes
+ * instead of refusing.
+ */
 export async function loadCopySource(programId: number): Promise<CopySource | null> {
     const source = await prisma.program.findUnique({
         where: { id: programId },
         select: {
             id: true,
             announceOnOpen: true,
-            volunteers: { select: { personId: true, isCore: true, person: { select: { householdId: true } } }, orderBy: { personId: "asc" } },
+            volunteers: {
+                select: { personId: true, isCore: true, person: { select: { householdId: true, dateOfBirth: true, isDeclaredAdult: true } } },
+                orderBy: { personId: "asc" },
+            },
         },
     });
     if (!source) return null;
     const householdIds = [...new Set(source.volunteers.map((v) => v.person.householdId))];
     const live = new Set((await prisma.household.findMany({ where: { id: { in: householdIds }, archivedAt: null }, select: { id: true } })).map((h) => h.id));
+    const today = await orgToday();
+    const kept = source.volunteers.filter((v) => live.has(v.person.householdId));
+    const demoted = kept.filter((v) => v.isCore && !isKnownAdult(v.person, today)).map((v) => v.personId);
     return {
         id: source.id,
         announceOnOpen: source.announceOnOpen,
-        volunteers: source.volunteers.filter((v) => live.has(v.person.householdId)).map(({ personId, isCore }) => ({ personId, isCore })),
+        volunteers: kept.map(({ personId, isCore }) => ({ personId, isCore: isCore && !demoted.includes(personId) })),
         skippedVolunteerIds: source.volunteers.filter((v) => !live.has(v.person.householdId)).map((v) => v.personId),
+        demotedCoreIds: demoted,
     };
+}
+
+/** How many of the volunteers are not current on the background check their position needs. */
+export async function countLapsedChecks(volunteers: readonly CopiedVolunteer[]): Promise<number> {
+    let lapsed = 0;
+    for (const v of volunteers) if (await lacksCurrentCheck(prisma, v.personId)) lapsed++;
+    return lapsed;
+}
+
+/** The refusal a copy answers until the Board acknowledges its volunteers' lapsed checks. */
+export function lapsedCheckMessage(count: number): string {
+    return `${count} volunteer${count === 1 ? " isn't" : "s aren't"} current on a background check. Acknowledge to copy ${count === 1 ? "them" : "them all"} anyway; each is emailed how to start a check.`;
 }
 
 /**
@@ -74,11 +102,10 @@ export async function refuseCopiedVolunteers(actorId: number, source: CopySource
 }
 
 /**
- * Writes the source's volunteers onto the new program as they stand. A volunteer
- * not current on a background check is copied and acknowledged in the actor's name,
- * so they are emailed how to start one. Returns the acknowledgement ids, one per person.
+ * Writes the volunteers onto the new program, each through the hand-add's
+ * background-check gate. Returns the acknowledgement ids, one per person.
  */
-export async function copyVolunteers(tx: TxClient, programId: number, volunteers: readonly CopiedVolunteer[], actorId: number): Promise<number[]> {
+export async function copyVolunteers(tx: TxClient, programId: number, volunteers: readonly CopiedVolunteer[], actorId: number, acknowledged: boolean): Promise<number[]> {
     const ackIds: number[] = [];
     for (const v of volunteers) {
         const created = await tx.programVolunteer.create({ data: { programId, personId: v.personId, isCore: v.isCore } });
@@ -89,7 +116,7 @@ export async function copyVolunteers(tx: TxClient, programId: number, volunteers
             secondaryAffectedEntity: programId,
             newData: created,
         });
-        const ackId = await gatePositionCheck(tx, { personId: v.personId, position: v.isCore ? "CORE_VOLUNTEER" : "PROGRAM_VOLUNTEER", programId, actorId, acknowledged: true });
+        const ackId = await gatePositionCheck(tx, { personId: v.personId, position: v.isCore ? "CORE_VOLUNTEER" : "PROGRAM_VOLUNTEER", programId, actorId, acknowledged });
         if (ackId !== null) ackIds.push(ackId);
     }
     return ackIds;
