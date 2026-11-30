@@ -77,6 +77,7 @@ enum ProgramParticipantStatus {
   PENDING
   ACTIVE
   WITHDRAWN
+  RESERVED // a leader holds the seat; the family has not confirmed; nothing owed
 }
 
 /// What a hand enrollment by the Board or Finance stands for.

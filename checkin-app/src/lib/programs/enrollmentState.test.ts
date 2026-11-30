@@ -15,7 +15,7 @@ import {
 } from './enrollmentState';
 import { assertEnumParity, reachability, type Expect, type Equal } from '@/lib/lifecycle';
 
-const LOCAL_STATUSES = ['PENDING', 'ACTIVE', 'WITHDRAWN'] as const;
+const LOCAL_STATUSES = ['PENDING', 'ACTIVE', 'WITHDRAWN', 'RESERVED'] as const;
 type Status = (typeof LOCAL_STATUSES)[number];
 
 // A DB-shaped row: nullable timestamps as Date|null, req as a real boolean.
@@ -68,6 +68,7 @@ describe('classify — the legal states', () => {
         expect(classify(row('PENDING', true, false, true))).toBe('PENDING_HELD_DENIED');
         expect(classify(row('ACTIVE', false, false, false))).toBe('ACTIVE');
         expect(classify(row('WITHDRAWN', false, false, false))).toBe('WITHDRAWN');
+        expect(classify(row('RESERVED', false, false, false))).toBe('RESERVED');
     });
 
     test('the two held=null PENDING states classify APART on req', () => {
@@ -85,6 +86,7 @@ describe('classify — the legal states', () => {
     test('off-diagram tuples classify to null', () => {
         expect(classify(row('ACTIVE', true, false, false))).toBeNull(); // I1: held on ACTIVE
         expect(classify(row('WITHDRAWN', true, false, false))).toBeNull(); // I2: held on WITHDRAWN
+        expect(classify(row('RESERVED', true, false, false))).toBeNull(); // I2: held on RESERVED
         expect(classify(row('PENDING', false, false, true))).toBeNull(); // I4: den on held=null (unpaid)
         expect(classify(row('PENDING', false, true, true))).toBeNull(); // I4: den on held=null (hold-failed)
         expect(classify(row('PENDING', true, false, false))).toBeNull(); // I3: held, neither awaiting nor denied
@@ -105,6 +107,7 @@ describe('validate — invariants I1–I4', () => {
             row('ACTIVE', false, true, true), // vestigial flags, still legal
             row('WITHDRAWN', false, false, false),
             row('WITHDRAWN', false, true, true), // vestigial flags, still legal
+            row('RESERVED', false, false, false),
         ]) {
             expect(validate(r)).toBeNull();
         }
@@ -117,6 +120,7 @@ describe('validate — invariants I1–I4', () => {
     test('I2 — WITHDRAWN holding a seat', () => {
         expect(validate(row('WITHDRAWN', true, false, false))).toEqual({ invariant: 'I2' });
         expect(validate(row('WITHDRAWN', true, true, false))).toEqual({ invariant: 'I2' });
+        expect(validate(row('RESERVED', true, false, false))).toEqual({ invariant: 'I2' });
     });
 
     test('I3 — held + neither awaiting nor denied (and held + both)', () => {
@@ -228,7 +232,7 @@ describe('enum parity', () => {
 // ---- transitions ------------------------------------------------------------
 
 describe('TRANSITIONS (as data)', () => {
-    const ALL: LifecycleState[] = ['UNENROLLED', 'PENDING_UNPAID', 'PENDING_HOLD_FAILED', 'PENDING_HELD', 'PENDING_HELD_DENIED', 'ACTIVE', 'WITHDRAWN'];
+    const ALL: LifecycleState[] = ['UNENROLLED', 'PENDING_UNPAID', 'PENDING_HOLD_FAILED', 'PENDING_HELD', 'PENDING_HELD_DENIED', 'ACTIVE', 'WITHDRAWN', 'RESERVED'];
 
     test('every state is reachable from ∅', () => {
         const r = reachability(TRANSITIONS, ALL, ['UNENROLLED'], ['UNENROLLED', 'ACTIVE']);
@@ -240,5 +244,11 @@ describe('TRANSITIONS (as data)', () => {
             expect(ALL).toContain(t.from);
             expect(ALL).toContain(t.to);
         }
+    });
+
+    test('a reservation leaves only by removal or confirmation, never by withdrawal', () => {
+        const exits = TRANSITIONS.filter((t) => t.from === 'RESERVED').map((t) => t.to).sort();
+        expect([...new Set(exits)]).toEqual(['ACTIVE', 'PENDING_UNPAID', 'UNENROLLED']);
+        expect(TRANSITIONS.filter((t) => t.to === 'RESERVED').map((t) => t.from)).toEqual(['UNENROLLED']);
     });
 });

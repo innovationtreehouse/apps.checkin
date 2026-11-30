@@ -550,7 +550,7 @@ async function flagEnrollmentsNoLongerFitting(before: Program, after: Program): 
     await emailList("board", "board.programAgeMisfit", {
         programName: after.name,
         count: String(misfits.length),
-        people: misfits.map(m => `${m.name ?? "Unnamed"}: ${m.label} (${m.status === "ACTIVE" ? "paid" : "not paid yet"})`).join("\n"),
+        people: misfits.map(m => `${m.name ?? "Unnamed"}: ${m.label} (${m.status === "ACTIVE" ? "paid" : m.status === "RESERVED" ? "reserved" : "not paid yet"})`).join("\n"),
         actionLink: `${config.baseUrl()}/program-ops/programs/${after.id}`,
     });
 }
