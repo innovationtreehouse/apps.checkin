@@ -24,7 +24,6 @@ export const dynamic = "force-dynamic";
  * that person.
  */
 export const POST = withAuth({ roles: ["isBoardMember"] }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     let body: { processId?: number; action?: string; reason?: unknown; wrongPerson?: unknown; closeAsWrongPerson?: unknown };
     try {
         body = await req.json();

@@ -2,7 +2,7 @@
 jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- jest.mock factories run hoisted, before imports exist
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
-jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn() } }));
+jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn() } }));
 
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
@@ -299,6 +299,28 @@ describe("membership-ops/review page", () => {
     });
   });
 
+  it.each([
+    ["the route's words", { error: "Your approval already counts toward a clearance." }, "Your approval already counts toward a clearance."],
+    ["its own text when the route sends none", {}, "Could not undo your approval."],
+  ])("shows a refused undo in a red chip that stays open, with %s", async (_case, refusal, text) => {
+    setSession({ id: 1, isBackgroundCheckReviewer: true });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") return { ok: false, status: 409, ...jsonBody(refusal) } as Response;
+      const body = String(input).includes("mine=1") ? { queue: [{ ...named, id: 306 }] } : { queue: [] };
+      return { ok: true, status: 200, ...jsonBody(body) } as Response;
+    }) as unknown as typeof fetch;
+    renderPage();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Show incomplete reviews I've already approved" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Undo my approval" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "wrong report" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Undo my approval" }));
+
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: text, autoClose: false })));
+    expect(notifications.show).not.toHaveBeenCalledWith(expect.objectContaining({ color: "green" }));
+  });
+
   it("lets the rejector change their answer to approve behind a confirmation", async () => {
     setSession({ id: 1, isBackgroundCheckReviewer: true });
     const fetchMock = mockFetchJson({
@@ -376,7 +398,8 @@ describe("Start review over while the reload is in flight", () => {
   it("keeps the button disabled until the list answers", async () => {
     setSession({ id: 1, isBoardMember: true });
     const row = { ...named, id: 400 };
-    let finishReload: () => void = () => {};
+    const pendingReloads: Array<() => void> = [];
+    const finishReload = () => pendingReloads.splice(0).forEach((finish) => finish());
     let mineReads = 0;
     global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const answer = (body: unknown) => ({ ok: true, status: 200, ...jsonBody(body) }) as Response;
@@ -384,7 +407,7 @@ describe("Start review over while the reload is in flight", () => {
       if (!String(input).includes("mine=1")) return answer({ queue: [] });
       mineReads += 1;
       if (mineReads === 1) return answer({ queue: [row] });
-      return new Promise<Response>((resolve) => { finishReload = () => resolve(answer({ queue: [] })); });
+      return new Promise<Response>((resolve) => { pendingReloads.push(() => resolve(answer({ queue: [] }))); });
     }) as unknown as typeof fetch;
     renderPage();
 
@@ -393,7 +416,7 @@ describe("Start review over while the reload is in flight", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "misclick" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Start over" }));
-    await waitFor(() => expect(mineReads).toBe(2));
+    await waitFor(() => expect(mineReads).toBeGreaterThanOrEqual(2));
 
     expect(screen.getByRole("button", { name: "Start review over" })).toBeDisabled();
     finishReload();

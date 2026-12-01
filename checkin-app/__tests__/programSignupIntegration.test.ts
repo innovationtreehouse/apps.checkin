@@ -143,8 +143,8 @@ describe('Full Program Signup Integration Flow', () => {
                 name: 'Integration Test Program',
                 startAt: '2026-01-01',
                 endAt: '2026-06-30',
-                memberPrice: 50,
-                nonMemberPrice: 100,
+                orgMemberPrice: 50,
+                nonOrgMemberPrice: 100,
                 leadMentorId: mentorId,
                 maxParticipants: 50,
             }),
@@ -220,6 +220,8 @@ describe('Full Program Signup Integration Flow', () => {
         });
         (prisma.person.findUnique as jest.Mock).mockResolvedValue({ id: childParticipantId, householdId, dateOfBirth: new Date('2015-01-01') });
         (prisma.person.findFirst as jest.Mock).mockResolvedValue({ id: leadUserId, dateOfBirth: null, isDeclaredAdult: true });
+        // The household's leads: the declared-adult lead.
+        (prisma.person.findMany as jest.Mock).mockResolvedValue([{ dateOfBirth: null, isDeclaredAdult: true }]);
         (prisma.programParticipant.create as jest.Mock).mockResolvedValue({ programId, personId: childParticipantId, status: 'PENDING' });
 
         const enrollReq = new Request(`http://localhost/api/programs/${programId}/participants`, {

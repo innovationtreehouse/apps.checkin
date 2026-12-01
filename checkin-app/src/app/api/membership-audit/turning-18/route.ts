@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { orgToday } from "@/lib/appSettings";
 import { handler } from "@/security/handler";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { birthCutoff, memberYearStarts } from "@/lib/programYear";
@@ -31,7 +32,7 @@ export const GET = handler('GET /api/membership-audit/turning-18', async () => {
     // page says so rather than rendering an age nobody chose the basis for.
     if (!settings?.orgMembershipYearBoundary) return { BoardSettings: settings, Person: [] };
 
-    const { next } = memberYearStarts(settings.orgMembershipYearBoundary, new Date());
+    const { next } = memberYearStarts(settings.orgMembershipYearBoundary, await orgToday());
 
     const people = await prisma.person.findMany({
         where: {

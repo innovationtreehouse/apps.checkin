@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { getIntakeState, startIntake } from "@/lib/membership/intake";
 import { intakeErrorResponse } from "@/lib/membership/intakeResponse";
-import { apiError } from "@/lib/api-response";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +9,6 @@ const handleError = (error: unknown) => intakeErrorResponse(error, "Membership r
 
 // GET /api/membership — the caller's current application state, prefilled.
 export const GET = withAuth({}, async (_req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     try {
         return NextResponse.json(await getIntakeState(auth.user.id));
     } catch (error) {
@@ -24,7 +22,6 @@ export const GET = withAuth({}, async (_req, auth) => {
 // envelope/action ids, shopify ids, stage timestamps) no household caller
 // needs; state.process is the {id, kind, status} the UI reads.
 export const POST = withAuth({}, async (_req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     try {
         await startIntake(auth.user.id);
         const state = await getIntakeState(auth.user.id);

@@ -25,6 +25,10 @@ import { ARCHIVED_HOUSEHOLD_REFUSAL, lockLiveHouseholdsOf } from "@/lib/househol
 import { ServiceError } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
+import { SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
+import { emailAfterAssignment } from "@/lib/membership/positionCheck";
+import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
+import { copyPriceRefusal, copyVolunteers, countLapsedChecks, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
 
 
 // Public catalog projection: every Program column whose `/// @sensitivity:` tier
@@ -55,6 +59,11 @@ const PUBLIC_PROGRAM_SELECT = {
     shopifyVariantId: true,
     claimantShopifyProductId: true,
     claimantShopifyVariantId: true,
+    previousRunId: true,
+    ongoing: true,
+    reservationsEnabled: true,
+    confirmationDeadline: true,
+    confirmationReminderDays: true,
 } as const;
 
 // GET is the PUBLIC program catalog — anonymous callers legitimately get the
@@ -189,21 +198,34 @@ function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], '
     return { ...prg, enrollmentClosedBy: enrollmentClosedBy({ ...prg, saleEndedAt: null }, prg._count?.participants, today) };
 }
 
-// Creating a program names its lead, and only the Board assigns one.
-export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
+const STALE_PRICE_KEYS_MESSAGE = 'This page is out of date. Reload it and enter the prices again.';
 
+// Creating a program names its lead, and only the Board assigns one. With
+// `copyFromProgramId` it copies that program's announce opt-in and volunteers too.
+export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => {
     // Hoisted so the catch can name an orphaned Shopify product (created, but its ids not saved) for manual cleanup.
     let shopifyData: { shopifyProductId: string, shopifyVariantId: string } | null = null;
     let claimantData: { claimantShopifyProductId: string, claimantShopifyVariantId: string } | null = null;
 
     try {
         const body = await req.json();
-        const { leadMentorId, startAt, endAt, appliesToYear, orgMemberOnly, publiclyVisible, minAge, maxAge, memberPrice, nonMemberPrice, maxParticipants } = body;
+        // A create page from an older build sends bare memberPrice/nonMemberPrice; reading
+        // neither would save a paid program as free, so ask that page to reload.
+        if ('memberPrice' in body || 'nonMemberPrice' in body) {
+            return apiError(STALE_PRICE_KEYS_MESSAGE, 400);
+        }
+        const { leadMentorId, startAt, endAt, appliesToYear, orgMemberOnly, publiclyVisible, minAge, maxAge, orgMemberPrice, nonOrgMemberPrice, maxParticipants } = body;
 
         const parsedName = parseProgramName(body.name ?? "");
         if (!parsedName.ok) return apiError(parsedName.message, 400);
         const { name } = parsedName;
+
+        let copySource: CopySource | null = null;
+        if (body.copyFromProgramId != null) {
+            const sourceId = Number(body.copyFromProgramId);
+            copySource = Number.isInteger(sourceId) ? await loadCopySource(sourceId) : null;
+            if (!copySource) return apiError("The program to copy was not found", 404);
+        }
 
         if (!leadMentorId) {
             return apiError("Program Leader is required", 400);
@@ -217,7 +239,8 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         if (!mentor) {
             return apiError("Program Leader not found", 400);
         }
-        if (!isLeaderAgeEligible(mentor, await orgToday())) {
+        const today = await orgToday();
+        if (!isLeaderAgeEligible(mentor, today)) {
             return apiError("Program Leader must be at least 23 years old", 400);
         }
         const noEmail = leaderEmailRefusal(mentor);
@@ -272,18 +295,28 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         }
 
         // Client sends a raw dollar string; tolerate a number too. Convert to cents here.
-        const mPrice = dollarsToCentsOrNull(memberPrice != null ? String(memberPrice) : undefined);
-        const nmPrice = dollarsToCentsOrNull(nonMemberPrice != null ? String(nonMemberPrice) : undefined);
+        const orgMemberCents = dollarsToCentsOrNull(orgMemberPrice != null ? String(orgMemberPrice) : undefined);
+        const nonOrgMemberCents = dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined);
+        if (copySource) {
+            const priceRefusal = copyPriceRefusal({ free: body.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: orgMemberOnly === true });
+            if (priceRefusal) return apiError(priceRefusal, 400);
+            if (await refuseCopiedVolunteers(auth.user.id, copySource)) return apiError(SELF_GRANT_REFUSAL_MESSAGE, 403);
+            const lapsed = await countLapsedChecks(copySource.volunteers, today);
+            if (lapsed > 0 && body.acknowledgeCheck !== true) {
+                return NextResponse.json({ error: lapsedCheckMessage(lapsed), code: CHECK_ACKNOWLEDGEMENT_CODE }, { status: 409 });
+            }
+        }
+        const copiedVolunteers = copySource?.volunteers ?? [];
 
         // Single-pool model: ONE Shopify variant, priced at the base/non-member
         // rate; member pricing is a checkout-time discount code, not a second
         // variant. The member price is never sent to the store: with no full
         // price there is no store product (sync-shopify mints it once one is set).
-        const basePriceCents = nmPrice;
+        const basePriceCents = nonOrgMemberCents;
 
         // The row commits before any store product exists, so a create refused as a duplicate name leaves nothing in Shopify.
-        const createdProgram = await prisma.$transaction(async (tx) => {
-            await lockLiveHouseholdsOf(tx, [mentorId]);
+        const { created: createdProgram, ackIds: copyAckIds } = await prisma.$transaction(async (tx) => {
+            await lockLiveHouseholdsOf(tx, [mentorId, ...copiedVolunteers.map((v) => v.personId)]);
             const created = await tx.program.create({
                 data: {
                     ...programNameFields(name),
@@ -298,20 +331,24 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
                     publiclyVisible: (orgMemberOnly || false) && (publiclyVisible || false),
                     minAge: minAge ?? null,
                     maxAge: maxAge ?? null,
-                    orgMemberPriceCents: mPrice,
-                    nonOrgMemberPriceCents: nmPrice,
+                    orgMemberPriceCents: orgMemberCents,
+                    nonOrgMemberPriceCents: nonOrgMemberCents,
                     maxParticipants: maxPart,
+                    announceOnOpen: copySource?.announceOnOpen ?? false,
                 }
             });
             await recordAudit(tx, personActor(auth.user.id), {
                 action: 'CREATE',
                 tableName: 'Program',
                 affectedEntityId: created.id,
-                newData: created
+                newData: copySource ? { ...created, copiedFromProgramId: copySource.id } : created
             });
-            return created;
+            const ackIds = await copyVolunteers(tx, created.id, copiedVolunteers, auth.user.id, body.acknowledgeCheck === true, today);
+            return { created, ackIds };
         });
         await openPersonAgreementOnEngage(mentorId);
+        for (const v of copiedVolunteers) await openPersonAgreementOnEngage(v.personId);
+        for (const ackId of copyAckIds) await emailAfterAssignment([ackId], auth.user.id);
 
         // Stable handles, so a Sync to Shopify run after a failure here finds these products instead of minting twice.
         let newProgram = createdProgram;
@@ -343,13 +380,21 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         const stockOk = !shopifyData || await adjustProgramInventory(newProgram, maxPart, "initial-stock", { inRequest: true });
 
         const responseObj: Record<string, unknown> = { success: true, program: newProgram };
-        if (((mPrice && mPrice > 0) || (nmPrice && nmPrice > 0)) && !shopifyData) {
+        if (((orgMemberCents && orgMemberCents > 0) || (nonOrgMemberCents && nonOrgMemberCents > 0)) && !shopifyData) {
             responseObj.warning = "Program created, but Shopify integration failed or is not configured. Payment links will not work.";
         } else if (shopifyData && !claimantData) {
             responseObj.warning = "Program created, but its Shopify reserved-seat product failed, so payment links will not work. Run Sync to Shopify to retry.";
         } else if (!stockOk) {
             responseObj.warning = "Program created, but setting its Shopify stock failed, so it may show as sold out. Check System Status > Link Status.";
         }
+
+        const skipped = copySource?.skippedVolunteerIds.length ?? 0;
+        const demoted = copySource?.demotedCoreIds.length ?? 0;
+        const notices = [
+            skipped > 0 && `${skipped} volunteer${skipped === 1 ? " was" : "s were"} not copied because their household is archived.`,
+            demoted > 0 && `${demoted} core volunteer${demoted === 1 ? " was" : "s were"} copied as ${demoted === 1 ? "a plain volunteer" : "plain volunteers"}: a core volunteer must be an adult.`,
+        ].filter(Boolean);
+        if (notices.length > 0) responseObj.copyNotice = notices.join(" ");
 
         return NextResponse.json(responseObj);
     } catch (error: unknown) {

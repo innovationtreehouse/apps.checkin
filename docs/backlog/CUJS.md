@@ -33,7 +33,7 @@ Status: **ALL 7 chips folded (V1–V7).** Every step tagged vs live code at base
 11. ✅ Scholarship/payment-plan request — the **ask** is now modeled distinctly (`scholarshipRequestKind`: SCHOLARSHIP / PAYMENT_PLAN / UNSURE, stated by the family, shown on the queue); the **grant** still rides the board payment-plan-certify override, and granted terms stay out of the app by decision
 
 ### A2. Returning family (annual renewal)  [bucket M]  — validated V1
-1. 🟡 Board's "open renewals" button OPENS the process ✅ (Board ruling B6, 2026-10-27: no scheduled run) but **auto-reminder SEND is gutted** (`renewalReminderSentAt` write-never — `CM5`); manual outreach only
+1. 🟡 Board's "open renewals" button OPENS the process ✅ (Board ruling B6, 2026-10-27: no scheduled run) but **auto-reminder SEND is gutted** (`renewalReminderSentAt` write-never — `CM5`); manual outreach only. ✅ A household lead also opens their own renewal from Membership ("Renew") whenever none is open for the live year: lapsed after the boundary, or in the window with none opened or the Board's closed
 2. ✅ Login yellow "renew by…" banner
 3. ✅ Renewal by session userId — no email lookup (anti-enumeration)
 4. ✅ BG re-trigger if stale (29mo = board `bgRecheckMonths`, `SA5`)
@@ -151,7 +151,7 @@ _**But payment-reconciliation is NOT a gap** — V5 found checkin already ships 
 
 ### A13. Expense → QuickBooks  (expense-app)  [`GC-FIN-CONTROL` + `GC-QB`]
 1. ❌ Expense + line model, **owner-approval per line**
-2. ❌ Tiered approval per procurement policy (chip H tiers) + tax/COI flags: approve/reject/assign-owner/finance-assign/**raise-exception/resolve-unknown**
+2. ❌ Tiered approval per procurement policy (chip H tiers) + tax/COI flags: approve/reject/assign-owner/finance-assign/**raise-exception**
 3. ❌ QB account mapping (rules → one account/line, no category splits by design)
 4. ❌ **Expense holds + resubmit; MULTIPLE_MATCHES hold** (exception screen)
 5. ❌ Capital review + depreciation-cycle designation (ordering unvalidated, UNFINISHED #6)
@@ -190,7 +190,7 @@ _For each loop: does the whole thing close, and can staff SEE/FIX it? These over
   - ❌ catalog **reference-conflict queue** · ❌ **provisional-part allocation queue**
   - ❌ tiered **approval/exception queue** (`GC-FIN-CONTROL`, procurement tiers) + tax/COI flags
   - ❌ inventory **merge-conflict resolution queue**
-  - ❌ expense **holds / MULTIPLE_MATCHES / resolve-unknown queue** · ❌ **QB sync-failure/ambiguity queue** · ❌ capital/depreciation review
+  - ❌ expense **holds / MULTIPLE_MATCHES queue** · ❌ **QB sync-failure/ambiguity queue** · ❌ capital/depreciation review
   - ❌ donations **unassigned queue** · ❌ **disbursement-hold queue** (bulkdonation)
   - ✅ **payment reconciliation is BUILT** (checkin-native, not port): `finance/reconcile.ts` runReconcile → 11-kind `PaymentException` (PAID_WHILE_BLOCKED, NO_ITEM, UNMATCHED_ORDER, AMOUNT_MISMATCH, REFUND, CHARGEBACK, ACTIVE_WITHOUT_PAYMENT, …) → board-alert (`notifyBoardPaymentException`: CRITICAL=immediate email, WARN=red-dot) → **resolution screen** `finance-ops/payments`; reversal webhooks (`webhooks/shopify/reversals`); match-audit completeness (UNCLAIMED_PAID / ACTIVE_WITHOUT_PAYMENT); PENDING_HOLD_FAILED handled at `finance-ops/shopify-holds`. Gap within: **Shopify payout import ❌** (order-truth only)
   - ❌ **rent / recurring non-receipt expense path** (no receipt to OCR) · ❌ audit trail on every step

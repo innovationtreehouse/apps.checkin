@@ -1,5 +1,5 @@
 /** Item-reference route factories. Returns ItemReference model bags. */
-import { httpError, mapServiceErrors, parseBody, parseId, query } from "@checkin/component-kit";
+import { httpError, mapServiceErrors, pageParams, parseBody, parseId, query } from "@checkin/component-kit";
 import { z } from "zod";
 import type { ItemReference, Prisma } from "../generated/prisma/client";
 import { createItemReferenceRepository, type ItemReferenceRepository } from "../repositories/itemReference";
@@ -65,8 +65,7 @@ export const list: CatalogRouteHandler = async ({ req }) => {
   const gtin13 = sp.get("gtin13");
   if (gtin13) return { ItemReference: await refRepo().listByGtin13(gtin13) };
 
-  const page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
-  const limit = Math.min(200, Math.max(1, Number.parseInt(sp.get("limit") ?? "50", 10) || 50));
+  const { page, limit } = pageParams(sp);
   const showArchived = sp.get("showArchived") === "true";
   const q = sp.get("q")?.trim() ?? "";
   const sortByParam = sp.get("sortBy");

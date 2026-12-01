@@ -108,7 +108,7 @@ export default function HouseholdPage() {
 
   if (!ready) return null;
 
-  // Staff (@innovationtreehouse.org) accounts aren't real member families; the add-member
+  // Staff accounts aren't real member families; the add-member
   // control is hidden for them (server also enforces this — see /api/household PATCH).
   const isStaffAccount = isOrgAccount(sessionUser as { hd?: string | null; email?: string | null });
 

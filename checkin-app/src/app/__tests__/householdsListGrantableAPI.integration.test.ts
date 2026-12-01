@@ -5,7 +5,8 @@
  * Integration tests for GET /api/membership-ops/households (list branch):
  * per-household `awaitingPayment` (the coming-year-button gate) and the
  * per-household derived `validUntil` (the boundary closing the live membership year when
- * settled for it, else the one that opened it) / `orgMembership.memberSince` date fields.
+ * settled for it, else the one closing the last year it settled, else the one that opened
+ * the live year) / `orgMembership.memberSince` date fields.
  */
 import { GET } from '@/app/api/membership-ops/households/route';
 import prisma from '@/lib/prisma';

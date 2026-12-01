@@ -94,6 +94,7 @@ describe("self-grant writers", () => {
             "app/api/programs/[id]/volunteers/route.ts",
             "app/api/settings/membership/volunteer-designations/route.ts",
             "lib/membership/review.ts",
+            "lib/programs/copy.ts",
         ]);
     });
 
@@ -111,6 +112,7 @@ describe("self-grant writers", () => {
             "app/api/programs/[id]/volunteers/route.ts": 3,
             "app/api/settings/membership/volunteer-designations/route.ts": 3,
             "lib/membership/review.ts": 4,
+            "lib/programs/copy.ts": 2,
         });
     });
 });

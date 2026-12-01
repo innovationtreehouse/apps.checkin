@@ -1,5 +1,5 @@
 /** Provisional-item proposal route factories. */
-import { mapServiceErrors, parseBody, parseId, query } from "@checkin/component-kit";
+import { mapServiceErrors, pageParams, parseBody, parseId, query } from "@checkin/component-kit";
 import { z } from "zod";
 import { createProposalRepository } from "../repositories/proposal";
 import { createCatalogRepository } from "../repositories/catalog";
@@ -27,8 +27,7 @@ const mapSchema = z.object({ realGtin13: z.string().min(1) });
 
 export const list: CatalogRouteHandler = async ({ req }) => {
   const sp = query(req);
-  const page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
-  const limit = Math.min(200, Math.max(1, Number.parseInt(sp.get("limit") ?? "50", 10) || 50));
+  const { page, limit } = pageParams(sp);
   const { rows } = await proposalRepo().listProvisionalItemsPaginated(page, limit);
   return { ProvisionalItem: rows };
 };

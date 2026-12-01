@@ -24,6 +24,28 @@ export function maskRecipient(to: string): string {
         .join(', ');
 }
 
+/**
+ * Returns a waiter that resolves once the caller's turn comes, starting
+ * successive turns at least `minGapMs` apart. Slots are reserved synchronously,
+ * so concurrent callers queue in call order.
+ */
+export function createSendGate(minGapMs: number): () => Promise<void> {
+    let nextSlot = 0;
+    return async () => {
+        const now = Date.now();
+        const slot = Math.max(now, nextSlot);
+        nextSlot = slot + minGapMs;
+        if (slot > now) {
+            await new Promise((r) => setTimeout(r, slot - now));
+        }
+    };
+}
+
+/** Resend's API rate limit; the gate is per process. */
+export const EMAIL_SENDS_PER_SECOND = 2;
+const waitForSendSlot = createSendGate(1000 / EMAIL_SENDS_PER_SECOND);
+const RATE_LIMIT_RETRY_MS = 1000;
+
 /** Stand-in shown on /dev/sent-mail when no sender is configured. */
 const UNCONFIGURED_FROM = '(no From configured)';
 
@@ -63,14 +85,22 @@ export async function sendEmail(to: string, rawSubject: string, html: string, he
     }
 
     try {
-        const { error } = await resend.emails.send({
+        const message = {
             from,
             to,
             subject,
             html,
             ...(replyTo ? { replyTo } : {}),
             ...(headers ? { headers } : {}),
-        });
+        };
+        await waitForSendSlot();
+        let { error } = await resend.emails.send(message);
+        if (error?.name === 'rate_limit_exceeded') {
+            // Resend's rate window is one second: wait it out, then retry once.
+            await new Promise((r) => setTimeout(r, RATE_LIMIT_RETRY_MS));
+            await waitForSendSlot();
+            ({ error } = await resend.emails.send(message));
+        }
 
         if (error) {
             console.error(`[Email Error] Failed to send to ${to}:`, error);
@@ -90,8 +120,8 @@ export async function sendEmail(to: string, rawSubject: string, html: string, he
 }
 
 /**
- * Run async tasks in chunks, pausing `gapMs` between chunks — a crude client-side
- * rate limiter for provider fan-out (chunks of 5 @ 1/s). Best-effort: assumes
+ * Run async tasks in chunks, pausing `gapMs` between chunks, to bound fan-out
+ * concurrency. sendEmail's own gate enforces the provider rate limit. Assumes
  * each task already swallows its own errors (sendEmail resolves false, never rejects),
  * so nothing is caught here. Order of results matches order of tasks.
  */

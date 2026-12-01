@@ -1,6 +1,5 @@
 export const STATE_LABELS: Record<string, string> = {
   assign_ownership: "Assign Ownership",
-  resolve_ownership: "Resolve Ownership",
   owner_approval: "Owner Approval",
   owner_exception: "Owner Exception",
   capital_review: "Capital Review",
@@ -14,7 +13,6 @@ export const STATE_LABELS: Record<string, string> = {
 
 export const STATE_COLORS: Record<string, string> = {
   assign_ownership: "yellow",
-  resolve_ownership: "orange",
   owner_approval: "blue",
   owner_exception: "red",
   capital_review: "violet",

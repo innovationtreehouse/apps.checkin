@@ -165,8 +165,7 @@ describe("acts per role", () => {
     expect(actions.find((a) => a.act === "reject-exception")?.noteRequired).toBe(true);
   });
 
-  it("FINANCE resolves an unknown bucket and assigns an unassigned one", () => {
-    expect(acts({ caller: 3, state: "assign_ownership", approval: { status: "unknown", ownerId: null } })).toEqual(["*resolve-bucket"]);
+  it("FINANCE assigns an unassigned bucket", () => {
     expect(acts({ caller: 3, state: "assign_ownership", approval: { status: "pending", ownerId: null } })).toEqual(["*assign-bucket"]);
     expect(acts({ caller: 5, state: "assign_ownership", approval: { status: "pending", ownerId: null } })).toEqual([]);
   });
@@ -211,7 +210,6 @@ describe("acts per conflict", () => {
 
   it("conflicted FINANCE still chooses a line's bucket, and neither raises nor rejects an exception", () => {
     const facts = { conflicted: [1, 3, 8] };
-    expect(acts({ caller: 3, state: "assign_ownership", facts, approval: { status: "unknown", ownerId: null } })).toEqual(["*resolve-bucket"]);
     expect(acts({ caller: 3, state: "assign_ownership", facts, approval: { status: "pending", ownerId: null } })).toEqual(["*assign-bucket"]);
     expect(acts({ caller: 3, facts, approval: { status: "exception_raised", ownerId: 7 } })).toEqual(["*assign-bucket"]);
     expect(acts({ caller: 3, facts })).toEqual([]);

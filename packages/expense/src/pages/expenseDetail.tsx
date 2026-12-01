@@ -77,12 +77,14 @@ interface Expense {
   qbMatchBaseline?: string | null;
   qbFirstFailedAt?: string | null;
   qbLastError?: string | null;
+  /** Sent to finance alone; the registry strips it for every other role. */
+  qbFaultText?: string | null;
   lineItems: Line[];
   approvals: Approval[];
   flags?: Flag[];
   holds?: Hold[];
 }
-type Act = "approve" | "sign" | "raise-exception" | "reject-exception" | "assign-bucket" | "resolve-bucket";
+type Act = "approve" | "sign" | "raise-exception" | "reject-exception" | "assign-bucket";
 interface LineAction {
   act: Act;
   seat?: string;
@@ -128,7 +130,6 @@ function actLabel(a: LineAction): string {
     case "raise-exception": return "Raise exception";
     case "reject-exception": return "Reject exception";
     case "assign-bucket": return "Assign bucket";
-    case "resolve-bucket": return "Resolve bucket";
   }
 }
 
@@ -137,7 +138,6 @@ function approvalRoute(act: Act, approval: Approval): string {
   switch (act) {
     case "reject-exception": return "reject";
     case "assign-bucket": return approval.ownerId === null ? "assign-owner" : "finance-assign";
-    case "resolve-bucket": return "resolve-unknown";
     default: return act;
   }
 }
@@ -537,7 +537,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
   if (!e) return <Text c="dimmed">Loading…</Text>;
 
   const capitalRows = e.lineItems.map((l) => ({ line: l, value: capital[l.id] ?? { isCapital: l.isCapital, years: l.depreciationYears ?? "", owner: l.capitalOwnerId ? String(l.capitalOwnerId) : "" } }));
-  const needsBucket = dialog?.action.act === "assign-bucket" || dialog?.action.act === "resolve-bucket";
+  const needsBucket = dialog?.action.act === "assign-bucket";
   const takesNote = !needsBucket && dialog !== null;
   // "Always use this bucket" maps the line's GTIN, so a non-inventory line or one without a GTIN never offers it.
   const dialogLine = dialog ? e.lineItems.find((l) => l.id === dialog.approval.lineItemId) : undefined;
@@ -570,6 +570,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
       )}
       <ReasonsAlert reasons={reasons} currency={e.currency} />
       {(isFinance || isBoard) && e.qbFirstFailedAt && <Text size="sm" c="red">Last error: {e.qbLastError ?? "no error recorded"}</Text>}
+      {isFinance && e.qbFirstFailedAt && e.qbFaultText && <Text size="sm" c="red">QuickBooks said: {e.qbFaultText}</Text>}
       {e.qbMatchState && NOT_SENT[e.qbMatchState] && <Text size="sm" c="orange">{NOT_SENT[e.qbMatchState]}</Text>}
       {isFinance && (e.qbMatchState === "NEEDS_FINANCE" || open("QB_AWAITING_MATCH") || open("QB_VENDOR_MISSING") || open("QB_UNBOOKED")) && (
         <Paper withBorder p="sm">
@@ -683,7 +684,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
                 <Table.Td ta="right">{formatCents(l.totalPriceCents, e.currency)}</Table.Td>
                 <Table.Td><Text size="xs" ff="monospace">{l.gtin13 ? formatGtinDisplay(l.gtin13) : "—"}</Text></Table.Td>
                 <Table.Td>
-                  <Marked on={(open("BUCKET_TO_ASSIGN") && a?.ownerId == null) || (open("BUCKET_UNKNOWN") && a?.status === "unknown")}>
+                  <Marked on={open("BUCKET_TO_ASSIGN") && a?.ownerId == null}>
                     {a?.ownerId != null ? bucketNames.get(a.ownerId) ?? `#${a.ownerId}` : "—"}
                   </Marked>
                 </Table.Td>

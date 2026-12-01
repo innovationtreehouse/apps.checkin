@@ -1,15 +1,19 @@
 import prisma from "@/lib/prisma";
-import { Prisma, type Event } from "@/generated/prisma/client";
+import { Prisma, type Event, type Visit } from "@/generated/prisma/client";
 import { parseVisitTime, departureAfterArrival, withinMaxDuration } from "@/lib/visitTimes";
 import { LIVE_VISIT } from "@/lib/visit/filters";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
-import { editSignificance, deleteSignificance } from "@/lib/visit/significance";
+import { editSignificance, deleteSignificance, createSignificance } from "@/lib/visit/significance";
 import { intervalsOverlap } from "@/lib/attendanceConflicts";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
 import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
+import { personActor, recordAudit } from "@/lib/auditActor";
+import type { TxClient } from "@/lib/db-client";
+import { resolveDisplayTimezone } from "@/lib/appSettings";
+import { formatDate } from "@/lib/time";
 
 export interface EventEditor {
     id: number;
@@ -74,6 +78,13 @@ export interface EventTimeEdit {
     applyToFuture?: boolean;
 }
 
+const ATTENDED_CANCEL_REFUSAL = "This session has attendance; only the Board or a sysadmin can cancel it.";
+
+async function attendedSeriesRefusal(session: Pick<Event, "startAt">): Promise<string> {
+    const date = formatDate(session.startAt, { timeZone: await resolveDisplayTimezone(), dateStyle: "medium" });
+    return `The ${date} session has attendance; only the Board or a sysadmin can cancel it. Nothing in the series was cancelled.`;
+}
+
 /** Reschedule or cancel an event, alone or with the rest of its series. */
 export async function editEventTime(
     ctx: EventEditContext,
@@ -104,14 +115,8 @@ export async function editEventTime(
         });
 
         if (action === 'cancel') {
-            const eventIds = futureEvents.map(e => e.id);
-            // Cleanup RSVPs and Visits first to avoid foreign key constraints.
-            // All three writes in one transaction so a mid-way failure rolls back.
-            await prisma.$transaction([
-                prisma.rSVP.deleteMany({ where: { eventId: { in: eventIds } } }),
-                prisma.visit.updateMany({ where: { associatedEventId: { in: eventIds } }, data: { associatedEventId: null } }),
-                prisma.event.deleteMany({ where: { id: { in: eventIds } } }),
-            ]);
+            const attended = await prisma.$transaction(tx => cancelEvents(tx, ctx, futureEvents));
+            if (attended) return refuse("forbidden", await attendedSeriesRefusal(attended));
             invalidateAttendanceCache();
             return { ok: true, value: { count: futureEvents.length } };
         }
@@ -131,12 +136,9 @@ export async function editEventTime(
 
     // Apply ONLY to this single event
     if (action === 'cancel') {
-        // All three writes in one transaction so a mid-way failure rolls back.
-        await prisma.$transaction([
-            prisma.rSVP.deleteMany({ where: { eventId: event.id } }),
-            prisma.visit.updateMany({ where: { associatedEventId: event.id }, data: { associatedEventId: null } }),
-            prisma.event.delete({ where: { id: event.id } }),
-        ]);
+        if (await prisma.$transaction(tx => cancelEvents(tx, ctx, [event]))) {
+            return refuse("forbidden", ATTENDED_CANCEL_REFUSAL);
+        }
         invalidateAttendanceCache();
         return { ok: true, value: {} };
     }
@@ -149,6 +151,68 @@ export async function editEventTime(
         }
     });
     return { ok: true, value: { event: updatedEvent } };
+}
+
+/** The earliest of `events` that has started and has a live visit among `visits`. */
+function startedSessionWithLiveVisit(events: Event[], visits: Pick<Visit, "associatedEventId" | "deletedAt">[]): Event | null {
+    const now = Date.now();
+    const attendedIds = new Set(visits.filter(v => v.deletedAt === null).map(v => v.associatedEventId));
+    return events
+        .filter(e => e.startAt.getTime() <= now && attendedIds.has(e.id))
+        .sort((a, b) => a.startAt.getTime() - b.startAt.getTime())[0] ?? null;
+}
+
+/**
+ * Delete events with their RSVPs, detaching their visits first. Each detached
+ * visit and each deleted event gets an audit row naming the actor. Unless the
+ * actor is the Board or a sysadmin, a started session with a live visit stops
+ * the cancel before any write and is returned.
+ */
+async function cancelEvents(tx: TxClient, ctx: EventEditContext, events: Event[]): Promise<Event | null> {
+    const actor = personActor(ctx.actorId);
+    const eventIds = events.map(e => e.id);
+    const visits = await tx.visit.findMany({ where: { associatedEventId: { in: eventIds } } });
+
+    if (!ctx.isSysAdminOrBoard) {
+        const attended = startedSessionWithLiveVisit(events, visits);
+        if (attended) return attended;
+    }
+
+    await tx.rSVP.deleteMany({ where: { eventId: { in: eventIds } } });
+    if (visits.length > 0) {
+        await tx.visit.updateMany({ where: { id: { in: visits.map(v => v.id) } }, data: { associatedEventId: null } });
+        await tx.auditLog.createMany({
+            data: visits.map(v => ({
+                ...actor,
+                action: "EDIT" as const,
+                tableName: "Visit",
+                affectedEntityId: v.id,
+                secondaryAffectedEntity: v.personId,
+                oldData: {
+                    arrivedAt: v.arrivedAt, departedAt: v.departedAt,
+                    arrivedVia: v.arrivedVia, departedVia: v.departedVia,
+                    associatedEventId: v.associatedEventId
+                },
+                // An unlink moves no time, so it scores 0 and never flags.
+                newData: { associatedEventId: null, type: "event_cancelled", significance: editSignificance(v, v) },
+            }))
+        });
+    }
+    await tx.event.deleteMany({ where: { id: { in: eventIds } } });
+    for (const e of events) {
+        await recordAudit(tx, actor, {
+            action: "DELETE",
+            tableName: "Event",
+            affectedEntityId: e.id,
+            secondaryAffectedEntity: e.programId,
+            oldData: {
+                programId: e.programId, name: e.name,
+                startAt: e.startAt.toISOString(), endAt: e.endAt.toISOString(),
+                recurringGroupId: e.recurringGroupId,
+            },
+        });
+    }
+    return null;
 }
 
 export interface AttendanceCorrection {
@@ -187,7 +251,7 @@ export async function manualEditAttendance(
         const [enrolled, volunteering] = await Promise.all([
             // Someone who has withdrawn stays correctable for sessions that started before they left.
             prisma.programParticipant.findFirst({
-                where: { programId: event.programId, personId: targetId, OR: [ENROLLED_PARTICIPANT, { endedAt: { gt: event.startAt } }] },
+                where: { programId: event.programId, personId: targetId, OR: [ENROLLED_PARTICIPANT, { status: "WITHDRAWN", endedAt: { gt: event.startAt } }] },
                 select: { personId: true },
             }),
             prisma.programVolunteer.findFirst({ where: { programId: event.programId, personId: targetId }, select: { personId: true } }),
@@ -269,7 +333,11 @@ export async function manualEditAttendance(
                             arrivedVia: v.arrivedVia, departedVia: v.departedVia,
                             associatedEventId: eventId
                         },
-                        newData: { associatedEventId: null, type: "lead_attendance_correction", status: "Absent" },
+                        // An unlink moves no time, so it scores 0 and never flags.
+                        newData: {
+                            associatedEventId: null, type: "lead_attendance_correction", status: "Absent",
+                            significance: editSignificance(v, v),
+                        },
                     }))
                 });
             }
@@ -334,7 +402,11 @@ export async function manualEditAttendance(
                     affectedEntityId: covering.id,
                     secondaryAffectedEntity: targetId,
                     oldData: { associatedEventId: null },
-                    newData: { associatedEventId: eventId, type: "lead_attendance_correction", status: "Present" },
+                    // A link moves no time, so it scores 0 and never flags.
+                    newData: {
+                        associatedEventId: eventId, type: "lead_attendance_correction", status: "Present",
+                        significance: editSignificance(covering, covering),
+                    },
                 }
             });
             return null;
@@ -407,7 +479,7 @@ export async function manualEditAttendance(
                     tableName: "Visit",
                     affectedEntityId: created.id,
                     secondaryAffectedEntity: targetId,
-                    newData: { ...createTimes, type: "lead_attendance_correction", status: "Present", ...overlapFlag(overlaps.closedIds) }
+                    newData: { ...createTimes, type: "lead_attendance_correction", status: "Present", ...overlapFlag(overlaps.closedIds, createSignificance()) }
                 }
             });
         }

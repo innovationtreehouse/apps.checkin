@@ -47,7 +47,7 @@ def explicit(dates):
 # Each program stays inside one membership year (boundary 1 September): a program
 # that crosses it needs a Board-stated year, which this sysadmin loader cannot give.
 # (title, leadMentorName, session-plan, startTime, endTime, minAge, maxAge,
-#  memberPrice, nonMemberPrice)
+#  orgMemberPrice, nonOrgMemberPrice)
 Y = 2026
 SPECS = [
     ("Intro to Woodworking",   "Board Member",   weekly(date(Y, 7, 7),  [TUE], 6),        "16:00", "18:00", 13, 18, "25.00", "40.00"),
@@ -85,7 +85,7 @@ def default_phase(start, end):
     return "UPCOMING"
 
 
-def program_entry(title, mentor, plan, st, et, minA, maxA, mprice, nmprice,
+def program_entry(title, mentor, plan, st, et, minA, maxA, org_member_price, non_org_member_price,
                   phase=None, enrollment=None):
     """Build one {program, sessions} entry. phase/enrollment default from dates."""
     all_dates = plan["dates"]
@@ -102,8 +102,8 @@ def program_entry(title, mentor, plan, st, et, minA, maxA, mprice, nmprice,
         "memberOnly": False,
         "minAge": minA,
         "maxAge": maxA,
-        "memberPrice": mprice,
-        "nonMemberPrice": nmprice,
+        "orgMemberPrice": org_member_price,
+        "nonOrgMemberPrice": non_org_member_price,
     }
     sessions = []
     if plan["kind"] == "recurring":

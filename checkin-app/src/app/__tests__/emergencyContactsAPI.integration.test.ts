@@ -15,8 +15,12 @@ jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 
 const TAG = "ec-api-test";
 
+// The session carries the household claims the jwt callback re-reads from the person on each request.
 function asUser(id: number) {
-    (getServerSession as jest.Mock).mockResolvedValue({ user: { id, isSysadmin: false } });
+    (getServerSession as jest.Mock).mockImplementation(async () => {
+        const person = await prisma.person.findUnique({ where: { id }, select: { householdId: true, isHouseholdLead: true } });
+        return { user: { id, isSysadmin: false, householdId: person?.householdId ?? undefined, householdLead: person?.isHouseholdLead ?? false } };
+    });
 }
 function postReq(body: unknown) {
     return new Request("http://localhost:4000/api/household/emergency-contacts", {

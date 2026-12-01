@@ -364,21 +364,22 @@ describe('Ownership-boundary authorization', () => {
     });
 
     // ---- membership/renewal-status (GET) — self-scoped, lead-only soft-deny ----
-    // Non-leads/non-owners get 200 { renewalDue: false } by design (it drives a
-    // banner, not a privileged resource). The boundary: a non-owner never sees
-    // another household's renewalDue: true.
+    // A non-lead gets 200 with no renewalDue, which the banner reads as false
+    // (it drives a banner, not a privileged resource). The boundary: a non-owner
+    // never sees another household's renewalDue: true.
     describe('GET /api/membership/renewal-status', () => {
         it('401 unauthenticated', async () => {
             anon();
             expect((await RENEWAL_STATUS_GET(req())).status).toBe(401);
         });
-        it('renewalDue:false for a user whose household has no open renewal', async () => {
+        it('no renewalDue for a non-lead member', async () => {
             as(memberA, { householdId: hhA });
-            const json = await (await RENEWAL_STATUS_GET(req())).json();
-            expect(json.renewalDue).toBe(false);
+            const res = await RENEWAL_STATUS_GET(req());
+            expect(res.status).toBe(200);
+            expect((await res.json()).renewalDue).toBeUndefined();
         });
         it('renewalDue:true for the lead of the household with an open renewal', async () => {
-            as(renewalLead, { householdId: hhRenewal });
+            as(renewalLead, { householdId: hhRenewal, householdLead: true });
             const json = await (await RENEWAL_STATUS_GET(req())).json();
             expect(json.renewalDue).toBe(true);
         });

@@ -35,11 +35,15 @@ const baseDetail = {
 };
 let detail = baseDetail;
 let auditRows: unknown[] = [];
+/** The propose form's category and subcategory reads, by path; a path missing here answers []. */
+let mockCatalogLists: Record<string, { data: unknown[] | null; error: string | null }> = {};
 
 jest.mock("@checkin/workflow-mapping/components/api", () => ({
   ...jest.requireActual("@checkin/workflow-mapping/components/api"),
   api: (...args: unknown[]) => mockApi(...args),
-  useLoad: (path: string) => ({ data: path === "/receipts/7" ? detail : path.startsWith("/audit-log") ? auditRows : [], error: null, reload: jest.fn() }),
+  useLoad: (path: string) => mockCatalogLists[path]
+    ? { ...mockCatalogLists[path], reload: jest.fn() }
+    : { data: path === "/receipts/7" ? detail : path.startsWith("/audit-log") ? auditRows : [], error: null, reload: jest.fn() },
 }));
 
 beforeAll(() => {
@@ -56,6 +60,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   detail = baseDetail;
   auditRows = [];
+  mockCatalogLists = {};
   mockIsManager = true;
   mockIsBoard = false;
 });
@@ -356,6 +361,30 @@ describe("the receiving page for one receipt", () => {
         body: JSON.stringify({ gtin13: hub.gtin13, conversionFactor: 1 }),
       })));
     });
+
+    it("re-associates a linked line from its Change form", async () => {
+      detail = {
+        ...baseDetail,
+        ReceivedReceiptLineStatus: [
+          { ...baseDetail.ReceivedReceiptLineStatus[0], recognitionStatus: "recognized", assignedGtin13: "0011111111116" },
+          baseDetail.ReceivedReceiptLineStatus[1],
+        ],
+      };
+      mockApi.mockImplementation(async (path: string) => {
+        if (path.startsWith("/provisional-parts")) return [];
+        if (path.startsWith("/api/catalog/items/")) return { gtin13: "0011111111116", name: "Old glue" };
+        return null;
+      });
+      global.fetch = jest.fn(async () => ({ ok: true, status: 200, text: async () => JSON.stringify([hub]) })) as unknown as typeof fetch;
+      wrap();
+      fireEvent.click(within(screen.getByRole("row", { name: /Wood glue/ })).getByRole("button", { name: "Change" }));
+      fireEvent.change(screen.getByPlaceholderText(SEARCH), { target: { value: "power" } });
+      fireEvent.click(await screen.findByRole("radio", { name: /Power Hub/ }));
+      fireEvent.click(within(screen.getByRole("region", { name: "Line 1 details" })).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(mockApi).toHaveBeenCalledWith("/receipts/7/lines/11/associate", expect.objectContaining({
+        body: JSON.stringify({ gtin13: hub.gtin13, conversionFactor: 1 }),
+      })));
+    });
   });
 
   describe("the org's local-only and pending parts in the associate search", () => {
@@ -425,6 +454,76 @@ describe("the receiving page for one receipt", () => {
       search("p", [localOnly]);
       await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
       expect(mockApi).not.toHaveBeenCalledWith(expect.stringMatching(/^\/provisional-parts/));
+    });
+
+    it("searches them once typing pauses, for the latest text only", async () => {
+      wrap();
+      search("pow", [localOnly]);
+      fireEvent.change(screen.getByPlaceholderText(SEARCH), { target: { value: "powe" } });
+      fireEvent.change(screen.getByPlaceholderText(SEARCH), { target: { value: "power" } });
+      expect(await screen.findByRole("radio", { name: /Power strip/ })).toBeInTheDocument();
+      expect(mockApi.mock.calls.filter(([path]) => String(path).startsWith("/provisional-parts"))).toEqual([["/provisional-parts?q=power"]]);
+    });
+  });
+
+  describe("the propose form's category and subcategory", () => {
+    const CATEGORIES = "/api/catalog/categories";
+    const SUBCATEGORIES = "/api/catalog/subcategories";
+
+    beforeEach(() => {
+      mockCatalogLists = {
+        [CATEGORIES]: { data: [{ id: 1, name: "Hardware", letter: "H" }, { id: 2, name: "Electronics", letter: "E" }], error: null },
+        [SUBCATEGORIES]: { data: [{ id: 10, name: "Bolts", number: 1, categoryId: 1 }, { id: 20, name: "Cables", number: 2, categoryId: 2 }], error: null },
+      };
+      mockApi.mockResolvedValue(null);
+    });
+
+    /** Opens the Wood glue line's propose form with a name and a usage, leaving category and subcategory to the test. */
+    function openPropose() {
+      wrap();
+      fireEvent.click(within(screen.getByRole("row", { name: /Wood glue/ })).getByRole("button", { name: "Associate" }));
+      fireEvent.click(screen.getByRole("button", { name: "Propose new item" }));
+      fireEvent.change(screen.getByPlaceholderText("Proposed name"), { target: { value: "Hide glue" } });
+      pick("Usage behavior", "Durable");
+    }
+
+    function pick(placeholder: string, option: string) {
+      fireEvent.click(screen.getByPlaceholderText(placeholder));
+      fireEvent.click(screen.getByRole("option", { name: option }));
+    }
+
+    it("offers only the chosen category's subcategories, and none before a category is chosen", () => {
+      openPropose();
+      expect(screen.getByPlaceholderText("Choose a category first")).toBeDisabled();
+
+      pick("Category", "H — Hardware");
+      fireEvent.click(screen.getByPlaceholderText("Subcategory"));
+      expect(screen.getByRole("option", { name: "01 — Bolts" })).toBeInTheDocument();
+      expect(screen.queryByRole("option", { name: "02 — Cables" })).not.toBeInTheDocument();
+    });
+
+    it("clears the subcategory when the category changes, so Save waits for a new one", async () => {
+      openPropose();
+      pick("Category", "H — Hardware");
+      pick("Subcategory", "01 — Bolts");
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+
+      pick("Category", "E — Electronics");
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+      pick("Subcategory", "02 — Cables");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(mockApi).toHaveBeenCalledWith("/receipts/7/lines/11/propose", expect.objectContaining({
+        body: JSON.stringify({ proposedName: "Hide glue", proposedCategoryId: 2, proposedSubcategoryId: 20, proposedUsageBehavior: "Durable", conversionFactor: 1 }),
+      })));
+    });
+
+    it("says on each list when it couldn't be loaded", () => {
+      mockCatalogLists[CATEGORIES] = { data: null, error: "Catalog is down" };
+      mockCatalogLists[SUBCATEGORIES] = { data: null, error: "Subcategories timed out" };
+      openPropose();
+      expect(screen.getByText("Couldn't load categories: Catalog is down")).toBeInTheDocument();
+      expect(screen.getByText("Couldn't load subcategories: Subcategories timed out")).toBeInTheDocument();
     });
   });
 

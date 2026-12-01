@@ -15,9 +15,9 @@ const mockDb = {
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
 };
 jest.mock("@/lib/prisma", () => ({ __esModule: true, get default() { return mockDb; } }));
-jest.mock("@/lib/emailRecipients", () => ({ emailBoardMembers: jest.fn(), emailHouseholdLeads: jest.fn() }));
+jest.mock("@/lib/emailRecipients", () => ({ emailList: jest.fn(), emailHouseholdLeads: jest.fn() }));
 
-import { emailBoardMembers, emailHouseholdLeads } from "@/lib/emailRecipients";
+import { emailList, emailHouseholdLeads } from "@/lib/emailRecipients";
 import { answerInfoRequest, createTrustedAdult, decideReview, renewTrustedAdult, resubmitWithChanges } from "@/lib/trusted-adult/service";
 
 const HOUSEHOLD = 20;
@@ -88,7 +88,7 @@ describe("trusted adult whose household's membership is denied", () => {
         expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
         expect(tx.trustedAdult.create).not.toHaveBeenCalled();
         expect(tx.auditLog.create).not.toHaveBeenCalled();
-        expect(emailBoardMembers).not.toHaveBeenCalled();
+        expect(emailList).not.toHaveBeenCalled();
     });
 
     it("decideReview refuses an approval and writes no decision", async () => {
@@ -106,7 +106,7 @@ describe("trusted adult whose household's membership is denied", () => {
         expect(tx.orgMembership.count).toHaveBeenCalledWith(deniedCheck);
         expect(tx.trustedAdultReview.create).not.toHaveBeenCalled();
         expect(tx.auditLog.create).not.toHaveBeenCalled();
-        expect(emailBoardMembers).not.toHaveBeenCalled();
+        expect(emailList).not.toHaveBeenCalled();
     });
 
     it("resubmitWithChanges refuses and opens no review", async () => {
@@ -115,7 +115,7 @@ describe("trusted adult whose household's membership is denied", () => {
         expect(tx.orgMembership.count).toHaveBeenCalledWith(deniedCheck);
         expect(tx.trustedAdultReview.create).not.toHaveBeenCalled();
         expect(tx.auditLog.create).not.toHaveBeenCalled();
-        expect(emailBoardMembers).not.toHaveBeenCalled();
+        expect(emailList).not.toHaveBeenCalled();
     });
 
     it("answerInfoRequest refuses and leaves the review with the family", async () => {
@@ -125,7 +125,7 @@ describe("trusted adult whose household's membership is denied", () => {
         expect(tx.orgMembership.count).toHaveBeenCalledWith(deniedCheck);
         expect(tx.trustedAdultReview.update).not.toHaveBeenCalled();
         expect(tx.auditLog.create).not.toHaveBeenCalled();
-        expect(emailBoardMembers).not.toHaveBeenCalled();
+        expect(emailList).not.toHaveBeenCalled();
     });
 
     it("decideReview still lets the board deny", async () => {
@@ -144,7 +144,7 @@ describe("trusted adult whose household is not denied", () => {
         await expect(createTrustedAdult(createInput)).resolves.toMatchObject({ id: 3 });
         expect(tx.trustedAdult.create).toHaveBeenCalled();
         expect(tx.auditLog.create).toHaveBeenCalled();
-        expect(emailBoardMembers).toHaveBeenCalled();
+        expect(emailList).toHaveBeenCalled();
     });
 
     it("decideReview approves", async () => {
@@ -157,19 +157,19 @@ describe("trusted adult whose household is not denied", () => {
     it("renewTrustedAdult opens a renewal", async () => {
         await expect(renewTrustedAdult(3, 1)).resolves.toMatchObject({ id: 10 });
         expect(tx.auditLog.create).toHaveBeenCalled();
-        expect(emailBoardMembers).toHaveBeenCalled();
+        expect(emailList).toHaveBeenCalled();
     });
 
     it("resubmitWithChanges opens a change", async () => {
         await expect(resubmitWithChanges(3, 1, resubmitInput)).resolves.toMatchObject({ id: 10 });
         expect(tx.auditLog.create).toHaveBeenCalled();
-        expect(emailBoardMembers).toHaveBeenCalled();
+        expect(emailList).toHaveBeenCalled();
     });
 
     it("answerInfoRequest sends the answer to the board", async () => {
         tx.trustedAdultReview.findFirst.mockResolvedValue(awaitingInfo);
         await expect(answerInfoRequest(3, 1, answerInput)).resolves.toMatchObject({ id: 9 });
         expect(tx.auditLog.create).toHaveBeenCalled();
-        expect(emailBoardMembers).toHaveBeenCalled();
+        expect(emailList).toHaveBeenCalled();
     });
 });

@@ -6,9 +6,9 @@
  * evaluated against the persona's session and nav counts exactly as the browser does, so a new
  * tab is covered once it is in the nav. Real HTTP against the running dev server.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { LIBRARY_KEYS, type LibraryKey } from "@/lib/libraryRelease";
-import { hasAnyRole } from "@/lib/nav/gates";
-import { RECEIVING_ROLES } from "@/lib/nav/sections/inventory";
 import type { NavSection, NavUser } from "@/lib/nav/types";
 import type { TodoCounts } from "@/lib/nav/todoCounts";
 import { NOT_PUSHED, OTHER_QUEUES, QUEUES, queueListPath, reviewDetailHref } from "../../packages/receipt/src/components/reviewQueue";
@@ -132,7 +132,7 @@ const PAGE_LOADS: Record<string, (v: Viewer, href: string) => string[] | Promise
   ],
   "/expense/qb-accounts": () => ["/api/expense/qb-accounts", "/api/books-map/quickbooks-accounts"],
   "/expense/ownership-map": () => [paged("/api/expense/ownership-map")],
-  "/expense/settings": () => ["/api/expense/org-settings"],
+  "/settings/finance": () => ["/api/expense/org-settings"],
   "/budgets": async (v) => {
     const urls = ["/api/budget-owners?includeArchived=1", "/api/budget-owners/quickbooks-classes"];
     const id = await firstId<{ id: number }>(v.session, "/api/budget-owners?includeArchived=1");
@@ -140,16 +140,20 @@ const PAGE_LOADS: Record<string, (v: Viewer, href: string) => string[] | Promise
     if (v.user.isBoardMember) urls.push("/api/budget-owners/approver-options");
     return urls;
   },
-  "/inventory/org-items": (v) => [
+  "/inventory/org-items": () => [
     "/api/inventory/org-items?sortBy=gtin13&sortDir=asc&page=1&limit=50",
     "/api/inventory/org-items/count",
     "/api/inventory/locations",
-    // The Inventory Log tab shows only to the receiving roles.
-    ...(hasAnyRole(v.user, RECEIVING_ROLES) ? [paged("/api/inventory/inventory-log"), "/api/inventory/inventory-log/count"] : []),
   ],
   "/inventory/locations": () => ["/api/inventory/locations"],
   "/inventory/receive-queue": () => ["/api/inventory/receive-queue?includeFulfilled=false", "/api/inventory/receive-queue?includeFulfilled=true"],
-  "/inventory/received-deltas": () => [paged("/api/inventory/received-inventory-deltas"), "/api/inventory/received-inventory-deltas/count"],
+  "/inventory/inventory-log": (_v, href) => [
+    paged("/api/inventory/inventory-log"),
+    "/api/inventory/inventory-log/count",
+    `${href}?view=applies`,
+    paged("/api/inventory/received-inventory-deltas"),
+    "/api/inventory/received-inventory-deltas/count",
+  ],
   "/inventory/merge-conflicts": () => ["/api/inventory/inventory-merge-conflicts"],
   "/inventory/provisional-items": () => ["/api/inventory/provisional-items"],
   "/inventory/org-events": () => ["/api/inventory/received-org-events"],
@@ -164,7 +168,7 @@ const PAGE_LOADS: Record<string, (v: Viewer, href: string) => string[] | Promise
     urls.push(`${href}/audit-log`, "/api/workflow-mapping/audit-log?limit=100");
     return urls;
   },
-  "/inventory/in-kind": () => [paged("/api/donations/in-kind/manual")],
+  "/donations/in-kind-gifts": () => [paged("/api/donations/in-kind/manual")],
   "/donations/unassigned": () => [paged("/api/donations/transactions/unassigned"), "/api/budget-owners"],
   "/donations/uploads": () => [paged("/api/donations/uploaded-files")],
   "/donations/transactions": () => [
@@ -274,6 +278,11 @@ describe("page smoke — the nav", () => {
   it("keeps the finance and budget pages from a plain member", () => {
     const pages = navPages(sections, viewers.get(MEMBER)!);
     expect(pages.filter((p) => /^\/(receipts\/review|expense|budgets|donations|finance)/.test(p))).toEqual([]);
+  });
+
+  it("lists the loads only of pages that exist", () => {
+    const pages = join(__dirname, "..", "src", "app");
+    expect(Object.keys(PAGE_LOADS).filter((href) => !existsSync(join(pages, href, "page.tsx")))).toEqual([]);
   });
 
   for (const [page, fix] of Object.entries(PENDING_PAGES)) {

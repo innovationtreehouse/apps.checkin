@@ -40,6 +40,7 @@ const ENROLLMENT: MachineSpec = {
         'PENDING_HELD_DENIED',
         'ACTIVE',
         'WITHDRAWN',
+        'RESERVED',
     ],
     initials: ['UNENROLLED'],
     accepting: ['ACTIVE'],
