@@ -54,6 +54,8 @@ export interface IntakeState extends IntakePrefill {
   external: ExternalStatus | null;
   /** The caller's own unsigned individual agreement, independent of the household's. */
   personAgreement: { id: number; started: boolean } | null;
+  /** The household's open re-sign of a newly adopted agreement version, for a lead to sign. */
+  householdResign?: { id: number; started: boolean } | null;
   /** The caller's own check and the background-check tool's link, for the Background checks panel. */
   ownBackgroundCheck?: OwnBackgroundCheck | null;
 }

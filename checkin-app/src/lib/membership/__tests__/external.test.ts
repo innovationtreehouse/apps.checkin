@@ -15,7 +15,7 @@
 import { setZohoEnvelope, findProcessByEnvelope, getOrCreateContractSigningUrl, advanceExternalIfComplete, markContractSigned, pickUpMissedSignature, raiseDeniedClosedSignature, resetSigning, ExternalError } from '@/lib/membership/external';
 import { createHash } from 'node:crypto';
 import { SIGN_FIELDS } from '@/lib/membership/contract/signFields';
-import { currentAgreementVersion as currentAgreementVersionFn } from '@/lib/membership/agreementVersions';
+import { agreementBaselineVersion, agreementMinimum, currentAgreementVersion as currentAgreementVersionFn } from '@/lib/membership/agreementVersions';
 
 const currentAgreementVersion = jest.mocked(currentAgreementVersionFn);
 const MEMBERSHIP_8 = {
@@ -28,7 +28,7 @@ jest.mock('@/lib/prisma', () => ({
     default: {
         person: { findUnique: jest.fn() },
         orgMembership: { findUnique: jest.fn() },
-        orgMembershipProcess: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), update: jest.fn(), findFirst: jest.fn(), updateMany: jest.fn(), count: jest.fn() },
+        orgMembershipProcess: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), update: jest.fn(), findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn(), count: jest.fn() },
         auditLog: { create: jest.fn() },
         $queryRaw: jest.fn(),
         // signingMockActive reads the dev signing-target radio; null = default ('zoho').
@@ -42,6 +42,7 @@ jest.mock('@/lib/membership/review', () => ({
     applyVolunteerFamilyStatus: jest.fn().mockResolvedValue(undefined),
 }));
 
+jest.mock('@/lib/membership/agreementVersions', () => ({ agreementMinimum: jest.fn(), agreementBaselineVersion: jest.fn(), currentAgreementVersion: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/membership/householdStatus', () => ({ raiseDeniedHouseholdActivity: jest.fn() }));
 
@@ -80,8 +81,6 @@ jest.mock('@/lib/membership/contract/agreementDocument', () => {
     return { ...actual, loadCurrentAgreementVersion: jest.fn(), stampWatermark: jest.fn() };
 });
 
-jest.mock('@/lib/membership/agreementVersions', () => ({ currentAgreementVersion: jest.fn() }));
-
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const prisma = require('@/lib/prisma').default;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -96,6 +95,8 @@ const { notifyReviewers, applyVolunteerFamilyStatus } = require('@/lib/membershi
 const { settleAfterEvent } = require('@/lib/membership/settleHouseholdBg');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { raiseDeniedHouseholdActivity } = require('@/lib/membership/householdStatus');
+const minimumMock = jest.mocked(agreementMinimum);
+const baselineMock = jest.mocked(agreementBaselineVersion);
 
 // resetAllMocks, NOT clearAllMocks: clear wipes recorded calls but KEEPS
 // implementations, so a `mockResolvedValue` set in one test silently answers every
@@ -109,6 +110,9 @@ beforeEach(() => {
     jest.resetAllMocks();
     prisma.boardSettings.findUnique.mockResolvedValue(null); // signingMockActive: no dev override
     prisma.$queryRaw.mockResolvedValue([{ householdId: 7, status: 'NONE' }]); // the membership row lock
+    prisma.orgMembershipProcess.findMany.mockResolvedValue([]); // no open re-sign to close
+    minimumMock.mockResolvedValue(null); // no agreement version adopted
+    baselineMock.mockResolvedValue(null);
     notifyReviewers.mockResolvedValue(undefined);
     applyVolunteerFamilyStatus.mockResolvedValue(undefined);
     config.zohoAvailable.mockReturnValue(true);
@@ -832,6 +836,70 @@ describe('markContractSigned', () => {
             where: { id: 55, contractSignedAt: null, status: 'PENDING_EXTERNAL_ACTION' },
         }));
         expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it('MEMBERSHIP_RESIGN settles on the signature alone, without locking or advancing the application', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: 56, kind: 'MEMBERSHIP_RESIGN', status: 'PENDING_EXTERNAL_ACTION', orgMembershipId: 4 });
+        prisma.$transaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma));
+        prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+
+        await markContractSigned(56, 9);
+
+        expect(prisma.$queryRaw).not.toHaveBeenCalled();
+        expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith({
+            where: { id: 56, contractSignedAt: null, status: 'PENDING_EXTERNAL_ACTION' },
+            data: { contractSignedAt: expect.any(Date), status: 'ACTIVE', stageEnteredAt: expect.any(Date) },
+        });
+        expect(prisma.orgMembershipProcess.findMany).not.toHaveBeenCalled();
+    });
+
+    it("a household application's signature closes the household's open re-sign", async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: 20, kind: 'RENEWAL', status: 'PENDING_EXTERNAL_ACTION', orgMembershipId: 4 });
+        prisma.$transaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma));
+        prisma.$queryRaw.mockResolvedValue([{ householdId: 3, status: 'ACTIVE' }]);
+        prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+        prisma.orgMembershipProcess.findMany.mockResolvedValueOnce([{ id: 57, zohoEnvelopeId: null }]);
+
+        await markContractSigned(20, 9);
+
+        expect(prisma.orgMembershipProcess.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: { orgMembershipId: 4, kind: 'MEMBERSHIP_RESIGN', contractSignedAt: null, status: 'PENDING_EXTERNAL_ACTION' },
+        }));
+        expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith({
+            where: { id: 57, contractSignedAt: null, status: 'PENDING_EXTERNAL_ACTION' },
+            data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION', stageEnteredAt: expect.any(Date) },
+        });
+        expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ affectedEntityId: 57, newData: expect.objectContaining({ status: 'ARCHIVED' }) }) });
+    });
+
+    it("a household application's signature below the minimum leaves the open re-sign", async () => {
+        minimumMock.mockResolvedValue(8);
+        baselineMock.mockResolvedValue(7);
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: 20, kind: 'RENEWAL', status: 'PENDING_EXTERNAL_ACTION', orgMembershipId: 4, agreementVersion: null });
+        prisma.$transaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma));
+        prisma.$queryRaw.mockResolvedValue([{ householdId: 3, status: 'ACTIVE' }]);
+        prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+
+        await markContractSigned(20, 9);
+
+        expect(prisma.orgMembershipProcess.findMany).not.toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ kind: 'MEMBERSHIP_RESIGN' }),
+        }));
+    });
+
+    it("a household application's signature at the minimum closes the open re-sign", async () => {
+        minimumMock.mockResolvedValue(8);
+        baselineMock.mockResolvedValue(7);
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: 20, kind: 'RENEWAL', status: 'PENDING_EXTERNAL_ACTION', orgMembershipId: 4, agreementVersion: 8 });
+        prisma.$transaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma));
+        prisma.$queryRaw.mockResolvedValue([{ householdId: 3, status: 'ACTIVE' }]);
+        prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+
+        await markContractSigned(20, 9);
+
+        expect(prisma.orgMembershipProcess.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ kind: 'MEMBERSHIP_RESIGN' }),
+        }));
     });
 
     // The request's addressee may never have signed; the record must not name them.

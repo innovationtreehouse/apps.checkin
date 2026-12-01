@@ -195,6 +195,7 @@ const COUNT_SOURCES: { library: string; notices: (now: Date, emailWindow: EmailW
     { library: "email", notices: (_now, emailWindow) => emailFailureNotices(emailWindow) },
     { library: "Shopify reader", notices: shopifyReaderNotices },
     { library: "Shopify payouts", notices: unpaidPayoutNotices },
+    { library: "agreement files", notices: async () => (await import("@/lib/membership/agreementFileCheck")).agreementFileNotices() },
 ];
 
 /** Where the compliance page lists the checks that lapse before the next membership year. */
@@ -279,8 +280,8 @@ export async function withoutDismissed<T extends DismissalKey>(items: T[]): Prom
 /**
  * Every stuck item across the receipt flow and membership that no person has dismissed, oldest first, and the
  * count lines (`notices`): the libraries' own, failed email sends in `emailWindow` (the day before `now` unless
- * given), the Shopify reader's, and unpaid Shopify payouts, plus the page-only lines when `forPage` is set. A
- * source whose read fails is named in `unread`.
+ * given), the Shopify reader's, unpaid Shopify payouts, and agreement files failing the nightly check, plus the
+ * page-only lines when `forPage` is set. A source whose read fails is named in `unread`.
  */
 export async function getProblems(
     now = new Date(),

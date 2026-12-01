@@ -6,6 +6,7 @@ import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { personOrSystemActor, systemActor } from "@/lib/auditActor";
 import { isAdultAsOf, isMinorAsOf } from "@/lib/household/secondLead";
 import { fromWhere } from "@/lib/membership/lifecycle";
+import { agreementMinimum } from "@/lib/membership/agreementVersions";
 import type { TxClient } from "@/lib/db-client";
 
 /**
@@ -56,21 +57,29 @@ export const AGREEMENT_OWED_WHERE = {
 
 /**
  * Already handled: an obligation still in flight (from any year, since an unsigned one is
- * no reason to open a second), or one settled since `since`.
+ * no reason to open a second), or one settled since `since`. With a membership `minimum`,
+ * a signature below it is not handled, and neither is an agreement an adoption cancelled
+ * below it; one closed without a request records no version and still counts.
  */
-export function agreementHandledSinceWhere(personId: number, since: Date) {
+export function agreementHandledSinceWhere(personId: number, since: Date, minimum: number | null = null): Prisma.OrgMembershipProcessWhereInput {
+    const settled = { stageEnteredAt: { gte: since } };
     return {
-        kind: "PERSON_AGREEMENT" as const,
+        kind: "PERSON_AGREEMENT",
         subjectPersonId: personId,
         OR: [
-            { status: "PENDING_EXTERNAL_ACTION" as const },
-            { status: { in: ["ACTIVE" as const, "ARCHIVED" as const] }, stageEnteredAt: { gte: since } },
+            { status: "PENDING_EXTERNAL_ACTION" },
+            ...(minimum === null
+                ? [{ status: { in: ["ACTIVE" as const, "ARCHIVED" as const] }, ...settled }]
+                : [
+                      { status: "ACTIVE" as const, agreementVersion: { gte: minimum }, ...settled },
+                      { status: "ARCHIVED" as const, OR: [{ agreementVersion: null }, { agreementVersion: { gte: minimum } }], ...settled },
+                  ]),
         ],
     };
 }
 
 /** Where a current agreement is counted from: the membership year's start, or the epoch with no boundary set. */
-async function currentAgreementSince(today: Date): Promise<Date> {
+export async function currentAgreementSince(today: Date): Promise<Date> {
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
     return settings?.orgMembershipYearBoundary ? membershipYearAt(settings.orgMembershipYearBoundary, today).start : new Date(0);
 }
@@ -109,7 +118,7 @@ export async function openPersonAgreement(
         if (manual ? isMinorAsOf(person, today) : !(isAdultAsOf(person, today) && person.household.orgMembership?.status === "ACTIVE")) return null;
 
         const handled = await tx.orgMembershipProcess.findFirst({
-            where: agreementHandledSinceWhere(personId, since),
+            where: agreementHandledSinceWhere(personId, since, await agreementMinimum(tx, "MEMBERSHIP")),
             select: { id: true },
         });
         if (handled) return null;

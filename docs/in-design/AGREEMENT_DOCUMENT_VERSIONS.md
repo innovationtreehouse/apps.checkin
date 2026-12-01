@@ -30,7 +30,8 @@ Board decides with each adoption how old a signature may be and still count.
   Board adopts it.
 - **Each adoption sets a minimum version.** A signature counts if its version is
   at or above the minimum. A wording fix leaves the minimum where it is; a
-  material change raises it. The Board may also lower it.
+  material change raises it. The Board may also lower it, and may raise or
+  lower it later without adopting a new file.
 - **Each signature records the version sent and the fingerprint of the bytes the
   app actually sent to Zoho.**
 - **A nightly check compares every version file with its fingerprint** and
@@ -119,8 +120,22 @@ each agreement:
 Unique on (`document`, `version`). Rows are insert-only: no route updates or
 deletes one, and there is no withdrawal (owner's decision). A faulty version is
 fixed by adopting the next one, so versions only move forward. A document's
-current version is its highest adopted `version`, and its minimum is that row's
-`minimumVersion`.
+current version is its highest adopted `version`.
+
+A second table, `AgreementMinimumChange`, records each time the Board changes a
+minimum without adopting a new file (owner's decision):
+
+| Column | Meaning |
+|---|---|
+| `document` | `MEMBERSHIP` or `KEY_VOLUNTEER` |
+| `minimumVersion` | the new minimum |
+| `resignTiming` | membership only: the Board's choice when this change raised the minimum; null otherwise |
+| `changedAt`, `changedById` | who changed it, and when |
+| `note` | free text from the Board: why |
+
+It is insert-only too, so version rows never change. A document's minimum is set
+by whichever came later: the current version's adoption (its `minimumVersion`)
+or the newest minimum change.
 
 The storage key and the fingerprint together identify the bytes. The key says
 where to find them; the fingerprint proves the file found there is the one
@@ -166,8 +181,14 @@ For the KVA, a person counts as signed when they hold an `ACTIVE` KVA row with
 minimum at 3, a signature at 3 or 4 counts and one at 2 doesn't.
 
 For the membership agreement, the yearly cycle still decides who must sign. The
-minimum decides which open requests survive an adoption and, under "now", who
+minimum decides which open requests survive a raise and, under "now", who
 is asked to re-sign before their renewal.
+
+An open request that records no version was sent before signing recorded one, so
+it counts as the version in use then: membership 7 or KVA 2, the versions the
+setup script adopts first (owner's decision). It is judged like any other
+request: a raise to 8 cancels a membership request recording no version, and a
+KVA minimum of 2 leaves one alone.
 
 ### Adopting a version
 
@@ -178,13 +199,17 @@ Board only, for both agreements (owner's decision):
 1. A sysadmin uploads the new PDF to its version key, e.g.
    `agreements/membership/8.pdf`, never over an existing key.
 2. A Board member opens the agreement's card in membership settings and chooses
-   "Adopt version 8". They set the minimum (it defaults to the current minimum;
+   "Adopt version 8". The next version is always the current one plus one, at
+   its fixed key; the Board enters neither a number nor a key (owner's
+   decision). They set the minimum (it defaults to the current minimum;
    raising it is how a material change is marked) and add a note. For the
    membership agreement, when the minimum goes up, they also choose "re-sign at
    next renewal" (the default) or "re-sign now".
 3. The app reads the file at that key, refuses if it's missing or its last page
    can't hold the signature fields, and shows the fingerprint, size and page
-   count for confirmation.
+   count for confirmation. The check is that the fields fit on the last page;
+   keeping them clear of the printed text is the job of whoever prepares the
+   PDF (owner's decision).
 4. On confirm, one transaction inserts the version row, writes the audit rows,
    and carries out what the new minimum requires (below).
 
@@ -198,12 +223,39 @@ adopted it. An adoption that changes the minimum writes a second audit row with
 the old and new minimum, and each cancelled request writes its own (owner's
 decision).
 
+### Changing the minimum without a new file
+
+Each agreement's card also offers the Board "Raise minimum" (owner's decision).
+It records an `AgreementMinimumChange` and nothing else about the files. A raise
+has the same effects as raising the minimum at adoption: requests below the new
+minimum are cancelled and the next "Sign" uses the current version; for the
+membership agreement the Board chooses "re-sign now" or "at next renewal"; the
+KVA always re-signs now. The audit rows are the same as an adoption's: one for
+the change, one with the old and new minimum, and one per cancelled request. The
+new minimum may be at most the current version. Lowering stays allowed and opens
+and cancels nothing. Like adoption, the route is granted to `isBoardMember`
+alone, and an adoption and a minimum change of one agreement can't run at once.
+A raise locks every row it will write before it writes any, in the
+`lib/lockOrder.ts` order: the membership rows of the households it touches, then
+the Person rows (the cancelled requests' subjects, and every Key Volunteer for
+the KVA), then the requests themselves.
+The card shows the minimum in force and lists each change with its date and
+note; the change list, like the version list, is open to sysadmins and the Board.
+
+The owner's practice for a material change is to adopt the new version keeping
+the minimum, let renewals pick it up, and raise the minimum later for those
+who haven't signed it.
+
 ### What an adoption does to open requests
 
-A request open at a version that still meets the new minimum is left alone, and
-its signature records that older version. A request open at a version below the
-new minimum is cancelled: the row is archived and its Zoho request recalled
-after the transaction commits, as the KVA bump does today. The next "Sign"
+These are the effects of any raised minimum, at adoption or by a minimum
+change. A request open at a version that still meets the new minimum is left
+alone, and its signature records that older version. A request open at a version
+below the new minimum is cancelled and its Zoho request recalled after the
+transaction commits, as the KVA bump does today. A `PERSON_AGREEMENT`,
+`MEMBERSHIP_RESIGN` or KVA row is archived. A joining or renewal application
+keeps its row, since archiving it would close the household's application; only
+its unsigned request is cleared (owner's decision). Either way the next "Sign"
 creates a request at the current version (owner's decision).
 
 Then, by document:
@@ -229,6 +281,11 @@ untouched. A new kind is needed because the household's signature is otherwise
 part of that application, which a re-sign must not reopen, and a
 `PERSON_AGREEMENT` on a lead is refused because it would shadow the household's
 signing flow.
+
+A household's joining or renewal signature at or above the minimum closes its
+open `MEMBERSHIP_RESIGN`, which would otherwise ask the household to sign the
+same version twice (owner's decision). The owner's practice above means this is
+not relied on.
 
 `MEMBERSHIP_RESIGN` joins the kinds that settle on the signature alone: the
 per-person check in `markContractSigned`
@@ -271,6 +328,11 @@ the fingerprint of what it was actually sent. A signer sent an overwritten
 file before the next nightly run is the gap this leaves; their signature's
 fingerprint differs from the version's, which shows what they received.
 
+Each run's failures are stored as unresolved `IntegrationErrorLog` rows under
+the source `agreement-file`, and each run resolves the previous run's rows, so
+the unresolved rows are the latest result (owner's decision). They also appear
+on Link Status, where resolving one hides its notice until the next run.
+
 ### System status
 
 The configuration check replaces its two rows with one per agreement, each
@@ -282,6 +344,9 @@ reporting:
 - how many people owe a signature at the minimum: Key Volunteers for the KVA;
   for the membership agreement, the size of the needs-to-re-sign list;
 - how many open requests are at a version older than the current one.
+
+The two rows that report the fixed keys stay beside these until the contract
+release removes the fixed keys (owner's decision).
 
 ### Existing records
 
@@ -355,11 +420,16 @@ expand/contract order in `docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`
    request id; KVA "signed" by the minimum; mirror the KVA minimum into
    `BoardSettings` for code still serving during the deploy.
 5. **Board adoption and follow-up.** The adopt route and settings card
-   (replacing the bump button), the open-request cancellation, the membership
+   (replacing the bump button), the `AgreementMinimumChange` table and the
+   Board's "Raise minimum" (its route's registry entry and response
+   classifications ship first, in their own boundary PR), the open-request
+   cancellation, the membership
    "now" fan-out with `MEMBERSHIP_RESIGN` and fresh `PERSON_AGREEMENT`s, the
    "handled this cycle" guard compared against the minimum, the needs-to-re-sign list, the nightly
    fingerprint check and the System status rows. Based on `main` after PR 2
-   merges, not stacked on its branch.
+   merges, not stacked on its branch. The bump route's file stays, answering
+   410, because its registry entry needs a route file; the entry's removal is a
+   boundary decommission after this PR (owner's decision).
 6. **Contract.** In a later release: drop `BoardSettings.keyVolunteerAgreementVersion`,
    remove the fixed-key environment variables and their status rows, and delete
    this doc. Any boundary removal it needs ships first in its own PR.
