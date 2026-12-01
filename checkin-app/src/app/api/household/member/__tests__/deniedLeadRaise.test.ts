@@ -67,7 +67,7 @@ function patchPromotion() {
 beforeEach(() => {
     jest.clearAllMocks();
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id: ME } });
-    householdLeadship.mockResolvedValue({ householdId: HOUSEHOLD, canManage: true });
+    householdLeadship.mockResolvedValue({ householdId: HOUSEHOLD, isLead: true });
     (prisma.person.findUnique as jest.Mock).mockImplementation(({ where }) => Promise.resolve(where.id === ME
         ? { isHouseholdLead: true }
         : {

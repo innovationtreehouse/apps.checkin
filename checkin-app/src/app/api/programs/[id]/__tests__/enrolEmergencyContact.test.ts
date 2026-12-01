@@ -49,7 +49,7 @@ jest.mock("@/lib/conflictOfInterest", () => ({
 }));
 jest.mock("@/lib/household/leads", () => ({
     ...jest.requireActual("@/lib/household/leads"),
-    householdLeadship: jest.fn().mockResolvedValue({ householdId: 100, canManage: true }),
+    householdLeadship: jest.fn().mockResolvedValue({ householdId: 100, isLead: true }),
 }));
 jest.mock("@/lib/orgMembership", () => ({
     isMembershipFeeSettled: jest.fn().mockResolvedValue(false),

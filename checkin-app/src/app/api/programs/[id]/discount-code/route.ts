@@ -47,7 +47,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
     if (program.phase === "FINISHED") return apiError(PROGRAM_ENDED_PAYMENT, 400);
 
     const caller = await householdLeadship(auth.user.id);
-    if (!caller?.canManage) return apiError("Only a household lead can pay for the household.", 403);
+    if (!caller?.isLead) return apiError("Only a household lead can pay for the household.", 403);
     if (!(await householdMayEnrol(prisma, caller.householdId))) return apiError(NO_EMERGENCY_CONTACT_TO_ENROL, 400);
     const enrollees = await prisma.person.findMany({ where: { id: { in: personIds } }, select: { householdId: true } });
     if (enrollees.length !== personIds.length || enrollees.some((e) => e.householdId !== caller.householdId)) {

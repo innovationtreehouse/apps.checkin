@@ -79,7 +79,7 @@ function saveDob(onFile: Date | null) {
 beforeEach(() => {
     jest.clearAllMocks();
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id: ME } });
-    householdLeadship.mockResolvedValue({ householdId: HOUSEHOLD, canManage: true });
+    householdLeadship.mockResolvedValue({ householdId: HOUSEHOLD, isLead: true });
     tx.person.update.mockResolvedValue({ id: CO_LEAD });
     findMany.mockResolvedValue([{ name: "Sam Lee", dateOfBirth: UNDER_18, household: { id: HOUSEHOLD, name: "Lee" } }]);
 });

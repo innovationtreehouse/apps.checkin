@@ -519,7 +519,7 @@ export async function getOrCreateContractSigningUrl(userId: number): Promise<str
     // bypass is the point of the individual agreement.
     if (!isOwnAgreement) {
         if (!user.householdId) throw new ExternalError("no_household", "You must create a household first.");
-        if (!user.isHouseholdLead && !user.isSysadmin) {
+        if (!user.isHouseholdLead) {
             throw new ExternalError("not_lead", "Only a household lead can sign the membership agreement.");
         }
     }
