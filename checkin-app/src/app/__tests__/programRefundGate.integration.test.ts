@@ -13,7 +13,6 @@ import type { MirrorOrder } from '@/lib/shopifyRead/client';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { adjustProgramInventory } from '@/lib/shopify/stock';
-import { sendEmail } from '@/lib/email';
 
 jest.mock('@/lib/shopify/stock', () => ({
     adjustProgramInventory: jest.fn().mockResolvedValue(true),
@@ -75,6 +74,9 @@ describe('a refunded order never activates a program place', () => {
             await prisma.auditLog.deleteMany({ where: { tableName: t, newData: { path: ['shopifyOrderId'], string_starts_with: `${TAG}-` } } });
         }
         await prisma.auditLog.deleteMany({ where: { tableName: 'ShopifyRefundSettlement', secondaryAffectedEntity: programId } });
+        await prisma.orderReversal.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
+        await prisma.refundRestock.deleteMany({ where: { orderLegacyId: { startsWith: `${TAG}-` } } });
+        await prisma.refundRestockSettlement.deleteMany({ where: { programId } });
         await prisma.rSVP.deleteMany({ where: { event: { programId } } });
         await prisma.event.deleteMany({ where: { programId } });
         await prisma.programParticipant.deleteMany({ where: { programId } });
@@ -97,7 +99,10 @@ describe('a refunded order never activates a program place', () => {
         expect(await statusOf(child)).toBe('PENDING');
         const raised = await prisma.paymentException.findMany({ where: { shopifyOrderId: oid } });
         expect(raised).toEqual([expect.objectContaining({ kind: 'REVERSED_BEFORE_ACTIVATION', severity: 'CRITICAL', status: 'OPEN', programId, personId: child })]);
-        expect(sendEmail).toHaveBeenCalled();
+        // The Board's payment-problem email goes through the email outbox.
+        const alerts = { templateKey: 'board.paymentException', html: { contains: `#${raised[0].id})` } };
+        expect(await prisma.emailOutbox.count({ where: { ...alerts, status: 'SENT' } })).toBe(1);
+        await prisma.emailOutbox.deleteMany({ where: alerts });
         expect(mockAdjust).toHaveBeenCalledTimes(1);
         expect(mockAdjust).toHaveBeenCalledWith({ id: programId, shopifyVariantId: VARIANT }, -1, 'refund-before-activation', { deferred: true });
 
@@ -141,6 +146,9 @@ describe('a refunded order never activates a program place', () => {
 
         await Promise.all([1, 2, 3].map(() => raiseReversalByOrderId(oid, 'REFUND', restock, `refund-${oid}`)));
         expect(await prisma.auditLog.count({ where: { tableName: 'ShopifyRefundRestock', newData: { path: ['orderLegacyId'], equals: oid } } })).toBe(1);
+        expect(await prisma.refundRestock.findMany({ where: { orderLegacyId: oid }, select: { refundId: true, lines: { select: { variantId: true, quantity: true } } } })).toEqual([
+            { refundId: `refund-${oid}`, lines: [{ variantId: VARIANT, quantity: 1 }] },
+        ]);
 
         await activateProgramEnrollment({ programId, personIds: [child], shopifyOrderId: oid });
         expect(mockAdjust).toHaveBeenCalledTimes(1);

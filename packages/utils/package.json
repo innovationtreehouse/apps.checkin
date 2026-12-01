@@ -9,6 +9,10 @@
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"
+    },
+    "./recordRetention": {
+      "types": "./src/recordRetention.ts",
+      "import": "./src/recordRetention.ts"
     }
   },
   "scripts": {

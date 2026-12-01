@@ -3,8 +3,8 @@ import { aggregateEnrollOutcomes, buildShopifyCheckoutUrl, findRepeatPayments, t
 describe('aggregateEnrollOutcomes', () => {
     it('collects every ok participant as enrolled with no refusals', () => {
         const outcomes: EnrollOutcome[] = [
-            { participantId: 1, ok: true, status: 200 },
-            { participantId: 2, ok: true, status: 200 },
+            { personId: 1, ok: true, status: 200 },
+            { personId: 2, ok: true, status: 200 },
         ];
         const r = aggregateEnrollOutcomes(outcomes);
         expect(r.enrolledIds).toEqual([1, 2]);
@@ -15,8 +15,8 @@ describe('aggregateEnrollOutcomes', () => {
     // must stay enrolled, not surface a spurious "already enrolled" error.
     it('treats 409 (already enrolled) as enrolled, not a refusal', () => {
         const outcomes: EnrollOutcome[] = [
-            { participantId: 1, ok: false, status: 409, error: 'Participant is already enrolled in this program.' },
-            { participantId: 2, ok: true, status: 200 },
+            { personId: 1, ok: false, status: 409, error: 'Participant is already enrolled in this program.' },
+            { personId: 2, ok: true, status: 200 },
         ];
         const r = aggregateEnrollOutcomes(outcomes);
         expect(r.enrolledIds).toEqual([1, 2]);
@@ -27,21 +27,21 @@ describe('aggregateEnrollOutcomes', () => {
     // only the real failure is aggregated.
     it('aggregates per-member refusals while keeping the successes', () => {
         const outcomes: EnrollOutcome[] = [
-            { participantId: 1, ok: true, status: 200 },
-            { participantId: 2, ok: false, status: 400, error: 'Program has reached maximum capacity.' },
-            { participantId: 3, ok: false, status: 400, error: 'Participant must be at least 18 years old.' },
+            { personId: 1, ok: true, status: 200 },
+            { personId: 2, ok: false, status: 400, error: 'Program has reached maximum capacity.' },
+            { personId: 3, ok: false, status: 400, error: 'Participant must be at least 18 years old.' },
         ];
         const r = aggregateEnrollOutcomes(outcomes);
         expect(r.enrolledIds).toEqual([1]);
         expect(r.refused).toEqual([
-            { participantId: 2, error: 'Program has reached maximum capacity.' },
-            { participantId: 3, error: 'Participant must be at least 18 years old.' },
+            { personId: 2, error: 'Program has reached maximum capacity.' },
+            { personId: 3, error: 'Participant must be at least 18 years old.' },
         ]);
     });
 
     it('falls back to a default message when the route gives no error string', () => {
-        const r = aggregateEnrollOutcomes([{ participantId: 1, ok: false, status: 500 }]);
-        expect(r.refused).toEqual([{ participantId: 1, error: 'Failed to enroll in program.' }]);
+        const r = aggregateEnrollOutcomes([{ personId: 1, ok: false, status: 500 }]);
+        expect(r.refused).toEqual([{ personId: 1, error: 'Failed to enroll in program.' }]);
     });
 });
 

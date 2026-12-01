@@ -19,7 +19,7 @@ import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergenc
 // Only a household lead pays for the household (a youth is enrolled by their
 // lead), so anyone else is refused with a 403.
 // An ended program is refused with a 400: the Board settles its unpaid claims by hand.
-// One order pays for one household: `participantIds` (the children in this
+// One order pays for one household: `personIds` (the children in this
 // checkout) must all be in the caller's household, or the checkout is refused
 // with a 400. Otherwise always 200s with the checkout `signature` the link must
 // carry, and { code: null } when a discount doesn't apply (not a member / legacy
@@ -35,12 +35,12 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
     }
 
     const body: unknown = await req.json().catch(() => null);
-    const raw = body && typeof body === "object" && "participantIds" in body ? body.participantIds : null;
+    const raw = body && typeof body === "object" && "personIds" in body ? body.personIds : null;
     const ids = Array.isArray(raw) ? raw.filter((n): n is number => Number.isInteger(n)) : [];
     if (!Array.isArray(raw) || ids.length === 0 || ids.length !== raw.length) {
-        return apiError("participantIds is required", 400);
+        return apiError("personIds is required", 400);
     }
-    const participantIds = [...new Set(ids)];
+    const personIds = [...new Set(ids)];
 
     const program = await prisma.program.findUnique({ where: { id: programId } });
     if (!program) return apiError("Program not found", 404);
@@ -49,11 +49,11 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
     const caller = await householdLeadship(auth.user.id);
     if (!caller?.canManage) return apiError("Only a household lead can pay for the household.", 403);
     if (!(await householdMayEnrol(prisma, caller.householdId))) return apiError(NO_EMERGENCY_CONTACT_TO_ENROL, 400);
-    const enrollees = await prisma.person.findMany({ where: { id: { in: participantIds } }, select: { householdId: true } });
-    if (enrollees.length !== participantIds.length || enrollees.some((e) => e.householdId !== caller.householdId)) {
+    const enrollees = await prisma.person.findMany({ where: { id: { in: personIds } }, select: { householdId: true } });
+    if (enrollees.length !== personIds.length || enrollees.some((e) => e.householdId !== caller.householdId)) {
         return apiError("Everyone in one checkout must be from your household. Pay for each household separately.", 400);
     }
-    const signature = signCheckout(programId, participantIds, caller.householdId);
+    const signature = signCheckout(programId, personIds, caller.householdId);
 
     // The discount is the gap between the two prices, so both must be known.
     const variantId = checkoutVariantId(program);
@@ -77,9 +77,9 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
 
     // A code is minted only for a checkout that pays for real unpaid claims.
     const unpaid = await prisma.programParticipant.count({
-        where: { programId, personId: { in: participantIds }, ...fromWhere("PENDING_UNPAID") },
+        where: { programId, personId: { in: personIds }, ...fromWhere("PENDING_UNPAID") },
     });
-    if (unpaid !== participantIds.length) return NextResponse.json({ code: null, signature });
+    if (unpaid !== personIds.length) return NextResponse.json({ code: null, signature });
 
     const code = await mintMemberDiscountCode(program, caller.householdId, amountOffCents);
     return NextResponse.json({ code, signature });

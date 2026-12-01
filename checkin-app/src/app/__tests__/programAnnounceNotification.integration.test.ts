@@ -22,6 +22,7 @@ jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
 jest.mock('@/lib/notifications', () => ({
+    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     // route.ts's fire-without-await edge does `notifyNewProgramAnnounced(...).catch(...)`
     // — the mock must resolve so `.catch` is defined.
     notifyNewProgramAnnounced: jest.fn().mockResolvedValue(undefined),

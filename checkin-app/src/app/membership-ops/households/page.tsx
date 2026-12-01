@@ -24,7 +24,7 @@ const fallbackSuccess = ({ effect, year }: PendingGrant) =>
 const LAPSED_REVOKE_REASON = "payment lapsed";
 
 const STATUS_SUCCESS: Record<StatusAction, string> = {
-  deny: 'Membership denied — members can no longer log in.',
+  deny: 'Membership denied — household members can no longer log in.',
   restore: 'Membership restored.',
   revoke: 'Membership revoked.',
 };
@@ -145,7 +145,7 @@ export default function AdminHouseholdsPage() {
       {error && <LoadError what="the households" message={error} onRetry={reload} />}
 
       <TextInput
-        placeholder="Filter by household or participant name, email, or ID"
+        placeholder="Filter by household or person name, email, or ID"
         value={filter}
         onChange={(e) => setFilter(e.currentTarget.value)}
         maw={400}

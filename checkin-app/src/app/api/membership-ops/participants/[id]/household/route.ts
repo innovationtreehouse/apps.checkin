@@ -60,8 +60,8 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
     try {
         const { id } = await params;
 
-        const participantId = parseInt(id);
-        if (isNaN(participantId)) {
+        const personId = parseInt(id);
+        if (isNaN(personId)) {
             logger.error(`Invalid participant ID from params: ${id}`);
             return apiError(`Invalid participant ID: ${id}`, 400);
         }
@@ -72,7 +72,7 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
             return apiError("Must provide either householdId or createNew boolean", 400);
         }
 
-        const participant = await prisma.person.findUnique({ where: { id: participantId } });
+        const participant = await prisma.person.findUnique({ where: { id: personId } });
         if (!participant) {
             return apiError("Participant not found", 404);
         }
@@ -113,7 +113,7 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
             // either household serializes with this move.
             await lockBoardRoles(tx);
             const denied = await lockAndFindDeniedHousehold(tx, requestedHouseholdId === null ? [participant.householdId] : [participant.householdId, requestedHouseholdId]);
-            if (denied !== null) throw new DeniedHouseholdMoveError(denied, participantId);
+            if (denied !== null) throw new DeniedHouseholdMoveError(denied, personId);
             // Nobody moves into or out of an archived household.
             await lockLiveHouseholds(tx, requestedHouseholdId === null ? [participant.householdId] : [participant.householdId, requestedHouseholdId]);
             if (requestedHouseholdId !== null && requestedHouseholdId !== participant.householdId
@@ -133,7 +133,7 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
             // The same locked demote the lead routes use, so a move never leaves the source household without a lead.
             let leadCleared = false;
             if (participant.householdId !== targetHouseholdId) {
-                const demoted = await removeHouseholdLead(tx, participant.householdId, participantId);
+                const demoted = await removeHouseholdLead(tx, participant.householdId, personId);
                 if (!demoted.removed && demoted.reason === "last_lead") throw new LastLeadMoveError();
                 leadCleared = demoted.removed;
             }
@@ -141,21 +141,21 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
             // Conditional on the person still being in the household locked above, so a
             // merge or another move that lands after the pre-check is refused.
             const { count } = await tx.person.updateMany({
-                where: { id: participantId, householdId: participant.householdId },
+                where: { id: personId, householdId: participant.householdId },
                 data: {
                     householdId: targetHouseholdId,
                     ...(participant.householdId !== targetHouseholdId ? { isHouseholdLead: false } : {}),
                 },
             });
             if (count !== 1) {
-                const now = await tx.person.findUnique({ where: { id: participantId }, select: { id: true } });
+                const now = await tx.person.findUnique({ where: { id: personId }, select: { id: true } });
                 throw now === null ? new PersonGoneError() : new StaleSourceHouseholdError();
             }
-            const updated = await tx.person.findUniqueOrThrow({ where: { id: participantId }, include: { household: true } });
+            const updated = await tx.person.findUniqueOrThrow({ where: { id: personId }, include: { household: true } });
             await recordAudit(tx, personActor(auth.user.id), {
                 action: "EDIT",
                 tableName: "Person",
-                affectedEntityId: participantId,
+                affectedEntityId: personId,
                 oldData: { householdId: participant.householdId, ...(leadCleared ? { isHouseholdLead: true } : {}) },
                 newData: { householdId: targetHouseholdId, ...(leadCleared ? { isHouseholdLead: false } : {}), createNew: Boolean(createNew) },
             });
@@ -165,7 +165,7 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
             // A rejected promotion aborts the whole reassign: the household just
             // created would have no possible lead, so it must not exist. The throw
             // rolls back the create and the move with it.
-            const { created } = await addHouseholdLead(tx, targetHouseholdId, participantId);
+            const { created } = await addHouseholdLead(tx, targetHouseholdId, personId);
             return {
                 updatedParticipant: { ...updated, isHouseholdLead: updated.isHouseholdLead || created },
                 targetHouseholdId,

@@ -404,9 +404,9 @@ describe('Ownership-boundary authorization', () => {
             const body = await res.json();
             expect(body.isLead).toBe(true);
             expect(body.hasEmergencyContact).toBe(true);
-            expect(body.prefill.household.emergencyContactName).toEqual(expect.any(String));
-            expect(body.prefill.primaryParent).toEqual(expect.objectContaining({ id: leadA, dob: '1980-01-01', email: `leada-${TAG}@example.com` }));
-            expect(body.prefill.children).toEqual([expect.objectContaining({ id: memberA, allergies: 'peanuts' })]);
+            expect(body.household.emergencyContactName).toEqual(expect.any(String));
+            expect(body.primaryParent).toEqual(expect.objectContaining({ id: leadA, dob: '1980-01-01', email: `leada-${TAG}@example.com` }));
+            expect(body.children).toEqual([expect.objectContaining({ id: memberA, allergies: 'peanuts' })]);
             expect(JSON.stringify(body)).not.toContain('LeadB');
         });
         it('a non-lead member gets names and the address, but no ages, allergies, emails or emergency contact', async () => {
@@ -417,10 +417,10 @@ describe('Ownership-boundary authorization', () => {
             expect(body.hasHousehold).toBe(true);
             expect(body.isLead).toBe(false);
             expect(body.hasEmergencyContact).toBe(true);
-            expect(body.prefill.household).toEqual(expect.objectContaining({
+            expect(body.household).toEqual(expect.objectContaining({
                 emergencyContactName: null, emergencyContactPhone: null, emergencyContactEmail: null,
             }));
-            const people = [body.prefill.primaryParent, body.prefill.secondaryParent, ...body.prefill.children].filter(Boolean);
+            const people = [body.primaryParent, body.secondaryParent, ...body.children].filter(Boolean);
             expect(people.map((p: { id: number }) => p.id).sort()).toEqual([leadA, memberA].sort());
             for (const p of people) expect(p).toEqual(expect.objectContaining({ email: null, dob: null, over25: false, allergies: null }));
             expect(JSON.stringify(body)).not.toMatch(/Contact (One|Two)|555-555-|peanuts|1980-01-01|@example\.com/);
@@ -428,7 +428,7 @@ describe('Ownership-boundary authorization', () => {
         it("another household's lead sees none of HH_A", async () => {
             as(leadB, { householdId: hhB });
             const body = await (await GET(req())).json();
-            expect(body.prefill.primaryParent.id).toBe(leadB);
+            expect(body.primaryParent.id).toBe(leadB);
             expect(JSON.stringify(body)).not.toMatch(/LeadA|MemberA|Contact (One|Two)/);
         });
     });

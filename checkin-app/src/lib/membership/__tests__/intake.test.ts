@@ -11,7 +11,8 @@
  */
 import { getOwnBackgroundCheck as getOwnBackgroundCheckFn } from '@/lib/membership/checkStarted';
 import { getIntakeState, startIntake, saveIntake, submitIntake, IntakeError } from '@/lib/membership/intake';
-import { renewalOpenable } from '@/lib/membership/leadRenewal';
+import { renewalOffer } from '@/lib/membership/leadRenewal';
+import { membershipValidThrough } from '@/lib/orgMembership';
 import { ArchivedHouseholdError, lockLiveHouseholds } from '@/lib/household/archiveGuard';
 import { Prisma } from '@/generated/prisma/client';
 import { findSelfGrantRefusal, recordSelfGrantRefusal } from '@/lib/membership/selfGrantGuard';
@@ -67,7 +68,11 @@ jest.mock('@/lib/household/leads', () => {
 jest.mock('@/lib/membership/renewal', () => ({
     householdApplicationOpenOrBlockedWhere: { OR: [] },
 }));
-jest.mock('@/lib/membership/leadRenewal', () => ({ renewalOpenable: jest.fn().mockResolvedValue(false) }));
+jest.mock('@/lib/membership/leadRenewal', () => ({ renewalOffer: jest.fn().mockResolvedValue({ openable: false, notOpenNotice: null }) }));
+jest.mock('@/lib/orgMembership', () => ({
+    ...jest.requireActual('@/lib/orgMembership'),
+    membershipValidThrough: jest.fn().mockResolvedValue(null),
+}));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/membership/householdStatus', () => ({
     ensureHouseholdMembership: jest.fn(),
@@ -289,10 +294,10 @@ describe('getIntakeState', () => {
         expect(state.process).toBeNull();
         expect(state.external).toBeNull();
         expect(getExternalStatus).not.toHaveBeenCalled();
-        expect(state.prefill.household).toBeNull();
-        expect(state.prefill.primaryParent).toBeNull();
-        expect(state.prefill.secondaryParent).toBeNull();
-        expect(state.prefill.children).toEqual([]);
+        expect(state.household).toBeNull();
+        expect(state.primaryParent).toBeNull();
+        expect(state.secondaryParent).toBeNull();
+        expect(state.children).toEqual([]);
     });
 
     it("returns the caller's own background check as the check-started service reads it", async () => {
@@ -347,12 +352,12 @@ describe('getIntakeState', () => {
         // Highest-id non-ACTIVE process wins over the ACTIVE one.
         expect(state.process).toEqual({ id: 11, kind: 'INITIAL', status: 'INTAKE' });
         expect(getExternalStatus).toHaveBeenCalledWith(expect.objectContaining({ id: 11 }));
-        expect(state.prefill.primaryParent?.id).toBe(1);
-        expect(state.prefill.primaryParent?.dob).toBe('2000-01-01');
-        expect(state.prefill.secondaryParent?.id).toBe(2);
-        expect(state.prefill.children).toHaveLength(1);
-        expect(state.prefill.children[0].id).toBe(3);
-        expect(state.prefill.household?.emergencyContactName).toBe('Aunt');
+        expect(state.primaryParent?.id).toBe(1);
+        expect(state.primaryParent?.dob).toBe('2000-01-01');
+        expect(state.secondaryParent?.id).toBe(2);
+        expect(state.children).toHaveLength(1);
+        expect(state.children[0].id).toBe(3);
+        expect(state.household?.emergencyContactName).toBe('Aunt');
     });
 
     it('a household whose only lead is under 18 has no adult lead', async () => {
@@ -396,12 +401,12 @@ describe('getIntakeState', () => {
         expect(state.isLead).toBe(false);
         expect(state.hasAdultLead).toBe(true);
         expect(state.hasEmergencyContact).toBe(true);
-        expect(state.prefill.household).toEqual(expect.objectContaining({
+        expect(state.household).toEqual(expect.objectContaining({
             name: 'Test Household', line1: '1 Main St', city: 'Austin',
             emergencyContactName: null, emergencyContactPhone: null, emergencyContactEmail: null,
         }));
-        expect(state.prefill.secondaryParent).toEqual({ id: 1, name: 'Primary', email: null, dob: null, over25: false, allergies: null });
-        expect(state.prefill.children).toEqual([{ id: 3, name: 'Kid', email: null, dob: null, over25: false, allergies: null }]);
+        expect(state.secondaryParent).toEqual({ id: 1, name: 'Primary', email: null, dob: null, over25: false, allergies: null });
+        expect(state.children).toEqual([{ id: 3, name: 'Kid', email: null, dob: null, over25: false, allergies: null }]);
     });
 
     it('a sysadmin outside the lead role still gets the prefill, since they may save it', async () => {
@@ -421,8 +426,19 @@ describe('getIntakeState', () => {
         const state = await getIntakeState(3);
 
         expect(state.hasEmergencyContact).toBe(false);
-        expect(state.prefill.household?.name).toBe('Test Household');
-        expect(state.prefill.children.map((c) => c.id)).toEqual([3]);
+        expect(state.household?.name).toBe('Test Household');
+        expect(state.children.map((c) => c.id)).toEqual([3]);
+    });
+
+    const activeHousehold = (lead: boolean) => prisma.person.findUnique.mockResolvedValue({
+        id: 1,
+        householdId: 7,
+        household: {
+            name: 'H', line1: null, line2: null, city: null, state: null, postalCode: null,
+            householdMembers: [{ id: 1, name: 'P', email: null, dateOfBirth: null, allergies: null, isHouseholdLead: lead }],
+            orgMembership: { id: 3, householdId: 7, status: 'ACTIVE', processes: [{ id: 5, kind: 'INITIAL', status: 'ACTIVE' }] },
+            emergencyContacts: [],
+        },
     });
 
     it.each([
@@ -430,21 +446,47 @@ describe('getIntakeState', () => {
         ['a lead, while the renewal cannot open', true, false, false],
         ['a non-lead', false, true, false],
     ])('an ACTIVE household with nothing open: mayOpenRenewal for %s', async (_who, lead, openable, offered) => {
-        jest.mocked(renewalOpenable).mockResolvedValueOnce(openable);
-        prisma.person.findUnique.mockResolvedValue({
-            id: 1,
-            householdId: 7,
-            household: {
-                name: 'H', line1: null, line2: null, city: null, state: null, postalCode: null,
-                householdMembers: [{ id: 1, name: 'P', email: null, dateOfBirth: null, allergies: null, isHouseholdLead: lead }],
-                orgMembership: { id: 3, status: 'ACTIVE', processes: [{ id: 5, kind: 'INITIAL', status: 'ACTIVE' }] },
-                emergencyContacts: [],
-            },
-        });
+        jest.mocked(renewalOffer).mockResolvedValueOnce({ openable, notOpenNotice: null });
+        activeHousehold(lead);
 
         const state = await getIntakeState(1);
 
+        expect(renewalOffer).toHaveBeenCalledWith(3, 7);
         expect(state.mayOpenRenewal).toBe(offered);
+        expect(state.renewalNotOpenNotice).toBeNull();
+    });
+
+    it("an ACTIVE lapsed household whose renewal can't open yet carries the notice", async () => {
+        jest.mocked(renewalOffer).mockResolvedValueOnce({ openable: false, notOpenNotice: "Renewal for 2026-2027 isn't open yet. Please contact the board." });
+        activeHousehold(true);
+
+        const state = await getIntakeState(1);
+
+        expect(state.mayOpenRenewal).toBe(false);
+        expect(state.renewalNotOpenNotice).toBe("Renewal for 2026-2027 isn't open yet. Please contact the board.");
+    });
+
+    it.each([
+        ['past its valid-through date', new Date('2000-01-01'), true],
+        ['still covered', new Date('2999-01-01'), false],
+        ['with no valid-through date', null, false],
+    ])('an ACTIVE household %s: membershipLapsed follows its coverage date', async (_when, validThrough, expected) => {
+        jest.mocked(membershipValidThrough).mockResolvedValueOnce(validThrough);
+        activeHousehold(true);
+
+        const state = await getIntakeState(1);
+
+        expect(membershipValidThrough).toHaveBeenCalledWith(7);
+        expect(state.membershipLapsed).toBe(expected);
+    });
+
+    it('a household that is not ACTIVE is never read as lapsed', async () => {
+        prisma.person.findUnique.mockResolvedValue({ id: 1, householdId: null, household: null });
+
+        const state = await getIntakeState(1);
+
+        expect(state.membershipLapsed).toBe(false);
+        expect(membershipValidThrough).not.toHaveBeenCalled();
     });
 
     it('every process ACTIVE → process is null, no external lookup', async () => {

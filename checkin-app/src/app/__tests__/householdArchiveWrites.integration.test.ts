@@ -191,7 +191,7 @@ describe('writes to an archived household answer 409', () => {
         const { POST } = await import('@/app/api/programs/[id]/volunteers/route');
         const { personId } = await archivedHousehold();
         const { id } = await program();
-        await expectArchivedRefusal(await POST(request(`/api/programs/${id}/volunteers`, 'POST', { participantId: personId }), { params: Promise.resolve({ id: String(id) }) }));
+        await expectArchivedRefusal(await POST(request(`/api/programs/${id}/volunteers`, 'POST', { personId: personId }), { params: Promise.resolve({ id: String(id) }) }));
         expect(await prisma.programVolunteer.count({ where: { personId } })).toBe(0);
     });
 
@@ -199,7 +199,7 @@ describe('writes to an archived household answer 409', () => {
         const { POST } = await import('@/app/api/programs/[id]/participants/route');
         const { personId } = await archivedHousehold();
         const { id } = await program();
-        const res = await POST(request(`/api/programs/${id}/participants`, 'POST', { participantId: personId, override: true }), { params: Promise.resolve({ id: String(id) }) });
+        const res = await POST(request(`/api/programs/${id}/participants`, 'POST', { personId: personId, override: true }), { params: Promise.resolve({ id: String(id) }) });
         await expectArchivedRefusal(res);
         expect(await prisma.programParticipant.count({ where: { personId } })).toBe(0);
     });

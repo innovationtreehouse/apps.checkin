@@ -247,23 +247,23 @@ async function partRefusal(orgId: string, gtin13: string): Promise<string | null
 }
 
 export const setOwnership: ExpenseRouteHandler = async ({ req, principal }) => {
-  const { gtin13, ownerId } = await parseBody(
+  const { gtin13, budgetOwnerId } = await parseBody(
     req,
     z.object({
       gtin13: z.string().refine(isValidGtin13, "gtin13 must be 13 digits with a valid check digit"),
-      ownerId: z.number().int().positive(),
+      budgetOwnerId: z.number().int().positive(),
     }),
   );
   const actor = actorOf(await asFinance(principal));
-  if (!(await buckets()).some((b) => b.id === ownerId && !b.archivedAt)) throw httpError(400, "Unknown or archived bucket");
+  if (!(await buckets()).some((b) => b.id === budgetOwnerId && !b.archivedAt)) throw httpError(400, "Unknown or archived bucket");
   const orgId = await getOrgId();
   const mapped = await db.partOwnerMap.findFirst({ where: { orgId, gtin13 }, select: { id: true } });
   const refusal = mapped ? null : await partRefusal(orgId, gtin13);
   if (refusal) throw httpError(400, refusal);
   await db.$transaction(async (tx) => {
-    const before = await tx.partOwnerMap.findFirst({ where: { orgId, gtin13 }, select: { ownerId: true } });
-    await createPartOwnerRepository(tx).updateItemOwner(orgId, gtin13, ownerId);
-    await writeOrgAudit(tx, orgId, actor, { entityType: "part_owner", entityId: gtin13, action: "owner_set", before, after: { ownerId } });
+    const before = await tx.partOwnerMap.findFirst({ where: { orgId, gtin13 }, select: { budgetOwnerId: true } });
+    await createPartOwnerRepository(tx).updateItemOwner(orgId, gtin13, budgetOwnerId);
+    await writeOrgAudit(tx, orgId, actor, { entityType: "part_owner", entityId: gtin13, action: "owner_set", before, after: { budgetOwnerId } });
   });
   return { PartOwnerMap: await db.partOwnerMap.findFirst({ where: { orgId, gtin13 } }) };
 };

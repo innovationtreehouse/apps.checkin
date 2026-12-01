@@ -33,14 +33,14 @@ beforeAll(() => {
   Element.prototype.scrollIntoView ||= () => {};
 });
 
-function load(capitalOwnerId: number | null) {
+function load(capitalBudgetOwnerId: number | null) {
   mockLoads = {
     "/expenses/e1": {
       id: "e1", vendorName: "Acme", receiptDate: null, receiptTotalCents: 90000, currency: "USD", state: "set_depreciation_cycle",
       needsReimbursement: false, backfill: false, approvals: [],
       lineItems: [{
         id: 11, lineNumber: 1, description: "Bandsaw", partNumber: null, quantity: 1, totalPriceCents: 90000,
-        isCapital: true, depreciationYears: 5, capitalOwnerId,
+        isCapital: true, depreciationYears: 5, capitalBudgetOwnerId,
       }],
     },
     "/expenses/e1/line-item-approvals": [],
@@ -66,7 +66,7 @@ describe("depreciation owner picker", () => {
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
     expect(mockSend).toHaveBeenCalledWith("/expenses/e1/set-depreciation-cycle/submit", "POST", {
-      items: [{ lineItemId: 11, depreciationYears: 5, ownerId: 7 }],
+      items: [{ lineItemId: 11, depreciationYears: 5, budgetOwnerId: 7 }],
     }, "Depreciation cycle set");
   });
 
@@ -76,7 +76,7 @@ describe("depreciation owner picker", () => {
     expect(screen.getByRole("textbox", { name: "Owner bucket for Bandsaw" })).toHaveValue("Robotics");
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
     expect(mockSend).toHaveBeenCalledWith("/expenses/e1/set-depreciation-cycle/submit", "POST", {
-      items: [{ lineItemId: 11, depreciationYears: 5, ownerId: 3 }],
+      items: [{ lineItemId: 11, depreciationYears: 5, budgetOwnerId: 3 }],
     }, "Depreciation cycle set");
   });
 });

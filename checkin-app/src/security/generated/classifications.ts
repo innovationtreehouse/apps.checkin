@@ -177,8 +177,6 @@ export const classifications = {
         emailReplyToAddress: 'public',
         membersGoogleGroupEmail: 'internal',
         newsletterGoogleGroupEmail: 'internal',
-        scholarshipNotifyEmail: 'internal',
-        alertEmailAddress: 'internal',
         boardEmailAddress: 'internal',
         financeContactEmail: 'public',
         financeAlertEmailAddress: 'internal',
@@ -315,8 +313,8 @@ export const classifications = {
         programId: 'public',
         name: 'public',
         leadMentorId: 'public',
-        startAt: 'public',
-        endAt: 'public',
+        startDate: 'public',
+        endDate: 'public',
         phase: 'public',
         enrollmentStatus: 'public',
         maxParticipants: 'public',
@@ -564,6 +562,32 @@ export const classifications = {
         html: 'internal',
         createdAt: 'internal',
     },
+    OrderReversal: {
+        shopifyOrderId: 'internal',
+        kind: 'internal',
+        recordedAt: 'internal',
+    },
+    RefundRestock: {
+        refundId: 'internal',
+        orderLegacyId: 'internal',
+        recordedAt: 'internal',
+    },
+    RefundRestockLine: {
+        id: 'internal',
+        refundId: 'internal',
+        variantId: 'internal',
+        quantity: 'internal',
+    },
+    RefundRestockSettlement: {
+        refundId: 'internal',
+        programId: 'internal',
+        claimedAt: 'internal',
+    },
+    TestOrderStockReturn: {
+        orderLegacyId: 'internal',
+        programId: 'internal',
+        claimedAt: 'internal',
+    },
     PaymentException: {
         id: 'public',
         kind: 'internal',
@@ -674,6 +698,25 @@ export const classifications = {
         removedAt: 'internal',
         createdAt: 'internal',
         createdById: 'internal',
+    },
+    EmailOutbox: {
+        id: 'internal',
+        templateKey: 'internal',
+        recipient: 'pii',
+        list: 'internal',
+        subject: 'personal',
+        html: 'personal',
+        about: 'personal',
+        idempotencyKey: 'internal',
+        status: 'internal',
+        attempts: 'internal',
+        claimedAt: 'internal',
+        firstFailedAt: 'internal',
+        failureReason: 'internal',
+        providerMessageId: 'internal',
+        sentAt: 'internal',
+        dismissedAt: 'internal',
+        createdAt: 'internal',
     },
 } as const;
 
@@ -890,6 +933,18 @@ export const relations = {
     },
     DevSentEmail: {
     },
+    OrderReversal: {
+    },
+    RefundRestock: {
+        lines: { model: 'RefundRestockLine', isList: true },
+    },
+    RefundRestockLine: {
+        refund: { model: 'RefundRestock', isList: false },
+    },
+    RefundRestockSettlement: {
+    },
+    TestOrderStockReturn: {
+    },
     PaymentException: {
     },
     BulkSend: {
@@ -925,6 +980,8 @@ export const relations = {
     ProgramExternalContact: {
         program: { model: 'Program', isList: false },
         createdBy: { model: 'Person', isList: false },
+    },
+    EmailOutbox: {
     },
 } as const;
 

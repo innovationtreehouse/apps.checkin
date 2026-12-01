@@ -59,7 +59,7 @@ async function seedRandomExpenses(seed: number, count: number): Promise<void> {
       const lineItemId = await seedLineItem(id);
       const status = r.pick(["pending", "pending", "pending", "finance_assigned", "approved", "exception_raised"]);
       await seedApproval(id, lineItemId, {
-        ownerId: r.chance(0.05) ? null : r.pick([100, 200, 300, 7]),
+        budgetOwnerId: r.chance(0.05) ? null : r.pick([100, 200, 300, 7]),
         status,
         ...(status === "approved" && r.chance(0.8) ? { decidedByUserId: r.person() } : {}),
       });
@@ -135,7 +135,7 @@ describeDb("the approval prefilter and a merged-away party", () => {
   it("leaves out an expense whose merged-away submitter shares the caller's household", async () => {
     bindPorts({ signoff: dir });
     const id = await seedExpense({ state: "owner_approval", submitterId: 12 });
-    await seedApproval(id, await seedLineItem(id), { ownerId: 100 });
+    await seedApproval(id, await seedLineItem(id), { budgetOwnerId: 100 });
     const approver = CALLERS[1];
     const { byLine, filled } = (await signoffFactsForExpenses(db, [await db.expense.findUniqueOrThrow({ where: { id } })])).get(id)!;
     const [[lineId, facts]] = [...byLine];

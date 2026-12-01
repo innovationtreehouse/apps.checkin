@@ -45,7 +45,7 @@ const ctx = {
     isCoreVolunteer: false,
 } as unknown as EventEditContext;
 
-const correct = () => manualEditAttendance(ctx, { participantId: 2, status: 'Absent' });
+const correct = () => manualEditAttendance(ctx, { personId: 2, status: 'Absent' });
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -128,7 +128,7 @@ it('scores the Present mark that links a covering badged visit', async () => {
     (prisma.$transaction as jest.Mock).mockImplementation(async (fn: (t: typeof tx) => unknown) => fn(tx));
 
     const present = await manualEditAttendance(ctx, {
-        participantId: 2, status: 'Present', arrivedAt: '2026-06-10T18:00:00Z', departedAt: '2026-06-10T20:00:00Z',
+        personId: 2, status: 'Present', arrivedAt: '2026-06-10T18:00:00Z', departedAt: '2026-06-10T20:00:00Z',
     });
     expect(present.ok).toBe(true);
     expect(tx.visit.update).toHaveBeenCalledWith({ where: { id: 9 }, data: { associatedEventId: 5 } });
@@ -156,7 +156,7 @@ describe('a Present mark that creates a visit', () => {
         };
         (prisma.$transaction as jest.Mock).mockImplementation(async (fn: (t: typeof tx) => unknown) => fn(tx));
         const result = await manualEditAttendance(ctx, {
-            participantId: 2, status: 'Present', arrivedAt: '2026-06-10T18:00:00Z', departedAt: '2026-06-10T20:00:00Z',
+            personId: 2, status: 'Present', arrivedAt: '2026-06-10T18:00:00Z', departedAt: '2026-06-10T20:00:00Z',
         });
         expect(result.ok).toBe(true);
         expect(tx.visit.create).toHaveBeenCalled();

@@ -183,7 +183,7 @@ function CapitalPanel({ gift, onDone }: { gift: Gift; onDone: () => void }) {
   if (!canWrite) return <Text size="sm">Waiting on finance&apos;s capital review.</Text>;
   let form: ReactNode;
   if (designating) {
-    const body = { lineItems: gift.lines.map((l) => ({ lineItemId: l.id, isCapital: marks[l.id] ?? false, ...(marks[l.id] && owner(l) ? { capitalOwnerId: Number(owner(l)) } : {}) })) };
+    const body = { lineItems: gift.lines.map((l) => ({ lineItemId: l.id, isCapital: marks[l.id] ?? false, ...(marks[l.id] && owner(l) ? { capitalBudgetOwnerId: Number(owner(l)) } : {}) })) };
     form = (
       <>
         <Text size="sm">This gift meets a capital threshold. Mark each line that is a capital asset.</Text>
@@ -195,7 +195,7 @@ function CapitalPanel({ gift, onDone }: { gift: Gift; onDone: () => void }) {
     );
   } else {
     const ready = capital.every((l) => typeof years[l.id] === "number" && owner(l));
-    const body = { items: capital.map((l) => ({ lineItemId: l.id, depreciationYears: Number(years[l.id]), ownerId: Number(owner(l)) })) };
+    const body = { items: capital.map((l) => ({ lineItemId: l.id, depreciationYears: Number(years[l.id]), budgetOwnerId: Number(owner(l)) })) };
     form = (
       <>
         <Text size="sm">Set each capital line&apos;s depreciation period and owner. The assets get their numbers before the gift books.</Text>

@@ -252,7 +252,7 @@ describe('Program payment-plan routes', () => {
 
         it('403 for a non-board user', async () => {
             mockSession.mockResolvedValue({ user: { id: selfId } });
-            const res = await PlansPost(nextReq('http://localhost', { method: 'POST', body: JSON.stringify({ programId, participantId: selfId }) }));
+            const res = await PlansPost(nextReq('http://localhost', { method: 'POST', body: JSON.stringify({ programId, personId: selfId }) }));
             expect(res.status).toBe(403);
         });
 
@@ -262,7 +262,7 @@ describe('Program payment-plan routes', () => {
 
             const res = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
-                body: JSON.stringify({ programId, participantId: selfId }),
+                body: JSON.stringify({ programId, personId: selfId }),
             }));
             expect(res.status).toBe(200);
 
@@ -313,7 +313,7 @@ describe('Program payment-plan routes', () => {
                 const res = await PlansPost(nextReq('http://localhost', {
                     method: 'POST',
                     headers: { cookie: 'session=test' },
-                    body: JSON.stringify({ programId: shopifyProgram.id, participantId: selfId }),
+                    body: JSON.stringify({ programId: shopifyProgram.id, personId: selfId }),
                 }));
                 expect(res.status).toBe(200);
                 expect((await res.json()).warning).toBeUndefined();
@@ -330,7 +330,7 @@ describe('Program payment-plan routes', () => {
                     new Request(`http://localhost/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: selfId, reason: 'Family moved away' }),
+                        body: JSON.stringify({ personId: selfId, reason: 'Family moved away' }),
                     }) as unknown as import('next/server').NextRequest,
                     { params: Promise.resolve({ id: String(shopifyProgram.id) }) },
                 );
@@ -352,7 +352,7 @@ describe('Program payment-plan routes', () => {
 
             const res = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
-                body: JSON.stringify({ programId, participantId: memberId }),
+                body: JSON.stringify({ programId, personId: memberId }),
             }));
             expect(res.status).toBe(200);
 
@@ -368,7 +368,7 @@ describe('Program payment-plan routes', () => {
 
             const res = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
-                body: JSON.stringify({ programId, participantId: selfId }),
+                body: JSON.stringify({ programId, personId: selfId }),
             }));
             expect(res.status).toBe(200);
 
@@ -383,7 +383,7 @@ describe('Program payment-plan routes', () => {
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
             const res = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
-                body: JSON.stringify({ programId, participantId: boardKinId }),
+                body: JSON.stringify({ programId, personId: boardKinId }),
             }));
             expect(res.status).toBe(403);
             let row = await prisma.programParticipant.findUnique({
@@ -396,7 +396,7 @@ describe('Program payment-plan routes', () => {
             mockSession.mockResolvedValue({ user: { id: boardId, isSysadmin: true } });
             const denied = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
-                body: JSON.stringify({ programId, participantId: boardKinId }),
+                body: JSON.stringify({ programId, personId: boardKinId }),
             }));
             expect(denied.status).toBe(403);
             row = await prisma.programParticipant.findUnique({
@@ -408,7 +408,7 @@ describe('Program payment-plan routes', () => {
             mockSession.mockResolvedValue({ user: { id: board2Id, isBoardMember: true } });
             const ok = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
-                body: JSON.stringify({ programId, participantId: boardKinId }),
+                body: JSON.stringify({ programId, personId: boardKinId }),
             }));
             expect(ok.status).toBe(200);
             row = await prisma.programParticipant.findUnique({
@@ -423,13 +423,13 @@ describe('Program payment-plan routes', () => {
 
         it('401 without a session', async () => {
             mockSession.mockResolvedValue(null);
-            const res = await RequestPost(requestReq({ participantId: selfId }), params(programId));
+            const res = await RequestPost(requestReq({ personId: selfId }), params(programId));
             expect(res.status).toBe(401);
         });
 
         it('400 on a non-numeric program id', async () => {
             mockSession.mockResolvedValue({ user: { id: selfId } });
-            const res = await RequestPost(requestReq({ participantId: selfId }), params('abc'));
+            const res = await RequestPost(requestReq({ personId: selfId }), params('abc'));
             expect(res.status).toBe(400);
         });
 
@@ -442,7 +442,7 @@ describe('Program payment-plan routes', () => {
         it('404 when the participant is not enrolled in the program', async () => {
             await prisma.programParticipant.deleteMany({ where: { programId, personId: otherId } });
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-            const res = await RequestPost(requestReq({ participantId: otherId }), params(programId));
+            const res = await RequestPost(requestReq({ personId: otherId }), params(programId));
             expect(res.status).toBe(404);
         });
 
@@ -450,7 +450,7 @@ describe('Program payment-plan routes', () => {
             await enroll(selfId, { requested: false });
             // `otherId` is just an authenticated user — not self, lead, board, or household lead.
             mockSession.mockResolvedValue({ user: { id: otherId } });
-            const res = await RequestPost(requestReq({ participantId: selfId }), params(programId));
+            const res = await RequestPost(requestReq({ personId: selfId }), params(programId));
             expect(res.status).toBe(403);
 
             const row = await prisma.programParticipant.findUnique({
@@ -462,7 +462,7 @@ describe('Program payment-plan routes', () => {
         it('200 when the participant requests their own payment plan', async () => {
             await enroll(selfId, { requested: false });
             mockSession.mockResolvedValue({ user: { id: selfId } });
-            const res = await RequestPost(requestReq({ participantId: selfId }), params(programId));
+            const res = await RequestPost(requestReq({ personId: selfId }), params(programId));
             expect(res.status).toBe(200);
 
             const row = await prisma.programParticipant.findUnique({
@@ -502,7 +502,7 @@ describe('Program payment-plan routes', () => {
             const requestAs = async (actorId: number) => {
                 await enroll(selfId, { requested: false });
                 mockSession.mockResolvedValue({ user: { id: actorId } });
-                const res = await RequestPost(requestReq({ participantId: selfId }), params(programId));
+                const res = await RequestPost(requestReq({ personId: selfId }), params(programId));
                 const row = await prisma.programParticipant.findUnique({
                     where: { programId_personId: { programId, personId: selfId } },
                 });
@@ -525,7 +525,7 @@ describe('Program payment-plan routes', () => {
         it('records the kind the family stated', async () => {
             await enroll(selfId, { requested: false });
             mockSession.mockResolvedValue({ user: { id: selfId } });
-            const res = await RequestPost(requestReq({ participantId: selfId, kind: 'SCHOLARSHIP' }), params(programId));
+            const res = await RequestPost(requestReq({ personId: selfId, kind: 'SCHOLARSHIP' }), params(programId));
             expect(res.status).toBe(200);
 
             const row = await prisma.programParticipant.findUnique({
@@ -537,7 +537,7 @@ describe('Program payment-plan routes', () => {
         it('400 on a kind that is not one of the three', async () => {
             await enroll(selfId, { requested: false });
             mockSession.mockResolvedValue({ user: { id: selfId } });
-            const res = await RequestPost(requestReq({ participantId: selfId, kind: 'FREE_MONEY' }), params(programId));
+            const res = await RequestPost(requestReq({ personId: selfId, kind: 'FREE_MONEY' }), params(programId));
             expect(res.status).toBe(400);
 
             const row = await prisma.programParticipant.findUnique({
@@ -549,7 +549,7 @@ describe('Program payment-plan routes', () => {
         it('a kind-less request still records (drain-window client), leaving the kind null', async () => {
             await enroll(selfId, { requested: false });
             mockSession.mockResolvedValue({ user: { id: selfId } });
-            const res = await RequestPost(requestReq({ participantId: selfId }), params(programId));
+            const res = await RequestPost(requestReq({ personId: selfId }), params(programId));
             expect(res.status).toBe(200);
 
             const row = await prisma.programParticipant.findUnique({
@@ -562,9 +562,9 @@ describe('Program payment-plan routes', () => {
         it('a kind-less re-POST does NOT erase a kind the family already stated', async () => {
             await enroll(selfId, { requested: false });
             mockSession.mockResolvedValue({ user: { id: selfId } });
-            await RequestPost(requestReq({ participantId: selfId, kind: 'PAYMENT_PLAN' }), params(programId));
+            await RequestPost(requestReq({ personId: selfId, kind: 'PAYMENT_PLAN' }), params(programId));
             // Same shape a stale tab mid-deploy sends: no kind at all.
-            await RequestPost(requestReq({ participantId: selfId }), params(programId));
+            await RequestPost(requestReq({ personId: selfId }), params(programId));
 
             const row = await prisma.programParticipant.findUnique({
                 where: { programId_personId: { programId, personId: selfId } },
@@ -579,7 +579,7 @@ describe('Program payment-plan routes', () => {
                 create: { programId, personId: selfId, status: 'ACTIVE', isPaymentPlanRequested: false },
             });
             mockSession.mockResolvedValue({ user: { id: selfId } });
-            const res = await RequestPost(requestReq({ participantId: selfId }), params(programId));
+            const res = await RequestPost(requestReq({ personId: selfId }), params(programId));
             expect(res.status).toBe(409);
 
             const row = await prisma.programParticipant.findUnique({
@@ -623,7 +623,7 @@ describe('Program payment-plan routes', () => {
                     const req = new Request(`http://localhost/api/programs/${shopifyProgramId}/request-payment-plan`, {
                         method: 'POST',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: selfId }),
+                        body: JSON.stringify({ personId: selfId }),
                     }) as unknown as import('next/server').NextRequest;
                     const res = await RequestPost(req, params(shopifyProgramId));
                     expect(res.status).toBe(200);
@@ -653,7 +653,7 @@ describe('Program payment-plan routes', () => {
                     const req = new Request(`http://localhost/api/programs/${shopifyProgramId}/request-payment-plan`, {
                         method: 'POST',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: selfId }),
+                        body: JSON.stringify({ personId: selfId }),
                     }) as unknown as import('next/server').NextRequest;
                     const res = await RequestPost(req, params(shopifyProgramId));
                     expect(res.status).toBe(200);
@@ -678,27 +678,27 @@ describe('Program payment-plan routes', () => {
 
         it('401 without a session', async () => {
             mockSession.mockResolvedValue(null);
-            const res = await RefusePost(refuseReq({ programId, participantId: selfId }));
+            const res = await RefusePost(refuseReq({ programId, personId: selfId }));
             expect(res.status).toBe(401);
         });
 
         it('403 for a non-board user', async () => {
             mockSession.mockResolvedValue({ user: { id: selfId } });
-            const res = await RefusePost(refuseReq({ programId, participantId: selfId }));
+            const res = await RefusePost(refuseReq({ programId, personId: selfId }));
             expect(res.status).toBe(403);
         });
 
         it('409 when there is no pending payment-plan request', async () => {
             await enroll(otherId, { requested: false });
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-            const res = await RefusePost(refuseReq({ programId, participantId: otherId }));
+            const res = await RefusePost(refuseReq({ programId, personId: otherId }));
             expect(res.status).toBe(409);
         });
 
         it("refuses to refuse a plan for the board member's OWN household (conflict of interest)", async () => {
             await enroll(boardKinId, { requested: true });
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-            const res = await RefusePost(refuseReq({ programId, participantId: boardKinId }));
+            const res = await RefusePost(refuseReq({ programId, personId: boardKinId }));
             expect(res.status).toBe(403);
 
             const row = await prisma.programParticipant.findUnique({
@@ -721,7 +721,7 @@ describe('Program payment-plan routes', () => {
                 });
                 mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
 
-                const res = await RefusePost(refuseReq({ programId: shopifyProgram.id, participantId: selfId }));
+                const res = await RefusePost(refuseReq({ programId: shopifyProgram.id, personId: selfId }));
                 expect(res.status).toBe(200);
                 expect((await res.json()).warning).toBeUndefined();
 
@@ -742,7 +742,7 @@ describe('Program payment-plan routes', () => {
 
                 // Double-refuse: the second call finds isPaymentPlanRequested
                 // already false -> 409, no-op.
-                const second = await RefusePost(refuseReq({ programId: shopifyProgram.id, participantId: selfId }));
+                const second = await RefusePost(refuseReq({ programId: shopifyProgram.id, personId: selfId }));
                 expect(second.status).toBe(409);
                 expect(fetchSpy).not.toHaveBeenCalled();
             } finally {
@@ -769,7 +769,7 @@ describe('Program payment-plan routes', () => {
 
                 // Deny -> no Shopify op, hold persists, deniedAt stamped.
                 mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-                const refuseRes = await RefusePost(refuseReq({ programId: shopifyProgram.id, participantId: selfId }));
+                const refuseRes = await RefusePost(refuseReq({ programId: shopifyProgram.id, personId: selfId }));
                 expect(refuseRes.status).toBe(200);
                 expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('Would adjust inventory'));
 
@@ -786,7 +786,7 @@ describe('Program payment-plan routes', () => {
                     new Request(`http://localhost/api/programs/${shopifyProgram.id}/request-payment-plan`, {
                         method: 'POST',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: selfId }),
+                        body: JSON.stringify({ personId: selfId }),
                     }) as unknown as import('next/server').NextRequest,
                     reqParams(shopifyProgram.id),
                 );
@@ -839,7 +839,7 @@ describe('Program payment-plan routes', () => {
                     new Request(`http://localhost/api/programs/${scholarshipProgram.id}/participants`, {
                         method: 'POST',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: selfId }),
+                        body: JSON.stringify({ personId: selfId }),
                     }) as unknown as import('next/server').NextRequest,
                     { params: Promise.resolve({ id: String(scholarshipProgram.id) }) },
                 );
@@ -848,7 +848,7 @@ describe('Program payment-plan routes', () => {
 
                 // 2. Participant requests a scholarship / payment plan.
                 const requestRes = await RequestPost(
-                    requestReq({ participantId: selfId }),
+                    requestReq({ personId: selfId }),
                     { params: Promise.resolve({ id: String(scholarshipProgram.id) }) },
                 );
                 expect(requestRes.status).toBe(200);
@@ -859,7 +859,7 @@ describe('Program payment-plan routes', () => {
                     new Request('http://localhost', {
                         method: 'POST',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ programId: scholarshipProgram.id, participantId: selfId }),
+                        body: JSON.stringify({ programId: scholarshipProgram.id, personId: selfId }),
                     }) as unknown as import('next/server').NextRequest,
                 );
                 expect(approveRes.status).toBe(200);
@@ -877,7 +877,7 @@ describe('Program payment-plan routes', () => {
                     new Request(`http://localhost/api/programs/${scholarshipProgram.id}/participants`, {
                         method: 'POST',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: otherId }),
+                        body: JSON.stringify({ personId: otherId }),
                     }) as unknown as import('next/server').NextRequest,
                     { params: Promise.resolve({ id: String(scholarshipProgram.id) }) },
                 );
@@ -902,7 +902,7 @@ describe('Program payment-plan routes', () => {
         it('403 when the program lead mentor requests a payment plan for a participant', async () => {
             await enroll(otherId, { requested: false });
             mockSession.mockResolvedValue({ user: { id: mentorId } });
-            const res = await RequestPost(requestReq({ participantId: otherId }), params(programId));
+            const res = await RequestPost(requestReq({ personId: otherId }), params(programId));
             expect(res.status).toBe(403);
         });
 
@@ -910,7 +910,7 @@ describe('Program payment-plan routes', () => {
             await enroll(selfId, { requested: false });
             mockSession.mockResolvedValue({ user: { id: selfId } });
 
-            const reqRes = await RequestPost(requestReq({ participantId: selfId }), params(programId));
+            const reqRes = await RequestPost(requestReq({ personId: selfId }), params(programId));
             expect(reqRes.status).toBe(200);
             const reqBody = await reqRes.json();
             expect(reqBody.success).toBe(true);
@@ -919,7 +919,7 @@ describe('Program payment-plan routes', () => {
             const delRes = await ParticipantsDelete(
                 new Request(`http://localhost/api/programs/${programId}/participants`, {
                     method: 'DELETE',
-                    body: JSON.stringify({ participantId: selfId }),
+                    body: JSON.stringify({ personId: selfId }),
                 }) as unknown as import('next/server').NextRequest,
                 params(programId),
             );
@@ -944,7 +944,7 @@ describe('Program payment-plan routes', () => {
                 const res = await RequestPost(
                     new Request(`http://localhost/api/programs/${p.id}/request-payment-plan`, {
                         method: 'POST',
-                        body: JSON.stringify({ participantId: selfId }),
+                        body: JSON.stringify({ personId: selfId }),
                     }) as unknown as import('next/server').NextRequest,
                     params(p.id),
                 );
@@ -1000,7 +1000,7 @@ describe('Program payment-plan routes', () => {
                 await enroll(selfId, { requested: true, held: false }); // PENDING_HOLD_FAILED
                 mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
 
-                const res = await ManualHoldPost(holdReq({ programId, participantId: selfId }));
+                const res = await ManualHoldPost(holdReq({ programId, personId: selfId }));
                 expect(res.status).toBe(200);
                 expect(fetchSpy).not.toHaveBeenCalled(); // human removed the seat by hand; route touches no Shopify
 
@@ -1016,7 +1016,7 @@ describe('Program payment-plan routes', () => {
                 expect(scholarship.ProgramParticipant.map((r: { personId: number }) => r.personId)).toContain(selfId);
 
                 // Second manual-hold is a no-op 409 (already held).
-                const second = await ManualHoldPost(holdReq({ programId, participantId: selfId }));
+                const second = await ManualHoldPost(holdReq({ programId, personId: selfId }));
                 expect(second.status).toBe(409);
             } finally {
                 fetchSpy.mockRestore();
@@ -1026,19 +1026,19 @@ describe('Program payment-plan routes', () => {
         it('manual-hold 409s on a genuine held request (nothing to reconcile)', async () => {
             await enroll(selfId, { requested: true, held: true }); // already PENDING_HELD
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-            const res = await ManualHoldPost(holdReq({ programId, participantId: selfId }));
+            const res = await ManualHoldPost(holdReq({ programId, personId: selfId }));
             expect(res.status).toBe(409);
         });
 
         it('401 without a session calling manual-hold', async () => {
             mockSession.mockResolvedValue(null);
-            const res = await ManualHoldPost(holdReq({ programId, participantId: selfId }));
+            const res = await ManualHoldPost(holdReq({ programId, personId: selfId }));
             expect(res.status).toBe(401);
         });
 
         it('403 for a non-board user calling manual-hold', async () => {
             mockSession.mockResolvedValue({ user: { id: selfId } });
-            const res = await ManualHoldPost(holdReq({ programId, participantId: selfId }));
+            const res = await ManualHoldPost(holdReq({ programId, personId: selfId }));
             expect(res.status).toBe(403);
         });
 
@@ -1047,7 +1047,7 @@ describe('Program payment-plan routes', () => {
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
             const res = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
-                body: JSON.stringify({ programId, participantId: selfId }),
+                body: JSON.stringify({ programId, personId: selfId }),
             }));
             expect(res.status).toBe(200);
             const row = await prisma.programParticipant.findUniqueOrThrow({
@@ -1063,7 +1063,7 @@ describe('Program payment-plan routes', () => {
             const res = await RefusePost(new Request('http://localhost/api/finance-ops/payment-plans/refuse', {
                 method: 'POST',
                 headers: { cookie: 'session=test' },
-                body: JSON.stringify({ programId, participantId: selfId }),
+                body: JSON.stringify({ programId, personId: selfId }),
             }) as unknown as import('next/server').NextRequest);
             expect(res.status).toBe(200);
             const row = await prisma.programParticipant.findUniqueOrThrow({
@@ -1100,7 +1100,7 @@ describe('Program payment-plan routes', () => {
                 deny = RefusePost(new Request('http://localhost/api/finance-ops/payment-plans/refuse', {
                     method: 'POST',
                     headers: { cookie: 'session=test' },
-                    body: JSON.stringify({ programId, participantId: selfId }),
+                    body: JSON.stringify({ programId, personId: selfId }),
                 }) as unknown as import('next/server').NextRequest);
                 let waiting = 0;
                 for (let i = 0; i < 100 && waiting === 0; i++) {
@@ -1195,7 +1195,7 @@ describe('Program payment-plan routes', () => {
             });
             mockSession.mockResolvedValue({ user: { id: participant.id } });
 
-            const res = await RequestPost(requestReq({ participantId: participant.id }), params(emailProgramId));
+            const res = await RequestPost(requestReq({ personId: participant.id }), params(emailProgramId));
             expect(res.status).toBe(200);
 
             const sent = __getSentEmails();
@@ -1214,8 +1214,8 @@ describe('Program payment-plan routes', () => {
             mockSession.mockResolvedValue({ user: { id: participant.id } });
 
             const [a, b] = await Promise.all([
-                RequestPost(requestReq({ participantId: participant.id }), params(emailProgramId)),
-                RequestPost(requestReq({ participantId: participant.id }), params(emailProgramId)),
+                RequestPost(requestReq({ personId: participant.id }), params(emailProgramId)),
+                RequestPost(requestReq({ personId: participant.id }), params(emailProgramId)),
             ]);
             expect([a.status, b.status]).toEqual([200, 200]);
 
@@ -1234,7 +1234,7 @@ describe('Program payment-plan routes', () => {
             });
             mockSession.mockResolvedValue({ user: { id: participant.id } });
 
-            const res = await RequestPost(requestReq({ participantId: participant.id }), params(emailProgramId));
+            const res = await RequestPost(requestReq({ personId: participant.id }), params(emailProgramId));
             expect(res.status).toBe(200);
             expect(__getSentEmails()).toHaveLength(0);
         });
@@ -1251,7 +1251,7 @@ describe('Program payment-plan routes', () => {
             });
             mockSession.mockResolvedValue({ user: { id: participant.id } });
 
-            const res = await RequestPost(requestReq({ participantId: participant.id }), params(emailProgramId));
+            const res = await RequestPost(requestReq({ personId: participant.id }), params(emailProgramId));
             expect(res.status).toBe(409);
             expect(__getSentEmails()).toHaveLength(0);
         });
@@ -1272,7 +1272,7 @@ describe('Program payment-plan routes', () => {
             __clearSentEmails();
             const res = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
-                body: JSON.stringify({ programId: emailProgramId, participantId: participant.id }),
+                body: JSON.stringify({ programId: emailProgramId, personId: participant.id }),
             }));
             expect(res.status).toBe(200);
 
@@ -1289,7 +1289,7 @@ describe('Program payment-plan routes', () => {
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
 
             __clearSentEmails();
-            const res = await RefusePost(refuseReq({ programId: emailProgramId, participantId: participant.id }));
+            const res = await RefusePost(refuseReq({ programId: emailProgramId, personId: participant.id }));
             expect(res.status).toBe(200);
 
             expect(__getSentEmails()).toHaveLength(0);
@@ -1312,7 +1312,7 @@ describe('Program payment-plan routes', () => {
             await enroll(selfId, { requested: false });
             mockSession.mockResolvedValue({ user: { id: selfId } });
 
-            const res = await RequestPost(requestReq({ participantId: selfId }), params(programId));
+            const res = await RequestPost(requestReq({ personId: selfId }), params(programId));
             expect(res.status).toBe(200);
 
             const ack = __getSentEmails().find((e) => e.subject === 'Custom Program ACK Subject');
@@ -1324,7 +1324,7 @@ describe('Program payment-plan routes', () => {
             await enroll(otherId, { requested: false });
             mockSession.mockResolvedValue({ user: { id: otherId } });
 
-            const res = await RequestPost(requestReq({ participantId: otherId }), params(programId));
+            const res = await RequestPost(requestReq({ personId: otherId }), params(programId));
             expect(res.status).toBe(200);
 
             const ack = __getSentEmails().find((e) => e.subject === REGISTRY['scholarship.ackProgram'].defaultSubject);
@@ -1353,7 +1353,7 @@ describe('Program payment-plan routes', () => {
                 const res = await RequestPost(
                     new Request(`http://localhost/api/programs/${p.id}/request-payment-plan`, {
                         method: 'POST',
-                        body: JSON.stringify({ participantId: selfId }),
+                        body: JSON.stringify({ personId: selfId }),
                     }) as unknown as import('next/server').NextRequest,
                     params(p.id),
                 );

@@ -36,17 +36,17 @@ describe("flow: household lead manages the household (CUJS A3)", () => {
         const youthId = added.json.member.id;
 
         // Edit a household member: a non-lead may edit only themself.
-        expect((await api(partner, "/api/household/member", patch({ participantId: youthId, allergies: "peanuts" }))).status).toBe(403);
-        expect((await api(partner, "/api/household/member", patch({ participantId: partnerId, allergies: "none" }))).status).toBe(200);
-        expect((await api(lead, "/api/household/member", patch({ participantId: youthId, allergies: "peanuts" }))).status).toBe(200);
+        expect((await api(partner, "/api/household/member", patch({ personId: youthId, allergies: "peanuts" }))).status).toBe(403);
+        expect((await api(partner, "/api/household/member", patch({ personId: partnerId, allergies: "none" }))).status).toBe(200);
+        expect((await api(lead, "/api/household/member", patch({ personId: youthId, allergies: "peanuts" }))).status).toBe(200);
 
         // Leadership: only a lead promotes; a youth can't lead; the last lead can't step down.
-        expect((await api(partner, "/api/household/lead", post({ participantId: partnerId }))).status).toBe(403);
-        expect((await api(partner, "/api/household/lead", { method: "DELETE", body: JSON.stringify({ participantId: lead.personaId }) })).status).toBe(403);
-        expect((await api(lead, "/api/household/lead", post({ participantId: youthId }))).status).toBe(400);
-        expect((await api(lead, "/api/household/lead", { method: "DELETE", body: JSON.stringify({ participantId: lead.personaId }) })).status).toBe(400);
-        expect((await api(lead, "/api/household/lead", post({ participantId: partnerId }))).status).toBe(200);
-        expect((await api(lead, "/api/household/lead", { method: "DELETE", body: JSON.stringify({ participantId: partnerId }) })).status).toBe(200);
+        expect((await api(partner, "/api/household/lead", post({ personId: partnerId }))).status).toBe(403);
+        expect((await api(partner, "/api/household/lead", { method: "DELETE", body: JSON.stringify({ personId: lead.personaId }) })).status).toBe(403);
+        expect((await api(lead, "/api/household/lead", post({ personId: youthId }))).status).toBe(400);
+        expect((await api(lead, "/api/household/lead", { method: "DELETE", body: JSON.stringify({ personId: lead.personaId }) })).status).toBe(400);
+        expect((await api(lead, "/api/household/lead", post({ personId: partnerId }))).status).toBe(200);
+        expect((await api(lead, "/api/household/lead", { method: "DELETE", body: JSON.stringify({ personId: partnerId }) })).status).toBe(200);
 
         // Emergency contacts.
         const contact = { name: "Pat Outside", phone: "555-987-6543" };

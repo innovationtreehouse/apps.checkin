@@ -97,7 +97,7 @@ describe('Broken Households API Integration Tests', () => {
         const req = new Request('http://localhost:4000/api/household/lead', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ participantId: brokenAdultId }),
+            body: JSON.stringify({ personId: brokenAdultId }),
         });
         const res = await POST(req as unknown as import('next/server').NextRequest);
         expect(res.status).toBe(200);

@@ -80,7 +80,6 @@ GET /api/membership
 POST /api/membership
 POST /api/my-programs/conflicts/resolve
 GET /api/nav/todo-counts
-GET /api/notifications
 POST /api/outreach/process-batch
 POST /api/outreach/send
 POST /api/outreach/status

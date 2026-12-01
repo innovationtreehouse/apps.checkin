@@ -3,11 +3,13 @@
  */
 /**
  * The Key Volunteer Agreement outside the role write: the caller's own status,
- * the Board's version bump, and who may act on an agreement by hand.
+ * which signatures count against the adopted minimum, and who may act on an
+ * agreement by hand.
  */
 import prisma from '@/lib/prisma';
 import { POST as EXTERNAL_POST } from '@/app/api/membership-ops/applications/external/route';
-import { bumpKeyVolunteerAgreementVersion, getKeyVolunteerSelfStatus } from '@/lib/membership/keyVolunteer';
+import { getKeyVolunteerSelfStatus } from '@/lib/membership/keyVolunteer';
+import { currentKvaVersion, hasSignedCurrentKva } from '@/lib/membership/keyVolunteerProcess';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({
@@ -37,10 +39,8 @@ describe('Key Volunteer Agreement service', () => {
     let openId: number;
     let staleOpenProcessId: number;
     let versionBefore: number;
-    let startedAt: Date;
 
     beforeAll(async () => {
-        startedAt = new Date();
         const settings = await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
         versionBefore = settings.keyVolunteerAgreementVersion;
         const person = (name: string, roles: ('BOARD' | 'SYSADMIN' | 'KEY_VOLUNTEER')[] = []) => prisma.person.create({
@@ -65,16 +65,12 @@ describe('Key Volunteer Agreement service', () => {
     afterAll(async () => {
         const people = await prisma.person.findMany({ where: { email: { contains: TAG } }, select: { id: true, householdId: true } });
         const ids = people.map((p) => p.id);
-        // The bump opens an agreement for every Key Volunteer in the database; undo all it wrote.
-        const opened = await prisma.orgMembershipProcess.findMany({
-            where: { kind: 'KEY_VOLUNTEER_AGREEMENT', OR: [{ subjectPersonId: { in: ids } }, { agreementVersion: { gt: versionBefore }, createdAt: { gte: startedAt } }] },
-            select: { id: true },
-        });
+        const opened = await prisma.orgMembershipProcess.findMany({ where: { subjectPersonId: { in: ids } }, select: { id: true } });
         await prisma.auditLog.deleteMany({
             where: { OR: [{ actorId: { in: ids } }, { tableName: 'OrgMembershipProcess', affectedEntityId: { in: opened.map((p) => p.id) } }] },
         });
         await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: opened.map((p) => p.id) } } });
-        await prisma.boardSettings.update({ where: { id: 1 }, data: { keyVolunteerAgreementVersion: versionBefore } });
+        await prisma.agreementDocumentVersion.deleteMany({ where: { adoptedById: { in: ids } } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: people.map((p) => p.householdId) } } });
     });
@@ -104,26 +100,30 @@ describe('Key Volunteer Agreement service', () => {
         });
     });
 
-    it('a version bump archives older open agreements and asks every Key Volunteer to sign again', async () => {
-        const result = await bumpKeyVolunteerAgreementVersion(boardId);
-        expect(result.agreementVersion).toBe(versionBefore + 1);
+    it('counts a signature at or above the adopted minimum, and opens agreements at the current version', async () => {
+        const adopt = (version: number, minimumVersion: number) => prisma.agreementDocumentVersion.create({
+            data: {
+                document: 'KEY_VOLUNTEER', version, minimumVersion, s3Key: `agreements/key-volunteer/${version}.pdf`,
+                sha256: 'a'.repeat(64), byteSize: 1, pageCount: 1, adoptedById: boardId, note: TAG,
+            },
+        });
+        await adopt(versionBefore + 1, versionBefore);
+        expect(await currentKvaVersion(prisma)).toBe(versionBefore + 1);
+        expect(await hasSignedCurrentKva(prisma, signedId)).toBe(true);
 
-        expect(await prisma.orgMembershipProcess.findUnique({ where: { id: staleOpenProcessId } })).toMatchObject({ status: 'ARCHIVED' });
-        for (const personId of [signedId, openId]) {
-            expect(await getKeyVolunteerSelfStatus(personId)).toMatchObject({ owesSignature: true, agreementVersion: versionBefore + 1, requestStarted: false });
-            // Nobody loses the role.
-            expect(await prisma.personRole.count({ where: { personId, role: 'KEY_VOLUNTEER' } })).toBe(1);
-        }
-        const holders = await prisma.personRole.count({ where: { role: 'KEY_VOLUNTEER' } });
-        expect(result.agreementsOpened).toBe(holders);
-        expect(await prisma.auditLog.count({ where: { actorId: boardId, tableName: 'BoardSettings' } })).toBe(1);
+        await adopt(versionBefore + 2, versionBefore + 2);
+        expect(await hasSignedCurrentKva(prisma, signedId)).toBe(false);
     });
 
-    it('a board member records the new agreement signed by hand', async () => {
-        const open = await prisma.orgMembershipProcess.findFirstOrThrow({ where: { subjectPersonId: signedId, status: 'PENDING_EXTERNAL_ACTION' } });
+    it('a board member records an agreement signed by hand, at the current version', async () => {
+        const open = await prisma.orgMembershipProcess.create({
+            data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: signedId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: versionBefore },
+        });
         asSession({ id: boardId, isBoardMember: true });
         expect((await markContract(open.id)).status).toBe(200);
-        expect(await prisma.orgMembershipProcess.findUnique({ where: { id: open.id } })).toMatchObject({ status: 'ACTIVE', zohoSignerPersonId: null });
-        expect(await getKeyVolunteerSelfStatus(signedId)).toMatchObject({ owesSignature: false });
+        expect(await prisma.orgMembershipProcess.findUnique({ where: { id: open.id } })).toMatchObject({
+            status: 'ACTIVE', zohoSignerPersonId: null, signatureSource: 'BOARD_RECORDED', agreementVersion: versionBefore + 2, agreementSha256: null,
+        });
+        expect(await hasSignedCurrentKva(prisma, signedId)).toBe(true);
     });
 });

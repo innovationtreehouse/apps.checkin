@@ -155,6 +155,7 @@ const RECEIPT: Decided<receipt.ReceiptConfig> = {
   problemDismissals: "port",
   mailbox: "port",
   rawMailRetentionDays: "setting",
+  fiscalYearEndMonth: "setting",
   replies: "port",
   outcomeMail: "port",
   limits: "setting",

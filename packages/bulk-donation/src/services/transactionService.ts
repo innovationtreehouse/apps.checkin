@@ -21,9 +21,9 @@ const DECISION_SELECT = {
   checkFeeCents: true,
   donationMethod: true,
   donationType: true,
-  ownerId: true,
-  ownerAssignedAt: true,
-  ownerAssignedByUserId: true,
+  budgetOwnerId: true,
+  budgetOwnerAssignedAt: true,
+  budgetOwnerAssignedByUserId: true,
   isOrganizationalLevel: true,
   currency: true,
   donationDate: true,
@@ -41,10 +41,10 @@ async function claimUndecided(
   tx: DbOrTx,
   orgId: string,
   transactionId: number,
-  data: { ownerId: number; ownerAssignedAt: Date; ownerAssignedByUserId: number | null | undefined } | { isOrganizationalLevel: true },
+  data: { budgetOwnerId: number; budgetOwnerAssignedAt: Date; budgetOwnerAssignedByUserId: number | null | undefined } | { isOrganizationalLevel: true },
 ) {
   const { count } = await tx.transaction.updateMany({
-    where: { id: transactionId, orgId, ownerId: null, isOrganizationalLevel: false },
+    where: { id: transactionId, orgId, budgetOwnerId: null, isOrganizationalLevel: false },
     data,
   });
   if (count === 0) throw new ServiceError(409, "Owner decision already recorded for this transaction");
@@ -54,9 +54,9 @@ export const transactionService = {
   async listTransactions(orgId: string, assigned?: "true" | "false", page?: { skip: number; take: number }) {
     let where;
     if (assigned === "true") {
-      where = { orgId, OR: [{ ownerId: { not: null } }, { isOrganizationalLevel: true }] };
+      where = { orgId, OR: [{ budgetOwnerId: { not: null } }, { isOrganizationalLevel: true }] };
     } else if (assigned === "false") {
-      where = { orgId, ownerId: null as null, isOrganizationalLevel: false };
+      where = { orgId, budgetOwnerId: null as null, isOrganizationalLevel: false };
     } else {
       where = { orgId };
     }
@@ -65,7 +65,7 @@ export const transactionService = {
 
   async listUnassignedTransactions(orgId: string, page?: { skip: number; take: number }) {
     return db.transaction.findMany({
-      where: { orgId, ownerId: null, isOrganizationalLevel: false },
+      where: { orgId, budgetOwnerId: null, isOrganizationalLevel: false },
       select: TRANSACTION_SELECT,
       orderBy: [{ importedAt: "asc" }, { id: "asc" }],
       ...page,
@@ -79,15 +79,15 @@ export const transactionService = {
   async assignOwner(
     orgId: string,
     transactionId: number,
-    ownerId: number,
+    budgetOwnerId: number,
     assignFutureMatchingComment: boolean,
     audit: AuditContext,
   ) {
     const existing = await db.transaction.findFirst({ where: { id: transactionId, orgId } });
     if (!existing) throw new ServiceError(404, "Transaction not found");
-    if (existing.ownerId !== null) throw new ServiceError(400, "Owner already assigned — record is finalized");
+    if (existing.budgetOwnerId !== null) throw new ServiceError(400, "Owner already assigned — record is finalized");
     if (existing.isOrganizationalLevel) throw new ServiceError(400, "Record is marked Organizational Level — cannot assign owner");
-    const owner = (await getOwnerDirectory().list()).find((o) => o.id === ownerId);
+    const owner = (await getOwnerDirectory().list()).find((o) => o.id === budgetOwnerId);
     if (!owner) throw new ServiceError(400, "Unknown owner");
     if (owner.archivedAt) throw new ServiceError(400, "Owner is archived — cannot assign");
 
@@ -96,7 +96,7 @@ export const transactionService = {
 
     const cycled: string[] = [];
     const saved = await db.$transaction(async (tx) => {
-      await claimUndecided(tx, orgId, transactionId, { ownerId, ownerAssignedAt: now, ownerAssignedByUserId: audit.actorUserId });
+      await claimUndecided(tx, orgId, transactionId, { budgetOwnerId, budgetOwnerAssignedAt: now, budgetOwnerAssignedByUserId: audit.actorUserId });
       const row = await tx.transaction.findUniqueOrThrow({ where: { id: transactionId }, select: DECISION_SELECT });
 
       await recordEvent(tx, {
@@ -108,7 +108,7 @@ export const transactionService = {
         actorUserId: audit.actorUserId,
         actorUsername: audit.actorUsername,
         correlationId: audit.correlationId,
-        payload: { ownerId, viaCommentRule: useCommentRule },
+        payload: { budgetOwnerId, viaCommentRule: useCommentRule },
       });
 
       const affectedDisbursementIds = new Set<string>();
@@ -117,19 +117,19 @@ export const transactionService = {
       if (useCommentRule && existing.donorComment) {
         await tx.transactionCommentRule.upsert({
           where: { orgId_comment: { orgId, comment: existing.donorComment } },
-          create: { orgId, comment: existing.donorComment, ownerId, createdByUserId: audit.actorUserId! },
-          update: { ownerId, createdByUserId: audit.actorUserId! },
+          create: { orgId, comment: existing.donorComment, budgetOwnerId, createdByUserId: audit.actorUserId! },
+          update: { budgetOwnerId, createdByUserId: audit.actorUserId! },
         });
 
         const bulkUpdated = await tx.transaction.findMany({
-          where: { orgId, donorComment: existing.donorComment, ownerId: null, isOrganizationalLevel: false },
+          where: { orgId, donorComment: existing.donorComment, budgetOwnerId: null, isOrganizationalLevel: false },
           select: { id: true, disbursementId: true },
         });
 
         if (bulkUpdated.length > 0) {
           await tx.transaction.updateMany({
-            where: { orgId, donorComment: existing.donorComment, ownerId: null, isOrganizationalLevel: false },
-            data: { ownerId, ownerAssignedAt: now, ownerAssignedByUserId: audit.actorUserId },
+            where: { orgId, donorComment: existing.donorComment, budgetOwnerId: null, isOrganizationalLevel: false },
+            data: { budgetOwnerId, budgetOwnerAssignedAt: now, budgetOwnerAssignedByUserId: audit.actorUserId },
           });
         }
 
@@ -143,7 +143,7 @@ export const transactionService = {
             actorUserId: audit.actorUserId,
             actorUsername: audit.actorUsername,
             correlationId: audit.correlationId,
-            payload: { ownerId, viaCommentRule: true, sourceTransactionId: transactionId },
+            payload: { budgetOwnerId, viaCommentRule: true, sourceTransactionId: transactionId },
           });
           if (t.disbursementId) affectedDisbursementIds.add(t.disbursementId);
         }
@@ -163,7 +163,7 @@ export const transactionService = {
   async markOrganizationalLevel(orgId: string, transactionId: number, audit: AuditContext) {
     const existing = await db.transaction.findFirst({ where: { id: transactionId, orgId } });
     if (!existing) throw new ServiceError(404, "Transaction not found");
-    if (existing.ownerId !== null) throw new ServiceError(400, "Owner already assigned — record is finalized");
+    if (existing.budgetOwnerId !== null) throw new ServiceError(400, "Owner already assigned — record is finalized");
     if (existing.isOrganizationalLevel) throw new ServiceError(400, "Already marked Organizational Level");
 
     const marked = await db.$transaction(async (tx) => {

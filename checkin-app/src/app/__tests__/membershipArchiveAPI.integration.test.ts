@@ -318,7 +318,7 @@ describe('Membership application archive API', () => {
 
         const res = await UNARCHIVE(unarchiveReq({ processId }) as never);
         expect(res.status).toBe(409);
-        expect((await res.json()).error).toMatch(/already an active member/i);
+        expect((await res.json()).error).toMatch(/already an active Treehouse Member/i);
         expect((await prisma.orgMembershipProcess.findUnique({ where: { id: processId } }))?.status).toBe('ARCHIVED');
     });
 

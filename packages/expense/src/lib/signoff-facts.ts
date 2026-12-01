@@ -84,7 +84,7 @@ async function frozenWithinLimits(db: Db, expense: SignoffExpense, unitPricesCen
 /** A line's bucket approval, as the sign-off rules and the line's acts read it. */
 export interface LineApproval {
   lineItemId: number;
-  ownerId: number | null;
+  budgetOwnerId: number | null;
   status: string;
   decidedByUserId: number | null;
   bucketFinal: boolean;
@@ -123,7 +123,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
     db.expenseLineItem.findMany({ where: { expenseId: { in: ids } }, orderBy: { id: "asc" }, select: { id: true, expenseId: true, unitPriceCents: true } }),
     db.lineItemOwnerApproval.findMany({
       where: { expenseId: { in: ids } },
-      select: { expenseId: true, lineItemId: true, ownerId: true, status: true, decidedByUserId: true, bucketFinal: true },
+      select: { expenseId: true, lineItemId: true, budgetOwnerId: true, status: true, decidedByUserId: true, bucketFinal: true },
     }),
     db.expenseLineSignoff.findMany({ where: { expenseId: { in: ids } }, select: { expenseId: true, lineItemId: true, seat: true, signerUserId: true } }),
     db.expense.findMany({ where: { id: { in: ids } }, select: { id: true, boardAuthorizedByUserId: true } }),
@@ -152,7 +152,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
   const unresolved = new Set(expenses.filter((e) => partiesOf(e).some((id) => live.get(id) == null)).map((e) => e.id));
   const reimbursees = unique(liveExpenses.flatMap((e) => (lineKind(e) === "reimbursement" && e.reimburseePersonId !== null ? [e.reimburseePersonId] : [])));
   const isMember = new Map(await Promise.all(reimbursees.map(async (id) => [id, await dir.isOrgMember(id)] as const)));
-  const bucketIds = unique(approvals.flatMap((a) => (a.ownerId === null ? [] : [a.ownerId])));
+  const bucketIds = unique(approvals.flatMap((a) => (a.budgetOwnerId === null ? [] : [a.budgetOwnerId])));
   const buckets = new Map(await Promise.all(bucketIds.map(async (id) => [id, await dir.bucketApprovers(id)] as const)));
 
   const signersOf = new Map<string, StepSigner[]>(ids.map((id) => [id, []]));
@@ -196,7 +196,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
     const byLine = new Map(
       expenseLines.map((l) => {
         const approval = approvalOf.get(l.id);
-        const bucket = approval?.ownerId ?? null;
+        const bucket = approval?.budgetOwnerId ?? null;
         const b = bucket === null ? undefined : buckets.get(bucket);
         const approved = approval?.status === "approved";
         const facts: SignoffFacts = {

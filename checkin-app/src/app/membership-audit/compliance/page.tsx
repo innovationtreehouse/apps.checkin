@@ -157,9 +157,9 @@ export default function CompliancePage() {
             The agreement lists below judge age <b>as of today</b>, because only someone who
             is already an adult can sign their own agreement — a minor cannot be bound by it.{" "}
             <Anchor component={Link} href="/membership-audit/turning-18">The 18+ roster</Anchor>{" "}
-            judges age <b>as of the start of the member year</b>, because that is the cohort the
+            judges age <b>as of the start of the Membership Year</b>, because that is the cohort the
             board plans the year around. Both are right for their own purpose, so the two lists
-            will not match: anyone with a birthday between today and the next member-year start
+            will not match: anyone with a birthday between today and the next Membership Year start
             appears here but not there.
           </Text>
         </Alert>
@@ -174,7 +174,7 @@ export default function CompliancePage() {
 
       <PersonSection
         title="Free-time check-in, no agreement"
-        description="Adults in member households who aren't a lead, checked in outside any program this membership year, and have no individual agreement signed this year or waiting for their signature. Nothing opens at the door and entry is never blocked; request an agreement here if one is owed."
+        description="Adults in Treehouse Member households who aren't a lead, checked in outside any program this membership year, and have no individual agreement signed this year or waiting for their signature. Nothing opens at the door and entry is never blocked; request an agreement here if one is owed."
         color="orange"
         people={peopleFreeTime}
         renderAction={requestAction}

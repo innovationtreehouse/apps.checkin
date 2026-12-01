@@ -260,15 +260,15 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
                 <SimpleGrid cols={{ base: 1, sm: orgMemberOnly ? 1 : 2 }}>
                   <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={(v) => setOrgMemberPrice(String(v))} min={0} placeholder="0" />
                   {!orgMemberOnly && (
-                    <NumberInput label="Non-Member Price ($)" value={nonOrgMemberPrice} onChange={(v) => setNonOrgMemberPrice(String(v))} min={0} placeholder="0" />
+                    <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} onChange={(v) => setNonOrgMemberPrice(String(v))} min={0} placeholder="0" />
                   )}
                 </SimpleGrid>
                 <Text size="xs" c="dimmed">Setting a price automatically creates a checkout flow on Shopify.</Text>
                 {priceMissing && (
-                  <Text size="sm" c="red">Set the member{orgMemberOnly ? '' : ' and non-member'} price, or mark the program free.</Text>
+                  <Text size="sm" c="red">Set the Treehouse Member{orgMemberOnly ? '' : ' and full'} price, or mark the program free.</Text>
                 )}
                 {!orgMemberOnly && Number(orgMemberPrice) > Number(nonOrgMemberPrice) && (
-                  <Alert color="yellow" variant="light">⚠️ Member price is higher than non-member price.</Alert>
+                  <Alert color="yellow" variant="light">⚠️ Treehouse Member price is higher than full price.</Alert>
                 )}
               </>
             )}
@@ -294,8 +294,8 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
                 ml="lg"
                 checked={publiclyVisible}
                 onChange={(e) => setPubliclyVisible(e.currentTarget.checked)}
-                label="Show to non-members"
-                description="List this members-only program publicly so non-members can see it. They still must be a member to enroll."
+                label="Show to everyone"
+                description="List this Treehouse Members-only program publicly so everyone can see it. Only Treehouse Members can enroll."
               />
             )}
 

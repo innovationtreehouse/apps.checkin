@@ -8,7 +8,7 @@
 
 import { GET, PATCH } from '@/app/api/programs/[id]/route';
 import { GET as getMine } from '@/app/api/programs/mine/route';
-import { emailList } from '@/lib/emailRecipients';
+import { emailListDecision as emailList } from '@/lib/emailOutbox';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings, setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
@@ -20,9 +20,9 @@ jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
-jest.mock('@/lib/emailRecipients', () => ({
-    ...jest.requireActual('@/lib/emailRecipients'),
-    emailList: jest.fn().mockResolvedValue(true),
+jest.mock('@/lib/emailOutbox', () => ({
+    ...jest.requireActual('@/lib/emailOutbox'),
+    emailListDecision: jest.fn().mockResolvedValue(undefined),
 }));
 describe('Individual Program API Integration Tests', () => {
     let adminId: number;

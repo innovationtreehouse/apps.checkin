@@ -493,6 +493,8 @@ const readerBy = (reader: MailboxReader, deadline: number): MailboxReader => ({
   address: reader.address,
   listRecent: (days) => byDeadline(deadline, "the mailbox listing", () => reader.listRecent(days)),
   getRaw: (id) => byDeadline(deadline, "a mailbox fetch", () => reader.getRaw(id)),
+  history: (startId, pageToken) => byDeadline(deadline, "the mailbox history", () => reader.history(startId, pageToken)),
+  currentHistoryId: () => byDeadline(deadline, "the mailbox's history ID", () => reader.currentHistoryId()),
 });
 
 export type MailRun =

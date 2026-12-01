@@ -11,7 +11,7 @@ import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { isComponentHttpError, parseId, ServiceError } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { emailAfterAssignment, gatePositionCheck } from "@/lib/membership/positionCheck";
-import { parseParticipantId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
+import { parsePersonId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 
 /** A ServiceError's answer, keeping its code so the picker can ask for the check acknowledgement. */
@@ -38,7 +38,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         const programId = parseId(id, "program ID");
 
         const body = await readObjectBody(req);
-        const participantId = parseParticipantId(body.participantId);
+        const personId = parsePersonId(body.personId);
         const { acknowledgeCheck } = body;
 
         const currentProgram = await prisma.program.findUnique({ where: { id: programId } });
@@ -54,40 +54,40 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             return apiError("Forbidden: Not authorized to assign volunteers", 403);
         }
 
-        const refused = await refuseOwnHousehold(currentUserId, participantId, programId, false);
+        const refused = await refuseOwnHousehold(currentUserId, personId, programId, false);
         if (refused) return refused;
 
         // No eligibility gate (age/membership): a plain volunteer can be anyone.
         // Being made core (PATCH) is what requires a known adult.
         const today = await orgToday();
         const { assignment, ackId } = await prisma.$transaction(async (tx) => {
-            await lockLiveHouseholdsOf(tx, [participantId]);
+            await lockLiveHouseholdsOf(tx, [personId]);
             const created = await tx.programVolunteer.create({
                 data: {
                     programId,
-                    personId: participantId,
+                    personId,
                     isCore: false
                 }
             });
             await recordAudit(tx, personActor(currentUserId), {
                 action: 'CREATE',
                 tableName: 'ProgramVolunteer',
-                affectedEntityId: participantId,
+                affectedEntityId: personId,
                 secondaryAffectedEntity: programId,
                 newData: created
             });
-            const ackId = await gatePositionCheck(tx, { personId: participantId, position: 'PROGRAM_VOLUNTEER', programId, actorId: currentUserId, acknowledged: acknowledgeCheck === true, today });
+            const ackId = await gatePositionCheck(tx, { personId, position: 'PROGRAM_VOLUNTEER', programId, actorId: currentUserId, acknowledged: acknowledgeCheck === true, today });
             return { assignment: created, ackId };
         });
         await emailAfterAssignment(ackId === null ? [] : [ackId], currentUserId);
-        await openPersonAgreementOnEngage(participantId);
+        await openPersonAgreementOnEngage(personId);
 
         return NextResponse.json({ success: true, assignment });
     } catch (error) {
         if (isComponentHttpError(error)) {
             return apiError(error.message, error.status);
         }
-        // P2002 = unique violation on @@id([programId, participantId]). Benign
+        // P2002 = unique violation on @@id([programId, personId]). Benign
         // double-submit re-assigns the same volunteer; 409 instead of 500.
         if (error instanceof ServiceError) {
             return serviceErrorResponse(error);
@@ -95,7 +95,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         if (isPrismaError(error, 'P2002')) {
             return apiError("Participant is already a volunteer for this program.", 409);
         }
-        // P2003 = FK violation: participantId points at no Participant row. Bad
+        // P2003 = FK violation: personId points at no Person row. Bad
         // input, not a server fault; 400 instead of 500.
         if (isPrismaError(error, 'P2003')) {
             return apiError("Participant not found", 400);
@@ -112,7 +112,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
         const programId = parseId(id, "program ID");
 
         const body = await readObjectBody(req);
-        const participantId = parseParticipantId(body.participantId);
+        const personId = parsePersonId(body.personId);
 
         const currentProgram = await prisma.program.findUnique({ where: { id: programId } });
         if (!currentProgram) {
@@ -132,14 +132,14 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
                 where: {
                     programId_personId: {
                         programId,
-                        personId: participantId
+                        personId
                     }
                 }
             });
             await recordAudit(tx, personActor(currentUserId), {
                 action: 'DELETE',
                 tableName: 'ProgramVolunteer',
-                affectedEntityId: participantId,
+                affectedEntityId: personId,
                 secondaryAffectedEntity: programId,
                 oldData: removed
             });
@@ -165,13 +165,13 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
         const body = await readObjectBody(req);
         const { isCore, acknowledgeCheck } = body;
 
-        if (!body.participantId || isCore === undefined) {
-            return apiError("participantId and isCore are required", 400);
+        if (!body.personId || isCore === undefined) {
+            return apiError("personId and isCore are required", 400);
         }
-        if (typeof body.participantId !== 'number' || typeof isCore !== 'boolean') {
-            return apiError("participantId must be a number and isCore a boolean", 400);
+        if (typeof body.personId !== 'number' || typeof isCore !== 'boolean') {
+            return apiError("personId must be a number and isCore a boolean", 400);
         }
-        const participantId = parseParticipantId(body.participantId);
+        const personId = parsePersonId(body.personId);
 
         const currentProgram = await prisma.program.findUnique({ where: { id: programId } });
         if (!currentProgram) {
@@ -189,10 +189,10 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
         const today = await orgToday();
         // Clearing core stays open to anyone who may manage volunteers.
         if (isCore) {
-            const refused = await refuseOwnHousehold(currentUserId, participantId, programId, true);
+            const refused = await refuseOwnHousehold(currentUserId, personId, programId, true);
             if (refused) return refused;
             const person = await prisma.person.findUnique({
-                where: { id: participantId },
+                where: { id: personId },
                 select: { dateOfBirth: true, isDeclaredAdult: true }
             });
             if (!person || !isKnownAdult(person, today)) {
@@ -201,16 +201,16 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
         }
 
         const { assignment, ackId } = await prisma.$transaction(async (tx) => {
-            if (isCore) await lockLiveHouseholdsOf(tx, [participantId]);
+            if (isCore) await lockLiveHouseholdsOf(tx, [personId]);
             const before = await tx.programVolunteer.findUnique({
-                where: { programId_personId: { programId, personId: participantId } },
+                where: { programId_personId: { programId, personId } },
                 select: { isCore: true }
             });
             const updated = await tx.programVolunteer.update({
                 where: {
                     programId_personId: {
                         programId,
-                        personId: participantId
+                        personId
                     }
                 },
                 data: {
@@ -220,13 +220,13 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             await recordAudit(tx, personActor(currentUserId), {
                 action: 'EDIT',
                 tableName: 'ProgramVolunteer',
-                affectedEntityId: participantId,
+                affectedEntityId: personId,
                 secondaryAffectedEntity: programId,
                 newData: updated
             });
             const becameCore = isCore && before?.isCore === false;
             const ackId = becameCore
-                ? await gatePositionCheck(tx, { personId: participantId, position: 'CORE_VOLUNTEER', programId, actorId: currentUserId, acknowledged: acknowledgeCheck === true, today })
+                ? await gatePositionCheck(tx, { personId, position: 'CORE_VOLUNTEER', programId, actorId: currentUserId, acknowledged: acknowledgeCheck === true, today })
                 : null;
             return { assignment: updated, ackId };
         });

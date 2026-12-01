@@ -2,10 +2,10 @@
  * @jest-environment node
  *
  * `bySource` decomposes a bucket's HOURS by `arrivedVia`, alongside
- * the existing volunteer/participant and structured/unstructured splits. It must
+ * the existing not-enrolled/participant and structured/unstructured splits. It must
  * never decompose unique-people counts — one person can carry more than one
  * source in the same bucket (a scan AND a roster mark), so per-source unique
- * counts would not sum to `uniqueVolunteers`/`uniqueParticipants`.
+ * counts would not sum to `uniqueNotEnrolled`/`uniqueParticipants`.
  */
 
 import type { NextRequest } from "next/server";
@@ -80,7 +80,7 @@ describe("GET /api/facility/trends — bySource", () => {
         });
 
         const bySourceSum = Object.values(bucket.bySource).reduce((s, h) => s + h, 0);
-        const bucketTotal = bucket.totalVolunteerHours + bucket.totalParticipantHours;
+        const bucketTotal = bucket.totalNotEnrolledHours + bucket.totalParticipantHours;
         expect(bySourceSum).toBeCloseTo(bucketTotal, 5);
         expect(bySourceSum).toBeCloseTo(bucket.structuredHours + bucket.unstructuredHours, 5);
     });
@@ -92,14 +92,14 @@ describe("GET /api/facility/trends — bySource", () => {
         // were summed per-source they would double-count that person (SCANNER 2 +
         // LEAD_MARKED 1 + WEB 1 = 4). The real count stays whole at 4 unique people —
         // no double-counting, and no per-source count field exists at all.
-        expect(bucket.uniqueVolunteers).toBe(4);
+        expect(bucket.uniqueNotEnrolled).toBe(4);
         expect(bucket.uniqueParticipants).toBe(0);
 
         // bySource values are hours (numbers) only — never a people count or an object.
         for (const value of Object.values(bucket.bySource)) {
             expect(typeof value).toBe("number");
         }
-        expect(bucket).not.toHaveProperty("uniqueVolunteersBySource");
+        expect(bucket).not.toHaveProperty("uniqueNotEnrolledBySource");
         expect(bucket).not.toHaveProperty("uniqueParticipantsBySource");
         expect(bucket).not.toHaveProperty("bySourcePeople");
     });

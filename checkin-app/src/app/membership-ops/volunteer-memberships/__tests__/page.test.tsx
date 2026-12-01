@@ -51,7 +51,7 @@ describe("membership-ops/volunteer-memberships page", () => {
     expect(await screen.findByText("Alvarez")).toBeInTheDocument();
     expect(screen.getByText("zoe@example.com")).toBeInTheDocument();
     // Scoped to the rows: the filter chips carry the same status labels.
-    expect(bodyRowText()[0]).toContain("Volunteer member");
+    expect(bodyRowText()[0]).toContain("Volunteer Family");
     // The designation is the subject, not the household: it is inert until renewal.
     expect(bodyRowText()[2]).toContain("Takes effect next renewal");
     // A designation with no household reads as not-yet-signed-up, not a blank cell.

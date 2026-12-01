@@ -129,7 +129,7 @@ describe('ProgramInstance backfill', () => {
         expect(inst.phase).toBe('RUNNING');
         expect(inst.enrollmentStatus).toBe('OPEN');
         expect(inst.maxParticipants).toBe(12);
-        expect(inst.startAt?.toISOString()).toBe(new Date('2026-09-01').toISOString());
+        expect(inst.startDate?.toISOString()).toBe(new Date('2026-09-01').toISOString());
         expect(inst.shopifyProductId).toBe('prod_full');
         expect(inst.shopifyVariantId).toBe('var_full');
         // narrowing overrides start NULL = inherit the parent definition
