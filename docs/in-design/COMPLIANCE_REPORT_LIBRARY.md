@@ -158,12 +158,10 @@ classification, `@sensitivity` tag, scope binding or `middleware.ts` changes.
 The route file stays a registered `handler()` route, and route files are app
 code to the boundary-isolation check. So this is an app-only PR.
 
-If Q1 is answered (b), the shape still does not change: only where the ISO
-strings and name fallbacks are written moves.
-
 ## 5. Sequencing with #3894 and #4050
 
-- **#3894** (membership year release 1, draft, 88 files) changes this route in
+- **#3894** (membership year release 1, draft, 88 files; it waits only on
+  boundary PR #4050) changes this route in
   three hunks, all in list 7 plus one import line: `peopleAwaitingAgreement`
   gains `agreementYear`, and the free-time list counts an agreement only when
   it was signed for the household's latest paid year
@@ -174,7 +172,8 @@ strings and name fallbacks are written moves.
   adds no field, so the two do not interact. Once #3894 merges, the moved
   `peopleAwaitingAgreement` carries `agreementYear` with the rest.
 
-See Q2 for the order.
+This change waits for #3894 to merge, then moves all ten lists in one PR
+(decision D2).
 
 ## 6. Test plan
 
@@ -194,7 +193,8 @@ See Q2 for the order.
 
 **Library integration tests** (real Postgres), `src/lib/__tests__/complianceReport.integration.test.ts`:
 one case per list, calling the module function with the test client and a
-fixed `today`, no session. Which existing suites move here is Q3.
+fixed `today`, no session. The existing route-level suites stay where they
+are in this PR (decision D3).
 
 **Route test** (`compliance/__tests__/route.test.ts`): mocks `complianceReport`
 alone and keeps its four jobs — board and sysadmin receive every field through
@@ -209,51 +209,29 @@ gets 401/403 with `complianceReport` never called, a throw logs and answers
 `personBgManualSubmit`, 44 cases) pass unedited before and after the move.
 They run in CI; locally, `npm run test:affected`.
 
-## Open questions
+## Decisions
 
-### Q1. Who writes the display form of a row?
+### D1. The library writes a row's display form
 
-Rows today mix the rule's answer with display: `name || "Person #12"`,
-`householdName || "Household #4"`, `bgClearedAt.toISOString()`.
+The library returns rows exactly as the route returns them now, fallbacks and
+ISO strings included: `peopleWithDisputedCheck(db)` returns
+`{ personId: 12, name: "Person #12", … }`, and the route passes the report
+through. The library row types and the registry's `Compliance*` shapes are the
+same thing. Not chosen: a library that returns facts (`name: null`, a `Date`)
+with a mapping layer in the route. *(Decision — owner.)*
 
-- (a) **The library returns the rows as the route returns them now.** The
-  route is a pass-through. Example: `peopleWithDisputedCheck(db)` returns
-  `{ personId: 12, name: "Person #12", … }`. One move, nothing re-typed; the
-  library row types and the registry's `Compliance*` shapes are the same thing.
-- (b) **The library returns facts, the route formats.** Example: the library
-  returns `{ personId: 12, name: null, bgClearedAt: Date }`, and a
-  `toCompliancePage(report)` in the route writes `"Person #12"` and the ISO
-  string. The route keeps all "response shaping", as A10 describes it, but every
-  row type exists twice and the move gains a mapping layer.
+### D2. The move waits for #3894
 
-Recommendation: (a). The fallbacks are part of what the Board reads as the
-report, and the integration suites already pin them.
+The move lands after #3894 merges, as one PR covering all ten lists. It picks
+up `agreementYear` and the paid-year agreement rule as they merged, and #3894
+re-homes nothing. Not chosen: moving everything now, which would make #3894
+rebase its list-7 hunks into `agreements.ts`; or moving all but list 7 now and
+the rest in a second PR. *(Decision — owner.)*
 
-### Q2. When does this land relative to #3894?
+### D3. The route-level integration suites stay at the route in this PR
 
-- (a) **Wait for #3894 to merge**, then move all ten lists in one PR. #3894's
-  author re-homes nothing; this change picks up `agreementYear` and the
-  paid-year rule as they merged. Cost: A10's route stays as is until release 1
-  is out of draft, which depends on its open owner choices.
-- (b) **Move now, all lists.** #3894 then rebases its list-7 hunks into
-  `agreements.ts`, inside a draft that already carries four choices for the
-  owner. Its review threads point at lines that no longer exist.
-- (c) **Move now, all but list 7.** The route keeps the agreement block until
-  #3894 merges, then a second PR moves it. #3894 conflicts only on the import
-  block. Cost: two PRs, and an interim route that is half moved.
-
-Recommendation: (a). The overlap is small in lines but sits entirely in moved
-code, and (b) puts the cost on a large draft under review.
-
-### Q3. Do the six route-level integration suites move to the library?
-
-- (a) **Leave them calling `GET` in this PR; re-point them in a follow-up.**
-  Unedited suites passing is the cleanest proof the move changed nothing. The
-  follow-up turns each list's cases into library calls (no session minting) and
-  keeps one end-to-end case per list at the route.
-- (b) **Re-point them in this PR.** One PR, and the library is tested at its
-  own level from the start, but the proof of no change rests on edited tests.
-- (c) **Leave them at the route for good**, and add library integration tests
-  only for what they miss.
-
-Recommendation: (a).
+The six suites keep calling `GET`, unedited, as the proof the move changed
+nothing. A follow-up re-points each list's cases at the library functions (no
+session minting) and keeps one end-to-end case per list at the route. Not
+chosen: re-pointing them in the move PR, or leaving them at the route for good.
+*(Decision — owner.)*
