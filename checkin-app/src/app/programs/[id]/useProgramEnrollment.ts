@@ -112,6 +112,8 @@ export function useProgramEnrollment(id: string) {
     // idempotent path as a double-click). Anything else is locked: ACTIVE, or no
     // status at all because this viewer may not see payment status.
     if (enrolledRow) {
+        // A reservation is confirmed or declined, never enrolled over.
+        if (enrolledRow.status === 'RESERVED') return { reason: 'enrolled', label: 'Reserved' };
         if (enrolledRow.status !== 'PENDING') return { reason: 'enrolled', label: 'Enrolled' };
         if (selfBlocked) return { reason: 'dob', label: 'DOB missing' };
         return { reason: 'pending', label: 'Not paid yet — select to pay now' };

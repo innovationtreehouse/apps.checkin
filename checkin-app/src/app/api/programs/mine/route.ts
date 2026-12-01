@@ -32,7 +32,12 @@ export const GET = handler('GET /api/programs/mine', async ({ auth }) => {
         });
 
         if (await seesHouseholdPaymentStatus(auth.user.id)) return { MyProgramEnrollment: enrollments };
-        return { MyProgramEnrollment: enrollments.map(({ programId, personId, person, program }) => ({ programId, personId, person, program })) };
+        // A reservation owes nothing, so its status says nothing about payment.
+        return {
+            MyProgramEnrollment: enrollments.map(({ programId, personId, person, program, status }) => ({
+                programId, personId, person, program, ...(status === "RESERVED" && { status }),
+            })),
+        };
     } catch (error) {
         logger.error("Failed to fetch user programs:", error);
         throw new ApiResponseError(500, "Failed to fetch programs");

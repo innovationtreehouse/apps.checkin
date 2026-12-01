@@ -259,9 +259,17 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
         p.personId === sessionUser?.id ||
         p.person?.householdId === viewer.householdId
     );
-    const participants = roster.map(({ status, pendingSince, ...row }) =>
-        seesPayment(row) ? { ...row, status, pendingSince } : row
-    );
+    // A reservation owes nothing, so its status says nothing about payment: everyone
+    // in the household sees it.
+    const ownHouseholdId = viewer?.householdId ?? (sessionUser
+        ? (await prisma.person.findUnique({ where: { id: sessionUser.id }, select: { householdId: true } }))?.householdId
+        : undefined);
+    const inHousehold = (p: { personId: number; person: { householdId: number } | null }) =>
+        p.personId === sessionUser?.id || (ownHouseholdId !== undefined && p.person?.householdId === ownHouseholdId);
+    const participants = roster.map(({ status, pendingSince, ...row }) => {
+        if (seesPayment(row)) return { ...row, status, pendingSince };
+        return status === 'RESERVED' && inHousehold(row) ? { ...row, status } : row;
+    });
     return { Program: { ...program, volunteers: rosterBag.volunteers, participants }, ProgramRosterAge: ages };
 });
 

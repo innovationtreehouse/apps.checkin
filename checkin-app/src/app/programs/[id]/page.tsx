@@ -52,6 +52,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
       name: p.personId === user?.id ? (p.person?.name || 'You') : (p.person?.name || 'Household member'),
       // Only a household lead receives status (lib/programs/paymentVisibility).
       unpaid: p.status === 'PENDING',
+      reserved: p.status === 'RESERVED',
     }));
   const hasPrice = !!(program.orgMemberPriceCents || program.nonOrgMemberPriceCents);
   // Only a known adult is shown a payment obligation, action, or status — their

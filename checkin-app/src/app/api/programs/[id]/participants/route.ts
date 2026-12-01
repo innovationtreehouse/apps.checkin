@@ -135,6 +135,10 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             if (currentProgram.phase === 'FINISHED') return apiError(PROGRAM_ENDED_PAYMENT, 400);
             return apiError("Participant is already enrolled in this program.", 409);
         }
+        // A reservation becomes an enrollment only when the family confirms it.
+        if (existingClaim?.status === 'RESERVED') {
+            return apiError(RESERVED_PLACE, 409);
+        }
 
         // Re-judged under the lock below; this answers the common case before any other check.
         if (currentProgram.phase === 'FINISHED') return apiError(PROGRAM_ENDED_NO_CLAIMS, 409);
@@ -330,6 +334,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
 
 const REMOVAL_REASON_MAX_LEN = 2000;
 
+const RESERVED_PLACE = "This place is reserved. The family confirms or declines it; its leader, an administrator or the Board unreserves it.";
 const STOCK_WARNING = "Participant enrolled, but the Shopify inventory change failed. Capacity may be out of sync — check System Status > Link Status.";
 
 async function owesShortfall(programId: number): Promise<boolean> {
@@ -427,6 +432,10 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
         });
         if (!current || current.status === 'WITHDRAWN') {
             return NextResponse.json({ success: true, idempotent: true });
+        }
+        // A reservation is declined or unreserved on its own routes, never removed or withdrawn here.
+        if (current.status === 'RESERVED') {
+            return apiError(RESERVED_PLACE, 409);
         }
 
         // "remove" deletes a place nobody really took up; "withdraw" keeps the row

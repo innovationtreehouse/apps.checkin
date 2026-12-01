@@ -11,7 +11,7 @@ export default function ProgramDetailsCard({ program, ageRange, enrolledCount, i
   ageRange: string | null;
   enrolledCount: number;
   isFull: boolean;
-  myEnrolled: { name: string; unpaid: boolean }[];
+  myEnrolled: { name: string; unpaid: boolean; reserved: boolean }[];
   seesPayment: boolean;
   isClosed: boolean;
   hasEnded: boolean;
@@ -53,8 +53,8 @@ export default function ProgramDetailsCard({ program, ageRange, enrolledCount, i
             <Divider />
             <Text><strong>Already enrolled from your household:</strong></Text>
             {myEnrolled.map((m, i) => (
-              <Text key={i} size="sm" c={m.unpaid ? 'yellow' : 'green'} ml="sm">
-                {m.name} — {m.unpaid ? 'Enrolled, not paid yet' : 'Enrolled'}
+              <Text key={i} size="sm" c={m.unpaid || m.reserved ? 'yellow' : 'green'} ml="sm">
+                {m.name} — {m.reserved ? 'Reserved, not yet confirmed' : m.unpaid ? 'Enrolled, not paid yet' : 'Enrolled'}
                 {m.unpaid && (hasEnded
                   ? <>. This program has ended; ask the board about payment.</>
                   : <>{' '}<Anchor component="button" size="sm" onClick={onPayNow}>Pay now</Anchor></>
