@@ -629,8 +629,8 @@ model OrgMembershipProcess {
   appliesToYear         Int?
   /// The membership year this joining application or renewal is for, as the year
   /// its boundary opens in (2026 for 2026-2027). Set when the row is created and
-  /// never changed. Also set on an adult's PERSON_AGREEMENT. Null on PERSON_BG and
-  /// KEY_VOLUNTEER_AGREEMENT.
+  /// never changed. Also set on an adult's PERSON_AGREEMENT and on a MEMBERSHIP_RESIGN,
+  /// the year it re-signs. Null on PERSON_BG and KEY_VOLUNTEER_AGREEMENT.
   /// @sensitivity:public
   membershipYear        Int?
   // The @map holds the physical column on its old name: most reads of this model

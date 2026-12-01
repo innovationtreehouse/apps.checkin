@@ -228,7 +228,8 @@ while open. It leaves the household's settled `INITIAL` or `RENEWAL` application
 untouched. A new kind is needed because the household's signature is otherwise
 part of that application, which a re-sign must not reopen, and a
 `PERSON_AGREEMENT` on a lead is refused because it would shadow the household's
-signing flow.
+signing flow. Its creator stamps `membershipYear` with the live membership year on
+the org's calendar day, in the same `create` (`membership-process-year.md`).
 
 `MEMBERSHIP_RESIGN` joins the kinds that settle on the signature alone: the
 per-person check in `markContractSigned`

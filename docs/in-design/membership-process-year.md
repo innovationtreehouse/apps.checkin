@@ -51,7 +51,7 @@ sold the coming year.
 - **Cost.** Two releases. The first adds the column, fills it, and moves every
   writer and reader. The second, after the first is in production, re-runs the
   fill and adds a database check that the column is set on every joining
-  application, renewal and adult's agreement.
+  application, renewal, adult's agreement and household re-sign.
 - **What does not change.** Membership pricing, discount codes, the renewal
   sweep's timing, and every "settled for this year" query. Those already read
   `appliesToYear`, which keeps its meaning.
@@ -94,8 +94,9 @@ against the year it paid for.
 ```prisma
 /// The membership year this joining application or renewal is for, as the year
 /// its boundary opens in (2026 for 2026-2027). Set when the row is created and
-/// never changed. Also set on an adult child's PERSON_AGREEMENT (§2a). Null on
-/// PERSON_BG and KEY_VOLUNTEER_AGREEMENT.
+/// never changed. Also set on an adult child's PERSON_AGREEMENT (§2a) and on a
+/// MEMBERSHIP_RESIGN, the year it re-signs. Null on PERSON_BG and
+/// KEY_VOLUNTEER_AGREEMENT.
 /// @sensitivity:public
 membershipYear        Int?
 ```
@@ -126,6 +127,14 @@ Every `orgMembershipProcess.create` site, and the one raw SQL insert:
 | `personAgreementTriggers.ts` `openPersonAgreement` | PERSON_AGREEMENT | Yes, from its trigger: see [§2a](#q6) |
 | `keyVolunteerProcess.ts` `createKva` | KEY_VOLUNTEER_AGREEMENT | None |
 | migration `20261115130000_key_volunteer_grandfather` | KEY_VOLUNTEER_AGREEMENT | None; already applied |
+| The household re-sign's creator, not yet written | MEMBERSHIP_RESIGN | Yes: the live membership year it re-signs ([decided](#resign-year)) |
+
+<a id="resign-year"></a>
+**The household re-sign (decided).** `MEMBERSHIP_RESIGN`, the re-sign that
+`AGREEMENT_DOCUMENT_VERSIONS.md` adds, carries the membership year it re-signs.
+Its creator stamps the live year on the org's calendar day in the same `create`,
+as every household writer does, and release 2's database check covers it.
+Nothing creates these rows before release 1, so there is nothing to backfill.
 
 `createRenewalProcess` takes the year as a parameter, so both callers state it.
 The sweep passes the `comingYear` it already holds; `openRenewal` passes its
@@ -723,7 +732,7 @@ Migration, in one transaction:
    release 1 deploys before September 1, 2027, so that every such agreement is
    opened during 2026-2027. If release 1 deploys on or after that day, this value
    must be revisited before release 2 ships.
-2. `ALTER TABLE "OrgMembershipProcess" ADD CONSTRAINT "process_has_year" CHECK (kind NOT IN ('INITIAL', 'RENEWAL', 'PERSON_AGREEMENT') OR "membershipYear" IS NOT NULL);`
+2. `ALTER TABLE "OrgMembershipProcess" ADD CONSTRAINT "process_has_year" CHECK (kind NOT IN ('INITIAL', 'RENEWAL', 'PERSON_AGREEMENT', 'MEMBERSHIP_RESIGN') OR "membershipYear" IS NOT NULL);`
 
 This is safe against old code: the code serving during release 2's drain is
 release 1, which stamps every household row and every agreement, and refuses to
