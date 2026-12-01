@@ -198,6 +198,8 @@ function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], '
     return { ...prg, enrollmentClosedBy: enrollmentClosedBy({ ...prg, saleEndedAt: null }, prg._count?.participants, today) };
 }
 
+const STALE_PRICE_KEYS_MESSAGE = 'This page is out of date. Reload it and enter the prices again.';
+
 // Creating a program names its lead, and only the Board assigns one. With
 // `copyFromProgramId` it copies that program's announce opt-in and volunteers too.
 export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => {
@@ -207,6 +209,11 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
 
     try {
         const body = await req.json();
+        // A create page from an older build sends bare memberPrice/nonMemberPrice; reading
+        // neither would save a paid program as free, so ask that page to reload.
+        if ('memberPrice' in body || 'nonMemberPrice' in body) {
+            return apiError(STALE_PRICE_KEYS_MESSAGE, 400);
+        }
         const { leadMentorId, startAt, endAt, appliesToYear, orgMemberOnly, publiclyVisible, minAge, maxAge, orgMemberPrice, nonOrgMemberPrice, maxParticipants } = body;
 
         const parsedName = parseProgramName(body.name ?? "");
