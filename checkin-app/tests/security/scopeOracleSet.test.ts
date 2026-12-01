@@ -106,6 +106,7 @@ const ORACLES = [
     'shopify-read-strip.test.ts',
     'stripper-scalar.test.ts',
     'toolstatus-self-scope.test.ts',
+    'trusted-adult-conflicts-strip.test.ts',
     'trusted-adult-operational-strip.test.ts',
     'trusted-adult-queue-strip.test.ts',
     'unconfirmed-stock-strip.test.ts',
