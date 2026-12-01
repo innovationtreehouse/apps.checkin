@@ -8,6 +8,7 @@
  * counts would not sum to `uniqueVolunteers`/`uniqueParticipants`.
  */
 
+import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { GET } from "@/app/api/facility/trends/route";
@@ -61,7 +62,7 @@ async function fetchBucket(): Promise<TrendBucket> {
         visit(3, "LEAD_MARKED", 1),
         visit(4, null, 0.5),
     ]);
-    const res = await GET(new Request("http://localhost/api/facility/trends?period=month"));
+    const res = await GET(new Request("http://localhost/api/facility/trends?period=month") as unknown as NextRequest);
     const body = await res.json();
     expect(body.buckets).toHaveLength(1);
     return body.buckets[0];
@@ -109,4 +110,20 @@ it('selects only the visit columns the buckets read', async () => {
     const args = mockVisits.mock.calls[0][0];
     expect(args).not.toHaveProperty('include');
     expect(Object.keys(args.select).sort()).toEqual(['arrivedAt', 'arrivedVia', 'associatedEventId', 'departedAt', 'personId']);
+});
+
+describe("GET /api/facility/trends gate", () => {
+    it("refuses an anonymous caller with 401", async () => {
+        mockSession.mockResolvedValue(null);
+        const res = await GET(new Request("http://localhost/api/facility/trends") as unknown as NextRequest);
+        expect(res.status).toBe(401);
+        expect(mockVisits).not.toHaveBeenCalled();
+    });
+
+    it("refuses a caller who is neither sysadmin, board nor operations with 403", async () => {
+        mockSession.mockResolvedValue({ user: { id: 9, isKeyholder: true } });
+        const res = await GET(new Request("http://localhost/api/facility/trends") as unknown as NextRequest);
+        expect(res.status).toBe(403);
+        expect(mockVisits).not.toHaveBeenCalled();
+    });
 });

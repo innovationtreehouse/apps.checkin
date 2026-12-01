@@ -37,7 +37,6 @@ POST /api/dev/zoho-sign/complete
 PATCH /api/events/[id]
 PATCH /api/events/[id]/rsvp
 POST /api/events
-GET /api/facility/trends
 PATCH /api/facility/visits
 DELETE /api/facility/visits
 POST /api/finance-ops/membership-payment-plans/refuse
@@ -60,9 +59,7 @@ PATCH /api/household/member
 PATCH /api/household/settings
 GET /api/kioskdisplay/certifications
 GET /api/membership-audit/compliance
-GET /api/membership-audit/households-missing-contact
 POST /api/membership-audit/person-bg
-GET /api/membership-audit/unclaimed-households
 POST /api/membership-ops/applications/archive
 POST /api/membership-ops/applications/certify-payment
 POST /api/membership-ops/applications/external
@@ -80,7 +77,6 @@ POST /api/membership/contract/sync
 PATCH /api/membership/intake
 POST /api/membership/intake/submit
 POST /api/membership/renew
-GET /api/membership/renewal-status
 POST /api/membership/reviews
 GET /api/membership
 POST /api/membership
@@ -106,7 +102,6 @@ PATCH /api/programs/[id]/volunteers
 DELETE /api/programs/[id]/volunteers
 GET /api/programs
 POST /api/programs
-GET /api/safety/emergency-contacts
 POST /api/safety/trusted-adults/decision
 POST /api/safety/trusted-adults/override
 POST /api/scan
