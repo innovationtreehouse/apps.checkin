@@ -489,6 +489,37 @@ describe('getIntakeState', () => {
         expect(membershipValidThrough).not.toHaveBeenCalled();
     });
 
+    const pendingPayment = (lead: boolean) => prisma.person.findUnique.mockResolvedValue({
+        id: 1,
+        householdId: 7,
+        household: {
+            name: 'H', line1: null, line2: null, city: null, state: null, postalCode: null,
+            householdMembers: [
+                { id: 1, name: 'P', email: null, dateOfBirth: null, allergies: null, isHouseholdLead: lead },
+                { id: 2, name: 'Q', email: null, dateOfBirth: null, allergies: null, isHouseholdLead: true },
+            ],
+            orgMembership: { id: 3, householdId: 7, status: 'NONE', processes: [{ id: 5, kind: 'INITIAL', status: 'PENDING_PAYMENT', isPaymentPlanRequested: true }] },
+            emergencyContacts: [],
+        },
+    });
+
+    it("a lead sees whether the household asked for a scholarship or payment plan", async () => {
+        pendingPayment(true);
+
+        const state = await getIntakeState(1);
+
+        expect(state.process).toEqual({ id: 5, kind: 'INITIAL', status: 'PENDING_PAYMENT', isPaymentPlanRequested: true });
+    });
+
+    it("a non-lead gets the process without the scholarship or payment-plan request", async () => {
+        pendingPayment(false);
+
+        const state = await getIntakeState(1);
+
+        expect(state.process).toEqual({ id: 5, kind: 'INITIAL', status: 'PENDING_PAYMENT' });
+        expect(state.process).not.toHaveProperty('isPaymentPlanRequested');
+    });
+
     it('every process ACTIVE → process is null, no external lookup', async () => {
         prisma.person.findUnique.mockResolvedValue({
             id: 1,
