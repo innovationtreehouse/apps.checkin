@@ -313,6 +313,11 @@ export const OPT_OUT_PENDING_ROUTE = new Set<string>([
     'MatchAuditEnrollmentRow',
     // Served only nested in Expense. A their_own binding on userId would drop staff views only from a top-level response.
     'ExpenseAuditLog',
+    // Not pending: once-only finance bookkeeping (docs/in-design/ONCE_ONLY_FACTS.md).
+    // No route reads them, and their programId names the program a settlement
+    // moved stock on, not a viewer's place in it.
+    'RefundRestockSettlement',
+    'TestOrderStockReturn',
 ]);
 
 /**
