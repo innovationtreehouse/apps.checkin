@@ -558,6 +558,32 @@ export const classifications = {
         html: 'internal',
         createdAt: 'internal',
     },
+    OrderReversal: {
+        shopifyOrderId: 'internal',
+        kind: 'internal',
+        recordedAt: 'internal',
+    },
+    RefundRestock: {
+        refundId: 'internal',
+        orderLegacyId: 'internal',
+        recordedAt: 'internal',
+    },
+    RefundRestockLine: {
+        id: 'internal',
+        refundId: 'internal',
+        variantId: 'internal',
+        quantity: 'internal',
+    },
+    RefundRestockSettlement: {
+        refundId: 'internal',
+        programId: 'internal',
+        claimedAt: 'internal',
+    },
+    TestOrderStockReturn: {
+        orderLegacyId: 'internal',
+        programId: 'internal',
+        claimedAt: 'internal',
+    },
     PaymentException: {
         id: 'public',
         kind: 'internal',
@@ -849,6 +875,18 @@ export const relations = {
     DevLedger: {
     },
     DevSentEmail: {
+    },
+    OrderReversal: {
+    },
+    RefundRestock: {
+        lines: { model: 'RefundRestockLine', isList: true },
+    },
+    RefundRestockLine: {
+        refund: { model: 'RefundRestock', isList: false },
+    },
+    RefundRestockSettlement: {
+    },
+    TestOrderStockReturn: {
     },
     PaymentException: {
     },

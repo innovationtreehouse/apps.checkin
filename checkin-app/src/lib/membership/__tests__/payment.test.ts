@@ -26,6 +26,7 @@ jest.mock('@/lib/prisma', () => {
         boardSettings: { findUnique: jest.fn() },
         auditLog: { create: jest.fn(), findFirst: jest.fn().mockResolvedValue(null) },
         paymentException: { findFirst: jest.fn().mockResolvedValue(null) },
+        orderReversal: { findUnique: jest.fn().mockResolvedValue(null) },
         clearanceStepFailure: { upsert: jest.fn().mockResolvedValue({}) },
         person: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn() },
         $queryRaw: jest.fn(),

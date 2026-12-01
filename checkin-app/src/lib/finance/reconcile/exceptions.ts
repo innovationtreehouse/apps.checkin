@@ -133,7 +133,10 @@ export async function recordSettledPaymentException(kind: PaymentExceptionKind, 
 /** Problems that mean the order's money went back to the payer. */
 const REVERSAL_KINDS: PaymentExceptionKind[] = ["REFUND", "CANCELLED", "CHARGEBACK", "REVERSED_BEFORE_ACTIVATION"];
 
-/** Audit-log ledger of every reversal seen on an order. The Board cannot resolve it away. */
+/**
+ * Audit-log note of a reversal. Code from the previous release locks and searches
+ * only this note, so it is still read and written beside OrderReversal.
+ */
 const REVERSAL_LEDGER_TABLE = "ShopifyOrderReversal";
 
 const ledgerRow = (db: DbClient, shopifyOrderId: string) =>
@@ -145,18 +148,27 @@ const ledgerRow = (db: DbClient, shopifyOrderId: string) =>
 /** Two-argument advisory-lock class, apart from FACILITY_ADVISORY_CLASS and REFUND_SETTLEMENT_ADVISORY_CLASS. */
 export const ORDER_REVERSAL_ADVISORY_CLASS = 3;
 
-/** Serializes a reversal being recorded on an order with a payment or clearance reading it. */
+/**
+ * Serializes a reversal being recorded on an order with a payment or clearance
+ * reading it. OrderReversal's key keeps the reversal once; this lock keeps the
+ * order: a reversal is either seen by an activation's check or inserted after
+ * that activation commits.
+ */
 const lockOrderReversal = (tx: TxClient, shopifyOrderId: string) =>
     tx.$executeRaw`SELECT pg_advisory_xact_lock(${ORDER_REVERSAL_ADVISORY_CLASS}::int, hashtext(${shopifyOrderId}))`;
 
 /**
  * Remember that an order was refunded, cancelled or disputed, once per order, so
- * no later payment or clearance activates a membership on it.
+ * no later payment or clearance activates a membership on it. The first kind
+ * recorded wins, and the Board cannot resolve it away. The only writer of
+ * OrderReversal.
  */
 export async function recordReversal(shopifyOrderId: string, kind: PaymentExceptionKind): Promise<void> {
     await prisma.$transaction(async (tx) => {
         await lockOrderReversal(tx, shopifyOrderId);
         if (await ledgerRow(tx, shopifyOrderId)) return;
+        const { count } = await tx.orderReversal.createMany({ data: [{ shopifyOrderId, kind }], skipDuplicates: true });
+        if (count === 0) return;
         await tx.auditLog.create({
             data: {
                 ...systemActor("webhook:shopify-refund"),
@@ -170,14 +182,16 @@ export async function recordReversal(shopifyOrderId: string, kind: PaymentExcept
 }
 
 /**
- * True when the order's money went back: a reversal in the ledger, or an
- * unresolved reversal problem on it. A refunded order never activates a
- * membership; the Board decides instead. Inside a transaction it takes the
- * order's reversal lock, so a refund recorded concurrently is either seen here or
- * waits for the transaction to commit (and then finds the process by the order id it wrote).
+ * True when the order's money went back: a recorded reversal (in OrderReversal or
+ * as an audit note), or an unresolved reversal problem on it. A refunded order
+ * never activates a membership; the Board decides instead. Inside a transaction it
+ * takes the order's reversal lock, so a refund recorded concurrently is either seen
+ * here or waits for the transaction to commit (and then finds the process by the
+ * order id it wrote).
  */
 export async function isOrderReversed(db: DbClient, shopifyOrderId: string): Promise<boolean> {
     if (!isRootClient(db)) await lockOrderReversal(db, shopifyOrderId);
+    if (await db.orderReversal.findUnique({ where: { shopifyOrderId }, select: { shopifyOrderId: true } })) return true;
     if (await ledgerRow(db, shopifyOrderId)) return true;
     const open = await db.paymentException.findFirst({
         where: { shopifyOrderId, kind: { in: REVERSAL_KINDS }, status: { not: "RESOLVED" } },
