@@ -41,7 +41,7 @@ describeDb("FINANCE writes are audited", () => {
 
     const event = await onlyEvent();
     expect(event).toMatchObject({ entityType: "comment_rule", entityId: String(rule.id), eventType: "COMMENT_RULE_DELETED" });
-    expect(event.payload).not.toContain("robotics");
+    expect(JSON.parse(event.payload ?? "{}")).toEqual({ budgetOwnerId: 9 });
     expect(await db.transactionCommentRule.count()).toBe(0);
   });
 

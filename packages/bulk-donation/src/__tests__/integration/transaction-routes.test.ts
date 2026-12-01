@@ -67,7 +67,7 @@ describeDb("assigning an owner", () => {
     expect(await db.transaction.findUniqueOrThrow({ where: { id: tx.id } })).toMatchObject({ budgetOwnerId: 201, budgetOwnerAssignedByUserId: 1 });
     const [event] = await db.workflowEvent.findMany({ where: { orgId, eventType: "OWNER_ASSIGNED" } });
     expect(event).toMatchObject({ entityId: String(tx.id), actorUserId: 1, correlationId: "corr-tx-1" });
-    expect(JSON.parse(event.payload ?? "{}")).toMatchObject({ ownerId: 201, viaCommentRule: false });
+    expect(JSON.parse(event.payload ?? "{}")).toMatchObject({ budgetOwnerId: 201, viaCommentRule: false });
     expect(await db.transactionCommentRule.count()).toBe(0);
   });
 
