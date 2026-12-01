@@ -82,7 +82,7 @@ function written() {
 beforeEach(() => {
     jest.clearAllMocks();
     mockSession.mockResolvedValue({ user: { id: ME } });
-    householdLeadship.mockResolvedValue({ householdId: 10, canManage: false });
+    householdLeadship.mockResolvedValue({ householdId: 10, isLead: false });
     tx.person.update.mockImplementation(({ where }) => Promise.resolve({ id: where.id }));
 });
 
@@ -99,8 +99,8 @@ describe("PATCH /api/household/member — youth self-edit", () => {
         expect(tx.person.update).not.toHaveBeenCalled();
     });
 
-    it("refuses a youth who can manage the household, as a lead or sysadmin can", async () => {
-        householdLeadship.mockResolvedValue({ householdId: 10, canManage: true });
+    it("refuses a youth who leads the household", async () => {
+        householdLeadship.mockResolvedValue({ householdId: 10, isLead: true });
         findPerson.mockResolvedValue(person(ME, YOUTH_DOB));
         const res = await patch({ personId: ME, phone: "5125551234" });
         expect(res.status).toBe(403);
@@ -121,7 +121,7 @@ describe("PATCH /api/household/member — youth self-edit", () => {
     });
 
     it("lets a lead edit a child's non-age field, leaving the age fields alone", async () => {
-        householdLeadship.mockResolvedValue({ householdId: 10, canManage: true });
+        householdLeadship.mockResolvedValue({ householdId: 10, isLead: true });
         findPerson.mockResolvedValue(person(CHILD, YOUTH_DOB));
         const res = await patch({ personId: CHILD, allergies: "peanuts" });
         expect(res.status).toBe(200);
@@ -131,7 +131,7 @@ describe("PATCH /api/household/member — youth self-edit", () => {
     });
 
     it("stores no declaration beside a date already on file", async () => {
-        householdLeadship.mockResolvedValue({ householdId: 10, canManage: true });
+        householdLeadship.mockResolvedValue({ householdId: 10, isLead: true });
         findPerson.mockResolvedValue(person(CHILD, YOUTH_DOB));
         const res = await patch({ personId: CHILD, over25: true });
         expect(res.status).toBe(200);
@@ -142,7 +142,7 @@ describe("PATCH /api/household/member — youth self-edit", () => {
 
 describe("PATCH /api/household/member — declaring someone over 25", () => {
     beforeEach(() => {
-        householdLeadship.mockResolvedValue({ householdId: 10, canManage: true });
+        householdLeadship.mockResolvedValue({ householdId: 10, isLead: true });
     });
 
     it.each([[""], [null]])("refuses replacing an under-18 date with a declaration (dob %j), writing nothing", async (dob) => {

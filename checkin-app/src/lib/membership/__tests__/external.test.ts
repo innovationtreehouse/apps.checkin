@@ -410,8 +410,11 @@ describe('getOrCreateContractSigningUrl', () => {
         await expect(getOrCreateContractSigningUrl(1)).rejects.toMatchObject({ code: 'no_household' });
     });
 
-    it('not_lead when the caller is not a household lead and not a sysadmin', async () => {
-        prisma.person.findUnique.mockResolvedValue({ ...leadUser, isHouseholdLead: false });
+    it.each([
+        ['a member', false],
+        ['a sysadmin', true],
+    ])('not_lead when the caller is %s who is not a household lead', async (_label, isSysadmin) => {
+        prisma.person.findUnique.mockResolvedValue({ ...leadUser, isHouseholdLead: false, isSysadmin });
         prisma.orgMembershipProcess.findFirst.mockResolvedValue(null); // no PERSON_AGREEMENT of their own
         await expect(getOrCreateContractSigningUrl(1)).rejects.toMatchObject({ code: 'not_lead' });
     });

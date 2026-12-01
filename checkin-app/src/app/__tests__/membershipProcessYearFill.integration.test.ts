@@ -30,8 +30,9 @@ function fillStatements(): string[] {
     return afterStart
         .slice(afterStart.indexOf('\n') + 1)
         .split('-- <<< YEAR FILL END')[0]
+        .replace(/^\s*--.*$/gm, '')
         .split(';')
-        .map((statement) => statement.replace(/^\s*--.*$/gm, '').trim())
+        .map((statement) => statement.trim())
         .filter(Boolean);
 }
 

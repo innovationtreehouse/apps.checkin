@@ -60,16 +60,27 @@ export const AGREEMENT_OWED_WHERE = {
 } satisfies Prisma.PersonWhereInput;
 
 /**
+ * The year an agreement stored without one is for: 2026-2027, the fixed year the owner gave
+ * agreements the previous release opens during this release's deploy.
+ */
+export const UNSTAMPED_AGREEMENT_YEAR = 2026;
+
+/** An agreement's year, reading one stored without a year as {@link UNSTAMPED_AGREEMENT_YEAR}. */
+export const agreementYear = (membershipYear: number | null): number => membershipYear ?? UNSTAMPED_AGREEMENT_YEAR;
+
+/**
  * Already handled for membership year `year`: an obligation still in flight (from any year,
  * since an unsigned one is no reason to open a second), or one signed or closed for `year`.
  */
 export function agreementHandledForYearWhere(personId: number, year: number) {
+    const settled = { in: ["ACTIVE" as const, "ARCHIVED" as const] };
     return {
         kind: "PERSON_AGREEMENT" as const,
         subjectPersonId: personId,
         OR: [
             { status: "PENDING_EXTERNAL_ACTION" as const },
-            { status: { in: ["ACTIVE" as const, "ARCHIVED" as const] }, membershipYear: year },
+            { status: settled, membershipYear: year },
+            ...(year === UNSTAMPED_AGREEMENT_YEAR ? [{ status: settled, membershipYear: null }] : []),
         ],
     };
 }

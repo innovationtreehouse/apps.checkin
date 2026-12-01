@@ -11,6 +11,7 @@ import { PATCH } from '@/app/api/membership/intake/route';
 import { POST as SUBMIT } from '@/app/api/membership/intake/submit/route';
 import { createRenewalProcess, beginRenewal } from '@/lib/membership/renewal';
 import prisma from '@/lib/prisma';
+import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
 
@@ -51,8 +52,11 @@ describe('Membership Intake API', () => {
         await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
     }
 
+    let restoreBoardSettings: () => Promise<void> = async () => {};
+
     beforeAll(async () => {
         await wipe();
+        restoreBoardSettings = await setMembershipYearBoundary();
 
         const lead = await prisma.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'Lead Parent', household: { create: { name: 'Intake Flow HH' } } },
@@ -79,6 +83,7 @@ describe('Membership Intake API', () => {
 
     afterAll(async () => {
         await wipe();
+        await restoreBoardSettings();
         await prisma.$disconnect();
     });
 

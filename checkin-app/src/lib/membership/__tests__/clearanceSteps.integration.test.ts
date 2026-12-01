@@ -85,7 +85,7 @@ describe('a failed step after a clearance', () => {
         jest.mocked(openPersonBgForNewMember).mockClear();
         await retryClearanceStep({ id: String(appId), step: 'person agreement trigger' });
 
-        expect(openPersonAgreementForNewMember).toHaveBeenLastCalledWith(householdId, row.failedAt);
+        expect(openPersonAgreementForNewMember).toHaveBeenLastCalledWith(householdId, appId, row.failedAt);
         expect(openPersonBgForNewMember).not.toHaveBeenCalled();
         expect(await stuckRows(appId)).toEqual([]);
         await expect(retryClearanceStep({ id: String(appId), step: 'person agreement trigger' })).rejects.toMatchObject({ status: 404 });
@@ -114,7 +114,7 @@ describe('a failed step after a clearance', () => {
         const [row] = await stuckRows(appId);
         expect(await stuckRows(appId)).toHaveLength(1);
         expect(row).toMatchObject({ step: 'PERSON_BG_TRIGGER', error: 'database went away' });
-        expect(openPersonAgreementForNewMember).toHaveBeenLastCalledWith(householdId, row.failedAt);
+        expect(openPersonAgreementForNewMember).toHaveBeenLastCalledWith(householdId, appId, row.failedAt);
 
         await retryClearanceStep({ id: String(appId), step: 'person background-check trigger' });
 

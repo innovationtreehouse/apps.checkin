@@ -36,7 +36,7 @@ SET "membershipYear" = 2026
 WHERE kind IN ('INITIAL', 'RENEWAL') AND "paidAt" IS NULL AND "membershipYear" IS NULL;
 
 -- Existing agreements, by the owner's fixed cutoff: signed on or after July 15, 2026 on the
--- org's calendar day is 2026-2027, signed earlier is 2025-2026; still open is 2026-2027;
+-- org's calendar day is 2026-2027, signed earlier is 2025-2026, still open is 2026-2027,
 -- closed unsigned is 2025-2026.
 UPDATE "OrgMembershipProcess" o
 SET "membershipYear" = CASE WHEN (((o."contractSignedAt" AT TIME ZONE 'UTC') AT TIME ZONE a.timezone)::date) < DATE '2026-07-15' THEN 2025 ELSE 2026 END

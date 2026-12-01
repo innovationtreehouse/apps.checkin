@@ -1323,9 +1323,8 @@ defineRoute({
 // Any session is admitted, a caller with no household included (household null);
 // every sensitive field is gated to the caller's own household. A peer's
 // background-check status reaches only that person and a lead of their household
-// (their_own / led_households on HouseholdPeerBgStatus). A sysadmin counts as a
-// lead of their own household (householdLeadship's canManage), so a non-lead
-// sysadmin member reads it there too.
+// (their_own / led_households on HouseholdPeerBgStatus). A sysadmin who is not a
+// lead of the household does not read it.
 defineRoute({
     endpoint: 'GET /api/household',
     authorize: 'authenticated',
@@ -1639,11 +1638,9 @@ defineRoute({
 
 // The caller's household emergency contacts, for the lead who manages them.
 // Any session is admitted; the handler answers only a lead of the caller's
-// household or a sysadmin in it (leadHousehold). The view matches that: a lead
-// and a sysadmin see their own household's contacts, and anyone else is
-// granted nothing, so every row reads as absent.
-const LEAD_CONTACTS_TOKENS = ['their_households:personal', 'their_households:internal', 'public'] as const;
-
+// household (leadHousehold). The view matches that: a lead sees their own
+// household's contacts, and anyone else, a sysadmin who is not a lead included,
+// is granted nothing, so every row reads as absent.
 defineRoute({
     endpoint: 'GET /api/household/emergency-contacts',
     authorize: 'authenticated',
@@ -1651,8 +1648,7 @@ defineRoute({
     // Bag: { LeadEmergencyContact }.
     returns: ['LeadEmergencyContact'],
     orderedView: [
-        ['householdLead', LEAD_CONTACTS_TOKENS],
-        ['isSysadmin',    LEAD_CONTACTS_TOKENS],
+        ['householdLead', ['their_households:personal', 'their_households:internal', 'public']],
     ],
 });
 

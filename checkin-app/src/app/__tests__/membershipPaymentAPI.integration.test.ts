@@ -20,12 +20,20 @@ import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+// The checkout asks Shopify whether the year's variant still sells; the store here is a stand-in.
+jest.mock('@/lib/shopify/products', () => ({ ...jest.requireActual('@/lib/shopify/products'), variantSaleState: jest.fn().mockResolvedValue('sellable') }));
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
 }));
 
 const TAG = 'payment-test';
+
+/** The live membership year, a year a Board certify here may record. */
+async function liveYearNow(): Promise<number | null> {
+    const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
+    return liveMembershipYear(settings?.orgMembershipYearBoundary, new Date());
+}
 const WEBHOOK_SECRET = 'shopify-test-secret';
 const STORE_DOMAIN = 'shop.example';
 const VARIANT_ID = '4567';
@@ -273,7 +281,7 @@ describe('Membership payment API', () => {
         const bg = await makeProc('Bg', false);
         await prisma.orgMembershipProcess.update({ where: { id: bg.processId }, data: { status: 'PENDING_BG_REVIEW' } });
 
-        const res = await CERTIFY(new Request('http://localhost:4000/x', { method: 'POST', body: JSON.stringify({ processId: bg.processId, reason: 'Board approved' }) }) as never);
+        const res = await CERTIFY(new Request('http://localhost:4000/x', { method: 'POST', body: JSON.stringify({ processId: bg.processId, reason: 'Board approved', year: await liveYearNow() }) }) as never);
         expect(res.status).toBe(409);
         expect((await res.json()).code).toBe('wrong_phase');
 
@@ -287,7 +295,7 @@ describe('Membership payment API', () => {
 
     it('certify on a non-existent process returns 404', async () => {
         asBoard(boardId);
-        const res = await CERTIFY(new Request('http://localhost:4000/x', { method: 'POST', body: JSON.stringify({ processId: 999999999, reason: 'Board approved' }) }) as never);
+        const res = await CERTIFY(new Request('http://localhost:4000/x', { method: 'POST', body: JSON.stringify({ processId: 999999999, reason: 'Board approved', year: await liveYearNow() }) }) as never);
         expect(res.status).toBe(404);
         expect((await res.json()).code).toBe('not_found');
     });

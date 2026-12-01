@@ -78,6 +78,8 @@ describe('Membership payment-plan routes', () => {
                 contractSignedAt: new Date(),
                 bgClearedAt: new Date(),
                 isPaymentPlanRequested: opts.requested,
+                // Approval certifies the request's stored year and refuses one without it.
+                paymentPlanYear: opts.requested ? new Date().getUTCFullYear() : null,
             },
         });
         return { householdId: hh.id, orgMembershipId: m.id, processId: p.id, personId };

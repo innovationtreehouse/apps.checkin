@@ -12,6 +12,7 @@ import { PageLoader } from "@/components/ui/PageLoader";
 import { useStatusFilter } from "@/components/StatusFilter";
 import { applicationYear, grantableYears, membershipYearEnded, membershipYearLabel, reopenYearRefusal } from "@/lib/programYear";
 import { useMembershipYearBoundary, YearBoundaryError } from "@/app/program-ops/ProgramYearField";
+import { useOrgTime } from "@/components/TimezoneProvider";
 import { NOT_RENEWING, processLabel, statusLabel, type ProcessRow } from "./applicationRows";
 import { ApplicationCard, applicationAnchor, type ApplicationActions } from "./ApplicationCard";
 import { ApplicationsLegend } from "./ApplicationsLegend";
@@ -46,11 +47,12 @@ function ApplicationsBoard() {
   const [certifyAcknowledged, setCertifyAcknowledged] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const yearBoundary = useMembershipYearBoundary(true);
+  const { today: orgToday } = useOrgTime();
   const boundary = yearBoundary.boundary;
   // Mirrors the server's Reopen year refusals; the server stays the enforcement.
   const yearRefusal = (r: ProcessRow) => {
-    if (r.kind !== "PERSON_AGREEMENT") return reopenYearRefusal(r.kind, applicationYear(r, boundary), boundary, new Date());
-    return r.membershipYear !== null && boundary && membershipYearEnded(r.membershipYear, boundary, new Date())
+    if (r.kind !== "PERSON_AGREEMENT") return reopenYearRefusal(r.kind, applicationYear(r, boundary), boundary, orgToday());
+    return r.membershipYear !== null && boundary && membershipYearEnded(r.membershipYear, boundary, orgToday())
       ? `This agreement is for ${membershipYearLabel(r.membershipYear)}, which has ended, so it can't be reopened.`
       : null;
   };
@@ -230,7 +232,7 @@ function ApplicationsBoard() {
         onClose={closeCertify}
         reason={certifyReason}
         onReasonChange={setCertifyReason}
-        years={grantableYears(boundary, new Date())}
+        years={grantableYears(boundary, orgToday())}
         year={certifyYear}
         onYearChange={(y) => { setCertifyYear(y); setCertifyAcknowledged(false); }}
         appliedFor={certifyRow ? applicationYear(certifyRow, boundary) : null}

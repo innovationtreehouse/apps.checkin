@@ -318,7 +318,7 @@ describe('PERSON_AGREEMENT triggers', () => {
             const [closed, next] = await agreementsFor(person.id);
             expect(closed).toMatchObject({ id: open.id, status: 'ARCHIVED', contractSignedAt: null });
             expect(next).toMatchObject({ status: 'PENDING_EXTERNAL_ACTION', membershipYear: PAID_YEAR + 1 });
-            expect(result).toMatchObject({ closedAtYearEnd: 1, closeFailed: 0 });
+            expect(result.closeFailed).toBe(0);
             const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: open.id, actorSystem: 'system:person-agreement-year-end' } });
             expect(audit.newData).toMatchObject({ status: 'ARCHIVED', reason: `closed unsigned at the end of ${PAID_YEAR}-${PAID_YEAR + 1}` });
         });

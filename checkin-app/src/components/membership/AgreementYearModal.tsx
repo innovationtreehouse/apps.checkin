@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button, Group, Modal, Select, Text } from "@mantine/core";
 import { grantableYears } from "@/lib/programYear";
 import { useMembershipYearBoundary, YearBoundaryError } from "@/app/program-ops/ProgramYearField";
+import { useOrgTime } from "@/components/TimezoneProvider";
 
 /**
  * The Board names the membership year an individual agreement it opens is for. No year is
@@ -15,6 +16,7 @@ export function AgreementYearModal({ opened, onClose, onConfirm }: {
   onConfirm: (year: number) => void;
 }) {
   const load = useMembershipYearBoundary(opened);
+  const { today } = useOrgTime();
   const [year, setYear] = useState<number | null>(null);
   const close = () => { setYear(null); onClose(); };
   const confirm = () => {
@@ -28,7 +30,7 @@ export function AgreementYearModal({ opened, onClose, onConfirm }: {
       <Select
         label="Membership year this agreement is for"
         placeholder="Choose a year"
-        data={grantableYears(load.boundary, new Date()).map((y) => ({ value: String(y.year), label: y.label }))}
+        data={grantableYears(load.boundary, today()).map((y) => ({ value: String(y.year), label: y.label }))}
         value={year === null ? null : String(year)}
         onChange={(v) => setYear(v === null ? null : Number(v))}
         mb="lg"
