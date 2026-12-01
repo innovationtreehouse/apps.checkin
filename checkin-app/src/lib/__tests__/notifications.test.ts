@@ -25,10 +25,11 @@ const mockFindMany = (prisma as unknown as { person: { findMany: jest.Mock } }).
 describe('sendNotification return contract', () => {
     beforeEach(() => jest.clearAllMocks());
 
-    it('returns true and sends nothing when email is disabled (no forever-retry)', async () => {
+    it('sends despite a stored all-email switch, which no longer exists', async () => {
         mockFindUnique.mockResolvedValue({ email: 'a@b.com', name: 'A', notificationSettings: { email: false } });
+        mockSendEmail.mockResolvedValue(true);
         await expect(sendNotification(1, 'PROGRAM_ENROLLMENT', { programName: 'Robotics' })).resolves.toBe(true);
-        expect(mockSendEmail).not.toHaveBeenCalled();
+        expect(mockSendEmail).toHaveBeenCalledTimes(1);
     });
 
     it('returns sendEmail boolean when enabled', async () => {
@@ -90,16 +91,16 @@ describe('notifyNewProgramAnnounced opt-in filtering', () => {
             { id: 2, email: 'def@b.com', name: 'Def', notificationSettings: {} },            // default ON
             { id: 3, email: 'null@b.com', name: 'Null', notificationSettings: null },        // default ON
             { id: 4, email: 'out@b.com', name: 'Out', notificationSettings: { notifyNewPrograms: false } },
-            { id: 5, email: 'noemail@b.com', name: 'NoE', notificationSettings: { email: false } },
+            { id: 5, email: 'master@b.com', name: 'Master', notificationSettings: { email: false } }, // no all-email switch
             { id: 6, email: '', name: 'Empty', notificationSettings: {} },                   // empty address
         ]);
         mockIsActiveOrgMemberThrough.mockResolvedValue(true);
 
         await notifyNewProgramAnnounced(program);
 
-        expect(mockSendEmail).toHaveBeenCalledTimes(3);
+        expect(mockSendEmail).toHaveBeenCalledTimes(4);
         const recipients = mockSendEmail.mock.calls.map(c => c[0]);
-        expect(recipients).toEqual(['in@b.com', 'def@b.com', 'null@b.com']);
+        expect(recipients).toEqual(['in@b.com', 'def@b.com', 'null@b.com', 'master@b.com']);
     });
 
     it('excludes a prefs-passing person whose coverage does not extend through the program', async () => {
