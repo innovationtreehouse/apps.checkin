@@ -154,10 +154,6 @@ model Person {
   /// @sensitivity:personal
   notificationSettings Json?
 
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:personal
-  emailSuppressed Boolean @default(false) @ignore
-
   /// @sensitivity:public
   householdId Int
   household   Household @relation(fields: [householdId], references: [id])
@@ -873,27 +869,6 @@ model BoardSettings {
   /// The background-check reviewers' group address: applications awaiting review.
   /// @sensitivity:internal
   bgReviewerEmailAddress     String?
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:internal
-  scholarshipAckSubject String? @ignore
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:internal
-  scholarshipAckMembershipBody String? @ignore
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:internal
-  scholarshipAckProgramBody String? @ignore
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:internal
-  outreachOpeningSubject String? @ignore
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:internal
-  outreachOpeningBody String? @ignore
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:internal
-  outreachReminderSubject String? @ignore
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:internal
-  outreachReminderBody String? @ignore
   /// @sensitivity:internal
   shopifyOrgMembershipProductId String?
   /// @sensitivity:internal
