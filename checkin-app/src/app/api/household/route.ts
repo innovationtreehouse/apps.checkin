@@ -60,10 +60,14 @@ export const GET = handler('GET /api/household', async ({ auth }) => {
         membership.notRenewingYear = null;
     }
 
+    const callerId = auth.user.id;
+    const callerIsLead = user.household?.householdMembers.some((m) => m.id === callerId && m.isHouseholdLead) ?? false;
     const household = user.household && {
         ...user.household,
         // Only the lock's boolean leaves; its inputs are internal-tier.
         householdMembers: user.household.householdMembers.map((m) => {
+            // A member who is not a lead sees only the others' names, never their details.
+            if (!callerIsLead && m.id !== callerId) return peerNameOnly(m);
             const {
                 _count, budgetOwnersOwned, budgetOwnerTreasurerships, instancesLed,
                 household: _household, lastBackgroundCheck, canAccessStaging, ...peer
@@ -86,6 +90,10 @@ export const GET = handler('GET /api/household', async ({ auth }) => {
 
     return { HouseholdPage: { household, boardReplyTo: replyTo?.[0] ?? null, validUntil } };
 });
+
+function peerNameOnly(m: { id: number; householdId: number | null; name: string | null; nickname: string | null; isHouseholdLead: boolean }) {
+    return { id: m.id, householdId: m.householdId, name: m.name, nickname: m.nickname, isHouseholdLead: m.isHouseholdLead };
+}
 
 export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
     if (auth.type !== 'session') throw unauthorized();

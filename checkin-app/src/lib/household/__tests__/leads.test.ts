@@ -7,7 +7,7 @@
  */
 
 import prisma from "@/lib/prisma";
-import { householdLeadsWhere, leadHousehold, leadMembersWhere } from "@/lib/household/leads";
+import { householdLeadship, householdLeadsWhere, leadHousehold, leadMembersWhere } from "@/lib/household/leads";
 
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
@@ -39,6 +39,20 @@ test("a non-lead gets the {error,status} 403 object", async () => {
         error: "Only household leads can manage emergency contacts.",
         status: 403,
     });
+});
+
+test("a sysadmin who is a member but not a lead gets the {error,status} 403 object", async () => {
+    mockFind.mockResolvedValue({ id: 4, householdId: 42, isSysadmin: true, isHouseholdLead: false });
+    expect(await leadHousehold(4)).toEqual({
+        error: "Only household leads can manage emergency contacts.",
+        status: 403,
+    });
+});
+
+test("householdLeadship: a sysadmin who is not a lead cannot manage their household", async () => {
+    mockFind.mockResolvedValue({ householdId: 42, isHouseholdLead: false });
+    expect(await householdLeadship(4)).toEqual({ householdId: 42, isLead: false, canManage: false });
+    expect(mockFind).toHaveBeenCalledWith({ where: { id: 4 }, select: { householdId: true, isHouseholdLead: true } });
 });
 
 test("no household gets the {error,status} 400 object", async () => {

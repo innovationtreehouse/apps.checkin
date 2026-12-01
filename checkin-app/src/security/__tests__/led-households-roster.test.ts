@@ -4,12 +4,10 @@
 /**
  * led_households roster resolves from the DB, not the JWT claim.
  *
- * The write authz (visitSubject → householdLeadship, DB, sysadmin-inclusive)
- * and the view roster (buildCallerContext → ctx.ledHouseholdMemberIds) must
+ * The write authz (visitSubject → householdLeadship, DB) and the view roster (buildCallerContext → ctx.ledHouseholdMemberIds) must
  * read the SAME predicate, or a write lands while the response is stripped of
  * its `personal` fields (arrivedAt/departedAt). The `auth.user.householdLead`
- * session claim cannot stand in for it: it has no sysadmin leg and goes stale,
- * so it is strictly narrower than canManage.
+ * session claim cannot stand in for it: it goes stale when a lead is promoted.
  *
  * These pin the roster prefetch (the transitive path that feeds led_households)
  * against buildCallerContext directly, since the hand-built CallerContext in
@@ -70,27 +68,22 @@ function mockDb(row: { isHouseholdLead: boolean; isSysadmin: boolean } | null) {
 }
 
 describe('ledHouseholdMemberIds prefetch reads canManage from the DB', () => {
-    it('populates the roster for a sysadmin who is NOT a household lead', async () => {
-        // The sysadmin override makes canManage true even
-        // though isHouseholdLead is false, so the roster — and led_households —
-        // must resolve for their own household.
+    it('leaves the roster empty for a sysadmin who is NOT a household lead', async () => {
+        // In their own household a sysadmin is an ordinary member.
         const { findUnique, findMany } = mockDb({ isHouseholdLead: false, isSysadmin: true });
 
         const ctx = await buildCallerContext(sessionAuth(5, false), LED_ONLY);
 
         expect(findUnique).toHaveBeenCalledWith({
             where: { id: 5 },
-            select: { householdId: true, isHouseholdLead: true, isSysadmin: true },
+            select: { householdId: true, isHouseholdLead: true },
         });
-        expect(findMany).toHaveBeenCalledWith({
-            where: { householdId: 2 },
-            select: { id: true },
-        });
-        expect([...ctx.ledHouseholdMemberIds].sort()).toEqual([5, 6, 9]);
+        expect(findMany).not.toHaveBeenCalled();
+        expect(ctx.ledHouseholdMemberIds.size).toBe(0);
 
         const out = stripValue('Visit', memberVisit, VIEW, ctx) as Record<string, unknown>;
-        expect(out.arrivedAt).toEqual(memberVisit.arrivedAt);
-        expect(out.departedAt).toEqual(memberVisit.departedAt);
+        expect(out).not.toHaveProperty('arrivedAt');
+        expect(out).not.toHaveProperty('departedAt');
     });
 
     it('leaves the roster empty for a genuine non-lead household member', async () => {

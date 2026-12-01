@@ -20,7 +20,6 @@ import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/members
 import { canonicalizeEmail } from "@/lib/emailNormalize";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { EMAIL_IN_USE_REFUSAL, isBadEmailChange, isEmailInUseError } from "@/lib/household/emailInUse";
-import { refuseSelfGrant } from "@/lib/membership/selfGrantGuard";
 import { trustStatus } from "@/lib/roles";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
@@ -68,7 +67,7 @@ export const PATCH = withAuth(
             }
             const householdId = hh.householdId;
 
-            // Leads/sysadmins edit anyone; anyone may edit their own record.
+            // A lead edits anyone; anyone may edit their own record.
             if (!hh.canManage && personId !== userId) {
                 return apiError("Only household leads can edit household members", 403);
             }
@@ -96,18 +95,6 @@ export const PATCH = withAuth(
             }
             if (changesAge(age, targetHouseholdMember) && !(await setsHouseholdAges(prisma, userId, householdId))) {
                 return apiError(AGE_LEAD_ONLY_REFUSAL, 403);
-            }
-
-            // A sysadmin manages their own household without leading it, so making
-            // someone its lead that way is a grant to their own household.
-            if (isLead === true && personId !== userId && !targetHouseholdMember.isHouseholdLead) {
-                const actor = await prisma.person.findUnique({ where: { id: userId }, select: { isHouseholdLead: true } });
-                if (!actor?.isHouseholdLead && await refuseSelfGrant(prisma, userId, { personId, householdId }, {
-                    table: "Person",
-                    attempted: { isHouseholdLead: true },
-                })) {
-                    return apiError("Only a lead of this household can make someone else its lead.", 403);
-                }
             }
 
             // A linked sign-in's email is its sign-in address; only the board changes it.

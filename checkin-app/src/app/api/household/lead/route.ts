@@ -45,10 +45,10 @@ export const POST = withAuth(
             }
             const targetHouseholdId = targetMember.householdId;
 
-            // Board members and sysadmins can set a lead on ANY household (e.g. fixing
-            // a leadless household imported without a primary contact). A regular
-            // household lead can only promote within their own household.
-            const isPrivileged = !!user?.isSysadmin || !!user?.isBoardMember;
+            // Board members can set a lead on any household, and sysadmins on any but
+            // their own (e.g. fixing a leadless household imported without a primary
+            // contact). A regular household lead can only promote within their own household.
+            const isPrivileged = !!user?.isBoardMember || (!!user?.isSysadmin && user.householdId !== targetHouseholdId);
             const isLeadOfTarget = !!user?.isHouseholdLead && user.householdId === targetHouseholdId;
             if (!isPrivileged && !isLeadOfTarget) {
                 return apiError("Only household leads, board members, or sysadmins can promote household members", 403);
@@ -144,10 +144,9 @@ export const DELETE = withAuth(
                 return apiError("This person has no household", 400);
             }
 
-            // Board members and sysadmins can remove a lead from ANY household — the
-            // mirror of the promote path in POST. A regular household lead can only
-            // remove leads within their own household.
-            const isPrivileged = !!user?.isSysadmin || !!user?.isBoardMember;
+            // The mirror of the promote path in POST: board members on any household,
+            // sysadmins on any but their own, a regular lead only within their own.
+            const isPrivileged = !!user?.isBoardMember || (!!user?.isSysadmin && user.householdId !== targetHouseholdId);
             const isLeadOfTarget = !!user?.isHouseholdLead && user.householdId === targetHouseholdId;
             if (!isPrivileged && !isLeadOfTarget) {
                 return apiError("Only household leads, board members, or sysadmins can remove leads", 403);
