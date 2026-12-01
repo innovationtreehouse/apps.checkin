@@ -854,12 +854,6 @@ model BoardSettings {
   /// go to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
-  /// @deprecated Unread and unwritten; scholarship requests go to financeAlertEmailAddress.
-  /// @sensitivity:internal
-  scholarshipNotifyEmail     String?
-  /// @deprecated Unread and unwritten; finance alerts go to financeAlertEmailAddress.
-  /// @sensitivity:internal
-  alertEmailAddress          String?
   /// The Board's group address. @sensitivity:internal
   boardEmailAddress          String?
   /// The address members see for finance questions. @sensitivity:public
