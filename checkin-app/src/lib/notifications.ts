@@ -151,7 +151,7 @@ export async function sendCheckinNotifications(participantId: number, type: 'che
         // 1. Send receipt to the participant themselves if they opted in
         const settings = participant.notificationSettings as unknown as Record<string, boolean>;
         if (settings?.emailCheckinReceipts && participant.email) {
-            emailPromises.push(sendTemplated('checkin.receipt', participant.email, {
+            emailPromises.push(sendTemplated('checkin.visit', participant.email, {
                 name,
                 emoji,
                 visitWord: type === 'checkin' ? 'Started' : 'Ended',
