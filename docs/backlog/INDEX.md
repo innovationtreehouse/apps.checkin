@@ -249,8 +249,6 @@ Not dropped (they're valid), not backlog (no plan to build). Revisit only if pri
 | **SA2** — wipe polluted blanket background-check data | Obsolete: no pre-import polluted rows remain. The live per-adult stamp defect shipped separately (#1470). |
 | **"Supplier affirmation"** slice of background-check automation | Not a real feature: the background-check supplier is PDF-only, with no API to affirm against. |
 
-Pending an owner question (whether archiving takes a household off the newsletter), this entry stays as it was:
-
 **Household archive — SHIPPED, removed from buckets:** **M4** archive family (#1228) · **M19** archived households hidden from active views (#1232). The Board archives and unarchives a household, and a member's sign-in unarchives it unless its membership is denied; archiving is refused while anything still ties it to the organisation, and an archived household refuses every change. The owner's rulings superseded the interview's two-state model (invalid/duplicate vs idle/aged-out, self-reactivation) and list unsubscribe on archive.
 
 ## Epics (span buckets)
