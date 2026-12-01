@@ -535,12 +535,30 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
 
     describe('under a real membership-year boundary', () => {
         const BOUNDARY = new Date(Date.UTC(2000, 8, 1));
-        const liveYear = liveMembershipYear(BOUNDARY, new Date())!;
+        const NOW = new Date('2026-10-15T12:00:00.000Z');
+        const liveYear = liveMembershipYear(BOUNDARY, NOW)!;
+
+        // Date faked only (timers real) so Prisma's pg pool keeps working.
+        beforeEach(() => {
+            jest.useFakeTimers({
+                doNotFake: [
+                    'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+                    'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask',
+                    'requestAnimationFrame', 'cancelAnimationFrame', 'hrtime', 'performance',
+                ],
+                now: NOW,
+            });
+        });
+
+        afterEach(() => {
+            jest.useRealTimers();
+        });
 
         // The program sells the live year, so its member pricing must be covered
         // through the boundary that closes that year.
         async function payWithMemberCode(paidForYear: number) {
             await setPending(p1);
+            const { appliesToYear: fixtureYear } = await prisma.program.findUniqueOrThrow({ where: { id: programId }, select: { appliesToYear: true } });
             await prisma.boardSettings.update({ where: { id: 1 }, data: { orgMembershipYearBoundary: BOUNDARY } });
             await prisma.program.update({ where: { id: programId }, data: { appliesToYear: liveYear } });
             const membership = await prisma.orgMembership.create({ data: { householdId: h1, status: 'ACTIVE' } });
@@ -558,7 +576,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
                 await prisma.paymentException.deleteMany({ where: { shopifyOrderId: '555' } });
                 await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: membership.id } });
                 await prisma.orgMembership.delete({ where: { id: membership.id } });
-                await prisma.program.update({ where: { id: programId }, data: { appliesToYear: 2026 } });
+                await prisma.program.update({ where: { id: programId }, data: { appliesToYear: fixtureYear } });
             }
         }
 

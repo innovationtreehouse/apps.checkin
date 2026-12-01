@@ -251,6 +251,8 @@ ends the run, and the rest wait for the next run. A throttled
 Any other failed post, whatever its cause, leaves the expense at `NEEDS_FINANCE`, stuck.
 `qbFirstFailedAt` keeps the first failure's time and `qbLastError` the latest error;
 a refusal's error is "QuickBooks refused: code N (request R)", never the fault text.
+The fault text goes to `qbFaultText` alone, a `finance`-tier column that only finance's
+view of the expense page receives; it is never logged or put in a note or audit row.
 The drain never retries a stuck expense and never stops on a failure: an outage
 leaves every expense it reached stuck. Finance's retry, or Retry on the Problems list
 (`retryStuckItem`), runs the post once; the claim and the key lookup make it safe to
@@ -372,9 +374,31 @@ final request body.
 `CapitalAsset` is this app's record of fixed-asset numbers, and it stays in expense's
 database. The poster sends no asset number to QuickBooks.
 
-Setting a capital line's depreciation cycle mints one row per unit, numbered as the
-highest existing `ITFA` number plus one; a line that already has rows mints none. A
-donated capital line does the same through `donatedCapitalService`. Historical
-numbers load through the finance seed route with `seeded: true`. A number already on
-the register is skipped, and `(orgId, assetNumber)` is unique, which also settles two
-mints racing for one number.
+Capital is a decision on the line it is about: an expense line, or a gift line in
+bulk-donation. Both take the same two steps, designate each line, then set each
+capital line's period and owner, through one module, `services/capitalReview.ts`,
+written against a `CapitalLineStore`. The expense binds the store to its lines, its
+audit log and its state; bulk-donation binds it to the gift's lines and its workflow
+events. Whether a record goes to review at all is `classifyCapital`, run on an
+expense as it reaches capital review and on a gift at accept
+(`giftCapitalReviewNeeded`). Capital steps open only once the record can no longer
+be sent back or withdrawn, so nothing in the app undoes an asset.
+
+`lib/capital-register.ts` is the only code that adds assets, and assets are only
+ever added:
+
+- `registerAssets` mints one row per unit, each linked to its source line
+  (`sourceKind`, the expense line or the gift line, and `unitIndex`). A repeat for
+  the same line returns the same numbers. Each mint writes a
+  `capital_asset_registered` org audit row.
+- The next number comes from `CapitalAssetSequence`, one row per org holding the
+  highest number ever issued, locked for the transaction, so concurrent mints
+  serialise and a number is never issued twice.
+- An expense registers inside its period step's transaction. A gift's period step
+  commits on the gift's side; the in-kind drain then calls
+  `registerGiftLineAssets` and stamps the gift line, and the gift does not book
+  until every capital line is stamped.
+- Historical numbers load through the finance seed route with `seeded: true` and
+  raise the high-water mark. Seeding a number the app already issued, or one
+  seeded with different details, is refused. A backfilled expense's capital line
+  is only linked to seeded rows (`linkAssets`), never given a new number.

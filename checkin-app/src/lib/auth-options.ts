@@ -13,7 +13,7 @@ import { evaluateMint, type MintMode } from "@/lib/impersonation";
 import { recordLedger } from "@/lib/dev/ledger";
 import { assignParticipantClaims } from "@/lib/authClaims";
 import { ROLE_FLAGS, setRoleFlag, trustStatus } from "@/lib/roles";
-import { addHouseholdLead } from "@/lib/household/leads";
+import { addFoundingHouseholdLead } from "@/lib/household/leads";
 import { householdWithMembership } from "@/lib/household/archived";
 import { unarchiveOnSignIn } from "@/lib/household/archiveAction";
 import { withAuroraResumeRetry } from "@/lib/auroraResumeRetry";
@@ -99,7 +99,7 @@ export async function createParticipantWithHousehold(data: {
                 name: nameWrite(data.name) ?? nameWrite(data.email?.split("@")[0]) ?? "Member",
             },
         });
-        await addHouseholdLead(tx, household.id, participant.id);
+        await addFoundingHouseholdLead(tx, household.id, participant.id);
         return participant;
     });
 }

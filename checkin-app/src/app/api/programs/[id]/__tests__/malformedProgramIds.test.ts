@@ -18,6 +18,7 @@ jest.mock("@/lib/prisma", () => ({
         program: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() },
         programParticipant: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
         programVolunteer: { findMany: jest.fn().mockResolvedValue([]) },
+        programAdministrator: { findMany: jest.fn().mockResolvedValue([]) },
         visit: { findMany: jest.fn().mockResolvedValue([]) },
         person: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     },

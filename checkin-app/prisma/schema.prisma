@@ -98,6 +98,7 @@ enum ProgramParticipantStatus {
   PENDING
   ACTIVE
   WITHDRAWN
+  RESERVED // a leader holds the seat; the family has not confirmed; nothing owed
 }
 
 /// What a hand enrollment by the Board or Finance stands for.
@@ -174,9 +175,9 @@ model Person {
   /// @sensitivity:personal
   notificationSettings Json?
 
-  /// Unused: nothing reads or writes it. Kept until the column drop.
-  /// @sensitivity:personal
-  emailSuppressed Boolean @default(false)
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:personal
+  emailSuppressed Boolean @default(false) @ignore
 
   /// @sensitivity:public
   householdId Int
@@ -234,6 +235,7 @@ model Person {
   personBgProcesses   OrgMembershipProcess[]       @relation("PersonBgSubject")
   intakeNoteAcks      OrgMembershipProcess[]       @relation("IntakeNoteReads") @ignore
   zohoSigningRequests OrgMembershipProcess[]       @relation("ZohoSigner")
+  agreementVersionsAdopted AgreementDocumentVersion[] @relation("AgreementVersionAdopter")
   corporationLeads    CorporationLead[]
   corporationMembers  CorporationMember[]
   programVolunteers   ProgramVolunteer[]
@@ -244,6 +246,9 @@ model Person {
   listIntentsRecorded ListSyncState[]              @relation("ListSyncIntentActor")
   externalContactsAdded ProgramExternalContact[]
   programParticipants ProgramParticipant[]
+  placesReserved      ProgramParticipant[]         @relation("ProgramParticipantReservedBy")
+  programsAdministered ProgramAdministrator[]
+  reservationNotices  ReservationNotice[]
   programsLed         Program[]                    @relation("ProgramLeadMentor")
   instancesLed        ProgramInstance[]            @relation("InstanceLeadMentor")
   rsvps               RSVP[]
@@ -380,7 +385,9 @@ model Household {
   /// writes it before the column goes. @sensitivity:pii
   intakeNotes String? @ignore
 
-  /// When the family left the organisation permanently; null means active.
+  /// When the Board archived this idle family to hide it from its lists; null
+  /// means not archived. A household member's sign-in unarchives it unless its
+  /// membership is DENIED.
   /// @sensitivity:public
   archivedAt DateTime?
 
@@ -463,6 +470,9 @@ enum OrgMembershipProcessKind {
   // Per-person Key Volunteer Agreement. Like PERSON_AGREEMENT, orgMembershipId is
   // null and subjectPersonId is the signer.
   KEY_VOLUNTEER_AGREEMENT
+  // A household lead's re-signature of the membership agreement at a newly adopted
+  // version, outside the household's INITIAL/RENEWAL. orgMembershipId is set.
+  MEMBERSHIP_RESIGN
 }
 
 enum OrgMembershipProcessStatus {
@@ -600,10 +610,17 @@ model OrgMembershipProcess {
   zohoClaimedAt         DateTime?
   /// @sensitivity:internal
   contractSignedAt      DateTime?
-  /// The BoardSettings.keyVolunteerAgreementVersion a KEY_VOLUNTEER_AGREEMENT
-  /// opened at. Null on every other kind.
+  /// The agreement version: the one a KEY_VOLUNTEER_AGREEMENT opened at, or the one
+  /// a signed membership agreement is recorded at. Null on every other row.
   /// @sensitivity:internal
   agreementVersion      Int?
+  /// Hex SHA-256 of the PDF bytes sent to Zoho for this row's request. Null when
+  /// no PDF was sent.
+  /// @sensitivity:internal
+  agreementSha256       String?
+  /// How this row's signature was made. Null until signed.
+  /// @sensitivity:internal
+  signatureSource       AgreementSignatureSource?
   /// When the check was marked started outside, which puts this review in the
   /// reviewers' queue. Written only on PERSON_BG; older INITIAL/RENEWAL rows keep
   /// the value they hold. Not consent, which is given in the outside tool.
@@ -699,6 +716,61 @@ model ClearanceStepFailure {
   @@unique([processId, step])
 }
 
+/// One adopted version of an agreement's PDF. Insert-only: a faulty version is
+/// replaced by adopting the next one.
+model AgreementDocumentVersion {
+  /// @sensitivity:public
+  id             Int                    @id @default(autoincrement())
+  /// @sensitivity:public
+  document       AgreementDocument
+  /// @sensitivity:public
+  version        Int
+  /// Where the PDF is stored in the agreement bucket, e.g. agreements/membership/8.pdf.
+  /// @sensitivity:internal
+  s3Key          String
+  /// Hex SHA-256 of the stored PDF, computed at adoption.
+  /// @sensitivity:internal
+  sha256         String
+  /// @sensitivity:internal
+  byteSize       Int
+  /// @sensitivity:internal
+  pageCount      Int
+  /// The lowest version that counts as current once this one is adopted.
+  /// @sensitivity:public
+  minimumVersion Int
+  /// Membership only: when households re-sign, chosen when this adoption raised the minimum.
+  /// @sensitivity:internal
+  resignTiming   AgreementResignTiming?
+  /// @sensitivity:public
+  adoptedAt      DateTime               @default(now())
+  /// @sensitivity:internal
+  adoptedById    Int
+  adoptedBy      Person                 @relation("AgreementVersionAdopter", fields: [adoptedById], references: [id], onDelete: Restrict)
+  /// The Board's note on what changed.
+  /// @sensitivity:internal
+  note           String?
+
+  @@unique([document, version])
+  @@index([adoptedById])
+}
+
+enum AgreementDocument {
+  MEMBERSHIP
+  KEY_VOLUNTEER
+}
+
+enum AgreementResignTiming {
+  NEXT_RENEWAL
+  NOW
+}
+
+enum AgreementSignatureSource {
+  ZOHO
+  BOARD_RECORDED
+  GRANDFATHERED
+  MOCK
+}
+
 enum ClearanceStep {
   REFUNDED_ORDER_RAISE
   PERSON_BG_TRIGGER
@@ -786,7 +858,7 @@ model BoardSettings {
   /// Current version of the Key Volunteer Agreement; a signature counts only at
   /// this version.
   /// @sensitivity:public
-  keyVolunteerAgreementVersion Int     @default(1)
+  keyVolunteerAgreementVersion Int     @default(2)
   /// DEV-INSTANCE-ONLY override for where contract signing requests go:
   /// 'debug' routes them to the in-app mock interstitial (/dev/zoho-sign) even
   /// when real Zoho creds are set; 'zoho' or NULL uses whatever the env
@@ -806,70 +878,63 @@ model BoardSettings {
   /// go to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
-  /// Where a new scholarship / payment-plan request is announced (the "Scholarship
-  /// Review Team"). Comma-separated list of one or more addresses, each a bare
-  /// address or "Name <addr@domain>" — same shape as emailReplyToAddress. NULL =
-  /// fall back to emailing every board member (the board IS the review team until
-  /// this is configured).
   /// Google Group the sync keeps in step with current members. NULL = no list.
   /// @sensitivity:internal
   membersGoogleGroupEmail    String?
   /// Google Group the sync keeps in step with everyone on file with an email. NULL = no list.
   /// @sensitivity:internal
   newsletterGoogleGroupEmail String?
+  /// @deprecated Unread and unwritten; scholarship requests go to financeAlertEmailAddress.
   /// @sensitivity:internal
   scholarshipNotifyEmail     String?
-  /// Group address for finance and QuickBooks alerts. NULL = unset; System Status
-  /// shows the gap. @sensitivity:internal
+  /// @deprecated Unread and unwritten; finance alerts go to financeAlertEmailAddress.
+  /// @sensitivity:internal
   alertEmailAddress          String?
   /// The Board's group address. @sensitivity:internal
   boardEmailAddress          String?
   /// The address members see for finance questions. @sensitivity:public
   financeContactEmail        String?
-  /// Finance's group address: finance alerts, the daily Problems email, and
-  /// scholarship and payment-plan requests. @sensitivity:internal
+  /// Finance's group address: finance alerts and scholarship and payment-plan
+  /// requests. @sensitivity:internal
   financeAlertEmailAddress   String?
-  /// The sysadmins' group address. @sensitivity:internal
+  /// The sysadmins' group address: the daily Problems email, Shopify failures and
+  /// the lifecycle drift digest. @sensitivity:internal
   sysadminEmailAddress       String?
-  /// The background-check reviewers' group address. @sensitivity:internal
+  /// The background-check reviewers' group address: applications awaiting review.
+  /// @sensitivity:internal
   bgReviewerEmailAddress     String?
-  /// Subject line for the scholarship / payment-plan request ACK — the applicant's
-  /// only automatic email (scholarshipEmails.ts). NULL or blank = the default copy
-  /// in lib/scholarshipEmails.ts. Set on Settings → Email, same section as
-  /// scholarshipNotifyEmail. @sensitivity:internal
-  scholarshipAckSubject      String?
-  /// ACK body for a membership-fee request (POST /api/membership/request-payment-plan).
-  /// Plain text: rendered by HTML-escaping then splitting into `<p>` paragraphs — never
-  /// interpreted as HTML, so saved copy cannot inject markup or script (XSS).
-  /// NULL/blank = the default copy.
-  /// @sensitivity:internal
-  scholarshipAckMembershipBody String?
-  /// ACK body for a program request (POST /api/programs/[id]/request-payment-plan).
-  /// Same plain-text rendering as scholarshipAckMembershipBody, plus one token,
-  /// `{{programName}}`. Ignored on the Shopify-seat-hold-failed branch, which always
-  /// sends its own hard-coded operational-incident copy (the subject above still
-  /// applies). NULL/blank = the default copy. @sensitivity:internal
-  scholarshipAckProgramBody String?
-  /// Opening-of-renewals campaign template (settings/outreach). Board/sysadmin/ops
-  /// editable; four tokens only ({{name}} {{deadline}} {{actionWord}} {{actionLink}}),
-  /// validated on save. @sensitivity:internal
-  outreachOpeningSubject     String?
-  /// @sensitivity:internal
-  outreachOpeningBody        String?
-  /// Reminder campaign template (settings/outreach). Same token set as
-  /// outreachOpeningSubject/Body. @sensitivity:internal
-  outreachReminderSubject    String?
-  /// @sensitivity:internal
-  outreachReminderBody       String?
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:internal
+  scholarshipAckSubject String? @ignore
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:internal
+  scholarshipAckMembershipBody String? @ignore
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:internal
+  scholarshipAckProgramBody String? @ignore
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:internal
+  outreachOpeningSubject String? @ignore
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:internal
+  outreachOpeningBody String? @ignore
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:internal
+  outreachReminderSubject String? @ignore
+  /// Unused column awaiting its drop. Hidden from the client so no code reads or
+  /// writes it before the column goes. @sensitivity:internal
+  outreachReminderBody String? @ignore
   /// @sensitivity:internal
   shopifyOrgMembershipProductId String?
   /// @sensitivity:internal
   shopifyPriceSyncedAt       DateTime?
-  /// High-water mark for the daily Shopify reconciler (lib/finance/reconcile.ts):
-  /// the mirror `updatedAt` of the newest order it has already processed. Only
-  /// orders changed after this are re-scanned each run. Null = scan from the start.
+  /// High-water mark for the Shopify reconciler (lib/finance/reconcile/): the mirror
+  /// `lastSyncedAt` and GID of the last order it has processed. Each run reads the
+  /// orders synced after that pair. Null = scan from the start.
   /// @sensitivity:internal
   shopifyReconcileCursorAt   DateTime?
+  /// @sensitivity:internal
+  shopifyReconcileCursorGid  String?
   /// Lease that lets one Shopify reconcile pass run at a time (the daily cron or
   /// the payments page's refresh). @sensitivity:internal
   shopifyReconcileLeaseUntil DateTime?
@@ -886,7 +951,7 @@ model BoardSettings {
   updatedAt                  DateTime  @updatedAt
 }
 
-/// Board-edited override of one email's copy (docs/in-design/1333-EMAIL_TEMPLATES.md).
+/// Board-edited override of one email's copy (docs/architecture/EMAIL_TEMPLATES.md).
 /// A missing row means the email sends its code default.
 model EmailTemplate {
   /// Stable email-type key, e.g. `membership.congrats`. @sensitivity:public
@@ -1225,6 +1290,33 @@ model Program {
   /// @sensitivity:internal
   shopifySyncToken          String?
 
+  /// The run this one follows; unique, so a run has at most one successor.
+  /// @sensitivity:public
+  previousRunId             Int?      @unique
+  previousRun               Program?  @relation("ProgramRunChain", fields: [previousRunId], references: [id])
+  nextRun                   Program?  @relation("ProgramRunChain")
+  /// Board-set: a next run is expected after this one ends.
+  /// @sensitivity:public
+  ongoing                   Boolean   @default(false)
+  /// Last "ongoing run has no next run" reminder sent to the Board.
+  /// @sensitivity:internal
+  ongoingReminderSentAt     DateTime?
+  /// Board-set: leaders and program administrators may reserve places.
+  /// @sensitivity:public
+  reservationsEnabled       Boolean   @default(false)
+  /// The one date every reservation on this run must be confirmed by.
+  /// @sensitivity:public
+  confirmationDeadline      DateTime? @db.Date
+  /// Leader-set: days before the deadline on which to remind unconfirmed families.
+  /// @sensitivity:public
+  confirmationReminderDays  Int[]     @default([])
+  /// When the leader saved the reminder schedule; null means not saved yet.
+  /// @sensitivity:internal
+  confirmationRemindersSetAt DateTime?
+  /// Days-before already reminded; cleared when the deadline or schedule changes.
+  /// @sensitivity:internal
+  confirmationRemindersSent Int[]     @default([])
+
   /// Google Group addresses the sync fills for this program; each list is off while NULL.
   /// The app never creates a group.
   /// @sensitivity:internal
@@ -1237,7 +1329,9 @@ model Program {
   externalGoogleGroupEmail     String?
 
   volunteers   ProgramVolunteer[]
+  administrators ProgramAdministrator[]
   participants ProgramParticipant[]
+  reservationNotices ReservationNotice[]
   events       Event[]
   instances    ProgramInstance[]
   externalContacts ProgramExternalContact[]
@@ -1373,11 +1467,58 @@ model ProgramParticipant {
   /// Same tier as pendingSince — a workflow timestamp lead mentors need.
   /// @sensitivity:personal
   endedAt              DateTime?
+  /// Who reserved the place: the program leader, an administrator, or the Board.
+  /// @sensitivity:personal
+  reservedById         Int?
+  /// @sensitivity:personal
+  reservedAt           DateTime?
 
-  program Program     @relation(fields: [programId], references: [id])
-  person  Person @relation(fields: [personId], references: [id])
+  program    Program @relation(fields: [programId], references: [id])
+  person     Person  @relation(fields: [personId], references: [id])
+  reservedBy Person? @relation("ProgramParticipantReservedBy", fields: [reservedById], references: [id])
 
   @@id([programId, personId])
+}
+
+/// A person who may reserve places on one program, and nothing else on it.
+model ProgramAdministrator {
+  /// @sensitivity:public
+  programId Int
+  /// @sensitivity:public
+  personId  Int
+
+  program Program @relation(fields: [programId], references: [id])
+  person  Person  @relation(fields: [personId], references: [id])
+
+  @@id([programId, personId])
+  @@index([personId])
+}
+
+enum ReservationNoticeKind {
+  RESERVED
+  RELEASED
+}
+
+/// One reserve or unreserve, queued for the household's nightly summary.
+model ReservationNotice {
+  /// @sensitivity:public
+  id        Int                   @id @default(autoincrement())
+  /// @sensitivity:public
+  personId  Int
+  /// @sensitivity:public
+  programId Int
+  /// @sensitivity:public
+  kind      ReservationNoticeKind
+  /// @sensitivity:public
+  createdAt DateTime              @default(now())
+  /// Null until the nightly summary has sent it.
+  /// @sensitivity:public
+  sentAt    DateTime?
+
+  person  Person  @relation(fields: [personId], references: [id])
+  program Program @relation(fields: [programId], references: [id], onDelete: Cascade)
+
+  @@index([sentAt])
 }
 
 model Event {
@@ -2047,6 +2188,10 @@ enum PaymentExceptionKind {
   // A paid membership order on an application whose year is already settled
   // (paid in the store, plan certified, or year granted). A refund may be due.
   DUPLICATE_MEMBERSHIP_PAYMENT
+  // The daily check could not process an order; it moved past it, so the board checks it by hand.
+  CHECK_FAILED
+  // The daily check stopped: CHECK_FAILED reached its limit, so the check itself needs fixing.
+  CHECK_STOPPED
 }
 
 enum PaymentExceptionSeverity {

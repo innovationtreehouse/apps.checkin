@@ -83,9 +83,11 @@ export async function storedBytes(fileKey: string | null): Promise<string> {
   return Buffer.from(bytes ?? []).toString();
 }
 
+/** Clears every receipt table and the file store, and acts as ALICE again. */
 export async function clearAll(): Promise<void> {
   // A reading the last test left running would write audit rows after they are cleared.
   await settleReads();
+  current = ALICE;
   testStore.objects.clear();
   await db.receiptAuditLog.deleteMany();
   await db.receiptPairDecision.deleteMany();

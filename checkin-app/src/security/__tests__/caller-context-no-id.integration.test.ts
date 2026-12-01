@@ -25,6 +25,8 @@ const PROGRAM_NEEDS: CtxNeeds = {
     ledHouseholdMembers: false,
     householdMembers: false,
     enrolledPrograms: false,
+    administeredPrograms: false,
+    administeredHouseholds: false,
 };
 
 function sessionAuth(id: number): Extract<AuthResult, { type: 'session' }> {

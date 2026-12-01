@@ -151,4 +151,23 @@ proceed=/api/workflow-mapping/receipts/$REPLAY_RECEIPT_ID/proceed
 expect "POST $proceed (first)" 200 "$(post "$proceed" '{}')"
 expect "POST $proceed (replay)" 409 "$(post "$proceed" '{}')"
 
+# The dev data check bundle loads in the image, queries through the generated
+# client and refuses this database, which is not dev's.
+data_check=$(docker run --rm --network "$NET" "${DB_ENV[@]}" -e CHECKIN_ENV=dev "$RUNNER_IMAGE" \
+  node checkin-app/dev-data-check.mjs 2>&1 || true)
+if grep -qxF 'dev-data-check refused: not the dev database' <<<"$data_check"; then
+  echo "ok   dev-data-check.mjs -> refused a database that is not dev's"
+else
+  echo "::error::dev-data-check.mjs did not reach its refusal; output follows"; printf '%s\n' "$data_check"; failed=1
+fi
+
+# The agreement adoption bundle loads in the image and refuses a run that names no adopter.
+adopt=$(docker run --rm --network "$NET" "${DB_ENV[@]}" "$RUNNER_IMAGE" \
+  node checkin-app/adopt-agreement-versions.mjs 2>&1 || true)
+if grep -q '^adopt-agreement-versions refused: --adopted-by=' <<<"$adopt"; then
+  echo "ok   adopt-agreement-versions.mjs -> refused a run with no adopter"
+else
+  echo "::error::adopt-agreement-versions.mjs did not reach its refusal; output follows"; printf '%s\n' "$adopt"; failed=1
+fi
+
 exit "$failed"

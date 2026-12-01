@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { CloseKind } from "@/lib/attendance/close";
+import { MAX_INT4 } from "@checkin/component-kit/int4";
 
 // Far beyond any honest kiosk figure (about a second online, some seconds after
 // a night offline). A wider one means the kiosk does not know the time.
@@ -8,7 +9,7 @@ const MAX_SCAN_TIME_UNCERTAINTY_MS = 60 * 60 * 1000;
 // Bounded to Postgres int4 (see lib/searchId.ts): a larger id makes the
 // lookup throw instead of matching nothing.
 const isPersonId = (v: unknown): v is number =>
-    typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 2147483647;
+    typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_INT4;
 
 const isProtocolVersion = (v: unknown): v is number =>
     typeof v === 'number' && Number.isInteger(v) && v >= 1;

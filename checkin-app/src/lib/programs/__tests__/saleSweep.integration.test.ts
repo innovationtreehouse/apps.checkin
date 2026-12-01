@@ -6,7 +6,7 @@ import { runSaleSweep } from '@/lib/programs/saleSweep';
 import { deleteAndReleaseHold } from '@/lib/program/capacity';
 import { reportShopifyFailure } from '@/lib/shopify/client';
 import { setProgramProductOffSale, adjustProgramInventory } from '@/lib/shopify/stock';
-import { emailBoardMembers } from '@/lib/emailRecipients';
+import { emailList } from '@/lib/emailRecipients';
 
 jest.mock('@/lib/shopify/stock', () => ({
     setProgramProductOffSale: jest.fn().mockResolvedValue(true),
@@ -16,7 +16,7 @@ jest.mock('@/lib/shopify/stock', () => ({
 jest.mock('@/lib/shopify/client', () => ({
     reportShopifyFailure: jest.fn().mockResolvedValue(undefined),
 }));
-jest.mock('@/lib/emailRecipients', () => ({ emailBoardMembers: jest.fn().mockResolvedValue(1) }));
+jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn().mockResolvedValue(true) }));
 
 const TAG = 'Sale Sweep Test';
 const HH = 'Sale Sweep Test HH';
@@ -27,7 +27,7 @@ const day = (s: string) => new Date(`${s}T00:00:00Z`);
 const offSale = jest.mocked(setProgramProductOffSale);
 const adjust = jest.mocked(adjustProgramInventory);
 const report = jest.mocked(reportShopifyFailure);
-const emailBoard = jest.mocked(emailBoardMembers);
+const emailBoard = jest.mocked(emailList);
 
 async function mkProgram(name: string, data: Partial<{ startAt: Date; offSaleAt: Date | null; phase: 'UPCOMING' | 'FINISHED'; saleEndedAt: Date; claimantShopifyVariantId: string; claimantShopifyProductId: string }>) {
     return prisma.program.create({
@@ -188,7 +188,8 @@ describe('program sale sweep', () => {
         await runSaleSweep(NOW);
 
         expect(emailBoard).toHaveBeenCalledTimes(1);
-        const [key, values] = emailBoard.mock.calls[0];
+        const [list, key, values] = emailBoard.mock.calls[0];
+        expect(list).toBe('board');
         expect(key).toBe('board.unpaidClaims');
         expect(values).toMatchObject({ programName: expect.stringContaining(`${TAG} unpaid`), names: 'Unpaid Kid' });
         expect((await prisma.program.findUniqueOrThrow({ where: { id: recent.id } })).unpaidClaimsNotifiedAt).toBeNull();
@@ -207,8 +208,8 @@ describe('program sale sweep', () => {
 
         /** Starts a sweep and returns once its email is in flight, with the call that settles that email. */
         async function sweepWithEmailInFlight() {
-            let settle!: (delivered: number) => void;
-            emailBoard.mockImplementationOnce(() => new Promise<number>((resolve) => { settle = resolve; }));
+            let settle!: (delivered: boolean) => void;
+            emailBoard.mockImplementationOnce(() => new Promise<boolean>((resolve) => { settle = resolve; }));
             const sweep = runSaleSweep(NOW);
             while (emailBoard.mock.calls.length === 0) await new Promise((r) => setTimeout(r, 10));
             return { sweep, settle };
@@ -216,7 +217,7 @@ describe('program sale sweep', () => {
 
         it('leaves the program to retry when no Board member received the email', async () => {
             const program = await mkUnpaidProgram('failedsend');
-            emailBoard.mockResolvedValueOnce(0);
+            emailBoard.mockResolvedValueOnce(false);
 
             const result = await runSaleSweep(NOW);
 
@@ -226,7 +227,7 @@ describe('program sale sweep', () => {
 
         it('sends again after a failure, then stamps once and stops', async () => {
             const program = await mkUnpaidProgram('retrysend');
-            emailBoard.mockResolvedValueOnce(0);
+            emailBoard.mockResolvedValueOnce(false);
             await runSaleSweep(NOW);
 
             const retried = await runSaleSweep(LATER);
@@ -244,7 +245,7 @@ describe('program sale sweep', () => {
             await runSaleSweep(NOW);
             expect(emailBoard).toHaveBeenCalledTimes(1);
 
-            settle(1);
+            settle(true);
             await sweep;
             expect(emailBoard).toHaveBeenCalledTimes(1);
             expect(await stampOf(program.id)).toEqual(NOW);
@@ -257,7 +258,7 @@ describe('program sale sweep', () => {
             await runSaleSweep(NOW);
             expect(emailBoard).toHaveBeenCalledTimes(1);
 
-            settle(0);
+            settle(false);
             await sweep;
             expect(emailBoard).toHaveBeenCalledTimes(1);
 

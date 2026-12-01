@@ -4,7 +4,7 @@ import { isLiveHousehold } from "@/lib/household/archived";
 import { ARCHIVED_HOUSEHOLD_REFUSAL, ArchivedHouseholdError, lockHouseholdRows, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { TRUSTED_ADULT_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { personActor, systemActor, type AuditActor } from "@/lib/auditActor";
-import { emailBoardMembers, emailHouseholdLeads } from "@/lib/emailRecipients";
+import { emailList, emailHouseholdLeads } from "@/lib/emailRecipients";
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
 import { trustedAdultConflictReason } from "@/lib/trusted-adult/conflict";
 import { recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
@@ -964,12 +964,12 @@ export async function assertHouseholdLead(householdId: number, actorId: number) 
     if (!(await isLiveHousehold(householdId))) throw new TrustedAdultError("wrong_phase", ARCHIVED_HOUSEHOLD_REFUSAL);
 }
 
-/** Email every board member that a trusted-adult review is waiting. */
+/** Email the Board list that a trusted-adult review is waiting. */
 async function notifyBoard(): Promise<void> {
-    await emailBoardMembers(
+    await emailList(
+        "board",
         "trustedAdult.boardReview",
         { actionLink: `${config.baseUrl()}/safety/trusted-adults` },
-        "Board trusted-adult ping failed:",
     );
 }
 

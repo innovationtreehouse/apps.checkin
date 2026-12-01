@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { NEW_PROGRAM_ROLES } from '@/lib/nav/sections/programOps';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Alert, Box, Button, Card, Checkbox, Group, NumberInput, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
-import { errorMessage, showError } from '@checkin/component-ui';
-import { api } from '@/lib/api';
+import { errorMessage, HttpError, LoadError, showError, showWarning } from '@checkin/component-ui';
+import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
+import { api, useLoad } from '@/lib/api';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { EntityPicker } from '@/components/admin/EntityPicker';
@@ -20,35 +21,106 @@ type ParticipantOption = {
   leaderIneligibility?: string | null;
 };
 
-export default function CreateProgramPage() {
-  const { user, ready, loading: authLoading } = useRequireRole(NEW_PROGRAM_ROLES, { redirectTo: '/program-ops/programs' });
-  const router = useRouter();
+/** The fields of the program being copied that prefill the form. */
+type CopySourceProgram = {
+  id: number;
+  name: string;
+  leadMentorId: number | null;
+  leadMentor: { name: string | null; email: string } | null;
+  minAge: number | null;
+  maxAge: number | null;
+  maxParticipants: number | null;
+  orgMemberOnly: boolean;
+  publiclyVisible: boolean;
+};
 
-  const [name, setName] = useState("");
-  const [startAt, setStartAt] = useState("");
-  const [endAt, setEndAt] = useState("");
+type FormValues = {
+  name: string;
+  startAt: string;
+  endAt: string;
+  minAge: string;
+  maxAge: string;
+  isFree: boolean;
+  orgMemberPrice: string;
+  nonOrgMemberPrice: string;
+  maxParticipants: string;
+  orgMemberOnly: boolean;
+  publiclyVisible: boolean;
+  leadMentorId: string;
+};
+
+const BLANK: FormValues = { name: "", startAt: "", endAt: "", minAge: "", maxAge: "", isFree: true, orgMemberPrice: "", nonOrgMemberPrice: "", maxParticipants: "50", orgMemberOnly: false, publiclyVisible: false, leadMentorId: "" };
+
+// A copy starts with Free unticked and no prices, so the Board states the new price or ticks Free.
+function copyValues(source: CopySourceProgram): FormValues {
+  return {
+    ...BLANK,
+    name: source.name,
+    minAge: source.minAge == null ? "" : String(source.minAge),
+    maxAge: source.maxAge == null ? "" : String(source.maxAge),
+    isFree: false,
+    maxParticipants: source.maxParticipants == null ? "" : String(source.maxParticipants),
+    orgMemberOnly: source.orgMemberOnly,
+    publiclyVisible: source.publiclyVisible,
+    leadMentorId: source.leadMentorId == null ? "" : String(source.leadMentorId),
+  };
+}
+
+export default function CreateProgramPage() {
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <CreateProgramLoader />
+    </Suspense>
+  );
+}
+
+function CreateProgramLoader() {
+  const { user, ready, loading: authLoading } = useRequireRole(NEW_PROGRAM_ROLES, { redirectTo: '/program-ops/programs' });
+  const copyFrom = useSearchParams().get('copyFrom');
+  const { data: source, error, reload } = useLoad<CopySourceProgram>(ready && copyFrom ? `/api/programs/${encodeURIComponent(copyFrom)}` : null);
+
+  if (authLoading) return <PageLoader />;
+  if (!ready) return null;
+  if (copyFrom && !source) {
+    return error ? <LoadError what="the program to copy" message={error} onRetry={reload} /> : <PageLoader />;
+  }
+  return <CreateProgramForm key={source?.id ?? 'new'} isBoardMember={!!user?.isBoardMember} source={source ?? null} />;
+}
+
+function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; source: CopySourceProgram | null }) {
+  const router = useRouter();
+  const initial = source ? copyValues(source) : BLANK;
+
+  const [name, setName] = useState(initial.name);
+  const [startAt, setStartAt] = useState(initial.startAt);
+  const [endAt, setEndAt] = useState(initial.endAt);
   const [appliesToYear, setAppliesToYear] = useState<number | null>(null);
-  const [minAge, setMinAge] = useState("");
-  const [maxAge, setMaxAge] = useState("");
-  const [isFree, setIsFree] = useState(true);
-  const [memberPrice, setMemberPrice] = useState("");
-  const [nonMemberPrice, setNonMemberPrice] = useState("");
-  const [maxParticipants, setMaxParticipants] = useState("50");
-  const [orgMemberOnly, setMemberOnly] = useState(false);
-  const [publiclyVisible, setPubliclyVisible] = useState(false);
+  const [minAge, setMinAge] = useState(initial.minAge);
+  const [maxAge, setMaxAge] = useState(initial.maxAge);
+  const [isFree, setIsFree] = useState(initial.isFree);
+  const [orgMemberPrice, setOrgMemberPrice] = useState(initial.orgMemberPrice);
+  const [nonOrgMemberPrice, setNonOrgMemberPrice] = useState(initial.nonOrgMemberPrice);
+  const [maxParticipants, setMaxParticipants] = useState(initial.maxParticipants);
+  const [orgMemberOnly, setMemberOnly] = useState(initial.orgMemberOnly);
+  const [publiclyVisible, setPubliclyVisible] = useState(initial.publiclyVisible);
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  // Set when the copy's volunteers include lapsed checks; the copy waits for the Board's acknowledgement.
+  const [lapsedNotice, setLapsedNotice] = useState<string | null>(null);
+  const [acknowledgeCheck, setAcknowledgeCheck] = useState(false);
 
   // Program Leader selection state (the EntityPicker owns the transient query/results)
-  const [leadMentorId, setLeadMentorId] = useState("");
-  const [mentorSearch, setMentorSearch] = useState("");
+  const [leadMentorId, setLeadMentorId] = useState(initial.leadMentorId);
+  const [mentorSearch, setMentorSearch] = useState(source?.leadMentor ? `${source.leadMentor.name || 'Unnamed'} (${source.leadMentor.email})` : "");
 
   // End date before start date is invalid (ISO date strings compare lexically).
   const datesInvalid = Boolean(startAt && endAt && endAt < startAt);
-  const yearBoundary = useMembershipYearBoundary(ready);
+  const yearBoundary = useMembershipYearBoundary(true);
   const years = formYearsTouched(yearBoundary.boundary, startAt, endAt);
   const crossing = years.length > 1;
-  const yearMissing = crossing && (!user?.isBoardMember || appliesToYear == null || !years.includes(appliesToYear));
+  const yearMissing = crossing && (!isBoardMember || appliesToYear == null || !years.includes(appliesToYear));
+  // A copy with both prices null would read as free, so it needs Free ticked or every price its audience pays.
+  const priceMissing = !!source && !isFree && (!orgMemberPrice || (!orgMemberOnly && !nonOrgMemberPrice));
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,9 +129,10 @@ export default function CreateProgramPage() {
     setSaving(true);
 
     try {
-      const data = await api<{ program: { id: number } }>('/api/programs', {
+      const data = await api<{ program: { id: number }; copyNotice?: string }>('/api/programs', {
         method: 'POST',
         body: JSON.stringify({
+          ...(source && { copyFromProgramId: source.id, free: isFree, acknowledgeCheck }),
           name,
           startAt,
           endAt,
@@ -68,43 +141,49 @@ export default function CreateProgramPage() {
           publiclyVisible: orgMemberOnly && publiclyVisible,
           minAge: minAge ? parseInt(minAge) : null,
           maxAge: maxAge ? parseInt(maxAge) : null,
-          memberPrice: (!isFree && memberPrice) ? memberPrice : null,
-          nonMemberPrice: (!isFree && !orgMemberOnly && nonMemberPrice) ? nonMemberPrice : null,
+          orgMemberPrice: (!isFree && orgMemberPrice) ? orgMemberPrice : null,
+          nonOrgMemberPrice: (!isFree && !orgMemberOnly && nonOrgMemberPrice) ? nonOrgMemberPrice : null,
           maxParticipants: parseInt(maxParticipants),
           leadMentorId: leadMentorId ? parseInt(leadMentorId) : null
         })
       });
       setSubmitted(true); // clear unsaved-changes guard before redirect
+      if (data.copyNotice) showWarning(data.copyNotice, { title: "Program copied" });
       router.push(`/program-ops/programs/${data.program.id}`);
     } catch (e) {
-      showError(errorMessage(e), { title: "Couldn't create program" });
       setSaving(false);
+      if (source && e instanceof HttpError && e.code === CHECK_ACKNOWLEDGEMENT_CODE && !acknowledgeCheck) {
+        setLapsedNotice(e.message);
+        return;
+      }
+      showError(errorMessage(e), { title: source ? "Couldn't copy program" : "Couldn't create program" });
     }
   };
 
-  // Dirty = any field changed from the blank creation defaults.
+  // Dirty = any field changed from the form's starting values.
   const isDirty =
     !submitted &&
     !shallowEqual(
-      { name: "", startAt: "", endAt: "", minAge: "", maxAge: "", isFree: true, memberPrice: "", nonMemberPrice: "", maxParticipants: "50", orgMemberOnly: false, publiclyVisible: false, leadMentorId: "" },
-      { name, startAt, endAt, minAge, maxAge, isFree, memberPrice, nonMemberPrice, maxParticipants, orgMemberOnly, publiclyVisible, leadMentorId },
+      initial,
+      { name, startAt, endAt, minAge, maxAge, isFree, orgMemberPrice, nonOrgMemberPrice, maxParticipants, orgMemberOnly, publiclyVisible, leadMentorId },
     );
   useUnsavedGuard(isDirty);
-
-  if (authLoading) {
-    return <PageLoader />;
-  }
-
-  if (!ready) return null;
 
   return (
     <Box pb="md">
       <Card withBorder radius="md" padding="lg">
-        <AdminPageHeader title="Create Program" mb="md" />
+        <AdminPageHeader title={source ? "Copy Program" : "Create Program"} mb="md" />
 
-        <Text c="dimmed" mb="lg">
-          Create a new program. You can configure the roster and schedule events later.
-        </Text>
+        {source ? (
+          <Text c="dimmed" mb="lg">
+            Copying {source.name}. Its leader, volunteers, age range, capacity and visibility carry over; enrollments, events and the store listing do not.
+            Set the new dates and price.
+          </Text>
+        ) : (
+          <Text c="dimmed" mb="lg">
+            Create a new program. You can configure the roster and schedule events later.
+          </Text>
+        )}
 
         <form onSubmit={handleCreate}>
           <Stack>
@@ -159,7 +238,7 @@ export default function CreateProgramPage() {
               />
             </SimpleGrid>
 
-            <ProgramYearField years={years} value={appliesToYear} onChange={setAppliesToYear} canEdit={!!user?.isBoardMember} />
+            <ProgramYearField years={years} value={appliesToYear} onChange={setAppliesToYear} canEdit={isBoardMember} />
             <YearBoundaryError load={yearBoundary} />
 
             <Card withBorder radius="md" padding="md">
@@ -168,8 +247,8 @@ export default function CreateProgramPage() {
                 onChange={(e) => {
                   setIsFree(e.currentTarget.checked);
                   if (e.currentTarget.checked) {
-                    setMemberPrice("");
-                    setNonMemberPrice("");
+                    setOrgMemberPrice("");
+                    setNonOrgMemberPrice("");
                   }
                 }}
                 label="This is a free program"
@@ -179,13 +258,16 @@ export default function CreateProgramPage() {
             {!isFree && (
               <>
                 <SimpleGrid cols={{ base: 1, sm: orgMemberOnly ? 1 : 2 }}>
-                  <NumberInput label="Treehouse Member Price ($)" value={memberPrice} onChange={(v) => setMemberPrice(String(v))} min={0} placeholder="0" />
+                  <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={(v) => setOrgMemberPrice(String(v))} min={0} placeholder="0" />
                   {!orgMemberOnly && (
-                    <NumberInput label="Non-Member Price ($)" value={nonMemberPrice} onChange={(v) => setNonMemberPrice(String(v))} min={0} placeholder="0" />
+                    <NumberInput label="Non-Member Price ($)" value={nonOrgMemberPrice} onChange={(v) => setNonOrgMemberPrice(String(v))} min={0} placeholder="0" />
                   )}
                 </SimpleGrid>
                 <Text size="xs" c="dimmed">Setting a price automatically creates a checkout flow on Shopify.</Text>
-                {!orgMemberOnly && Number(memberPrice) > Number(nonMemberPrice) && (
+                {priceMissing && (
+                  <Text size="sm" c="red">Set the member{orgMemberOnly ? '' : ' and non-member'} price, or mark the program free.</Text>
+                )}
+                {!orgMemberOnly && Number(orgMemberPrice) > Number(nonOrgMemberPrice) && (
                   <Alert color="yellow" variant="light">⚠️ Member price is higher than non-member price.</Alert>
                 )}
               </>
@@ -217,9 +299,20 @@ export default function CreateProgramPage() {
               />
             )}
 
+            {lapsedNotice && (
+              <Alert color="yellow" variant="light">
+                <Checkbox
+                  checked={acknowledgeCheck}
+                  onChange={(e) => setAcknowledgeCheck(e.currentTarget.checked)}
+                  label="Copy these volunteers anyway"
+                  description={lapsedNotice}
+                />
+              </Alert>
+            )}
+
             <Group justify="flex-end">
-              <Button type="submit" disabled={saving || !name.trim() || !leadMentorId || !startAt || !endAt || !maxParticipants || datesInvalid || yearMissing} loading={saving}>
-                Create Program
+              <Button type="submit" disabled={saving || (!!lapsedNotice && !acknowledgeCheck) || !name.trim() || !leadMentorId || !startAt || !endAt || !maxParticipants || datesInvalid || yearMissing || priceMissing} loading={saving}>
+                {source ? "Copy Program" : "Create Program"}
               </Button>
             </Group>
           </Stack>

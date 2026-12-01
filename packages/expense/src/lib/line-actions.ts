@@ -3,7 +3,7 @@
 import { APPROVABLE_STATUSES as APPROVABLE, CLOSED_STATES, SEATS, approvalRefusal, approvesAsStandIn, availableSigners, blockedSeats, boardAuthorizationRefusal, signoffRefusal, systemApproved, systemApproves, takesBoardSeat, type FilledSeat, type Seat, type SignoffFacts } from "./signoff";
 import type { LineHold } from "./signoff-facts";
 
-export type LineAct = "approve" | "sign" | "raise-exception" | "reject-exception" | "assign-bucket" | "resolve-bucket";
+export type LineAct = "approve" | "sign" | "raise-exception" | "reject-exception" | "assign-bucket";
 
 export interface LineAction {
   act: LineAct;
@@ -92,8 +92,7 @@ function callerActs(input: LineActionsInput): LineAction[] {
       add("assign-bucket");
       if (!conflicted) add("reject-exception", { noteRequired: true });
     }
-    if (caller.isFinance && approval.status === "unknown") add("resolve-bucket");
-    else if (caller.isFinance && expense.state === "assign_ownership" && approval.ownerId === null) add("assign-bucket");
+    if (caller.isFinance && expense.state === "assign_ownership" && approval.ownerId === null) add("assign-bucket");
     else if (caller.isFinance && movable(input)) add("assign-bucket");
   }
 
@@ -116,7 +115,7 @@ function callerActs(input: LineActionsInput): LineAction[] {
  * Board seat open one after another (`orderRefusal`).
  */
 function markPrimary(input: LineActionsInput, acts: LineAction[]): void {
-  const assign = acts.find((a) => a.act === "assign-bucket" || a.act === "resolve-bucket");
+  const assign = acts.find((a) => a.act === "assign-bucket");
   if (input.approval?.status === "exception_raised" && assign) {
     assign.primary = true;
     return;

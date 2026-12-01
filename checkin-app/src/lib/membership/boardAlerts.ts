@@ -1,8 +1,9 @@
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
-import { emailBoardMembers } from "@/lib/emailRecipients";
+import { emailList } from "@/lib/emailRecipients";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
+import { leadMembersWhere } from "@/lib/household/leads";
 import { isYouth } from "@/lib/time";
 
 /**
@@ -13,32 +14,32 @@ import { isYouth } from "@/lib/time";
  */
 
 /**
- * Email board members that a household which ALREADY PAID did not pass
+ * Email the Board list that a household which ALREADY PAID did not pass
  * background-check review, so a refund can be arranged out-of-band. Fires in
  * BOTH orderings — a reject after the payment landed (review.ts) and a payment
  * webhook that lands after the reject (payment.ts). (We never move money
  * automatically.)
  */
 export async function notifyBoardPaidReject(processId: number): Promise<void> {
-    await emailBoardMembers("board.paidReject", {
+    await emailList("board", "board.paidReject", {
         processId: String(processId),
         actionLink: `${config.baseUrl()}/membership-ops/applications`,
-    }, "Paid-reject board ping failed:");
+    });
 }
 
 /**
- * Email board members that a household's background-check settle failed after its event and the
+ * Email the Board list that a household's background-check settle failed after its event and the
  * application is now stuck, waiting on a Retry from System Status. Ids only. Never throws.
  */
 export async function notifyBoardSettleStuck(processId: number): Promise<void> {
-    await emailBoardMembers("board.bgSettleStuck", {
+    await emailList("board", "board.bgSettleStuck", {
         processId: String(processId),
         actionLink: `${config.baseUrl()}/system-status/health`,
-    }, "Stuck-settle board ping failed:");
+    });
 }
 
 /**
- * Email board members that a check review was rejected where no paid application
+ * Email the Board list that a check review was rejected where no paid application
  * was blocked: an ACTIVE household, one with no open application, or one
  * whose open application is unpaid. Nothing changes on the membership; the Board decides.
  * Never throws: it runs after the decision has committed.
@@ -54,16 +55,16 @@ export async function notifyBoardCheckRejected(reviewId: number): Promise<void> 
     });
     const person = review?.subjectPerson;
     if (!person) return;
-    await emailBoardMembers("board.checkRejected", {
+    await emailList("board", "board.checkRejected", {
         personName: person.name,
         householdName: person.household.name,
         reviewId: String(reviewId),
         actionLink: `${config.baseUrl()}/membership-ops/applications`,
-    }, "Check-rejected board ping failed:");
+    });
 }
 
 /**
- * Email board members about each household lead a save has just shown to be under 18.
+ * Email the Board list about each household lead a save has just shown to be under 18.
  * `before` is each saved person's date of birth before the save; only a lead who was
  * not a youth then is named, so re-saving the same date sends nothing. Call after the
  * save commits. Never throws.
@@ -75,7 +76,7 @@ export async function notifyBoardOfYouthLeads(before: { id: number; dateOfBirth:
     let leads;
     try {
         leads = await prisma.person.findMany({
-            where: { id: { in: newlyYouth }, isHouseholdLead: true },
+            where: { id: { in: newlyYouth }, ...leadMembersWhere() },
             select: { name: true, dateOfBirth: true, household: { select: { id: true, name: true } } },
         });
     } catch (error) {
@@ -83,11 +84,11 @@ export async function notifyBoardOfYouthLeads(before: { id: number; dateOfBirth:
         return;
     }
     for (const lead of leads.filter((p) => isYouth(p.dateOfBirth, today))) {
-        await emailBoardMembers("board.youthHouseholdLead", {
+        await emailList("board", "board.youthHouseholdLead", {
             personName: lead.name,
             householdName: lead.household.name,
             actionLink: `${config.baseUrl()}/membership-ops/households/${lead.household.id}`,
-        }, "Youth-lead board ping failed:");
+        });
     }
 }
 
@@ -109,11 +110,13 @@ const EXCEPTION_BLURB: Record<string, string> = {
     UNCLAIMED_SEATS: "a paid program order bought seats no pending enrollment uses (withdrawn, expired or extra) — money taken, seat unused",
     MIXED_HOUSEHOLDS: "a paid program order names children from more than one household — nobody was activated",
     DUPLICATE_MEMBERSHIP_PAYMENT: "a household paid for a membership year that was already settled (paid in the store, plan certified or year granted) — a refund may be needed",
+    CHECK_FAILED: "the daily payment check could not process a Shopify order and moved past it — check that order by hand",
+    CHECK_STOPPED: "the daily payment check stopped after repeated order failures — missed payments are not being recovered until the check is fixed",
 };
 
 /**
  * Escalate a payment reconciliation problem to the board. CRITICAL (a chargeback,
- * or a refund that stops an activation) emails immediately; WARN-level problems are surfaced on the finance-ops payments
+ * a refund that stops an activation, or a stopped daily check) emails immediately; WARN-level problems are surfaced on the finance-ops payments
  * dashboard + the red-dot count only, so a routine refund doesn't put mail in five
  * inboxes. The reconciler that raises these runs once daily, so the dashboard is
  * itself effectively a daily digest — a separate WARN digest email would just be
@@ -125,10 +128,10 @@ export async function notifyBoardPaymentException(
     exceptionId: number,
 ): Promise<void> {
     if (severity !== "CRITICAL") return; // WARN → dashboard + red-dot only.
-    await emailBoardMembers("board.paymentException", {
+    await emailList("board", "board.paymentException", {
         kind,
         blurb: EXCEPTION_BLURB[kind] ?? "a payment problem was detected",
         exceptionId: String(exceptionId),
         actionLink: `${config.baseUrl()}/finance-ops/payments`,
-    }, "Payment-exception board ping failed:");
+    });
 }

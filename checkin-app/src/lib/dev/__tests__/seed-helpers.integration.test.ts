@@ -92,6 +92,7 @@ describe("dev seed-helpers (integration)", () => {
             ["Seed: upcoming", "ON_SALE"],
             ["Seed: near off sale", "ON_SALE"],
             ["Seed: off sale", "SALE_ENDED"],
+            ["Seed: not on sale", "NOT_ON_SALE"],
             ["Seed: full", "ON_SALE"],
             ["Seed: next membership year", "ON_SALE"],
             ["Seed: members only", "ON_SALE"],
@@ -164,7 +165,7 @@ describe("dev seed-helpers (integration)", () => {
                 where: { OR: [{ name: { startsWith: "Seed: " } }, { name: "Woodworking 101" }] },
                 _count: true,
             });
-            expect(seeded).toHaveLength(10);
+            expect(seeded).toHaveLength(11);
             expect(seeded.every((g) => g._count === 1)).toBe(true);
         });
 

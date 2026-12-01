@@ -9,6 +9,8 @@
 #      advance is excluded.
 #   2. FALSE NEGATIVE — an unreachable base SHA must FAIL loud, not degrade to
 #      an empty changed-set "No changes" pass.
+#   3. STALE MERGE REF — a merge ref whose second parent is not the event's
+#      head SHA must FAIL, so a lagging refs/pull/N/merge is never audited.
 # And checks the registry-first marker gate (.github/scripts/registry-first-marker.sh)
 # accepts a route.ts diff that only adds marker lines, and nothing else.
 #
@@ -79,7 +81,7 @@ OUT=$(fixed_changed "$M0" "$PR")
 
 echo "3) OLD logic (base...MERGE ref) WOULD sweep in main's advance"
 OLD=$(git diff --name-only "$M0"..."$MERGE")
-if echo "$OLD" | grep -qx "$BOUNDARY"; then
+if grep -qx "$BOUNDARY" <<<"$OLD"; then
   ok "old logic reports $BOUNDARY -> would false-flag the PR"
 else
   bad "expected old logic to include $BOUNDARY, got: [$OLD]"
@@ -91,6 +93,33 @@ if fixed_changed "0000000000000000000000000000000000000000" "$PR" >/dev/null 2>&
 else
   ok "unreachable base SHA fails loud (non-zero) as required"
 fi
+
+echo "4b) stale merge ref: HEAD^2 must equal HEAD_SHA (mirrors the workflow)"
+merge_ref_current() { # $1=HEAD_SHA; HEAD is the checked-out merge ref
+  local HEAD_SHA=$1 MERGE_HEAD_SHA
+  if ! MERGE_HEAD_SHA=$(git rev-parse --verify HEAD^2 2>/dev/null) || [ "$MERGE_HEAD_SHA" != "$HEAD_SHA" ]; then
+    return 1
+  fi
+}
+# GitHub's merge ref: first parent the base tip, second the PR head.
+GH_MERGE=$(git commit-tree -p "$M1" -p "$PR" -m "merge ref" "$(git rev-parse "$MERGE^{tree}")")
+# The PR advances; the merge ref still points at the old head.
+PR2=$(git commit-tree -p "$PR" -m "PR: second commit" "$(git rev-parse "$PR^{tree}")")
+git checkout -q --detach "$GH_MERGE"
+merge_ref_current "$PR" && ok "current merge ref (HEAD^2 == HEAD_SHA) passes" \
+                        || bad "current merge ref was refused"
+if merge_ref_current "$PR2"; then
+  bad "lagging merge ref (HEAD^2 != HEAD_SHA) passed — stale tree audited"
+else
+  ok "lagging merge ref (HEAD^2 != HEAD_SHA) fails loud"
+fi
+git checkout -q --detach "$PR"
+if merge_ref_current "$PR"; then
+  bad "non-merge HEAD (no second parent) passed"
+else
+  ok "non-merge HEAD (no second parent) fails loud"
+fi
+git checkout -q main
 
 echo "5) registry-first marker gate (.github/scripts/registry-first-marker.sh)"
 # shellcheck source=/dev/null

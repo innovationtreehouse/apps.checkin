@@ -1,0 +1,68 @@
+/**
+ * @jest-environment node
+ *
+ * POST /api/attendance/manual: a member's own hand-added visit is audited as a
+ * manual_entry, scored 0 unless it overlaps a closed visit, which flags it.
+ */
+
+import type { NextRequest } from "next/server";
+import { getServerSession } from "next-auth/next";
+import { visitSubject } from "@/lib/visit/scope";
+import { POST } from "@/app/api/attendance/manual/route";
+
+jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
+jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
+jest.mock("@/lib/visit/scope", () => ({ visitSubject: jest.fn() }));
+jest.mock("@/lib/attendanceTransitions", () => ({ findAssociatedEventAt: jest.fn().mockResolvedValue(null) }));
+jest.mock("@/lib/household/archiveGuard", () => ({ lockLiveHouseholdsOf: jest.fn().mockResolvedValue(undefined) }));
+jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
+
+const tx = {
+    $executeRaw: jest.fn(),
+    visit: { findMany: jest.fn(), create: jest.fn() },
+    presenceEvent: { create: jest.fn() },
+    auditLog: { create: jest.fn() },
+};
+jest.mock("@/lib/prisma", () => ({
+    __esModule: true,
+    default: { $transaction: jest.fn(async (cb: (t: unknown) => unknown) => cb(tx)) },
+}));
+
+const OWN_ID = 7;
+const ARRIVED = "2026-07-20T14:00:00Z";
+const DEPARTED = "2026-07-20T16:00:00Z";
+
+const post = () => POST(new Request("http://localhost/api/attendance/manual", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ arrivedAt: ARRIVED, departedAt: DEPARTED }),
+}) as unknown as NextRequest);
+
+const auditedNewData = () => tx.auditLog.create.mock.calls[0][0].data.newData;
+
+beforeEach(() => {
+    jest.clearAllMocks();
+    jest.mocked(getServerSession).mockResolvedValue({ user: { id: OWN_ID } });
+    jest.mocked(visitSubject).mockResolvedValue({ id: OWN_ID, isKeyholder: false });
+    tx.visit.findMany.mockResolvedValue([]);
+    tx.visit.create.mockImplementation(async (args: { data: Record<string, unknown> }) => ({ id: 31, ...args.data }));
+    tx.presenceEvent.create.mockResolvedValue({});
+    tx.auditLog.create.mockResolvedValue({});
+});
+
+it("scores an entry that overlaps nothing closed as 0, not flagged", async () => {
+    expect((await post()).status).toBe(201);
+    expect(auditedNewData()).toMatchObject({ type: "manual_entry", significance: { score: 0, flagged: false } });
+    expect(auditedNewData()).not.toHaveProperty("overlapsVisitIds");
+});
+
+it("flags an entry that overlaps a closed visit for the corrections review", async () => {
+    tx.visit.findMany.mockResolvedValue([
+        { id: 13, arrivedAt: new Date("2026-07-20T15:00:00Z"), departedAt: new Date("2026-07-20T17:00:00Z") },
+    ]);
+
+    expect((await post()).status).toBe(201);
+    expect(auditedNewData()).toMatchObject({
+        type: "manual_entry", significance: { score: 0, flagged: true }, overlapsVisitIds: [13],
+    });
+});

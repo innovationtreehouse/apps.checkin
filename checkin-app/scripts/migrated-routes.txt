@@ -126,7 +126,6 @@ GET /api/expense/expenses/[id]/signoffs
 GET /api/expense/expenses/[id]/line-item-approvals
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/raise-exception
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/reject
-POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/resolve-unknown
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/finance-assign
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/assign-owner
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/approve
@@ -213,6 +212,8 @@ DELETE /api/membership-ops/bg-attestations/[id]
 POST /api/membership-ops/households/[id]/archive
 POST /api/membership-ops/households/[id]/unarchive
 GET /api/membership-ops/volunteer-memberships
+GET /api/membership-ops/applications-with-no-year
+POST /api/membership-ops/applications-with-no-year
 GET /api/household
 PATCH /api/household
 POST /api/membership/reviews/undo

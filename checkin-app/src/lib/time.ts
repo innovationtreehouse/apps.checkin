@@ -1,3 +1,5 @@
+import { fromZonedTime } from "date-fns-tz";
+
 /**
  * Seed default and offline fallback only — NOT the display zone. The organisation's
  * display zone is the editable `AppSettings.timezone` (lib/appSettings.ts), which the
@@ -157,6 +159,11 @@ export function calendarDayIn(instant: Date | string | number, timeZone: string)
         dayParts(timeZone).formatToParts(new Date(instant)).map(({ type, value }) => [type, value]),
     );
     return new Date(`${p.year}-${p.month}-${p.day}T00:00:00.000Z`);
+}
+
+/** The instant a calendar day (UTC midnight, the `@db.Date` shape) begins in `timeZone`: its local midnight. */
+export function dayStartIn(day: Date, timeZone: string): Date {
+    return fromZonedTime(`${day.toISOString().slice(0, 10)}T00:00:00`, timeZone);
 }
 
 /**

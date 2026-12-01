@@ -27,7 +27,6 @@ jest.mock('@/lib/config', () => {
         },
     };
 });
-jest.unmock('@/lib/auth-options');
 
 import { authOptions } from '@/lib/auth-options';
 

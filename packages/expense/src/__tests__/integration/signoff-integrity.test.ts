@@ -8,7 +8,7 @@ import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, signAllLines, ORG, seedSubmitterSeat } from "../helpers/seed";
 import { setReimbursee, signLine } from "../../services/signoffService";
-import { approveLine, assignOwner, financeAssign, raiseException, resolveUnknown } from "../../services/approvalService";
+import { approveLine, assignOwner, financeAssign, raiseException } from "../../services/approvalService";
 import { checkOffFlag, raiseFlag } from "../../services/flagService";
 import { checkAndProcessExpense } from "../../lib/expense-qb-processor";
 import { signoffFactsByLine } from "../../lib/signoff-facts";
@@ -57,9 +57,6 @@ describeDb("a line is assigned only to a live bucket", () => {
     const approvalId = await seedApproval(id, li, { ownerId: null });
     await expect(assignOwner(FINANCE, id, approvalId, 555)).rejects.toMatchObject({ status: 400 });
     await expect(assignOwner(FINANCE, id, approvalId, 999)).rejects.toMatchObject({ status: 400 });
-
-    const unknown = await seedApproval(id, await seedLineItem(id), { ownerId: null, status: "unknown" });
-    await expect(resolveUnknown(FINANCE, id, unknown, 555)).rejects.toMatchObject({ status: 400 });
 
     const flow = await seedExpense({ state: "owner_approval" });
     const exception = await seedApproval(flow, await seedLineItem(flow), { ownerId: 100, status: "exception_raised" });

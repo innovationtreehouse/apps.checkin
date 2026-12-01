@@ -32,9 +32,6 @@ export const POST = withAuth(
                 return apiError("programId and participantId are required", 400);
             }
 
-            if (auth.type !== 'session') {
-                return apiError("Unauthorized", 401);
-            }
 
             const heldAt = new Date();
 

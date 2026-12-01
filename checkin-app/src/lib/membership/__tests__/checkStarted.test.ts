@@ -6,10 +6,12 @@
  *   - markCheckStarted: who may mark whom, the known-minor refusal, reuse versus
  *     create, a BLOCKED review left untouched, the requested household filled in,
  *     the one-time stamp and reviewer ping, and the settle + advance after.
- *   - checkStartedRows: the caller's own row always, a lead's household adults, and
- *     a state of only NEEDS_MARKING or NOTHING_TO_DO.
+ *   - checkStartedRows: the caller's own row always, a lead's household adults, a
+ *     state of only NEEDS_MARKING or NOTHING_TO_DO, and a review naming nobody yet
+ *     covering the household's leads.
+ *   - getOwnBackgroundCheck: a lead's check started by that unnamed review.
  */
-import { checkStartedRows, markCheckStarted } from '@/lib/membership/checkStarted';
+import { checkStartedRows, getOwnBackgroundCheck, markCheckStarted } from '@/lib/membership/checkStarted';
 import { advanceExternalIfComplete } from '@/lib/membership/external';
 import { notifyReviewers } from '@/lib/membership/review';
 import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
@@ -57,6 +59,7 @@ beforeEach(() => {
     process_.create.mockResolvedValue({ id: 70 });
     process_.updateMany.mockResolvedValue({ count: 1 });
     process_.findFirst.mockResolvedValue({ id: 40 });
+    prisma.$queryRaw.mockResolvedValue([{ status: 'NONE' }]);
 });
 
 describe('markCheckStarted — who may mark whom', () => {
@@ -133,6 +136,23 @@ describe('markCheckStarted — the review', () => {
         expect(prisma.$queryRaw).toHaveBeenCalled();
     });
 
+    it.each([
+        ['a Board member', actor({ isBoardMember: true, householdId: 11 })],
+        ['a sysadmin', actor({ isSysadmin: true, householdId: 11 })],
+    ])('%s marking a person in a DENIED household is refused, writing and moving nothing', async (_label, a) => {
+        given(a, subject());
+        prisma.$queryRaw.mockResolvedValueOnce([{ status: 'DENIED' }]);
+        await expect(markCheckStarted(2, 1)).rejects.toMatchObject({
+            code: 'wrong_phase',
+            message: expect.stringContaining('Restore the household'),
+        });
+        expect(process_.create).not.toHaveBeenCalled();
+        expect(process_.updateMany).not.toHaveBeenCalled();
+        expect(auditCreate).not.toHaveBeenCalled();
+        expect(settleAfterEvent).not.toHaveBeenCalled();
+        expect(advanceExternalIfComplete).not.toHaveBeenCalled();
+    });
+
     it('reuses an open review, stamps it once and fills an empty requested household', async () => {
         process_.findMany.mockResolvedValue([{ id: 55, status: 'PENDING_BG_REVIEW', bgConsentAt: null, requestedForHouseholdId: null }]);
         await expect(markCheckStarted(2, 2)).resolves.toEqual({ processId: 55 });
@@ -174,6 +194,7 @@ describe('markCheckStarted — the review', () => {
 
 describe('checkStartedRows', () => {
     const me = { id: 1, name: 'Me', householdId: 10, isHouseholdLead: true, ...adult, lastBackgroundCheck: null };
+    const member = (over: Record<string, unknown>) => ({ isHouseholdLead: false, ...adult, lastBackgroundCheck: null, ...over });
 
     beforeEach(() => jest.mocked(checkValidForApplication).mockResolvedValue(new Date('2026-01-01')));
 
@@ -218,5 +239,62 @@ describe('checkStartedRows', () => {
         jest.mocked(checkValidForApplication).mockResolvedValue(null);
         person.findUnique.mockResolvedValue({ ...me, isHouseholdLead: false, lastBackgroundCheck: new Date() });
         await expect(checkStartedRows(1)).resolves.toEqual([{ personId: 1, name: 'Me', state: 'NEEDS_MARKING' }]);
+    });
+
+    it("an open review naming nobody, requested for the household, covers its leads but no other adult", async () => {
+        person.findUnique.mockResolvedValue(me);
+        person.findMany.mockResolvedValue([
+            member({ id: 2, name: 'Co-lead', isHouseholdLead: true }),
+            member({ id: 3, name: 'Other adult' }),
+        ]);
+        process_.findMany.mockResolvedValue([{ subjectPersonId: null }]);
+
+        await expect(checkStartedRows(1)).resolves.toEqual([
+            { personId: 1, name: 'Me', state: 'NOTHING_TO_DO' },
+            { personId: 2, name: 'Co-lead', state: 'NOTHING_TO_DO' },
+            { personId: 3, name: 'Other adult', state: 'NEEDS_MARKING' },
+        ]);
+        expect(process_.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                kind: 'PERSON_BG',
+                OR: [
+                    { subjectPersonId: { in: [1, 2, 3] }, bgConsentAt: { not: null } },
+                    { subjectPersonId: null, requestedForHouseholdId: 10 },
+                ],
+            }),
+        }));
+    });
+
+    it('a caller with no household looks only at reviews naming them', async () => {
+        person.findUnique.mockResolvedValue({ ...me, householdId: null });
+        await checkStartedRows(1);
+        expect(process_.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ OR: [{ subjectPersonId: { in: [1] }, bgConsentAt: { not: null } }] }),
+        }));
+    });
+});
+
+describe('getOwnBackgroundCheck', () => {
+    it("counts a lead's household review that names nobody yet", async () => {
+        person.findUnique.mockResolvedValue({ householdId: 10, isHouseholdLead: true });
+        process_.count.mockResolvedValue(1);
+        await expect(getOwnBackgroundCheck(1)).resolves.toMatchObject({ checkStarted: true });
+        expect(process_.count).toHaveBeenCalledWith({
+            where: expect.objectContaining({
+                OR: [
+                    { subjectPersonId: { in: [1] }, bgConsentAt: { not: null } },
+                    { subjectPersonId: null, requestedForHouseholdId: 10 },
+                ],
+            }),
+        });
+    });
+
+    it("a non-lead's check is never started by the household's unnamed review", async () => {
+        person.findUnique.mockResolvedValue({ householdId: 10, isHouseholdLead: false });
+        process_.count.mockResolvedValue(0);
+        await expect(getOwnBackgroundCheck(1)).resolves.toMatchObject({ checkStarted: false });
+        expect(process_.count).toHaveBeenCalledWith({
+            where: expect.objectContaining({ OR: [{ subjectPersonId: { in: [1] }, bgConsentAt: { not: null } }] }),
+        });
     });
 });

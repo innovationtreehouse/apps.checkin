@@ -18,8 +18,9 @@ bg="$(printf '%s' "$payload"  | jq -r '.tool_input.run_in_background // false')"
 # test script, or a test:* script name. Deliberately does NOT match "jest" as a bare
 # substring (e.g. `cat jest-notes.md`) so file names with "jest" in them are safe.
 is_test_cmd() {
-  printf '%s' "$cmd" | grep -Eq \
-    '(^|[;&|]|&&|\bnpx[[:space:]]+)[[:space:]]*jest\b|\b(npm|yarn|pnpm)[[:space:]]+(run[[:space:]]+)?test\b|\btest:(ci|integration|coverage|flow)\b'
+  grep -Eq \
+    '(^|[;&|]|&&|\bnpx[[:space:]]+)[[:space:]]*jest\b|\b(npm|yarn|pnpm)[[:space:]]+(run[[:space:]]+)?test\b|\btest:(ci|integration|coverage|flow)\b' \
+    <<<"$cmd"
 }
 
 deny() {
@@ -38,14 +39,14 @@ fi
 
 # (2) Piping a test command through tail/head: buffers output until exit, so a hang
 # looks like an empty stream the whole time.
-if printf '%s' "$cmd" | grep -Eq '\|[[:space:]]*(tail|head)\b'; then
+if grep -Eq '\|[[:space:]]*(tail|head)\b' <<<"$cmd"; then
   deny "test command piped through tail/head. Piped output buffers until exit and hides hangs. Redirect to a file (> out.log 2>&1) and Read the file instead."
 fi
 
 # (3) Hand-rolled --testPathIgnorePatterns on the CLI: the flag is variadic and REPLACES
 # jest's entire config ignore array, pulling the excluded integration+flow tests back in
 # (5-16 min hang vs a dead server). Narrow with ONE --testPathPatterns <regex> instead.
-if printf '%s' "$cmd" | grep -Eq -- '--testPathIgnorePatterns'; then
+if grep -Eq -- '--testPathIgnorePatterns' <<<"$cmd"; then
   deny "hand-rolled --testPathIgnorePatterns REPLACES jest's config ignore array (drops the integration/flow/worktree excludes). To narrow scope, append ONE '--testPathPatterns <regex>' or use the package.json script verbatim."
 fi
 

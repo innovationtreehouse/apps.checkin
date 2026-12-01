@@ -70,6 +70,9 @@ const GUARDS: GuardSite[] = [
     { file: 'lib/membership/archive.ts', machine: 'membership', from: 'PENDING_PAYMENT', edge: ['PENDING_PAYMENT', 'ARCHIVED'], mode: 'read' },
     // refund: CAS on the status it read; its one status edge (every other step stays put)
     { file: 'lib/membership/refund.ts', machine: 'membership', from: 'PENDING_BG_CLEARANCE', edge: ['PENDING_BG_CLEARANCE', 'PENDING_PAYMENT'], mode: 'read' },
+    // a household denial or archive closes a BLOCKED application; a refund on a denied household closes a paid one
+    { file: 'lib/membership/archive.ts', machine: 'membership', from: 'BLOCKED', edge: ['BLOCKED', 'ARCHIVED'], mode: 'read' },
+    { file: 'lib/membership/refund.ts', machine: 'membership', from: 'PENDING_BG_CLEARANCE', edge: ['PENDING_BG_CLEARANCE', 'ARCHIVED'], mode: 'read' },
     { file: 'app/api/finance-ops/membership-payment-plans/route.ts', machine: 'membership', from: 'PENDING_PAYMENT', edge: ['PENDING_PAYMENT', 'ACTIVE'], mode: 'spread' },
     { file: 'lib/membership/payment.ts', machine: 'membership', from: 'PENDING_PAYMENT', edge: ['PENDING_PAYMENT', 'ACTIVE'], mode: 'spread' }, // activate, check cleared
     { file: 'lib/membership/payment.ts', machine: 'membership', from: 'PENDING_PAYMENT', edge: ['PENDING_PAYMENT', 'PENDING_BG_CLEARANCE'], mode: 'spread' }, // activate, check pending
@@ -186,8 +189,11 @@ describe('CAS guard ↔ TRANSITIONS from-state parity', () => {
     });
 });
 
+/** Declared writes whose site is the rollover's confirm route, which has not shipped. */
+type UnbuiltWrite = 'confirmPaid' | 'confirmComp';
+
 /** Every site that performs a declared enrollment write by name; re-enrolment picks its write first. */
-const ENROLLMENT_WRITE_SITES: Record<Exclude<EnrollmentWriteName, 'reenrollPaid' | 'reenrollComp'>, string> = {
+const ENROLLMENT_WRITE_SITES: Record<Exclude<EnrollmentWriteName, 'reenrollPaid' | 'reenrollComp' | UnbuiltWrite>, string> = {
     requestFlag: 'app/api/programs/[id]/request-payment-plan/route.ts',
     takeHold: 'app/api/programs/[id]/request-payment-plan/route.ts',
     requestWithoutHold: 'app/api/programs/[id]/request-payment-plan/route.ts',

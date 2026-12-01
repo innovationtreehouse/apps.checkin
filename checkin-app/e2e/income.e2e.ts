@@ -41,7 +41,10 @@ test.describe("income in the browser", () => {
     const { context, session } = await signIn(browser, FINANCE);
     // Settling is final and no route reopens a row, so only the stack's first run has one to settle.
     const queue = await api<Array<{ payoutGid: string; status: string }>>(session, "/api/income/reconciliation");
-    test.skip(!queue.json.some((r) => r.payoutGid === SEED_PAYOUT && r.status === "OPEN"), "an earlier run on this stack settled the seed's open row");
+    expect(queue.status).toBe(200);
+    const settleable = queue.json.some((r) => r.payoutGid === SEED_PAYOUT && r.status === "OPEN");
+    if (!settleable) await context.close();
+    test.skip(!settleable, "an earlier run on this stack settled the seed's open row");
     const page = await context.newPage();
     const watch = watchPage(page);
     await page.goto("/income/reconciliation");

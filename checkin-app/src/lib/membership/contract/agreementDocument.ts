@@ -70,32 +70,38 @@ export async function kvaDocumentInPlace(): Promise<boolean> {
 }
 
 async function loadPdf(key: string, label: string, keyEnv: string): Promise<LoadedAgreement> {
+    const pdf = await readAgreementObject(
+        key,
+        label,
+        `Upload it there, or point AGREEMENT_PDF_S3_BUCKET and ${keyEnv} at the existing object.`,
+    );
+    const doc = await PDFDocument.load(pdf);
+    const lastPageNo = doc.getPageCount() - 1;
+    const { width, height } = doc.getPage(lastPageNo).getSize();
+    return { pdf, lastPageNo, pageWidth: width, pageHeight: height };
+}
+
+/**
+ * Read one object from the agreement bucket. A missing bucket setting or object
+ * throws AgreementUnavailableError, with `missingHint` appended to the not-found message.
+ */
+export async function readAgreementObject(key: string, label: string, missingHint: string): Promise<Buffer> {
     const bucket = config.agreementPdfBucket();
     if (!bucket) {
         throw new AgreementUnavailableError(
             `${label} bucket is not configured (AGREEMENT_PDF_S3_BUCKET unset).`,
         );
     }
-
-    let pdf: Buffer;
     try {
         const res = await s3Client().send(new GetObjectCommand({ Bucket: bucket, Key: key }));
-        pdf = Buffer.from(await res.Body!.transformToByteArray());
+        return Buffer.from(await res.Body!.transformToByteArray());
     } catch (e) {
-        // Missing object (not yet uploaded) → unavailable, not a hard error. The
-        // task role has s3:ListBucket so this surfaces as NoSuchKey, not a 403.
+        // The task role has s3:ListBucket, so a missing object surfaces as NoSuchKey, not a 403.
         if (e instanceof NoSuchKey || (e as { name?: string })?.name === "NoSuchKey") {
-            throw new AgreementUnavailableError(
-                `${label} PDF not found at s3://${bucket}/${key}. Upload it there, or point AGREEMENT_PDF_S3_BUCKET and ${keyEnv} at the existing object.`,
-            );
+            throw new AgreementUnavailableError(`${label} PDF not found at s3://${bucket}/${key}. ${missingHint}`);
         }
         throw e;
     }
-
-    const doc = await PDFDocument.load(pdf);
-    const lastPageNo = doc.getPageCount() - 1;
-    const { width, height } = doc.getPage(lastPageNo).getSize();
-    return { pdf, lastPageNo, pageWidth: width, pageHeight: height };
 }
 
 /**

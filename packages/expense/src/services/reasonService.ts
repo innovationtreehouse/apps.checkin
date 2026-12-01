@@ -24,7 +24,7 @@ export const OPEN_REVIEWS_WHERE: Prisma.ExpenseFlagWhereInput = { checkedOffAt: 
 const BOOKKEEPING = new Set<ReasonCode>(["CAPITAL_REVIEW", "CAPITAL_THRESHOLDS_UNSET", "DEPRECIATION_CYCLE", "ACCOUNT_HOLD", "QB_POST_FAILED"]);
 
 /** Reasons a conflicted FINANCE holder answers by choosing the line's bucket. */
-const BUCKET_CHOICE = new Set<ReasonCode>(["BUCKET_TO_ASSIGN", "BUCKET_UNKNOWN", "OWNER_EXCEPTION"]);
+const BUCKET_CHOICE = new Set<ReasonCode>(["BUCKET_TO_ASSIGN", "OWNER_EXCEPTION"]);
 
 /** Whether the expense has an outbox row: the drain retries only these, and the queue reads only these. */
 async function isOutboxed(expenseId: string): Promise<boolean> {
