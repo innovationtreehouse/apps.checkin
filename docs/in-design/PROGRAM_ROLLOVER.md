@@ -155,7 +155,7 @@ leaves no third "not priced yet" state.
 | Copied | Not copied | Reset |
 |---|---|---|
 | name, age band, `orgMemberOnly`, `publiclyVisible`, `maxParticipants`, `announceOnOpen`, `reservationsEnabled`, `ongoing`, `confirmationReminderDays` (to be saved again, Q23) | the previous run's prices (the form sets them), Shopify ids and every stock/sale-sweep column, `offSaleAt`, `confirmationDeadline` | `phase = PLANNING`, `enrollmentStatus = CLOSED`, dates and `appliesToYear` from the form, `announcedAt = null`, `ongoingReminderSentAt = null` |
-| program leader, program administrators, core and ordinary volunteers, as they stand. Nobody is dropped: a lapsed background check or eligibility shows on the audit screen (§4a), never as an automatic removal | | |
+| program leader, program administrators, core and ordinary volunteers, as they stand, with two exceptions the copy reports to whoever ran it: a volunteer whose household is archived is not copied, and a core volunteer who is not now a known adult is copied as an ordinary volunteer. A lapsed background check removes nobody: it shows on the audit screen (§4a) | | |
 
 New columns on `Program`:
 
@@ -205,7 +205,7 @@ null, so the leader must press Save on it before reserving or opening.
 
 ### 4a. Staff background checks: audit, never removal
 
-**Decided (owner):** "Start next run" copies every staff role as it stands. A
+**Decided (owner):** "Start next run" copies the staff as §4 states. A
 volunteer, administrator or leader whose background check has lapsed is not
 removed — removing someone who files the paperwork a day late insults them and
 costs the leader work. Lapses surface on an audit screen for a person to act on.
