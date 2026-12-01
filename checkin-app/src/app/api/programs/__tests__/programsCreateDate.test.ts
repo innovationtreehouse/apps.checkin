@@ -11,6 +11,7 @@
  */
 
 import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
+import { sendNotification } from '@/lib/notifications';
 import { POST } from '@/app/api/programs/route';
 import { getServerSession } from 'next-auth/next';
 import { formatDateOnly } from '@/lib/time';
@@ -38,6 +39,7 @@ jest.mock('next-auth/next', () => ({
 }));
 
 jest.mock('@/lib/notifications', () => ({
+    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     sendNotification: jest.fn().mockResolvedValue(undefined),
 }));
 
@@ -141,6 +143,12 @@ describe('POST /api/programs — name', () => {
     it('opens the named leader\'s individual agreement if they owe one: leading a program is taking part', async () => {
         expect((await post('Woodshop')).status).toBe(200);
         expect(openPersonAgreementOnEngage).toHaveBeenCalledWith(7);
+    });
+
+    it('sends the named leader the program-created email with its link', async () => {
+        mockProgramCreate.mockImplementation(({ data }: { data: object }) => Promise.resolve({ id: 45, ...data }));
+        expect((await post('Woodshop')).status).toBe(200);
+        expect(sendNotification).toHaveBeenCalledWith(7, 'PROGRAM_ASSIGNMENT', { programName: 'Woodshop', programId: 45 });
     });
 
     it('writes the name key with the name', async () => {
