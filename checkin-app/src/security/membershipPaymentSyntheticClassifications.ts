@@ -9,8 +9,8 @@
  * `checkoutUrl` is `internal`, the tier of BoardSettings.volunteerFamilyDiscountCode,
  * which a volunteer household's link carries. `unavailable`, why there is no link
  * (the application's year has ended, has no product, or the store couldn't be
- * reached), is `public`: it names only a membership year, OrgMembershipProcess
- * .membershipYear's tier.
+ * reached), is `public`: it names only a membership year, the tier of
+ * OrgMembershipProcess.appliesToYear.
  *
  * PaymentPlanRequestResult — POST /api/membership/request-payment-plan:
  * `{ success: true }`, a constant that names no household, application or person.

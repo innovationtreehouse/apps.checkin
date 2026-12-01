@@ -19,7 +19,8 @@
  * RenewalStatus — GET /api/membership/renewal-status: whether the caller's
  * household has a renewal awaiting confirmation (`renewalDue`, read from
  * OrgMembershipProcess' `internal` status), its due date (`dueDate`, from the
- * `public` year boundary and the process's `public` membershipYear or createdAt),
+ * `public` year boundary and the renewal's year, a membership year `public` like
+ * OrgMembershipProcess.appliesToYear),
  * whether that date is already past (`wasDue`, `public` like it), and whether the household
  * said it won't renew (`notRenewing`, from OrgMembership's `internal`
  * notRenewingYear).

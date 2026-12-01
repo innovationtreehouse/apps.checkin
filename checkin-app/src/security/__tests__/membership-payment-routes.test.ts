@@ -291,7 +291,7 @@ describe('response models', () => {
         expect(classifications.MembershipPaymentLink).toEqual({
             amountCents: schema.BoardSettings.standardMembershipFeeCents,
             checkoutUrl: schema.BoardSettings.volunteerFamilyDiscountCode,
-            unavailable: schema.OrgMembershipProcess.membershipYear,
+            unavailable: schema.OrgMembershipProcess.appliesToYear,
             financeContactEmail: schema.BoardSettings.financeContactEmail,
         });
         expect(schema.BoardSettings.volunteerMembershipFeeCents).toBe(schema.BoardSettings.standardMembershipFeeCents);

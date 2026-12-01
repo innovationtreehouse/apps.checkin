@@ -20,7 +20,8 @@
  * `public`. `reason` is `personal` whatever its value: one field carries every
  * reason code, and the strictest source is DOB_MISSING's Person.dateOfBirth.
  * `lastVisitAt` is Visit.arrivedAt's `personal`. `agreementYear`, the year of an
- * open individual agreement, is OrgMembershipProcess.membershipYear's `public`.
+ * open individual agreement, is a membership year at OrgMembershipProcess
+ * .appliesToYear's `public`.
  *
  * CompliancePositionHolder — a position holder (lib/membership/positionHolders.ts):
  * Person's id, name and household id, `public`; `positions`, whose labels name
@@ -61,7 +62,7 @@
  * check dates, `internal`; `awaitingPayment`, `applicationStep` and
  * `settledForComingYear`, from process status, `internal`; `awaitingPaymentYear`,
  * the year the application awaiting payment was opened for,
- * OrgMembershipProcess.membershipYear's `public`; `notRenewing`, from
+ * a membership year at OrgMembershipProcess.appliesToYear's `public`; `notRenewing`, from
  * OrgMembership.notRenewingYear and its audit row, `internal`; and
  * `validUntil`, `public`.
  *
