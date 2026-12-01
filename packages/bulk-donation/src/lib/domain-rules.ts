@@ -16,10 +16,10 @@ export function isAutoOrganizationalLevel(donorComment: string | null | undefine
  * definition of "blocks readiness" / "unassigned queue".
  */
 export function ownerRequiredWhere(orgId: string) {
-  return { orgId, ownerId: null as null, isOrganizationalLevel: false };
+  return { orgId, budgetOwnerId: null as null, isOrganizationalLevel: false };
 }
 
 /** True if a transaction is finalized for ownership (owner set or org-level). */
-export function isOwnershipFinalized(tx: { ownerId: number | null; isOrganizationalLevel: boolean }): boolean {
-  return tx.ownerId !== null || tx.isOrganizationalLevel;
+export function isOwnershipFinalized(tx: { budgetOwnerId: number | null; isOrganizationalLevel: boolean }): boolean {
+  return tx.budgetOwnerId !== null || tx.isOrganizationalLevel;
 }
