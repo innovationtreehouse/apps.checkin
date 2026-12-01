@@ -391,10 +391,10 @@ export async function closeEarlierRenewals(tx: TxClient, orgMembershipId: number
 export async function beginRenewalForUser(userId: number) {
     const user = await prisma.person.findUnique({
         where: { id: userId },
-        select: { householdId: true, isHouseholdLead: true, isSysadmin: true },
+        select: { householdId: true, isHouseholdLead: true },
     });
     if (!user?.householdId) throw new RenewalError("not_found", "You are not in a household.");
-    if (!user.isHouseholdLead && !user.isSysadmin) {
+    if (!user.isHouseholdLead) {
         throw new RenewalError("not_lead", "Only a household lead can confirm the renewal.");
     }
     const process = await prisma.orgMembershipProcess.findFirst({

@@ -84,7 +84,7 @@ function patch(body: Record<string, unknown>) {
 beforeEach(() => {
     jest.clearAllMocks();
     mockSession.mockResolvedValue({ user: { id: LEAD } });
-    householdLeadship.mockResolvedValue({ householdId: 10, canManage: true });
+    householdLeadship.mockResolvedValue({ householdId: 10, isLead: true });
     findSettings.mockResolvedValue({ emailFromAddress: null, emailReplyToAddress: "Board <board@example.org>" });
     tx.person.update.mockImplementation(({ where }) => Promise.resolve({ id: where.id }));
 });

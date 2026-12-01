@@ -208,8 +208,8 @@ describe('POST /api/membership/contract/sign', () => {
         expect(p?.zohoEnvelopeId).toBe('REQ-1');
     });
 
-    it('lets a isSysadmin who is NOT a household lead sign (isSysadmin bypass)', async () => {
-        // Household whose lead is someone else; the signer is a isSysadmin member, not a lead.
+    it('refuses a sysadmin who is not a lead of their household', async () => {
+        // Household whose lead is someone else; the signer is a sysadmin member, not a lead.
         const hh = await prisma.household.create({ data: { name: `HH isSysadmin ${TAG}` } });
         const otherLead = await prisma.person.create({ data: { email: `otherlead-${TAG}@example.com`, name: 'Other Lead', householdId: hh.id } });
         await prisma.person.update({ where: { id: otherLead.id }, data: { isHouseholdLead: true } });
@@ -217,10 +217,10 @@ describe('POST /api/membership/contract/sign', () => {
         const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
 
-        asUser(isSysadmin.id); // session isSysadmin flag is irrelevant; the service reads the DB row
+        asUser(isSysadmin.id);
         const res = await SIGN(signReq());
-        expect(res.status).toBe(200);
-        expect(zoho.createRequest).toHaveBeenCalledTimes(1); // passed the not_lead gate
+        expect(res.status).toBe(403);
+        expect(zoho.createRequest).not.toHaveBeenCalled();
     });
 
     it('503s (agreement_unavailable) when the agreement PDF cannot be loaded', async () => {
