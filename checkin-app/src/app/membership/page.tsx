@@ -49,8 +49,8 @@ export default function MembershipPage() {
   const inStatus = state?.process?.status ?? null;
   const isIntake = inStatus === "INTAKE";
   const isActive = state?.membershipStatus === "ACTIVE";
-  // A revoked household's open renewal restores its membership once paid.
-  const isRevoked = state?.membershipStatus === "REVOKED";
+  // A revoked or lapsed household's open renewal restores its membership once paid.
+  const isLapsed = state?.membershipStatus === "REVOKED" || !!state?.membershipLapsed;
   const isRenewal = state?.process?.kind === "RENEWAL";
   // A lead with no age on file may start: the application form asks for it.
   const primary = state?.primaryParent;
@@ -139,19 +139,19 @@ export default function MembershipPage() {
         )
       ) : isRenewal && inStatus === "PENDING_RENEWAL" && !state.isLead ? (
         <Card withBorder radius="md" padding="xl" maw={640}>
-          <Title order={2}>{isRevoked ? "Your membership has lapsed" : "Your household is up for renewal"}</Title>
+          <Title order={2}>{isLapsed ? "Your membership has lapsed" : "Your household is up for renewal"}</Title>
           <Text c="dimmed" mt="sm">
             Your household lead will confirm the renewal — nothing for you to do right now.{" "}
-            {isRevoked
+            {isLapsed
               ? "Once it's confirmed and paid, your membership is restored."
               : "Your membership stays active in the meantime."}
           </Text>
         </Card>
       ) : isRenewal && inStatus === "PENDING_RENEWAL" ? (
         <Card withBorder radius="md" padding="xl" maw={640}>
-          <Title order={2}>{isRevoked ? "Your membership has lapsed" : "Time to renew"}</Title>
+          <Title order={2}>{isLapsed ? "Your membership has lapsed" : "Time to renew"}</Title>
           <Text c="dimmed" my="md">
-            {isRevoked
+            {isLapsed
               ? "Your household's renewal is still open — confirm below and pay to restore your membership for the year."
               : "Your household membership is up for renewal. You're still an active member — confirm below to continue for another year."}{" "}
             You&apos;ll sign a fresh membership agreement; a new background check is only needed if
@@ -169,7 +169,7 @@ export default function MembershipPage() {
           <Text c="dimmed" mt="md">
             We&apos;re re-confirming your household&apos;s background check (the previous one has
             expired). You&apos;ll be able to pay once that&apos;s done.{" "}
-            {isRevoked ? "Paying restores your membership." : "Your membership stays active in the meantime."}
+            {isLapsed ? "Paying restores your membership." : "Your membership stays active in the meantime."}
           </Text>
         </Card>
       ) : (
@@ -192,7 +192,7 @@ export default function MembershipPage() {
             ) : isIntake ? (
               <IntakePanel form={form} fieldErrors={fieldErrors} clearErr={clearErr} message={message} saving={saving} locked={saveLocked} onSave={save} onSubmit={submit} />
             ) : inStatus === "PENDING_EXTERNAL_ACTION" ? (
-              <ExternalActionPanel external={state.external} isRenewal={isRenewal} lapsed={isRevoked} saving={saving} onSign={startSigning} onRefresh={load} />
+              <ExternalActionPanel external={state.external} isRenewal={isRenewal} lapsed={isLapsed} saving={saving} onSign={startSigning} onRefresh={load} />
             ) : inStatus === "PENDING_PAYMENT" ? (
               <PaymentPanel processId={state.process.id} bgCleared={!!state.external?.bgCleared} saving={saving} setSaving={setSaving} controls={payment} />
             ) : inStatus === "PENDING_BG_CLEARANCE" ? (

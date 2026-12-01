@@ -12,6 +12,7 @@
 import { getOwnBackgroundCheck as getOwnBackgroundCheckFn } from '@/lib/membership/checkStarted';
 import { getIntakeState, startIntake, saveIntake, submitIntake, IntakeError } from '@/lib/membership/intake';
 import { renewalOffer } from '@/lib/membership/leadRenewal';
+import { membershipValidThrough } from '@/lib/orgMembership';
 import { ArchivedHouseholdError, lockLiveHouseholds } from '@/lib/household/archiveGuard';
 import { Prisma } from '@/generated/prisma/client';
 import { findSelfGrantRefusal, recordSelfGrantRefusal } from '@/lib/membership/selfGrantGuard';
@@ -68,6 +69,10 @@ jest.mock('@/lib/membership/renewal', () => ({
     householdApplicationOpenOrBlockedWhere: { OR: [] },
 }));
 jest.mock('@/lib/membership/leadRenewal', () => ({ renewalOffer: jest.fn().mockResolvedValue({ openable: false, notOpenNotice: null }) }));
+jest.mock('@/lib/orgMembership', () => ({
+    ...jest.requireActual('@/lib/orgMembership'),
+    membershipValidThrough: jest.fn().mockResolvedValue(null),
+}));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/membership/householdStatus', () => ({
     ensureHouseholdMembership: jest.fn(),
@@ -459,6 +464,29 @@ describe('getIntakeState', () => {
 
         expect(state.mayOpenRenewal).toBe(false);
         expect(state.renewalNotOpenNotice).toBe("Renewal for 2026-2027 isn't open yet. Please contact the board.");
+    });
+
+    it.each([
+        ['past its valid-through date', new Date('2000-01-01'), true],
+        ['still covered', new Date('2999-01-01'), false],
+        ['with no valid-through date', null, false],
+    ])('an ACTIVE household %s: membershipLapsed follows its coverage date', async (_when, validThrough, expected) => {
+        jest.mocked(membershipValidThrough).mockResolvedValueOnce(validThrough);
+        activeHousehold(true);
+
+        const state = await getIntakeState(1);
+
+        expect(membershipValidThrough).toHaveBeenCalledWith(7);
+        expect(state.membershipLapsed).toBe(expected);
+    });
+
+    it('a household that is not ACTIVE is never read as lapsed', async () => {
+        prisma.person.findUnique.mockResolvedValue({ id: 1, householdId: null, household: null });
+
+        const state = await getIntakeState(1);
+
+        expect(state.membershipLapsed).toBe(false);
+        expect(membershipValidThrough).not.toHaveBeenCalled();
     });
 
     it('every process ACTIVE → process is null, no external lookup', async () => {

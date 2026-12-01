@@ -11,6 +11,8 @@ import { getExternalStatus, advanceExternalIfComplete } from "@/lib/membership/e
 import { getOwnBackgroundCheck } from "@/lib/membership/checkStarted";
 import { householdApplicationOpenOrBlockedWhere } from "@/lib/membership/renewal";
 import { renewalOffer } from "@/lib/membership/leadRenewal";
+import { isMembershipLapsed } from "@/lib/membership/lapsed";
+import { membershipValidThrough } from "@/lib/orgMembership";
 import { ensureHouseholdMembership, lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { findOpenPersonAgreement } from "@/lib/membership/personAgreementTriggers";
@@ -150,12 +152,14 @@ export async function getIntakeState(userId: number) {
     const ownBackgroundCheck = await getOwnBackgroundCheck(userId);
     const isLead = leadIds.has(userId);
     const offer = membership?.status === "ACTIVE" && !process ? await renewalOffer(membership.id, membership.householdId) : null;
+    const membershipLapsed = membership?.status === "ACTIVE" && isMembershipLapsed(await membershipValidThrough(membership.householdId), today);
 
     return {
         hasHousehold: !!household,
         isLead,
         hasAdultLead: hasAdultLead(parents, today),
         membershipStatus: membership?.status ?? null,
+        membershipLapsed,
         mayOpenRenewal: isLead && !!offer?.openable,
         renewalNotOpenNotice: offer?.notOpenNotice ?? null,
         process: process ? { id: process.id, kind: process.kind, status: process.status, isPaymentPlanRequested: process.isPaymentPlanRequested } : null,
