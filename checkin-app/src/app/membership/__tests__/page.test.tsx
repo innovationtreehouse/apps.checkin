@@ -29,10 +29,11 @@ function state(overrides: Record<string, unknown>) {
   return {
     hasHousehold: false,
     isLead: true,
+    hasAdultLead: true,
     membershipStatus: null,
     process: null,
     external: null,
-    prefill: emptyPrefill,
+    ...emptyPrefill,
     ...overrides,
   };
 }
@@ -48,7 +49,7 @@ describe("membership page", () => {
     mockFetchJson({ "/api/membership": state({ membershipStatus: "ACTIVE" }) });
     renderWithProviders(<MembershipPage />);
 
-    expect(await screen.findByText("You're a member 🎉", { exact: false })).toBeInTheDocument();
+    expect(await screen.findByText("You're a Treehouse Member 🎉", { exact: false })).toBeInTheDocument();
   });
 
   it("starts an application from the become-a-member card", async () => {
@@ -77,6 +78,25 @@ describe("membership page", () => {
 
     expect(await screen.findByText("Only a household lead can start the membership application.", { exact: false })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start application" })).not.toBeInTheDocument();
+  });
+
+  it("tells a household with no adult lead that an adult must sign up, in place of Start", async () => {
+    setSession({ id: 1 });
+    mockFetchJson({ "/api/membership": state({ hasAdultLead: false }) });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText("A parent or other adult needs to sign up and add you before your household can apply.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start application" })).not.toBeInTheDocument();
+  });
+
+  it("lets a lead with no age on file start, since the form asks for it", async () => {
+    setSession({ id: 1 });
+    const primaryParent = { id: 1, name: "P", email: null, dob: null, over25: false, allergies: null };
+    mockFetchJson({ "/api/membership": state({ hasAdultLead: false, primaryParent }) });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByRole("button", { name: "Start application" })).toBeInTheDocument();
+    expect(screen.queryByText("A parent or other adult needs to sign up and add you before your household can apply.")).not.toBeInTheDocument();
   });
 
   it("fills the intake form and saves progress", async () => {
@@ -314,13 +334,26 @@ describe("membership page", () => {
     });
     renderWithProviders(<MembershipPage />);
     await screen.findByText("Renew your membership");
-    expect(screen.queryByText("You're a member 🎉", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByText("You're a Treehouse Member 🎉", { exact: false })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Renew" }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith("/api/membership/renew", expect.objectContaining({ method: "POST", body: JSON.stringify({ open: true }) })),
     );
+  });
+
+  it("tells a lapsed household whose renewal can't open yet to contact the board, not that it's a member", async () => {
+    setSession({ id: 1 });
+    mockFetchJson({
+      "/api/membership": state({ membershipStatus: "ACTIVE", renewalNotOpenNotice: "Renewal for 2026-2027 isn't open yet. Please contact the board." }),
+    });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText("Your membership has lapsed")).toBeInTheDocument();
+    expect(screen.getByText("Renewal for 2026-2027 isn't open yet. Please contact the board.")).toBeInTheDocument();
+    expect(screen.queryByText("You're a member 🎉", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Renew" })).not.toBeInTheDocument();
   });
 
   it("renders the renewal-pending-background-check state", async () => {
@@ -331,11 +364,111 @@ describe("membership page", () => {
     expect(await screen.findByText("Renewal in progress")).toBeInTheDocument();
   });
 
+  describe("a revoked household with its renewal still open", () => {
+    const revoked = (status: string, overrides: Record<string, unknown> = {}) =>
+      state({ membershipStatus: "REVOKED", process: { id: 1, kind: "RENEWAL", status }, ...overrides });
+
+    it("tells the lead the membership has lapsed and that renewing restores it", async () => {
+      setSession({ id: 1 });
+      mockFetchJson({ "/api/membership": revoked("PENDING_RENEWAL") });
+      renderWithProviders(<MembershipPage />);
+
+      expect(await screen.findByText("Your membership has lapsed")).toBeInTheDocument();
+      expect(screen.getByText(/pay to restore your membership/)).toBeInTheDocument();
+      expect(screen.queryByText("Time to renew")).not.toBeInTheDocument();
+      expect(screen.queryByText(/still an active member/)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Renew now" })).toBeInTheDocument();
+    });
+
+    it("tells a non-lead the membership has lapsed, not that it stays active", async () => {
+      setSession({ id: 2 });
+      mockFetchJson({ "/api/membership": revoked("PENDING_RENEWAL", { isLead: false }) });
+      renderWithProviders(<MembershipPage />);
+
+      expect(await screen.findByText("Your membership has lapsed")).toBeInTheDocument();
+      expect(screen.getByText(/Once it's confirmed and paid, your membership is restored/)).toBeInTheDocument();
+      expect(screen.queryByText(/stays active/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Renew now" })).not.toBeInTheDocument();
+    });
+
+    it("does not say the membership stays active while the background check is re-confirmed", async () => {
+      setSession({ id: 1 });
+      mockFetchJson({ "/api/membership": revoked("RENEWAL_PENDING_BG") });
+      renderWithProviders(<MembershipPage />);
+
+      expect(await screen.findByText(/Paying restores your membership/)).toBeInTheDocument();
+      expect(screen.queryByText(/stays active/)).not.toBeInTheDocument();
+    });
+
+    it("does not say the membership stays active at the signing step", async () => {
+      setSession({ id: 1 });
+      mockFetchJson({ "/api/membership": revoked("PENDING_EXTERNAL_ACTION") });
+      renderWithProviders(<MembershipPage />);
+
+      expect(await screen.findByText(/paying restores your membership/)).toBeInTheDocument();
+      expect(screen.queryByText(/stays active/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe("an active household past its coverage date with its renewal open", () => {
+    const lapsed = (status: string, overrides: Record<string, unknown> = {}) =>
+      state({ membershipStatus: "ACTIVE", membershipLapsed: true, process: { id: 1, kind: "RENEWAL", status }, ...overrides });
+
+    it("tells the lead the membership has lapsed and that renewing restores it", async () => {
+      setSession({ id: 1 });
+      mockFetchJson({ "/api/membership": lapsed("PENDING_RENEWAL") });
+      renderWithProviders(<MembershipPage />);
+
+      expect(await screen.findByText("Your membership has lapsed")).toBeInTheDocument();
+      expect(screen.getByText(/pay to restore your membership/)).toBeInTheDocument();
+      expect(screen.queryByText("Time to renew")).not.toBeInTheDocument();
+      expect(screen.queryByText(/still an active member/)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Renew now" })).toBeInTheDocument();
+    });
+
+    it("tells a non-lead the membership has lapsed, not that it stays active", async () => {
+      setSession({ id: 2 });
+      mockFetchJson({ "/api/membership": lapsed("PENDING_RENEWAL", { isLead: false }) });
+      renderWithProviders(<MembershipPage />);
+
+      expect(await screen.findByText("Your membership has lapsed")).toBeInTheDocument();
+      expect(screen.getByText(/Once it's confirmed and paid, your membership is restored/)).toBeInTheDocument();
+      expect(screen.queryByText(/stays active/)).not.toBeInTheDocument();
+    });
+
+    it("does not say the membership stays active while the background check is re-confirmed", async () => {
+      setSession({ id: 1 });
+      mockFetchJson({ "/api/membership": lapsed("RENEWAL_PENDING_BG") });
+      renderWithProviders(<MembershipPage />);
+
+      expect(await screen.findByText(/Paying restores your membership/)).toBeInTheDocument();
+      expect(screen.queryByText(/stays active/)).not.toBeInTheDocument();
+    });
+
+    it("does not say the membership stays active at the signing step", async () => {
+      setSession({ id: 1 });
+      mockFetchJson({ "/api/membership": lapsed("PENDING_EXTERNAL_ACTION") });
+      renderWithProviders(<MembershipPage />);
+
+      expect(await screen.findByText(/paying restores your membership/)).toBeInTheDocument();
+      expect(screen.queryByText(/stays active/)).not.toBeInTheDocument();
+    });
+  });
+
+  it("still tells an active household's lead it stays active during the renewal", async () => {
+    setSession({ id: 1 });
+    mockFetchJson({ "/api/membership": state({ membershipStatus: "ACTIVE", process: { id: 1, kind: "RENEWAL", status: "PENDING_RENEWAL" } }) });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText("Time to renew")).toBeInTheDocument();
+    expect(screen.getByText(/still an active member/)).toBeInTheDocument();
+  });
+
   describe("the read after a save that returned no state", () => {
     const intake = { process: { id: 1, kind: "INITIAL", status: "INTAKE" } };
     const household = { name: null, emergencyContactName: "From server", emergencyContactPhone: null, emergencyContactEmail: null };
     const secondaryParent = { id: 7, name: "Sam Second", email: null, dob: null, over25: true, allergies: null };
-    const saved = state({ ...intake, prefill: { ...emptyPrefill, household, secondaryParent } });
+    const saved = state({ ...intake, household, secondaryParent });
 
     /** Every save answers no state; reads of /api/membership answer `reads` in turn, the last one repeating. "offline" throws.
      *  The Key Volunteer panel's status read answers nothing owed and is not counted. */
@@ -458,11 +591,8 @@ describe("membership page", () => {
     describe("once the save is locked", () => {
       const complete = state({
         ...intake,
-        prefill: {
-          ...emptyPrefill,
-          household: { name: null, emergencyContactName: "From server", emergencyContactPhone: "512-555-1234", emergencyContactEmail: null, line1: "1 Treehouse Ln", line2: null, city: "Austin", state: "TX", postalCode: "78701" },
-          primaryParent: { id: 1, name: "Pat Parent", email: "pat@example.com", dob: "1980-01-01", allergies: null },
-        },
+        household: { name: null, emergencyContactName: "From server", emergencyContactPhone: "512-555-1234", emergencyContactEmail: null, line1: "1 Treehouse Ln", line2: null, city: "Austin", state: "TX", postalCode: "78701" },
+        primaryParent: { id: 1, name: "Pat Parent", email: "pat@example.com", dob: "1980-01-01", allergies: null },
       });
       /** True when the unsaved-changes guard would block a reload. */
       const reloadBlocked = () => {
@@ -539,7 +669,7 @@ describe("membership page", () => {
     renderWithProviders(<MembershipPage />);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(screen.queryByText("Become a member")).not.toBeInTheDocument();
+    expect(screen.queryByText("Become a Treehouse Member")).not.toBeInTheDocument();
   });
 
   // ── Return from Zoho signing (?signed=1 / ?declined=1) ──────────────────────
@@ -1157,21 +1287,19 @@ describe("membership page", () => {
     mockFetchJson({
       "/api/membership": state({
         process: { id: 1, kind: "INITIAL", status: "INTAKE" },
-        prefill: {
-          household: { name: null, emergencyContactName: "Aunt Jo", emergencyContactPhone: "512-555-1234", emergencyContactEmail: null, line1: "1 Treehouse Ln", line2: null, city: "Austin", state: "TX", postalCode: "78701" },
-          primaryParent: { id: 1, name: "Pat Parent", email: "pat@example.com", dob: "1980-01-01", allergies: null },
-          // Sam has every field null except name/id — exercises the `sec.x ?? ""`
-          // fallback side of hydrate() (the "fills every second parent / guardian
-          // field" test below covers the truthy side).
-          secondaryParent: { id: 9, name: "Sam Secondary", email: null, dob: null, allergies: null },
-          children: [
-            { id: 5, name: "Kid A", email: null, dob: "2015-01-01", allergies: "peanuts" },
-            // Kid B has every field null except id — exercises the `c.x ?? ""`
-            // fallback side of the children map (name/dob/allergies; Kid A above
-            // already covers email's fallback).
-            { id: 6, name: null, email: "kidb@example.com", dob: null, allergies: null },
-          ],
-        },
+        household: { name: null, emergencyContactName: "Aunt Jo", emergencyContactPhone: "512-555-1234", emergencyContactEmail: null, line1: "1 Treehouse Ln", line2: null, city: "Austin", state: "TX", postalCode: "78701" },
+        primaryParent: { id: 1, name: "Pat Parent", email: "pat@example.com", dob: "1980-01-01", allergies: null },
+        // Sam has every field null except name/id — exercises the `sec.x ?? ""`
+        // fallback side of hydrate() (the "fills every second parent / guardian
+        // field" test below covers the truthy side).
+        secondaryParent: { id: 9, name: "Sam Secondary", email: null, dob: null, allergies: null },
+        children: [
+          { id: 5, name: "Kid A", email: null, dob: "2015-01-01", allergies: "peanuts" },
+          // Kid B has every field null except id — exercises the `c.x ?? ""`
+          // fallback side of the children map (name/dob/allergies; Kid A above
+          // already covers email's fallback).
+          { id: 6, name: null, email: "kidb@example.com", dob: null, allergies: null },
+        ],
       }),
     });
     renderWithProviders(<MembershipPage />);
@@ -1186,7 +1314,7 @@ describe("membership page", () => {
 
   // Renders the intake step and exposes the body of the PATCH a "Save progress"
   // sends. The payload is the only place to read the filled form back: save()
-  // re-hydrates every field from the response, which carries an empty prefill.
+  // re-hydrates every field from the response, which carries an empty household.
   async function renderIntakeStep() {
     setSession({ id: 1 });
     const fetchMock = mockFetchJson({
@@ -1442,7 +1570,7 @@ describe("Background checks panel", () => {
     mockFetchJson({ "/api/membership/check-started": { rows }, "/api/membership": memberState(null) });
     renderWithProviders(<MembershipPage />);
 
-    await screen.findByText("You're a member 🎉", { exact: false });
+    await screen.findByText("You're a Treehouse Member 🎉", { exact: false });
     expect(screen.queryByRole("heading", { name: "Background checks" })).not.toBeInTheDocument();
   });
 
@@ -1502,11 +1630,11 @@ describe("failed load", () => {
     renderWithProviders(<MembershipPage />);
 
     await settleAfter("/api/membership");
-    expect(screen.queryByText("Become a member")).not.toBeInTheDocument();
+    expect(screen.queryByText("Become a Treehouse Member")).not.toBeInTheDocument();
     expect(await screen.findByText("Couldn't load your membership")).toBeInTheDocument();
 
     mockFetchJson({ "/api/membership": state({ membershipStatus: "ACTIVE" }) });
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("You're a member 🎉", { exact: false })).toBeInTheDocument();
+    expect(await screen.findByText("You're a Treehouse Member 🎉", { exact: false })).toBeInTheDocument();
   });
 });

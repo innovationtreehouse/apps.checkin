@@ -252,7 +252,7 @@ export default function MembershipSettingsPage() {
 
             <Alert color="yellow" variant="light" mt="md">
               ⚠️ These amounts only set what applicants <strong>see</strong> in the membership
-              process. What members are actually charged is the price of the Shopify product below
+              process. What Treehouse Members are actually charged is the price of the Shopify product below
               (less the volunteer discount code, for volunteer households).
             </Alert>
 
@@ -361,12 +361,12 @@ export default function MembershipSettingsPage() {
           <Card withBorder radius="md" padding="lg" style={{ borderColor: "var(--mantine-color-yellow-5)" }}>
             <Title order={3} mb="xs">Go-live: open renewals</Title>
             <Text c="yellow.7" size="sm">
-              ⚠️ One-time go-live action. Opens a renewal cycle for <strong>every active member</strong> so
-              they renew for the upcoming year. Press this once, after your existing members are
+              ⚠️ One-time go-live action. Opens a renewal cycle for <strong>every active Treehouse Member</strong> so
+              they renew for the upcoming year. Press this once, after your existing Treehouse Members are
               imported (board or isSysadmin).
             </Text>
             <Button color="yellow" disabled={saving} loading={saving} onClick={openConfirmOpenRenewals}>
-              Open renewals for all active members
+              Open renewals for all active Treehouse Members
             </Button>
           </Card>
         </>
@@ -375,11 +375,11 @@ export default function MembershipSettingsPage() {
       <Modal
         opened={confirmOpenRenewalsOpened}
         onClose={closeConfirmOpenRenewals}
-        title={<Text span fw={700} fz="lg">Open Renewals For All Active Members</Text>}
+        title={<Text span fw={700} fz="lg">Open Renewals For All Active Treehouse Members</Text>}
         centered
       >
         <Text mb="lg">
-          Open a renewal cycle for ALL active members now? This is a one-time go-live action.
+          Open a renewal cycle for ALL active Treehouse Members now? This is a one-time go-live action.
         </Text>
         <Group justify="flex-end">
           <Button variant="default" onClick={closeConfirmOpenRenewals}>Cancel</Button>

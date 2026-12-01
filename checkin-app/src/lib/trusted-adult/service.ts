@@ -110,7 +110,7 @@ export interface CreateInput {
     trustedAdultEmail?: string | null;
     /** The family's board-facing explanation of what the adult may/may not do. */
     familyContext: string;
-    origin?: "SELF_DISCLOSED" | "STAFF_ENTERED";
+    origin?: "SELF_DISCLOSED";
     disclosedById: number;
 }
 

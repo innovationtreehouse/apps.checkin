@@ -36,7 +36,7 @@ import { signCheckout } from '@/lib/programs/checkoutSignature';
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
 
 const TAG = 'shopify-roundtrip-test';
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
@@ -129,8 +129,8 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
             leadMentorId: leadId,
             startAt: '2026-01-01',
             endAt: '2026-06-30',
-            memberPrice: '25.00',
-            nonMemberPrice: '35.00',
+            orgMemberPrice: '25.00',
+            nonOrgMemberPrice: '35.00',
             maxParticipants: 50,
         }));
         expect(res.status).toBe(200);
@@ -185,8 +185,8 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
                 leadMentorId: leadId,
                 startAt: '2026-01-01',
                 endAt: '2026-06-30',
-                memberPrice: '25.00',
-                nonMemberPrice: '35.00',
+                orgMemberPrice: '25.00',
+                nonOrgMemberPrice: '35.00',
                 maxParticipants: 50,
             }));
             expect(res.status).toBe(200);

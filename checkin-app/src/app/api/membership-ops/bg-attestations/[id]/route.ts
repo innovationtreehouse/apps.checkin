@@ -1,7 +1,6 @@
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
-import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
-import { logBackendError } from "@/lib/logger";
+import { handler, badRequest, notFound, unauthorized } from "@/security/handler";
 
 export const dynamic = "force-dynamic";
 
@@ -67,9 +66,6 @@ export const DELETE = handler<{ id: string }>("DELETE /api/membership-ops/bg-att
         // Concurrent double-delete of the same row: the loser's delete throws
         // P2025 (record to delete not found) — 404, not a 500.
         if (isPrismaError(error, "P2025")) throw notFound("Attestation not found.");
-        if (!(error instanceof ApiResponseError)) {
-            await logBackendError(error, "DELETE /api/membership-ops/bg-attestations/[id]");
-        }
         throw error;
     }
     return {};

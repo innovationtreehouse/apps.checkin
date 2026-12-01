@@ -2,7 +2,9 @@ import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { config } from "@/lib/config";
 import { getCronJobStatuses, type CronJobStatus } from "@/lib/cronRuns";
+import type { TxClient } from "@/lib/db-client";
 import { emailList } from "@/lib/emailRecipients";
+import { dismissOutboxEmail, OUTBOX_LIBRARY, outboxStuckItems, retryOutboxEmail } from "@/lib/emailOutbox";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { unreadLine } from "@/lib/problemsLines";
@@ -15,9 +17,10 @@ import { formatDate, formatDateOnly, formatDateTime } from "@/lib/time";
 /** The name the Problems list gives the receipt library's items. */
 export const RECEIPT_LIBRARY = "receipt";
 
-/** One stuck item on the Problems list, named by the library that holds it. */
+/** One stuck item on the Problems list, named by the library that holds it, with a line saying what it is where the library gives one. */
 export interface Problem extends StuckItem {
     library: string;
+    detail?: string;
 }
 
 /** The person who pressed Retry. */
@@ -25,12 +28,15 @@ type ProblemRetrier = { userId: number; username: string | null };
 
 type Retry = (item: { id: string; step: string }, by: ProblemRetrier) => Promise<void>;
 
+/** A library's own record of a dismissal, written in the dismissal's transaction. */
+type Dismiss = (tx: TxClient, item: { id: string; step: string }) => Promise<void>;
+
 /**
  * Each receipt-flow library's "stuck items" and "retry" ports, and its own Problems lines where it
  * has them; one with no database configured is not read. A source with no `env` lives in the app's
  * own database and is always read.
  */
-const SOURCES: { library: string; env?: string; read: () => Promise<StuckItem[]>; retry: Retry; notices?: () => Promise<Notice[]> }[] = [
+const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem & { detail?: string })[]>; retry: Retry; dismiss?: Dismiss; notices?: () => Promise<Notice[]> }[] = [
     {
         library: RECEIPT_LIBRARY,
         env: "RECEIPT_DATABASE_URL",
@@ -83,6 +89,12 @@ const SOURCES: { library: string; env?: string; read: () => Promise<StuckItem[]>
         read: checkEmailStuckItems,
         retry: retryCheckEmail,
     },
+    {
+        library: OUTBOX_LIBRARY,
+        read: () => outboxStuckItems(),
+        retry: (item) => retryOutboxEmail(item),
+        dismiss: (tx, item) => dismissOutboxEmail(tx, item),
+    },
 ];
 
 const isWired = (s: { env?: string }): boolean => !s.env || Boolean(process.env[s.env]);
@@ -114,10 +126,32 @@ export interface Notice {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BOARD_AFTER_MS = 14 * DAY_MS;
 
-/** Email sends logged as failed (lib/email.ts) in the day before `now`, as a count only. */
-async function emailFailureNotices(now: Date): Promise<Notice[]> {
-    const failed = await prisma.integrationErrorLog.count({ where: { source: "email", timestamp: { gt: new Date(now.getTime() - DAY_MS), lte: now } } });
-    return failed > 0 ? [{ text: `Emails failed to send: ${failed} in the last day`, href: "/system-status/links" }] : [];
+/** The span the failed-email count covers: after `from`, up to and including `to`, named in the line by `label`. */
+export interface EmailWindow {
+    from: Date;
+    to: Date;
+    label: string;
+}
+
+const lastDay = (now: Date): EmailWindow => ({ from: new Date(now.getTime() - DAY_MS), to: now, label: "in the last day" });
+
+/** Email sends logged as failed (lib/email.ts) in `window`, as a count only. */
+async function emailFailureNotices(window: EmailWindow): Promise<Notice[]> {
+    const failed = await prisma.integrationErrorLog.count({ where: { source: "email", timestamp: { gt: window.from, lte: window.to } } });
+    return failed > 0 ? [{ text: `Emails failed to send: ${failed} ${window.label}`, href: "/system-status/links" }] : [];
+}
+
+/**
+ * The daily email's failed-email span: from the start of the previous nightly run to the start of this one, so
+ * consecutive emails cover every moment once. With no earlier nightly run recorded, the day before this one.
+ */
+async function sinceLastDigest(runStartedAt: Date): Promise<EmailWindow> {
+    const previous = await prisma.cronRunLog.findFirst({
+        where: { job: "nightly", startedAt: { lt: runStartedAt } },
+        orderBy: { startedAt: "desc" },
+        select: { startedAt: true },
+    });
+    return previous ? { from: previous.startedAt, to: runStartedAt, label: "since the last daily email" } : lastDay(runStartedAt);
 }
 
 /** How long the Shopify store copy may go without a completed scheduled read before it is listed. */
@@ -157,8 +191,8 @@ async function unpaidPayoutNotices(now: Date): Promise<Notice[]> {
 }
 
 /** The count lines read outside the libraries, each named by `library` in `unread` when its read fails. */
-const COUNT_SOURCES: { library: string; notices: (now: Date) => Promise<Notice[]> }[] = [
-    { library: "email", notices: emailFailureNotices },
+const COUNT_SOURCES: { library: string; notices: (now: Date, emailWindow: EmailWindow) => Promise<Notice[]> }[] = [
+    { library: "email", notices: (_now, emailWindow) => emailFailureNotices(emailWindow) },
     { library: "Shopify reader", notices: shopifyReaderNotices },
     { library: "Shopify payouts", notices: unpaidPayoutNotices },
 ];
@@ -217,6 +251,7 @@ export async function dismissProblem({ library, step, id }: { library: string; s
         });
         // A concurrent press dismissed it first, and wrote the audit row.
         if (count === 0) throw new ServiceError(404, "No such item on the Problems list");
+        await source.dismiss?.(tx, { step, id });
         await recordAudit(tx, personActor(by.userId), {
             action: "CREATE",
             tableName: "PROBLEM_DISMISS",
@@ -243,10 +278,14 @@ export async function withoutDismissed<T extends DismissalKey>(items: T[]): Prom
 
 /**
  * Every stuck item across the receipt flow and membership that no person has dismissed, oldest first, and the
- * count lines (`notices`): the libraries' own, failed email sends, the Shopify reader's, and unpaid Shopify payouts,
- * plus the page-only lines when `forPage` is set. A source whose read fails is named in `unread`.
+ * count lines (`notices`): the libraries' own, failed email sends in `emailWindow` (the day before `now` unless
+ * given), the Shopify reader's, and unpaid Shopify payouts, plus the page-only lines when `forPage` is set. A
+ * source whose read fails is named in `unread`.
  */
-export async function getProblems(now = new Date(), { forPage = false } = {}): Promise<{ items: Problem[]; unread: string[]; notices: Notice[] }> {
+export async function getProblems(
+    now = new Date(),
+    { forPage = false, emailWindow = lastDay(now) }: { forPage?: boolean; emailWindow?: EmailWindow } = {},
+): Promise<{ items: Problem[]; unread: string[]; notices: Notice[] }> {
     const sources = SOURCES.filter(isWired);
     const countSources = forPage ? [...COUNT_SOURCES, ...PAGE_ONLY_COUNT_SOURCES] : COUNT_SOURCES;
     const results = await Promise.allSettled([
@@ -254,7 +293,7 @@ export async function getProblems(now = new Date(), { forPage = false } = {}): P
             items: await s.read(),
             notices: s.notices ? await s.notices() : [],
         })),
-        ...countSources.map(async (c) => ({ items: [], notices: await c.notices(now) })),
+        ...countSources.map(async (c) => ({ items: [], notices: await c.notices(now, emailWindow) })),
     ]);
     const items: Problem[] = [];
     const unread: string[] = [];
@@ -278,6 +317,22 @@ export async function getProblems(now = new Date(), { forPage = false } = {}): P
 export const failingJob = (j: CronJobStatus): j is CronJobStatus & { lastError: string; lastErrorAt: Date } =>
     Boolean(j.lastError && j.lastErrorAt) && !j.stale;
 
+/**
+ * When each job that has never completed a run first ran, the earliest it is known to have been due, so it counts
+ * as late from then. None when the run log can't be read.
+ */
+async function firstRunOfNeverCompleted(jobs: CronJobStatus[]): Promise<Date[]> {
+    const names = jobs.filter((j) => j.lastSuccessAt === null).map((j) => j.job);
+    if (names.length === 0) return [];
+    try {
+        const rows = await prisma.cronRunLog.groupBy({ by: ["job"], where: { job: { in: names } }, _min: { startedAt: true } });
+        return rows.flatMap((r) => (r._min.startedAt ? [r._min.startedAt] : []));
+    } catch (err) {
+        logger.error("[problems] could not read when the never-completed jobs first ran:", err);
+        return [];
+    }
+}
+
 /** The QuickBooks posting warnings in force, whichever of the nightly and posting runs went first; none when they can't be read. */
 async function quickBooksPostingLines(): Promise<string[]> {
     try {
@@ -291,15 +346,20 @@ async function quickBooksPostingLines(): Promise<string[]> {
 /**
  * The daily email: while anything has been stuck more than a day, a job has not run on time or its
  * latest run reported failures, or a library has a line of its own, the sysadmin list gets the list; the Board list gets a copy once anything has been stuck more than
- * two weeks. Ids, steps and dates only. An unset list sends nothing. Never throws.
- * `tonight` is the calling run's own failures, which its run record does not hold yet.
+ * two weeks, or a job late that long. Ids, steps and dates only. An unset list sends nothing. Never throws.
+ * `tonight` is the calling run's own failures, which its run record does not hold yet; `runStartedAt` is when
+ * the calling run started, where the failed-email count ends.
  *
  * ponytail: it sends on every nightly run, so a same-night rerun of the nightly job sends it twice.
  */
-export async function sendProblemsDigest(now = new Date(), tonight: string[] = []): Promise<void> {
+export async function sendProblemsDigest(now = new Date(), tonight: string[] = [], runStartedAt = now): Promise<void> {
     try {
+        const emailWindow = await sinceLastDigest(runStartedAt).catch((err: unknown) => {
+            logger.error("[problems] could not read the previous nightly run; counting failed emails over the last day:", err);
+            return lastDay(runStartedAt);
+        });
         const [{ items, unread, notices }, jobs, quickBooks, timeZone] = await Promise.all([
-            getProblems(now),
+            getProblems(now, { emailWindow }),
             getCronJobStatuses(),
             quickBooksPostingLines(),
             resolveDisplayTimezone(),
@@ -308,6 +368,7 @@ export async function sendProblemsDigest(now = new Date(), tonight: string[] = [
         const stuck = items.filter((i) => age(i.failedAt) > DAY_MS);
         const stale = jobs.filter((j): j is CronJobStatus & { lastSuccessAt: Date } => j.stale && j.lastSuccessAt !== null);
         const failing = jobs.filter(failingJob);
+        const neverCompleted = await firstRunOfNeverCompleted(jobs);
         if (stuck.length === 0 && stale.length === 0 && failing.length === 0 && unread.length === 0 && notices.length === 0 && tonight.length === 0 && quickBooks.length === 0) return;
 
         const when = (at: Date) => formatDateTime(at, { timeZone, dateStyle: "medium", timeStyle: "short" });
@@ -322,7 +383,10 @@ export async function sendProblemsDigest(now = new Date(), tonight: string[] = [
         ];
         const ctx = { count: String(lines.length), items: lines.join("\n"), actionLink: `${config.baseUrl()}/system-status/health` };
 
-        const forBoard = stuck.some((i) => age(i.failedAt) > BOARD_AFTER_MS) || stale.some((j) => age(j.lastSuccessAt) > BOARD_AFTER_MS);
+        const forBoard =
+            stuck.some((i) => age(i.failedAt) > BOARD_AFTER_MS) ||
+            stale.some((j) => age(j.lastSuccessAt) > BOARD_AFTER_MS) ||
+            neverCompleted.some((firstRanAt) => age(firstRanAt) > BOARD_AFTER_MS);
         await emailList("sysadmin", "ops.problemsDigest", ctx);
         if (forBoard) await emailList("board", "ops.problemsDigest", ctx);
     } catch (err) {

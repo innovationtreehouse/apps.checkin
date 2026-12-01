@@ -3,7 +3,7 @@ import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import type { TxClient } from "@/lib/db-client";
-import { addHouseholdLead, removeHouseholdLead, HouseholdLeadLimitError, HouseholdLeadYouthError, HouseholdLeadDeniedError } from "@/lib/household/leads";
+import { addHouseholdLead, removeHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadYouthError, HouseholdLeadDeniedError } from "@/lib/household/leads";
 import { apiError } from "@/lib/api-response";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type GrantAttempt, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
@@ -28,9 +28,9 @@ export const POST = withAuth(
             const userId = auth.user.id;
 
             const body = await req.json();
-            const { participantId } = body;
+            const { personId } = body;
 
-            if (!participantId) {
+            if (!personId) {
                 return apiError("Participant ID is required", 400);
             }
 
@@ -39,7 +39,7 @@ export const POST = withAuth(
                 select: { isSysadmin: true, isBoardMember: true, isHouseholdLead: true, householdId: true }
             });
 
-            const targetMember = await prisma.person.findUnique({ where: { id: participantId } });
+            const targetMember = await prisma.person.findUnique({ where: { id: personId } });
             if (!targetMember) {
                 return apiError("Participant not found", 404);
             }
@@ -51,12 +51,12 @@ export const POST = withAuth(
             const isPrivileged = !!user?.isSysadmin || !!user?.isBoardMember;
             const isLeadOfTarget = !!user?.isHouseholdLead && user.householdId === targetHouseholdId;
             if (!isPrivileged && !isLeadOfTarget) {
-                return apiError("Only household leads, board members, or sysadmins can promote members", 403);
+                return apiError("Only household leads, board members, or sysadmins can promote household members", 403);
             }
 
             // A lead promotes within their own household; the board and sysadmin path
             // into any other household may not reach the actor's own.
-            const subject = { personId: participantId, householdId: targetHouseholdId };
+            const subject = { personId, householdId: targetHouseholdId };
             const selfGrant = isLeadOfTarget ? null : await findSelfGrantRefusal(prisma, userId, subject, LEAD_ATTEMPT);
             if (selfGrant) {
                 await recordSelfGrantRefusal(prisma, selfGrant);
@@ -69,14 +69,14 @@ export const POST = withAuth(
                 if (lockedRefusal) throw new SelfGrantLeadError(lockedRefusal);
             };
 
-            const newLead = { householdId: targetHouseholdId, participantId };
+            const newLead = { householdId: targetHouseholdId, personId };
             const created = await prisma.$transaction(async (tx) => {
-                const { created } = await addHouseholdLead(tx, targetHouseholdId, participantId, recheckSelfGrant);
+                const { created } = await addHouseholdLead(tx, targetHouseholdId, personId, recheckSelfGrant);
                 if (created) {
                     await recordAudit(tx, personActor(userId), {
                         action: "CREATE",
                         tableName: "Person",
-                        affectedEntityId: participantId,
+                        affectedEntityId: personId,
                         secondaryAffectedEntity: targetHouseholdId,
                         newData: { ...newLead, isHouseholdLead: true },
                     });
@@ -85,12 +85,12 @@ export const POST = withAuth(
             });
 
             if (!created) {
-                return NextResponse.json({ message: "Member is already a lead" }, { status: 200 });
+                return NextResponse.json({ message: "This household member is already a lead" }, { status: 200 });
             }
             // A lead who already holds a current check can qualify the household's waiting application.
-            await settleAfterEvent(targetHouseholdId, "lead promotion", {}, { personId: participantId });
+            await settleAfterEvent(targetHouseholdId, "lead promotion", {}, { personId });
 
-            return NextResponse.json({ lead: newLead, message: "Member promoted to lead successfully." }, { status: 200 });
+            return NextResponse.json({ lead: newLead, message: "Household member promoted to lead successfully." }, { status: 200 });
 
         } catch (error: unknown) {
             if (error instanceof SelfGrantLeadError) {
@@ -101,7 +101,7 @@ export const POST = withAuth(
             if (error instanceof HouseholdLeadLimitError) {
                 return apiError(error.message, 400);
             }
-            if (error instanceof HouseholdLeadYouthError) {
+            if (error instanceof HouseholdLeadYouthError || error instanceof HouseholdLeadAgeUnknownError) {
                 return apiError(error.message, 400);
             }
             if (error instanceof HouseholdLeadDeniedError) {
@@ -121,9 +121,9 @@ export const DELETE = withAuth(
             const userId = auth.user.id;
 
             const body = await req.json();
-            const { participantId } = body;
+            const { personId } = body;
 
-            if (!participantId) {
+            if (!personId) {
                 return apiError("Participant ID is required", 400);
             }
 
@@ -133,7 +133,7 @@ export const DELETE = withAuth(
             });
 
             const targetMember = await prisma.person.findUnique({
-                where: { id: participantId },
+                where: { id: personId },
                 select: { householdId: true, isHouseholdLead: true }
             });
             if (!targetMember) {
@@ -141,7 +141,7 @@ export const DELETE = withAuth(
             }
             const targetHouseholdId = targetMember.householdId;
             if (!targetHouseholdId) {
-                return apiError("Member has no household", 400);
+                return apiError("This person has no household", 400);
             }
 
             // Board members and sysadmins can remove a lead from ANY household — the
@@ -157,14 +157,14 @@ export const DELETE = withAuth(
             // serializes concurrent demotes so two can't both pass the guard and
             // zero-lead the household (see removeHouseholdLead).
             const result = await prisma.$transaction(async (tx) => {
-                const result = await removeHouseholdLead(tx, targetHouseholdId, participantId);
+                const result = await removeHouseholdLead(tx, targetHouseholdId, personId);
                 if (result.removed) {
                     await recordAudit(tx, personActor(userId), {
                         action: "DELETE",
                         tableName: "Person",
-                        affectedEntityId: participantId,
+                        affectedEntityId: personId,
                         secondaryAffectedEntity: targetHouseholdId,
-                        oldData: { householdId: targetHouseholdId, personId: participantId, isHouseholdLead: true },
+                        oldData: { householdId: targetHouseholdId, personId, isHouseholdLead: true },
                     });
                 }
                 return result;
@@ -173,7 +173,7 @@ export const DELETE = withAuth(
                 if (result.reason === "last_lead") {
                     return apiError("Cannot remove the last lead of a household.", 400);
                 }
-                return apiError("Member is not a lead", 400);
+                return apiError("This household member is not a lead", 400);
             }
 
             return NextResponse.json({ message: "Lead removed successfully." }, { status: 200 });

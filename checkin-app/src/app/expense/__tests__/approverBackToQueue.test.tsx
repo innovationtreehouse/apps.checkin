@@ -43,7 +43,7 @@ const APPROVE = { act: "approve", primary: true, noteRequired: false };
 
 const line = (id: number) => ({
   id, lineNumber: id, description: `Part ${id}`, partNumber: null, quantity: 1, unitPriceCents: 1000, totalPriceCents: 1000,
-  gtin13: null, isDelayed: false, isCapital: false, depreciationYears: null, capitalOwnerId: null,
+  gtin13: null, isDelayed: false, isCapital: false, depreciationYears: null, capitalBudgetOwnerId: null,
 });
 
 const status = (lineItemId: number, actions: unknown[]) => ({
@@ -61,7 +61,7 @@ const expense = {
 function open(after: unknown[], queueHref?: string) {
   mockLoads = {
     "/expenses/e1": { Expense: expense, ExpenseQueueReason: [] },
-    "/expenses/e1/line-item-approvals": [1, 2].map((id) => ({ id: 10 + id, lineItemId: id, ownerId: 3, status: "pending" })),
+    "/expenses/e1/line-item-approvals": [1, 2].map((id) => ({ id: 10 + id, lineItemId: id, budgetOwnerId: 3, status: "pending" })),
     "/expenses/e1/signoffs": [status(1, [APPROVE]), status(2, [APPROVE])],
   };
   mockApi.mockImplementation(async (path) => (path.endsWith("/signoffs") ? after : { Expense: expense, ExpenseQueueReason: [] }));

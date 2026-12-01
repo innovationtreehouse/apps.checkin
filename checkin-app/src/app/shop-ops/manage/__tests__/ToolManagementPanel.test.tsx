@@ -158,7 +158,7 @@ describe("ToolManagementPanel", () => {
     renderWithProviders(<ToolManagementPanel />);
 
     fireEvent.click(await screen.findByText("Table Saw"));
-    const memberInput = await screen.findByPlaceholderText("-- Member --");
+    const memberInput = await screen.findByPlaceholderText("-- Person --");
     expect(screen.queryByRole("button", { name: "Edit guide" })).not.toBeInTheDocument();
 
     const levelInput = screen.getByDisplayValue("Certified");
@@ -188,7 +188,7 @@ describe("ToolManagementPanel", () => {
     renderWithProviders(<ToolManagementPanel />);
 
     fireEvent.click(await screen.findByText("Table Saw"));
-    const memberInput = await screen.findByPlaceholderText("-- Member --");
+    const memberInput = await screen.findByPlaceholderText("-- Person --");
     pickOption(memberInput, "Alice");
     fireEvent.click(screen.getByRole("button", { name: "Grant" }));
     expect(await screen.findByText("Confirm Certification")).toBeInTheDocument();
@@ -208,7 +208,7 @@ describe("ToolManagementPanel", () => {
     renderWithProviders(<ToolManagementPanel />);
 
     fireEvent.click(await screen.findByText("Table Saw"));
-    await screen.findByPlaceholderText("-- Member --");
+    await screen.findByPlaceholderText("-- Person --");
     fireEvent.click(screen.getByRole("button", { name: "Grant" }));
 
     expect(screen.queryByText("Confirm Certification")).not.toBeInTheDocument();
@@ -232,7 +232,7 @@ describe("ToolManagementPanel", () => {
     renderWithProviders(<ToolManagementPanel />);
 
     fireEvent.click(await screen.findByText("Table Saw"));
-    const memberInput = await screen.findByPlaceholderText("-- Member --");
+    const memberInput = await screen.findByPlaceholderText("-- Person --");
     pickOption(memberInput, "Alice");
     fireEvent.click(screen.getByRole("button", { name: "Grant" }));
     fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
@@ -338,8 +338,8 @@ describe("ToolManagementPanel", () => {
     fireEvent.click(screen.getByText("Alice"));
     await waitFor(() => expect(screen.queryByText("Table Saw", { selector: "p" })).not.toBeInTheDocument());
 
-    fireEvent.change(screen.getByPlaceholderText("Search members by name, email, or ID..."), { target: { value: "nonexistent" } });
-    expect(await screen.findByText("No members match.")).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("Search people by name, email, or ID..."), { target: { value: "nonexistent" } });
+    expect(await screen.findByText("No people match.")).toBeInTheDocument();
   });
 
   it("PersonTab: grant flow uses the Tool select (prefillMemberId variant)", async () => {
@@ -383,12 +383,12 @@ describe("ToolManagementPanel", () => {
     await screen.findByText("1 assignment");
 
     // Matches a tool name: narrows columns to just that tool.
-    fireEvent.change(screen.getByPlaceholderText("Filter by tool or member..."), { target: { value: "Table Saw" } });
+    fireEvent.change(screen.getByPlaceholderText("Filter by tool or person..."), { target: { value: "Table Saw" } });
     expect(screen.getByText("Table Saw")).toBeInTheDocument();
     expect(screen.queryByText("Laser Cutter")).not.toBeInTheDocument();
 
     // Matches nothing on either axis: falls back to showing everything.
-    fireEvent.change(screen.getByPlaceholderText("Filter by tool or member..."), { target: { value: "zzz" } });
+    fireEvent.change(screen.getByPlaceholderText("Filter by tool or person..."), { target: { value: "zzz" } });
     expect(screen.getByText("Table Saw")).toBeInTheDocument();
     expect(screen.getByText("Laser Cutter")).toBeInTheDocument();
   });
@@ -416,8 +416,8 @@ describe("ToolManagementPanel failed load", () => {
 
     fireEvent.click(await screen.findByRole("tab", { name: "By Person" }));
     await settleAfter("/api/shop/org-members");
-    expect(screen.queryByText("No members match.")).not.toBeInTheDocument();
-    expect(await screen.findByText("Couldn't load members")).toBeInTheDocument();
+    expect(screen.queryByText("No people match.")).not.toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load people")).toBeInTheDocument();
   });
 
   it.each([

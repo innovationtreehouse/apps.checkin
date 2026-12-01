@@ -111,7 +111,7 @@ describe("membership-ops/households page", () => {
     renderWithProviders(<AdminHouseholdsPage />);
     await screen.findByText("The Smiths");
 
-    fireEvent.change(screen.getByPlaceholderText("Filter by household or participant name, email, or ID"), {
+    fireEvent.change(screen.getByPlaceholderText("Filter by household or person name, email, or ID"), {
       target: { value: "Jones" },
     });
 
@@ -354,7 +354,7 @@ describe("membership-ops/households page", () => {
     renderWithProviders(<AdminHouseholdsPage />);
     await screen.findByText("The Smiths");
 
-    fireEvent.click(screen.getAllByRole("button", { name: "+ Add Participant" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "+ Add Person" })[0]);
 
     expect(router.push).toHaveBeenCalledWith("/membership-ops/participants/new?householdId=1");
   });

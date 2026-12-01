@@ -1,4 +1,4 @@
-import { sendNotification, notifyNewProgramAnnounced } from '../notifications';
+import { sendNotification, notifyNewProgramAnnounced, notifyLeaderChange } from '../notifications';
 import { sendEmail } from '../email';
 import { isActiveOrgMemberThrough } from '../orgMembership';
 import prisma from '../prisma';
@@ -25,10 +25,11 @@ const mockFindMany = (prisma as unknown as { person: { findMany: jest.Mock } }).
 describe('sendNotification return contract', () => {
     beforeEach(() => jest.clearAllMocks());
 
-    it('returns true and sends nothing when email is disabled (no forever-retry)', async () => {
+    it('sends despite a stored all-email switch, which no longer exists', async () => {
         mockFindUnique.mockResolvedValue({ email: 'a@b.com', name: 'A', notificationSettings: { email: false } });
+        mockSendEmail.mockResolvedValue(true);
         await expect(sendNotification(1, 'PROGRAM_ENROLLMENT', { programName: 'Robotics' })).resolves.toBe(true);
-        expect(mockSendEmail).not.toHaveBeenCalled();
+        expect(mockSendEmail).toHaveBeenCalledTimes(1);
     });
 
     it('returns sendEmail boolean when enabled', async () => {
@@ -70,6 +71,46 @@ describe('sendNotification return contract', () => {
     });
 });
 
+describe('notifyLeaderChange', () => {
+    const program = { id: 42, name: 'FLL Team A' };
+    const people: Record<number, { email: string; name: string; notificationSettings: object }> = {
+        7: { email: 'old@b.com', name: 'Old Lead', notificationSettings: {} },
+        9: { email: 'new@b.com', name: 'New Lead', notificationSettings: {} },
+    };
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockSendEmail.mockResolvedValue(true);
+        mockFindUnique.mockImplementation(({ where }: { where: { id: number } }) => Promise.resolve(people[where.id] ?? null));
+    });
+
+    const sentTo = (to: string) => mockSendEmail.mock.calls.find(([addr]) => addr === to);
+
+    it('emails the new leader the program link and the previous leader that they no longer lead it', async () => {
+        await notifyLeaderChange(program, 7, 9);
+
+        expect(mockSendEmail).toHaveBeenCalledTimes(2);
+        const [, newSubject, newHtml] = sentTo('new@b.com')!;
+        expect(newSubject).toBe('You now lead FLL Team A');
+        expect(newHtml).toContain('/program-ops/programs/42');
+        expect(newHtml).not.toMatch(/Created|initialized|first couple of events/);
+        const [, oldSubject, oldHtml] = sentTo('old@b.com')!;
+        expect(oldSubject).toBe('You no longer lead FLL Team A');
+        expect(oldHtml).toContain('Old Lead');
+        expect(oldHtml).not.toContain('/program-ops/programs/42');
+    });
+
+    it('emails only the new leader when the program had none', async () => {
+        await notifyLeaderChange(program, null, 9);
+        expect(mockSendEmail.mock.calls.map(([to]) => to)).toEqual(['new@b.com']);
+    });
+
+    it('sends nothing when the leader stays the same', async () => {
+        await notifyLeaderChange(program, 7, 7);
+        expect(mockSendEmail).not.toHaveBeenCalled();
+    });
+});
+
 describe('notifyNewProgramAnnounced opt-in filtering', () => {
     // clearAllMocks() wipes call data but NOT implementations, so the
     // mockRejectedValue('boom') set in the sendNotification describe above would
@@ -90,16 +131,16 @@ describe('notifyNewProgramAnnounced opt-in filtering', () => {
             { id: 2, email: 'def@b.com', name: 'Def', notificationSettings: {} },            // default ON
             { id: 3, email: 'null@b.com', name: 'Null', notificationSettings: null },        // default ON
             { id: 4, email: 'out@b.com', name: 'Out', notificationSettings: { notifyNewPrograms: false } },
-            { id: 5, email: 'noemail@b.com', name: 'NoE', notificationSettings: { email: false } },
+            { id: 5, email: 'master@b.com', name: 'Master', notificationSettings: { email: false } }, // no all-email switch
             { id: 6, email: '', name: 'Empty', notificationSettings: {} },                   // empty address
         ]);
         mockIsActiveOrgMemberThrough.mockResolvedValue(true);
 
         await notifyNewProgramAnnounced(program);
 
-        expect(mockSendEmail).toHaveBeenCalledTimes(3);
+        expect(mockSendEmail).toHaveBeenCalledTimes(4);
         const recipients = mockSendEmail.mock.calls.map(c => c[0]);
-        expect(recipients).toEqual(['in@b.com', 'def@b.com', 'null@b.com']);
+        expect(recipients).toEqual(['in@b.com', 'def@b.com', 'null@b.com', 'master@b.com']);
     });
 
     it('excludes a prefs-passing person whose coverage does not extend through the program', async () => {

@@ -1,32 +1,49 @@
 import type { DbClient, TxClient } from "@/lib/db-client";
 import type { AuditActor } from "@/lib/auditActor";
 import { fromWhere } from "@/lib/membership/lifecycle";
+import { currentAgreementVersion } from "@/lib/membership/agreementVersions";
 
 /**
  * The Key Volunteer Agreement (KVA) process rows: which version is current,
  * whether a person has signed it, and opening or closing a person's agreement.
  * Database-only, so `lib/roles.ts` can call it inside a role write. The signing
- * flow and the version bump live in `keyVolunteer.ts`.
+ * flow lives in `keyVolunteer.ts`.
  */
 
 export const KVA_KIND = "KEY_VOLUNTEER_AGREEMENT" as const;
 
-/** The agreement version the Board has marked current. */
-export async function currentKvaVersion(db: DbClient): Promise<number> {
+/**
+ * The adopted version and its minimum. Before any version is adopted (a freshly
+ * seeded local database) both fall back to the BoardSettings counter.
+ */
+async function adoptedKva(db: DbClient): Promise<{ version: number; minimumVersion: number }> {
+    const adopted = await currentAgreementVersion(db, "KEY_VOLUNTEER");
+    if (adopted) return adopted;
     const settings = await db.boardSettings.findUnique({ where: { id: 1 }, select: { keyVolunteerAgreementVersion: true } });
-    return settings?.keyVolunteerAgreementVersion ?? 1;
+    const counter = settings?.keyVolunteerAgreementVersion ?? 1;
+    return { version: counter, minimumVersion: counter };
 }
 
-/** The person's agreement signed at the current version or later, if any. */
+/** The current version: the one a new agreement opens at. */
+export async function currentKvaVersion(db: DbClient): Promise<number> {
+    return (await adoptedKva(db)).version;
+}
+
+/** The lowest version whose signature counts. */
+export async function kvaMinimumVersion(db: DbClient): Promise<number> {
+    return (await adoptedKva(db)).minimumVersion;
+}
+
+/** The person's agreement signed at the minimum version or later, if any. */
 export async function findSignedCurrentKva(db: DbClient, personId: number): Promise<{ id: number } | null> {
-    const version = await currentKvaVersion(db);
+    const minimum = await kvaMinimumVersion(db);
     return db.orgMembershipProcess.findFirst({
-        where: { kind: KVA_KIND, subjectPersonId: personId, status: "ACTIVE", agreementVersion: { gte: version } },
+        where: { kind: KVA_KIND, subjectPersonId: personId, status: "ACTIVE", agreementVersion: { gte: minimum } },
         select: { id: true },
     });
 }
 
-/** True when the person's signed agreements include one at the current version. */
+/** True when the person holds a signed agreement that counts: at the minimum version or later. */
 export async function hasSignedCurrentKva(db: DbClient, personId: number): Promise<boolean> {
     return (await findSignedCurrentKva(db, personId)) !== null;
 }
@@ -41,7 +58,7 @@ export function findOpenKva(db: DbClient, personId: number) {
 
 /**
  * Opens an agreement at the current version unless the person already has one
- * open or one signed at the current version. Creates no Zoho request: that waits
+ * open or a signature that counts. Creates no Zoho request: that waits
  * for the person's first click on "Sign", because each request costs money.
  */
 export async function openKvaIfNeeded(tx: TxClient, personId: number, actor: AuditActor) {

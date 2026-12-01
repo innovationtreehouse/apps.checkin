@@ -26,10 +26,10 @@ export const POST = withAuth(
         try {
             const body = await req.json();
             const programId = parseInt(body.programId, 10);
-            const participantId = parseInt(body.participantId, 10);
+            const personId = parseInt(body.personId, 10);
 
-            if (Number.isNaN(programId) || Number.isNaN(participantId)) {
-                return apiError("programId and participantId are required", 400);
+            if (Number.isNaN(programId) || Number.isNaN(personId)) {
+                return apiError("programId and personId are required", 400);
             }
 
 
@@ -41,7 +41,7 @@ export const POST = withAuth(
             // instead of double-stamping.
             const confirmed = await prisma.$transaction(async (tx) => {
                 const { count } = await tx.programParticipant.updateMany({
-                    where: { programId, personId: participantId, ...ENROLLMENT_WRITES.manualHold.where },
+                    where: { programId, personId, ...ENROLLMENT_WRITES.manualHold.where },
                     data: ENROLLMENT_WRITES.manualHold.data(heldAt),
                 });
                 if (count === 0) return false;
@@ -51,7 +51,7 @@ export const POST = withAuth(
                         actorId: auth.user.id,
                         action: "EDIT",
                         tableName: "ProgramParticipant",
-                        affectedEntityId: participantId,
+                        affectedEntityId: personId,
                         secondaryAffectedEntity: programId,
                         newData: ENROLLMENT_WRITES.manualHold.data(heldAt),
                     },

@@ -43,7 +43,7 @@ describeDb("approver routes filter to the caller's buckets", () => {
   beforeEach(async () => {
     expenseId = await seedExpense({ state: "owner_approval", submitterId: 1 });
     lineItemId = await seedLineItem(expenseId);
-    approvalId = await seedApproval(expenseId, lineItemId, { ownerId: OWN_BUCKET });
+    approvalId = await seedApproval(expenseId, lineItemId, { budgetOwnerId: OWN_BUCKET });
   });
 
   it("control: the bucket's approver reads the expense", async () => {
@@ -124,7 +124,7 @@ describeDb("approver routes filter to the caller's buckets", () => {
     await expect(call(expenses.sign, "/x", ids(), { seat: "TREASURER" })).rejects.toMatchObject({ status: 404, message: "Line item not found" });
     const closed = await seedExpense({ state: "rejected" });
     const closedLine = await seedLineItem(closed);
-    await seedApproval(closed, closedLine, { ownerId: OWN_BUCKET });
+    await seedApproval(closed, closedLine, { budgetOwnerId: OWN_BUCKET });
     await expect(call(expenses.sign, "/x", { id: closed, lineItemId: String(closedLine) }, { seat: "SUBMITTER" })).rejects.toMatchObject({ status: 404, message: "Line item not found" });
   });
 
@@ -138,7 +138,7 @@ describeDb("nav badge counts", () => {
   beforeEach(async () => {
     expenseId = await seedExpense({ state: "owner_approval", submitterId: 1 });
     lineItemId = await seedLineItem(expenseId);
-    approvalId = await seedApproval(expenseId, lineItemId, { ownerId: OWN_BUCKET });
+    approvalId = await seedApproval(expenseId, lineItemId, { budgetOwnerId: OWN_BUCKET });
   });
 
   it("counts a line awaiting the bucket approver's approval, and nothing for an outsider", async () => {
@@ -151,15 +151,15 @@ describeDb("nav badge counts", () => {
     as(APPROVER);
     for (const opts of [{ state: "rejected" }, { state: "qb_pending" }, { state: "owner_approval", submitterId: APPROVER }, { state: "owner_approval", needsReimbursement: true }]) {
       const id = await seedExpense({ submitterId: 1, ...opts });
-      await seedApproval(id, await seedLineItem(id), { ownerId: OWN_BUCKET });
+      await seedApproval(id, await seedLineItem(id), { budgetOwnerId: OWN_BUCKET });
     }
     const approved = await seedExpense({ state: "owner_approval", submitterId: 1 });
-    await seedApproval(approved, await seedLineItem(approved), { ownerId: OWN_BUCKET, status: "approved", decidedByUserId: 9 });
+    await seedApproval(approved, await seedLineItem(approved), { budgetOwnerId: OWN_BUCKET, status: "approved", decidedByUserId: 9 });
     expect(await signoffsAwaitingCount(principal(APPROVER))).toBe(1);
 
     for (let i = 0; i < SIGNOFF_BADGE_EXPENSE_CAP; i++) {
       const id = await seedExpense({ state: "owner_approval", submitterId: 1 });
-      await seedApproval(id, await seedLineItem(id), { ownerId: OWN_BUCKET });
+      await seedApproval(id, await seedLineItem(id), { budgetOwnerId: OWN_BUCKET });
     }
     expect(await signoffsAwaitingCount(principal(APPROVER))).toBe(SIGNOFF_BADGE_EXPENSE_CAP);
   });
@@ -167,7 +167,7 @@ describeDb("nav badge counts", () => {
   it("counts a line finance moved into the caller's bucket", async () => {
     as(APPROVER);
     const id = await seedExpense({ state: "owner_approval", submitterId: 1 });
-    await seedApproval(id, await seedLineItem(id), { ownerId: OWN_BUCKET, status: "finance_assigned" });
+    await seedApproval(id, await seedLineItem(id), { budgetOwnerId: OWN_BUCKET, status: "finance_assigned" });
     expect(await signoffsAwaitingCount(principal(APPROVER))).toBe(2);
   });
 
@@ -177,7 +177,7 @@ describeDb("nav badge counts", () => {
     for (let i = 0; i <= SIGNOFF_BADGE_EXPENSE_CAP; i++) {
       const id = await seedExpense({ state: "qb_pending", submitterId: 1 });
       const line = await seedLineItem(id);
-      await seedApproval(id, line, { ownerId: OWN_BUCKET, status: "approved", decidedByUserId: 9 });
+      await seedApproval(id, line, { budgetOwnerId: OWN_BUCKET, status: "approved", decidedByUserId: 9 });
       await db.expense.update({ where: { id }, data: { submittedAt: old } });
     }
     expect(await signoffsAwaitingCount(principal(APPROVER))).toBe(1);

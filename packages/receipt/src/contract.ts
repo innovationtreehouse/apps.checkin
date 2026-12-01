@@ -246,6 +246,39 @@ export interface MailboxReader {
   listRecent(days: number): Promise<string[]>;
   /** The whole message as the mailbox holds it (Gmail's `format=raw`), and when it arrived (epoch ms, as a string). */
   getRaw(id: string): Promise<{ raw: Buffer; internalDate: string }>;
+  /**
+   * One page of the mailbox's change history after `startId`, records oldest first, or `expired`
+   * when Gmail no longer keeps history from `startId`. Pass the previous page's `nextPageToken`
+   * with the same `startId` to read the next page.
+   */
+  history(startId: string, pageToken?: string): Promise<MailHistoryPage | MailHistoryExpired>;
+  /** The mailbox's current history ID. */
+  currentHistoryId(): Promise<string>;
+}
+
+/** One record of a mailbox's change history. */
+export interface MailHistoryRecord {
+  /** The record's own history ID: a decimal string of an unsigned 64-bit number. */
+  id: string;
+  /**
+   * Messages this record brought into the mailbox: added, or taken out of Spam or Trash. Mail the
+   * mailbox sent, drafts, and mail still in Spam or Trash are left out. Often empty.
+   */
+  arrivals: string[];
+}
+
+export interface MailHistoryPage {
+  status: "page";
+  records: MailHistoryRecord[];
+  /** The mailbox's current history ID when Gmail answered. */
+  mailboxHistoryId: string;
+  /** Absent on the last page. */
+  nextPageToken?: string;
+}
+
+/** Gmail no longer keeps history from the start ID asked for. */
+export interface MailHistoryExpired {
+  status: "expired";
 }
 
 /** Mail intake stopped storing mail because too many held or deferred items are stored. */
@@ -373,6 +406,8 @@ export interface ReceiptConfig {
   mailbox?: MailboxReader;
   /** Days the store keeps a captured message's raw copy (its `mail-raw/` lifecycle rule), set per environment. */
   rawMailRetentionDays: number;
+  /** The month (1–12) whose last day ends the fiscal year, which dates each record's Form 990 deadline. */
+  fiscalYearEndMonth: number;
   /** Unset means acknowledgements wait unsent. */
   replies?: ReceiptReplies;
   /** Unset means outcome emails wait unsent. */

@@ -110,7 +110,7 @@ describe('Multi-select household enrollment (integration)', () => {
     const enroll = (programId: number, participantId: number) => POST(
         new Request(`http://localhost:4000/api/programs/${programId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId })
+            body: JSON.stringify({ personId: participantId })
         }) as unknown as import('next/server').NextRequest,
         params(programId)
     );
@@ -195,6 +195,8 @@ describe('Multi-select household enrollment (integration)', () => {
             })).id;
             await prisma.programParticipant.create({ data: { programId: pricedProgramId, personId: depBId, status: 'PENDING', pendingSince: new Date() } });
             await prisma.person.update({ where: { id: leadId }, data: { dateOfBirth: null, isDeclaredAdult: false } });
+            // A second, adult lead keeps the household able to enroll at all, so the refusal is about this lead's own age.
+            await prisma.person.update({ where: { id: depAId }, data: { isHouseholdLead: true } });
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } });
         });
 
@@ -209,7 +211,7 @@ describe('Multi-select household enrollment (integration)', () => {
             const res = await requestPlan(
                 new Request(`http://localhost:4000/api/programs/${pricedProgramId}/request-payment-plan`, {
                     method: 'POST',
-                    body: JSON.stringify({ participantId: depBId, kind: 'SCHOLARSHIP' })
+                    body: JSON.stringify({ personId: depBId, kind: 'SCHOLARSHIP' })
                 }) as unknown as import('next/server').NextRequest,
                 params(pricedProgramId)
             );

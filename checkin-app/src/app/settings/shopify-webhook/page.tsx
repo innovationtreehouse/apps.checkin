@@ -79,7 +79,7 @@ export default function ShopifyWebhookSettingsPage() {
             <Text size="sm" c="dimmed" mb="md">
               Membership and program payments settle <strong>only</strong> when Shopify delivers an{" "}
               <Code>orders/paid</Code> webhook to this endpoint. If the store has no webhook registered — or it
-              signs with the wrong secret — the application silently never learns that members paid.
+              signs with the wrong secret — the application silently never learns that households paid.
             </Text>
             <Group gap="sm">
               <Code style={{ fontSize: "var(--mantine-font-size-sm)" }}>{status.webhookUrl}</Code>

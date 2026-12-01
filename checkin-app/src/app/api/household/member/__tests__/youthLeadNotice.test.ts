@@ -8,13 +8,13 @@
 import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
-import { emailList } from "@/lib/emailRecipients";
+import { emailListDecision } from "@/lib/emailOutbox";
 import { PATCH } from "@/app/api/household/member/route";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() }, logBackendError: jest.fn() }));
-jest.mock("@/lib/emailRecipients", () => ({ emailList: jest.fn().mockResolvedValue(true) }));
+jest.mock("@/lib/emailOutbox", () => ({ emailListDecision: jest.fn().mockResolvedValue(undefined) }));
 jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
 // The archived-household guard has its own tests; here every household is live.
 jest.mock("@/lib/household/archiveGuard", () => ({
@@ -42,7 +42,7 @@ jest.mock("@/lib/prisma", () => ({
 
 const { householdLeadship } = jest.requireMock("@/lib/household/leads") as { householdLeadship: jest.Mock };
 const findMany = prisma.person.findMany as jest.Mock;
-const email = jest.mocked(emailList);
+const email = jest.mocked(emailListDecision);
 
 const ME = 1;
 const CO_LEAD = 3;
@@ -72,14 +72,14 @@ function saveDob(onFile: Date | null) {
     (prisma.person.findUnique as jest.Mock).mockResolvedValue(coLead(onFile));
     return PATCH(new Request("http://localhost/api/household/member", {
         method: "PATCH",
-        body: JSON.stringify({ participantId: CO_LEAD, dob: UNDER_18.toISOString().slice(0, 10) }),
+        body: JSON.stringify({ personId: CO_LEAD, dob: UNDER_18.toISOString().slice(0, 10) }),
     }) as unknown as NextRequest);
 }
 
 beforeEach(() => {
     jest.clearAllMocks();
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id: ME } });
-    householdLeadship.mockResolvedValue({ householdId: HOUSEHOLD, canManage: true });
+    householdLeadship.mockResolvedValue({ householdId: HOUSEHOLD, isLead: true });
     tx.person.update.mockResolvedValue({ id: CO_LEAD });
     findMany.mockResolvedValue([{ name: "Sam Lee", dateOfBirth: UNDER_18, household: { id: HOUSEHOLD, name: "Lee" } }]);
 });

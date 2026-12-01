@@ -73,13 +73,16 @@ describe('recipients', () => {
         expect(mockSendEmail).not.toHaveBeenCalled();
     });
 
-    it.each([
-        ['these emails', { emailPurchaseOutcomes: false }],
-        ['all email', { email: false }],
-    ])('treats a person who turned off %s as done, without sending', async (_what, settings) => {
-        mockFindFirst.mockResolvedValueOnce({ ...PEOPLE[UPLOADER], notificationSettings: settings });
+    it('treats a person who turned off these emails as done, without sending', async () => {
+        mockFindFirst.mockResolvedValueOnce({ ...PEOPLE[UPLOADER], notificationSettings: { emailPurchaseOutcomes: false } });
         expect(await sendPurchaseOutcome(notice(), 'uploader')).toBe(true);
         expect(mockSendEmail).not.toHaveBeenCalled();
+    });
+
+    it('sends despite a stored all-email switch, which no longer exists', async () => {
+        mockFindFirst.mockResolvedValueOnce({ ...PEOPLE[UPLOADER], notificationSettings: { email: false } });
+        expect(await sendPurchaseOutcome(notice(), 'uploader')).toBe(true);
+        expect(mockSendEmail).toHaveBeenCalledTimes(1);
     });
 
     it('asks for a retry when the send fails', async () => {

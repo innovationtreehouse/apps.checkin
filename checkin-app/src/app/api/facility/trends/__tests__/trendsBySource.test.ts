@@ -2,12 +2,13 @@
  * @jest-environment node
  *
  * `bySource` decomposes a bucket's HOURS by `arrivedVia`, alongside
- * the existing volunteer/participant and structured/unstructured splits. It must
+ * the existing not-enrolled/participant and structured/unstructured splits. It must
  * never decompose unique-people counts — one person can carry more than one
  * source in the same bucket (a scan AND a roster mark), so per-source unique
- * counts would not sum to `uniqueVolunteers`/`uniqueParticipants`.
+ * counts would not sum to `uniqueNotEnrolled`/`uniqueParticipants`.
  */
 
+import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { GET } from "@/app/api/facility/trends/route";
@@ -61,7 +62,7 @@ async function fetchBucket(): Promise<TrendBucket> {
         visit(3, "LEAD_MARKED", 1),
         visit(4, null, 0.5),
     ]);
-    const res = await GET(new Request("http://localhost/api/facility/trends?period=month"));
+    const res = await GET(new Request("http://localhost/api/facility/trends?period=month") as unknown as NextRequest);
     const body = await res.json();
     expect(body.buckets).toHaveLength(1);
     return body.buckets[0];
@@ -79,7 +80,7 @@ describe("GET /api/facility/trends — bySource", () => {
         });
 
         const bySourceSum = Object.values(bucket.bySource).reduce((s, h) => s + h, 0);
-        const bucketTotal = bucket.totalVolunteerHours + bucket.totalParticipantHours;
+        const bucketTotal = bucket.totalNotEnrolledHours + bucket.totalParticipantHours;
         expect(bySourceSum).toBeCloseTo(bucketTotal, 5);
         expect(bySourceSum).toBeCloseTo(bucket.structuredHours + bucket.unstructuredHours, 5);
     });
@@ -91,14 +92,14 @@ describe("GET /api/facility/trends — bySource", () => {
         // were summed per-source they would double-count that person (SCANNER 2 +
         // LEAD_MARKED 1 + WEB 1 = 4). The real count stays whole at 4 unique people —
         // no double-counting, and no per-source count field exists at all.
-        expect(bucket.uniqueVolunteers).toBe(4);
+        expect(bucket.uniqueNotEnrolled).toBe(4);
         expect(bucket.uniqueParticipants).toBe(0);
 
         // bySource values are hours (numbers) only — never a people count or an object.
         for (const value of Object.values(bucket.bySource)) {
             expect(typeof value).toBe("number");
         }
-        expect(bucket).not.toHaveProperty("uniqueVolunteersBySource");
+        expect(bucket).not.toHaveProperty("uniqueNotEnrolledBySource");
         expect(bucket).not.toHaveProperty("uniqueParticipantsBySource");
         expect(bucket).not.toHaveProperty("bySourcePeople");
     });
@@ -109,4 +110,20 @@ it('selects only the visit columns the buckets read', async () => {
     const args = mockVisits.mock.calls[0][0];
     expect(args).not.toHaveProperty('include');
     expect(Object.keys(args.select).sort()).toEqual(['arrivedAt', 'arrivedVia', 'associatedEventId', 'departedAt', 'personId']);
+});
+
+describe("GET /api/facility/trends gate", () => {
+    it("refuses an anonymous caller with 401", async () => {
+        mockSession.mockResolvedValue(null);
+        const res = await GET(new Request("http://localhost/api/facility/trends") as unknown as NextRequest);
+        expect(res.status).toBe(401);
+        expect(mockVisits).not.toHaveBeenCalled();
+    });
+
+    it("refuses a caller who is neither sysadmin, board nor operations with 403", async () => {
+        mockSession.mockResolvedValue({ user: { id: 9, isKeyholder: true } });
+        const res = await GET(new Request("http://localhost/api/facility/trends") as unknown as NextRequest);
+        expect(res.status).toBe(403);
+        expect(mockVisits).not.toHaveBeenCalled();
+    });
 });

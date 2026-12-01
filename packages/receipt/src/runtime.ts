@@ -133,7 +133,7 @@ export function limits(): ReceiptLimits {
   return { ...DEFAULT_LIMITS, ...requireRuntime().limits };
 }
 
-export function ports(): Required<Omit<ReceiptConfig, "auth" | "org" | "limits" | "rawMailRetentionDays" | "mailbox" | "replies" | "outcomeMail" | "fileStore">> {
+export function ports(): Required<Omit<ReceiptConfig, "auth" | "org" | "limits" | "rawMailRetentionDays" | "fiscalYearEndMonth" | "mailbox" | "replies" | "outcomeMail" | "fileStore">> {
   const r = requireRuntime();
   return {
     receiptSink: r.receiptSink ?? inertReceiptSink,
@@ -164,6 +164,11 @@ export function mailbox(): MailboxReader | null {
 /** Days a captured message's raw copy is kept before the store expires it. */
 export function rawMailRetentionDays(): number {
   return requireRuntime().rawMailRetentionDays;
+}
+
+/** The month (1–12) whose last day ends the fiscal year. */
+export function fiscalYearEndMonth(): number {
+  return requireRuntime().fiscalYearEndMonth;
 }
 
 /** The host's mail out for acknowledgements, or null when unbound. */

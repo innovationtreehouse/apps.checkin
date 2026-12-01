@@ -26,6 +26,7 @@ jest.mock('@/lib/prisma', () => {
         boardSettings: { findUnique: jest.fn() },
         auditLog: { create: jest.fn(), findFirst: jest.fn().mockResolvedValue(null) },
         paymentException: { findFirst: jest.fn().mockResolvedValue(null) },
+        orderReversal: { findUnique: jest.fn().mockResolvedValue(null) },
         clearanceStepFailure: { upsert: jest.fn().mockResolvedValue({}) },
         person: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn() },
         $queryRaw: jest.fn(),
@@ -40,7 +41,7 @@ jest.mock('@/lib/logger', () => ({ logger: { warn: jest.fn(), error: jest.fn(), 
 jest.mock('@/lib/membership/personBgTriggers', () => ({ openPersonBgForNewMember: jest.fn() }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({ openPersonAgreementForNewMember: jest.fn() }));
 jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue(undefined) }));
-jest.mock('@/lib/emailRecipients', () => ({ emailHouseholdLeads: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/emailOutbox', () => ({ emailHouseholdLeadsDecision: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/membership/checkStanding', () => ({ householdHasDisputedCheck: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
@@ -54,7 +55,7 @@ const prisma = require('@/lib/prisma').default;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { notifyBoardPaidReject } = require('@/lib/membership/boardAlerts');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { emailHouseholdLeads } = require('@/lib/emailRecipients');
+const { emailHouseholdLeadsDecision: emailHouseholdLeads } = require('@/lib/emailOutbox');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { setHouseholdStatus, raiseDeniedHouseholdActivity } = require('@/lib/membership/householdStatus');
 // eslint-disable-next-line @typescript-eslint/no-require-imports

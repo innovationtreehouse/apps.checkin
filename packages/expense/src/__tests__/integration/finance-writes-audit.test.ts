@@ -135,11 +135,11 @@ describeDb("FINANCE writes are audited", () => {
   it("setting a part's owner records the previous and new bucket", async () => {
     const gtin13 = "0000000000017";
     bindPorts({ catalog: catalogResolving({ 1: gtin13 }) });
-    await auditOf(() => call(finance.setOwnership, "PUT", {}, { gtin13, ownerId: 100 }));
-    const row = await auditOf(() => call(finance.setOwnership, "PUT", {}, { gtin13, ownerId: 101 }));
+    await auditOf(() => call(finance.setOwnership, "PUT", {}, { gtin13, budgetOwnerId: 100 }));
+    const row = await auditOf(() => call(finance.setOwnership, "PUT", {}, { gtin13, budgetOwnerId: 101 }));
     expect(row).toMatchObject({ entityType: "part_owner", entityId: gtin13, action: "owner_set" });
-    expect(JSON.parse(row.before!)).toEqual({ ownerId: 100 });
-    expect(JSON.parse(row.after!)).toEqual({ ownerId: 101 });
+    expect(JSON.parse(row.before!)).toEqual({ budgetOwnerId: 100 });
+    expect(JSON.parse(row.after!)).toEqual({ budgetOwnerId: 101 });
   });
 
   it("the capital seed records one row per created asset and none for a skipped one", async () => {

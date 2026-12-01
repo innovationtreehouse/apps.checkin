@@ -3,6 +3,7 @@
  */
 import { ServiceError } from "@checkin/component-kit";
 import { getCronJobStatuses } from "@/lib/cronRuns";
+import { logBackendError } from "@/lib/logger";
 import type { TemplateCtx } from "@/lib/email-templates/registry";
 import { sendTemplated } from "@/lib/email-templates/send";
 import prisma from "@/lib/prisma";
@@ -30,6 +31,7 @@ jest.mock("@checkin/workflow-mapping", () => ({ stuckItems: jest.fn(), problemNo
 jest.mock("@checkin/local-inventory", () => ({ stuckItems: jest.fn(), retryStuckItem: jest.fn() }));
 jest.mock("@/lib/finance/postingRuns", () => ({ currentPostingWarnings: jest.fn() }));
 jest.mock("@/lib/membership/positionCheck", () => ({ checkEmailStuckItems: jest.fn(), retryCheckEmail: jest.fn() }));
+jest.mock("@/lib/emailOutbox", () => ({ OUTBOX_LIBRARY: "email outbox", outboxStuckItems: jest.fn(), retryOutboxEmail: jest.fn(), dismissOutboxEmail: jest.fn() }));
 jest.mock("@/lib/shopifyRead/client", () => ({ scheduledReadState: jest.fn(), unpaidPayoutsPastRereadWindow: jest.fn(), PAYOUT_REREAD_WINDOW_DAYS: 30 }));
 jest.mock("@/lib/appSettings", () => ({ resolveDisplayTimezone: jest.fn(), orgToday: jest.fn() }));
 
@@ -40,6 +42,7 @@ const mapping = jest.requireMock<{ stuckItems: jest.Mock; problemNotices: jest.M
 const inventory = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/local-inventory");
 const { currentPostingWarnings } = jest.requireMock<{ currentPostingWarnings: jest.Mock }>("@/lib/finance/postingRuns");
 const positionCheck = jest.requireMock<{ checkEmailStuckItems: jest.Mock; retryCheckEmail: jest.Mock }>("@/lib/membership/positionCheck");
+const outbox = jest.requireMock<{ outboxStuckItems: jest.Mock; retryOutboxEmail: jest.Mock; dismissOutboxEmail: jest.Mock }>("@/lib/emailOutbox");
 const { scheduledReadState, unpaidPayoutsPastRereadWindow } = jest.requireMock<{ scheduledReadState: jest.Mock; unpaidPayoutsPastRereadWindow: jest.Mock }>("@/lib/shopifyRead/client");
 const { resolveDisplayTimezone, orgToday } = jest.requireMock<{ resolveDisplayTimezone: jest.Mock; orgToday: jest.Mock }>("@/lib/appSettings");
 
@@ -47,6 +50,8 @@ const NOW = new Date("2026-11-08T08:00:00Z");
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3600_000);
 const findSettings = jest.fn();
 const countEmailFailures = jest.fn();
+const findPreviousRun = jest.fn();
+const firstRuns = jest.fn();
 type Dismissal = { library: string; step: string; itemId: string; failedAt: Date; dismissedById: number };
 let dismissals: Dismissal[] = [];
 type Wanted = { library: string; step: string; itemId: string; failedAt: Date };
@@ -70,6 +75,10 @@ beforeEach(() => {
     mapping.problemNotices.mockResolvedValue([]);
     prisma.boardSettings.findUnique = findSettings;
     prisma.integrationErrorLog.count = countEmailFailures;
+    prisma.cronRunLog.findFirst = findPreviousRun;
+    prisma.cronRunLog.groupBy = firstRuns;
+    findPreviousRun.mockResolvedValue(null);
+    firstRuns.mockResolvedValue([]);
     dismissals = [];
     prisma.problemDismissal.findMany = findDismissals;
     auditCreate.mockResolvedValue({});
@@ -82,6 +91,7 @@ beforeEach(() => {
     jest.mocked(sendTemplated).mockResolvedValue(true);
     currentPostingWarnings.mockResolvedValue([]);
     positionCheck.checkEmailStuckItems.mockResolvedValue([]);
+    outbox.outboxStuckItems.mockResolvedValue([]);
     scheduledReadState.mockResolvedValue(null);
     unpaidPayoutsPastRereadWindow.mockResolvedValue([]);
     resolveDisplayTimezone.mockResolvedValue("America/Chicago");
@@ -99,6 +109,13 @@ describe("retryProblem", () => {
         await retryProblem({ library: "background check", step: "check email", id: "7" }, BY);
 
         expect(positionCheck.retryCheckEmail).toHaveBeenCalledWith({ id: "7", step: "check email" }, BY);
+    });
+
+    it("resends a stuck email through the outbox, with no library database configured", async () => {
+        for (const name of LIBRARY_DB_VARS) delete process.env[name];
+        await retryProblem({ library: "email outbox", step: "failed email", id: "12" }, BY);
+
+        expect(outbox.retryOutboxEmail).toHaveBeenCalledWith({ id: "12", step: "failed email" });
     });
 
     it("hands the expense library the person who pressed Retry", async () => {
@@ -212,6 +229,16 @@ describe("dismissProblem", () => {
             newData: { library: "expense", step: "intake", id: "e1" },
         });
         expect((await getProblems()).items).toEqual([]);
+    });
+
+    it("marks a dismissed outbox email dismissed in the dismissal's transaction, and lists its detail line", async () => {
+        const item = { id: "12", step: "failed email", href: null, failedAt: hoursAgo(30), detail: "Welcome email to the Smith household leads. Invalid `to` field" };
+        outbox.outboxStuckItems.mockResolvedValue([item]);
+        expect((await getProblems()).items).toEqual([{ ...item, library: "email outbox" }]);
+
+        await dismissProblem({ library: "email outbox", step: "failed email", id: "12" }, BY);
+        expect(outbox.dismissOutboxEmail).toHaveBeenCalledWith(tx, { step: "failed email", id: "12" });
+        expect(dismissals).toEqual([{ library: "email outbox", step: "failed email", itemId: "12", failedAt: hoursAgo(30), dismissedById: 5 }]);
     });
 
     it("answers 404 with no audit row when a concurrent press dismissed it first", async () => {
@@ -640,6 +667,95 @@ describe("sendProblemsDigest", () => {
         await sendProblemsDigest(NOW);
 
         expect(sendTemplated).not.toHaveBeenCalled();
+    });
+
+    describe("a job that has never completed a run", () => {
+        beforeEach(() => {
+            jest.mocked(getCronJobStatuses).mockResolvedValue([
+                { job: "new-job", lastSuccessAt: null, stale: false, lastError: "boom", lastErrorAt: hoursAgo(1) },
+            ]);
+        });
+
+        it("copies the Board once it first ran more than two weeks ago", async () => {
+            firstRuns.mockResolvedValue([{ job: "new-job", _min: { startedAt: hoursAgo(15 * 24) } }]);
+
+            await sendProblemsDigest(NOW);
+
+            expect(firstRuns).toHaveBeenCalledWith(expect.objectContaining({ where: { job: { in: ["new-job"] } } }));
+            expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
+        });
+
+        it("does not copy the Board while it first ran less than two weeks ago", async () => {
+            firstRuns.mockResolvedValue([{ job: "new-job", _min: { startedAt: hoursAgo(13 * 24) } }]);
+
+            await sendProblemsDigest(NOW);
+
+            expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
+        });
+
+        it("still emails the sysadmin list when its first run can't be read", async () => {
+            jest.spyOn(console, "error").mockImplementation(() => undefined);
+            firstRuns.mockRejectedValue(new Error("db down"));
+
+            await sendProblemsDigest(NOW);
+
+            expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
+        });
+    });
+
+    describe("the failed-email count", () => {
+        const runStartedAt = hoursAgo(1);
+
+        it("counts from the start of the previous nightly run to the start of this one", async () => {
+            const previousStart = hoursAgo(30);
+            findPreviousRun.mockResolvedValue({ startedAt: previousStart });
+            countEmailFailures.mockResolvedValue(2);
+
+            await sendProblemsDigest(NOW, [], runStartedAt);
+
+            expect(findPreviousRun).toHaveBeenCalledWith(expect.objectContaining({ where: { job: "nightly", startedAt: { lt: runStartedAt } } }));
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: "email", timestamp: { gt: previousStart, lte: runStartedAt } } });
+            expect(digestCtx().items).toBe("Emails failed to send: 2 since the last daily email");
+        });
+
+        it("counts the day before this run when no earlier nightly run is recorded", async () => {
+            countEmailFailures.mockResolvedValue(1);
+
+            await sendProblemsDigest(NOW, [], runStartedAt);
+
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: "email", timestamp: { gt: new Date(runStartedAt.getTime() - 24 * 3600_000), lte: runStartedAt } } });
+            expect(digestCtx().items).toBe("Emails failed to send: 1 in the last day");
+        });
+
+        it("counts the day before this run when the previous run can't be read", async () => {
+            jest.spyOn(console, "error").mockImplementation(() => undefined);
+            findPreviousRun.mockRejectedValue(new Error("db down"));
+            countEmailFailures.mockResolvedValue(1);
+
+            await sendProblemsDigest(NOW, [], runStartedAt);
+
+            expect(digestCtx().items).toBe("Emails failed to send: 1 in the last day");
+        });
+
+        it("on the Problems page, still counts the day before now", async () => {
+            await getProblems(NOW, { forPage: true });
+
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: "email", timestamp: { gt: hoursAgo(24), lte: NOW } } });
+        });
+    });
+
+    it("logs a due Board copy that is skipped because no Board address is set", async () => {
+        findSettings.mockResolvedValue({ financeAlertEmailAddress: "finance@example.org", sysadminEmailAddress: "sysadmins@example.org", boardEmailAddress: null });
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "intake", href: null, failedAt: hoursAgo(15 * 24) }]);
+
+        await sendProblemsDigest(NOW);
+
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
+        expect(logBackendError).toHaveBeenCalledWith(
+            expect.objectContaining({ message: "Email not sent: the Board address is not set" }),
+            "emailList",
+            { list: "board", key: "ops.problemsDigest" },
+        );
     });
 
     it("never throws", async () => {

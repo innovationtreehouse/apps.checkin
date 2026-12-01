@@ -37,7 +37,7 @@ function breakAuditWrites() {
 function removeLead(participantId: number) {
     const req = new Request('http://localhost:4000/api/household/lead', {
         method: 'DELETE',
-        body: JSON.stringify({ participantId }),
+        body: JSON.stringify({ personId: participantId }),
     });
     return DELETE(req as unknown as NextRequest);
 }

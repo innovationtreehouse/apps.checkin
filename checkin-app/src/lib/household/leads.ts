@@ -6,13 +6,15 @@ import { mayDeclareAges } from "@/lib/person/adultDob";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { closePersonAgreementOnLead } from "@/lib/membership/personAgreementTriggers";
+import { hasKnownAge } from "@/lib/programAge";
+import { hasAdultLead } from "@/lib/household/adultLead";
 
 /**
- * Shared household-lead ownership check. Loads the person and
- * decides whether they may manage their household. `isLead` is the person's own
- * lead flag; `canManage` folds in the sysadmin override, matching every call
- * site's `!isLead && !isSysadmin` guard. Returns null when the user has no household. Callers own the error strings
- * (they differ per route), so this returns facts, not responses.
+ * Shared household-lead ownership check: the person's household and whether they
+ * lead it. Household rights go by `isLead` alone. `canManage` also counts a sysadmin
+ * and is read only by the security layer's led_households roster. Returns null when
+ * the user has no household. Callers own the error strings (they differ per route),
+ * so this returns facts, not responses.
  */
 export async function householdLeadship(
     userId: number,
@@ -34,7 +36,7 @@ export async function leadHousehold(
 ): Promise<number | { error: string; status: number }> {
     const hh = await householdLeadship(userId);
     if (!hh) return { error: "You must create a household first.", status: 400 };
-    if (!hh.canManage) return { error: "Only household leads can manage emergency contacts.", status: 403 };
+    if (!hh.isLead) return { error: "Only household leads can manage emergency contacts.", status: 403 };
     return hh.householdId;
 }
 
@@ -58,6 +60,22 @@ export const leadMembersWhere = () => ({ isHouseholdLead: true }) as const;
  */
 export const householdLeadsWhere = (householdId: number) =>
     ({ householdId, ...leadMembersWhere() }) as const;
+
+const LEAD_AGE_SELECT = { dateOfBirth: true, isDeclaredAdult: true } as const;
+
+/** Whether this household has a lead known to be 18 or over ({@link hasAdultLead}). */
+export async function householdHasAdultLead(db: DbClient, householdId: number, today: Date): Promise<boolean> {
+    return hasAdultLead(await db.person.findMany({ where: householdLeadsWhere(householdId), select: LEAD_AGE_SELECT }), today);
+}
+
+/** Whether this person's household has a lead known to be 18 or over ({@link hasAdultLead}). */
+export async function personHouseholdHasAdultLead(db: DbClient, personId: number, today: Date): Promise<boolean> {
+    const leads = await db.person.findMany({
+        where: { ...leadMembersWhere(), household: { householdMembers: { some: { id: personId } } } },
+        select: LEAD_AGE_SELECT,
+    });
+    return hasAdultLead(leads, today);
+}
 
 /** Whether the caller may set ages in this household ({@link mayDeclareAges}). */
 export async function setsHouseholdAges(db: DbClient, callerId: number, householdId: number): Promise<boolean> {
@@ -90,14 +108,20 @@ export class HouseholdLeadMismatchError extends Error {
 /**
  * Thrown by {@link addHouseholdLead} when the promotion target is a youth. The UI
  * hides "Make Lead" for youth, but that's client-side only — this is the server
- * enforcement so a direct POST can't flag a youth as a household lead. A null/unknown
- * DOB is NOT a youth ({@link isYouth} returns false), matching the UI which shows the
- * control for null-DOB members.
+ * enforcement so a direct POST can't flag a youth as a household lead.
  */
 export class HouseholdLeadYouthError extends Error {
     constructor(public readonly householdId: number, public readonly personId: number) {
         super("A youth cannot be a household lead.");
         this.name = "HouseholdLeadYouthError";
+    }
+}
+
+/** Thrown by {@link addHouseholdLead} when the promotion target has no date of birth and no over-25 declaration. */
+export class HouseholdLeadAgeUnknownError extends Error {
+    constructor(public readonly householdId: number, public readonly personId: number) {
+        super("Add this person's date of birth, or confirm they are over 25, before making them a household lead.");
+        this.name = "HouseholdLeadAgeUnknownError";
     }
 }
 
@@ -123,8 +147,9 @@ export class HouseholdLeadDeniedError extends Error {
 async function addHouseholdLeadTx(
     tx: TxClient,
     householdId: number,
-    participantId: number,
+    personId: number,
     whileLocked?: (tx: TxClient) => Promise<void>,
+    founding = false,
 ): Promise<{ created: boolean }> {
     // The OrgMembership lock comes before the Household lock, the order every
     // caller that also checks for a deny takes them in, so a deny of this
@@ -138,22 +163,25 @@ async function addHouseholdLeadTx(
     await whileLocked?.(tx);
 
     const person = await tx.person.findUnique({
-        where: { id: participantId },
-        select: { isHouseholdLead: true, householdId: true, dateOfBirth: true },
+        where: { id: personId },
+        select: { isHouseholdLead: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true },
     });
     // Invariant: isHouseholdLead means "lead of their OWN household". Flagging a
     // person whose householdId != the counted/locked household would silently
     // flag them as lead of the wrong household and make the cap count
     // meaningless — reject instead.
     if (person && person.householdId !== householdId) {
-        throw new HouseholdLeadMismatchError(householdId, participantId);
+        throw new HouseholdLeadMismatchError(householdId, personId);
     }
     if (person?.isHouseholdLead) return { created: false };
     // Checked after the already-lead return: re-saving an existing lead promotes nobody.
-    if (denied) throw new HouseholdLeadDeniedError(householdId, participantId);
-    // Youth exclusion (server-side; UI also filters). null/unknown DOB is allowed.
+    if (denied) throw new HouseholdLeadDeniedError(householdId, personId);
+    // Youth exclusion (server-side; UI also filters).
     if (person && isYouth(person.dateOfBirth, await orgToday(new Date(), tx))) {
-        throw new HouseholdLeadYouthError(householdId, participantId);
+        throw new HouseholdLeadYouthError(householdId, personId);
+    }
+    if (person && !founding && !hasKnownAge(person)) {
+        throw new HouseholdLeadAgeUnknownError(householdId, personId);
     }
 
     const count = await tx.person.count({ where: { ...householdLeadsWhere(householdId) } });
@@ -161,8 +189,8 @@ async function addHouseholdLeadTx(
         throw new HouseholdLeadLimitError(householdId);
     }
 
-    await tx.person.update({ where: { id: participantId }, data: { isHouseholdLead: true } });
-    await closePersonAgreementOnLead(tx, participantId);
+    await tx.person.update({ where: { id: personId }, data: { isHouseholdLead: true } });
+    await closePersonAgreementOnLead(tx, personId);
     return { created: true };
 }
 
@@ -171,7 +199,8 @@ async function addHouseholdLeadTx(
  *
  * Idempotent: if the participant is already a lead of the household this is a
  * no-op and does NOT count against the cap. Throws {@link HouseholdLeadLimitError}
- * when the household already has {@link MAX_HOUSEHOLD_LEADS} distinct leads.
+ * when the household already has {@link MAX_HOUSEHOLD_LEADS} distinct leads, and
+ * {@link HouseholdLeadAgeUnknownError} when the participant has no age on file.
  *
  * Pass the prisma singleton and the call runs in its own atomic transaction;
  * pass a transaction client (inside an existing `$transaction`) and the lock +
@@ -191,10 +220,22 @@ async function addHouseholdLeadTx(
 export async function addHouseholdLead(
     db: DbClient,
     householdId: number,
-    participantId: number,
+    personId: number,
     whileLocked?: (tx: TxClient) => Promise<void>,
 ): Promise<{ created: boolean }> {
-    return withTx(db, (tx) => addHouseholdLeadTx(tx, householdId, participantId, whileLocked));
+    return withTx(db, (tx) => addHouseholdLeadTx(tx, householdId, personId, whileLocked));
+}
+
+/**
+ * Makes a new person the lead of the household just created for them, before any age is
+ * on file: sign-in asks for it next. Every other promotion goes through {@link addHouseholdLead}.
+ */
+export async function addFoundingHouseholdLead(
+    db: DbClient,
+    householdId: number,
+    personId: number,
+): Promise<{ created: boolean }> {
+    return withTx(db, (tx) => addHouseholdLeadTx(tx, householdId, personId, undefined, true));
 }
 
 /** Result of a demote attempt. `not_lead`: wasn't a lead. `last_lead`: refused —
@@ -214,23 +255,23 @@ export type RemoveLeadResult =
 async function removeHouseholdLeadTx(
     tx: TxClient,
     householdId: number,
-    participantId: number,
+    personId: number,
 ): Promise<RemoveLeadResult> {
     await lockLiveHouseholds(tx, [householdId]);
 
     const person = await tx.person.findUnique({
-        where: { id: participantId },
+        where: { id: personId },
         select: { isHouseholdLead: true, householdId: true },
     });
     if (person && person.householdId !== householdId) {
-        throw new HouseholdLeadMismatchError(householdId, participantId);
+        throw new HouseholdLeadMismatchError(householdId, personId);
     }
     if (!person?.isHouseholdLead) return { removed: false, reason: "not_lead" };
 
     const count = await tx.person.count({ where: { ...householdLeadsWhere(householdId) } });
     if (count <= 1) return { removed: false, reason: "last_lead" };
 
-    await tx.person.update({ where: { id: participantId }, data: { isHouseholdLead: false } });
+    await tx.person.update({ where: { id: personId }, data: { isHouseholdLead: false } });
     return { removed: true };
 }
 
@@ -245,7 +286,7 @@ async function removeHouseholdLeadTx(
 export async function removeHouseholdLead(
     db: DbClient,
     householdId: number,
-    participantId: number,
+    personId: number,
 ): Promise<RemoveLeadResult> {
-    return withTx(db, (tx) => removeHouseholdLeadTx(tx, householdId, participantId));
+    return withTx(db, (tx) => removeHouseholdLeadTx(tx, householdId, personId));
 }

@@ -564,14 +564,14 @@ describeDb("getGift", () => {
 
 /** The review's contract as the expense library keeps it: every line answered, then every capital line's period. */
 const REVIEW: CapitalReview = {
-  designationInput: z.object({ lineItems: z.array(z.object({ lineItemId: z.number(), isCapital: z.boolean(), capitalOwnerId: z.number().nullable().optional() })) }),
-  periodInput: z.object({ items: z.array(z.object({ lineItemId: z.number(), depreciationYears: z.number(), ownerId: z.number(), seededAssetNumbers: z.array(z.string()).optional() })) }),
+  designationInput: z.object({ lineItems: z.array(z.object({ lineItemId: z.number(), isCapital: z.boolean(), capitalBudgetOwnerId: z.number().nullable().optional() })) }),
+  periodInput: z.object({ items: z.array(z.object({ lineItemId: z.number(), depreciationYears: z.number(), budgetOwnerId: z.number(), seededAssetNumbers: z.array(z.string()).optional() })) }),
   async designate(store, input) {
     const lines = await store.lines();
     for (const before of lines) {
       const li = input.lineItems.find((l) => l.lineItemId === before.id);
       if (!li) throw new ServiceError(400, `Missing designation for line item ${before.id}`);
-      await store.save("designated", { ...before, isCapital: li.isCapital, ownerId: li.isCapital ? (li.capitalOwnerId ?? null) : null, depreciationYears: null }, before);
+      await store.save("designated", { ...before, isCapital: li.isCapital, budgetOwnerId: li.isCapital ? (li.capitalBudgetOwnerId ?? null) : null, depreciationYears: null }, before);
     }
     await store.afterStep("designated");
   },
@@ -579,7 +579,7 @@ const REVIEW: CapitalReview = {
     for (const before of (await store.lines()).filter((l) => l.isCapital)) {
       const item = input.items.find((i) => i.lineItemId === before.id);
       if (!item) throw new ServiceError(400, `Missing depreciation for capital line item ${before.id}`);
-      const line = { ...before, isCapital: true, depreciationYears: item.depreciationYears, ownerId: item.ownerId };
+      const line = { ...before, isCapital: true, depreciationYears: item.depreciationYears, budgetOwnerId: item.budgetOwnerId };
       await store.save("period_set", line, before);
       await register(line, item);
     }
@@ -620,7 +620,7 @@ describeDb("capital review", () => {
   }
 
   const designation = (lineIds: number[], capitalIds: number[]) => ({
-    lineItems: lineIds.map((lineItemId) => ({ lineItemId, isCapital: capitalIds.includes(lineItemId), ...(capitalIds.includes(lineItemId) ? { capitalOwnerId: 2 } : {}) })),
+    lineItems: lineIds.map((lineItemId) => ({ lineItemId, isCapital: capitalIds.includes(lineItemId), ...(capitalIds.includes(lineItemId) ? { capitalBudgetOwnerId: 2 } : {}) })),
   });
 
   it("accepting tests the thresholds once, on the gift's total and each line as it books", async () => {
@@ -679,7 +679,7 @@ describeDb("capital review", () => {
     await expect(inKindCapitalService.designate("receipt", id, designation(lineIds, []), by(FINANCE))).rejects.toMatchObject({ status: 409 });
     expect((await queueFor(FINANCE))[0]).toMatchObject({ waitingOn: ["capital", "booking"] });
 
-    const period = { items: [{ lineItemId: lineIds[1], depreciationYears: 7, ownerId: 1 }] };
+    const period = { items: [{ lineItemId: lineIds[1], depreciationYears: 7, budgetOwnerId: 1 }] };
     await expect(inKindCapitalService.setPeriod("receipt", id, { items: [{ ...period.items[0], seededAssetNumbers: ["ITFA01", "ITFA02"] }] }, by(FINANCE))).rejects.toMatchObject({ status: 400 });
     await inKindCapitalService.setPeriod("receipt", id, period, by(FINANCE));
     expect((await queueFor(FINANCE))[0]).toMatchObject({ state: "register", waitingOn: ["register", "booking"] });
@@ -709,7 +709,7 @@ describeDb("capital review", () => {
     const { id, lineIds } = await twoLineGift();
     await inKindAcceptService.decide("receipt", id, ACCEPT, by(FINANCE));
     await inKindCapitalService.designate("receipt", id, designation(lineIds, [lineIds[0]]), by(FINANCE));
-    await inKindCapitalService.setPeriod("receipt", id, { items: [{ lineItemId: lineIds[0], depreciationYears: 5, ownerId: 1 }] }, by(FINANCE));
+    await inKindCapitalService.setPeriod("receipt", id, { items: [{ lineItemId: lineIds[0], depreciationYears: 5, budgetOwnerId: 1 }] }, by(FINANCE));
 
     const logged = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await registerCapitalLines(orgId)).toEqual({ registered: 0, failed: 1 });
@@ -742,7 +742,7 @@ describeDb("capital review", () => {
     const { id, lineIds } = await twoLineGift();
     await inKindAcceptService.decide("receipt", id, ACCEPT, by(FINANCE));
     await inKindCapitalService.designate("receipt", id, designation(lineIds, [lineIds[1]]), by(FINANCE));
-    await inKindCapitalService.setPeriod("receipt", id, { items: [{ lineItemId: lineIds[1], depreciationYears: 5, ownerId: 1 }] }, by(FINANCE));
+    await inKindCapitalService.setPeriod("receipt", id, { items: [{ lineItemId: lineIds[1], depreciationYears: 5, budgetOwnerId: 1 }] }, by(FINANCE));
     const logged = vi.spyOn(console, "warn").mockImplementation(() => {});
     await registerCapitalLines(orgId);
     logged.mockRestore();

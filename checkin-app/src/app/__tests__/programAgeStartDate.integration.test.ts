@@ -97,7 +97,7 @@ describe('Program Age Start-Date Basis (authenticated route)', () => {
 
             const req = new Request(`http://localhost:4000/api/programs/${programId}/participants`, {
                 method: 'POST',
-                body: JSON.stringify({ participantId: userId })
+                body: JSON.stringify({ personId: userId })
             });
 
             const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: programId.toString() }) });

@@ -10,16 +10,20 @@ import { IN_FLIGHT_INITIAL_STATUSES } from "@/lib/membership/phases";
 import { getExternalStatus, advanceExternalIfComplete } from "@/lib/membership/external";
 import { getOwnBackgroundCheck } from "@/lib/membership/checkStarted";
 import { householdApplicationOpenOrBlockedWhere } from "@/lib/membership/renewal";
-import { renewalOpenable } from "@/lib/membership/leadRenewal";
+import { renewalOffer } from "@/lib/membership/leadRenewal";
+import { isMembershipLapsed } from "@/lib/membership/lapsed";
+import { membershipValidThrough } from "@/lib/orgMembership";
 import { ensureHouseholdMembership, lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { findOpenPersonAgreement } from "@/lib/membership/personAgreementTriggers";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
-import { addHouseholdLead, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, MAX_HOUSEHOLD_LEADS } from "@/lib/household/leads";
+import { addHouseholdLead, householdHasAdultLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, MAX_HOUSEHOLD_LEADS } from "@/lib/household/leads";
+import { ADD_OWN_AGE_TO_APPLY, hasAdultLead, NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
+import { hasKnownAge } from "@/lib/programAge";
 import { upsertPrimaryContact, reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/lib/address";
 import { INTAKE_PROFILES, missingRequiredFields } from "@/lib/intake/profiles";
-import { AGE_LEAD_ONLY_REFUSAL, changesAge, mayDeclareAges, normalizeAdultDob, replacesUnder18Date, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
+import { normalizeAdultDob, replacesUnder18Date, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
 import { isYouth } from "@/lib/time";
 import { mintPersonId } from "@/lib/person/mintId";
 import { nameWrite } from "@/lib/person/name";
@@ -28,7 +32,6 @@ import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
-import { findSelfGrantRefusal, recordSelfGrantRefusal, type GrantSubject, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
 
 /**
@@ -50,7 +53,7 @@ export class IntakeError extends Error {
      *                "primaryName".
      */
     constructor(
-        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "age_lead_only" | "treehouse_account",
+        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "treehouse_account" | "no_adult_lead" | "own_age_unknown",
         message: string,
         public readonly fields?: string[],
     ) {
@@ -66,7 +69,7 @@ export class IntakeError extends Error {
  */
 export type IntakeRejection = {
     section: "primaryParent" | "secondaryParent";
-    code: "lead_limit" | "name_required" | "household_denied" | "not_lead" | "youth";
+    code: "lead_limit" | "name_required" | "household_denied" | "youth" | "age_unknown";
     message: string;
 };
 
@@ -96,7 +99,7 @@ async function loadUserWithHousehold(userId: number) {
 }
 
 function assertLead(user: NonNullable<Awaited<ReturnType<typeof loadUserWithHousehold>>>) {
-    if (!user.isHouseholdLead && !user.isSysadmin) throw new IntakeError("not_lead", "Only a household lead can manage the membership application.");
+    if (!user.isHouseholdLead) throw new IntakeError("not_lead", "Only a household lead can manage the membership application.");
 }
 
 /** Read the caller's current membership/application state, prefilled for the form. */
@@ -123,9 +126,8 @@ export async function getIntakeState(userId: number) {
     const primary = parents.find((p) => p.id === userId) ?? null;
     const secondary = parents.find((p) => p.id !== userId) ?? null;
 
-    // Someone who may edit the household gets every detail back; another member gets
-    // names and the address, but no ages, allergies, emails or emergency contact.
-    const mayEdit = leadIds.has(userId) || user.isSysadmin;
+    // A lead gets every detail back; another member gets names and the address only.
+    const mayEdit = leadIds.has(userId);
     const contact = household?.emergencyContacts[0];
 
     const shape = (p: { id: number; name: string | null; email: string | null; dateOfBirth: Date | null; isDeclaredAdult: boolean; allergies: string | null }) => ({
@@ -138,6 +140,7 @@ export async function getIntakeState(userId: number) {
     });
 
     const external = process ? await getExternalStatus(process) : null;
+    const today = await orgToday();
 
     // The caller's own individual agreement, if they have one open. Person-scoped,
     // so it never appears in membership.processes above (orgMembershipId is null) and is
@@ -146,34 +149,37 @@ export async function getIntakeState(userId: number) {
     const ownAgreement = await findOpenPersonAgreement(userId);
     const ownBackgroundCheck = await getOwnBackgroundCheck(userId);
     const isLead = leadIds.has(userId);
-    const mayOpenRenewal = isLead && membership?.status === "ACTIVE" && !process && await renewalOpenable(membership.id);
+    const offer = membership?.status === "ACTIVE" && !process ? await renewalOffer(membership.id, membership.householdId) : null;
+    const membershipLapsed = membership?.status === "ACTIVE" && isMembershipLapsed(await membershipValidThrough(membership.householdId), today);
 
     return {
         hasHousehold: !!household,
         isLead,
+        hasAdultLead: hasAdultLead(parents, today),
         membershipStatus: membership?.status ?? null,
-        mayOpenRenewal,
-        process: process ? { id: process.id, kind: process.kind, status: process.status, isPaymentPlanRequested: process.isPaymentPlanRequested } : null,
+        membershipLapsed,
+        mayOpenRenewal: isLead && !!offer?.openable,
+        renewalNotOpenNotice: offer?.notOpenNotice ?? null,
+        // Whether the household asked for a scholarship or payment plan is for its leads only.
+        process: process ? { id: process.id, kind: process.kind, status: process.status, ...(isLead ? { isPaymentPlanRequested: process.isPaymentPlanRequested } : {}) } : null,
         external,
         personAgreement: ownAgreement ? { id: ownAgreement.id, started: !!ownAgreement.zohoEnvelopeId } : null,
         ownBackgroundCheck,
         hasEmergencyContact: !!(contact?.name?.trim() && contact?.phone?.trim()),
-        prefill: {
-            household: household
-                ? {
-                      name: household.name,
-                      ...pickAddress(household),
-                      // The primary (lowest-priority) contact backs the single-field
-                      // form. Shown even when flagged invalid so the lead can fix it.
-                      emergencyContactName: mayEdit ? contact?.name ?? null : null,
-                      emergencyContactPhone: mayEdit ? contact?.phone ?? null : null,
-                      emergencyContactEmail: mayEdit ? contact?.email ?? null : null,
-                  }
-                : null,
-            primaryParent: primary ? shape(primary) : null,
-            secondaryParent: secondary ? shape(secondary) : null,
-            children: children.map(shape),
-        },
+        household: household
+            ? {
+                  name: household.name,
+                  ...pickAddress(household),
+                  // The primary (lowest-priority) contact backs the single-field
+                  // form. Shown even when flagged invalid so the lead can fix it.
+                  emergencyContactName: mayEdit ? contact?.name ?? null : null,
+                  emergencyContactPhone: mayEdit ? contact?.phone ?? null : null,
+                  emergencyContactEmail: mayEdit ? contact?.email ?? null : null,
+              }
+            : null,
+        primaryParent: primary ? shape(primary) : null,
+        secondaryParent: secondary ? shape(secondary) : null,
+        children: children.map(shape),
     };
 }
 
@@ -185,7 +191,9 @@ export async function getIntakeState(userId: number) {
  * Refused when the household is DENIED (raised to the board), ACTIVE (renewals
  * only), has a BLOCKED application (only the board moves it on), or has an open
  * renewal (one open household application at a time; a REVOKED household
- * continues that renewal instead).
+ * continues that renewal instead). A new application is also refused while no
+ * lead of the household is known to be 18 or over, unless the caller has no age on
+ * file: the application form asks for it, and submitting checks again.
  *
  * Every check runs inside a transaction holding a `SELECT ... FOR UPDATE` lock on
  * the Membership row, so overlapping starts, renewal opens and status changes
@@ -200,6 +208,7 @@ export async function startIntake(userId: number) {
     const householdId = user.householdId!;
 
     const membership = await ensureHouseholdMembership(prisma, householdId);
+    const today = await orgToday();
 
     try {
         const outcome = await prisma.$transaction(async (tx): Promise<{ process: OrgMembershipProcess } | { refuse: StartRefusal }> => {
@@ -216,6 +225,7 @@ export async function startIntake(userId: number) {
             const existing = open.find((p) => p.kind === "INITIAL");
             if (existing) return { process: existing };
             if (open.length > 0) return { refuse: "renewal_open" };
+            if (hasKnownAge(user) && !(await householdHasAdultLead(tx, householdId, today))) return { refuse: "no_adult_lead" };
 
             const process = await tx.orgMembershipProcess.create({
                 data: { orgMembershipId: membership.id, kind: "INITIAL", status: "INTAKE" },
@@ -249,7 +259,7 @@ export async function startIntake(userId: number) {
     }
 }
 
-type StartRefusal = "denied" | "already_member" | "blocked" | "renewal_open";
+type StartRefusal = "denied" | "already_member" | "blocked" | "renewal_open" | "no_adult_lead";
 
 async function startRefusal(code: StartRefusal, householdId: number, userId: number) {
     switch (code) {
@@ -262,6 +272,8 @@ async function startRefusal(code: StartRefusal, householdId: number, userId: num
             return new IntakeError("blocked", "Your household's application is with the board. Please contact the board.");
         case "renewal_open":
             return new IntakeError("renewal_open", "Your household has a renewal open. Continue the renewal instead.");
+        case "no_adult_lead":
+            return new IntakeError("no_adult_lead", NO_ADULT_LEAD_REFUSAL);
     }
 }
 
@@ -296,7 +308,6 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
     // what happened, instead of failing the whole save with a single error.
     const today = await orgToday();
     const rejections: IntakeRejection[] = [];
-    const refusals: SelfGrantRefusal[] = [];
     const deniedPromotions: HouseholdLeadDeniedError[] = [];
     // A youth's own record is read-only, under whichever section of the form names it.
     // The form resends it on every save, so only a changed value is reported, and once.
@@ -319,31 +330,9 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
         }
         return true;
     };
-    const leadIds = (user.household?.householdMembers ?? []).filter((p) => p.isHouseholdLead).map((p) => p.id);
-    const declaresAges = user.isHouseholdLead || mayDeclareAges(userId, leadIds);
-    const ageWrite = (age: ReturnType<typeof normalizeAdultDob>, onFile: Parameters<typeof changesAge>[1], field: string) => {
-        if (!declaresAges && changesAge(age, onFile)) throw new IntakeError("age_lead_only", AGE_LEAD_ONLY_REFUSAL, [field]);
-        return age;
-    };
-    const addLeadOrRecord = async (tx: TxClient, participantId: number, refusalSubject: GrantSubject) => {
-        // A sysadmin manages their household's intake without leading it, so making
-        // someone its lead that way is a grant to their own household.
-        const alreadyLead = (user.household?.householdMembers ?? []).some((p) => p.id === participantId && p.isHouseholdLead);
-        const refusal = !user.isHouseholdLead && !alreadyLead ? await findSelfGrantRefusal(tx, userId, refusalSubject, {
-            table: "Person",
-            attempted: { isHouseholdLead: true },
-        }) : null;
-        if (refusal) {
-            refusals.push(refusal);
-            rejections.push({
-                section: "secondaryParent",
-                code: "not_lead",
-                message: "We saved this person's details, but only a lead of this household can add them as a parent/guardian.",
-            });
-            return;
-        }
+    const addLead = async (tx: TxClient, personId: number) => {
         try {
-            await addHouseholdLead(tx, householdId, participantId);
+            await addHouseholdLead(tx, householdId, personId);
         } catch (e) {
             if (e instanceof HouseholdLeadLimitError) {
                 rejections.push({
@@ -356,6 +345,14 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             if (e instanceof HouseholdLeadDeniedError) {
                 deniedPromotions.push(e);
                 rejections.push({ section: "secondaryParent", code: "household_denied", message: `We saved this person's details, but ${e.message.charAt(0).toLowerCase()}${e.message.slice(1)}` });
+                return;
+            }
+            if (e instanceof HouseholdLeadAgeUnknownError) {
+                rejections.push({
+                    section: "secondaryParent",
+                    code: "age_unknown",
+                    message: "We saved this person's details, but they need a date of birth, or to be confirmed as over 25, before they can be a parent/guardian, so they were added as a household member instead.",
+                });
                 return;
             }
             if (e instanceof HouseholdLeadYouthError) {
@@ -413,7 +410,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     where: { id: userId },
                     data: {
                         ...(input.primaryParent.name !== undefined && { name: nameWrite(input.primaryParent.name) }),
-                        ...ageWrite(normalizeAdultDob(input.primaryParent.dob, today, input.primaryParent.over25, user.dateOfBirth), user, "primaryParent"),
+                        ...normalizeAdultDob(input.primaryParent.dob, today, input.primaryParent.over25, user.dateOfBirth),
                         ...(input.primaryParent.allergies !== undefined && { allergies: input.primaryParent.allergies }),
                     },
                 });
@@ -430,8 +427,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     if (sp.name !== undefined && sp.name !== null && !nameWrite(sp.name)) {
                         throw new IntakeError("name_required", "A name is required for the second parent / guardian.", ["secondaryParent"]);
                     }
-                    const spOnFile = user.household?.householdMembers.find((p) => p.id === sp.id);
-                    const spDobOnFile = spOnFile?.dateOfBirth;
+                    const spDobOnFile = user.household?.householdMembers.find((p) => p.id === sp.id)?.dateOfBirth;
                     if (replacesUnder18Date(sp.dob, sp.over25, spDobOnFile, today)) {
                         throw new IntakeError("under_18_declared", UNDER_18_DECLARATION_REFUSAL, ["secondaryParent"]);
                     }
@@ -439,12 +435,12 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                         where: { id: sp.id },
                         data: {
                             ...(sp.name !== undefined && sp.name !== null && { name: nameWrite(sp.name) }),
-                            ...ageWrite(normalizeAdultDob(sp.dob, today, sp.over25, spDobOnFile), spOnFile, "secondaryParent"),
+                            ...normalizeAdultDob(sp.dob, today, sp.over25, spDobOnFile),
                             ...(sp.allergies !== undefined && { allergies: sp.allergies }),
                         },
                     });
                     // A second guardian is a household lead (parent).
-                    await addLeadOrRecord(tx, sp.id, { personId: sp.id, householdId });
+                    await addLead(tx, sp.id);
                 } else if ((spName = nameWrite(sp.name)) !== undefined) {
                     const newSpName: string = spName;
                     await refuseTreehouseAdd();
@@ -456,12 +452,11 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                             householdId,
                             name: newSpName,
                             ...(sp.email && { email: sp.email.toLowerCase() }),
-                            ...ageWrite(normalizeAdultDob(sp.dob, today, sp.over25), null, "secondaryParent"),
+                            ...normalizeAdultDob(sp.dob, today, sp.over25),
                             allergies: sp.allergies ?? null,
                         },
                     });
-                    // A rollback returns this id for reuse, so the refusal row names the household.
-                    await addLeadOrRecord(tx, created.id, { householdId });
+                    await addLead(tx, created.id);
                 } else if (sp.email) {
                     rejections.push({
                         section: "secondaryParent",
@@ -486,7 +481,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                         where: { id: child.id },
                         data: {
                             ...(child.name !== undefined && { name: nameWrite(child.name) }),
-                            ...ageWrite(normalizeAdultDob(child.dob, today), user.household?.householdMembers.find((p) => p.id === child.id), "children"),
+                            ...normalizeAdultDob(child.dob, today),
                             ...(child.allergies !== undefined && { allergies: child.allergies }),
                         },
                     });
@@ -501,7 +496,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                             householdId,
                             name: newChildName,
                             ...(child.email && { email: child.email.toLowerCase() }),
-                            ...ageWrite(normalizeAdultDob(child.dob, today), null, "children"),
+                            ...normalizeAdultDob(child.dob, today),
                             allergies: child.allergies ?? null,
                         },
                     });
@@ -519,9 +514,6 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             throw new IntakeError("email_in_use", EMAIL_IN_USE_REFUSAL, fields);
         }
         throw e;
-    } finally {
-        // A refused attempt stays on record even when the save rolls back.
-        for (const refusal of refusals) await afterSaveSettled("self-grant refusal", refusal, () => recordSelfGrantRefusal(prisma, refusal));
     }
 
     invalidateAttendanceCache();
@@ -587,7 +579,13 @@ export async function submitIntake(userId: number) {
         );
     }
 
+    const today = await orgToday();
     await prisma.$transaction(async (tx) => {
+        if (!(await householdHasAdultLead(tx, household.id, today))) {
+            throw hasKnownAge(user)
+                ? new IntakeError("no_adult_lead", NO_ADULT_LEAD_REFUSAL)
+                : new IntakeError("own_age_unknown", ADD_OWN_AGE_TO_APPLY, ["primaryParent"]);
+        }
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: process.id, ...fromWhere("INTAKE") },
             data: { status: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },

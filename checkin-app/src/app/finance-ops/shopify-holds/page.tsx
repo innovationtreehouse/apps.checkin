@@ -27,7 +27,7 @@ type HoldFailedRow = {
   program: { id: number; name: string };
 };
 
-type Target = { programId: number; participantId: number } | null;
+type Target = { programId: number; personId: number } | null;
 
 export default function ShopifyHoldsPage() {
   const { formatDateTime } = useOrgTime();
@@ -50,17 +50,17 @@ export default function ShopifyHoldsPage() {
   const [target, setTarget] = useState<Target>(null);
   // The row whose write is in flight; its buttons stay disabled so a second click can't send again.
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const rowKey = (programId: number, participantId: number) => `${programId}-${participantId}`;
+  const rowKey = (programId: number, personId: number) => `${programId}-${personId}`;
 
   // One POST helper for all three actions; each moves the row out of this queue
   // (manual-hold → scholarship queue; approve → ACTIVE; deny → denied).
   const post = async (url: string, successMsg: string) => {
     if (!target) return;
-    const { programId, participantId } = target;
+    const { programId, personId } = target;
     setTarget(null);
-    setBusyKey(rowKey(programId, participantId));
+    setBusyKey(rowKey(programId, personId));
     try {
-      await api(url, { method: 'POST', body: JSON.stringify({ programId, participantId }) });
+      await api(url, { method: 'POST', body: JSON.stringify({ programId, personId }) });
       await reload();
       notifyNavRefresh();
       showSuccess(successMsg);
@@ -73,7 +73,7 @@ export default function ShopifyHoldsPage() {
   };
 
   const openFor = (row: HoldFailedRow, which: 'hold' | 'approve' | 'deny') => {
-    setTarget({ programId: row.programId, participantId: row.personId });
+    setTarget({ programId: row.programId, personId: row.personId });
     ({ hold: openHold, approve: openApprove, deny: openDeny })[which]();
   };
 

@@ -21,13 +21,13 @@ async function createProv(gtin: string, orgId = ORG) {
   return provisionalRepo.create({ orgId, provisionalGtin13: gtin, proposedAt: new Date() });
 }
 
-async function assignOwner(gtin: string, ownerId: number, orgId = ORG) {
-  await db.partOwnerMap.create({ data: { orgId, gtin13: gtin, ownerId } });
+async function assignOwner(gtin: string, budgetOwnerId: number, orgId = ORG) {
+  await db.partOwnerMap.create({ data: { orgId, gtin13: gtin, budgetOwnerId } });
 }
 
 async function ownerOf(gtin: string, orgId = ORG): Promise<number | null> {
   const row = await db.partOwnerMap.findFirst({ where: { orgId, gtin13: gtin } });
-  return row?.ownerId ?? null;
+  return row?.budgetOwnerId ?? null;
 }
 
 // ── listProvisionals ──────────────────────────────────────────────────────────

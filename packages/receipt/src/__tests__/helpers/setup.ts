@@ -66,6 +66,7 @@ export function configure(overrides: Partial<ReceiptConfig> = {}): void {
     org: async () => ({ id: TEST_ORG_ID, name: "Test Org" }),
     fileStore: testStore,
     rawMailRetentionDays: 30,
+    fiscalYearEndMonth: 6,
     ...overrides,
   });
 }

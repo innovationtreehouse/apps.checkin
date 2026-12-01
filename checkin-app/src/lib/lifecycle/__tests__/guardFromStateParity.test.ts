@@ -189,8 +189,11 @@ describe('CAS guard ↔ TRANSITIONS from-state parity', () => {
     });
 });
 
+/** Declared writes whose site is the rollover's confirm route, which has not shipped. */
+type UnbuiltWrite = 'confirmPaid' | 'confirmComp';
+
 /** Every site that performs a declared enrollment write by name; re-enrolment picks its write first. */
-const ENROLLMENT_WRITE_SITES: Record<Exclude<EnrollmentWriteName, 'reenrollPaid' | 'reenrollComp'>, string> = {
+const ENROLLMENT_WRITE_SITES: Record<Exclude<EnrollmentWriteName, 'reenrollPaid' | 'reenrollComp' | UnbuiltWrite>, string> = {
     requestFlag: 'app/api/programs/[id]/request-payment-plan/route.ts',
     takeHold: 'app/api/programs/[id]/request-payment-plan/route.ts',
     requestWithoutHold: 'app/api/programs/[id]/request-payment-plan/route.ts',

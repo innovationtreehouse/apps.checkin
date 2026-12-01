@@ -82,7 +82,7 @@ function written() {
 beforeEach(() => {
     jest.clearAllMocks();
     mockSession.mockResolvedValue({ user: { id: ME } });
-    householdLeadship.mockResolvedValue({ householdId: 10, canManage: false });
+    householdLeadship.mockResolvedValue({ householdId: 10, isLead: false });
     tx.person.update.mockImplementation(({ where }) => Promise.resolve({ id: where.id }));
 });
 
@@ -93,37 +93,37 @@ describe("PATCH /api/household/member — youth self-edit", () => {
         ["a non-age field", { phone: "5125551234" }],
     ])("refuses a youth editing their own %s, writing nothing", async (_label, fields) => {
         findPerson.mockResolvedValue(person(ME, YOUTH_DOB));
-        const res = await patch({ participantId: ME, ...fields });
+        const res = await patch({ personId: ME, ...fields });
         expect(res.status).toBe(403);
         expect((await res.json()).error).toBe("Youth profiles are read-only.");
         expect(tx.person.update).not.toHaveBeenCalled();
     });
 
-    it("refuses a youth who can manage the household, as a lead or sysadmin can", async () => {
-        householdLeadship.mockResolvedValue({ householdId: 10, canManage: true });
+    it("refuses a youth who leads the household", async () => {
+        householdLeadship.mockResolvedValue({ householdId: 10, isLead: true });
         findPerson.mockResolvedValue(person(ME, YOUTH_DOB));
-        const res = await patch({ participantId: ME, phone: "5125551234" });
+        const res = await patch({ personId: ME, phone: "5125551234" });
         expect(res.status).toBe(403);
         expect(tx.person.update).not.toHaveBeenCalled();
     });
 
     it("lets an adult edit their own record", async () => {
         findPerson.mockResolvedValue(person(ME, ADULT_DOB));
-        const res = await patch({ participantId: ME, name: "New Name" });
+        const res = await patch({ personId: ME, name: "New Name" });
         expect(res.status).toBe(200);
         expect(written().name).toBe("New Name");
     });
 
     it("reads an unknown date of birth as adult", async () => {
         findPerson.mockResolvedValue(person(ME, null));
-        const res = await patch({ participantId: ME, name: "New Name" });
+        const res = await patch({ personId: ME, name: "New Name" });
         expect(res.status).toBe(200);
     });
 
     it("lets a lead edit a child's non-age field, leaving the age fields alone", async () => {
-        householdLeadship.mockResolvedValue({ householdId: 10, canManage: true });
+        householdLeadship.mockResolvedValue({ householdId: 10, isLead: true });
         findPerson.mockResolvedValue(person(CHILD, YOUTH_DOB));
-        const res = await patch({ participantId: CHILD, allergies: "peanuts" });
+        const res = await patch({ personId: CHILD, allergies: "peanuts" });
         expect(res.status).toBe(200);
         expect(written().allergies).toBe("peanuts");
         expect(written()).not.toHaveProperty("dateOfBirth");
@@ -131,9 +131,9 @@ describe("PATCH /api/household/member — youth self-edit", () => {
     });
 
     it("stores no declaration beside a date already on file", async () => {
-        householdLeadship.mockResolvedValue({ householdId: 10, canManage: true });
+        householdLeadship.mockResolvedValue({ householdId: 10, isLead: true });
         findPerson.mockResolvedValue(person(CHILD, YOUTH_DOB));
-        const res = await patch({ participantId: CHILD, over25: true });
+        const res = await patch({ personId: CHILD, over25: true });
         expect(res.status).toBe(200);
         expect(written().isDeclaredAdult).toBe(false);
         expect(written()).not.toHaveProperty("dateOfBirth");
@@ -142,12 +142,12 @@ describe("PATCH /api/household/member — youth self-edit", () => {
 
 describe("PATCH /api/household/member — declaring someone over 25", () => {
     beforeEach(() => {
-        householdLeadship.mockResolvedValue({ householdId: 10, canManage: true });
+        householdLeadship.mockResolvedValue({ householdId: 10, isLead: true });
     });
 
     it.each([[""], [null]])("refuses replacing an under-18 date with a declaration (dob %j), writing nothing", async (dob) => {
         findPerson.mockResolvedValue(person(CHILD, YOUTH_DOB));
-        const res = await patch({ participantId: CHILD, dob, over25: true });
+        const res = await patch({ personId: CHILD, dob, over25: true });
         expect(res.status).toBe(400);
         expect((await res.json()).error).toMatch(/under 18/);
         expect(tx.person.update).not.toHaveBeenCalled();
@@ -155,31 +155,31 @@ describe("PATCH /api/household/member — declaring someone over 25", () => {
 
     it("accepts an older date typed over an under-18 date, storing the declaration instead", async () => {
         findPerson.mockResolvedValue(person(CHILD, YOUTH_DOB));
-        expect((await patch({ participantId: CHILD, dob: "1990-01-01", over25: true })).status).toBe(200);
+        expect((await patch({ personId: CHILD, dob: "1990-01-01", over25: true })).status).toBe(200);
         expect(written()).toMatchObject({ dateOfBirth: null, isDeclaredAdult: true });
     });
 
     it("refuses clearing the date with no declaration, then accepts a declaration where no date is on file", async () => {
         findPerson.mockResolvedValue(person(CHILD, YOUTH_DOB));
-        const cleared = await patch({ participantId: CHILD, dob: "", over25: false });
+        const cleared = await patch({ personId: CHILD, dob: "", over25: false });
         expect(cleared.status).toBe(400);
         expect((await cleared.json()).error).toBe(AGE_REQUIRED_REFUSAL);
         expect(tx.person.update).not.toHaveBeenCalled();
 
         findPerson.mockResolvedValue(person(CHILD, null));
-        expect((await patch({ participantId: CHILD, dob: "", over25: true })).status).toBe(200);
+        expect((await patch({ personId: CHILD, dob: "", over25: true })).status).toBe(200);
         expect(tx.person.update.mock.calls[0][0].data).toMatchObject({ dateOfBirth: null, isDeclaredAdult: true });
     });
 
     it("lets a lead declare an adult with no date on file", async () => {
         findPerson.mockResolvedValue(person(CHILD, null));
-        expect((await patch({ participantId: CHILD, dob: "", over25: true })).status).toBe(200);
+        expect((await patch({ personId: CHILD, dob: "", over25: true })).status).toBe(200);
         expect(written().isDeclaredAdult).toBe(true);
     });
 
     it("lets an adult declare themself over 25 in place of a date of 18 or over", async () => {
         findPerson.mockResolvedValue(person(ME, ADULT_DOB));
-        expect((await patch({ participantId: ME, dob: "", over25: true })).status).toBe(200);
+        expect((await patch({ personId: ME, dob: "", over25: true })).status).toBe(200);
         expect(written()).toMatchObject({ dateOfBirth: null, isDeclaredAdult: true });
     });
 });

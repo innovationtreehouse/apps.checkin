@@ -197,5 +197,39 @@ describe('Household Visits API Integration Tests', () => {
             expect(data.visits[0].personId).toBe(testUserId);
             // Verify it was the 10-days-ago visit (can't easily verify the exact MS but logically it is the third visit record)
         });
+
+        type WireVisit = { personId: number; arrivedAt?: string; departedAt?: string | null; person?: { name: string } };
+        async function visitsFor(userId: number): Promise<WireVisit[]> {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });
+            const req = new Request('http://localhost:4000/api/household/visits', { method: 'GET' });
+            const res = await GET(req as unknown as import("next/server").NextRequest);
+            expect(res.status).toBe(200);
+            return (await res.json()).visits;
+        }
+
+        it("gives a lead every member's arrival and departure times", async () => {
+            const visits = await visitsFor(testUserId);
+            const member = visits.find(v => v.personId === testMemberId);
+            expect(member?.arrivedAt).toEqual(expect.any(String));
+            expect(member?.departedAt).toEqual(expect.any(String));
+            expect(member?.person?.name).toBe('Child User');
+        });
+
+        it("gives a member who is not a lead their own times and a sibling's visit without times", async () => {
+            const visits = await visitsFor(testMemberId);
+            expect(visits.map(v => v.personId)).toEqual([testUserId, testMemberId]);
+
+            const [sibling, own] = visits;
+            expect(own.arrivedAt).toEqual(expect.any(String));
+            expect(own.departedAt).toEqual(expect.any(String));
+            expect(sibling).not.toHaveProperty('arrivedAt');
+            expect(sibling).not.toHaveProperty('departedAt');
+            expect(sibling.person?.name).toBe('Lead User');
+        });
+
+        it('gives a person from another household none of this household\'s visits', async () => {
+            const visits = await visitsFor(testOtherHouseUserId);
+            expect(visits.map(v => v.personId)).toEqual([testOtherHouseUserId]);
+        });
     });
 });

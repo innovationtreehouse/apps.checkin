@@ -9,7 +9,8 @@
  */
 // The lib's failure path reports through prisma + email — keep the live suite
 // DB- and mail-free (a live failure should fail the test, not email the board).
-// The stock writer's bookkeeping gets one in-memory Program row (increment / lease-token semantics).
+// The stock writer's bookkeeping gets one in-memory Program row (increment / lease-token semantics)
+// and a BoardSettings row with the program store open.
 jest.mock("@/lib/prisma", () => {
     const row: Record<string, unknown> = {
         shopifyStockCarry: 0, shopifyStockPendingWrite: null, shopifyStockPushNeededAt: null, shopifyStockUnconfirmed: 0,
@@ -33,6 +34,7 @@ jest.mock("@/lib/prisma", () => {
                 },
                 findUnique: async () => ({ ...row }),
             },
+            boardSettings: { findUnique: async () => ({ programStoreClosedAt: null }) },
             person: { findMany: async () => [] },
         },
     };

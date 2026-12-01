@@ -154,6 +154,24 @@ export const classifications = {
         lastRunAt: 'internal',
         lastRun: 'internal',
     },
+    ReceiptMailCheckpoint: {
+        orgId: 'internal',
+        mailboxAddress: 'pii',
+        historyId: 'internal',
+        updatedAt: 'internal',
+        backlog: 'internal',
+        backlogExact: 'internal',
+        priorBacklog: 'internal',
+    },
+    ReceiptMailIntakeAlert: {
+        id: 'internal',
+        orgId: 'internal',
+        kind: 'internal',
+        raisedAt: 'internal',
+        lastSeenAt: 'internal',
+        detail: 'internal',
+        dismissedAt: 'internal',
+    },
     ReceiptMailMessage: {
         id: 'internal',
         orgId: 'internal',
@@ -226,6 +244,10 @@ export const relations = {
     ReceiptMailAtRisk: {
     },
     ReceiptMailLease: {
+    },
+    ReceiptMailCheckpoint: {
+    },
+    ReceiptMailIntakeAlert: {
     },
     ReceiptMailMessage: {
     },

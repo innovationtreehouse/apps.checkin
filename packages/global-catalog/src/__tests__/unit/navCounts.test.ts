@@ -48,7 +48,7 @@ describeDb("catalog nav counts", () => {
     await prisma.itemReferenceProposal.create({ data: { ...ORG_TWO, gtin13: GTIN, partNumber: "B", status: "pending" } });
     await prisma.itemReferenceProposal.create({ data: { ...ORG_ONE, gtin13: GTIN, partNumber: "C", status: "approved" } });
 
-    const conflict = { itemReferenceId: reference.id, existingGtin13: GTIN, proposedGtin13: OTHER_GTIN, receiptId: "r-1" };
+    const conflict = { orgId: ORG_ONE.orgId, itemReferenceId: reference.id, existingGtin13: GTIN, proposedGtin13: OTHER_GTIN, receiptId: "r-1" };
     await prisma.referenceConflict.create({ data: { ...conflict, lineItemId: 1 } });
     await prisma.referenceConflict.create({ data: { ...conflict, lineItemId: 2, resolvedAt: new Date() } });
 

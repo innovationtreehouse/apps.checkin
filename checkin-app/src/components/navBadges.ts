@@ -228,7 +228,7 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
       const refund = refundOwedBadge(counts);
       const redCount = brokenEmails + incomplete + (refund?.count ?? 0);
       const redParts = [
-        brokenEmails > 0 ? `${brokenEmails} member${plural(brokenEmails, '', 's')} with an undeliverable email` : '',
+        brokenEmails > 0 ? `${brokenEmails} ${plural(brokenEmails, 'person', 'people')} with an undeliverable email` : '',
         incomplete > 0 ? `${incomplete} application${plural(incomplete, '', 's')} missing a signature or background check` : '',
         refund?.label ?? '',
       ].filter(Boolean);
@@ -333,7 +333,7 @@ export function tabBadgeFor(href: string, counts: TodoCounts | null): NavBadge |
     // this page. Same count as the /membership-ops section-nav red pill.
     case '/membership-ops/households':
       return admin.brokenEmails > 0
-        ? { count: admin.brokenEmails, color: 'red', label: `${admin.brokenEmails} member${plural(admin.brokenEmails, '', 's')} with an undeliverable email` }
+        ? { count: admin.brokenEmails, color: 'red', label: `${admin.brokenEmails} ${plural(admin.brokenEmails, 'person', 'people')} with an undeliverable email` }
         : null;
     // Membership Audit — mirrors the /membership-audit section badge: broken is
     // red (board must assign a lead — blocking), the other two gray (household's own gaps).

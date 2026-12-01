@@ -27,12 +27,12 @@ export type CopySource = {
  * The refusal for a copy's price, or null. A program with both prices null reads
  * as free, so a copy states Free or sets every price its audience pays.
  */
-export function copyPriceRefusal(price: { free: unknown; memberCents: number | null; nonMemberCents: number | null; orgMemberOnly: boolean }): string | null {
+export function copyPriceRefusal(price: { free: unknown; orgMemberCents: number | null; nonOrgMemberCents: number | null; orgMemberOnly: boolean }): string | null {
     if (price.free === true) {
-        return price.memberCents == null && price.nonMemberCents == null ? null : COPY_FREE_WITH_PRICE;
+        return price.orgMemberCents == null && price.nonOrgMemberCents == null ? null : COPY_FREE_WITH_PRICE;
     }
-    if (price.memberCents == null) return COPY_PRICE_REQUIRED;
-    if (!price.orgMemberOnly && price.nonMemberCents == null) return COPY_PRICE_REQUIRED;
+    if (price.orgMemberCents == null) return COPY_PRICE_REQUIRED;
+    if (!price.orgMemberOnly && price.nonOrgMemberCents == null) return COPY_PRICE_REQUIRED;
     return null;
 }
 

@@ -80,9 +80,9 @@ export function createProvisionalItemMapService({
      * real GTIN. Adds a new row; never deletes the provisional mapping.
      */
     async linkRealGtin(orgId: string, provisionalGtin13: string, realGtin13: string): Promise<void> {
-      const ownerId = await partOwners.resolveItemOwner(orgId, provisionalGtin13);
-      if (ownerId === null) return; // no owner assigned yet — nothing to carry forward
-      await partOwners.addIfAbsent(orgId, realGtin13, ownerId);
+      const budgetOwnerId = await partOwners.resolveItemOwner(orgId, provisionalGtin13);
+      if (budgetOwnerId === null) return; // no owner assigned yet — nothing to carry forward
+      await partOwners.addIfAbsent(orgId, realGtin13, budgetOwnerId);
     },
   };
 }

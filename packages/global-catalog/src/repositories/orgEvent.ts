@@ -12,7 +12,7 @@ export function createOrgEventRepository(db: PrismaClient) {
       tx: Tx,
       workflowType: WorkflowType,
       recordId: number,
-      orgId: string | null,
+      orgId: string,
       fromStatus: string,
       toStatus: string,
       transitionedByUserId: number | null,

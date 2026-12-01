@@ -66,16 +66,12 @@ const AUTHZ_TESTED = new Set<string>([
     // POST deny-path (401 anon / 403 non-board) in membershipPaymentPlansAPI.integration.test.ts.
     'finance-ops/membership-payment-plans/refuse',
     'admin/settings/localization',
-    'facility/trends',
     // GET is handler()-governed; PATCH/DELETE still carry withAuth roles.
     'facility/visits',
     'finance-ops/payments/[id]',
     'kioskdisplay/certifications',
-    'membership-audit/compliance',
     // POST deny-path (403 non-board) in personBgManualSubmit.integration.test.ts.
     'membership-audit/person-bg',
-    'membership-audit/households-missing-contact',
-    'membership-audit/unclaimed-households',
     'membership-ops/applications/archive',
     'membership-ops/applications/unarchive',
     'membership-ops/applications/certify-payment',
@@ -91,11 +87,9 @@ const AUTHZ_TESTED = new Set<string>([
     'membership-ops/participants/[id]/household',
     'membership-ops/participants/merge',
     'membership/reviews',
-    'people/search',
     'programs',
     // POST deny-path (401 anon / 403 non-board) in authzRoleRejection.integration.test.ts.
     'programs/[id]/sync-shopify',
-    'safety/emergency-contacts',
     'safety/trusted-adults/decision',
     'safety/trusted-adults/override',
     'settings/email',

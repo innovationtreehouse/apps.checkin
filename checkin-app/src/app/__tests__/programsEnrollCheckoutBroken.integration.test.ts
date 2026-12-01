@@ -40,7 +40,7 @@ describe('Enroll into a priced-but-unsellable program is rejected', () => {
     beforeAll(async () => {
         await cleanup();
         const user = await prisma.person.create({
-            data: { email: `user-${TAG}@example.com`, name: 'Self Enroller', isDeclaredAdult: true, household: { create: { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } } },
+            data: { email: `user-${TAG}@example.com`, name: 'Self Enroller', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } } },
         });
         userId = user.id;
         const admin = await prisma.person.create({
@@ -72,7 +72,7 @@ describe('Enroll into a priced-but-unsellable program is rejected', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: actor });
         const req = new Request(`http://localhost:4000/api/programs/${programId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId, ...body }),
+            body: JSON.stringify({ personId: participantId, ...body }),
         });
         return ENROLL(req as unknown as import('next/server').NextRequest, params(programId) as unknown as never);
     }

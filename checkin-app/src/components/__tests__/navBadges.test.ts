@@ -172,7 +172,7 @@ describe('reviewBadges (Review tab + Membership Ops nav)', () => {
 
   it('prepends a red broken-email pill (before green/gray) on the Membership Ops nav item', () => {
     expect(navBadgeFor('/membership-ops', admin({ brokenEmails: 2 }))).toEqual([
-      { count: 2, color: 'red', label: '2 members with an undeliverable email' },
+      { count: 2, color: 'red', label: '2 people with an undeliverable email' },
     ]);
     // Ordering: red first, then green, then gray.
     const counts: TodoCounts = {
@@ -182,7 +182,7 @@ describe('reviewBadges (Review tab + Membership Ops nav)', () => {
     expect(navBadgeFor('/membership-ops', counts).map((b) => b.color)).toEqual(['red', 'treehouseGreen', 'gray']);
     // Singularized, and hidden at 0.
     expect(navBadgeFor('/membership-ops', admin({ brokenEmails: 1 })))
-      .toEqual([{ count: 1, color: 'red', label: '1 member with an undeliverable email' }]);
+      .toEqual([{ count: 1, color: 'red', label: '1 person with an undeliverable email' }]);
     expect(navBadgeFor('/membership-ops', admin({ brokenEmails: 0 }))).toEqual([]);
   });
 });
@@ -190,9 +190,9 @@ describe('reviewBadges (Review tab + Membership Ops nav)', () => {
 describe('tabBadgeFor — Manage Memberships broken-email pill', () => {
   it('red count on the households tab, singularized, null at 0', () => {
     expect(tabBadgeFor('/membership-ops/households', admin({ brokenEmails: 3 })))
-      .toEqual({ count: 3, color: 'red', label: '3 members with an undeliverable email' });
+      .toEqual({ count: 3, color: 'red', label: '3 people with an undeliverable email' });
     expect(tabBadgeFor('/membership-ops/households', admin({ brokenEmails: 1 })))
-      .toEqual({ count: 1, color: 'red', label: '1 member with an undeliverable email' });
+      .toEqual({ count: 1, color: 'red', label: '1 person with an undeliverable email' });
     expect(tabBadgeFor('/membership-ops/households', admin({ brokenEmails: 0 }))).toBeNull();
   });
 });
@@ -285,7 +285,7 @@ describe('tabBadgeFor', () => {
 
   it('Membership Ops nav folds incomplete applications into red and out of gray', () => {
     expect(navBadgeFor('/membership-ops', admin({ brokenEmails: 1, applicationsTotal: 40, applicationsIncomplete: 3 }))).toEqual([
-      { count: 4, color: 'red', label: '1 member with an undeliverable email; 3 applications missing a signature or background check' },
+      { count: 4, color: 'red', label: '1 person with an undeliverable email; 3 applications missing a signature or background check' },
       { count: 37, color: 'gray', label: '37 in-flight applications; 0 you approved awaiting a second reviewer' },
     ]);
   });

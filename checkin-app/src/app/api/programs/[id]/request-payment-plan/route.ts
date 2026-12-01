@@ -15,7 +15,7 @@ import { config } from "@/lib/config";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { householdLeadsWhere } from "@/lib/household/leads";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
-import { parseParticipantId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
+import { parsePersonId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
 
 function isScholarshipRequestKind(value: unknown): value is ScholarshipRequestKind {
     return Object.values<unknown>(ScholarshipRequestKind).includes(value);
@@ -28,10 +28,10 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         const programId = parseId(id, "program ID");
 
         const body = await readObjectBody(req);
-        if (!body.participantId) {
-            return apiError("participantId is required", 400);
+        if (!body.personId) {
+            return apiError("personId is required", 400);
         }
-        const participantId = parseParticipantId(body.participantId);
+        const personId = parsePersonId(body.personId);
         const kind = body.kind ?? null;
 
         // An absent kind records as null rather than 400: during a rolling deploy's
@@ -49,7 +49,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             where: {
                 programId_personId: {
                     programId,
-                    personId: participantId
+                    personId
                 }
             },
             include: { person: true, program: true }
@@ -67,7 +67,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // confidential, and a program volunteer should neither initiate it nor
         // observe the hardship fields.
         const currentUserId = auth.user.id;
-        const isSelf = currentUserId === participantId;
+        const isSelf = currentUserId === personId;
         const isSysAdminOrBoard = auth.user.isSysadmin || auth.user.isBoardMember;
 
         const leadRecord = !isSelf && !isSysAdminOrBoard && participant.person?.householdId
@@ -134,11 +134,11 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         try {
             await changeProgramStockWith(participant.program, "scholarship-hold", async (tx) => {
                 outcome.flipped = (await tx.programParticipant.updateMany({
-                    where: { programId, personId: participantId, ...ENROLLMENT_WRITES.requestFlag.where },
+                    where: { programId, personId, ...ENROLLMENT_WRITES.requestFlag.where },
                     data: ENROLLMENT_WRITES.requestFlag.data(),
                 })).count;
                 outcome.held = (await tx.programParticipant.updateMany({
-                    where: { programId, personId: participantId, ...ENROLLMENT_WRITES.takeHold.where },
+                    where: { programId, personId, ...ENROLLMENT_WRITES.takeHold.where },
                     data: { ...ENROLLMENT_WRITES.takeHold.data(new Date()), ...kindData },
                 })).count;
                 return { result: null, delta: outcome.held > 0 ? -1 : 0 };
@@ -155,12 +155,12 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             // the 7-day non-payment sweep (which filters isPaymentPlanRequested:false) never
             // auto-kicks it. inventoryHeldAt: null keeps a held row (denied or not) untouched.
             outcome.flipped = (await prisma.programParticipant.updateMany({
-                where: { programId, personId: participantId, ...ENROLLMENT_WRITES.requestWithoutHold.where },
+                where: { programId, personId, ...ENROLLMENT_WRITES.requestWithoutHold.where },
                 data: { ...ENROLLMENT_WRITES.requestWithoutHold.data(), ...kindData },
             })).count;
             // A hold-failed retry: the request is already recorded; a stated kind still overwrites.
             const retried = outcome.flipped > 0 || (await prisma.programParticipant.updateMany({
-                where: { programId, personId: participantId, ...ENROLLMENT_WRITES.retryWithoutHold.where },
+                where: { programId, personId, ...ENROLLMENT_WRITES.retryWithoutHold.where },
                 data: { ...ENROLLMENT_WRITES.retryWithoutHold.data(), ...kindData },
             })).count > 0;
             if (retried) {
@@ -170,7 +170,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             } else {
                 // A concurrent request placed the hold after this one's -1 failed: that request recorded it, and its kind stands.
                 const row = await prisma.programParticipant.findUnique({
-                    where: { programId_personId: { programId, personId: participantId } },
+                    where: { programId_personId: { programId, personId } },
                     select: { status: true, isPaymentPlanRequested: true, inventoryHeldAt: true },
                 });
                 if (!(row?.status === 'PENDING' && row.isPaymentPlanRequested && row.inventoryHeldAt)) throw error;
@@ -183,7 +183,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // Nothing matched: a denial may have committed after the read above.
         if (outcome.flipped === 0 && outcome.held === 0 && warning === undefined) {
             const current = await prisma.programParticipant.findUnique({
-                where: { programId_personId: { programId, personId: participantId } },
+                where: { programId_personId: { programId, personId } },
                 select: { paymentPlanDeniedAt: true },
             });
             if (current?.paymentPlanDeniedAt) return apiError(await deniedRequestMessage(), 409);
@@ -200,7 +200,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             // A participant with no household can't have leads to ack — skip the
             // ack, review-team notify above still fired.
             if (participant.person?.householdId) {
-                const recipients = await resolveScholarshipRecipients(participant.person.householdId, participantId);
+                const recipients = await resolveScholarshipRecipients(participant.person.householdId, personId);
                 if (warning) await sendScholarshipAck(recipients, "scholarship.ackProgramHoldFailed", {});
                 else await sendScholarshipAck(recipients, "scholarship.ackProgram", { programName });
             }

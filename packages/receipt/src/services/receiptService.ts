@@ -323,6 +323,28 @@ function ocrDetail(data: OcrData) {
   };
 }
 
+type ReadDetail = ReturnType<typeof ocrDetail>;
+
+/** The details and lines a person typed or corrected, from the receipt's audited edits. */
+async function handEdited(tx: Prisma.TransactionClient, id: string): Promise<{ fields: ReadonlySet<string>; lines: boolean }> {
+  const edits = await tx.receiptAuditLog.findMany({
+    where: { receiptId: id, action: { in: ["field_edit", "line_added", "line_deleted"] } },
+    select: { action: true, fieldChanged: true, lineItemId: true },
+  });
+  return {
+    fields: new Set(edits.flatMap((e) => (e.action === "field_edit" && e.lineItemId === null && e.fieldChanged ? [e.fieldChanged] : []))),
+    lines: edits.some((e) => e.lineItemId !== null || e.action !== "field_edit"),
+  };
+}
+
+/** A reading's details without the fields a person set, which stay as they typed them. */
+function unedited(detail: ReadDetail, edited: ReadonlySet<string>): Partial<ReadDetail> {
+  const fill: Partial<ReadDetail> = { ...detail };
+  const isDetail = (field: string): field is keyof ReadDetail => field in fill;
+  for (const field of edited) if (isDetail(field)) delete fill[field];
+  return fill;
+}
+
 type LineInput = { description: string; partNumber?: string | null; manufacturer?: string | null; quantity?: number; unitPrice?: number; totalPrice?: number; isDelayed?: boolean };
 /** A line as read or typed; a printed or typed total is stored as given, otherwise quantity × unit price rounded. */
 const toLine = (li: LineInput): NewLine => ({
@@ -433,17 +455,21 @@ async function applyOcr(id: string, actor: Actor, deadline = Infinity): Promise<
   if (result.success) {
     assertExpectedState("auto_upload", { type: "OCR_SUCCEEDED" }, NEUTRAL_CONTEXT, "uploaded");
     const landed = await db.$transaction(async (tx) => {
+      const edited = await handEdited(tx, id);
       const moved = await tx.receiptDetail.updateMany({
         where: { id, state: "auto_upload" },
-        data: { ...ocrDetail(result.data), state: "uploaded", validationNotes: null },
+        data: { ...unedited(ocrDetail(result.data), edited.fields), state: "uploaded", validationNotes: null },
       });
       if (moved.count === 0) {
         await audit(tx, id, actor, { action: "ocr_result_refused", valueAfter: "receipt left OCR while it was being read" });
         return false;
       }
-      await tx.receiptLineItem.deleteMany({ where: { receiptId: id } });
-      await tx.receipt.update({ where: { id }, data: { lineItems: { create: toLineRows(result.data.lineItems.map(toLine)) } } });
-      await audit(tx, id, actor, { action: READING_APPLIED });
+      if (!edited.lines) {
+        await tx.receiptLineItem.deleteMany({ where: { receiptId: id } });
+        await tx.receipt.update({ where: { id }, data: { lineItems: { create: toLineRows(result.data.lineItems.map(toLine)) } } });
+      }
+      const kept = [...edited.fields, ...(edited.lines ? ["lineItems"] : [])];
+      await audit(tx, id, actor, { action: READING_APPLIED, valueAfter: kept.length > 0 ? `kept as typed: ${kept.join(", ")}` : null });
       return true;
     });
     if (!landed) throw new ServiceError(409, "Receipt left OCR while it was being read");

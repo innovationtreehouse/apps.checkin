@@ -25,6 +25,8 @@ let store: ReturnType<typeof createMemoryFileStore>;
 const reader: MailboxReader = {
   address: "receipts@example.org",
   listRecent: async () => [...messages.keys()],
+  history: async () => ({ status: "page", records: [], mailboxHistoryId: "1" }),
+  currentHistoryId: async () => "1",
   getRaw: async (id) => {
     fetched.push(id);
     const msg = messages.get(id);

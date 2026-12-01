@@ -37,7 +37,7 @@ const deniedRow = {
 const post = () => (POST as unknown as (req: NextRequest, ctx: unknown) => Promise<Response>)(
     new Request("http://localhost/api/programs/10/request-payment-plan", {
         method: "POST",
-        body: JSON.stringify({ participantId: 3, kind: "SCHOLARSHIP" }),
+        body: JSON.stringify({ personId: 3, kind: "SCHOLARSHIP" }),
     }) as unknown as NextRequest,
     { params: Promise.resolve({ id: "10" }) },
 );

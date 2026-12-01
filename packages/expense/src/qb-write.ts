@@ -93,7 +93,7 @@ function writeLineRow(r: Row): WriteLineRow | null {
 
 /** Each line's QuickBooks Class, from its budget bucket. */
 function lineClasses(stripped: OutboundBag, lines: WriteLineRow[]): Map<number, string> | { noClass: string } {
-  const bucketOf = new Map(rowsOf(stripped.LineItemOwnerApproval).map((a) => [int(a, "lineItemId"), int(a, "ownerId")]));
+  const bucketOf = new Map(rowsOf(stripped.LineItemOwnerApproval).map((a) => [int(a, "lineItemId"), int(a, "budgetOwnerId")]));
   const buckets = new Map(rowsOf(stripped.BudgetOwner).map((b) => [int(b, "id"), b]));
   const classes = new Map<number, string>();
   for (const l of lines) {

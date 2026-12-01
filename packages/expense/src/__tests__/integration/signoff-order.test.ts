@@ -20,7 +20,7 @@ describeDb("signatures in order", () => {
     bindPorts({ signoff: directory({ orgLevel: [7], finance: [3], board: [5, 6] }) });
     const id = await seedExpense({ state: "owner_approval", receiptTotalCents: 60_000 });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    const approvalId = await seedApproval(id, li, { ownerId: 7 });
+    const approvalId = await seedApproval(id, li, { budgetOwnerId: 7 });
 
     await expect(signLine(FINANCE, li, "TREASURER")).rejects.toMatchObject({ status: 403, message: expect.stringMatching(/not approved yet/) });
     await expect(signLine(BOARD, li, "BOARD")).rejects.toMatchObject({ status: 403, message: expect.stringMatching(/not approved yet/) });
@@ -38,7 +38,7 @@ describeDb("signatures in order", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3] }) });
     const id = await seedExpense({ state: "qb_pending" });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, li, { ownerId: 100, status: "approved", decidedByUserId: 2 });
+    await seedApproval(id, li, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
 
     await expect(signLine(principal(1), li, "SUBMITTER")).rejects.toMatchObject({ status: 403 });
     await signLine(FINANCE, li, "TREASURER");
@@ -49,7 +49,7 @@ describeDb("signatures in order", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3] }) });
     const id = await seedExpense({ state: "owner_approval", needsReimbursement: true, reimburseePersonId: 9 });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    const approvalId = await seedApproval(id, li, { ownerId: 100 });
+    const approvalId = await seedApproval(id, li, { budgetOwnerId: 100 });
 
     await expect(approveLine(principal(2), id, approvalId)).rejects.toMatchObject({ status: 403, message: expect.stringMatching(/not confirmed this reimbursement yet/) });
     await seedSubmitterSeat(li, 9);
@@ -66,7 +66,7 @@ describeDb("clearing a step clears every later one", () => {
     await db.expense.update({ where: { id }, data: { boardAuthorization: "Board minutes, item 2" } });
     const [a, b] = [await seedLineItem(id), await seedLineItem(id)];
     for (const li of [a, b]) {
-      await seedApproval(id, li, { ownerId: 100, status: "approved", decidedByUserId: 2 });
+      await seedApproval(id, li, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
       await db.expenseLineSignoff.createMany({
         data: [["SUBMITTER", 1], ["TREASURER", 3], ["BOARD", 5]].map(([seat, signerUserId]) => ({ expenseId: id, lineItemId: li, seat: seat as string, signerUserId: signerUserId as number })),
       });
@@ -152,10 +152,10 @@ describeDb("going back clears every later step of the expense", () => {
     const id = await seedExpense({ state: "qb_pending", receiptTotalCents: 9000 });
     await db.expense.update({ where: { id }, data: { receiptDate: "2026-09-10", qbMatchState, qbFirstFailedAt: new Date(), qbLastError: "timeout" } });
     const li = await seedLineItem(id, { unitPriceCents: 9000, totalPriceCents: 9000, isCapital: capital, partNumber: null, manualQbAccount: "5000" });
-    const approvalId = await seedApproval(id, li, { ownerId: 100, status: "approved", decidedByUserId: 2 });
+    const approvalId = await seedApproval(id, li, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
     await db.expenseLineSignoff.createMany({ data: [["SUBMITTER", 1], ["TREASURER", 3]].map(([seat, signerUserId]) => ({ expenseId: id, lineItemId: li, seat: seat as string, signerUserId: signerUserId as number })) });
     if (capital) {
-      await db.expenseLineItem.update({ where: { id: li }, data: { capitalOwnerId: 100, depreciationYears: 5 } });
+      await db.expenseLineItem.update({ where: { id: li }, data: { capitalBudgetOwnerId: 100, depreciationYears: 5 } });
       await db.capitalAsset.create({ data: { orgId: ORG, assetNumber: "ITFA90", description: "Lathe", status: "tracked", sourceExpenseId: id, sourceLineItemId: li, seeded: false } });
     }
     await db.expenseHold.create({ data: { orgId: ORG, expenseId: id, lineItemId: li, reason: "NO_MATCH", matchedRows: "[]" } });

@@ -6,7 +6,7 @@ export type DonationNavCounts = Partial<Record<"unassignedQueue" | "disbursement
 
 export async function getNavCounts(orgId: string): Promise<DonationNavCounts> {
   return settleCounts("bulk-donation", {
-    unassignedQueue: () => db.transaction.count({ where: { orgId, ownerId: null, isOrganizationalLevel: false } }),
+    unassignedQueue: () => db.transaction.count({ where: { orgId, budgetOwnerId: null, isOrganizationalLevel: false } }),
     disbursementHolds: async () =>
       (await db.disbursementHold.groupBy({ by: ["disbursementId"], where: { orgId, status: "PENDING" } })).length,
   });

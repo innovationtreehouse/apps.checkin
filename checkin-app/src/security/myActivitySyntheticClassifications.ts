@@ -24,10 +24,10 @@
  * MyEventRow — GET /api/events/mine: one upcoming session for one participant
  * (the caller or a member of the household they lead). Event's `public` id,
  * name, description, startAt and endAt; `rsvp` is RSVP's `public` status;
- * `isVolunteer` and `isLead` say whether that participant staffs the program
- * (the existence of a ProgramVolunteer row and Program's `public`
- * leadMentorId). `program` is an ActivityProgram and `participant` an
- * ActivityPerson.
+ * `isVolunteer` says whether that participant is a Program Volunteer (the
+ * existence of a ProgramVolunteer row); `isProgramLeader`, whether they are
+ * the Program Leader (Program's `public` leadMentorId). `program` is an
+ * ActivityProgram and `participant` an ActivityPerson.
  *
  * ActivityPerson — the person a row belongs to: Person's `public` id and name.
  *
@@ -66,7 +66,7 @@ export const classifications = {
     endAt: "public",
     rsvp: "public",
     isVolunteer: "public",
-    isLead: "public",
+    isProgramLeader: "public",
   },
   ActivityPerson: {
     id: "public",

@@ -99,7 +99,7 @@ describe('POST /api/programs/[id]/participants concurrency (capacity lock)', () 
     function enroll(participantId: number) {
         return new Request(`http://localhost:4000/api/programs/${programId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId }),
+            body: JSON.stringify({ personId: participantId }),
         });
     }
 

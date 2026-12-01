@@ -1,14 +1,13 @@
-import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import type { Session } from "next-auth";
-import { withAuth } from "@/lib/auth";
+import { handler, unauthorized, ApiResponseError } from "@/security/handler";
 import prisma from "@/lib/prisma";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { activityMembers } from "@/lib/household/activityMembers";
-import { apiError } from "@/lib/api-response";
 import { seesHouseholdPaymentStatus } from "@/lib/programs/paymentVisibility";
 
-export const GET = withAuth({}, async (_req, auth) => {
+export const GET = handler('GET /api/programs/mine', async ({ auth }) => {
+    if (auth.type !== 'session') throw unauthorized();
     // activityMembers only reads session.user; reconstruct the minimal shape from auth.user.
     const session = { user: auth.user } as unknown as Session;
 
@@ -32,10 +31,15 @@ export const GET = withAuth({}, async (_req, auth) => {
             orderBy: { program: { startAt: "asc" } }
         });
 
-        if (await seesHouseholdPaymentStatus(auth.user.id)) return NextResponse.json(enrollments);
-        return NextResponse.json(enrollments.map(({ programId, personId, person, program }) => ({ programId, personId, person, program })));
+        if (await seesHouseholdPaymentStatus(auth.user.id)) return { MyProgramEnrollment: enrollments };
+        // A reservation owes nothing, so its status says nothing about payment.
+        return {
+            MyProgramEnrollment: enrollments.map(({ programId, personId, person, program, status }) => ({
+                programId, personId, person, program, ...(status === "RESERVED" && { status }),
+            })),
+        };
     } catch (error) {
         logger.error("Failed to fetch user programs:", error);
-        return apiError("Failed to fetch programs", 500);
+        throw new ApiResponseError(500, "Failed to fetch programs");
     }
 });

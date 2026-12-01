@@ -9,7 +9,7 @@ import { useFreshRead } from "@/hooks/useFreshRead";
 import { modals } from "@mantine/modals";
 import { pickAddress, type StructuredAddress } from "@/lib/address";
 import { isValidPhone, PHONE_ERROR } from "@/lib/phone";
-import { isYouth } from "@/lib/time";
+import { isKnownAdult } from "@/lib/programAge";
 import EmergencyContactNotice from "@/components/ui/EmergencyContactNotice";
 
 // Per-household lead cap. Server enforces it atomically in
@@ -23,7 +23,7 @@ export type AdminHousehold = {
   name: string | null;
   emergencyContactName: string | null;
   emergencyContactPhone: string | null;
-  householdMembers?: Array<{ id: number; name: string | null; email: string | null; dateOfBirth?: string | null }>;
+  householdMembers?: Array<{ id: number; name: string | null; email: string | null; dateOfBirth?: string | null; isDeclaredAdult?: boolean }>;
   householdLeads?: Array<{ personId: number }>;
   orgMembership?: { memberSince: string | null; isVolunteerFamily?: boolean } | null;
 } & Partial<StructuredAddress>;
@@ -109,11 +109,11 @@ export function AdminEditHouseholdModal({
     setInitial(loaded);
   }
 
-  const handleRemoveLead = async (participantId: number) => {
+  const handleRemoveLead = async (personId: number) => {
     if (leadIds.length <= 1) return; // last-lead guard also enforced server-side
-    setRemovingLead(participantId);
+    setRemovingLead(personId);
     try {
-      await api(`/api/household/lead`, { method: "DELETE", body: JSON.stringify({ participantId }) });
+      await api(`/api/household/lead`, { method: "DELETE", body: JSON.stringify({ personId }) });
       showSuccess("Lead removed.");
       await reload();
     } catch (e) {
@@ -123,11 +123,11 @@ export function AdminEditHouseholdModal({
     }
   };
 
-  const handleMakeLead = async (participantId: number) => {
+  const handleMakeLead = async (personId: number) => {
     if (leadIds.length >= MAX_HOUSEHOLD_LEADS) return; // cap also enforced server-side
-    setPromotingLead(participantId);
+    setPromotingLead(personId);
     try {
-      await api(`/api/household/lead`, { method: "POST", body: JSON.stringify({ participantId }) });
+      await api(`/api/household/lead`, { method: "POST", body: JSON.stringify({ personId }) });
       showSuccess("Lead added.");
       await reload();
     } catch (e) {
@@ -167,12 +167,12 @@ export function AdminEditHouseholdModal({
     if (form.memberSince) {
       const t = new Date(`${form.memberSince}T00:00:00.000Z`).getTime();
       if (isNaN(t)) {
-        setFieldErrors({ memberSince: "Invalid member-since date" });
+        setFieldErrors({ memberSince: "Invalid Treehouse Member since date" });
         return;
       }
       // Org didn't exist before this date, so no membership can predate it.
       if (t < Date.UTC(2023, 10, 1)) {
-        setFieldErrors({ memberSince: "Member-since cannot be before Nov 1, 2023" });
+        setFieldErrors({ memberSince: "Treehouse Member since cannot be before Nov 1, 2023" });
         return;
       }
     }
@@ -259,7 +259,7 @@ export function AdminEditHouseholdModal({
               <>
                 <TextInput
                   type="date"
-                  label="Member since"
+                  label="Treehouse Member since"
                   description="Household's membership start date. Editing this is recorded in the audit log."
                   value={form.memberSince}
                   onChange={(e) => { update({ memberSince: e.currentTarget.value }); setFieldErrors({}); }}
@@ -273,7 +273,7 @@ export function AdminEditHouseholdModal({
                 />
               </>
             ) : (
-              <Text size="sm" c="dimmed">This household isn&apos;t an org member — no membership date.</Text>
+              <Text size="sm" c="dimmed">This household isn&apos;t a Treehouse Member — no membership date.</Text>
             )}
             <Divider label="Household Leads" labelPosition="left" mt="sm" />
             <Stack gap="xs">
@@ -305,10 +305,9 @@ export function AdminEditHouseholdModal({
                 <Text size="xs" c="dimmed">A household must keep at least one lead.</Text>
               )}
 
-              {/* Promote a non-lead member. Youth excluded (mirrors
-                  membership-audit/broken); cap of 2 hides the controls once full. */}
+              {/* Promote a non-lead known adult; the server refuses anyone else. Cap of 2 hides the controls once full. */}
               {leadIds.length < MAX_HOUSEHOLD_LEADS && (() => {
-                const promotable = members.filter((m) => !leadIds.includes(m.id) && !isYouth(m.dateOfBirth, today));
+                const promotable = members.filter((m) => !leadIds.includes(m.id) && isKnownAdult({ dateOfBirth: m.dateOfBirth ?? null, isDeclaredAdult: m.isDeclaredAdult }, today));
                 if (promotable.length === 0) return null;
                 return (
                   <>
@@ -335,7 +334,7 @@ export function AdminEditHouseholdModal({
             </Stack>
 
             <Alert color="orange" mt="md">
-              You&apos;re editing <strong>{displayName}</strong>, a household you&apos;re not a member of. This
+              You&apos;re editing <strong>{displayName}</strong>, a household you&apos;re not in. This
               uses your administrative privileges and is recorded in the audit log.
             </Alert>
             <Group justify="flex-end">

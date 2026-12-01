@@ -51,7 +51,7 @@ describe("getConfigHealth — prod, nothing configured", () => {
         expect(c["agreement-pdf-s3"].ok).toBe(false);
         expect(c["agreement-pdf-s3"].detail).toContain("AGREEMENT_PDF_S3_BUCKET");
         expect(c["kva-pdf-s3"].ok).toBe(false);
-        expect(c["kva-pdf-s3"].detail).toContain("KVA_PDF_S3_KEY");
+        expect(c["kva-pdf-s3"].detail).toContain("AGREEMENT_PDF_S3_BUCKET");
         expect(c["zoho-webhook-secret"].ok).toBe(false);
         expect(c["zoho-webhook-secret"].detail).toContain("ZOHO_WEBHOOK_SECRET");
         expect(c["resend-email"].ok).toBe(false);

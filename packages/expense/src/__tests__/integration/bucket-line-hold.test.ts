@@ -8,7 +8,7 @@ import { db } from "../../db";
 import { describeDb } from "../helpers/db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, seedPartOwner, ORG } from "../helpers/seed";
 import { holdBucketLines } from "../../services/signoffService";
-import { assignOwner, financeAssign, resolveUnknown } from "../../services/approvalService";
+import { assignOwner, financeAssign } from "../../services/approvalService";
 import { initFinancialFlow } from "../../lib/financial-flow";
 
 const BUCKET = 7;
@@ -16,10 +16,10 @@ const NOT_EVERYDAY = 60_000;
 const FINANCE = principal(3, { isFinance: true });
 const GTIN = "0000000000017";
 
-async function line(state: string, ownerId: number | null, status: string) {
+async function line(state: string, budgetOwnerId: number | null, status: string) {
   const id = await seedExpense({ state, receiptTotalCents: NOT_EVERYDAY });
   const lineItemId = await seedLineItem(id, { gtin13: GTIN });
-  return { id, approvalId: await seedApproval(id, lineItemId, { ownerId, status }) };
+  return { id, approvalId: await seedApproval(id, lineItemId, { budgetOwnerId, status }) };
 }
 
 /** The backend holding the bucket's hold exclusively. */
@@ -38,10 +38,6 @@ const paths: [string, () => Promise<() => Promise<void>>][] = [
     const { id, approvalId } = await line("assign_ownership", null, "pending");
     return () => assignOwner(FINANCE, id, approvalId, BUCKET);
   }],
-  ["resolveUnknown", async () => {
-    const { id, approvalId } = await line("assign_ownership", null, "unknown");
-    return () => resolveUnknown(FINANCE, id, approvalId, BUCKET);
-  }],
   ["financeAssign", async () => {
     const { id, approvalId } = await line("owner_approval", 100, "exception_raised");
     return () => financeAssign(FINANCE, id, approvalId, BUCKET);
@@ -49,7 +45,7 @@ const paths: [string, () => Promise<() => Promise<void>>][] = [
   ["initFinancialFlow", async () => {
     const id = await seedExpense({ state: "pending", receiptTotalCents: NOT_EVERYDAY });
     await seedLineItem(id, { gtin13: GTIN });
-    await seedPartOwner({ gtin13: GTIN, ownerId: BUCKET });
+    await seedPartOwner({ gtin13: GTIN, budgetOwnerId: BUCKET });
     return () => initFinancialFlow(id, ORG);
   }],
 ];
@@ -74,6 +70,6 @@ describeDb("holding a bucket against new lines", () => {
     await Promise.all([hold, putting]);
 
     expect(counted).toBe(0);
-    expect(await db.lineItemOwnerApproval.count({ where: { ownerId: BUCKET } })).toBe(1);
+    expect(await db.lineItemOwnerApproval.count({ where: { budgetOwnerId: BUCKET } })).toBe(1);
   }, 20_000);
 });

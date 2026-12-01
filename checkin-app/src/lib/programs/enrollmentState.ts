@@ -25,7 +25,7 @@ import type { Prisma, ProgramParticipantStatus as PrismaStatus } from '@/generat
 
 /** Local status union — the trunk `status` column. `UNENROLLED` (∅/no row) is
  *  not a status value; it appears only in the transition table. */
-export type ProgramParticipantStatus = 'PENDING' | 'ACTIVE' | 'WITHDRAWN';
+export type ProgramParticipantStatus = 'PENDING' | 'ACTIVE' | 'WITHDRAWN' | 'RESERVED';
 
 // Parity: fails to compile if the schema enum and this union diverge.
 // The runtime twin (assertEnumParity) lives in the unit test.
@@ -108,6 +108,12 @@ export const STATES = {
         statuses: ['WITHDRAWN'] as const,
         flags: { inventoryHeldAt: false },
     }),
+    /** RESERVED, held=null. A leader holds the seat until the family confirms; nothing
+     *  is owed, so no checkout, hold or payment-plan guard admits it. */
+    RESERVED: mk({
+        statuses: ['RESERVED'] as const,
+        flags: { inventoryHeldAt: false },
+    }),
 } as const;
 
 // ---- fromWhere (CAS from-state) -----------------------------------
@@ -140,7 +146,8 @@ export type EnrollmentStateName =
     | 'PENDING_HELD'
     | 'PENDING_HELD_DENIED'
     | 'ACTIVE'
-    | 'WITHDRAWN';
+    | 'WITHDRAWN'
+    | 'RESERVED';
 
 /**
  * Name the row's legal state, or `null` if it is off-diagram (an I1–I4 violation,
@@ -155,6 +162,8 @@ export function classify(row: EnrollmentRow): EnrollmentStateName | null {
         case 'WITHDRAWN':
             // I2: a held seat is only ever on a PENDING row.
             return row.inventoryHeldAt ? null : 'WITHDRAWN';
+        case 'RESERVED':
+            return row.inventoryHeldAt ? null : 'RESERVED';
         case 'PENDING':
             if (!row.inventoryHeldAt) {
                 // held=null: I4 — a denial is only ever stamped on a held seat.
@@ -266,7 +275,8 @@ export const ENROLLMENT_WRITES = {
         where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: null },
         data: () => ({ isPaymentPlanRequested: false }),
     },
-    withdraw: { where: { status: { not: 'WITHDRAWN' } }, data: () => ({ status: 'WITHDRAWN' }) },
+    // A reservation is removed outright, never withdrawn.
+    withdraw: { where: { status: { in: ['PENDING', 'ACTIVE'] } }, data: () => ({ status: 'WITHDRAWN' }) },
     releaseWithdrawnHold: { where: { status: 'WITHDRAWN', inventoryHeldAt: { not: null } }, data: () => ({ inventoryHeldAt: null }) },
     reenrollPaid: {
         where: { status: 'WITHDRAWN' },
@@ -274,6 +284,14 @@ export const ENROLLMENT_WRITES = {
     },
     reenrollComp: {
         where: { status: 'WITHDRAWN' },
+        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
+    },
+    confirmPaid: {
+        where: { status: 'RESERVED' },
+        data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
+    },
+    confirmComp: {
+        where: { status: 'RESERVED' },
         data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
     },
 } satisfies Record<string, EnrollmentWrite>;
@@ -311,6 +329,8 @@ export const ENROLLMENT_GUARDS = {
     },
     reenrollPaid: { steps: ['reenrollPaid'], from: ['WITHDRAWN'], to: 'PENDING_UNPAID' },
     reenrollComp: { steps: ['reenrollComp'], from: ['WITHDRAWN'], to: 'ACTIVE' },
+    confirmPaid: { steps: ['confirmPaid'], from: ['RESERVED'], to: 'PENDING_UNPAID' },
+    confirmComp: { steps: ['confirmComp'], from: ['RESERVED'], to: 'ACTIVE' },
 } as const satisfies Record<string, EnrollmentGuard>;
 
 export type EnrollmentGuardName = keyof typeof ENROLLMENT_GUARDS;
@@ -318,7 +338,7 @@ export type EnrollmentGuardName = keyof typeof ENROLLMENT_GUARDS;
 /** Every row shape the predicates can see: status × held × req × den. */
 export function enumerateEnrollmentRows(): EnrollmentRow[] {
     const bools = [false, true];
-    return (['PENDING', 'ACTIVE', 'WITHDRAWN'] as const).flatMap((status) =>
+    return (['PENDING', 'ACTIVE', 'WITHDRAWN', 'RESERVED'] as const).flatMap((status) =>
         bools.flatMap((inventoryHeldAt) =>
             bools.flatMap((isPaymentPlanRequested) =>
                 bools.map((paymentPlanDeniedAt) => ({ status, inventoryHeldAt, isPaymentPlanRequested, paymentPlanDeniedAt })),
@@ -358,7 +378,7 @@ export const TRANSITIONS: readonly (Transition<LifecycleState> & { readonly guar
     { event: 'T9 remove(hold failed)', from: 'PENDING_HOLD_FAILED', to: 'UNENROLLED', actor: 'user/admin', guardSite: 'participants/route.ts DELETE → capacity.ts deleteAndReleaseHold — delete(); nothing held, no +1' },
     { event: 'T9 remove(denied)', from: 'PENDING_HELD_DENIED', to: 'UNENROLLED', actor: 'user/admin', guardSite: 'participants/route.ts DELETE → capacity.ts deleteAndReleaseHold — delete(); +1 iff held' },
     { event: 'T11 remove(comp/approved)', from: 'ACTIVE', to: 'UNENROLLED', actor: 'admin', guardSite: 'capacity.ts deleteAndReleaseHold — delete(); +1 iff seatTakenWithoutSaleAt is set (a paid place returns nothing)' },
-    { event: 'T12 withdraw', from: 'ACTIVE', to: 'WITHDRAWN', actor: 'admin', guardSite: 'capacity.ts withdrawParticipant — CAS status:{not:WITHDRAWN} → WITHDRAWN, endedAt = atomicity boundary; +1 iff seatTakenWithoutSaleAt is set', guard: 'withdraw' },
+    { event: 'T12 withdraw', from: 'ACTIVE', to: 'WITHDRAWN', actor: 'admin', guardSite: 'capacity.ts withdrawParticipant — CAS status:{in:[PENDING,ACTIVE]} → WITHDRAWN, endedAt = atomicity boundary; +1 iff seatTakenWithoutSaleAt is set', guard: 'withdraw' },
     { event: 'T13 withdraw(held)', from: 'PENDING_HELD', to: 'WITHDRAWN', actor: 'user/admin', guardSite: 'capacity.ts withdrawParticipant — same status CAS, then CAS held:{not:null}→null; +1 iff that clears a hold', guard: 'withdraw' },
     { event: 'T13 withdraw(unpaid)', from: 'PENDING_UNPAID', to: 'WITHDRAWN', actor: 'user/admin', guardSite: 'capacity.ts withdrawParticipant — same status CAS; nothing held, no +1', guard: 'withdraw' },
     { event: 'T13 withdraw(hold failed)', from: 'PENDING_HOLD_FAILED', to: 'WITHDRAWN', actor: 'user/admin', guardSite: 'capacity.ts withdrawParticipant — same status CAS; nothing held, no +1', guard: 'withdraw' },
@@ -369,4 +389,10 @@ export const TRANSITIONS: readonly (Transition<LifecycleState> & { readonly guar
     { event: 'T16 enroll-by-hand(hold failed)', from: 'PENDING_HOLD_FAILED', to: 'ACTIVE', actor: 'board/finance', guardSite: 'participants/route.ts POST → enrollByHand.ts — CAS status:PENDING, held:null; as T16 enroll-by-hand(unpaid)', guard: 'enrollByHandUnheld' },
     { event: 'T16 enroll-by-hand(held)', from: 'PENDING_HELD', to: 'ACTIVE', actor: 'board/finance', guardSite: 'participants/route.ts POST → enrollByHand.ts — CAS status:PENDING, held:{not:null}; outside payment or comp keeps the hold\'s −1 as seatTakenWithoutSaleAt, a matched order releases it as T4; COI guard', guard: 'enrollByHandHeld' },
     { event: 'T16 enroll-by-hand(denied)', from: 'PENDING_HELD_DENIED', to: 'ACTIVE', actor: 'board/finance', guardSite: 'participants/route.ts POST → enrollByHand.ts — CAS status:PENDING, held:{not:null}; as T16 enroll-by-hand(held)', guard: 'enrollByHandHeld' },
+    { event: 'T17 reserve', from: 'UNENROLLED', to: 'RESERVED', actor: 'leader/administrator/board', guardSite: 'reservations/route.ts POST (rollover step 5) — FOR UPDATE capacity lock; single or carry-over' },
+    { event: 'T18 decline', from: 'RESERVED', to: 'UNENROLLED', actor: 'user', guardSite: 'reservations/[personId]/decline/route.ts (rollover step 5) → capacity.ts deleteAndReleaseHold — delete() only:RESERVED; nothing held, no +1' },
+    { event: 'T18 unreserve', from: 'RESERVED', to: 'UNENROLLED', actor: 'leader/administrator/board', guardSite: 'reservations/[personId]/route.ts DELETE (rollover step 5) → capacity.ts deleteAndReleaseHold — delete() only:RESERVED; nothing held, no +1' },
+    { event: 'T18 release', from: 'RESERVED', to: 'UNENROLLED', actor: 'cron', guardSite: 'nightly reservation sweep (rollover step 6) → capacity.ts deleteAndReleaseHold — delete() only:RESERVED past the deadline' },
+    { event: 'T19 confirm(paid)', from: 'RESERVED', to: 'PENDING_UNPAID', actor: 'user', guardSite: 'reservations/[personId]/confirm/route.ts (rollover step 5) — CAS status:RESERVED; the family\'s enroll checks', guard: 'confirmPaid' },
+    { event: 'T19 confirm(comp)', from: 'RESERVED', to: 'ACTIVE', actor: 'user', guardSite: 'reservations/[personId]/confirm/route.ts (rollover step 5) — CAS status:RESERVED on a free run', guard: 'confirmComp' },
 ] as const;

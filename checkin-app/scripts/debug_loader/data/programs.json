@@ -12,8 +12,8 @@
         "memberOnly": false,
         "minAge": 13,
         "maxAge": 18,
-        "memberPrice": "25.00",
-        "nonMemberPrice": "40.00"
+        "orgMemberPrice": "25.00",
+        "nonOrgMemberPrice": "40.00"
       },
       "sessions": [
         {
@@ -42,8 +42,8 @@
         "memberOnly": false,
         "minAge": 16,
         "maxAge": null,
-        "memberPrice": "35.00",
-        "nonMemberPrice": "55.00"
+        "orgMemberPrice": "35.00",
+        "nonOrgMemberPrice": "55.00"
       },
       "sessions": [
         {
@@ -72,8 +72,8 @@
         "memberOnly": false,
         "minAge": 12,
         "maxAge": 18,
-        "memberPrice": null,
-        "nonMemberPrice": null
+        "orgMemberPrice": null,
+        "nonOrgMemberPrice": null
       },
       "sessions": [
         {
@@ -102,8 +102,8 @@
         "memberOnly": false,
         "minAge": 11,
         "maxAge": 17,
-        "memberPrice": "20.00",
-        "nonMemberPrice": "30.00"
+        "orgMemberPrice": "20.00",
+        "nonOrgMemberPrice": "30.00"
       },
       "sessions": [
         {
@@ -133,8 +133,8 @@
         "memberOnly": false,
         "minAge": 8,
         "maxAge": 14,
-        "memberPrice": "15.00",
-        "nonMemberPrice": "25.00"
+        "orgMemberPrice": "15.00",
+        "nonOrgMemberPrice": "25.00"
       },
       "sessions": [
         {
@@ -175,8 +175,8 @@
         "memberOnly": false,
         "minAge": 15,
         "maxAge": null,
-        "memberPrice": "30.00",
-        "nonMemberPrice": "45.00"
+        "orgMemberPrice": "30.00",
+        "nonOrgMemberPrice": "45.00"
       },
       "sessions": [
         {
@@ -205,8 +205,8 @@
         "memberOnly": false,
         "minAge": 12,
         "maxAge": 18,
-        "memberPrice": null,
-        "nonMemberPrice": null
+        "orgMemberPrice": null,
+        "nonOrgMemberPrice": null
       },
       "sessions": [
         {
@@ -235,8 +235,8 @@
         "memberOnly": false,
         "minAge": 10,
         "maxAge": 16,
-        "memberPrice": "18.00",
-        "nonMemberPrice": "28.00"
+        "orgMemberPrice": "18.00",
+        "nonOrgMemberPrice": "28.00"
       },
       "sessions": [
         {
@@ -271,8 +271,8 @@
         "memberOnly": false,
         "minAge": 16,
         "maxAge": null,
-        "memberPrice": "40.00",
-        "nonMemberPrice": "60.00"
+        "orgMemberPrice": "40.00",
+        "nonOrgMemberPrice": "60.00"
       },
       "sessions": [
         {
@@ -301,8 +301,8 @@
         "memberOnly": false,
         "minAge": 16,
         "maxAge": null,
-        "memberPrice": "50.00",
-        "nonMemberPrice": "75.00"
+        "orgMemberPrice": "50.00",
+        "nonOrgMemberPrice": "75.00"
       },
       "sessions": [
         {
@@ -331,8 +331,8 @@
         "memberOnly": false,
         "minAge": 13,
         "maxAge": 18,
-        "memberPrice": "22.00",
-        "nonMemberPrice": "32.00"
+        "orgMemberPrice": "22.00",
+        "nonOrgMemberPrice": "32.00"
       },
       "sessions": [
         {
@@ -362,8 +362,8 @@
         "memberOnly": false,
         "minAge": 12,
         "maxAge": 18,
-        "memberPrice": "28.00",
-        "nonMemberPrice": "42.00"
+        "orgMemberPrice": "28.00",
+        "nonOrgMemberPrice": "42.00"
       },
       "sessions": [
         {
