@@ -356,6 +356,17 @@ describe("membership page", () => {
     expect(screen.queryByRole("button", { name: "Renew" })).not.toBeInTheDocument();
   });
 
+  it("tells a non-lead of a lapsed household with no renewal open that it has lapsed, not that it's active", async () => {
+    setSession({ id: 1 });
+    mockFetchJson({ "/api/membership": state({ membershipStatus: "ACTIVE", membershipLapsed: true, isLead: false }) });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText("Your membership has lapsed")).toBeInTheDocument();
+    expect(screen.getByText("Your household lead can renew it here", { exact: false })).toBeInTheDocument();
+    expect(screen.queryByText("Your household membership is active", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Renew" })).not.toBeInTheDocument();
+  });
+
   it("renders the renewal-pending-background-check state", async () => {
     setSession({ id: 1 });
     mockFetchJson({ "/api/membership": state({ process: { id: 1, kind: "RENEWAL", status: "RENEWAL_PENDING_BG" } }) });

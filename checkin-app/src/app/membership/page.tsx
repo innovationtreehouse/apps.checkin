@@ -115,6 +115,14 @@ export default function MembershipPage() {
             <Title order={2}>Your membership has lapsed</Title>
             <Text c="dimmed" mt="sm">{state.renewalNotOpenNotice}</Text>
           </Card>
+        ) : isActive && isLapsed && !state.isLead ? (
+          <Card withBorder radius="md" padding="xl" maw={640}>
+            <Title order={2}>Your membership has lapsed</Title>
+            <Text c="dimmed" mt="sm">
+              Your household lead can renew it here. Once the renewal is confirmed and paid, your
+              membership is restored.
+            </Text>
+          </Card>
         ) : isActive ? (
           <Card withBorder radius="md" padding="xl">
             <Title order={2}>You&apos;re a Treehouse Member 🎉</Title>

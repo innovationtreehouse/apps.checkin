@@ -509,13 +509,13 @@ export const TRANSITIONS: readonly Transition<TState, string, ProcessKind>[] = [
             from,
             to: "ARCHIVED",
             event: "closeHouseholdApplications",
-            actor: "board",
+            actor: "board/system",
             guardSite: "archive.ts closeHouseholdApplications: updateMany CAS (status read, paidAt null), in the household deny or archive transaction, or an earlier year's renewal in the next year's renewal open",
             ...(from === "RENEWAL_PENDING_BG" ? { legacy: true } : {}),
         }),
     ),
     // A denial or the next year's renewal open closes an unpaid clearance wait too; an archive refuses it.
-    { from: "PENDING_BG_CLEARANCE", to: "ARCHIVED", event: "closeHouseholdApplications", actor: "board", guardSite: "archive.ts closeHouseholdApplications: updateMany CAS (status read, paidAt null), in the household deny transaction or the next year's renewal open" },
+    { from: "PENDING_BG_CLEARANCE", to: "ARCHIVED", event: "closeHouseholdApplications", actor: "board/system", guardSite: "archive.ts closeHouseholdApplications: updateMany CAS (status read, paidAt null), in the household deny transaction or the next year's renewal open" },
     // Reopen — back to the step the close captured. ARCHIVED rests but is not sealed.
     ...ARCHIVABLE_STATUSES.map(
         (to): Transition<TState, string, ProcessKind> => ({
