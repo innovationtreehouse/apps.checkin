@@ -6,7 +6,6 @@ import { errorMessage, HttpError, LoadError, showError, showSuccess } from "@che
 import { api, useLoad } from "@/lib/api";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { TRUSTED_ADULTS_ROLES } from "@/lib/nav/sections/safety";
-import type { HouseholdContact } from "@/lib/trusted-adult/conflict";
 import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { NotePromptModal } from "./NotePromptModal";
 import { TrustedAdultCard } from "./TrustedAdultCard";
@@ -16,10 +15,10 @@ export default function AdminTrustedAdultsPage() {
     const { ready, loading: authLoading, user } = useRequireRole(TRUSTED_ADULTS_ROLES);
     const { data, error, reload } = useLoad<{ trustedAdults: TrustedAdult[] }>(ready ? "/api/safety/trusted-adults" : null);
     const items = (!error && data?.trustedAdults) || [];
-    // The viewer's own household contacts, for the conflict rule's email/phone match.
-    const own = useLoad<{ household: { householdMembers: HouseholdContact[] } | null }>(ready ? "/api/household" : null);
-    const ownContacts = own.data?.household?.householdMembers ?? [];
-    const ownContactsFailed = own.error != null;
+    // The server's conflict check against the viewer's own household, per link.
+    const checked = useLoad<{ conflicts: { trustedAdultId: number; conflict: boolean }[] }>(ready ? "/api/safety/trusted-adults/conflicts" : null);
+    const conflictIds = new Set((checked.data?.conflicts ?? []).filter((c) => c.conflict).map((c) => c.trustedAdultId));
+    const conflictCheckFailed = checked.error != null;
     const [busyId, setBusyId] = useState<number | null>(null);
     const [shared, setShared] = useState<Record<number, string>>({});
     // When a prior board note exists, force the board to pick "reuse" or "write new"
@@ -109,8 +108,8 @@ export default function AdminTrustedAdultsPage() {
                     key={ta.id}
                     ta={ta}
                     user={user}
-                    ownContacts={ownContacts}
-                    ownContactsFailed={ownContactsFailed}
+                    serverConflict={conflictIds.has(ta.id)}
+                    conflictCheckFailed={conflictCheckFailed}
                     busyId={busyId}
                     shared={shared}
                     setShared={setShared}

@@ -270,12 +270,12 @@ describe("safety/trusted-adults page", () => {
     expect(screen.getByRole("button", { name: "Request info" })).toBeDisabled();
   });
 
-  it("disables actions when another family's trusted adult shares an email with the viewer's household", async () => {
+  it("disables actions when the server finds the trusted adult in the viewer's household", async () => {
     const spouseOfViewer = [{ ...trustedAdults[0], trustedAdultEmail: "spouse@example.com" }];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
-    mockFetchJson({
+    const fetchMock = mockFetchJson({
+      "/api/safety/trusted-adults/conflicts": { conflicts: [{ trustedAdultId: 1, conflict: true }] },
       "/api/safety/trusted-adults": { trustedAdults: spouseOfViewer },
-      "/api/household": { household: { householdMembers: [{ email: "Spouse@Example.com", phone: null }] } },
     });
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
@@ -283,13 +283,28 @@ describe("safety/trusted-adults page", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled());
     expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
     expect(screen.queryByText(/Can't confirm no conflict/)).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContain("/api/household");
+  });
+
+  it("leaves actions enabled when the server finds no conflict", async () => {
+    const friend = [{ ...trustedAdults[0], trustedAdultEmail: "friend@example.com" }];
+    setSession({ id: 1, isBoardMember: true, householdId: 1 });
+    mockFetchJson({
+      "/api/safety/trusted-adults/conflicts": { conflicts: [{ trustedAdultId: 1, conflict: false }] },
+      "/api/safety/trusted-adults": { trustedAdults: friend },
+    });
+    renderWithProviders(<AdminTrustedAdultsPage />);
+    await screen.findByText("Guardian House");
+
+    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
+    expect(screen.queryByText(/Can't confirm no conflict/)).not.toBeInTheDocument();
   });
 
   it("warns, without blocking, when only a name identifies the trusted adult", async () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     mockFetchJson({
+      "/api/safety/trusted-adults/conflicts": { conflicts: [{ trustedAdultId: 1, conflict: false }] },
       "/api/safety/trusted-adults": { trustedAdults },
-      "/api/household": { household: { householdMembers: [{ email: "me@example.com", phone: null }] } },
     });
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
@@ -298,14 +313,17 @@ describe("safety/trusted-adults page", () => {
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
   });
 
-  it("warns on every card when the viewer's household fails to load", async () => {
+  it("warns on every card when the conflict check fails to load", async () => {
     const withEmail = [{ ...trustedAdults[0], trustedAdultEmail: "friend@example.com" }];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
-    mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults: withEmail } });
+    const list = mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults: withEmail } });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("/conflicts") ? new Response(JSON.stringify({ error: "Not allowed." }), { status: 403 }) : list(input, init),
+    ) as unknown as typeof fetch;
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
 
-    expect(await screen.findByText(/your household didn't load/)).toBeInTheDocument();
+    expect(await screen.findByText(/the check against your household didn't load/)).toBeInTheDocument();
   });
 
   it("on a declined change over a live approval, offers Reset and Revoke approval", async () => {
