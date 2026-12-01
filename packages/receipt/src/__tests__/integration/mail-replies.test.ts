@@ -25,6 +25,8 @@ let failSends: boolean;
 const reader: MailboxReader = {
   address: "receipts@example.org",
   listRecent: async () => [...messages.keys()],
+  history: async () => ({ status: "page", records: [], mailboxHistoryId: "1" }),
+  currentHistoryId: async () => "1",
   getRaw: async (id) => {
     const msg = messages.get(id);
     if (!msg) throw new Error(`no message ${id}`);
