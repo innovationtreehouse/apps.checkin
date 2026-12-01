@@ -32,7 +32,7 @@ MON, TUE, WED, THU, FRI, SAT = gp.MON, gp.TUE, gp.WED, gp.THU, gp.FRI, gp.SAT
 
 # Past programs (all before TODAY). Tuple matches gp.program_entry args, plus a
 # trailing roster of enrolled-attendee emails (baseline seed personas).
-# (title, mentor, plan, startTime, endTime, minAge, maxAge, memberPrice, nonMemberPrice, roster)
+# (title, mentor, plan, startTime, endTime, minAge, maxAge, orgMemberPrice, nonOrgMemberPrice, roster)
 PAST = [
     ("Spring Woodworking", "Board Member", gp.weekly(date(Y, 4, 7), [TUE], 8),
      "16:00", "18:00", 13, 18, "25.00", "40.00",

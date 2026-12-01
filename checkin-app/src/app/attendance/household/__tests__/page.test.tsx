@@ -5,7 +5,7 @@ jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
 import { pinTimezone } from "@/test-helpers/tz";
 import HouseholdCheckins from "../page";
-import { fireEvent } from "@testing-library/react";
+import { fireEvent, within } from "@testing-library/react";
 
 beforeEach(() => resetRtl());
 
@@ -64,6 +64,40 @@ describe("HouseholdCheckins", () => {
 
         expect(await screen.findByText("Kid One")).toBeInTheDocument();
         expect(screen.getByText("Open Shop")).toBeInTheDocument();
+    });
+
+    it("shows a sibling's visit that arrives without times with empty time cells", async () => {
+        setSession({ id: 1 });
+        mockFetchJson({
+            "/api/household/visits": {
+                visits: [
+                    { id: 1, person: { name: "Me" }, event: { name: "Open Shop" }, arrivedAt: "2026-06-01T10:00:00.000Z", departedAt: "2026-06-01T11:00:00.000Z" },
+                    { id: 2, person: { name: "Sibling" }, event: { name: "Robotics" } },
+                ],
+            },
+        });
+        renderWithProviders(<HouseholdCheckins />);
+
+        const siblingRow = (await screen.findByText("Sibling")).closest("tr");
+        expect(siblingRow).not.toBeNull();
+        const cells = within(siblingRow as HTMLElement).getAllByRole("cell");
+        expect(cells.map((c) => c.textContent)).toEqual(["Sibling", "Robotics", "", "", ""]);
+        expect(document.body.textContent).not.toMatch(/Invalid Date|NaN/);
+        expect(screen.queryByText("Active")).not.toBeInTheDocument();
+    });
+
+    it("offers a lead no edit on a visit that arrives without times", async () => {
+        setSession({ id: 1, householdLead: true });
+        mockFetchJson({
+            "/api/household/visits": {
+                visits: [{ id: 2, person: { name: "Sibling" }, event: { name: "Robotics" } }],
+            },
+        });
+        renderWithProviders(<HouseholdCheckins />);
+
+        expect(await screen.findByText("Sibling")).toBeInTheDocument();
+        expect(screen.queryByLabelText("Edit visit")).not.toBeInTheDocument();
+        expect(screen.queryByText("Still checked in")).not.toBeInTheDocument();
     });
 
     it("shows the failure, not an empty history, when the load fails", async () => {

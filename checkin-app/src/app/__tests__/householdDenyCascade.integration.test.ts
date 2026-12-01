@@ -156,7 +156,7 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
 
     it('restoring the household brings no revoked trusted adult back', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        const res = await post({ householdId: deniedHh, deny: false });
+        const res = await post({ householdId: deniedHh, deny: false, reason: 'appeal upheld' });
         expect(res.status).toBe(200);
         expect((await prisma.orgMembership.findUnique({ where: { householdId: deniedHh } }))?.status).toBe('NONE');
 

@@ -14,6 +14,7 @@ import { recordTransition } from "./orgEventService";
 import { assertNoReferenceConflict } from "./referenceMatchingService";
 
 export interface ReportConflictParams {
+  orgId: string;
   itemReferenceId: number;
   existingGtin13: string;
   proposedGtin13: string;
@@ -34,6 +35,7 @@ export async function reportConflict(params: ReportConflictParams): Promise<{ id
   }
 
   const row = await itemRefRepo.createReferenceConflict({
+    orgId: params.orgId,
     itemReferenceId: params.itemReferenceId,
     existingGtin13: params.existingGtin13,
     proposedGtin13: params.proposedGtin13,
@@ -102,6 +104,6 @@ export async function resolveConflict(
       });
     }
 
-    await recordTransition(tx, "reference_conflict", conflictId, currentState, nextState, userId, auditNote(conflict.existingGtin13, ref.gtin13, conflict.proposedGtin13));
+    await recordTransition(tx, "reference_conflict", conflictId, conflict.orgId, currentState, nextState, userId, auditNote(conflict.existingGtin13, ref.gtin13, conflict.proposedGtin13));
   });
 }

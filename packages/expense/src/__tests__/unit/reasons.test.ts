@@ -36,7 +36,6 @@ describe("deriveReasons", () => {
 
   it("reads each Expenses-tab reason from the expense's state and approvals", () => {
     expect(codes(facts({ expense: { state: "assign_ownership" }, approvals: [{ status: "pending", ownerId: null }] }))).toEqual(["BUCKET_TO_ASSIGN"]);
-    expect(codes(facts({ approvals: [{ status: "unknown", ownerId: null }] }))).toEqual(["BUCKET_UNKNOWN"]);
     expect(codes(facts({ approvals: [{ status: "exception_raised", ownerId: 7 }] }))).toEqual(["OWNER_EXCEPTION"]);
     expect(codes(facts({ expense: { state: "capital_review" } }))).toEqual(["CAPITAL_REVIEW"]);
     expect(codes(facts({ expense: { state: "capital_review" }, capitalThresholdsUnset: true }))).toEqual(["CAPITAL_REVIEW", "CAPITAL_THRESHOLDS_UNSET"]);

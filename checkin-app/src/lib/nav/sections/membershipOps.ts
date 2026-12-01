@@ -14,6 +14,8 @@ export const MEMBERSHIP_OPS_ADMIN_ROLES = SYSADMIN_OR_BOARD;
 export const isMembershipOpsAdmin: NavGate = anyRole(MEMBERSHIP_OPS_ADMIN_ROLES);
 /** The Participants directory: the admin tools' audience plus operations. */
 export const MEMBERSHIP_PARTICIPANTS_ROLES: readonly RoleFlag[] = [...SYSADMIN_OR_BOARD, "isOperations"];
+/** The Board alone: membership decisions a sysadmin off the Board does not make. */
+export const MEMBERSHIP_BOARD_ROLES: readonly RoleFlag[] = ["isBoardMember"];
 /** Background-check reviewers and board members (implicit reviewers). */
 export const canReviewMembership: NavGate = anyRole(["isBackgroundCheckReviewer", "isBoardMember"]);
 
@@ -27,6 +29,7 @@ export const MEMBERSHIP_OPS: NavSection = {
     { name: "Households", href: "/membership-ops/households", icon: "🏠", visible: isMembershipOpsAdmin },
     { name: "Volunteer Families", href: "/membership-ops/volunteer-memberships", icon: "🙋", visible: isMembershipOpsAdmin },
     { name: "Applications", href: "/membership-ops/applications", icon: "📋", visible: isMembershipOpsAdmin },
+    { name: "Applications with no year", href: "/membership-ops/applications-with-no-year", icon: "📅", visible: anyRole(MEMBERSHIP_BOARD_ROLES) },
     { name: "Background-check Review", href: "/membership-ops/review", icon: "🔍", visible: canReviewMembership },
     { name: "Roles", href: "/membership-ops/roles", icon: "🔑", visible: isMembershipOpsAdmin },
   ],

@@ -13,7 +13,8 @@ import { useOrgTime } from '@/components/TimezoneProvider';
 import { AttendanceTabs } from "../AttendanceTabs";
 
 import { PageLoader } from "@/components/ui/PageLoader";
-type Visit = { id: number; person?: { name: string }; event?: { name: string }; arrivedAt: string; departedAt?: string };
+// A member who is not a lead gets a sibling's visit with no arrival or departure time.
+type Visit = { id: number; person?: { name: string }; event?: { name: string }; arrivedAt?: string; departedAt?: string | null };
 
 // A household lead corrects their household members' visits on the same
 // trust-first terms as their own — the server flags significant changes to the board.
@@ -35,9 +36,10 @@ export default function HouseholdCheckins() {
   const isLead = !!user?.householdLead;
 
   const startEdit = (v: Visit) => {
+    if (!v.arrivedAt || !v.departedAt) return;
     setEditing(v.id);
     setArrived(toDatetimeLocal(v.arrivedAt));
-    setDeparted(v.departedAt ? toDatetimeLocal(v.departedAt) : "");
+    setDeparted(toDatetimeLocal(v.departedAt));
   };
 
   const submit = async (id: number, init: RequestInit, okMessage: string) => {
@@ -129,14 +131,14 @@ export default function HouseholdCheckins() {
                   </Table.Td>
                 ) : (
                   <>
-                    <Table.Td>{formatDateTime(v.arrivedAt, { dateStyle: 'short', timeStyle: 'short' })}</Table.Td>
-                    <Table.Td>{formatVisitRange(v.arrivedAt, v.departedAt)}</Table.Td>
+                    <Table.Td>{v.arrivedAt && formatDateTime(v.arrivedAt, { dateStyle: 'short', timeStyle: 'short' })}</Table.Td>
+                    <Table.Td>{v.arrivedAt && formatVisitRange(v.arrivedAt, v.departedAt ?? undefined)}</Table.Td>
                   </>
                 )}
-                <Table.Td>{!v.departedAt && <Badge color="yellow" variant="light">Active</Badge>}</Table.Td>
+                <Table.Td>{v.arrivedAt && !v.departedAt && <Badge color="yellow" variant="light">Active</Badge>}</Table.Td>
                 {isLead && (
                   <Table.Td>
-                    {editing === v.id ? (
+                    {!v.arrivedAt ? null : editing === v.id ? (
                       <Group gap="xs" wrap="nowrap">
                         {/* A closed visit stays closed — the server ignores a
                             cleared departure, so don't offer a save that lies. */}

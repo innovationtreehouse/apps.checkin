@@ -21,7 +21,7 @@ jest.mock('@/lib/prisma', () => ({
         $transaction: jest.fn((cb: (tx: unknown) => unknown) => cb(mockTx)),
     },
 }));
-jest.mock('@/lib/emailRecipients', () => ({ emailBoardMembers: jest.fn() }));
+jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn() }));
 jest.mock('@/lib/household/archiveGuard', () => ({
     ...jest.requireActual('@/lib/household/archiveGuard'),
     lockLiveHouseholds: jest.fn(),
@@ -30,7 +30,7 @@ jest.mock('@/lib/household/archiveGuard', () => ({
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const prisma = require('@/lib/prisma').default;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { emailBoardMembers } = require('@/lib/emailRecipients');
+const { emailList } = require('@/lib/emailRecipients');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { lockLiveHouseholds } = require('@/lib/household/archiveGuard');
 
@@ -105,14 +105,14 @@ describe('markNotRenewing', () => {
         expect(mockTx.auditLog.create).toHaveBeenCalledWith({
             data: expect.objectContaining({ actorId: 42, tableName: 'OrgMembership', affectedEntityId: 9, newData: { notRenewingYear: 2026 } }),
         });
-        expect(emailBoardMembers).toHaveBeenCalledWith('board.notRenewing', expect.objectContaining({ householdName: 'Rivera', personName: 'Alex Rivera', year: '2026-2027' }), expect.any(String));
+        expect(emailList).toHaveBeenCalledWith('board', 'board.notRenewing', expect.objectContaining({ householdName: 'Rivera', personName: 'Alex Rivera', year: '2026-2027' }));
     });
 
     it('a repeat is a no-op success: no audit row, no email', async () => {
         mockTx.orgMembership.updateMany.mockResolvedValue({ count: 0 });
         await expect(markNotRenewing(42, WINDOW_OPENS)).resolves.toMatchObject({ notRenewingYear: 2026 });
         expect(mockTx.auditLog.create).not.toHaveBeenCalled();
-        expect(emailBoardMembers).not.toHaveBeenCalled();
+        expect(emailList).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -156,7 +156,7 @@ describe('markNotRenewing', () => {
         mockTx.orgMembershipProcess.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 3 });
         await expect(markNotRenewing(42, WINDOW_OPENS)).rejects.toMatchObject({ status: 409, code: 'already_renewed' });
         expect(mockTx.orgMembership.updateMany).not.toHaveBeenCalled();
-        expect(emailBoardMembers).not.toHaveBeenCalled();
+        expect(emailList).not.toHaveBeenCalled();
     });
 
     it('refuses with no membership year set', async () => {
@@ -176,7 +176,7 @@ describe('clearNotRenewing', () => {
         expect(mockTx.auditLog.create).toHaveBeenCalledWith({
             data: expect.objectContaining({ affectedEntityId: 9, newData: { notRenewingYear: null } }),
         });
-        expect(emailBoardMembers).not.toHaveBeenCalled();
+        expect(emailList).not.toHaveBeenCalled();
     });
 
     it('a repeat is a no-op success', async () => {

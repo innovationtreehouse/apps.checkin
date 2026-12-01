@@ -41,6 +41,7 @@ Schema annotations classify *data*. Registry views grant *access* in the form of
 | `personal` | Private but not identifying (Household.address, emergency contacts) |
 | `internal` | Role/audit metadata (sysadmin flag, lastBackgroundCheck, audit logs) |
 | `hardship` | Whether a person or household asked for, holds, was granted or was refused help with a fee: a payment plan, a scholarship, a comp. Granted only to Board and finance views, and to a family on its own rows |
+| `finance` | Text only finance may read, such as a QuickBooks fault's own words. Granted only as `everyones:finance`, only to an `isFinance` view entry of a JSON route, and never to a file route or an outbound surface; registration refuses any other grant |
 | `secret` | Cryptographic — never returned to any client (oauth tokens) |
 
 **Scope** (per-row, computed by the handler for each row in the response):
@@ -52,11 +53,14 @@ Schema annotations classify *data*. Registry views grant *access* in the form of
 | `their_households` | "their households' …" — caller and row owner share a household |
 | `led_households` | "their led households' …" — caller is a **lead** of the row owner's household. Strictly narrower than `their_households`: a non-lead member of the same household does not hold it. Use it where acting for another member is the capability, not merely sharing a home |
 | `their_program_participants` | "their program participants' …" — caller leads/coreVols a program containing the row owner |
+| `their_program_households` | "their program households' …" — caller leads/coreVols a program a member of the row's household is enrolled in; on Person, only household-lead rows |
+| `their_administered_participants` | "their administered participants' …" — caller is a program administrator (`ProgramAdministrator`) of a program containing the row owner, or of the row's program. Separate from `their_program_participants`, so an administrator holds no leader or core-volunteer grant |
+| `their_administered_households` | "their administered households' …" — on Person, a household lead of a participant in a program the caller administers |
 | `all_current_visitors` | "all current visitors' …" — keyholder view of people currently in the building |
 
 **Token grammar:**
 - `'public'` — bare. Public-tier fields, no row gate.
-- `'<scope>:<tier>'` — `tier ∈ {pii, personal, internal, hardship}`. Grant applies on rows where the caller holds `<scope>`.
+- `'<scope>:<tier>'` — `tier ∈ {pii, personal, internal, hardship, finance}`. Grant applies on rows where the caller holds `<scope>`.
 - `'member'` — bare. Member-tier fields (`ToolStatus.level`, `HouseholdPage.boardReplyTo`), no row gate. Signed-in views hold it; anonymous and kiosk views do not.
 - `'roster'` — bare. The view receives the rows of the route's `rosterModels`: rows whose every field is public but whose existence says who is enrolled. A view without it gets none of those rows (a relation key is left out, a top-level key is empty); counts stay. Registration refuses the token without `rosterModels`, `rosterModels` with no view holding the token, and the token on a file route.
 - `'secret'` — never appears in any view (type error at registration).

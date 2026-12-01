@@ -13,7 +13,7 @@ import { checkValidFor, loadCheckReviews } from '@/lib/membership/checkStanding'
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn() } }));
 jest.mock('@/lib/programAnnounce', () => ({ maybeAnnounceOnOpen: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/shopify/stock', () => ({ STOCK_BOOKKEEPING_RESET: {} }));
-jest.mock('@/lib/emailRecipients', () => ({ emailBoardMembers: jest.fn() }));
+jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/household/archiveGuard', () => ({ lockLiveHouseholdsOf: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/orgMembership', () => ({ isActiveOrgMember: jest.fn() }));

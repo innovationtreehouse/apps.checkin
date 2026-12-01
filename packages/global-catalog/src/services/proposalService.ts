@@ -152,7 +152,7 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
       },
     });
 
-    await recordTransition(tx, "item_reference_proposal", proposalId, proposal.status, approvedStatus, userId);
+    await recordTransition(tx, "item_reference_proposal", proposalId, proposal.orgId, proposal.status, approvedStatus, userId);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "item_reference_proposal_approved",
       version: 1,
@@ -175,7 +175,7 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
           supersededByProposalId: proposalId,
         });
         for (const row of toSupersede) {
-          await recordTransition(tx, "item_reference_proposal", row.id, "pending", supersededStatus, userId, `Superseded by approved proposal #${proposalId}`);
+          await recordTransition(tx, "item_reference_proposal", row.id, row.orgId, "pending", supersededStatus, userId, `Superseded by approved proposal #${proposalId}`);
           await emitOrgEvent(tx, row.orgId, {
             eventType: "item_reference_proposal_superseded",
             version: 1,
@@ -205,7 +205,7 @@ export async function rejectItemReferenceProposal(
   await transactionWithEvents(async (tx) => {
     const claimed = await proposalRepo.transitionItemReferenceProposal(tx, proposalId, proposal.status, { status: rejectedStatus, reviewedByUserId: userId, reviewedAt: new Date(), rejectionReason: reason });
     if (claimed === 0) throw new ServiceError(409, "Proposal was already reviewed");
-    await recordTransition(tx, "item_reference_proposal", proposalId, proposal.status, rejectedStatus, userId, reason);
+    await recordTransition(tx, "item_reference_proposal", proposalId, proposal.orgId, proposal.status, rejectedStatus, userId, reason);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "item_reference_proposal_rejected",
       version: 1,

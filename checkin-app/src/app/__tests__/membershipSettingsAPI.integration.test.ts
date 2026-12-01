@@ -10,6 +10,7 @@ import { GET as DESIG_GET, POST as DESIG_POST, DELETE as DESIG_DELETE } from '@/
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { variantSlotYears } from '@/lib/programYear';
+import { orgToday } from '@/lib/appSettings';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -114,7 +115,7 @@ describe('Membership settings + volunteer designations API', () => {
         asBoard(boardId);
         await prisma.membershipYearVariant.deleteMany({});
         await SETTINGS_PUT(jsonReq('PUT', { perYearVariantClient: true, orgMembershipYearBoundary: '2000-09-01' }));
-        const [inProgress, coming] = variantSlotYears(new Date('2000-09-01'), new Date());
+        const [inProgress, coming] = variantSlotYears(new Date('2000-09-01'), await orgToday());
         const save = (membershipYear: number, shopifyVariantId: string) =>
             SETTINGS_PUT(jsonReq('PUT', { perYearVariantClient: true, membershipYearVariants: [{ membershipYear, shopifyVariantId, productUrl: null }] }));
 

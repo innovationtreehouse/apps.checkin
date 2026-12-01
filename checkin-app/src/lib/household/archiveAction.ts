@@ -1,7 +1,9 @@
 import { withArchivedHouseholds } from "@/lib/household/archived";
-import { closeForRestore, countOpenApplications, lockOpenApplications } from "@/lib/membership/archive";
+import { closeHouseholdApplications, countOpenApplications, lockOpenApplications } from "@/lib/membership/archive";
 import { type AuditActor, personActor, systemActor } from "@/lib/auditActor";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
+import { orgToday } from "@/lib/appSettings";
+import { membershipYearOf } from "@/lib/programYear";
 import { ServiceError } from "@checkin/component-kit";
 import type { TxClient } from "@/lib/db-client";
 
@@ -10,6 +12,14 @@ const refuse = (message: string) => new ServiceError(409, message);
 
 const UNFINISHED = { phase: { not: "FINISHED" as const } };
 const LIVE_BUCKET = { archivedAt: null };
+
+/** Programs in the membership year in progress or later; unfinished programs, as for volunteers and leaders, when no year boundary is set. */
+async function currentOrFutureYearPrograms(tx: TxClient) {
+    const settings = await tx.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
+    const boundary = settings?.orgMembershipYearBoundary;
+    if (!boundary) return UNFINISHED;
+    return { appliesToYear: { gte: membershipYearOf(boundary, await orgToday(new Date(), tx)) } };
+}
 
 /** Why the household cannot be archived, or null. Runs under the application, membership and household locks. */
 async function archiveRefusal(tx: TxClient, householdId: number, membership: { status: string } | null): Promise<string | null> {
@@ -29,6 +39,9 @@ async function archiveRefusal(tx: TxClient, householdId: number, membership: { s
         (await tx.programInstance.findFirst({ where: { leadMentor: members, ...UNFINISHED }, select: { id: true } }));
     if (programRole) {
         return "Someone in this household volunteers on or leads a program that has not finished. Remove them from the program before archiving the household.";
+    }
+    if (await tx.programAdministrator.findFirst({ where: { person: members, program: await currentOrFutureYearPrograms(tx) }, select: { personId: true } })) {
+        return "Someone in this household is an administrator of a program in the current or a future membership year. Remove them as administrator before archiving the household.";
     }
     if (await tx.budgetOwner.findFirst({ where: { owner: members, ...LIVE_BUCKET }, select: { id: true } })) {
         return "Someone in this household owns a bucket. Name a new owner before archiving the household.";
@@ -73,7 +86,7 @@ export async function archiveHousehold(householdId: number, actorId: number) {
         }
 
         // Refuses while an open application holds a payment with no recorded refund.
-        await closeForRestore(tx, openApplications, actor, "archive");
+        await closeHouseholdApplications(tx, openApplications, actor, "archive");
         const archivedAt = new Date();
         const { count } = await tx.household.updateMany({ where: { id: householdId, archivedAt: null }, data: { archivedAt } });
         if (count !== 1) throw refuse("This household changed while you were looking at it. Reload and try again.");

@@ -5,15 +5,15 @@
  * `scanLifecycleViolations` runs each machine's OWN `validate` over every live
  * row and returns the off-diagram set — read-only, shared by the System Status
  * surface (§6.2) and the reconciler cron. `runLifecycleReconcile` adds the one
- * safe auto-heal (enrollment I1) and sends sysadmins and the board one digest of
- * the rest.
+ * safe auto-heal (enrollment I1) and sends the sysadmin list one digest of the
+ * rest.
  *
  * This module NEVER re-derives an invariant: it calls the machines' `validate`,
  * so picture, panel, and reconciler cannot disagree with the guards.
  */
 import prisma from "@/lib/prisma";
 import { config } from "@/lib/config";
-import { emailSysadminsAndBoard } from "@/lib/emailRecipients";
+import { emailList } from "@/lib/emailRecipients";
 import { logger, logIntegrationError } from "@/lib/logger";
 import {
     toRow as toEnrollmentRow,
@@ -226,7 +226,7 @@ async function reportDrift(violations: LifecycleViolation[]): Promise<{ newViola
     if (fresh.length > 0) {
         await logIntegrationError(DRIFT_SOURCE, `${fresh.length} new off-diagram lifecycle row(s)`, { rows: fresh });
     }
-    const delivered = await emailSysadminsAndBoard("lifecycle.driftDigest", {
+    const delivered = await emailList("sysadmin", "lifecycle.driftDigest", {
         newCount: String(fresh.length),
         stillPresentCount: String(stillPresent.length),
         newList: driftLines(fresh),

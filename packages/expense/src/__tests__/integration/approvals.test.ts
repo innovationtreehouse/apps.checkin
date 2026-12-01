@@ -10,7 +10,7 @@ import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, seedOrgSettings, ORG, seedSubmitterSeat } from "../helpers/seed";
 import { setReimbursee, signLine, signoffStatus } from "../../services/signoffService";
-import { approveLine, approveLines, assignOwner, financeAssign, raiseException, rejectException, resolveUnknown } from "../../services/approvalService";
+import { approveLine, approveLines, assignOwner, financeAssign, raiseException, rejectException } from "../../services/approvalService";
 
 const LEADER = principal(2);
 const FINANCE = principal(3, { isFinance: true });
@@ -401,9 +401,9 @@ describeDb("assignOwner", () => {
   });
 
   it("refuses an ownerless line that is not pending", async () => {
-    const { id, approvalId } = await lineInApproval(null, "unknown");
+    const { id, approvalId } = await lineInApproval(null, "approved");
     await expect(assignOwner(FINANCE, id, approvalId, 100)).rejects.toMatchObject({ status: 400 });
-    expect(await approval(approvalId)).toMatchObject({ ownerId: null, status: "unknown" });
+    expect(await approval(approvalId)).toMatchObject({ ownerId: null, status: "approved" });
   });
 });
 
@@ -541,17 +541,6 @@ describeDb("a conflicted FINANCE holder chooses a line's bucket; an independent 
     await expect(approveLine(HOUSEMATE_FINANCE, id, approvalId)).rejects.toMatchObject({ status: 403 });
     await approveLine(LEADER, id, approvalId);
     expect(await approval(approvalId)).toMatchObject({ status: "approved", decidedByUserId: 2 });
-  });
-
-  it("resolving an unknown line's bucket leaves it pending for its approver", async () => {
-    bindPorts({ signoff: directory({ approvers: { 100: [2] } }) });
-    const { id, approvalId } = await lineInApproval(null, "unknown");
-    await resolveUnknown(SUBMITTER_FINANCE, id, approvalId, 100);
-    expect(await approval(approvalId)).toMatchObject({ ownerId: 100, status: "pending", decidedByUserId: 1 });
-    expect(await state(id)).toBe("owner_approval");
-    await expect(approveLine(SUBMITTER_FINANCE, id, approvalId)).rejects.toMatchObject({ status: 403 });
-    await approveLine(LEADER, id, approvalId);
-    expect((await approval(approvalId))!.status).toBe("approved");
   });
 
   it("a permanent mapping assigns a sibling line on an expense the caller is conflicted on", async () => {

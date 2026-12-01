@@ -170,18 +170,6 @@ describe("expense line actions", () => {
     // The first bucket's approver no longer sees it.
     expect((await post(approver, action(expenseId, raised.id, "approve"))).status).toBe(404);
   });
-
-  it("resolve-unknown: refused to everyone but FINANCE, and to FINANCE on a line whose bucket is known", async () => {
-    // No route or job sets a line's bucket to unknown, so FINANCE's resolution itself is not reachable here.
-    const { expenseId, approval } = await bookExpense("Unknown", 1, 14);
-    const assigned = await assign(expenseId, approval, bucket);
-    await refusedToOthers(expenseId, assigned, "resolve-unknown", { ownerId: otherBucket });
-
-    const resolved = await post(finance, action(expenseId, assigned.id, "resolve-unknown"), { ownerId: otherBucket });
-    expect(resolved.status).toBe(400);
-    expect(JSON.stringify(resolved.json)).toMatch(/not in unknown status/);
-    expect(await approvals(expenseId)).toEqual([expect.objectContaining({ id: assigned.id, ownerId: bucket, status: "pending" })]);
-  });
 });
 
 describe("expense capital review", () => {

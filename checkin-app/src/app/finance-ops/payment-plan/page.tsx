@@ -65,7 +65,7 @@ const PAST_IDENTITY_COLUMNS: DataTableColumn<PastProgramDecision>[] = [
 const VIEWS = ['pending', 'past'] as const;
 
 export default function PendingParticipantsPage() {
-  const { formatDateTime } = useOrgTime();
+  const { formatDateTime, today } = useOrgTime();
   const { user: me, ready, loading: authLoading } = useRequireRole(PAYMENT_PLAN_ROLES);
   // Conflict of interest: no actor may approve their OWN household member's plan
   // (mirrors the server guard). UX only — server enforces.
@@ -87,6 +87,7 @@ export default function PendingParticipantsPage() {
     { retry: false, reconnect: false, skipWriteReload: true },
   );
   const cutoff = data?.BoardSettings?.orgMembershipYearBoundary ?? null;
+  const orgDay = today();
 
   const handleApprove = (programId: number, participantId: number) => {
     setPendingApproval({ programId, participantId });
@@ -191,7 +192,7 @@ export default function PendingParticipantsPage() {
         <>
           <Group gap="xs">
             <Text fw={500}>{req.program.name}</Text>
-            {landsNextYear(req.program.startAt, cutoff) && (
+            {landsNextYear(req.program.startAt, cutoff, orgDay) && (
               <Badge size="sm" color="orange" variant="light">Next year</Badge>
             )}
           </Group>

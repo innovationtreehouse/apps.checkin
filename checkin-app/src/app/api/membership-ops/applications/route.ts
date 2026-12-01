@@ -5,10 +5,16 @@ import { isNotRenewingRenewal } from "@/lib/membership/notRenewing";
 
 export const dynamic = "force-dynamic";
 
+// A household's leads name it when it has no name, and are the subjects a board force-approve picks from.
+const householdSelect = {
+    name: true,
+    householdMembers: { select: { id: true, name: true, email: true, isHouseholdLead: true } },
+} as const;
+
 /**
  * GET /api/membership-ops/applications — in-flight membership applications for the board.
  * Every open process, with its household (or, for a per-person process,
- * its subject person) + external-phase flags.
+ * its subject person and the household it was requested for) + external-phase flags.
  *
  * Field visibility is governed by the security registry (isSysadmin/board get the
  * full applicant PII; anyone else admitted would be stripped to public). The bag
@@ -38,18 +44,13 @@ export const GET = handler("GET /api/membership-ops/applications", async ({ req 
             paidAt: true,
             attestations: { select: { id: true, result: true, subjectPersonId: true, isMarkedVolunteerFamily: true } },
             requestedForHouseholdId: true,
+            requestedForHousehold: { select: householdSelect },
             subjectPerson: { select: { id: true, name: true, householdId: true } },
             orgMembership: {
                 select: {
                     householdId: true,
                     isVolunteerFamily: true,
-                    household: {
-                        select: {
-                            name: true,
-                            // The leads here are the selectable subjects of a board force-approve.
-                            householdMembers: { select: { id: true, name: true, email: true, isHouseholdLead: true } },
-                        },
-                    },
+                    household: { select: householdSelect },
                 },
             },
         },

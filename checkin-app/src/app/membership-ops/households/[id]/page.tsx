@@ -14,7 +14,7 @@ import { useOrgTime } from "@/components/TimezoneProvider";
 import { SigningStatusCard, type Signing } from "@/components/membership/SigningStatusCard";
 
 type Enrollment = {
-  status: "PENDING" | "ACTIVE";
+  status: "RESERVED" | "PENDING" | "ACTIVE";
   program: { id: number; name: string };
 };
 type Member = {
@@ -199,7 +199,7 @@ export default function HouseholdDetailPage({ params }: { params: Promise<{ id: 
                         style={{ cursor: "pointer" }}
                         onClick={() => router.push(`/program-ops/programs/${e.program.id}`)}
                       >
-                        {e.program.name}{e.status === "PENDING" ? " (pending)" : ""}
+                        {e.program.name}{e.status === "PENDING" ? " (pending)" : e.status === "RESERVED" ? " (reserved)" : ""}
                       </Badge>
                     ))}
                   </Group>

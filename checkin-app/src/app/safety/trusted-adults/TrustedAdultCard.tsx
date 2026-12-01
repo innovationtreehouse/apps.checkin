@@ -1,0 +1,175 @@
+"use client";
+
+import type { Dispatch, SetStateAction } from "react";
+import { Badge, Card, Group, Text } from "@mantine/core";
+import { TrustedAdultContact } from "@/components/TrustedAdultContact";
+import type { RequireRoleResult } from "@/hooks/useRequireRole";
+import { isAuthorizedApproval } from "@/lib/trusted-adult/filters";
+import { cannotConfirmNoConflict, isTrustedAdultConflict, type HouseholdContact, type TrustedAdultIdentity } from "@/lib/trusted-adult/conflict";
+import { OverrideControls } from "./OverrideControls";
+import { ReviewDecisionControls } from "./ReviewDecisionControls";
+import {
+    daysBetween,
+    label,
+    priorDecisionReview,
+    PRIOR_DECISION_META,
+    STATUS_COLORS,
+    type NotePrompt,
+    type TrustedAdult,
+} from "./trustedAdults";
+
+export function TrustedAdultCard({
+    ta, user, ownContacts, ownContactsFailed, busyId, shared, setShared, noteChoice, setNoteChoice,
+    decide, override, openPrompt,
+}: {
+    ta: TrustedAdult;
+    user: RequireRoleResult["user"];
+    ownContacts: HouseholdContact[];
+    ownContactsFailed: boolean;
+    busyId: number | null;
+    shared: Record<number, string>;
+    setShared: Dispatch<SetStateAction<Record<number, string>>>;
+    noteChoice: Record<number, "reuse" | "new">;
+    setNoteChoice: Dispatch<SetStateAction<Record<number, "reuse" | "new">>>;
+    decide: (reviewId: number, decision: string, extra?: Record<string, unknown>) => Promise<void>;
+    override: (reviewId: number, action: string, extra?: Record<string, unknown>) => Promise<void>;
+    openPrompt: (cfg: NotePrompt) => void;
+}) {
+    const latest = ta.reviews[0];
+    const status = latest?.status ?? "PENDING_BOARD_REVIEW";
+    const pending = status === "PENDING_BOARD_REVIEW";
+    // Mirrors resetReview: a denial, or an approval in force that is not an approved change.
+    const resettable = status === "DENIED"
+        || (latest?.status === "APPROVED" && latest.proposedName == null && isAuthorizedApproval(latest, new Date()));
+    const sharedVal = latest ? shared[latest.id] ?? "" : "";
+    const prior = priorDecisionReview(ta.reviews);
+    const priorMeta = prior?.decision ? PRIOR_DECISION_META[prior.decision] : null;
+    // A MODIFIED resubmission carries CHANGED facts (vs a plain renewal that
+    // reuses them). Flag it on top of the prior-decision text, e.g.
+    // "Renewal — info updated" / "Previously denied — info updated".
+    const infoUpdated = latest?.kind === "MODIFIED";
+    const changeBadge = priorMeta
+        ? { text: priorMeta.text + (infoUpdated ? " — info updated" : ""), color: priorMeta.color }
+        : infoUpdated
+            ? { text: "Info updated", color: "blue" }
+            : null;
+    // "Previously dispositioned" note the board sent to staff — only APPROVE sets a
+    // sharedNote. When present on a renewal, offer to re-use it (gated by a radio).
+    const priorNote = prior?.sharedNote?.trim() || null;
+    const choice = latest ? noteChoice[latest.id] : undefined;
+    const needsChoice = pending && !!priorNote;
+    // A renewal whose prior approval lapsed: how long it sat expired before
+    // this resubmission. A long lapse means it's almost a fresh disclosure —
+    // reviewBy is the approval's expiry date; gap to the resubmit is the age.
+    const lapsedDays =
+        prior?.decision === "APPROVE" && prior.reviewBy && latest
+            ? daysBetween(latest.createdAt, prior.reviewBy)
+            : null;
+    // Conflict of interest, the same rule the server enforces.
+    const adult: TrustedAdultIdentity = {
+        personId: ta.trustedAdultPerson?.id,
+        personHouseholdId: ta.trustedAdultPerson?.householdId,
+        email: ta.trustedAdultEmail,
+        phone: ta.trustedAdultPhone,
+    };
+    const isSelf = isTrustedAdultConflict({
+        actorParticipantId: user?.id,
+        actorHouseholdId: user?.householdId,
+        actorHouseholdContacts: ownContacts,
+        taHouseholdId: ta.household?.id,
+        adult,
+        proposed: latest ? { email: latest.proposedEmail, phone: latest.proposedPhone } : null,
+    });
+    const unconfirmed = isSelf
+        ? null
+        : cannotConfirmNoConflict(adult)
+            ? "this adult has only a name on file, so the app can't tell whether they are in your household."
+            : ownContactsFailed
+                ? "your household didn't load, so the app can't check this adult against it. Reload to try again."
+                : null;
+    // A live approval exists underneath this pending review (mirrors
+    // /operational: an unexpired approval = still authorized). Then denying is
+    // ambiguous — reject just this submission, or the adult outright — so the
+    // board gets both "Deny" (approval stands) and "Deny & Revoke".
+    const hasLivePriorApproval = ta.reviews.some((r) => isAuthorizedApproval(r, new Date()));
+    return (
+        <Card withBorder radius="md" padding="md">
+            <Group gap="xs">
+                <Text fw={600}>{ta.household?.name || `Household ${ta.household?.id}`}</Text>
+                <Text c="dimmed">→</Text>
+                <Text>{ta.trustedAdultPerson?.name || ta.trustedAdultName || "trusted adult"}</Text>
+                <Badge color={STATUS_COLORS[status] ?? "gray"}>{label(status)}</Badge>
+                {changeBadge && <Badge variant="filled" color={changeBadge.color}>{changeBadge.text}</Badge>}
+            </Group>
+            <TrustedAdultContact phone={ta.trustedAdultPhone} email={ta.trustedAdultEmail} />
+            {unconfirmed && (
+                <Text size="sm" c="orange" mt={4}>
+                    Can&apos;t confirm no conflict: {unconfirmed}
+                </Text>
+            )}
+            <Text size="sm" mt={6}><b>Family context (board only):</b> {ta.familyContext}</Text>
+            {latest?.proposedName != null && (
+                <Card withBorder radius="sm" padding="xs" mt={6} bg="var(--mantine-color-blue-light)">
+                    <Text size="sm" fw={600} c="blue">Proposed changes — not in effect until you approve</Text>
+                    <Text size="sm">Name: {latest.proposedName}</Text>
+                    <TrustedAdultContact phone={latest.proposedPhone} email={latest.proposedEmail} />
+                    <Text size="sm">Context: {latest.proposedContext}</Text>
+                    <Text size="xs" c="dimmed" mt={2}>The facts above are the family&apos;s current record; these replace them on approval.</Text>
+                </Card>
+            )}
+            {latest?.familyReply && (
+                <Text size="sm" mt={6}><b>Family&apos;s reply to your question:</b> {latest.familyReply}</Text>
+            )}
+            {latest?.sharedNote && (
+                <Text size="sm" c="teal" mt={2}>Shared note (keyholders/program leads): {latest.sharedNote}</Text>
+            )}
+            {ta.household?.householdMembers?.length ? (
+                <Text size="xs" c="dimmed" mt={2}>
+                    Leads: {ta.household.householdMembers.map((p) => p.name || p.email).join(", ")}
+                </Text>
+            ) : null}
+            {latest?.reviewBy && (
+                <Text size="xs" c="dimmed" mt={2}>Review by {latest.reviewBy.slice(0, 10)}</Text>
+            )}
+            {lapsedDays !== null && lapsedDays > 0 && (
+                <Text size="xs" c={lapsedDays > 365 ? "orange" : "dimmed"} mt={2}>
+                    Prior approval expired {prior!.reviewBy!.slice(0, 10)} · lapsed {lapsedDays} day{lapsedDays === 1 ? "" : "s"} before this resubmission
+                    {lapsedDays > 365 ? " — treat as near-new" : ""}
+                </Text>
+            )}
+            <Text size="xs" c="dimmed" mt={2}>
+                Disclosed {ta.createdAt.slice(0, 10)} · {label(ta.origin)}
+            </Text>
+
+            {pending && latest && (
+                <ReviewDecisionControls
+                    latest={latest}
+                    priorNote={priorNote}
+                    choice={choice}
+                    needsChoice={needsChoice}
+                    sharedVal={sharedVal}
+                    isSelf={isSelf}
+                    hasLivePriorApproval={hasLivePriorApproval}
+                    busyId={busyId}
+                    setShared={setShared}
+                    setNoteChoice={setNoteChoice}
+                    decide={decide}
+                    openPrompt={openPrompt}
+                />
+            )}
+
+            {latest && !pending && status !== "REVOKED" && (
+                <OverrideControls
+                    latest={latest}
+                    status={status}
+                    resettable={resettable}
+                    isSelf={isSelf}
+                    hasLivePriorApproval={hasLivePriorApproval}
+                    busyId={busyId}
+                    override={override}
+                    openPrompt={openPrompt}
+                />
+            )}
+        </Card>
+    );
+}

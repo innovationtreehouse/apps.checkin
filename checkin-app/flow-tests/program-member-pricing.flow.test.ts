@@ -44,8 +44,8 @@ describe("flow: program purchase with member pricing", () => {
                 // The seeded member has no settled dues for the year in progress, so its
                 // coverage reaches only the boundary that opened that year: state 2025-2026.
                 appliesToYear: 2025,
-                memberPrice: "40",
-                nonMemberPrice: "50",
+                orgMemberPrice: "40",
+                nonOrgMemberPrice: "50",
                 maxParticipants: 10,
             }),
         }).finally(restoreWindow);

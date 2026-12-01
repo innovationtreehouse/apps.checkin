@@ -75,7 +75,7 @@ async function makeProcess(
 // so the intake service (getIntakeState/startIntake/submitIntake) can run.
 async function makeApplicant(label: string, status: 'INTAKE' | 'PENDING_PAYMENT') {
     const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
-    const lead = await prisma.person.create({ data: { name: `${label} Parent`, householdId: hh.id, isHouseholdLead: true } });
+    const lead = await prisma.person.create({ data: { name: `${label} Parent`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
     const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status } });
     return { householdId: hh.id, membershipId: m.id, userId: lead.id, processId: p.id };

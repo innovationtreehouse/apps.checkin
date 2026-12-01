@@ -45,6 +45,8 @@ export type ProgramDetail = {
   // for member pricing even though viewerIsMember is true.
   viewerIsMember?: boolean;
   viewerMemberPricingEligible?: boolean;
+  // False while no lead of the viewer's household is a known adult: nobody in it enrolls.
+  viewerHasAdultLead?: boolean;
 };
 
 type HouseholdMember = { id: number; name: string | null; dateOfBirth: string | null; isDeclaredAdult?: boolean };
@@ -110,6 +112,8 @@ export function useProgramEnrollment(id: string) {
     // idempotent path as a double-click). Anything else is locked: ACTIVE, or no
     // status at all because this viewer may not see payment status.
     if (enrolledRow) {
+        // A reservation is confirmed or declined, never enrolled over.
+        if (enrolledRow.status === 'RESERVED') return { reason: 'enrolled', label: 'Reserved' };
         if (enrolledRow.status !== 'PENDING') return { reason: 'enrolled', label: 'Enrolled' };
         if (selfBlocked) return { reason: 'dob', label: 'DOB missing' };
         return { reason: 'pending', label: 'Not paid yet — select to pay now' };

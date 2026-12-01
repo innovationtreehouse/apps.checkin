@@ -113,6 +113,20 @@ describe('POST /api/programs — name', () => {
         expect(mockProgramCreate).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['memberPrice', { memberPrice: '40' }],
+        ['nonMemberPrice', { nonMemberPrice: '50' }],
+    ])('refuses a body that still sends %s, creating nothing', async (_label, prices) => {
+        const res = await POST(new Request('http://localhost/api/programs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, ...prices }),
+        }) as unknown as import('next/server').NextRequest);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toMatch(/Reload it/);
+        expect(mockProgramCreate).not.toHaveBeenCalled();
+    });
+
     it('accepts 250 characters', async () => {
         const name = 'a'.repeat(250);
         expect((await post(name)).status).toBe(200);
@@ -139,7 +153,7 @@ describe('POST /api/programs — name', () => {
         const res = await POST(new Request('http://localhost/api/programs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, nonMemberPrice: '50' }),
+            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, nonOrgMemberPrice: '50' }),
         }) as unknown as import('next/server').NextRequest);
         expect(res.status).toBe(409);
         expect((await res.json()).error).toBe('A program with this name already exists for that membership year.');
@@ -155,7 +169,7 @@ describe('POST /api/programs — name', () => {
         const res = await POST(new Request('http://localhost/api/programs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, nonMemberPrice: '50' }),
+            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, nonOrgMemberPrice: '50' }),
         }) as unknown as import('next/server').NextRequest);
         expect(res.status).toBe(200);
         expect((await res.json()).warning).toMatch(/reserved-seat product failed/);

@@ -13,11 +13,12 @@ import ExternalActionPanel from "./ExternalActionPanel";
 import PaymentPanel from "./PaymentPanel";
 import KeyVolunteerAgreementPanel from "./KeyVolunteerAgreementPanel";
 import BackgroundChecksPanel from "./BackgroundChecksPanel";
+import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 
 export default function MembershipPage() {
   const {
     session, sessionStatus, state, loading, loadError, saving, setSaving, message, warnings, fieldErrors, clearErr, form, saveLocked,
-    load, startApplication, save, submit, startSigning, renew, payment,
+    load, startApplication, save, submit, startSigning, renew, openRenewal, payment,
   } = useMembershipPage();
   const confirmNav = useConfirmNav();
 
@@ -49,6 +50,9 @@ export default function MembershipPage() {
   const isIntake = inStatus === "INTAKE";
   const isActive = state?.membershipStatus === "ACTIVE";
   const isRenewal = state?.process?.kind === "RENEWAL";
+  // A lead with no age on file may start: the application form asks for it.
+  const primary = state?.prefill.primaryParent;
+  const ownAgeUnknown = !!primary && !primary.dob && !primary.over25;
   // Steps whose every action is the lead's — household details, contract signing,
   // membership fee and checkout. Each backing route refuses a
   // non-lead, so rendering the controls for one would only produce a 403.
@@ -95,7 +99,16 @@ export default function MembershipPage() {
       {state?.ownBackgroundCheck && <BackgroundChecksPanel selfId={session.user.id} ownCheck={state.ownBackgroundCheck} onMarked={load} />}
 
       {!state?.process ? (
-        isActive ? (
+        isActive && state.mayOpenRenewal ? (
+          <Card withBorder radius="md" padding="xl" maw={640}>
+            <Title order={2}>Renew your membership</Title>
+            <Text c="dimmed" my="md">
+              Your household membership is due for renewal. Start the renewal here, then confirm
+              it and pay as usual.
+            </Text>
+            <Button disabled={saving} loading={saving} onClick={openRenewal}>Renew</Button>
+          </Card>
+        ) : isActive ? (
           <Card withBorder radius="md" padding="xl">
             <Title order={2}>You&apos;re a member 🎉</Title>
             <Text c="dimmed" mt="sm">Your household membership is active. Thank you for being part of the Treehouse!</Text>
@@ -108,7 +121,9 @@ export default function MembershipPage() {
               family, then walk you through signing a contract, a background check, and payment. You
               can stop and resume anytime.
             </Text>
-            {state?.isLead ? (
+            {state?.hasAdultLead === false && !ownAgeUnknown ? (
+              <Text c="dimmed">{NO_ADULT_LEAD_REFUSAL}</Text>
+            ) : state?.isLead ? (
               <Button disabled={saving} loading={saving} onClick={startApplication}>Start application</Button>
             ) : (
               <Text c="dimmed">Only a household lead can start the membership application. Ask your household&apos;s lead to begin.</Text>
