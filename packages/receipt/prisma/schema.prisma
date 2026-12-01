@@ -449,6 +449,57 @@ model ReceiptMailLease {
   @@map("receipt_mail_lease")
 }
 
+// Where the next mail run reads the mailbox's Gmail history from. A history ID
+// means nothing in another mailbox, so the address is part of the key.
+model ReceiptMailCheckpoint {
+  /// @sensitivity:internal
+  orgId          String   @map("org_id")
+  // Lowercased.
+  /// @sensitivity:pii
+  mailboxAddress String   @map("mailbox_address")
+  // Gmail's unsigned 64-bit history ID as a decimal string; compare as BigInt.
+  /// @sensitivity:internal
+  historyId      String   @map("history_id")
+  // When historyId last moved.
+  /// @sensitivity:internal
+  updatedAt      DateTime @map("updated_at")
+  // Mail not yet taken in at the end of the last run; null when the run couldn't count the history.
+  /// @sensitivity:internal
+  backlog        Int?
+  // False when the count stopped short and backlog is a lower bound.
+  /// @sensitivity:internal
+  backlogExact   Boolean  @map("backlog_exact")
+  // backlog as the run before the last one left it.
+  /// @sensitivity:internal
+  priorBacklog   Int?     @map("prior_backlog")
+
+  @@id([orgId, mailboxAddress])
+  @@map("receipt_mail_checkpoint")
+}
+
+// A raised mail intake alert, listed on Problems until a person dismisses it.
+// A partial unique index in the migration allows one undismissed row per (orgId, kind).
+model ReceiptMailIntakeAlert {
+  /// @sensitivity:internal
+  id          Int       @id @default(autoincrement())
+  /// @sensitivity:internal
+  orgId       String    @map("org_id")
+  // history_expired or backlog_growing.
+  /// @sensitivity:internal
+  kind        String
+  /// @sensitivity:internal
+  raisedAt    DateTime  @map("raised_at")
+  /// @sensitivity:internal
+  lastSeenAt  DateTime  @map("last_seen_at")
+  // Counts only, never message content or addresses.
+  /// @sensitivity:internal
+  detail      Json
+  /// @sensitivity:internal
+  dismissedAt DateTime? @map("dismissed_at")
+
+  @@map("receipt_mail_intake_alert")
+}
+
 // One captured email: its raw copy in the file store under rawKey, kept by the bucket's lifecycle
 // rule for rawMailRetentionDays (90 in prod, 30 in dev and staging). The row outlives the copy, so a
 // message is never captured twice.
