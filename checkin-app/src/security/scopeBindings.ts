@@ -79,7 +79,7 @@ export const SCOPE_BINDINGS = {
     OnboardingStatus: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     // The membership intake state, row-scoped (see ROW_SCOPE_KEY): the caller's
     // own state and agreement, their household and its application, and each
-    // member's private fields for a lead or a sysadmin in the household.
+    // member's private fields for the household's lead.
     IntakeState: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     IntakeHousehold: { their_households: { field: 'id', eqCtx: 'householdId' } },
     IntakeMember: { led_households: { field: 'id', inCtx: 'ledHouseholdMemberIds' } },

@@ -22,8 +22,8 @@
  * IntakeMember — a lead (primaryParent, secondaryParent) or another member
  * (children): Person's id, name, email and allergies, `dob` from dateOfBirth,
  * and `over25` from isDeclaredAdult, at Person's tiers. `id` is the
- * led_households key, so only a lead or a sysadmin in the household reaches
- * the member's private fields.
+ * led_households key, and only the household lead view grants led_households,
+ * so only a lead reaches the member's private fields.
  *
  * IntakeProcess — the household's open application: OrgMembershipProcess's
  * id, kind, status and isPaymentPlanRequested at its tiers. `householdId` is

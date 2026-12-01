@@ -134,8 +134,8 @@ function ctx(opts: Partial<CallerContext> = {}): CallerContext {
     };
 }
 
-// A lead and a sysadmin in the household hold the roster (householdLeadship's
-// canManage); any other member holds an empty one.
+// A lead holds the household roster (householdLeadship's canManage, which also
+// fills it for a sysadmin in the household); any other member holds an empty one.
 const managerCtx = ctx({ selfId: SELF, householdId: HH, ledHouseholdMemberIds: new Set([5, 6, 9]) });
 const memberCtx = ctx({ selfId: SELF, householdId: HH });
 
@@ -171,12 +171,17 @@ describe('both intake reads', () => {
         expect(b?.orderedView).toEqual(a?.orderedView);
     });
 
-    it('grants the emergency contact only to the lead and sysadmin views', () => {
+    it('grants the emergency contact, the payment-plan flag and members’ private fields only to the lead view', () => {
+        const leadOnly: readonly Token[] = [
+            'their_households:personal', 'their_households:hardship',
+            'led_households:pii', 'led_households:personal', 'led_households:internal',
+        ];
         for (const endpoint of ENDPOINTS) {
-            const withContact = getRoute(endpoint)?.orderedView
-                .filter(([, tokens]) => tokens.includes('their_households:personal'))
-                .map(([role]) => role);
-            expect(withContact).toEqual(['householdLead', 'isSysadmin']);
+            const view = getRoute(endpoint)?.orderedView ?? [];
+            expect(view.map(([role]) => role)).toEqual(['householdLead', 'authenticated']);
+            for (const token of leadOnly) {
+                expect(view.filter(([, tokens]) => tokens.includes(token)).map(([role]) => role)).toEqual(['householdLead']);
+            }
         }
     });
 });
@@ -196,11 +201,26 @@ describe.each(ENDPOINTS)('%s', (endpoint) => {
         expect(strip(endpoint, 'householdLead', managerCtx, state)).toEqual(state);
     });
 
-    it('lets a sysadmin in the household who is not a lead read the state in its current shape', () => {
-        expect(strip(endpoint, 'isSysadmin', managerCtx, { ...state, isLead: false })).toEqual({ ...state, isLead: false });
+    it('gives a sysadmin who is not a lead no lead rights, even with the household roster', () => {
+        const asSysadmin = { ...state, isLead: false };
+        const {
+            emergencyContactName: _n,
+            emergencyContactPhone: _p,
+            emergencyContactEmail: _e,
+            ...address
+        } = household;
+        const { isPaymentPlanRequested: _f, ...status } = application;
+        expect(strip(endpoint, 'authenticated', managerCtx, asSysadmin)).toEqual({
+            ...asSysadmin,
+            household: address,
+            process: status,
+            primaryParent: nameOnly(asSysadmin.primaryParent),
+            secondaryParent: nameOnly(asSysadmin.secondaryParent),
+            children: asSysadmin.children.map(nameOnly),
+        });
     });
 
-    it('gives a member who is not a lead no sibling’s private field and no emergency contact', () => {
+    it('gives a member who is not a lead no sibling’s private field, no emergency contact and no payment-plan flag', () => {
         const asChild = { ...state, personId: SELF, isLead: false, primaryParent: null, secondaryParent: lead(6, 'Sam'), children: [lead(SELF, 'Lee')] };
         const {
             emergencyContactName: _n,
@@ -208,9 +228,11 @@ describe.each(ENDPOINTS)('%s', (endpoint) => {
             emergencyContactEmail: _e,
             ...address
         } = household;
+        const { isPaymentPlanRequested: _f, ...status } = application;
         expect(strip(endpoint, 'authenticated', memberCtx, asChild)).toEqual({
             ...asChild,
             household: address,
+            process: status,
             secondaryParent: nameOnly(lead(6, 'Sam')),
             children: [nameOnly(lead(SELF, 'Lee'))],
         });
