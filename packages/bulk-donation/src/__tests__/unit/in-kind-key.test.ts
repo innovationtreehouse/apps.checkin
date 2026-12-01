@@ -13,22 +13,18 @@ const journal = (key: string, description = "Paper") => ({
 });
 
 describe("inKindKey", () => {
-  it("keeps the production key as the plain org id, source and gift", () => {
-    expect(inKindKey("production", ORG, "receipt", 42)).toBe("in-kind:treehouse:receipt:42");
+  it("names only the source and gift id, never the org", () => {
+    expect(inKindKey("receipt", 42)).toBe("in-kind:receipt:42");
+    expect(inKindKey("receipt", 42)).not.toContain(ORG);
   });
 
-  it("hashes the org id in the sandbox: stable, per org, and never the org's name", () => {
-    const key = inKindKey("sandbox", ORG, "receipt", 42);
-    expect(key).toMatch(/^in-kind:o[0-9a-f]{16}:receipt:42$/);
-    expect(key).not.toMatch(/treehouse/i);
-    expect(inKindKey("sandbox", ORG, "receipt", 42)).toBe(key);
-    expect(inKindKey("sandbox", "other-org", "receipt", 42)).not.toBe(key);
+  it("gives two gifts with the same id from different sources different keys", () => {
+    expect(inKindKey("receipt", 42)).not.toBe(inKindKey("manual", 42));
   });
 
   it("lets a sandbox in-kind journal pass the guard, which still refuses the org's name elsewhere in the body", () => {
-    const key = inKindKey("sandbox", ORG, "receipt", 42);
+    const key = inKindKey("receipt", 42);
     expect(() => assertPayloadMarked("sandbox", "JournalEntry", journal(key))).not.toThrow();
     expect(() => assertPayloadMarked("sandbox", "JournalEntry", journal(key, "Treehouse lathe"))).toThrow(/names the org/);
-    expect(() => assertPayloadMarked("sandbox", "JournalEntry", journal(inKindKey("production", ORG, "receipt", 42)))).toThrow(/names the org/);
   });
 });
