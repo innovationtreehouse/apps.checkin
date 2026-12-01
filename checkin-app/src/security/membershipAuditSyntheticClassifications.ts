@@ -19,7 +19,8 @@
  * RenewalStatus — GET /api/membership/renewal-status: whether the caller's
  * household has a renewal awaiting confirmation (`renewalDue`, read from
  * OrgMembershipProcess' `internal` status), its due date (`dueDate`, from the
- * `public` year boundary and process createdAt), and whether the household
+ * `public` year boundary and the process's `public` membershipYear or createdAt),
+ * whether that date is already past (`wasDue`, `public` like it), and whether the household
  * said it won't renew (`notRenewing`, from OrgMembership's `internal`
  * notRenewingYear).
  *
@@ -48,6 +49,7 @@ export const classifications = {
   RenewalStatus: {
     renewalDue: "internal",
     dueDate: "public",
+    wasDue: "public",
     notRenewing: "internal",
   },
 } as const;

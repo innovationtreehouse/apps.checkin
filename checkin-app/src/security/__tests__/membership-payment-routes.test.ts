@@ -291,6 +291,7 @@ describe('response models', () => {
         expect(classifications.MembershipPaymentLink).toEqual({
             amountCents: schema.BoardSettings.standardMembershipFeeCents,
             checkoutUrl: schema.BoardSettings.volunteerFamilyDiscountCode,
+            unavailable: schema.OrgMembershipProcess.membershipYear,
             financeContactEmail: schema.BoardSettings.financeContactEmail,
         });
         expect(schema.BoardSettings.volunteerMembershipFeeCents).toBe(schema.BoardSettings.standardMembershipFeeCents);
@@ -300,6 +301,12 @@ describe('response models', () => {
         const row = { amountCents: 5000, checkoutUrl: 'https://shop.example/c', financeContactEmail: 'f@x.test', processId: 100 };
         const stripped = stripBag({ MembershipPaymentLink: row }, tokensFor(PAYMENT), callerContext);
         expect(stripped.MembershipPaymentLink).toEqual({ amountCents: 5000, checkoutUrl: 'https://shop.example/c', financeContactEmail: 'f@x.test' });
+    });
+
+    it("keeps the reason a payment link is unavailable, which names only the application's year", () => {
+        const row = { amountCents: 5000, checkoutUrl: null, unavailable: 'Payment for 2026-2027 isn\'t available right now. Please contact the Board.', financeContactEmail: null };
+        const stripped = stripBag({ MembershipPaymentLink: row }, tokensFor(PAYMENT), callerContext);
+        expect(stripped.MembershipPaymentLink).toEqual(row);
     });
 
     it('drops the checkout link from a view without the internal tier', () => {

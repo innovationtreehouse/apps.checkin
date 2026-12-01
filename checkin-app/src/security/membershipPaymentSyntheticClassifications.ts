@@ -7,7 +7,10 @@
  * the finance contact address. `amountCents` and `financeContactEmail` are
  * `public`, the tiers of BoardSettings' fee columns and financeContactEmail.
  * `checkoutUrl` is `internal`, the tier of BoardSettings.volunteerFamilyDiscountCode,
- * which a volunteer household's link carries.
+ * which a volunteer household's link carries. `unavailable`, why there is no link
+ * (the application's year has ended, has no product, or the store couldn't be
+ * reached), is `public`: it names only a membership year, OrgMembershipProcess
+ * .membershipYear's tier.
  *
  * PaymentPlanRequestResult — POST /api/membership/request-payment-plan:
  * `{ success: true }`, a constant that names no household, application or person.
@@ -21,6 +24,7 @@ export const classifications = {
   MembershipPaymentLink: {
     amountCents: "public",
     checkoutUrl: "internal",
+    unavailable: "public",
     financeContactEmail: "public",
   },
   PaymentPlanRequestResult: {
