@@ -1,7 +1,8 @@
 import prisma from "@/lib/prisma";
 import { nextBoundary } from "@/lib/membership/renewal";
 import { isNotRenewingRenewal } from "@/lib/membership/notRenewing";
-import { handler, unauthorized } from "@/security/handler";
+import { logBackendError } from "@/lib/logger";
+import { handler, unauthorized, ApiResponseError } from "@/security/handler";
 
 export const dynamic = "force-dynamic";
 
@@ -13,20 +14,28 @@ export const dynamic = "force-dynamic";
  */
 export const GET = handler("GET /api/membership/renewal-status", async ({ auth }) => {
     if (auth.type !== "session") throw unauthorized();
+    try {
+        return { RenewalStatus: await renewalStatus(auth.user.id) };
+    } catch (error) {
+        await logBackendError(error, "GET /api/membership/renewal-status");
+        throw new ApiResponseError(500, "Internal Server Error");
+    }
+});
 
+async function renewalStatus(callerId: number) {
     const user = await prisma.person.findUnique({
-        where: { id: auth.user.id },
+        where: { id: callerId },
         select: { householdId: true, isHouseholdLead: true },
     });
-    if (!user?.householdId) return { RenewalStatus: { renewalDue: false } };
+    if (!user?.householdId) return { renewalDue: false };
 
-    if (!user.isHouseholdLead) return { RenewalStatus: { renewalDue: false } };
+    if (!user.isHouseholdLead) return { renewalDue: false };
 
     const open = await prisma.orgMembershipProcess.findFirst({
         where: { kind: "RENEWAL", status: "PENDING_RENEWAL", orgMembership: { householdId: user.householdId } },
         select: { kind: true, createdAt: true, orgMembership: { select: { notRenewingYear: true } } },
     });
-    if (!open) return { RenewalStatus: { renewalDue: false } };
+    if (!open) return { renewalDue: false };
 
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
     // Due at the boundary the renewal was opened for, which stays put once it passes.
@@ -34,5 +43,5 @@ export const GET = handler("GET /api/membership/renewal-status", async ({ auth }
     const dueDate = boundary ? nextBoundary(boundary, open.createdAt).toISOString().slice(0, 10) : null;
     const notRenewing = isNotRenewingRenewal(open, open.orgMembership?.notRenewingYear ?? null, boundary);
 
-    return { RenewalStatus: { renewalDue: true, dueDate, notRenewing } };
-});
+    return { renewalDue: true, dueDate, notRenewing };
+}

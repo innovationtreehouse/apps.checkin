@@ -274,3 +274,14 @@ describe('GET /api/membership-audit/households-missing-contact failure', () => {
         expect(logBackendError).toHaveBeenCalledWith(expect.any(Error), 'GET /api/membership-audit/households-missing-contact');
     });
 });
+
+describe('GET /api/membership/renewal-status failure', () => {
+    it('logs the error and answers 500', async () => {
+        signedInAs(member);
+        jest.mocked(prisma.person.findUnique).mockRejectedValueOnce(new Error('db down'));
+        const res = await get(renewalStatus, '/api/membership/renewal-status');
+        expect(res.status).toBe(500);
+        expect(await res.json()).toEqual({ error: 'Internal Server Error' });
+        expect(logBackendError).toHaveBeenCalledWith(expect.any(Error), 'GET /api/membership/renewal-status');
+    });
+});
