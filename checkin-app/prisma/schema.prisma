@@ -38,8 +38,9 @@ enum AuditAction {
 ///   SCANNER        = physical kiosk badge — measured, exact.
 ///   TYPED          = a clock typed into a form (manual/dashboard entry) —
 ///                    asserted, not measured.
-///   LEAD_MARKED    = staff asserted presence; a roster mark writes BOTH fields
-///                    at the event window, so it is not arrival-only.
+///   LEAD_MARKED    = the program's leader or a volunteer asserted presence; a
+///                    roster mark writes BOTH fields at the event window, so it
+///                    is not arrival-only.
 ///   FACILITY_CLOSE = departure only; the building closed (last keyholder badged
 ///                    out) — stamped at the close moment, bounded by building hours.
 ///   AUTO_CLOSE     = departure only; the nightly cron swept an abandoned open
@@ -1324,8 +1325,9 @@ model ProgramVolunteer {
   programId     Int
   /// @sensitivity:public
   personId Int
-  /// Program staff see who else is core on their own program. Personal, so a
-  /// lead or core-volunteer view needs no internal grant to carry it.
+  /// A program's leader and volunteers see who else is core on their own
+  /// program. Personal, so a lead or core-volunteer view needs no internal grant
+  /// to carry it.
   /// @sensitivity:personal
   isCore        Boolean @default(false)
 
@@ -1342,8 +1344,9 @@ model ProgramParticipant {
   personId             Int
   /// @sensitivity:public
   status               ProgramParticipantStatus @default(PENDING)
-  /// How a family pays is finance's and the Board's alone: program staff, sysadmins
-  /// and other staff roles see whether a place is paid, never how.
+  /// How a family pays is finance's and the Board's alone: a program's leader
+  /// and volunteers, sysadmins and other roles see whether a place is paid, never
+  /// how.
   /// @sensitivity:hardship
   /// @financeMark
   isPaymentPlanRequested Boolean                  @default(false)
@@ -1474,8 +1477,9 @@ model Event {
   /// @sensitivity:public
   description String?
 
-  /// The session page shows its staff whether attendance is confirmed. Personal,
-  /// so a lead or core-volunteer view needs no internal grant to carry it.
+  /// The session page shows the event's leader and volunteers whether attendance
+  /// is confirmed. Personal, so a lead or core-volunteer view needs no internal
+  /// grant to carry it.
   /// @sensitivity:personal
   attendanceConfirmedAt   DateTime?
   /// @sensitivity:internal
@@ -1651,7 +1655,7 @@ model Visit {
   @@index([personId, departedAt]) // Active visits lookup in /api/scan
   @@index([facilityCloseId])
   // Partial unique index "Visit_one_open_per_participant" — at most one open,
-  // live visit (departedAt IS NULL AND deletedAt IS NULL) per participant.
+  // live visit (departedAt IS NULL AND deletedAt IS NULL) per person.
   // Prisma's DSL can't express a partial unique index, so it lives in raw SQL
   // (20260726120000_visit_tombstone). DB-level backstop against
   // double check-in races.
@@ -1810,6 +1814,7 @@ model FinanceViewLog {
 model Account {
   /// @sensitivity:internal
   id                String  @id @default(cuid())
+  /// The column is named participant_id; it holds the Person id.
   /// @sensitivity:internal
   userId            Int     @map("participant_id")
   /// @sensitivity:internal
@@ -1843,6 +1848,7 @@ model Session {
   id           String      @id @default(cuid())
   /// @sensitivity:secret
   sessionToken String      @unique
+  /// The column is named participant_id; it holds the Person id.
   /// @sensitivity:internal
   userId       Int         @map("participant_id")
   /// @sensitivity:internal

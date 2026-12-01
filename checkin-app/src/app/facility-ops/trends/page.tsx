@@ -70,7 +70,7 @@ export default function ParticipationTrendsPage() {
   const stats: { value: string | number; label: string }[] = totals ? [
     { value: totals.uniqueNotEnrolled, label: "Not enrolled" },
     { value: totals.uniqueParticipants, label: "Unique Participants" },
-    { value: fmtHours(totals.totalNotEnrolledHours), label: "Not enrolled hours" },
+    { value: fmtHours(totals.totalNotEnrolledHours), label: "Not Enrolled Hours" },
     { value: fmtHours(totals.totalParticipantHours), label: "Participant Hours" },
     { value: fmtHours(totals.structuredHours), label: "Program Hours" },
     { value: fmtHours(totals.unstructuredHours), label: "Unstructured Hours" },
