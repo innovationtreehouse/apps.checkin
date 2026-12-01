@@ -2,11 +2,12 @@ import { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { config } from "@/lib/config";
 import { sendTemplated } from "@/lib/email-templates/send";
+import { logger } from "@/lib/logger";
 
 /** Failed sends of one event's email before the runs give up and tell the Board. */
 export const POST_EVENT_EMAIL_MAX_ATTEMPTS = 5;
 
-/** A claim this old belongs to a run that crashed mid-send, so another run may take it over. */
+/** A claim this old belongs to a run that died mid-send; it stays claimed, since the email may have gone. */
 const CLAIM_STALE_AFTER_MS = 15 * 60_000;
 
 interface ProcessPostEventEmailsOptions {
@@ -137,22 +138,25 @@ export async function processPostEventEmails(options: ProcessPostEventEmailsOpti
             const actualVisits = event.visits.length;
 
             // Overlapping runs (the crons and facility close) read the same unsent
-            // event; only the run whose conditional write lands may send it.
+            // event; only the run whose conditional write lands may send it. The claim
+            // rechecks confirmation, which may have landed after the read.
             const claimedAt = new Date();
-            const claimable = { id: event.id, postEventEmailSent: false, postEventEmailAttempts: { lt: POST_EVENT_EMAIL_MAX_ATTEMPTS } };
             const claim = await prisma.event.updateMany({
-                where: { ...claimable, postEventEmailClaimedAt: null },
+                where: {
+                    id: event.id,
+                    postEventEmailSent: false,
+                    postEventEmailAttempts: { lt: POST_EVENT_EMAIL_MAX_ATTEMPTS },
+                    attendanceConfirmedAt: null,
+                    postEventEmailClaimedAt: null,
+                },
                 data: { postEventEmailClaimedAt: claimedAt },
             });
-            const tookOver = claim.count !== 1;
-            if (tookOver) {
-                // A stale claim is a run that died mid-send, possibly after sending:
-                // it counts as a failed attempt so crash re-sends stop at the cap.
-                const takeover = await prisma.event.updateMany({
-                    where: { ...claimable, postEventEmailClaimedAt: { lt: new Date(claimedAt.getTime() - CLAIM_STALE_AFTER_MS) } },
-                    data: { postEventEmailClaimedAt: claimedAt, postEventEmailAttempts: { increment: 1 } },
-                });
-                if (takeover.count !== 1) continue;
+            if (claim.count !== 1) {
+                const heldSince = event.postEventEmailClaimedAt;
+                if (heldSince && heldSince.getTime() < claimedAt.getTime() - CLAIM_STALE_AFTER_MS) {
+                    logger.warn(`Post-event email for event ${event.id} has been claimed since ${heldSince.toISOString()}; the try did not finish and may have sent, so it is not retried.`);
+                }
+                continue;
             }
 
             const baseUrl = config.baseUrl();
@@ -174,12 +178,11 @@ export async function processPostEventEmails(options: ProcessPostEventEmailsOpti
                 continue;
             }
 
-            // A takeover already counted this attempt.
-            const counted = tookOver ? {} : { postEventEmailAttempts: { increment: 1 } };
+            const counted = { postEventEmailAttempts: { increment: 1 } };
             const mine = { id: event.id, postEventEmailClaimedAt: claimedAt };
-            // Below the cap: release the claim so the next run retries now, not after the stale window.
+            // Below the cap: release the claim so the next run retries.
             const released = await prisma.event.updateMany({
-                where: { ...mine, postEventEmailAttempts: { lt: POST_EVENT_EMAIL_MAX_ATTEMPTS - (tookOver ? 0 : 1) } },
+                where: { ...mine, postEventEmailAttempts: { lt: POST_EVENT_EMAIL_MAX_ATTEMPTS - 1 } },
                 data: { postEventEmailClaimedAt: null, ...counted },
             });
             if (released.count === 0) await giveUp(event, mine, `failed ${POST_EVENT_EMAIL_MAX_ATTEMPTS} times`, counted);
@@ -189,7 +192,7 @@ export async function processPostEventEmails(options: ProcessPostEventEmailsOpti
         cursorId = finishedEvents[finishedEvents.length - 1].id;
     }
 
-    // A run that died holding the claim on the last attempt left no note.
+    // An event still claimed at the cap has no Board note yet.
     const stranded = await prisma.event.findMany({
         where: {
             postEventEmailSent: false,
