@@ -4,9 +4,8 @@
 import, reads it with OCR when nobody typed the details, holds it for a person
 when something looks wrong, and hands each finalized receipt to the rest of the
 purchasing pipeline. It runs in the checkin process against its own database,
-`RECEIPT_DATABASE_URL`. Files are stored in that database today; the move to a
-private S3 bucket is partly built, and [File storage](#file-storage) says exactly
-how far it has got.
+`RECEIPT_DATABASE_URL`. Its files live in a private S3 bucket per environment,
+described in [File storage](#file-storage).
 
 This file describes the shape of the code.
 
@@ -32,7 +31,7 @@ so work waits for a retry and nothing pretends to have been delivered.
 | `ocr` | `fixtureOcr` under `CHECKIN_ENV=local`, else `createAnthropicOcr` | every reading fails with "OCR is not configured" |
 | `mailbox` | a Gmail reader, on the conditions under [Mail](#mail) | mail intake reports `unbound` and does nothing |
 | `replies` | checkin's outgoing mail | acknowledgements wait unsent |
-| `alerts` | checkin's alert address | logged only |
+| `alerts` | checkin's finance alert address | logged only |
 | `fileStore` | see [File storage](#file-storage) | every file read and write throws |
 
 ## Intake paths
@@ -390,7 +389,18 @@ is not yet paid, and a failed read shows as "status unavailable".
 
 Every receipt and held mail item keeps its file in the store, under the row's
 `file_key`. The `file_blob` column still exists, unread and unwritten, until its
-drop. The buckets are set up outside this repo.
+drop.
+
+**The buckets**, set up outside this repo. Each environment has its own private
+bucket, and only that environment's app task role reads or writes it; no access key
+is stored anywhere. Public access is blocked, objects are encrypted with an
+AWS-managed key, and a file can be read only from inside the organization's AWS
+network, through its S3 endpoint. Versioning is on and the task role cannot delete a
+version, so an app delete only hides an object: prod keeps a deleted object for 30
+days, the window in which an admin can restore a mistaken discard, and dev and
+staging for 1 day. Dev and staging expire every object 30 days after it is written.
+A deployed instance outside AWS, such as the self-hosted compose stack, has no
+bucket and refuses receipt files.
 
 **Built.**
 
@@ -403,7 +413,8 @@ drop. The buckets are set up outside this repo.
   `receipts.file_blob` is nullable.
 - Every new file goes to the store. The object goes first and the row second, and
   a failed insert deletes the object. Keys are `receipts/<receiptId>` and
-  `mail-items/<uuid>`, and say nothing about the file.
+  `mail-items/<uuid>`, and say nothing about the file. A crash between the put and that
+  delete leaves an object no row names; it is never served, and nothing sweeps it.
 - `readStoredFile` reads by `file_key` only. A row with no key logs and reads as
   missing: the file route answers 404 and OCR lands in `ocr_failed`.
 - Assigning or discarding a stored mail item deletes its object after the commit.
@@ -449,7 +460,9 @@ stays after the copy expires, so a message is never captured twice.
 
 **Serving a file.** `GET /api/receipts/[id]/file` and
 `GET /api/receipts/mail-items/[id]/file` are the only way a file's bytes leave, and
-no presigned URL is issued. Both are `defineFileRoute` entries served by
+no presigned URL is issued: a presigned URL would bypass `fileHandler`'s headers,
+the audit row per view and the per-row check at request time, and would need the
+bucket reachable from outside the network. Both are `defineFileRoute` entries served by
 `fileHandler`, and both registry entries still name `fileBlob` as the served field,
 whichever store the bytes came from: the route loads them and passes them in under
 that name.

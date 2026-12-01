@@ -1561,6 +1561,22 @@ describe("Merge Participants API", () => {
             await prisma.facilityClose.delete({ where: { id: close.id } });
         });
 
+        it("moves the agreement version's adopter (AgreementDocumentVersion.adoptedById)", async () => {
+            const adopted = await prisma.agreementDocumentVersion.create({
+                data: {
+                    document: "MEMBERSHIP", version: 900000 + pMergeId, s3Key: `agreements/membership/merge-test-${pMergeId}.pdf`,
+                    sha256: "0".repeat(64), byteSize: 1, pageCount: 1, minimumVersion: 1, adoptedById: pMergeId,
+                },
+            });
+
+            const res = await POST(mergeReq(pKeepId, pMergeId));
+            expect(res.status).toBe(200);
+
+            expect((await prisma.agreementDocumentVersion.findUnique({ where: { id: adopted.id } }))?.adoptedById).toBe(pKeepId);
+            expect(await movedTallies()).toMatchObject({ agreementAdoptions: 1 });
+            await prisma.agreementDocumentVersion.delete({ where: { id: adopted.id } });
+        });
+
         it("moves the trusted-adult board decision (TrustedAdultReview.decidedById)", async () => {
             const adult = await prisma.trustedAdult.create({
                 data: { householdId, trustedAdultName: "Grandma", trustedAdultPhone: "555-0199", disclosedById: actorId, familyContext: "context" },

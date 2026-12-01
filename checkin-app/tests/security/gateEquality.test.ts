@@ -10,8 +10,27 @@ import { bucketsApprovedBy } from '@/lib/finance/bucketApprovers';
 import { LIBRARY_COUNT_PROVIDERS } from '@/lib/navLibraryCounts';
 import { resolveAccess, type CallerContext } from '@/security/access-resolvers';
 import { APPROVER_IDS, GATE_PAIRS, GATE_PERSONAS } from './gatePairs';
+import { navSections } from '../../test-support/navPages';
 
 jest.mock('@/lib/finance/bucketApprovers', () => ({ bucketsApprovedBy: jest.fn() }));
+
+/**
+ * Library tabs no pair covers yet. A new library tab adds a pair naming its href, or joins this
+ * list on purpose; pairing one removes it from here.
+ */
+const UNPAIRED_LIBRARY_TABS: string[] = [];
+
+/** Every nav tab and sub-tab a library owns, across all section descriptors. */
+function libraryTabHrefs(): string[] {
+    const hrefs = new Set<string>();
+    for (const section of navSections()) {
+        for (const link of section.links) {
+            if (link.library) hrefs.add(link.href);
+            for (const sub of link.subLinks ?? []) if (sub.library ?? link.library) hrefs.add(sub.href);
+        }
+    }
+    return [...hrefs].sort();
+}
 
 const emptyContext = (): CallerContext => ({
     isKeyholder: false,
@@ -42,6 +61,12 @@ describe('client gate ↔ server token equality', () => {
     test('pair names are unique', () => {
         const names = GATE_PAIRS.map((p) => p.name);
         expect(names).toEqual([...new Set(names)]);
+    });
+
+    test('every library tab has a pair naming its href, or is listed unpaired', () => {
+        const paired = new Set(GATE_PAIRS.map((p) => p.name.split(' ')[1]));
+        const unpaired = libraryTabHrefs().filter((href) => !paired.has(href));
+        expect(unpaired).toEqual([...UNPAIRED_LIBRARY_TABS].sort());
     });
 
     test('every count provider has a counts:<library> pair over its own visible', () => {

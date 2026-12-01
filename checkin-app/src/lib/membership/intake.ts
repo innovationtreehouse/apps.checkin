@@ -10,6 +10,7 @@ import { IN_FLIGHT_INITIAL_STATUSES } from "@/lib/membership/phases";
 import { getExternalStatus, advanceExternalIfComplete } from "@/lib/membership/external";
 import { getOwnBackgroundCheck } from "@/lib/membership/checkStarted";
 import { householdApplicationOpenOrBlockedWhere } from "@/lib/membership/renewal";
+import { renewalOpenable } from "@/lib/membership/leadRenewal";
 import { ensureHouseholdMembership, lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { findOpenPersonAgreement } from "@/lib/membership/personAgreementTriggers";
@@ -28,6 +29,7 @@ import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type GrantSubject, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
+import { TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
 
 /**
  * Membership intake service — the write/read model behind the "Join the
@@ -48,7 +50,7 @@ export class IntakeError extends Error {
      *                "primaryName".
      */
     constructor(
-        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "age_lead_only",
+        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "age_lead_only" | "treehouse_account",
         message: string,
         public readonly fields?: string[],
     ) {
@@ -143,11 +145,14 @@ export async function getIntakeState(userId: number) {
     // member household still has one to sign.
     const ownAgreement = await findOpenPersonAgreement(userId);
     const ownBackgroundCheck = await getOwnBackgroundCheck(userId);
+    const isLead = leadIds.has(userId);
+    const mayOpenRenewal = isLead && membership?.status === "ACTIVE" && !process && await renewalOpenable(membership.id);
 
     return {
         hasHousehold: !!household,
-        isLead: leadIds.has(userId),
+        isLead,
         membershipStatus: membership?.status ?? null,
+        mayOpenRenewal,
         process: process ? { id: process.id, kind: process.kind, status: process.status, isPaymentPlanRequested: process.isPaymentPlanRequested } : null,
         external,
         personAgreement: ownAgreement ? { id: ownAgreement.id, started: !!ownAgreement.zohoEnvelopeId } : null,
@@ -371,6 +376,9 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             // writer takes them in; the household update below would invert it.
             await lockAndFindDeniedHousehold(tx, [householdId]);
             await lockLiveHouseholds(tx, [householdId]);
+            const refuseTreehouseAdd = async () => {
+                if (await isTreehouseHousehold(tx, householdId)) throw new IntakeError("treehouse_account", TREEHOUSE_HOUSEHOLD_REFUSAL);
+            };
 
             if (input.household) {
                 const householdData = normalizeAddressInput(input.household);
@@ -439,6 +447,8 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     await addLeadOrRecord(tx, sp.id, { personId: sp.id, householdId });
                 } else if ((spName = nameWrite(sp.name)) !== undefined) {
                     const newSpName: string = spName;
+                    await refuseTreehouseAdd();
+                    if (joinsWithTreehouseSignIn(sp.email)) throw new IntakeError("treehouse_account", TREEHOUSE_SIGN_IN_REFUSAL, ["secondaryParent"]);
                     if (sp.email) await removeAliasesForSignInEmail(tx, sp.email, personActor(userId), "intake_add_member");
                     const created = await tx.person.create({
                         data: {
@@ -482,6 +492,8 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     });
                 } else if ((childName = nameWrite(child.name)) !== undefined) {
                     const newChildName: string = childName;
+                    await refuseTreehouseAdd();
+                    if (joinsWithTreehouseSignIn(child.email)) throw new IntakeError("treehouse_account", TREEHOUSE_SIGN_IN_REFUSAL, ["children"]);
                     if (child.email) await removeAliasesForSignInEmail(tx, child.email, personActor(userId), "intake_add_member");
                     await tx.person.create({
                         data: {

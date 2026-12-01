@@ -4,6 +4,7 @@ import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { config } from "@/lib/config";
 import { liveYearVariantId } from "@/lib/membership/payment";
+import { orgToday } from "@/lib/appSettings";
 import { logger } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { checkoutVariantId } from "@/lib/programs/variants";
@@ -33,9 +34,8 @@ export const dynamic = "force-dynamic";
  * PENDING_PAYMENT / participants not PENDING): the dev UI only ever lists
  * awaiting-payment rows, so the API refuses to fire a webhook for anything else.
  */
-export const POST = withAuth({}, async (req, auth) => {
+export const POST = withAuth({}, async (req) => {
     if (!config.shopifyMockActive()) return apiError("Not available", 404); // local only; 404 on dev + prod
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
 
     if (!config.shopifyWebhookSecret()) return apiError("No webhook secret", 500);
 
@@ -76,7 +76,7 @@ async function fireMembership(processId: number, refundedInShopify: boolean): Pr
     // Echo the variant the family's checkout would sell, so the inbound handler finds
     // the membership line. The mock is active here, so this is never null.
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
-    const variantId = await liveYearVariantId(settings?.orgMembershipYearBoundary, new Date());
+    const variantId = await liveYearVariantId(settings?.orgMembershipYearBoundary, await orgToday());
 
     // Shape mirrors the subset the inbound handler reads: note_attributes (where
     // Shopify maps cart attributes) + line_items + an order id. Stable id so two

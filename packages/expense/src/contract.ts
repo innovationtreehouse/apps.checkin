@@ -2,7 +2,7 @@
 // here; an unbound port behaves as that adapter, so nothing reaches another library, checkin
 // or QuickBooks until the host binds it.
 import { z } from "zod";
-import { NotWiredError, ServiceError } from "@checkin/component-kit";
+import { NotWiredError, ServiceError, type OrgIdentity } from "@checkin/component-kit";
 import type { QboAccountList, QuickBooksClient } from "@checkin/quickbooks";
 import {
   CatalogCategorySchema,
@@ -12,11 +12,7 @@ import {
   LookupResultArraySchema,
 } from "./lib/catalog-schemas";
 
-/** Org identity stamped on every row (checkin's Org registry row). */
-export interface OrgIdentity {
-  id: string;
-  name: string;
-}
+export type { OrgIdentity };
 
 /** The acting checkin person, from the session. Ids in a payload never stand in for this. */
 export interface ExpensePrincipal {

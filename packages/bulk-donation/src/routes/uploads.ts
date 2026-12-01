@@ -1,12 +1,12 @@
 /** Benevity uploads: list, import, the stored-CSV download, and dropping an all-duplicate blob. */
-import { httpError, mapServiceErrors, parseId } from "@checkin/component-kit";
+import { httpError, mapServiceErrors, pageArgs, parseId, query } from "@checkin/component-kit";
 import { readCapped } from "@checkin/utils";
 import { db } from "../db";
 import { CsvValidationError, parseBenevityCsv } from "../lib/csv-parser";
 import { uploadedFileService } from "../services/uploadedFileService";
 import { getOrgId } from "../runtime";
 import type { DonationFileRouteHandler, DonationRouteHandler } from "../contract";
-import { auditContext, pageArgs } from "./_shared";
+import { auditContext } from "./_shared";
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 /** Room over the file cap for the multipart framing. */
@@ -17,7 +17,7 @@ const CSV_MIME_TYPES = new Set(["text/csv", "application/csv", "text/plain", "ap
 const tooLarge = () => httpError(413, "File is larger than 10 MB");
 
 export const list: DonationRouteHandler = async ({ req }) => ({
-  UploadedFile: await uploadedFileService.listFiles(await getOrgId(), pageArgs(req)),
+  UploadedFile: await uploadedFileService.listFiles(await getOrgId(), pageArgs(query(req))),
 });
 
 export const upload: DonationRouteHandler = async ({ req }) => {

@@ -9,7 +9,6 @@ import { apiError } from "@/lib/api-response";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 
 export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await params;
     // canActFor only reads session.user; reconstruct the minimal shape from auth.user.
     const session = { user: auth.user } as unknown as Session;

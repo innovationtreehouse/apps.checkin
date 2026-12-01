@@ -296,13 +296,29 @@ describe("HouseholdPage", () => {
     expect(router.push).toHaveBeenCalledWith("/membership");
   });
 
-  it("prompts a former member to renew (REVOKED)", async () => {
+  it("prompts a former member with no renewal open to join (REVOKED)", async () => {
     setSession({ id: 10, email: "sam@example.com" });
     mockRoutes({ "/api/household": { household: { ...householdData, orgMembership: { status: "REVOKED" } } } });
     renderWithProviders(<HouseholdPage />);
     await screen.findByRole("heading", { name: "Smith Household", level: 1 });
 
-    expect(screen.getByText("Renew your membership now!")).toBeInTheDocument();
+    expect(screen.getByText("Your household isn't a member.")).toBeInTheDocument();
+    expect(screen.queryByText("Renew your membership now!")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Join the Treehouse!" }));
+    expect(router.push).toHaveBeenCalledWith("/membership");
+  });
+
+  it("prompts a former member with a renewal open to renew (REVOKED)", async () => {
+    setSession({ id: 10, email: "sam@example.com" });
+    mockRoutes({
+      "/api/household": { household: { ...householdData, orgMembership: { status: "REVOKED" } } },
+      "/api/membership/renewal-status": { renewalDue: true },
+    });
+    renderWithProviders(<HouseholdPage />);
+    await screen.findByRole("heading", { name: "Smith Household", level: 1 });
+
+    expect(await screen.findByText("Renew your membership now!")).toBeInTheDocument();
+    expect(screen.queryByText("Your household isn't a member.")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Renew!" }));
     expect(router.push).toHaveBeenCalledWith("/membership");
   });

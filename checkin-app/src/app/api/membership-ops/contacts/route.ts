@@ -11,7 +11,6 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 
 // Email-only contact creation for Board + Operations; do NOT add 'isSysadmin'.
 export const POST = withAuth({ roles: ['isBoardMember', 'isOperations'] }, async (req, auth) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     try {
         const { name, email } = await req.json();
 

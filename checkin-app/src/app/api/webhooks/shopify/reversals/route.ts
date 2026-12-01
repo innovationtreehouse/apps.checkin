@@ -7,6 +7,7 @@ import { raiseReversalByOrderId, type RestockedLine } from "@/lib/finance/reconc
 import { recordShopifyWebhookReceipt } from "@/lib/shopifyWebhookReceipt";
 import prisma from "@/lib/prisma";
 import { nudgeProgramStock } from "@/lib/shopify/stock";
+import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
 
 /**
  * Fast-path Shopify reversal webhooks — the low-latency complement to the daily
@@ -40,7 +41,7 @@ interface ReversalPayload {
 function linePersonIds(properties: { name?: string; value?: unknown }[] = []): number[] {
     const value = properties.find((p) => p.name === "CheckMeIn_Account_ID")?.value;
     if (value == null) return [];
-    return String(value).split(",").map((s) => parseInt(s.trim(), 10)).filter((n) => !isNaN(n));
+    return parseCheckinAccountIds(String(value));
 }
 
 function restockedLines(payload: ReversalPayload): RestockedLine[] {

@@ -79,9 +79,6 @@ export const GET = handler('GET /api/shop/certifications', async ({ req, auth })
 // withAuth funnels the denied-household check at admission, then the
 // certifier (MAY_CERTIFY_OTHERS) authorization runs.
 export const POST = withAuth({}, async (req, auth) => {
-    if (auth.type !== 'session') {
-        return apiError("Unauthorized", 401);
-    }
     const session = { user: auth.user };
 
     try {

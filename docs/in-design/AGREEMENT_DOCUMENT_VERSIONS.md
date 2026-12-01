@@ -364,6 +364,47 @@ expand/contract order in `docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`
    remove the fixed-key environment variables and their status rows, and delete
    this doc. Any boundary removal it needs ships first in its own PR.
 
+## Running the adoption script
+
+A sysadmin runs PR 3's script once on each instance, dev first, then prod. It
+needs an image that contains it: on dev, any deploy after PR 3 merges; on prod,
+the first release that includes PR 3.
+
+1. **Copy the files.** One agreement bucket serves every instance, so this is
+   done once. Copy each fixed-key PDF to its version key, after checking the
+   version key is empty (`aws s3api head-object` answers 404):
+   `membership-agreement.pdf` to `agreements/membership/7.pdf`, and
+   `key-volunteer-agreement.pdf` to `agreements/key-volunteer/2.pdf` (or
+   whatever keys `AGREEMENT_PDF_S3_KEY` and `KVA_PDF_S3_KEY` name). Never copy
+   over an existing version key. The task role must be able to read
+   `agreements/`; if its grant names only the fixed keys, widen it first.
+2. **Name the adopter.** The version rows record the Board member who adopted
+   them. Take that person's id from the Board's decision; the script refuses
+   anyone without the Board role.
+3. **Run it on dev** as a one-off task on the latest `checkin-migrate-dev`
+   revision, the same way `deploy-dev.yml` runs migrations (FARGATE_SPOT, the
+   service's network configuration). Override the container `checkin-migrate`
+   with the command
+   `node checkin-app/adopt-agreement-versions.mjs --adopted-by=<personId>`, and
+   with the environment `CHECKIN_ENV` and `AGREEMENT_PDF_S3_BUCKET` set to the
+   app task definition's values (the migrate task definition sets neither, and
+   without `CHECKIN_ENV` the script treats the instance as production). Read the
+   output in `/ecs/checkin-migrate-dev`.
+4. **Check the output.** Success prints `"outcome": "adopted"` with the two
+   fingerprints and the counts of rows changed, or `"already-adopted"` on a
+   re-run. A line starting `adopt-agreement-versions refused:` says why nothing
+   was written: a missing file, an adopter who is not on the Board, a version
+   already adopted with a different fingerprint, or a Key Volunteer Agreement
+   counter past 2. A failure writes nothing either, so the run can be repeated
+   once the cause is fixed.
+5. **Run it on prod** the same way, on the latest `checkin-migrate-prod`
+   revision in `treehouse-prod`, with the subnets and security group
+   `deploy-prod.yml` uses for its migrate task. Read the output in
+   `/ecs/checkin-migrate-prod`.
+
+PR 4 is not merged until step 3 has succeeded on dev, and no release containing
+it is published until step 5 has succeeded on prod.
+
 ## Alternatives considered
 
 - **Major.Minor numbering, counting a signature by its Major.** The first draft

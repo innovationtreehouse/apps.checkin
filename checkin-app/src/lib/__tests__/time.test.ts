@@ -1,4 +1,4 @@
-import { formatDate, formatTime, formatDateTime, formatVisitRange, APP_TIMEZONE, toDatetimeLocal, fromDatetimeLocal, formatDateOnly, parseDateOnly, parseDayAt, isYouth, calculateAge, calendarDayIn } from '../time';
+import { formatDate, formatTime, formatDateTime, formatVisitRange, APP_TIMEZONE, toDatetimeLocal, fromDatetimeLocal, formatDateOnly, parseDateOnly, parseDayAt, isYouth, calculateAge, calendarDayIn, dayStartIn } from '../time';
 
 describe('parseDayAt', () => {
   it.each(['2026-02-31', '2026-13-01', '2026-00-10', '2026-04-31'])('rejects %s, a day the calendar lacks', (value) => {
@@ -121,6 +121,14 @@ describe('calendarDayIn', () => {
     expect(calendarDayIn(instant, 'America/New_York').toISOString()).toBe('2026-10-12T00:00:00.000Z');
     expect(calendarDayIn(instant, 'America/Chicago').toISOString()).toBe('2026-10-11T00:00:00.000Z');
     expect(calendarDayIn(instant, 'Asia/Tokyo').toISOString()).toBe('2026-10-12T00:00:00.000Z');
+  });
+});
+
+describe('dayStartIn', () => {
+  it('is the instant the day begins in the named zone', () => {
+    expect(dayStartIn(new Date('2026-07-01T00:00:00.000Z'), 'America/Chicago').toISOString()).toBe('2026-07-01T05:00:00.000Z');
+    expect(dayStartIn(new Date('2026-01-01T00:00:00.000Z'), 'America/Chicago').toISOString()).toBe('2026-01-01T06:00:00.000Z');
+    expect(dayStartIn(new Date('2026-07-01T00:00:00.000Z'), 'UTC').toISOString()).toBe('2026-07-01T00:00:00.000Z');
   });
 });
 

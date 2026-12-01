@@ -9,8 +9,6 @@ import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications
 export const PATCH = withAuth(
     { roles: ['isSysadmin', 'isBoardMember'] },
     async (req, auth, { params }: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
-
     const { id } = await params;
     const toolId = parseInt(id, 10);
     if (isNaN(toolId)) {

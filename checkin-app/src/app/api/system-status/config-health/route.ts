@@ -27,10 +27,9 @@ export const dynamic = "force-dynamic";
  *                  new registered route would need its registry entry landed separately.
  *   - `problems` — the receipt flow's stuck items, oldest first, the libraries' own lines
  *                  (counts only), and any library whose items could not be read
- *                  (lib/problems.ts). Rides here for the same reason.
+ *                  (lib/problems.ts), with its page-only lines. Rides here for the same reason.
  */
 export const GET = withAuth({}, async (_req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     if (!(auth.user.isSysadmin || auth.user.isBoardMember)) return apiError("Forbidden", 403);
     const [settings, quickBooks, mailbox, legacyCheckFlag, cronJobs, problems] = await Promise.all([
         prisma.boardSettings.findUnique({ where: { id: 1 }, select: REQUIRED_EMAIL_SELECT }),
@@ -38,7 +37,7 @@ export const GET = withAuth({}, async (_req, auth) => {
         getReceiptMailboxHealth(),
         legacyCheckFlagCheck(),
         getCronJobStatuses(),
-        getProblems(),
+        getProblems(new Date(), { forPage: true }),
     ]);
     return NextResponse.json({ checks: [...getConfigHealth(), ...emailAddressChecks(settings), ...mailbox, ...quickBooks, legacyCheckFlag], cronJobs, problems });
 });

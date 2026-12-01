@@ -428,7 +428,7 @@ export const REGISTRY = {
         allowedTokens: {},
         sampleCtx: {},
         defaultSubject: ACK_SUBJECT,
-        defaultBody: "Your scholarship / payment-plan request has been recorded and the board notified. A seat-reservation step needs a board member to finish it — nothing more is required from you.",
+        defaultBody: "Your scholarship / payment-plan request has been recorded and the Scholarship Review Team notified. A seat-reservation step needs a board member to finish it — nothing more is required from you.",
     },
 
     // ── outreach ────────────────────────────────────────────────────────────

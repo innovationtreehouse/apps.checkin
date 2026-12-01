@@ -4,7 +4,7 @@
  * sibling library. Every crossing is one port; flipping a crossing swaps one
  * binding. Unbound ports fall back to the inert adapters below.
  */
-import { NotWiredError } from "@checkin/component-kit";
+import { NotWiredError, type OrgIdentity, type OrgEventRecord } from "@checkin/component-kit";
 import { z } from "zod";
 import type {
   CatalogCheckReferences,
@@ -22,10 +22,7 @@ export interface WorkflowPrincipal {
   name: string | null;
 }
 
-export interface OrgIdentity {
-  id: string;
-  name: string;
-}
+export type { OrgIdentity };
 
 export interface WorkflowAuth {
   /** The current host user, or null when unauthenticated (including a session with no integer id). */
@@ -115,13 +112,7 @@ export interface InventorySink {
 
 // ── S5: catalog org events ───────────────────────────────────────────────────
 
-/** One catalog OrgEvent row; `payload` is its stored JSON body without `eventType`. */
-export interface OrgEventRecord {
-  id: number;
-  orgId: string;
-  eventType: string;
-  payload: string;
-}
+export type { OrgEventRecord };
 
 /** The shape the catalog's post-commit call-out invokes. */
 export interface OrgEventConsumer {

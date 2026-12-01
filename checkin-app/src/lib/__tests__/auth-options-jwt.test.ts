@@ -74,9 +74,6 @@ jest.mock('@/lib/roles', () => ({
     setRoleFlag: jest.fn(),
 }));
 
-// jest.setup.js globally mocks @/lib/auth-options to `{}`; unmock to get the real callbacks.
-jest.unmock('@/lib/auth-options');
-
 import { authOptions, PERSONA_MINT_PROVIDER_ID, SESSION_EXPIRED, SESSION_MAX_AGE_SECONDS } from '@/lib/auth-options';
 import { FLAG_TO_KIND, type RoleFlag } from '@/lib/roles';
 import { unarchiveOnSignIn } from '@/lib/household/archiveAction';
@@ -150,6 +147,14 @@ describe('jwt() callback — revocation enforcement on refresh', () => {
         mockFindUnique.mockResolvedValue(dbParticipant({ email: 'new@example.com' }));
 
         const result = await callRefresh({ id: 7, email: 'p@example.com', isBoardMember: true });
+
+        expect(result).toEqual({});
+    });
+
+    it('token carries no email while the person has one ⇒ returns an empty token', async () => {
+        mockFindUnique.mockResolvedValue(dbParticipant());
+
+        const result = await callRefresh({ id: 7, email: undefined, isBoardMember: true });
 
         expect(result).toEqual({});
     });

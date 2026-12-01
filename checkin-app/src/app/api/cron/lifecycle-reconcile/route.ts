@@ -8,7 +8,7 @@ import { runLifecycleReconcile } from "@/lib/lifecycleDrift";
  * lifecycle models with the machines' OWN `validate()` oracles, auto-heals the one
  * safe unambiguous case — enrollment I1 (`status=ACTIVE` with a stranded
  * `inventoryHeldAt`: a Shopify `-1` the webhook took but died before releasing) by
- * clearing the hold and firing the missed `+1` — and sends sysadmins and the board
+ * clearing the hold and firing the missed `+1` — and sends the sysadmin list
  * one digest of every other off-diagram row for a human to resolve. Nothing
  * ambiguous is auto-mutated. A top-level `failed` puts failed heals on the job history.
  *
