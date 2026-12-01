@@ -261,11 +261,9 @@ export const setOwnership: ExpenseRouteHandler = async ({ req, principal }) => {
   const refusal = mapped ? null : await partRefusal(orgId, gtin13);
   if (refusal) throw httpError(400, refusal);
   await db.$transaction(async (tx) => {
-    const prior = await tx.partOwnerMap.findFirst({ where: { orgId, gtin13 }, select: { budgetOwnerId: true } });
+    const before = await tx.partOwnerMap.findFirst({ where: { orgId, gtin13 }, select: { budgetOwnerId: true } });
     await createPartOwnerRepository(tx).updateItemOwner(orgId, gtin13, budgetOwnerId);
-    // Stored audit rows keep the key ownerId.
-    const before = prior && { ownerId: prior.budgetOwnerId };
-    await writeOrgAudit(tx, orgId, actor, { entityType: "part_owner", entityId: gtin13, action: "owner_set", before, after: { ownerId: budgetOwnerId } });
+    await writeOrgAudit(tx, orgId, actor, { entityType: "part_owner", entityId: gtin13, action: "owner_set", before, after: { budgetOwnerId } });
   });
   return { PartOwnerMap: await db.partOwnerMap.findFirst({ where: { orgId, gtin13 } }) };
 };
