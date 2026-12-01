@@ -18,7 +18,6 @@ import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { expiringApprovals } from "@/lib/trusted-adult/filters";
 import { buildingLink } from "@/lib/kioskSeen";
 import { collectLibraryCounts, type LibraryCounts } from "@/lib/navLibraryCounts";
-import { variantSlotYears } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
 import { liveMembershipYear } from "@/lib/membership/renewal";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
@@ -88,9 +87,8 @@ export type TodoCounts = {
     // Red pill on the Membership Ops nav item + the Manage Memberships (households) tab.
     // `brokenHouseholds` = households with no lead at all (red — blocking board action).
     // `settingsMisconfig` = how many required membership settings are still unset: the
-    // volunteer discount code, the re-check interval, the boundary, and the variant rows
-    // for the live year and the coming year (one row when they are the same year). Red pill on the Settings nav + Membership
-    // Settings tab.
+    // volunteer discount code, the re-check interval, the boundary, and the live year's
+    // variant row. Red pill on the Settings nav + Membership Settings tab.
     // `programsMisconfig` = how many programs have a price but no matching Shopify variant
     // (paid enrollment silently can't check out). Red pill on the Program Ops Programs tab.
     // `openPaymentExceptions` = reconciler-detected payment problems (OPEN or
@@ -448,19 +446,15 @@ async function leadCounts(userId: number): Promise<TodoCounts["lead"]> {
 }
 
 /**
- * How many of the live year and the coming year on `today`, an org calendar day, have
- * no variant row, counting a year once when they are the same. With no boundary there
- * is no year to ask about.
+ * 1 when the live year on `today`, an org calendar day, has no variant row, else 0.
+ * The coming year becomes live when its renewal window opens, so its missing variant
+ * counts from then. With no boundary there is no year to ask about.
  */
-export async function variantYearsUnset(boundary: Date | null | undefined, today: Date): Promise<number> {
+export async function liveYearVariantUnset(boundary: Date | null | undefined, today: Date): Promise<number> {
     const live = liveMembershipYear(boundary, today);
-    if (!boundary || live === null) return 0;
-    const years = [...new Set([live, variantSlotYears(boundary, today)[1]])];
-    const rows = await prisma.membershipYearVariant.findMany({
-        where: { membershipYear: { in: years } },
-        select: { membershipYear: true },
-    });
-    return years.length - rows.length;
+    if (live === null) return 0;
+    const row = await prisma.membershipYearVariant.findUnique({ where: { membershipYear: live }, select: { membershipYear: true } });
+    return row ? 0 : 1;
 }
 
 /** Board surface: the board's own queue plus infra health. Callers gate on sysadmin or board. */
@@ -553,7 +547,7 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         countUnhealthyCronJobs(),
     ]);
     const settingsMisconfig =
-        (await variantYearsUnset(boardSettings?.orgMembershipYearBoundary, await orgToday())) +
+        (await liveYearVariantUnset(boardSettings?.orgMembershipYearBoundary, await orgToday())) +
         (boardSettings?.volunteerFamilyDiscountCode ? 0 : 1) +
         (isRecheckPolicySet(boardSettings?.bgRecheckMonths) ? 0 : 1) +
         (boardSettings?.orgMembershipYearBoundary ? 0 : 1);
