@@ -19,7 +19,7 @@ const mockSession = getServerSession as jest.MockedFunction<typeof getServerSess
 
 const COMPLIANCE = 'GET /api/membership-audit/compliance';
 const HOUSEHOLDS = 'GET /api/membership-ops/households';
-const ANALYZE = 'GET /api/membership-ops/participants/merge/analyze';
+const ANALYZE = 'GET /api/membership-ops/people/merge/analyze';
 
 type Flag = 'isFinance' | 'isBoardMember' | 'isInventoryManager' | 'isSysadmin' | 'isOperations' | 'isKeyholder' | 'isBackgroundCheckReviewer';
 type Claims = Partial<Record<Flag, boolean>> & { householdId?: number; householdLead?: boolean };

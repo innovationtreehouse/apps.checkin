@@ -356,7 +356,7 @@ describe("membership-ops/households page", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: "+ Add Person" })[0]);
 
-    expect(router.push).toHaveBeenCalledWith("/membership-ops/participants/new?householdId=1");
+    expect(router.push).toHaveBeenCalledWith("/membership-ops/people/new?householdId=1");
   });
 
   it("shows no Grant when no year can be granted (no boundary set)", async () => {

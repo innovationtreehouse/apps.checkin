@@ -38,7 +38,7 @@ Locked names: model **`ProgramInstance`**, FK column **`instanceId`**, UI copy *
 - Migration `checkin-app/prisma/migrations/20260910120000_program_instances_phase1/migration.sql` (the only migration that mentions the table). It creates `ProgramInstance`, adds nullable `Event.instanceId` (FK, `ON DELETE SET NULL`), and runs a one-off backfill between `>>> BACKFILL START` / `>>> BACKFILL END` markers: one instance per program with `id = Program.id` (id-aliased), `Event.instanceId = Event.programId`, and the id sequence bumped to `MAX(id) + 1`. The backfill is idempotent; `programInstanceBackfill.integration.test.ts` extracts it between the markers and runs it twice.
 - `ProgramInstance` columns: `id`, `programId`, `name`, `leadMentorId`, `startDate`, `endDate` (`@db.Date`, columns `startAt`/`endAt`), `phase`, `enrollmentStatus`, `maxParticipants`, `minAge`, `maxAge`, `orgMemberOnly` (the three nullable narrowing overrides, left NULL), `shopifyProductId`, `shopifyVariantId`. Relations: `program`, `leadMentor` (`"InstanceLeadMentor"`), `events`.
 - Not copied in P1: `leadMentorNotificationSettings`, and every column added to `Program` since (listed in §2).
-- Nothing reads instances. The only writer is the person-merge route (`api/membership-ops/participants/merge/route.ts`), which repoints `ProgramInstance.leadMentorId` alongside `Program.leadMentorId`. Program create, program PATCH, event create and the seed write no instance.
+- Nothing reads instances. The only writer is the person-merge route (`api/membership-ops/people/merge/route.ts`), which repoints `ProgramInstance.leadMentorId` alongside `Program.leadMentorId`. Program create, program PATCH, event create and the seed write no instance.
 
 ### Finding P33: the copy has drifted
 

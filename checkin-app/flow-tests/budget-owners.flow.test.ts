@@ -184,7 +184,7 @@ describe("bucket approvers", () => {
     expect((await send(board, "PUT", `/api/budget-owners/${bucketId}/owner`, { personId: board.personaId })).status).toBe(403);
 
     const memberEmail = `board.household.${Date.now()}@example.com`;
-    const adminAdd = await send(board, "POST", "/api/membership-ops/participants", {
+    const adminAdd = await send(board, "POST", "/api/membership-ops/people", {
       name: "Board Household Member",
       email: memberEmail,
       parentEmail: BOARD,
