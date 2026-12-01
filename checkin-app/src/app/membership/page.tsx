@@ -108,6 +108,11 @@ export default function MembershipPage() {
             </Text>
             <Button disabled={saving} loading={saving} onClick={openRenewal}>Renew</Button>
           </Card>
+        ) : isActive && state.renewalNotOpenNotice ? (
+          <Card withBorder radius="md" padding="xl" maw={640}>
+            <Title order={2}>Your membership has lapsed</Title>
+            <Text c="dimmed" mt="sm">{state.renewalNotOpenNotice}</Text>
+          </Card>
         ) : isActive ? (
           <Card withBorder radius="md" padding="xl">
             <Title order={2}>You&apos;re a member 🎉</Title>

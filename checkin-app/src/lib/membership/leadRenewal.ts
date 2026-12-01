@@ -6,17 +6,34 @@ import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { householdApplicationOpenOrBlockedWhere, RenewalError } from "@/lib/membership/renewal";
 import { liveYearRenewalBar, type RenewalBar } from "@/lib/membership/grant";
+import { isMembershipLapsed } from "@/lib/membership/lapsed";
+import { membershipValidThrough } from "@/lib/orgMembership";
+import { orgToday } from "@/lib/appSettings";
 
-/** Whether a lead of this ACTIVE household with no open application may open its renewal now. */
-export async function renewalOpenable(orgMembershipId: number): Promise<boolean> {
+export type RenewalOffer = {
+    /** A lead may open the renewal now. */
+    openable: boolean;
+    /** Why a lapsed household's renewal can't open yet: its live year has no store product. */
+    notOpenNotice: string | null;
+};
+
+/** What the Membership page offers an ACTIVE household with no open application. */
+export async function renewalOffer(orgMembershipId: number, householdId: number): Promise<RenewalOffer> {
     const { liveYear, bar } = await liveYearRenewalBar(orgMembershipId);
-    return liveYear !== null && bar === null;
+    if (bar?.reason === "no_product" && isMembershipLapsed(await membershipValidThrough(householdId), await orgToday())) {
+        return { openable: false, notOpenNotice: noProductNotice(bar.yearLabel) };
+    }
+    return { openable: liveYear !== null && bar === null, notOpenNotice: null };
+}
+
+function noProductNotice(yearLabel: string): string {
+    return `Renewal for ${yearLabel} isn't open yet. Please contact the board.`;
 }
 
 function barRefusal(liveYear: number | null, bar: RenewalBar | null): RenewalError | null {
     if (liveYear === null) return new RenewalError("wrong_phase", "Renewal isn't open yet. Please contact the board.");
     if (bar?.reason === "settled") return new RenewalError("wrong_phase", "Your household has already paid for this membership year.");
-    if (bar?.reason === "no_product") return new RenewalError("wrong_phase", `Renewal for ${bar.yearLabel} isn't open yet. Please contact the board.`);
+    if (bar?.reason === "no_product") return new RenewalError("wrong_phase", noProductNotice(bar.yearLabel));
     return null;
 }
 

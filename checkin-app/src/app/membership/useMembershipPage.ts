@@ -46,6 +46,8 @@ export interface IntakeState {
   membershipStatus: OrgMembershipStatus | null;
   /** The caller is a lead of an ACTIVE household with no open application, and its renewal for the live year can open now. */
   mayOpenRenewal?: boolean;
+  /** For a lapsed ACTIVE household whose renewal can't open yet: why, and to contact the Board. */
+  renewalNotOpenNotice?: string | null;
   process: MembershipProcess | null;
   external: ExternalStatus | null;
   /** The caller's own unsigned individual agreement, independent of the household's. */

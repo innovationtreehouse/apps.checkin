@@ -335,6 +335,26 @@ describe("HouseholdPage", () => {
     expect(router.push).toHaveBeenCalledWith("/membership");
   });
 
+  it("shows a lapsed ACTIVE household its valid-through date beside the renew nudge", async () => {
+    setSession({ id: 10, email: "sam@example.com" });
+    mockRoutes({ "/api/household": { household: householdData, validUntil: "2020-07-31" } });
+    renderWithProviders(<HouseholdPage />);
+
+    expect(await screen.findByText("Valid through Jul 31, 2020 (lapsed)")).toBeInTheDocument();
+    expect(screen.getByText("Renew your membership now!")).toBeInTheDocument();
+    expect(screen.queryByText(/Member since/)).not.toBeInTheDocument();
+  });
+
+  it("shows a covered ACTIVE member its valid-through date on the member badge", async () => {
+    setSession({ id: 10, email: "sam@example.com" });
+    mockRoutes({ "/api/household": { household: householdData, validUntil: "2099-07-31" } });
+    renderWithProviders(<HouseholdPage />);
+
+    expect(await screen.findByText("Valid through Jul 31, 2099")).toBeInTheDocument();
+    expect(screen.getByText(/Member since/)).toBeInTheDocument();
+    expect(screen.queryByText("Renew your membership now!")).not.toBeInTheDocument();
+  });
+
   describe("won't be renewing", () => {
     const noted = { ...householdData, orgMembership: { ...householdData.orgMembership, notRenewingYear: 2026 } };
     const writes = (fetchSpy: jest.Mock) => fetchSpy.mock.calls.filter(([u, init]) => String(u).includes("/api/membership/not-renewing") && init?.method);

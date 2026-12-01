@@ -343,6 +343,19 @@ describe("membership page", () => {
     );
   });
 
+  it("tells a lapsed household whose renewal can't open yet to contact the board, not that it's a member", async () => {
+    setSession({ id: 1 });
+    mockFetchJson({
+      "/api/membership": state({ membershipStatus: "ACTIVE", renewalNotOpenNotice: "Renewal for 2026-2027 isn't open yet. Please contact the board." }),
+    });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText("Your membership has lapsed")).toBeInTheDocument();
+    expect(screen.getByText("Renewal for 2026-2027 isn't open yet. Please contact the board.")).toBeInTheDocument();
+    expect(screen.queryByText("You're a member 🎉", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Renew" })).not.toBeInTheDocument();
+  });
+
   it("renders the renewal-pending-background-check state", async () => {
     setSession({ id: 1 });
     mockFetchJson({ "/api/membership": state({ process: { id: 1, kind: "RENEWAL", status: "RENEWAL_PENDING_BG" } }) });
