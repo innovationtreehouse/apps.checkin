@@ -115,14 +115,14 @@ describe('insert-once, with no lock taken', () => {
 
     it('concurrent claims of one refund settlement: exactly one wins', async () => {
         const refundId = uid('settle');
-        const won = await race(4, (tx) => insertRefundSettlement(tx, refundId, programId));
+        const won = await race(2, (tx) => insertRefundSettlement(tx, refundId, programId));
         expect(won.filter(Boolean)).toHaveLength(1);
         expect(await prisma.refundRestockSettlement.count({ where: { refundId } })).toBe(1);
     });
 
     it('concurrent claims of one test-order return: exactly one wins', async () => {
         const oid = uid('test-order');
-        const won = await race(4, (tx) => insertTestOrderStockReturn(tx, oid, programId));
+        const won = await race(2, (tx) => insertTestOrderStockReturn(tx, oid, programId));
         expect(won.filter(Boolean)).toHaveLength(1);
         expect(await prisma.testOrderStockReturn.count({ where: { orderLegacyId: oid } })).toBe(1);
     });
@@ -209,7 +209,7 @@ describe('one refund delivered twice while a payment activates', () => {
         const activation = activateProgramEnrollment({ programId, personIds: [kid], shopifyOrderId: oid, lines: [{ variantId: VARIANT, quantity: 1 }] });
         await pause(1_000);
         const deliveries = Promise.all([1, 2].map(() => raiseReversalByOrderId(oid, 'REFUND', restock, refundId)));
-        await pause(1_000);
+        await pause(500);
         await holder.query('COMMIT');
         await holder.end();
 

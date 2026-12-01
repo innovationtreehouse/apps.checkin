@@ -30,6 +30,7 @@ const RACING_SUITES = [
     'finance/__tests__/reconcile',
     'receipt/__tests__/mailAliases',
     'lib/__tests__/postEventEmailClaim',
+    'onceOnlyFacts',
 ]
 
 const RACING_SUITE = new RegExp(`(Concurrency|${RACING_SUITES.join('|')})\\.integration\\.test\\.[jt]sx?$`)
