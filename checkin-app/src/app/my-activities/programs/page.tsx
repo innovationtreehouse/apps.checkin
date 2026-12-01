@@ -86,7 +86,7 @@ export default function MyProgramsDashboard() {
             <Card key={`${program.id}-${personId}`} withBorder radius="md" padding="lg">
               <Group gap="xs" mb="sm">
                 {showMembers && (
-                  <Badge variant="light">{person.name ?? 'Member'}</Badge>
+                  <Badge variant="light">{person.name ?? 'Household member'}</Badge>
                 )}
                 {paymentPill(enrollStatus, isPaymentPlanRequested)}
               </Group>

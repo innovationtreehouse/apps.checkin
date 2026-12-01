@@ -96,14 +96,14 @@ describe("PATCH /api/household/member — ages in a household with a lead", () =
     it("lets the lead change a member's date of birth", async () => {
         signInAs(LEAD, true);
         findPerson.mockResolvedValue(person(CHILD, CHILD_DOB));
-        expect((await editMember({ participantId: CHILD, dob: "2014-03-01" })).status).toBe(200);
+        expect((await editMember({ personId: CHILD, dob: "2014-03-01" })).status).toBe(200);
         expect(tx.person.update.mock.calls[0][0].data.dateOfBirth).toEqual(new Date("2014-03-01"));
     });
 
     it("lets the lead change their own date of birth", async () => {
         signInAs(LEAD, true);
         findPerson.mockResolvedValue(person(LEAD, null));
-        expect((await editMember({ participantId: LEAD, dob: "", over25: true })).status).toBe(200);
+        expect((await editMember({ personId: LEAD, dob: "", over25: true })).status).toBe(200);
     });
 
     it.each([
@@ -112,7 +112,7 @@ describe("PATCH /api/household/member — ages in a household with a lead", () =
     ])("refuses a non-lead setting their own age by %s, writing nothing", async (_label, fields) => {
         signInAs(NON_LEAD, false);
         findPerson.mockResolvedValue(person(NON_LEAD, null));
-        const res = await editMember({ participantId: NON_LEAD, ...fields });
+        const res = await editMember({ personId: NON_LEAD, ...fields });
         expect(res.status).toBe(403);
         expect((await res.json()).error).toBe(AGE_LEAD_ONLY_REFUSAL);
         expect(tx.person.update).not.toHaveBeenCalled();
@@ -121,14 +121,14 @@ describe("PATCH /api/household/member — ages in a household with a lead", () =
     it("lets a non-lead save other fields while the form resends their age unchanged", async () => {
         signInAs(NON_LEAD, false);
         findPerson.mockResolvedValue(person(NON_LEAD, null, true));
-        expect((await editMember({ participantId: NON_LEAD, name: "New Name", dob: "", over25: true })).status).toBe(200);
+        expect((await editMember({ personId: NON_LEAD, name: "New Name", dob: "", over25: true })).status).toBe(200);
         expect(tx.person.update.mock.calls[0][0].data.name).toBe("New Name");
     });
 
     it("refuses the lead clearing a member's date of birth with no over-25 declaration, writing nothing", async () => {
         signInAs(LEAD, true);
         findPerson.mockResolvedValue(person(CHILD, CHILD_DOB));
-        const res = await editMember({ participantId: CHILD, dob: "", over25: false });
+        const res = await editMember({ personId: CHILD, dob: "", over25: false });
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe(AGE_REQUIRED_REFUSAL);
         expect(tx.person.update).not.toHaveBeenCalled();
@@ -137,13 +137,13 @@ describe("PATCH /api/household/member — ages in a household with a lead", () =
     it("lets the lead edit other fields when the age fields are left out", async () => {
         signInAs(LEAD, true);
         findPerson.mockResolvedValue(person(CHILD, null));
-        expect((await editMember({ participantId: CHILD, name: "Renamed" })).status).toBe(200);
+        expect((await editMember({ personId: CHILD, name: "Renamed" })).status).toBe(200);
     });
 
     it("refuses a sysadmin who does not lead the household changing a member's date of birth", async () => {
         signInAs(SYSADMIN, true);
         findPerson.mockResolvedValue(person(CHILD, CHILD_DOB));
-        const res = await editMember({ participantId: CHILD, dob: "2014-03-01" });
+        const res = await editMember({ personId: CHILD, dob: "2014-03-01" });
         expect(res.status).toBe(403);
         expect(tx.person.update).not.toHaveBeenCalled();
     });
@@ -155,13 +155,13 @@ describe("PATCH /api/household/member — ages in a household with no lead", () 
     it("lets a member set their own date of birth", async () => {
         signInAs(NON_LEAD, false);
         findPerson.mockResolvedValue(person(NON_LEAD, null));
-        expect((await editMember({ participantId: NON_LEAD, dob: "1990-01-01" })).status).toBe(200);
+        expect((await editMember({ personId: NON_LEAD, dob: "1990-01-01" })).status).toBe(200);
     });
 
     it("lets a sysadmin set a member's date of birth", async () => {
         signInAs(SYSADMIN, true);
         findPerson.mockResolvedValue(person(CHILD, CHILD_DOB));
-        expect((await editMember({ participantId: CHILD, dob: "2014-03-01" })).status).toBe(200);
+        expect((await editMember({ personId: CHILD, dob: "2014-03-01" })).status).toBe(200);
     });
 });
 

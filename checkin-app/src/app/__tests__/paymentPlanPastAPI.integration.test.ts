@@ -122,13 +122,13 @@ describe('program payment plans — Past', () => {
         });
 
         asBoard();
-        expect((await ProgramApprove(post('/api/finance-ops/payment-plans', { programId, participantId: approvedId }))).status).toBe(200);
-        expect((await ProgramRefuse(post('/api/finance-ops/payment-plans/refuse', { programId, participantId: refusedId }))).status).toBe(200);
+        expect((await ProgramApprove(post('/api/finance-ops/payment-plans', { programId, personId: approvedId }))).status).toBe(200);
+        expect((await ProgramRefuse(post('/api/finance-ops/payment-plans/refuse', { programId, personId: refusedId }))).status).toBe(200);
         // A withdrawal audits the whole row, decision stamps included; it is not another decision.
         for (const participantId of [approvedId, refusedId]) {
             const req = new Request(`http://localhost/api/programs/${programId}/participants`, {
                 method: 'DELETE',
-                body: JSON.stringify({ participantId, mode: 'withdraw', reason: 'Family moved away' }),
+                body: JSON.stringify({ personId: participantId, mode: 'withdraw', reason: 'Family moved away' }),
             }) as unknown as NextRequest;
             expect((await ParticipantExit(req, { params: Promise.resolve({ id: String(programId) }) })).status).toBe(200);
         }

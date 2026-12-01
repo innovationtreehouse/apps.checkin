@@ -510,7 +510,7 @@ export const TRANSITIONS: readonly Transition<TState, string, ProcessKind>[] = [
             to: "ARCHIVED",
             event: "closeHouseholdApplications",
             actor: "board",
-            guardSite: "archive.ts closeHouseholdApplications: updateMany CAS (status read, paidAt null), in the household deny or archive transaction",
+            guardSite: "archive.ts closeHouseholdApplications: updateMany CAS (status read, paidAt null), in the household deny or archive transaction, or an earlier year's renewal in the next year's renewal open",
             ...(from === "RENEWAL_PENDING_BG" ? { legacy: true } : {}),
         }),
     ),

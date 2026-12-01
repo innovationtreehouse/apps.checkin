@@ -64,7 +64,7 @@ export async function positionHolders(db: DbClient, boundary: Date, recheckMonth
         db.programVolunteer.findMany({ where: { program: runningProgram }, select: { personId: true, isCore: true, program: { select: { name: true, appliesToYear: true } } } }),
         db.program.findMany({ where: { ...runningProgram, leadMentorId: { not: null } }, select: { leadMentorId: true, name: true, appliesToYear: true } }),
         db.programInstance.findMany({
-            where: { leadMentorId: { not: null }, program: runningProgram, OR: [{ endAt: null }, { endAt: { gte: today } }] },
+            where: { leadMentorId: { not: null }, program: runningProgram, OR: [{ endDate: null }, { endDate: { gte: today } }] },
             select: { leadMentorId: true, name: true, program: { select: { name: true, appliesToYear: true } } },
         }),
         db.budgetOwner.findMany({ where: { archivedAt: null, ownerId: { not: null } }, select: { ownerId: true, name: true } }),

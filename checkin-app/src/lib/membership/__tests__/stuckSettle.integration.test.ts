@@ -7,14 +7,14 @@
  * settings change that moves the check yardstick settles every waiting application.
  */
 import prisma from '@/lib/prisma';
-import { emailList } from '@/lib/emailRecipients';
+import { emailListDecision as emailList } from '@/lib/emailOutbox';
 import { checkValidForApplication } from '@/lib/membership/checkStanding';
 import { advanceExternalIfComplete } from '@/lib/membership/external';
 import { retryStuckSettle, settleAfterEvent, settleApplicationsAwaitingCheck, stuckSettles } from '@/lib/membership/settleHouseholdBg';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
-jest.mock('@/lib/emailRecipients', () => ({ ...jest.requireActual('@/lib/emailRecipients'), emailList: jest.fn().mockResolvedValue(true) }));
+jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), emailListDecision: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
     recordUnreportedReversalOnProcess: jest.fn().mockResolvedValue(undefined),

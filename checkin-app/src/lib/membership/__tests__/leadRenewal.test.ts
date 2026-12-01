@@ -7,12 +7,13 @@ import { membershipValidThrough } from '@/lib/orgMembership';
 import { raiseDeniedHouseholdActivity } from '@/lib/membership/householdStatus';
 import { liveYearVariantId } from '@/lib/membership/payment';
 import { ArchivedHouseholdError, lockLiveHouseholds } from '@/lib/household/archiveGuard';
+import { logger } from '@/lib/logger';
 
 jest.mock('@/lib/prisma', () => {
     const db = {
         person: { findUnique: jest.fn() },
         orgMembership: { findUnique: jest.fn() },
-        orgMembershipProcess: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn() },
+        orgMembershipProcess: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
         boardSettings: { findUnique: jest.fn() },
         auditLog: { create: jest.fn() },
         $queryRaw: jest.fn(),
@@ -32,6 +33,7 @@ jest.mock('@/lib/membership/householdStatus', () => ({
     ...jest.requireActual('@/lib/membership/householdStatus'),
     raiseDeniedHouseholdActivity: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('@/lib/household/archiveGuard', () => ({
     ...jest.requireActual('@/lib/household/archiveGuard'),
     lockLiveHouseholds: jest.fn(),
@@ -52,7 +54,9 @@ const MEMBERSHIP = 3;
 const OFF_SEASON = new Date(Date.UTC(2026, 9, 1));
 const IN_WINDOW = new Date(Date.UTC(2027, 6, 1));
 
-function given(opts: { lead?: boolean; sysadmin?: boolean; status?: string; lockedStatus?: string; paid?: boolean; product?: boolean; open?: { status: string }[] } = {}) {
+type Earlier = { id: number; status: string; paidAt: Date | null };
+
+function given(opts: { lead?: boolean; sysadmin?: boolean; status?: string; lockedStatus?: string; paid?: boolean; product?: boolean; open?: { status: string }[]; earlier?: Earlier[] } = {}) {
     const status = opts.status ?? 'ACTIVE';
     jest.mocked(prisma.person.findUnique).mockResolvedValue({ householdId: HOUSEHOLD, isHouseholdLead: opts.lead ?? true, isSysadmin: opts.sysadmin ?? false } as Person);
     jest.mocked(prisma.orgMembership.findUnique).mockResolvedValue({ id: MEMBERSHIP, status } as Membership);
@@ -60,7 +64,10 @@ function given(opts: { lead?: boolean; sysadmin?: boolean; status?: string; lock
     jest.mocked(prisma.orgMembershipProcess.findFirst).mockResolvedValue(opts.paid ? ({ id: 31 } as Process) : null);
     jest.mocked(liveYearVariantId).mockResolvedValue(opts.product === false ? null : 'gid://variant/live');
     jest.mocked(prisma.$queryRaw).mockResolvedValue([{ status: opts.lockedStatus ?? status }]);
-    jest.mocked(prisma.orgMembershipProcess.findMany).mockResolvedValue((opts.open ?? []) as Processes);
+    // The earlier-renewal lookup filters on createdAt; the open-application check does not.
+    jest.mocked(prisma.orgMembershipProcess.findMany).mockImplementation(((args: { where?: { createdAt?: unknown } }) =>
+        Promise.resolve((args.where?.createdAt ? opts.earlier ?? [] : opts.open ?? []) as Processes)) as unknown as typeof prisma.orgMembershipProcess.findMany);
+    jest.mocked(prisma.orgMembershipProcess.updateMany).mockResolvedValue({ count: 1 });
     jest.mocked(prisma.orgMembershipProcess.create).mockResolvedValue({ id: 50, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } as Created);
 }
 
@@ -119,7 +126,7 @@ describe('openRenewalForUser refuses', () => {
 
     it('a revoked household', async () => {
         given({ status: 'REVOKED' });
-        await expect(openRenewalForUser(USER)).rejects.toMatchObject({ code: 'wrong_phase', message: "Your household isn't an active member, so there is no membership to renew." });
+        await expect(openRenewalForUser(USER)).rejects.toMatchObject({ code: 'wrong_phase', message: "Your household isn't an active Treehouse Member, so there is no membership to renew." });
         expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
     });
 
@@ -164,6 +171,49 @@ describe('openRenewalForUser refuses', () => {
     it('a year with no store product', async () => {
         given({ product: false });
         await expect(openRenewalForUser(USER)).rejects.toMatchObject({ code: 'wrong_phase', message: "Renewal for 2026-2027 isn't open yet. Please contact the board." });
+        expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
+    });
+});
+
+describe("openRenewalForUser and an earlier year's renewal", () => {
+    // Boundary Aug 1: the 2027-28 window opened Jun 1 2027, at midnight in Chicago.
+    const WINDOW_OPENED = new Date('2027-06-01T05:00:00Z');
+    const earlierWhere = () => jest.mocked(prisma.orgMembershipProcess.findMany).mock.calls[0][0]?.where;
+
+    beforeEach(() => at(IN_WINDOW));
+
+    it('closes one still awaiting payment as the system, then opens the coming year', async () => {
+        given({ earlier: [{ id: 21, status: 'PENDING_PAYMENT', paidAt: null }] });
+
+        await expect(openRenewalForUser(USER)).resolves.toMatchObject({ id: 50 });
+        expect(earlierWhere()).toEqual({ orgMembershipId: MEMBERSHIP, kind: 'RENEWAL', status: { in: expect.arrayContaining(['PENDING_RENEWAL', 'PENDING_EXTERNAL_ACTION', 'PENDING_PAYMENT']) }, createdAt: { lt: WINDOW_OPENED } });
+        expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith({
+            where: { id: 21, status: 'PENDING_PAYMENT', paidAt: null },
+            data: expect.objectContaining({ status: 'ARCHIVED', archivedFromStatus: 'PENDING_PAYMENT' }),
+        });
+        expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            actorSystem: 'system:renewal-open',
+            affectedEntityId: 21,
+            oldData: { status: 'PENDING_PAYMENT' },
+            newData: { status: 'ARCHIVED', reason: "next year's renewals opened" },
+        }) });
+        expect(prisma.orgMembershipProcess.create).toHaveBeenCalled();
+    });
+
+    it('never closes a renewal opened inside the live window', async () => {
+        given({ open: [{ status: 'PENDING_EXTERNAL_ACTION' }] });
+
+        await expect(openRenewalForUser(USER)).rejects.toMatchObject({ code: 'wrong_phase', message: 'Your household already has an application open. Continue it instead.' });
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+        expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
+    });
+
+    it('leaves one with a payment recorded open, logs it at warn and opens nothing', async () => {
+        given({ earlier: [{ id: 21, status: 'PENDING_BG_CLEARANCE', paidAt: new Date('2026-07-01T00:00:00Z') }] });
+
+        await expect(openRenewalForUser(USER)).rejects.toMatchObject({ code: 'wrong_phase', message: 'Your household already has an application open. Continue it instead.' });
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('payment recorded'), MEMBERSHIP, 21);
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
         expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
     });
 });

@@ -20,7 +20,7 @@ export default function UnassignedPage() {
     act(
       () => api(`/transactions/${g.id}/owner`, {
         method: "PATCH",
-        body: JSON.stringify({ ownerId: Number(choice[g.id]), assignFutureMatchingComment: applyRule[g.id] ?? false }),
+        body: JSON.stringify({ budgetOwnerId: Number(choice[g.id]), assignFutureMatchingComment: applyRule[g.id] ?? false }),
       }),
       "Owner assigned",
       gifts.reload,
@@ -33,7 +33,7 @@ export default function UnassignedPage() {
       <Title order={3} mb="md">Unassigned gifts</Title>
       <Text size="sm" c="dimmed" mb="md">Both decisions are final once saved.</Text>
       {gifts.error && <LoadError what="unassigned gifts" message={gifts.error} onRetry={gifts.reload} />}
-      {owners.error && <LoadError what="budget owners" message={owners.error} onRetry={owners.reload} />}
+      {owners.error && <LoadError what="buckets" message={owners.error} onRetry={owners.reload} />}
       {gifts.data?.length === 0 && <Text c="dimmed">Nothing waiting.</Text>}
       <Table striped>
         <Table.Thead>

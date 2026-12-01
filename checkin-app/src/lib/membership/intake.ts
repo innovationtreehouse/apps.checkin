@@ -11,6 +11,8 @@ import { getExternalStatus, advanceExternalIfComplete } from "@/lib/membership/e
 import { getOwnBackgroundCheck } from "@/lib/membership/checkStarted";
 import { householdApplicationOpenOrBlockedWhere } from "@/lib/membership/renewal";
 import { renewalOffer } from "@/lib/membership/leadRenewal";
+import { isMembershipLapsed } from "@/lib/membership/lapsed";
+import { membershipValidThrough } from "@/lib/orgMembership";
 import { ensureHouseholdMembership, lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { findOpenPersonAgreement } from "@/lib/membership/personAgreementTriggers";
@@ -150,12 +152,14 @@ export async function getIntakeState(userId: number) {
     const ownBackgroundCheck = await getOwnBackgroundCheck(userId);
     const isLead = leadIds.has(userId);
     const offer = membership?.status === "ACTIVE" && !process ? await renewalOffer(membership.id, membership.householdId) : null;
+    const membershipLapsed = membership?.status === "ACTIVE" && isMembershipLapsed(await membershipValidThrough(membership.householdId), today);
 
     return {
         hasHousehold: !!household,
         isLead,
         hasAdultLead: hasAdultLead(parents, today),
         membershipStatus: membership?.status ?? null,
+        membershipLapsed,
         mayOpenRenewal: isLead && !!offer?.openable,
         renewalNotOpenNotice: offer?.notOpenNotice ?? null,
         process: process ? { id: process.id, kind: process.kind, status: process.status, isPaymentPlanRequested: process.isPaymentPlanRequested } : null,
@@ -334,10 +338,10 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
         if (!declaresAges && changesAge(age, onFile)) throw new IntakeError("age_lead_only", AGE_LEAD_ONLY_REFUSAL, [field]);
         return age;
     };
-    const addLeadOrRecord = async (tx: TxClient, participantId: number, refusalSubject: GrantSubject) => {
+    const addLeadOrRecord = async (tx: TxClient, personId: number, refusalSubject: GrantSubject) => {
         // A sysadmin manages their household's intake without leading it, so making
         // someone its lead that way is a grant to their own household.
-        const alreadyLead = (user.household?.householdMembers ?? []).some((p) => p.id === participantId && p.isHouseholdLead);
+        const alreadyLead = (user.household?.householdMembers ?? []).some((p) => p.id === personId && p.isHouseholdLead);
         const refusal = !user.isHouseholdLead && !alreadyLead ? await findSelfGrantRefusal(tx, userId, refusalSubject, {
             table: "Person",
             attempted: { isHouseholdLead: true },
@@ -352,7 +356,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             return;
         }
         try {
-            await addHouseholdLead(tx, householdId, participantId);
+            await addHouseholdLead(tx, householdId, personId);
         } catch (e) {
             if (e instanceof HouseholdLeadLimitError) {
                 rejections.push({

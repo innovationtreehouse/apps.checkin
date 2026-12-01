@@ -35,16 +35,16 @@ interface Case {
   state?: string;
   backfill?: boolean;
   reimburseeUnknown?: boolean;
-  approval?: { status: string; ownerId: number | null; bucketFinal?: boolean } | null;
+  approval?: { status: string; budgetOwnerId: number | null; bucketFinal?: boolean } | null;
   /** Who approved the line when its approval is `approved`; the bucket owner unless given. */
   approver?: number;
   boardApproval?: boolean;
 }
 
-const APPROVED = { state: "qb_pending", approval: { status: "approved", ownerId: 7 } };
+const APPROVED = { state: "qb_pending", approval: { status: "approved", budgetOwnerId: 7 } };
 
 function run(c: Case) {
-  const approval = c.approval === undefined ? { status: "pending", ownerId: 7 } : c.approval;
+  const approval = c.approval === undefined ? { status: "pending", budgetOwnerId: 7 } : c.approval;
   const approved = approval?.status === "approved";
   const facts = { ...base, approved, approver: approved ? (c.approver ?? 2) : null, reimburseeUnknown: c.reimburseeUnknown ?? false, ...c.facts };
   // A reimbursement's submitter has signed unless a case says otherwise, so its approval may follow.
@@ -85,11 +85,11 @@ describe("acts per role", () => {
   });
 
   it("an approver of the bucket finance moved the line to approves it, or raises another exception", () => {
-    expect(acts({ caller: 2, approval: { status: "finance_assigned", ownerId: 7 } })).toEqual(["*approve", "raise-exception"]);
+    expect(acts({ caller: 2, approval: { status: "finance_assigned", budgetOwnerId: 7 } })).toEqual(["*approve", "raise-exception"]);
   });
 
   it("on a line whose bucket finance made final, the approver's only act is Approve", () => {
-    const approval = { status: "finance_assigned", ownerId: 7, bucketFinal: true };
+    const approval = { status: "finance_assigned", budgetOwnerId: 7, bucketFinal: true };
     expect(acts({ caller: 2, approval })).toEqual(["*approve"]);
     expect(acts({ caller: 3, approval })).toEqual([]);
     expect(run({ caller: 2, approval }).awaiting).toContain("Finance made this bucket final");
@@ -118,8 +118,8 @@ describe("acts per role", () => {
 
     it("leaves a line with no main act, so it does not wait on the Board member, while a bucket approver can approve", () => {
       expect(primaries({ caller: 5 })).toEqual([]);
-      expect(primaries({ caller: 5, approval: { status: "finance_assigned", ownerId: 7 } })).toEqual([]);
-      expect(primaries({ caller: 5, approval: { status: "finance_assigned", ownerId: 7, bucketFinal: true } })).toEqual([]);
+      expect(primaries({ caller: 5, approval: { status: "finance_assigned", budgetOwnerId: 7 } })).toEqual([]);
+      expect(primaries({ caller: 5, approval: { status: "finance_assigned", budgetOwnerId: 7, bucketFinal: true } })).toEqual([]);
       expect(primaries({ caller: 5, facts: { approvers: [2, 4], conflicted: [1, 2, 8] } })).toEqual([]);
     });
 
@@ -160,14 +160,14 @@ describe("acts per role", () => {
   });
 
   it("FINANCE settles a raised exception: Assign bucket is the main act, Reject exception goes under More with a required note", () => {
-    const { actions } = run({ caller: 3, approval: { status: "exception_raised", ownerId: 7 } });
+    const { actions } = run({ caller: 3, approval: { status: "exception_raised", budgetOwnerId: 7 } });
     expect(actions.map((a) => `${a.primary ? "*" : ""}${a.act}${a.seat ? `:${a.seat}` : ""}`)).toEqual(["*assign-bucket", "reject-exception"]);
     expect(actions.find((a) => a.act === "reject-exception")?.noteRequired).toBe(true);
   });
 
   it("FINANCE assigns an unassigned bucket", () => {
-    expect(acts({ caller: 3, state: "assign_ownership", approval: { status: "pending", ownerId: null } })).toEqual(["*assign-bucket"]);
-    expect(acts({ caller: 5, state: "assign_ownership", approval: { status: "pending", ownerId: null } })).toEqual([]);
+    expect(acts({ caller: 3, state: "assign_ownership", approval: { status: "pending", budgetOwnerId: null } })).toEqual(["*assign-bucket"]);
+    expect(acts({ caller: 5, state: "assign_ownership", approval: { status: "pending", budgetOwnerId: null } })).toEqual([]);
   });
 
   it("a FINANCE holder who is also a bucket approver approves as an approver", () => {
@@ -210,8 +210,8 @@ describe("acts per conflict", () => {
 
   it("conflicted FINANCE still chooses a line's bucket, and neither raises nor rejects an exception", () => {
     const facts = { conflicted: [1, 3, 8] };
-    expect(acts({ caller: 3, state: "assign_ownership", facts, approval: { status: "pending", ownerId: null } })).toEqual(["*assign-bucket"]);
-    expect(acts({ caller: 3, facts, approval: { status: "exception_raised", ownerId: 7 } })).toEqual(["*assign-bucket"]);
+    expect(acts({ caller: 3, state: "assign_ownership", facts, approval: { status: "pending", budgetOwnerId: null } })).toEqual(["*assign-bucket"]);
+    expect(acts({ caller: 3, facts, approval: { status: "exception_raised", budgetOwnerId: 7 } })).toEqual(["*assign-bucket"]);
     expect(acts({ caller: 3, facts })).toEqual([]);
   });
 
@@ -257,7 +257,7 @@ describe("holds", () => {
   });
 
   it("nothing is approved before the line has a bucket", () => {
-    expect(run({ caller: 2, state: "assign_ownership", approval: { status: "pending", ownerId: null } }).actions).toEqual([]);
+    expect(run({ caller: 2, state: "assign_ownership", approval: { status: "pending", budgetOwnerId: null } }).actions).toEqual([]);
   });
 
   it("the Board's approval of a large purchase is a hold, not an act", () => {
@@ -265,7 +265,7 @@ describe("holds", () => {
   });
 
   it("a line whose bucket conflicted FINANCE made final waits for a Board signature after its approval", () => {
-    const final = { approval: { status: "finance_assigned", ownerId: 7, bucketFinal: true }, facts: { conflictedFinal: true } };
+    const final = { approval: { status: "finance_assigned", budgetOwnerId: 7, bucketFinal: true }, facts: { conflictedFinal: true } };
     expect(run({ caller: 3, ...final }).awaiting).toContain("Board approval after the line is approved");
     expect(acts({ caller: 5, ...APPROVED, facts: { conflictedFinal: true }, filled: seats(["SUBMITTER", 1], ["TREASURER", 3]) })).toEqual(["*sign:BOARD"]);
   });
@@ -341,13 +341,13 @@ describe("signatureTab", () => {
 });
 
 describe("approvalWaitsOnBoard", () => {
-  const input = (c: { facts?: Partial<SignoffFacts>; filled?: FilledSeat[]; state?: string; approval?: { status: string; ownerId: number | null } }): LineActionsInput => {
+  const input = (c: { facts?: Partial<SignoffFacts>; filled?: FilledSeat[]; state?: string; approval?: { status: string; budgetOwnerId: number | null } }): LineActionsInput => {
     const facts = { ...base, ...c.facts };
     const filled = c.filled ?? CONFIRMED;
     return {
       caller: { id: 5, isFinance: false },
       expense: { state: c.state ?? "owner_approval", backfill: false, reimburseeUnknown: false },
-      approval: c.approval ?? { status: "pending", ownerId: 7 },
+      approval: c.approval ?? { status: "pending", budgetOwnerId: 7 },
       facts,
       filled,
       holds: lineHolds(false, facts, filled),
@@ -362,7 +362,7 @@ describe("approvalWaitsOnBoard", () => {
   it("does not hold while a bucket approver may approve, before the submitter confirms, or once the line is approved", () => {
     expect(approvalWaitsOnBoard(input({}))).toBe(false);
     expect(approvalWaitsOnBoard(input({ facts: { approvers: [], orgLevel: true }, filled: [] }))).toBe(false);
-    expect(approvalWaitsOnBoard(input({ facts: { approvers: [], orgLevel: true }, approval: { status: "approved", ownerId: 7 } }))).toBe(false);
+    expect(approvalWaitsOnBoard(input({ facts: { approvers: [], orgLevel: true }, approval: { status: "approved", budgetOwnerId: 7 } }))).toBe(false);
     expect(approvalWaitsOnBoard(input({ facts: { approvers: [], orgLevel: true }, state: "qb_pending" }))).toBe(false);
   });
 });

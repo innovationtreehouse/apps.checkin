@@ -61,7 +61,7 @@ describe("finance-ops/shopify-holds page", () => {
     expect(readsOf(fetchMock, LIST)).toHaveLength(2);
     const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
     expect(posts).toHaveLength(1);
-    expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ programId: 10, participantId: 20 });
+    expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ programId: 10, personId: 20 });
   });
 
   it("shows a failed load in place of the table, not an empty list", async () => {

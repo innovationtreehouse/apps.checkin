@@ -1,7 +1,6 @@
 // The in-kind drain: each accepted gift books as one QuickBooks JournalEntry,
 // unless finance already booked it by hand as a Deposit into and a Purchase out of the in-kind
 // clearing account, which the drain matches instead. Claim, call, settle, as the other lanes.
-import { createHash } from "node:crypto";
 import { KindedError, kindOf, type FailureKind } from "@checkin/component-kit";
 import { dollarsToCents } from "@checkin/money";
 import {
@@ -25,7 +24,6 @@ import {
   type PostingTurn,
   type QboAccount,
   type QboDeposit,
-  type QboEnv,
   type QboJournalEntry,
   type QboPurchase,
   type QuickBooksClient,
@@ -57,13 +55,9 @@ export function inKindAccountsReady(accounts: Accounts): boolean {
   return IN_KIND_ROLES.every((r) => !!accounts[r]) && LANE_ACCOUNT_ROLES.every((r) => accounts[r] !== clearing);
 }
 
-/**
- * The gift's idempotency key. The sandbox is a public company the guard keeps the org's name out
- * of, so there the org id goes in as a hash; the key is only ever compared within one realm.
- */
-export function inKindKey(env: QboEnv, orgId: string, source: string, giftId: number): string {
-  const org = env === "sandbox" ? `o${createHash("sha256").update(orgId).digest("hex").slice(0, 16)}` : orgId;
-  return qbKey(KEY_LANE, `${org}:${source}:${giftId}`);
+/** The gift's idempotency key: gift ids are unique per source table, so source and id alone identify it. */
+export function inKindKey(source: string, giftId: number): string {
+  return qbKey(KEY_LANE, `${source}:${giftId}`);
 }
 
 export async function inKindPostingOnAt(orgId: string): Promise<Date | null> {
@@ -210,7 +204,7 @@ export async function lookupOwnJournal(run: Pick<Run, "orgId" | "client">, gift:
     return { ...needsFinance(`The app may already have booked this gift: the QuickBooks read failed (${message(err).slice(0, 200)})`), failure: readKind(kindOf(err)) };
   }
   if (read.full) return needsFinance("The app may already have booked this gift: the read of JournalEntries created since its first attempt filled a page");
-  const key = inKindKey(run.client.env, run.orgId, gift.source, gift.id);
+  const key = inKindKey(gift.source, gift.id);
   const keyed = read.entries.filter((j) => j.TotalAmt !== 0 && appKeyOf(j)?.split(" ").includes(key));
   if (keyed.length === 0) return null;
   if (keyed.length > 1 || appKeyOf(keyed[0]) !== key) return needsFinance(`The app may already have booked this gift: JournalEntries ${keyed.map((j) => j.Id).join(", ")} carry its key`);
@@ -340,7 +334,7 @@ async function call(run: Run, gift: GiftToBook, txnDate: string, gate: { closedT
       txnDate,
       lines,
       memo: `In-kind gift ${gift.source} ${gift.id}`,
-      key: inKindKey(run.client.env, run.orgId, gift.source, gift.id),
+      key: inKindKey(gift.source, gift.id),
       window: windowOf(txnDate, run.settings.qbMatchWindowDays),
       claimedIds: await heldIds(run.orgId, "JournalEntry"),
       closedThrough: gate.closedThrough,
@@ -542,7 +536,7 @@ export async function sweepInKindQbStrays(
     }
   }
   const attempted = await db.inKindPosting.findMany({ where: { orgId, qbCreateAttemptedAt: { not: null } }, select: { source: true, giftId: true } });
-  const byKey = new Map(attempted.map((p) => [inKindKey(client.env, orgId, p.source, p.giftId), p]));
+  const byKey = new Map(attempted.map((p) => [inKindKey(p.source, p.giftId), p]));
   let flagged = 0;
   for (const entry of read.entries) {
     // A voided entry keeps its memo at a zero total.

@@ -595,7 +595,7 @@ describe("ProgramEnrollmentPage", () => {
         fireEvent.click(screen.getByLabelText("Too Young"));
         fireEvent.click(screen.getByRole("button", { name: "Complete Enrollment" }));
         await waitFor(() =>
-            expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Successfully enrolled 2 members!" })),
+            expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Successfully enrolled 2 household members!" })),
         );
     });
 
@@ -749,7 +749,7 @@ describe("ProgramEnrollmentPage", () => {
         await errorShown(refusal);
         expect(screen.queryByText("Redirecting to Shopify for secure payment...")).not.toBeInTheDocument();
         const discountCall = fetchMock.mock.calls.find(([input]) => String(input).includes("/discount-code"));
-        expect(JSON.parse(String(discountCall?.[1]?.body)).participantIds).toHaveLength(1);
+        expect(JSON.parse(String(discountCall?.[1]?.body)).personIds).toHaveLength(1);
     });
 
     describe("a priced checkout where some children are refused", () => {
@@ -764,7 +764,7 @@ describe("ProgramEnrollmentPage", () => {
             });
             const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
                 if (String(input).includes("/participants") && init?.method === "POST"
-                    && refusedIds.includes(JSON.parse(String(init.body)).participantId)) {
+                    && refusedIds.includes(JSON.parse(String(init.body)).personId)) {
                     return res({ error: "Program has reached maximum capacity." }, 400);
                 }
                 return routes(input, init);
@@ -799,7 +799,7 @@ describe("ProgramEnrollmentPage", () => {
             expect(await screen.findByText("Redirecting to Shopify for secure payment...")).toBeInTheDocument();
             const calls = discountCalls(fetchMock);
             expect(calls).toHaveLength(1);
-            expect(JSON.parse(String(calls[0][1]?.body)).participantIds).toEqual([101]);
+            expect(JSON.parse(String(calls[0][1]?.body)).personIds).toEqual([101]);
         });
 
         it("offers no checkout when every child is refused", async () => {
@@ -819,7 +819,7 @@ describe("ProgramEnrollmentPage", () => {
 
             expect(await screen.findByText("Redirecting to Shopify for secure payment...")).toBeInTheDocument();
             expect(screen.queryByRole("button", { name: "Continue to checkout" })).not.toBeInTheDocument();
-            expect(JSON.parse(String(discountCalls(fetchMock)[0][1]?.body)).participantIds).toEqual([101, 102]);
+            expect(JSON.parse(String(discountCalls(fetchMock)[0][1]?.body)).personIds).toEqual([101, 102]);
         });
     });
 
@@ -1026,7 +1026,7 @@ describe("ProgramEnrollmentPage", () => {
 
         await screen.findByText("Redirecting to Shopify for secure payment...");
         const discountCall = fetchMock.mock.calls.find(([input]) => String(input).includes("/discount-code"));
-        expect(JSON.parse(String(discountCall?.[1]?.body)).participantIds).toHaveLength(1);
+        expect(JSON.parse(String(discountCall?.[1]?.body)).personIds).toHaveLength(1);
     });
 
     it("shows the renew notice when the viewer is a member but not eligible for member pricing on this program", async () => {
@@ -1036,7 +1036,7 @@ describe("ProgramEnrollmentPage", () => {
             "/api/programs/10": baseProgram({ viewerIsMember: true, viewerMemberPricingEligible: false }),
         });
         renderPage();
-        expect(await screen.findByText(/renew your membership first to enroll at the member price/)).toBeInTheDocument();
+        expect(await screen.findByText(/renew your membership first to enroll at the Treehouse Member price/)).toBeInTheDocument();
     });
 
     it("does not show the renew notice when the member is pricing-eligible or the fields are absent", async () => {

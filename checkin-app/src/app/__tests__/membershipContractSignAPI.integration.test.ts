@@ -15,7 +15,7 @@ import * as zoho from '@/lib/membership/contract/zohoClient';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/membership/contract/agreementDocument', () => ({
     ...jest.requireActual('@/lib/membership/contract/agreementDocument'),
-    loadAgreementPdf: jest.fn().mockResolvedValue({ pdf: Buffer.from('%PDF-1.4'), lastPageNo: 0, pageWidth: 612, pageHeight: 792 }),
+    loadCurrentAgreementVersion: jest.fn().mockResolvedValue({ pdf: Buffer.from('%PDF-1.4'), version: 7, lastPageNo: 0, pageWidth: 612, pageHeight: 792 }),
     // Dev watermark step re-parses the stub PDF (not a real PDF) → passthrough so it doesn't crash.
     stampWatermark: jest.fn(async (pdf) => pdf),
 }));
@@ -33,9 +33,9 @@ jest.mock('@/lib/membership/contract/zohoClient', () => ({
 import { POST as SIGN } from '@/app/api/membership/contract/sign/route';
 import { POST as BOARD_EXTERNAL } from '@/app/api/membership-ops/applications/external/route';
 import { GET as HOUSEHOLD_GET } from '@/app/api/membership-ops/households/route';
-// loadAgreementPdf is the jest.fn from the mock above; AgreementUnavailableError is
+// loadCurrentAgreementVersion is the jest.fn from the mock above; AgreementUnavailableError is
 // the real class (requireActual spread) so `instanceof` in external.ts matches.
-import { loadAgreementPdf, AgreementUnavailableError } from '@/lib/membership/contract/agreementDocument';
+import { loadCurrentAgreementVersion, AgreementUnavailableError } from '@/lib/membership/contract/agreementDocument';
 
 const TAG = 'contract-sign-test';
 
@@ -232,7 +232,7 @@ describe('POST /api/membership/contract/sign', () => {
         const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
 
-        (loadAgreementPdf as jest.Mock).mockRejectedValueOnce(new AgreementUnavailableError('not ready'));
+        (loadCurrentAgreementVersion as jest.Mock).mockRejectedValueOnce(new AgreementUnavailableError('not ready'));
 
         asUser(lead.id);
         const res = await SIGN(signReq());

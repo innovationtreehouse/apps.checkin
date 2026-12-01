@@ -104,7 +104,7 @@ export function createExpenseRepository(db: Db) {
 
     listUnassignedApprovalExpenseIds: (expenseIds: string[]) =>
       db.lineItemOwnerApproval.findMany({
-        where: { expenseId: { in: expenseIds }, ownerId: null },
+        where: { expenseId: { in: expenseIds }, budgetOwnerId: null },
         select: { expenseId: true },
       }),
 
@@ -114,9 +114,9 @@ export function createExpenseRepository(db: Db) {
         select: { expenseId: true },
       }),
 
-    listPendingApprovalsByOwner: (expenseIds: string[], ownerId: number) =>
+    listPendingApprovalsByOwner: (expenseIds: string[], budgetOwnerId: number) =>
       db.lineItemOwnerApproval.findMany({
-        where: { expenseId: { in: expenseIds }, ownerId, status: "pending" },
+        where: { expenseId: { in: expenseIds }, budgetOwnerId, status: "pending" },
         select: { expenseId: true },
       }),
 
@@ -124,7 +124,7 @@ export function createExpenseRepository(db: Db) {
       const rows = await db.lineItemOwnerApproval.findMany({
         where: {
           status: "pending",
-          ownerId: null,
+          budgetOwnerId: null,
           expenseId: { not: excludeExpenseId },
           lineItem: { gtin13, nonInventory: false, expense: { orgId } },
         },
@@ -137,7 +137,7 @@ export function createExpenseRepository(db: Db) {
       const rows = await db.lineItemOwnerApproval.findMany({
         where: {
           expenseId,
-          ownerId: null,
+          budgetOwnerId: null,
           id: { not: excludeApprovalId },
           lineItem: { gtin13, nonInventory: false },
         },

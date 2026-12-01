@@ -33,7 +33,7 @@ describeDb("sign-off seats", () => {
     const reimbursement = opts.reimbursement ?? true;
     const id = await seedExpense({ state: "qb_pending", needsReimbursement: reimbursement, reimburseePersonId: reimbursement ? 1 : undefined });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, li, { ownerId: 100, status: "approved", decidedByUserId: 2 });
+    await seedApproval(id, li, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
     return { id, li };
   }
   const events = (id: string) => db.expenseEvent.count({ where: { expenseId: id } });
@@ -66,8 +66,8 @@ describeDb("sign-off seats", () => {
     const id = await seedExpense({ state: "qb_pending", needsReimbursement: true, reimburseePersonId: 1 });
     const a = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
     const b = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, a, { ownerId: 100, status: "approved", decidedByUserId: 2 });
-    await seedApproval(id, b, { ownerId: 100, status: "approved", decidedByUserId: 7 });
+    await seedApproval(id, a, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
+    await seedApproval(id, b, { budgetOwnerId: 100, status: "approved", decidedByUserId: 7 });
 
     await expect(signLine(FINANCE, a, "TREASURER")).rejects.toMatchObject({ status: 403 });
     await expect(signLine(FINANCE, b, "TREASURER")).rejects.toMatchObject({ status: 403 });
@@ -78,7 +78,7 @@ describeDb("sign-off seats", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3], board: [5], households: [[1, 3]] }) });
     const id = await seedExpense({ state: "qb_pending", needsReimbursement: true, reimburseePersonId: 1 });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, li, { ownerId: 100, status: "approved", decidedByUserId: 2 });
+    await seedApproval(id, li, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
 
     await seedSubmitterSeat(li, 1);
     await expect(signLine(principal(3), li, "TREASURER")).rejects.toMatchObject({ status: 403 });
@@ -94,7 +94,7 @@ describeDb("sign-off seats", () => {
     bindPorts({ signoff: directory({ orgLevel: [7], finance: [3], board: [5, 6], households: [[1, 3]] }) });
     const id = await seedExpense({ state: "qb_pending" });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, li, { ownerId: 7, status: "approved", decidedByUserId: 5 });
+    await seedApproval(id, li, { budgetOwnerId: 7, status: "approved", decidedByUserId: 5 });
 
     await expect(signLine(principal(3), li, "TREASURER")).rejects.toMatchObject({ status: 403 });
     expect((await signoffStatus(id))[0].blocked).toEqual([]);
@@ -108,7 +108,7 @@ describeDb("sign-off seats", () => {
     bindPorts({ signoff: directory({ orgLevel: [7], finance: [3], board: [5, 6], households: [[1, 3], [5, 6]] }) });
     const id = await seedExpense({ state: "qb_pending" });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, li, { ownerId: 7, status: "approved", decidedByUserId: 5 });
+    await seedApproval(id, li, { budgetOwnerId: 7, status: "approved", decidedByUserId: 5 });
 
     await expect(signLine(principal(1), li, "SUBMITTER")).rejects.toMatchObject({ status: 403 });
     await expect(signLine(principal(6), li, "TREASURER")).rejects.toMatchObject({ status: 403 });
@@ -125,7 +125,7 @@ describeDb("sign-off seats", () => {
     bindPorts({ signoff: directory({ orgLevel: [7], finance: [3, 6], board: [5, 6] }) });
     const id = await seedExpense({ state: "owner_approval", needsReimbursement: true, reimburseePersonId: 1 });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    const approvalId = await seedApproval(id, li, { ownerId: 7 });
+    const approvalId = await seedApproval(id, li, { budgetOwnerId: 7 });
     await checkApprovalAutoTransition(id, { userId: 3 });
     expect((await db.expense.findFirst({ where: { id } }))!.state).toBe("owner_approval");
 
@@ -148,7 +148,7 @@ describeDb("sign-off seats", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2, 7] }, owners: { 100: 2 }, finance: [3], board: [5], households: [[2, 3]] }) });
     const id = await seedExpense({ state: "qb_pending", needsReimbursement: true, reimburseePersonId: 1 });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, li, { ownerId: 100, status: "approved", decidedByUserId: 7 });
+    await seedApproval(id, li, { budgetOwnerId: 100, status: "approved", decidedByUserId: 7 });
 
     await seedSubmitterSeat(li, 1);
     await expect(signLine(principal(3, { isFinance: true }), li, "TREASURER")).rejects.toMatchObject({ status: 403 });
@@ -162,7 +162,7 @@ describeDb("sign-off seats", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3, 4], board: [5], nonMembers: [12] }) });
     const id = await seedExpense({ state: "qb_pending", needsReimbursement: true });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, li, { ownerId: 100, status: "approved", decidedByUserId: 2 });
+    await seedApproval(id, li, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
 
     await setReimbursee(ORG, id, { personId: 12 }, FINANCE);
     expect((await signoffStatus(id))[0].missing).toEqual(["SUBMITTER", "TREASURER", "BOARD"]);
@@ -177,7 +177,7 @@ describeDb("sign-off seats", () => {
     const line = async (opts: { needsReimbursement: boolean; reimburseePersonId?: number }) => {
       const id = await seedExpense({ state: "owner_approval", submitterId: 11, ...opts });
       const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-      return { id, li, approvalId: await seedApproval(id, li, { ownerId: 100 }) };
+      return { id, li, approvalId: await seedApproval(id, li, { budgetOwnerId: 100 }) };
     };
     const missing = async (id: string) => (await signoffStatus(id))[0].missing;
 
@@ -210,7 +210,7 @@ describeDb("sign-off seats", () => {
       });
       const id = await seedExpense({ state: "qb_pending", needsReimbursement: reimburseePersonId !== undefined, reimburseePersonId });
       const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-      await seedApproval(id, li, { ownerId: 100, status: "approved" });
+      await seedApproval(id, li, { budgetOwnerId: 100, status: "approved" });
       return { id, li };
     }
 
@@ -239,7 +239,7 @@ describeDb("sign-off seats", () => {
       bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3, 9, 10], board: [5, 6], households: [[9, 10], [1, 11]] }) });
       const id = await seedExpense({ state: "qb_pending", needsReimbursement: true, backfill: opts.backfill, submitterId: opts.submitterId });
       const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-      await seedApproval(id, li, { ownerId: 100, status: "approved" });
+      await seedApproval(id, li, { budgetOwnerId: 100, status: "approved" });
       return { id, li };
     }
     const signAll = (id: string, li: number) =>
@@ -403,7 +403,7 @@ describeDb("sign-off seats", () => {
   it("an unbound directory fills no seat", async () => {
     const id = await seedExpense({ state: "qb_pending" });
     const li = await seedLineItem(id);
-    await seedApproval(id, li, { ownerId: 100, status: "approved" });
+    await seedApproval(id, li, { budgetOwnerId: 100, status: "approved" });
     await expect(signLine(principal(3, { isFinance: true }), li, "TREASURER")).rejects.toMatchObject({ status: 403 });
   });
 });
@@ -416,7 +416,7 @@ describeDb("capital register", () => {
 
     await expect(submitCapitalReview(principal(2), id, { lineItems: [{ lineItemId: li, isCapital: true }] })).rejects.toMatchObject({ status: 403 });
     await submitCapitalReview(FINANCE, id, { lineItems: [{ lineItemId: li, isCapital: true }] });
-    await setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, ownerId: 100 }] });
+    await setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, budgetOwnerId: 100 }] });
 
     const assets = await db.capitalAsset.findMany({ where: { sourceLineItemId: li }, orderBy: { assetNumber: "asc" } });
     expect(assets.map((a) => a.assetNumber)).toEqual(["ITFA08", "ITFA09"]);
@@ -428,7 +428,7 @@ describeDb("capital register", () => {
     const flipped = await seedLineItem(id, { manualQbAccount: "5000" });
     const kept = await seedLineItem(id, { manualQbAccount: "6000" });
 
-    await submitCapitalReview(FINANCE, id, { lineItems: [{ lineItemId: flipped, isCapital: true, capitalOwnerId: 100 }, { lineItemId: kept, isCapital: false }] });
+    await submitCapitalReview(FINANCE, id, { lineItems: [{ lineItemId: flipped, isCapital: true, capitalBudgetOwnerId: 100 }, { lineItemId: kept, isCapital: false }] });
 
     expect(await db.expenseLineItem.findUniqueOrThrow({ where: { id: flipped } })).toMatchObject({ isCapital: true, manualQbAccount: null });
     expect(await db.expenseLineItem.findUniqueOrThrow({ where: { id: kept } })).toMatchObject({ isCapital: false, manualQbAccount: "6000" });
@@ -440,9 +440,9 @@ describeDb("capital register", () => {
     const id = await seedExpense({ state: "capital_review" });
     const li = await seedLineItem(id);
 
-    await expect(submitCapitalReview(FINANCE, id, { lineItems: [{ lineItemId: li, isCapital: true, capitalOwnerId: 999 }] })).rejects.toMatchObject({ status: 400 });
-    await submitCapitalReview(FINANCE, id, { lineItems: [{ lineItemId: li, isCapital: true, capitalOwnerId: 100 }] });
-    await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, ownerId: 12345 }] })).rejects.toMatchObject({ status: 400 });
+    await expect(submitCapitalReview(FINANCE, id, { lineItems: [{ lineItemId: li, isCapital: true, capitalBudgetOwnerId: 999 }] })).rejects.toMatchObject({ status: 400 });
+    await submitCapitalReview(FINANCE, id, { lineItems: [{ lineItemId: li, isCapital: true, capitalBudgetOwnerId: 100 }] });
+    await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, budgetOwnerId: 12345 }] })).rejects.toMatchObject({ status: 400 });
     expect(await db.capitalAsset.count({ where: { sourceLineItemId: li } })).toBe(0);
   });
 
@@ -501,7 +501,7 @@ describeDb("capital register", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3], board: [5] }) });
     const id = await seedExpense({ state: "owner_approval", needsReimbursement: true, receiptTotalCents: 9000 });
     const li = await seedLineItem(id, { unitPriceCents: 9000, totalPriceCents: 9000 });
-    await seedApproval(id, li, { ownerId: 100, status: "approved", decidedByUserId: 2 });
+    await seedApproval(id, li, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
 
     await checkApprovalAutoTransition(id, { userId: 3 });
     expect((await db.expense.findUniqueOrThrow({ where: { id } })).state).toBe("owner_approval");
@@ -513,13 +513,13 @@ describeDb("capital register", () => {
   it("capital review refuses an expense whose reimbursee is unknown", async () => {
     const id = await seedExpense({ state: "capital_review", needsReimbursement: true });
     const li = await seedLineItem(id);
-    await expect(submitCapitalReview(FINANCE, id, { lineItems: [{ lineItemId: li, isCapital: true, capitalOwnerId: 100 }] })).rejects.toMatchObject({ status: 409 });
+    await expect(submitCapitalReview(FINANCE, id, { lineItems: [{ lineItemId: li, isCapital: true, capitalBudgetOwnerId: 100 }] })).rejects.toMatchObject({ status: 409 });
   });
 
   it("a purchased asset is registered at its share of what its line books at", async () => {
     const id = await seedExpense({ state: "set_depreciation_cycle", taxCents: 8_001, shippingCents: 5_000, discountCents: 10_000 });
     const li = await seedLineItem(id, { quantity: 2, unitPriceCents: 50_000, totalPriceCents: 100_000, isCapital: true, description: "Table" });
-    await setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, ownerId: 100 }] });
+    await setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, budgetOwnerId: 100 }] });
     const assets = await db.capitalAsset.findMany({ where: { sourceLineItemId: li }, orderBy: { unitIndex: "asc" } });
     expect(assets.map((a) => a.costCents)).toEqual([51_501, 51_500]);
   });
@@ -534,7 +534,7 @@ describeDb("capital register", () => {
 
     it("links each unit to its seeded asset and mints nothing", async () => {
       const { id, li } = await backfilled();
-      await setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, ownerId: 100, seededAssetNumbers: ["itfa5", "ITFA06"] }] });
+      await setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, budgetOwnerId: 100, seededAssetNumbers: ["itfa5", "ITFA06"] }] });
       expect(await db.capitalAsset.findMany({ select: { assetNumber: true, sourceKind: true, sourceLineItemId: true, unitIndex: true, seeded: true }, orderBy: { assetNumber: "asc" } })).toEqual([
         { assetNumber: "ITFA05", sourceKind: "expense_line", sourceLineItemId: li, unitIndex: 0, seeded: true },
         { assetNumber: "ITFA06", sourceKind: "expense_line", sourceLineItemId: li, unitIndex: 1, seeded: true },
@@ -545,26 +545,26 @@ describeDb("capital register", () => {
 
     it("refuses without a seeded number for every unit, or with a number that is not seeded", async () => {
       const { id, li } = await backfilled();
-      await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, ownerId: 100 }] })).rejects.toMatchObject({ status: 400 });
-      await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, ownerId: 100, seededAssetNumbers: ["ITFA05"] }] })).rejects.toMatchObject({ status: 400 });
-      await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, ownerId: 100, seededAssetNumbers: ["ITFA05", "ITFA09"] }] })).rejects.toMatchObject({ status: 400 });
+      await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, budgetOwnerId: 100 }] })).rejects.toMatchObject({ status: 400 });
+      await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, budgetOwnerId: 100, seededAssetNumbers: ["ITFA05"] }] })).rejects.toMatchObject({ status: 400 });
+      await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, budgetOwnerId: 100, seededAssetNumbers: ["ITFA05", "ITFA09"] }] })).rejects.toMatchObject({ status: 400 });
       expect(await db.capitalAsset.count({ where: { sourceKind: { not: null } } })).toBe(0);
       expect((await db.expense.findUniqueOrThrow({ where: { id } })).state).toBe("set_depreciation_cycle");
     });
 
     it("refuses a seeded asset already linked to another line", async () => {
       const first = await backfilled(1);
-      await setDepreciationCycle(FINANCE, first.id, { items: [{ lineItemId: first.li, depreciationYears: 5, ownerId: 100, seededAssetNumbers: ["ITFA05"] }] });
+      await setDepreciationCycle(FINANCE, first.id, { items: [{ lineItemId: first.li, depreciationYears: 5, budgetOwnerId: 100, seededAssetNumbers: ["ITFA05"] }] });
       const id = await seedExpense({ state: "set_depreciation_cycle", backfill: true });
       const li = await seedLineItem(id, { quantity: 1, isCapital: true });
-      await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, ownerId: 100, seededAssetNumbers: ["ITFA05"] }] })).rejects.toMatchObject({ status: 409 });
+      await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, budgetOwnerId: 100, seededAssetNumbers: ["ITFA05"] }] })).rejects.toMatchObject({ status: 409 });
     });
 
     it("an expense that is not backfilled takes no seeded numbers", async () => {
       await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA05", description: "Lathe" }]);
       const id = await seedExpense({ state: "set_depreciation_cycle" });
       const li = await seedLineItem(id, { quantity: 1, isCapital: true });
-      await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, ownerId: 100, seededAssetNumbers: ["ITFA05"] }] })).rejects.toMatchObject({ status: 400 });
+      await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, budgetOwnerId: 100, seededAssetNumbers: ["ITFA05"] }] })).rejects.toMatchObject({ status: 400 });
     });
   });
 

@@ -10,9 +10,9 @@ import { unfinishedBucketUses } from "../../services/bucketUses";
 const BUCKET = 7;
 const OTHER = 8;
 
-async function lineIn(state: string, ownerId: number) {
+async function lineIn(state: string, budgetOwnerId: number) {
   const id = await seedExpense({ state });
-  await seedApproval(id, await seedLineItem(id), { ownerId });
+  await seedApproval(id, await seedLineItem(id), { budgetOwnerId });
 }
 
 describeDb("expense unfinishedBucketUses", () => {
@@ -25,8 +25,8 @@ describeDb("expense unfinishedBucketUses", () => {
     await lineIn("owner_approval", BUCKET);
     await lineIn("qb_pending", BUCKET);
     for (const closed of ["qb_complete", "qb_skipped", "rejected"]) await lineIn(closed, BUCKET);
-    await seedPartOwner({ gtin13: "0000000000017", ownerId: BUCKET });
-    await seedPartOwner({ gtin13: "0000000000024", ownerId: OTHER });
+    await seedPartOwner({ gtin13: "0000000000017", budgetOwnerId: BUCKET });
+    await seedPartOwner({ gtin13: "0000000000024", budgetOwnerId: OTHER });
     expect(await unfinishedBucketUses(BUCKET)).toEqual([
       { what: "open expense lines", count: 2, where: "Finance › Expenses" },
       { what: "parts mapped to it for future receipts", count: 1, where: "Finance › Part Buckets" },

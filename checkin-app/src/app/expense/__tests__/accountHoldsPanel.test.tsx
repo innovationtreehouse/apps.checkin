@@ -44,7 +44,7 @@ function renderWith(lines: LineOpts[], holds: HoldOpts[], inactive: string[] = [
       currency: "USD", submittedAt: "2026-10-01T00:00:00Z", state: "qb_on_hold", needsReimbursement: false, backfill: false,
       lineItems: lines.map((l, i) => ({
         lineNumber: i + 1, partNumber: null, manufacturer: null, quantity: 1, unitPriceCents: 500, totalPriceCents: 500,
-        gtin13: null, isDelayed: false, isCapital: false, depreciationYears: null, capitalOwnerId: null, manualQbAccount: null, ...l,
+        gtin13: null, isDelayed: false, isCapital: false, depreciationYears: null, capitalBudgetOwnerId: null, manualQbAccount: null, ...l,
       })),
       approvals: [],
       holds: holds.map((h, i) => ({ id: 100 + i, status: "PENDING", ...h, matchedRows: JSON.stringify(h.matchedRows ?? []) })),

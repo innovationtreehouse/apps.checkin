@@ -103,7 +103,7 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
 
     if (!hh) throw badRequest("You must create a household first");
 
-    if (!hh.canManage) throw forbidden("Only household leads can add members");
+    if (!hh.canManage) throw forbidden("Only household leads can add household members");
 
     if (memberEmail && !isValidEmail(memberEmail)) throw badRequest("Invalid email format");
 

@@ -1,3 +1,4 @@
+import type { DbClient } from "@/lib/db-client";
 import { sendEmail } from "@/lib/email";
 import prisma from "@/lib/prisma";
 import { REGISTRY, type TemplateCtx, type TemplateKey, type TemplateSpec } from "./registry";
@@ -7,9 +8,9 @@ import { renderTemplate, withDefaults } from "./tokens";
  * The Board's saved copy for `key`, or null when there is none. A DB error also
  * yields null, so a template-table hiccup sends the default instead of no mail.
  */
-async function findOverride(key: TemplateKey) {
+async function findOverride(key: TemplateKey, db: DbClient = prisma) {
     try {
-        return await prisma.emailTemplate.findUnique({ where: { key }, select: { subject: true, body: true } });
+        return await db.emailTemplate.findUnique({ where: { key }, select: { subject: true, body: true } });
     } catch (err) {
         console.error(`[Email Template] Failed to read ${key}, sending the default:`, err);
         return null;
@@ -25,10 +26,19 @@ async function findOverride(key: TemplateKey) {
  */
 export async function sendTemplated<K extends TemplateKey>(key: K, to: string, ctx: TemplateCtx<K>, headers?: Record<string, string>, appendix?: string): Promise<boolean>;
 export async function sendTemplated(key: TemplateKey, to: string, ctx: Record<string, string>, headers?: Record<string, string>, appendix?: string): Promise<boolean> {
-    const spec: TemplateSpec = REGISTRY[key];
-    const copy = withDefaults(spec, await findOverride(key));
-    const { subject, html } = renderTemplate(copy.subject, copy.body, ctx, spec.allowedTokens, appendix);
+    const { subject, html } = await renderTemplated(prisma, key, ctx, appendix);
     return headers ? sendEmail(to, subject, html, headers) : sendEmail(to, subject, html);
+}
+
+/**
+ * The subject and html the email `key` renders to now, read through `db`: the Board's row if it
+ * has one, else the registry default, field by field.
+ */
+export async function renderTemplated<K extends TemplateKey>(db: DbClient, key: K, ctx: TemplateCtx<K>, appendix?: string): Promise<{ subject: string; html: string }>;
+export async function renderTemplated(db: DbClient, key: TemplateKey, ctx: Record<string, string>, appendix?: string): Promise<{ subject: string; html: string }> {
+    const spec: TemplateSpec = REGISTRY[key];
+    const copy = withDefaults(spec, await findOverride(key, db));
+    return renderTemplate(copy.subject, copy.body, ctx, spec.allowedTokens, appendix);
 }
 
 /**

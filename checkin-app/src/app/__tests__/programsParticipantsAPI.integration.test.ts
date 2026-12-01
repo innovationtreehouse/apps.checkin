@@ -287,7 +287,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: commonId })
+                 body: JSON.stringify({ personId: commonId })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(res.status).toBe(401);
@@ -298,7 +298,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: otherId }) // common trying to enroll other
+                 body: JSON.stringify({ personId: otherId }) // common trying to enroll other
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(res.status).toBe(403);
@@ -312,7 +312,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: commonId }) // self-enrollment
+                 body: JSON.stringify({ personId: commonId }) // self-enrollment
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -334,7 +334,7 @@ describe('Program Participants API Integration Tests', () => {
             };
             const enrol = (programId: number) => POST(new Request(`http://localhost:4000/api/programs/${programId}/participants`, {
                 method: 'POST',
-                body: JSON.stringify({ participantId: commonId }),
+                body: JSON.stringify({ personId: commonId }),
             }) as unknown as import("next/server").NextRequest, createParams(programId) as unknown as never);
 
             beforeEach(async () => {
@@ -371,7 +371,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: commonId }) // self-enrollment
+                 body: JSON.stringify({ personId: commonId }) // self-enrollment
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -387,7 +387,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${fullProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: commonId })
+                 body: JSON.stringify({ personId: commonId })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(fullProgramId) as unknown as never);
              expect(res.status).toBe(400); // 400 Bad Request
@@ -402,7 +402,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${exactAgeProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: otherId })
+                 body: JSON.stringify({ personId: otherId })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(exactAgeProgramId) as unknown as never);
              expect(res.status).toBe(400);
@@ -417,7 +417,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${exactAgeProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: otherId, override: true }) // ignoring age rules
+                 body: JSON.stringify({ personId: otherId, override: true }) // ignoring age rules
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(exactAgeProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -440,7 +440,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${fullProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: commonId, override: true })
+                 body: JSON.stringify({ personId: commonId, override: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(fullProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -462,7 +462,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${fullProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: adminId, override: true })
+                 body: JSON.stringify({ personId: adminId, override: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(fullProgramId) as unknown as never);
              expect(res.status).toBe(400);
@@ -484,7 +484,7 @@ describe('Program Participants API Integration Tests', () => {
              // depId is 25 — outside the exact-age program's [18, 21] band.
              const req = new Request(`http://localhost:4000/api/programs/${exactAgeProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: depId, override: true })
+                 body: JSON.stringify({ personId: depId, override: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(exactAgeProgramId) as unknown as never);
              expect(res.status).toBe(400);
@@ -508,7 +508,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: depId }) // no override
+                 body: JSON.stringify({ personId: depId }) // no override
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -527,7 +527,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: dep2Id, override: true })
+                 body: JSON.stringify({ personId: dep2Id, override: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -544,7 +544,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const compReq = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: otherId, basis: 'COMP' }) // not in board's household
+                 body: JSON.stringify({ personId: otherId, basis: 'COMP' }) // not in board's household
              });
              const compRes = await POST(compReq as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(compRes.status).toBe(200);
@@ -571,7 +571,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'POST',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: otherId, basis: 'COMP' }),
+                        body: JSON.stringify({ personId: otherId, basis: 'COMP' }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -617,7 +617,7 @@ describe('Program Participants API Integration Tests', () => {
                 const res = await POST(
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'POST',
-                        body: JSON.stringify({ participantId: otherId, basis: 'COMP' }),
+                        body: JSON.stringify({ personId: otherId, basis: 'COMP' }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -637,7 +637,7 @@ describe('Program Participants API Integration Tests', () => {
                 const del = await DELETE(
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
-                        body: JSON.stringify({ participantId: otherId, reason: 'Comp withdrawn' }),
+                        body: JSON.stringify({ personId: otherId, reason: 'Comp withdrawn' }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -659,7 +659,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${memberOnlyProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: commonId })
+                 body: JSON.stringify({ personId: commonId })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(memberOnlyProgramId) as unknown as never);
              expect(res.status).toBe(400);
@@ -679,7 +679,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${memberOnlyProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: memberId })
+                 body: JSON.stringify({ personId: memberId })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(memberOnlyProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -720,7 +720,7 @@ describe('Program Participants API Integration Tests', () => {
 
                  const req = new Request(`http://localhost:4000/api/programs/${memberOnlyProgramId}/participants`, {
                      method: 'POST',
-                     body: JSON.stringify({ participantId: paidPending.id })
+                     body: JSON.stringify({ personId: paidPending.id })
                  });
                  const res = await POST(req as unknown as import("next/server").NextRequest, createParams(memberOnlyProgramId) as unknown as never);
                  expect(res.status).toBe(200);
@@ -742,7 +742,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${memberOnlyProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: otherId, override: true })
+                 body: JSON.stringify({ personId: otherId, override: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(memberOnlyProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -759,7 +759,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: otherId })
+                 body: JSON.stringify({ personId: otherId })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
              expect(res.status).toBe(403);
@@ -786,7 +786,7 @@ describe('Program Participants API Integration Tests', () => {
                  const res = await POST(
                      new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                          method: 'POST',
-                         body: JSON.stringify({ participantId: noAge.id })
+                         body: JSON.stringify({ personId: noAge.id })
                      }) as unknown as import("next/server").NextRequest,
                      createParams(freeProgramId) as unknown as never,
                  );
@@ -808,7 +808,7 @@ describe('Program Participants API Integration Tests', () => {
              const res = await POST(
                  new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                      method: 'POST',
-                     body: JSON.stringify({ participantId: youthDepId })
+                     body: JSON.stringify({ personId: youthDepId })
                  }) as unknown as import("next/server").NextRequest,
                  createParams(freeProgramId) as unknown as never,
              );
@@ -822,7 +822,7 @@ describe('Program Participants API Integration Tests', () => {
              const res = await POST(
                  new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                      method: 'POST',
-                     body: JSON.stringify({ participantId: commonId })
+                     body: JSON.stringify({ personId: commonId })
                  }) as unknown as import("next/server").NextRequest,
                  createParams(freeProgramId) as unknown as never,
              );
@@ -836,7 +836,7 @@ describe('Program Participants API Integration Tests', () => {
              const res = await POST(
                  new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                      method: 'POST',
-                     body: JSON.stringify({ participantId: dep2Id })
+                     body: JSON.stringify({ personId: dep2Id })
                  }) as unknown as import("next/server").NextRequest,
                  createParams(freeProgramId) as unknown as never,
              );
@@ -850,7 +850,7 @@ describe('Program Participants API Integration Tests', () => {
              const enroll = () => POST(
                  new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                      method: 'POST',
-                     body: JSON.stringify({ participantId: leadId }) // self-enroll into free program
+                     body: JSON.stringify({ personId: leadId }) // self-enroll into free program
                  }) as unknown as import("next/server").NextRequest,
                  createParams(freeProgramId) as unknown as never
              );
@@ -886,7 +886,7 @@ describe('Program Participants API Integration Tests', () => {
                  const res = await POST(
                      new Request(`http://localhost:4000/api/programs/${program.id}/participants`, {
                          method: 'POST',
-                         body: JSON.stringify({ participantId: commonId })
+                         body: JSON.stringify({ personId: commonId })
                      }) as unknown as import("next/server").NextRequest,
                      createParams(program.id) as unknown as never
                  );
@@ -914,7 +914,7 @@ describe('Program Participants API Integration Tests', () => {
                  const res = await POST(
                      new Request(`http://localhost:4000/api/programs/${program.id}/participants`, {
                          method: 'POST',
-                         body: JSON.stringify({ participantId: commonId })
+                         body: JSON.stringify({ personId: commonId })
                      }) as unknown as import("next/server").NextRequest,
                      createParams(program.id) as unknown as never
                  );
@@ -934,7 +934,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: commonId })
+                 body: JSON.stringify({ personId: commonId })
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(res.status).toBe(401);
@@ -945,7 +945,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${exactAgeProgramId}/participants`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: otherId })
+                 body: JSON.stringify({ personId: otherId })
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest, createParams(exactAgeProgramId) as unknown as never);
              expect(res.status).toBe(403);
@@ -959,7 +959,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: commonId }) // assigned lead removing common from standardProgram
+                 body: JSON.stringify({ personId: commonId }) // assigned lead removing common from standardProgram
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -984,7 +984,7 @@ describe('Program Participants API Integration Tests', () => {
                 return DELETE(
                     new Request(`http://localhost:4000/api/programs/${ledProgramId}/participants`, {
                         method: 'DELETE',
-                        body: JSON.stringify({ participantId: personId, reason }),
+                        body: JSON.stringify({ personId: personId, reason }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(ledProgramId) as unknown as never,
                 );
@@ -1112,7 +1112,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${fullProgramId}/participants`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: otherId })
+                 body: JSON.stringify({ personId: otherId })
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest, createParams(fullProgramId) as unknown as never);
              expect(res.status).toBe(403);
@@ -1137,7 +1137,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: commonId }) // self-removal
+                 body: JSON.stringify({ personId: commonId }) // self-removal
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -1158,7 +1158,7 @@ describe('Program Participants API Integration Tests', () => {
              // commonId already withdrew from freeProgram in the test above; a second exit must stay 200.
              const req = new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: commonId })
+                 body: JSON.stringify({ personId: commonId })
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -1175,7 +1175,7 @@ describe('Program Participants API Integration Tests', () => {
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
              const del = (mode: string) => DELETE(new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: otherId, mode }),
+                 body: JSON.stringify({ personId: otherId, mode }),
              }) as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
 
              expect((await del('erase')).status).toBe(400);
@@ -1199,7 +1199,7 @@ describe('Program Participants API Integration Tests', () => {
              try {
                  const res = await DELETE(new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                      method: 'DELETE',
-                     body: JSON.stringify({ participantId: otherId, mode: 'remove', reason: 'Never attended' }),
+                     body: JSON.stringify({ personId: otherId, mode: 'remove', reason: 'Never attended' }),
                  }) as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
                  expect(res.status).toBe(409);
              } finally {
@@ -1228,7 +1228,7 @@ describe('Program Participants API Integration Tests', () => {
                  const res = await DELETE(
                      new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                          method: 'DELETE',
-                         body: JSON.stringify({ participantId: commonId }),
+                         body: JSON.stringify({ personId: commonId }),
                      }) as unknown as import("next/server").NextRequest,
                      createParams(freeProgramId) as unknown as never,
                  );
@@ -1253,7 +1253,7 @@ describe('Program Participants API Integration Tests', () => {
                  return DELETE(
                      new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                          method: 'DELETE',
-                         body: JSON.stringify({ participantId: commonId, reason: 'Family request' }),
+                         body: JSON.stringify({ personId: commonId, reason: 'Family request' }),
                      }) as unknown as import("next/server").NextRequest,
                      createParams(freeProgramId) as unknown as never,
                  );
@@ -1304,7 +1304,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1330,7 +1330,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1367,7 +1367,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1407,7 +1407,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1437,7 +1437,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1478,7 +1478,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId, reason: 'Board decision' }),
+                        body: JSON.stringify({ personId: commonId, reason: 'Board decision' }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1516,7 +1516,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1558,7 +1558,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1595,7 +1595,7 @@ describe('Program Participants API Integration Tests', () => {
                 const res = await DELETE(
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1627,7 +1627,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${uncappedProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(uncappedProgram.id) as unknown as never,
                 );
@@ -1658,7 +1658,7 @@ describe('Program Participants API Integration Tests', () => {
             const res = await DELETE(
                 new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                     method: 'DELETE',
-                    body: JSON.stringify({ participantId: youthDepId }),
+                    body: JSON.stringify({ personId: youthDepId }),
                 }) as unknown as import("next/server").NextRequest,
                 createParams(freeProgramId) as unknown as never,
             );
@@ -1689,7 +1689,7 @@ describe('Program Participants API Integration Tests', () => {
                 const res = await DELETE(
                     new Request(`http://localhost:4000/api/programs/${priced.id}/participants`, {
                         method: 'DELETE',
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(priced.id) as unknown as never,
                 );
@@ -1735,7 +1735,7 @@ describe('Program Participants API Integration Tests', () => {
             const res = await DELETE(
                 new Request(`http://localhost:4000/api/programs/${fullProgramId}/participants`, {
                     method: 'DELETE',
-                    body: JSON.stringify({ participantId: otherId }),
+                    body: JSON.stringify({ personId: otherId }),
                 }) as unknown as import("next/server").NextRequest,
                 createParams(fullProgramId) as unknown as never,
             );
@@ -1765,7 +1765,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );

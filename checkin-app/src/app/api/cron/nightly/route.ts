@@ -12,6 +12,7 @@ import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { lockFacility } from "@/lib/facilityLock";
 import { duringNightlyRun } from "@/lib/attendance/nightlyClose";
 import { sendProblemsDigest } from "@/lib/problems";
+import { sweepEmailOutbox } from "@/lib/emailOutbox";
 import { traceOnCommit } from "@/lib/specTrace";
 import { reportTo } from "@/lib/finishRun";
 import { kindOf } from "@checkin/component-kit";
@@ -20,6 +21,7 @@ import { kindOf } from "@checkin/component-kit";
 const SAME_NIGHT_MS = 12 * 60 * 60 * 1000;
 
 export const GET = withCron(() => duringNightlyRun(async () => {
+    const runStartedAt = new Date();
     // Each one stays open until the next run departs it, so tonight's email names it.
     const failedCheckouts: string[] = [];
     try {
@@ -192,6 +194,16 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             logger.info(`Nightly cron: opened ${personAgreements.opened} individual membership agreement(s).`);
         }
 
+        // 5. Mark outbox sends with no answer as unconfirmed, and send rows no after-commit send took.
+        // Before the daily Problems email, so it lists what this leaves stuck.
+        let emailOutbox: Awaited<ReturnType<typeof sweepEmailOutbox>> | null = null;
+        try {
+            emailOutbox = await sweepEmailOutbox();
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: the email outbox sweep failed:", err);
+        }
+
         return NextResponse.json({
             success: true,
             // Checkouts and agreement opens this run swallowed. withCron reads it and records the run
@@ -204,10 +216,11 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             },
             postEvents: emailResult,
             adultDobPurged,
-            personAgreements
+            personAgreements,
+            emailOutbox
         });
     } finally {
         // The daily Problems email goes out even when a step above throws.
-        await sendProblemsDigest(new Date(), failedCheckouts);
+        await sendProblemsDigest(new Date(), failedCheckouts, runStartedAt);
     }
 }));

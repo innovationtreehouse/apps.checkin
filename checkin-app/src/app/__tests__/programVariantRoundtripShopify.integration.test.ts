@@ -36,7 +36,7 @@ import { signCheckout } from '@/lib/programs/checkoutSignature';
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
 
 const TAG = 'shopify-roundtrip-test';
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';

@@ -141,14 +141,14 @@ export function ConfigHealthBox() {
 }
 
 // Mirrors Problem in lib/problems.ts (failedAt arrives JSON-serialized).
-type StuckItem = { library: string; id: string; step: string; href: string | null; failedAt: string; expired?: boolean };
+type StuckItem = { library: string; id: string; step: string; href: string | null; failedAt: string; expired?: boolean; detail?: string };
 // Mirrors Notice in lib/problems.ts.
 type Notice = { text: string; href: string | null };
 type ProblemsPayload = { problems?: { items?: unknown; unread?: unknown; notices?: unknown }; cronJobs?: unknown };
 
 /**
  * The receipt flow's Problems list: the count lines (each library's own, failed email sends), every stuck item, oldest first,
- * with a link to its own page (which shows the error), when it failed and its Retry and Dismiss buttons, then every scheduled job
+ * with a link to its own page (which shows the error) or a line saying what it is and why, when it failed and its Retry and Dismiss buttons, then every scheduled job
  * that has not run on time or whose latest run reported failures (without the run's error text). From GET
  * /api/system-status/config-health; Retry and Retry all POST /api/system-status/problems/retry, Dismiss POST
  * /api/system-status/problems/dismiss. An expired item offers Dismiss only.
@@ -275,6 +275,7 @@ export function ProblemsBox() {
                   </Button>
                 )}
               </Group>
+              {i.detail && <Text size="xs">{i.detail}</Text>}
               <Text size="xs" c="dimmed" title={i.failedAt}>Failed {timeAgo(i.failedAt)}</Text>
             </List.Item>
           ))}

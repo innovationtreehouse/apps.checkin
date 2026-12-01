@@ -2,7 +2,7 @@ import type { DbOrTx } from "../db";
 import { determineAccountsFromMap, type AccountConflictReason } from "./account-map-lookup";
 import { ownerRequiredWhere } from "./domain-rules";
 import { allocateCents, sumCents } from "@checkin/money";
-import { DisbursementPayloadV1 } from "@checkin/donations";
+import { DisbursementPayloadV1 } from "./disbursement-payload";
 import type { AccountMap, Transaction } from "../generated/prisma/client";
 
 export type ConflictRecord = {

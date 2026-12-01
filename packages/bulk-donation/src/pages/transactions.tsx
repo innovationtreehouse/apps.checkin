@@ -14,7 +14,7 @@ export interface GiftRow {
   donorFirstName: string | null;
   donorLastName: string | null;
   donorComment: string | null;
-  ownerId: number | null;
+  budgetOwnerId: number | null;
   isOrganizationalLevel: boolean;
   donationDate: string | null;
 }
@@ -49,7 +49,7 @@ export default function TransactionsPage() {
               <Table.Td>{g.companyName ?? "—"}</Table.Td>
               <Table.Td>{formatCents(g.donationAmountCents)}</Table.Td>
               <Table.Td>{formatCents(g.matchAmountCents)}</Table.Td>
-              <Table.Td>{g.isOrganizationalLevel ? "Organizational level" : ownerName(owners.data, g.ownerId)}</Table.Td>
+              <Table.Td>{g.isOrganizationalLevel ? "Organizational level" : ownerName(owners.data, g.budgetOwnerId)}</Table.Td>
             </Table.Tr>
           ))}
         </Table.Tbody>

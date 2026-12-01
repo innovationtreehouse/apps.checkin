@@ -26,7 +26,7 @@ const OUTREACH_SAMPLE = { name: "Jordan Rivera", deadline: "2027-01-01", actionL
 
 export const REGISTRY = {
     // ── checkin (attendance) ────────────────────────────────────────────────
-    "checkin.receipt": {
+    "checkin.visit": {
         allowedTokens: { name: text, emoji: text, visitWord: text, action: text, date: text, time: text, via: text },
         sampleCtx: { name: "Alex Rivera", emoji: "✅", visitWord: "Started", action: "checked in to", date: "Saturday, March 7", time: "10:05 AM", via: "📍 via badge scan" },
         defaultSubject: "{{emoji}} {{name}} {{action}} Innovation Treehouse",
@@ -61,6 +61,25 @@ export const REGISTRY = {
             + "You can manage it {{actionLink}}.\n\n"
             + "We recommend adding the first couple of events to the program, and then marking it open for enrollment as soon as you can so our community can start signing up!\n\n"
             + "Thank you again for your commitment to teaching and fostering community with this upcoming program,\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
+    "program.leaderAssigned": {
+        allowedTokens: { name: text, programName: text, actionLink: link("here") },
+        sampleCtx: { name: "Alex Rivera", programName: "Robotics Club", actionLink: SAMPLE_URL },
+        defaultSubject: "You now lead {{programName}}",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are now the leader of the Innovation Treehouse program {{programName}}.\n\n"
+            + "You can manage it {{actionLink}}.\n\n"
+            + "Thank you for your commitment to teaching and fostering community with this program,\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
+    "program.leaderRemoved": {
+        allowedTokens: { name: text, programName: text },
+        sampleCtx: { name: "Alex Rivera", programName: "Robotics Club" },
+        defaultSubject: "You no longer lead {{programName}}",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are no longer the leader of the Innovation Treehouse program {{programName}}.\n\n"
+            + "Thank you for your commitment to teaching and fostering community with this program,\n\n"
             + "Sincerely,\nInnovation Treehouse",
     },
     "program.announced": {

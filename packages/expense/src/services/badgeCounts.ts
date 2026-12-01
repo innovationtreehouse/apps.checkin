@@ -97,7 +97,7 @@ export async function expenseActionCounts(principal: ExpensePrincipal, awaiting 
   const finance = principal.isFinance;
   const count = (where: Prisma.ExpenseWhereInput) => db.expense.count({ where: { orgId, ...where } });
   const tasks: Record<ExpenseActionView, () => Promise<number>> = {
-    assign_ownership: async () => (finance ? count({ state: "assign_ownership", approvals: { some: { ownerId: null } } }) : 0),
+    assign_ownership: async () => (finance ? count({ state: "assign_ownership", approvals: { some: { budgetOwnerId: null } } }) : 0),
     owner_approval: async () => (await awaiting()).length,
     // An exception is not terminal, so it holds its expense in owner_approval, where FINANCE settles it.
     owner_exception: async () => (finance ? count({ approvals: { some: { status: "exception_raised" } } }) : 0),

@@ -147,7 +147,7 @@ export class HouseholdLeadDeniedError extends Error {
 async function addHouseholdLeadTx(
     tx: TxClient,
     householdId: number,
-    participantId: number,
+    personId: number,
     whileLocked?: (tx: TxClient) => Promise<void>,
     founding = false,
 ): Promise<{ created: boolean }> {
@@ -163,7 +163,7 @@ async function addHouseholdLeadTx(
     await whileLocked?.(tx);
 
     const person = await tx.person.findUnique({
-        where: { id: participantId },
+        where: { id: personId },
         select: { isHouseholdLead: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true },
     });
     // Invariant: isHouseholdLead means "lead of their OWN household". Flagging a
@@ -171,17 +171,17 @@ async function addHouseholdLeadTx(
     // flag them as lead of the wrong household and make the cap count
     // meaningless — reject instead.
     if (person && person.householdId !== householdId) {
-        throw new HouseholdLeadMismatchError(householdId, participantId);
+        throw new HouseholdLeadMismatchError(householdId, personId);
     }
     if (person?.isHouseholdLead) return { created: false };
     // Checked after the already-lead return: re-saving an existing lead promotes nobody.
-    if (denied) throw new HouseholdLeadDeniedError(householdId, participantId);
+    if (denied) throw new HouseholdLeadDeniedError(householdId, personId);
     // Youth exclusion (server-side; UI also filters).
     if (person && isYouth(person.dateOfBirth, await orgToday(new Date(), tx))) {
-        throw new HouseholdLeadYouthError(householdId, participantId);
+        throw new HouseholdLeadYouthError(householdId, personId);
     }
     if (person && !founding && !hasKnownAge(person)) {
-        throw new HouseholdLeadAgeUnknownError(householdId, participantId);
+        throw new HouseholdLeadAgeUnknownError(householdId, personId);
     }
 
     const count = await tx.person.count({ where: { ...householdLeadsWhere(householdId) } });
@@ -189,8 +189,8 @@ async function addHouseholdLeadTx(
         throw new HouseholdLeadLimitError(householdId);
     }
 
-    await tx.person.update({ where: { id: participantId }, data: { isHouseholdLead: true } });
-    await closePersonAgreementOnLead(tx, participantId);
+    await tx.person.update({ where: { id: personId }, data: { isHouseholdLead: true } });
+    await closePersonAgreementOnLead(tx, personId);
     return { created: true };
 }
 
@@ -220,10 +220,10 @@ async function addHouseholdLeadTx(
 export async function addHouseholdLead(
     db: DbClient,
     householdId: number,
-    participantId: number,
+    personId: number,
     whileLocked?: (tx: TxClient) => Promise<void>,
 ): Promise<{ created: boolean }> {
-    return withTx(db, (tx) => addHouseholdLeadTx(tx, householdId, participantId, whileLocked));
+    return withTx(db, (tx) => addHouseholdLeadTx(tx, householdId, personId, whileLocked));
 }
 
 /**
@@ -233,9 +233,9 @@ export async function addHouseholdLead(
 export async function addFoundingHouseholdLead(
     db: DbClient,
     householdId: number,
-    participantId: number,
+    personId: number,
 ): Promise<{ created: boolean }> {
-    return withTx(db, (tx) => addHouseholdLeadTx(tx, householdId, participantId, undefined, true));
+    return withTx(db, (tx) => addHouseholdLeadTx(tx, householdId, personId, undefined, true));
 }
 
 /** Result of a demote attempt. `not_lead`: wasn't a lead. `last_lead`: refused —
@@ -255,23 +255,23 @@ export type RemoveLeadResult =
 async function removeHouseholdLeadTx(
     tx: TxClient,
     householdId: number,
-    participantId: number,
+    personId: number,
 ): Promise<RemoveLeadResult> {
     await lockLiveHouseholds(tx, [householdId]);
 
     const person = await tx.person.findUnique({
-        where: { id: participantId },
+        where: { id: personId },
         select: { isHouseholdLead: true, householdId: true },
     });
     if (person && person.householdId !== householdId) {
-        throw new HouseholdLeadMismatchError(householdId, participantId);
+        throw new HouseholdLeadMismatchError(householdId, personId);
     }
     if (!person?.isHouseholdLead) return { removed: false, reason: "not_lead" };
 
     const count = await tx.person.count({ where: { ...householdLeadsWhere(householdId) } });
     if (count <= 1) return { removed: false, reason: "last_lead" };
 
-    await tx.person.update({ where: { id: participantId }, data: { isHouseholdLead: false } });
+    await tx.person.update({ where: { id: personId }, data: { isHouseholdLead: false } });
     return { removed: true };
 }
 
@@ -286,7 +286,7 @@ async function removeHouseholdLeadTx(
 export async function removeHouseholdLead(
     db: DbClient,
     householdId: number,
-    participantId: number,
+    personId: number,
 ): Promise<RemoveLeadResult> {
-    return withTx(db, (tx) => removeHouseholdLeadTx(tx, householdId, participantId));
+    return withTx(db, (tx) => removeHouseholdLeadTx(tx, householdId, personId));
 }

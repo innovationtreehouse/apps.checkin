@@ -139,7 +139,7 @@ describe('household contact rows', () => {
 });
 
 describe(RENEWAL, () => {
-    const due = { renewalDue: true, dueDate: '2027-01-01', notRenewing: false };
+    const due = { renewalDue: true, dueDate: '2027-01-01', wasDue: false, notRenewing: false };
 
     it('lets a household lead read the banner state', async () => {
         const { res } = await call(RENEWAL, { householdId: 7, householdLead: true }, { RenewalStatus: due });
@@ -153,7 +153,7 @@ describe(RENEWAL, () => {
     ] as const)('keeps the renewal flags from %s', async (_who, claims) => {
         const { res } = await call(RENEWAL, claims, { RenewalStatus: due });
         expect(res.status).toBe(200);
-        expect(await res.json()).toEqual({ dueDate: due.dueDate });
+        expect(await res.json()).toEqual({ dueDate: due.dueDate, wasDue: due.wasDue });
     });
 
     it('401s a signed-out caller', async () => {
@@ -175,6 +175,7 @@ describe(RENEWAL, () => {
 
     it('keeps the renewal flags at their source tiers', () => {
         expect(tierOf('RenewalStatus', 'renewalDue')).toBe(tierOf('OrgMembershipProcess', 'status'));
+        expect(tierOf('RenewalStatus', 'wasDue')).toBe(tierOf('RenewalStatus', 'dueDate'));
         expect(tierOf('RenewalStatus', 'notRenewing')).toBe(tierOf('OrgMembership', 'notRenewingYear'));
     });
 });

@@ -60,7 +60,7 @@ const HOUSEHOLD = 10;
 function patchPromotion() {
     return PATCH(new Request("http://localhost/api/household/member", {
         method: "PATCH",
-        body: JSON.stringify({ participantId: OTHER, phone: "5125551234", isLead: true }),
+        body: JSON.stringify({ personId: OTHER, phone: "5125551234", isLead: true }),
     }) as unknown as NextRequest);
 }
 

@@ -29,6 +29,7 @@ jest.mock('next-auth/next', () => ({
 
 jest.mock('@/lib/notifications', () => ({
     sendNotification: jest.fn(),
+    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
 }));
 
 jest.mock('@/lib/shopify/stock', () => ({
@@ -226,7 +227,7 @@ describe('Full Program Signup Integration Flow', () => {
 
         const enrollReq = new Request(`http://localhost/api/programs/${programId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: childParticipantId }),
+            body: JSON.stringify({ personId: childParticipantId }),
         });
         const enrollRes = await EnrollParticipant(enrollReq as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(programId) }) });
         expect(enrollRes.status).toBe(200);
@@ -292,7 +293,7 @@ describe('Full Program Signup Integration Flow', () => {
 
         const enrollReq = new Request(`http://localhost/api/programs/${programId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: childParticipantId }),
+            body: JSON.stringify({ personId: childParticipantId }),
         });
         const enrollRes = await EnrollParticipant(enrollReq as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(programId) }) });
         expect(enrollRes.status).toBe(403);

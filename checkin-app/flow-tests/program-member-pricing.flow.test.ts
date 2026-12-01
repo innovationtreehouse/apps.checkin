@@ -66,14 +66,14 @@ describe("flow: program purchase with member pricing", () => {
 
         const nonMemberDiscount = await api<DiscountCode>(nonMember, `/api/programs/${programId}/discount-code`, {
             method: "POST",
-            body: JSON.stringify({ participantIds: [nonMember.personaId] }),
+            body: JSON.stringify({ personIds: [nonMember.personaId] }),
         });
         expect(nonMemberDiscount.status).toBe(200);
         expect(nonMemberDiscount.json.code).toBeNull();
 
         const enroll = await api<Enrollment>(member, `/api/programs/${programId}/participants`, {
             method: "POST",
-            body: JSON.stringify({ participantId: memberId }),
+            body: JSON.stringify({ personId: memberId }),
         });
         expect(enroll.status).toBe(200);
         expect(enroll.json.enrollment.status).toBe("PENDING");
@@ -81,13 +81,13 @@ describe("flow: program purchase with member pricing", () => {
         // One order pays for one household.
         const mixed = await api<DiscountCode>(member, `/api/programs/${programId}/discount-code`, {
             method: "POST",
-            body: JSON.stringify({ participantIds: [memberId, nonMember.personaId] }),
+            body: JSON.stringify({ personIds: [memberId, nonMember.personaId] }),
         });
         expect(mixed.status).toBe(400);
 
         const memberDiscount = await api<DiscountCode>(member, `/api/programs/${programId}/discount-code`, {
             method: "POST",
-            body: JSON.stringify({ participantIds: [memberId] }),
+            body: JSON.stringify({ personIds: [memberId] }),
         });
         expect(memberDiscount.status).toBe(200);
         expect(memberDiscount.json.code).toEqual(expect.stringMatching(new RegExp(`^PRG${programId}-H\\d+-`)));
@@ -95,7 +95,7 @@ describe("flow: program purchase with member pricing", () => {
 
         const paid = await api<OrdersPaid>(member, "/api/dev/shopify/orders-paid", {
             method: "POST",
-            body: JSON.stringify({ programId, participantIds: [memberId] }),
+            body: JSON.stringify({ programId, personIds: [memberId] }),
         });
         expect(paid.status).toBe(200);
         expect(paid.json.ok).toBe(true);

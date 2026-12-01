@@ -35,7 +35,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 async function post(programId: number, participantIds: number[]) {
     const req = new Request(`http://localhost:4000/api/programs/${programId}/discount-code`, {
         method: 'POST',
-        body: JSON.stringify({ participantIds }),
+        body: JSON.stringify({ personIds: participantIds }),
         // CHECKIN_ENV=local also arms the keyless-kiosk fallback in
         // authenticateRequest, which hijacks any cookie-less request as kiosk
         // (403) before the session gate runs — see programsIdAPI's Shopify block.
@@ -276,7 +276,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         expect(mintSpy).not.toHaveBeenCalled();
     });
 
-    it('refuses a checkout without participantIds', async () => {
+    it('refuses a checkout without personIds', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: settledPersonId } });
         const res = await post(coveredProgramId, []);
         expect(res.status).toBe(400);

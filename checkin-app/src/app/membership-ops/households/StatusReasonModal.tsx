@@ -8,20 +8,20 @@ export type PendingStatusAction = { householdId: number; action: StatusAction };
 const COPY: Record<StatusAction, { title: string; body: string; confirm: string; color?: string; placeholder: string }> = {
   deny: {
     title: "Deny Membership",
-    body: "Deny membership for this household? Every member will be unable to log in.",
+    body: "Deny membership for this household? Every household member will be unable to log in.",
     confirm: "Deny Membership",
     color: "red",
     placeholder: "Why is this household being denied?",
   },
   restore: {
     title: "Restore Access",
-    body: "Restore this household? Its members can log in again, with no membership.",
+    body: "Restore this household? Its household members can log in again, with no membership.",
     confirm: "Restore Access",
     placeholder: "Why is this household being restored?",
   },
   revoke: {
     title: "Revoke Membership",
-    body: "Revoke this household's membership? Its members lose membership privileges.",
+    body: "Revoke this household's membership? Its household members lose Treehouse Member privileges.",
     confirm: "Revoke Membership",
     color: "red",
     placeholder: "Why is this membership being revoked?",

@@ -216,7 +216,7 @@ async function cancelEvents(tx: TxClient, ctx: EventEditContext, events: Event[]
 }
 
 export interface AttendanceCorrection {
-    participantId?: unknown;
+    personId?: unknown;
     status?: unknown;
     arrivedAt?: string;
     departedAt?: string;
@@ -229,7 +229,7 @@ export interface AttendanceCorrection {
  */
 export async function manualEditAttendance(
     ctx: EventEditContext,
-    { participantId, status, arrivedAt, departedAt }: AttendanceCorrection,
+    { personId, status, arrivedAt, departedAt }: AttendanceCorrection,
 ): Promise<EventEditResult<Record<string, never>>> {
     const { event, actorId: userId } = ctx;
     const eventId = event.id;
@@ -237,7 +237,7 @@ export async function manualEditAttendance(
         return refuse("forbidden", "Forbidden: Not authorized to edit attendance");
     }
 
-    if (!participantId || !status) {
+    if (!personId || !status) {
         return refuse("invalid", "Missing required fields");
     }
 
@@ -246,7 +246,7 @@ export async function manualEditAttendance(
     // presence record for anyone in the system (see attendance POST). A
     // program-less event is reachable only by admin/board (lead/core-vol
     // authz above requires a program), so there is no IDOR to guard there.
-    const targetId = Number(participantId);
+    const targetId = Number(personId);
     if (event.programId != null) {
         const [enrolled, volunteering] = await Promise.all([
             // Someone who has withdrawn stays correctable for sessions that started before they left.

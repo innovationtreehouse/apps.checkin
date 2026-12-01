@@ -68,8 +68,8 @@ async function requestMerge(page: Page, keptEmail: string, mergedEmail: string):
   const kept = await persona(keptEmail);
   const merged = await persona(mergedEmail);
   await page.goto("/membership-ops/participants/merge");
-  await pickPerson(page, "Participant 1", kept.id);
-  await pickPerson(page, "Participant 2", merged.id);
+  await pickPerson(page, "Person 1", kept.id);
+  await pickPerson(page, "Person 2", merged.id);
   await expect(card(page, "Keep and augment")).toContainText(`(ID: ${kept.id})`);
   await page.getByRole("button", { name: "Proceed to Preview" }).click();
 

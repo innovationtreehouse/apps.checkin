@@ -60,11 +60,11 @@ export default function ParticipantEventsDashboard() {
     if (status === "unauthenticated") router.push('/');
   }, [status, router]);
 
-  const handleRSVP = async (eventId: number, participantId: number, newStatus: RsvpStatus) => {
+  const handleRSVP = async (eventId: number, personId: number, newStatus: RsvpStatus) => {
     const setRsvp = (rsvp: RsvpStatus | null) => setEvents(prev => prev.map(ev =>
-      ev.id === eventId && ev.participant.id === participantId ? { ...ev, rsvp } : ev
+      ev.id === eventId && ev.participant.id === personId ? { ...ev, rsvp } : ev
     ));
-    const previous = events.find(ev => ev.id === eventId && ev.participant.id === participantId)?.rsvp ?? null;
+    const previous = events.find(ev => ev.id === eventId && ev.participant.id === personId)?.rsvp ?? null;
 
     // Optimistic update — only the targeted member's card.
     setRsvp(newStatus);
@@ -73,7 +73,7 @@ export default function ParticipantEventsDashboard() {
     try {
       await api(`/api/events/${eventId}/rsvp`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: newStatus, participantId })
+        body: JSON.stringify({ status: newStatus, personId })
       });
     } catch (e) {
       setRsvp(previous);
@@ -147,7 +147,7 @@ export default function ParticipantEventsDashboard() {
                     {rows.map((member) => (
                       <div key={member.participant.id}>
                         {labelMembers ? (
-                          <Badge variant="light" mb={4}>{member.participant.name ?? 'Member'}</Badge>
+                          <Badge variant="light" mb={4}>{member.participant.name ?? 'Household member'}</Badge>
                         ) : (
                           <Text size="sm" c="dimmed" mb={4}>RSVP Status:</Text>
                         )}

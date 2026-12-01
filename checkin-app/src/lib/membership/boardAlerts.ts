@@ -1,14 +1,14 @@
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
-import { emailList } from "@/lib/emailRecipients";
+import { emailListDecision } from "@/lib/emailOutbox";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
 import { leadMembersWhere } from "@/lib/household/leads";
 import { isYouth } from "@/lib/time";
 
 /**
- * Board-facing membership email alerts. Kept dependency-light (prisma plus the
- * emailRecipients helper) so both the review path
+ * Board-facing membership email alerts, each sent through the email outbox, so a failed one is a
+ * stuck item on the Problems list. Kept dependency-light (prisma plus the outbox) so both the review path
  * (review.ts) and the payment path (payment.ts) can fire them without an import
  * cycle.
  */
@@ -21,7 +21,7 @@ import { isYouth } from "@/lib/time";
  * automatically.)
  */
 export async function notifyBoardPaidReject(processId: number): Promise<void> {
-    await emailList("board", "board.paidReject", {
+    await emailListDecision("board", "board.paidReject", {
         processId: String(processId),
         actionLink: `${config.baseUrl()}/membership-ops/applications`,
     });
@@ -32,7 +32,7 @@ export async function notifyBoardPaidReject(processId: number): Promise<void> {
  * application is now stuck, waiting on a Retry from System Status. Ids only. Never throws.
  */
 export async function notifyBoardSettleStuck(processId: number): Promise<void> {
-    await emailList("board", "board.bgSettleStuck", {
+    await emailListDecision("board", "board.bgSettleStuck", {
         processId: String(processId),
         actionLink: `${config.baseUrl()}/system-status/health`,
     });
@@ -55,7 +55,7 @@ export async function notifyBoardCheckRejected(reviewId: number): Promise<void> 
     });
     const person = review?.subjectPerson;
     if (!person) return;
-    await emailList("board", "board.checkRejected", {
+    await emailListDecision("board", "board.checkRejected", {
         personName: person.name,
         householdName: person.household.name,
         reviewId: String(reviewId),
@@ -84,7 +84,7 @@ export async function notifyBoardOfYouthLeads(before: { id: number; dateOfBirth:
         return;
     }
     for (const lead of leads.filter((p) => isYouth(p.dateOfBirth, today))) {
-        await emailList("board", "board.youthHouseholdLead", {
+        await emailListDecision("board", "board.youthHouseholdLead", {
             personName: lead.name,
             householdName: lead.household.name,
             actionLink: `${config.baseUrl()}/membership-ops/households/${lead.household.id}`,
@@ -120,7 +120,7 @@ const EXCEPTION_BLURB: Record<string, string> = {
  * dashboard + the red-dot count only, so a routine refund doesn't put mail in five
  * inboxes. The reconciler that raises these runs once daily, so the dashboard is
  * itself effectively a daily digest — a separate WARN digest email would just be
- * the same list, pushed. Never throws — email failures are swallowed.
+ * the same list, pushed. Never throws: a failed send is a stuck item on the Problems list.
  */
 export async function notifyBoardPaymentException(
     kind: string,
@@ -128,7 +128,7 @@ export async function notifyBoardPaymentException(
     exceptionId: number,
 ): Promise<void> {
     if (severity !== "CRITICAL") return; // WARN → dashboard + red-dot only.
-    await emailList("board", "board.paymentException", {
+    await emailListDecision("board", "board.paymentException", {
         kind,
         blurb: EXCEPTION_BLURB[kind] ?? "a payment problem was detected",
         exceptionId: String(exceptionId),
