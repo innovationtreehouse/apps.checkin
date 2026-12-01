@@ -1,8 +1,6 @@
-import { NextResponse } from "next/server";
 import { leadMembersWhere } from "@/lib/household/leads";
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
-import { withAuth } from "@/lib/auth";
 import { bgThresholdForYear, liveMembershipYear } from "@/lib/membership/renewal";
 import { membershipYearStart } from "@/lib/programYear";
 import { disputingReviews, householdCheckStandings, householdQualifies, loadCheckReviews } from "@/lib/membership/checkStanding";
@@ -15,6 +13,8 @@ import { LIVE_VISIT } from "@/lib/visit/filters";
 import { bgObligatedWhere, ENROLLED_PARTICIPANT, recentProgramWhere } from "@/lib/person/filters";
 import { positionHolders } from "@/lib/membership/positionHolders";
 import { upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
+import { logBackendError } from "@/lib/logger";
+import { handler, ApiResponseError } from "@/security/handler";
 
 export const dynamic = "force-dynamic";
 
@@ -74,7 +74,16 @@ function mergeSourceIdentities(s: { mergedArchive: { fromId: number; snapshot: u
  *                             record's date. A standing list: it is how the board
  *                             spots a merge of two different people.
  */
-export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (req) => {
+export const GET = handler("GET /api/membership-audit/compliance", async ({ req }) => {
+    try {
+        return { CompliancePage: await complianceAnswer(req) };
+    } catch (error) {
+        await logBackendError(error, "GET /api/membership-audit/compliance");
+        throw new ApiResponseError(500, "Internal Server Error");
+    }
+});
+
+async function complianceAnswer(req: Request) {
     const now = new Date();
     const today = await orgToday(now);
     const sinceParam = new URL(req.url).searchParams.get("bgClearedSince");
@@ -431,7 +440,7 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
     const upcomingLapses = await upcomingCheckLapses(settings, today);
 
     if (reasons.size === 0) {
-        return NextResponse.json({ households: [], peopleNeedingBgCheck, peopleMissingDob, peopleWithDisputedCheck, positionHolders: positionHolderRows, upcomingLapses, blanketStamped, mergeInheritedBgChecks, ...agreementLists });
+        return { households: [], peopleNeedingBgCheck, peopleMissingDob, peopleWithDisputedCheck, positionHolders: positionHolderRows, upcomingLapses, blanketStamped, mergeInheritedBgChecks, ...agreementLists };
     }
 
     const households = await prisma.household.findMany({
@@ -469,5 +478,5 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         };
     });
 
-    return NextResponse.json({ households: result, peopleNeedingBgCheck, peopleMissingDob, peopleWithDisputedCheck, positionHolders: positionHolderRows, upcomingLapses, blanketStamped, mergeInheritedBgChecks, ...agreementLists });
-});
+    return { households: result, peopleNeedingBgCheck, peopleMissingDob, peopleWithDisputedCheck, positionHolders: positionHolderRows, upcomingLapses, blanketStamped, mergeInheritedBgChecks, ...agreementLists };
+}

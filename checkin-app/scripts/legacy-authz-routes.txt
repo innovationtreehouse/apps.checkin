@@ -57,7 +57,6 @@ DELETE /api/household/lead
 PATCH /api/household/member
 PATCH /api/household/settings
 GET /api/kioskdisplay/certifications
-GET /api/membership-audit/compliance
 POST /api/membership-audit/person-bg
 POST /api/membership-ops/applications/archive
 POST /api/membership-ops/applications/certify-payment
