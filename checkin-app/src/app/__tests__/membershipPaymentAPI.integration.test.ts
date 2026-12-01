@@ -318,6 +318,7 @@ describe('Membership payment API', () => {
         expect(auditRows).toBe(1);
         // The welcome email goes through the email outbox.
         const welcomes = { templateKey: 'membership.welcome', recipient: `concurrent-${TAG}@example.com` };
+        expect(await prisma.emailOutbox.count({ where: { ...welcomes, status: 'SENT' } })).toBe(1);
         expect(await prisma.emailOutbox.count({ where: welcomes })).toBe(1);
         await prisma.emailOutbox.deleteMany({ where: welcomes });
 

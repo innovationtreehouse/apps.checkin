@@ -101,7 +101,7 @@ describe('a refunded order never activates a program place', () => {
         expect(raised).toEqual([expect.objectContaining({ kind: 'REVERSED_BEFORE_ACTIVATION', severity: 'CRITICAL', status: 'OPEN', programId, personId: child })]);
         // The Board's payment-problem email goes through the email outbox.
         const alerts = { templateKey: 'board.paymentException', html: { contains: `#${raised[0].id})` } };
-        expect(await prisma.emailOutbox.count({ where: alerts })).toBe(1);
+        expect(await prisma.emailOutbox.count({ where: { ...alerts, status: 'SENT' } })).toBe(1);
         await prisma.emailOutbox.deleteMany({ where: alerts });
         expect(mockAdjust).toHaveBeenCalledTimes(1);
         expect(mockAdjust).toHaveBeenCalledWith({ id: programId, shopifyVariantId: VARIANT }, -1, 'refund-before-activation', { deferred: true });

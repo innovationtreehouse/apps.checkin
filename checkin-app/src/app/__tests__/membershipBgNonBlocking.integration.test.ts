@@ -250,7 +250,7 @@ describe('background check is non-blocking', () => {
         expect(await membershipStatusOf(orgMembershipId)).toBe('NONE');
         // The Board is alerted for a refund, through the email outbox.
         const alerts = { templateKey: 'board.paidReject', html: { contains: `#${processId})` } };
-        expect(await prisma.emailOutbox.count({ where: alerts })).toBe(1);
+        expect(await prisma.emailOutbox.count({ where: { ...alerts, status: 'SENT' } })).toBe(1);
 
         // Webhook retry is idempotent: paidAt unchanged, no second alert.
         const firstPaidAt = proc?.paidAt?.getTime();
