@@ -56,7 +56,7 @@ function giftLineStore(tx: DbOrTx, orgId: string, gift: Gift, actor: Actor): Cap
         ...entityOf(gift),
         eventType: step === "designated" ? "IN_KIND_CAPITAL_DESIGNATED" : "IN_KIND_CAPITAL_PERIOD_SET",
         ...actor,
-        payload: { lineId: line.id, isCapital: line.isCapital, ownerId: line.budgetOwnerId, depreciationYears: line.depreciationYears },
+        payload: { lineId: line.id, isCapital: line.isCapital, budgetOwnerId: line.budgetOwnerId, depreciationYears: line.depreciationYears },
       });
     },
     async afterStep() {},
