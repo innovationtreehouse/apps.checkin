@@ -160,7 +160,8 @@ export async function getIntakeState(userId: number) {
         membershipLapsed,
         mayOpenRenewal: isLead && !!offer?.openable,
         renewalNotOpenNotice: offer?.notOpenNotice ?? null,
-        process: process ? { id: process.id, kind: process.kind, status: process.status, isPaymentPlanRequested: process.isPaymentPlanRequested } : null,
+        // Whether the household asked for a scholarship or payment plan is for its leads only.
+        process: process ? { id: process.id, kind: process.kind, status: process.status, ...(isLead ? { isPaymentPlanRequested: process.isPaymentPlanRequested } : {}) } : null,
         external,
         personAgreement: ownAgreement ? { id: ownAgreement.id, started: !!ownAgreement.zohoEnvelopeId } : null,
         ownBackgroundCheck,
