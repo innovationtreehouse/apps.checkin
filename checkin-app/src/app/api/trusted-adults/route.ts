@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
-import { createTrustedAdult, TrustedAdultError } from "@/lib/trusted-adult/service";
+import { assertHouseholdLead, createTrustedAdult, TrustedAdultError } from "@/lib/trusted-adult/service";
 import { apiError } from "@/lib/api-response";
 import { trustedAdultErrorResponse } from "@/lib/domainErrorResponse";
 
@@ -17,7 +17,7 @@ interface Body {
 }
 
 /**
- * POST /api/trusted-adults — a signed-in member discloses a trusted adult for their own household.
+ * POST /api/trusted-adults — a household lead discloses a trusted adult for their own household.
  */
 export const POST = withAuth({}, async (req, auth) => {
     let body: Body;
@@ -36,6 +36,7 @@ export const POST = withAuth({}, async (req, auth) => {
     }
 
     try {
+        await assertHouseholdLead(householdId, auth.user.id);
         const ta = await createTrustedAdult({
             householdId,
             trustedAdultPersonId: body.trustedAdultPersonId ?? null,
