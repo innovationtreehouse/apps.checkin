@@ -47,8 +47,8 @@ Every change to a Gmail mailbox gets a **history ID**, a number that only grows.
 new email, a label added, a message read: each is a history record with its own ID.
 `users.history.list` takes a `startHistoryId` and returns the records after it,
 oldest first, in pages, together with the mailbox's current history ID. With
-`historyTypes=messageAdded`, a record lists the messages it added, each with its
-ID and the labels the record carries. It is a read, allowed under `gmail.readonly`.
+`historyTypes=messageAdded,labelRemoved`, a record lists the messages it added, and
+the messages it took a label off, each with its ID and the labels the record carries. It is a read, allowed under `gmail.readonly`.
 
 Gmail keeps history for a limited time, usually about a week and sometimes less. A
 `startHistoryId` older than that gets a 404, and the caller must find its place
@@ -74,7 +74,7 @@ A new table, `receipt_mail_checkpoint`, in the receipt library's database:
 | `mailboxAddress` | text | `pii` | The mailbox this checkpoint belongs to, lowercased |
 | `historyId` | text | `internal` | The checkpoint: the last history record fully taken in, or the mailbox's position when a run drained the history |
 | `updatedAt` | timestamp | `internal` | When `historyId` last moved |
-| `backlog` | int, nullable | `internal` | Messages left in the history after the checkpoint at the end of the last run; null when the run couldn't count them |
+| `backlog` | int, nullable | `internal` | Mail not yet taken in at the end of the last run: messages in the history after the checkpoint, plus messages waiting in the retry ledger; null when the run couldn't count the history |
 | `backlogExact` | boolean | `internal` | False when the count stopped short and `backlog` is a lower bound |
 
 Primary key `(orgId, mailboxAddress)`. The key includes the address because a history
@@ -125,12 +125,12 @@ A mail run keeps today's order. Only its listing and capture step changes:
 ```
 checkpoint = row for (org, mailbox)
 if no row:                  run the windowed sweep, reason "first run"; stop
-pages = history.list(startHistoryId = checkpoint, historyTypes = messageAdded)
+pages = history.list(startHistoryId = checkpoint, historyTypes = messageAdded, labelRemoved)
 if Gmail answers 404, or 400 naming the start ID:
                             run the windowed sweep, reason "expired"; stop
 for each record, oldest first:
     if out of time, or out of the raw-byte budget: stop, the checkpoint stays here
-    for each message the record added:
+    for each message the record added, or took SPAM or TRASH off:
         skip it if its labels include SENT, DRAFT, SPAM or TRASH
         skip it if the ledger already has it (captured, finished, or waiting to retry)
         capture it: fetch raw, store the copy, insert its ReceiptMailMessage row
@@ -152,13 +152,19 @@ The rules this follows:
   stopped part-way through a record reads that record again next time, and the
   ledger skips the messages it already took.
 - **Only a run that drains the history moves the checkpoint to the mailbox's current
-  history ID.** That skips records added after the last `messageAdded` record (a
-  message read, a label changed), which hold nothing to take in.
+  history ID.** That skips the records after the last one the run handled, such as a
+  message being read, which hold nothing to take in.
 - **Filtering matches today's query.** Today's query is `-in:sent -in:drafts`, and
   Gmail's search leaves out Spam and Trash by default. The history has no query, so
   the run skips a message whose record carries the `SENT`, `DRAFT`, `SPAM` or `TRASH`
   label. It doesn't filter on `INBOX`, as today's query doesn't: mail a filter
   archives on arrival still counts.
+- **Mail moved out of Spam or Trash counts as mail arriving.** Gmail records the move
+  as a label removed, not a message added, so the run also reads records that take
+  `SPAM` or `TRASH` off a message, and treats that message as new mail. The same label
+  filter applies to it, and the ledger skips it if it was already taken in. *Example:*
+  a supplier's receipt lands in Spam on the 3rd, and finance moves it to the inbox on
+  the 5th. The run on the 6th takes it in.
 - **Gmail's own rules about where the history starts don't matter.** Whether the
   first record returned is the start ID itself or the one after it, the ledger skips
   anything already taken.
@@ -184,6 +190,8 @@ being read and labelled, so the mailbox's current ID is `1650`.
 | Day 4 | `1300` | 100 | time budget | `1400` | 3 | 0 |
 | Day 5 | `1400` | 3 | drained | mailbox's current ID, e.g. `1760` | 0 | 0 |
 
+No capture fails in this example, so the retry ledger adds nothing to the backlog.
+
 Every message is captured within five days, each run starts where the last one
 stopped, and no message comes near the 30-day edge. A finance catch-up run (10
 minutes) on Day 1 would capture the whole burst in one go, from the same checkpoint.
@@ -197,12 +205,20 @@ Whether Day 1 raises the backlog alert is [Q2](#open-questions).
 
 ### Counting the backlog
 
-After a run stops early, it goes on reading history pages (no fetches) within its
-end-of-run time and counts the messages that pass the label filter and aren't in
-the ledger. That count is `backlog`. If the end-of-run time runs out first, `backlog`
-is what it counted so far and `backlogExact` is false. A run that drained the
-history writes 0. A run that couldn't read the history at all writes null and leaves
-the previous figure in the run summary for comparison.
+The backlog is mail not yet taken in, in two parts:
+
+- **History not yet read.** After a run stops early, it goes on reading history pages
+  (no fetches) within its end-of-run time and counts the messages that pass the label
+  filter and aren't in the ledger. If the end-of-run time runs out first, this part is
+  what it counted so far and `backlogExact` is false. A run that drained the history
+  counts 0.
+- **The retry ledger.** `ReceiptMailAtRisk` rows still being retried: not given up for a
+  404 or the 30-day bound.
+
+`backlog` is their sum. A run that couldn't read the history at all writes null and
+leaves the previous figure in place for comparison. *Example:* a fallback sweep reaches
+100 of 400 messages and leaves 300 at-risk rows. The checkpoint is set to `H` and no
+history is waiting, but the backlog is 300.
 
 The count also feeds the run summary the mail page shows: the summary's `unread`
 includes it, so "more waiting" and finance's catch-up button keep working as they do
@@ -251,9 +267,10 @@ next run reads it from the history. Mail both listed by the sweep and in the his
 after `H` is skipped by the ledger. If the listing fails, the checkpoint stays as
 it was, the run counts as failed, and the next run tries the fallback again.
 
-A **first run** (no row for this mailbox, as on the first run after deploy) runs the
-same sweep and writes the row, without raising `history_expired`, since no history
-expired. See [Q5](#open-questions).
+A **first run** (no row for this mailbox: the first run after deploy, or after the
+environment is pointed at another mailbox) runs the same sweep and writes the row. It
+is not a failure, so it raises no `history_expired` alert. It logs one line saying the
+mailbox's checkpoint was started from a 30-day sweep.
 
 Gmail keeps history for about a week and the sweep covers 30 days, so a cron outage
 up to about a week resumes from the history, and one up to 30 days loses no mail
@@ -269,7 +286,7 @@ lists everything on the Problems list. Neither closes on its own.
 |---|---|---|---|
 | Failed run | The mail step returns `listing_failed`: the history, or the fallback's listing, couldn't be read, or an outside call passed its deadline. The run counts as a failure in the cron result | Today's failed-job line for the daily run (unchanged) | When a later daily run succeeds (unchanged) |
 | History expired | A run used the fallback because the checkpoint had expired | "Receipt mail: Gmail no longer had the mailbox's change history from {checkpoint's date}, so the last 30 days were read again instead. Mail older than 30 days that was never taken in can't be recovered." | When a person dismisses it |
-| Backlog growing | A run ended with `backlog` greater than the previous run's `backlog` | "Receipt mail: {N} emails are waiting to be taken in, up from {M} after the last run. Run a catch-up from the mail page, or check the daily run is finishing." (`{N}` reads "at least {N}" when the count stopped short) | When a person dismisses it (see [Q4](#open-questions)) |
+| Backlog growing | A run ended with `backlog` greater than the previous run's `backlog` | "Receipt mail: {N} emails are waiting to be taken in, up from {M} after the last run. Run a catch-up from the mail page, or check the daily run is finishing." (`{N}` reads "at least {N}" when the count stopped short) | When a person dismisses it, even once the backlog is back to 0 |
 
 **Where the lines come from.** History expired and backlog growing are Problems items
 built from undismissed `receipt_mail_intake_alert` rows, by the receipt library's
@@ -291,7 +308,7 @@ scope. What changes is wording that describes how the app reads:
 |---|---|---|
 | `docs/architecture/RECEIPT.md`, Mail | "reads one Gmail mailbox with a read-only token. The app never labels, moves or deletes mail." | Unchanged |
 | `docs/architecture/RECEIPT.md`, run step 2 | "List the last 30 days, with no stored cursor." | Read the history after the stored checkpoint; the 30-day listing only as the first run and the fallback |
-| `checkin-app/src/security/registry.ts`, `gmail.read` | "List/get requests only: a date-window query string and message/attachment ids; no model data." | History, profile, list and get requests only: the stored history ID, a date-window query string and message ids. Tiers: [Q6](#open-questions) |
+| `checkin-app/src/security/registry.ts`, `gmail.read` | "List/get requests only: a date-window query string and message/attachment ids; no model data." `tiers: []` | History, profile, list and get requests only: the stored history ID (`internal`), a date-window query string and message ids. `tiers: ['internal']`, because the surface sends an `internal` field |
 | `MailboxReader` in the receipt contract | `listRecent` and `getRaw` | Adds `history(startId, pageToken)` and `currentHistoryId()`; both read-only |
 
 The egress allowlist needs no change: the host is still `gmail.googleapis.com`.
@@ -315,7 +332,7 @@ One PR each, merged in this order. Steps 2–4 change no behaviour on their own.
 
 | Step | PR | Contains |
 |---|---|---|
-| 1 | Boundary | The `gmail.read` registry comment (and tiers, per Q6). Ships alone, as a boundary change |
+| 1 | Boundary | The `gmail.read` registry comment and its tiers, `['internal']`. Ships alone, as a boundary change |
 | 2 | Schema | The two tables, their `@sensitivity` annotations, the migration and the regenerated classifications. Nothing reads them yet |
 | 3 | Reader | `history()` and `currentHistoryId()` in `packages/receipt/src/lib/gmail.ts`, with the contract change and unit tests. Nothing calls them yet |
 | 4 | Alerts | The two Problems items from `receipt_mail_intake_alert`, with dismiss. They read rows nothing writes yet, so they show nothing until step 5 |
@@ -326,16 +343,17 @@ has it.
 
 ## Open questions
 
-These need an owner decision before step 5 is built. Numbers are fixed IDs.
+Numbers are fixed IDs. Q2 needs an owner decision before step 5 is built; the rest
+are decided, and the design above follows them.
 
-| # | Question |
-|---|---|
-| Q1 | **Mail moved out of Spam or Trash.** A receipt delivered to Spam is skipped when it arrives. Today, if someone moves it to the inbox within 30 days, the next listing finds it. The history records that move as a label removed, not a message added, so this design would never see it. Should the run also read `labelRemoved` records that take `SPAM` or `TRASH` off a message, and treat that message as new? *Example:* a supplier's receipt lands in Spam on the 3rd; finance moves it to the inbox on the 5th. Yes: it's taken in on the 6th's run. No: it's never taken in, and finance forwards it again or uploads it. |
-| Q2 | **What counts as "growing".** As written, the alert fires when a run ends with more waiting than the last run. In the example, Day 1 (0 → 300) raises it, and Days 2–4 don't. Is one increase enough, or should it take two runs in a row? *With two:* a one-off burst like the example never alerts, and an alert means a run can't keep up with arrivals (say 50 → 80 → 120). |
-| Q3 | **Does the backlog include mail waiting in the retry ledger?** As written, the backlog counts only history after the checkpoint, as decision 7 says. *Example:* a fallback sweep reaches 100 of 400 messages and leaves 300 at-risk rows. The checkpoint is set to `H`, so the backlog reads 0, though 300 messages wait. Should the backlog be history plus at-risk rows still being retried? |
-| Q4 | **Does the backlog alert clear itself?** As written, it stays until dismissed. *Example:* raised on Day 1, it is still on the Problems list on Day 6 when the backlog is 0, until someone dismisses it. Alternative: it clears itself once a run ends with a backlog of 0. |
-| Q5 | **First run.** As written, the first run after deploy, or after a mailbox change, does the windowed sweep without raising "history expired". Confirm, or should it raise a line of its own ("Receipt mail started reading from Gmail's history")? |
-| Q6 | **Registry tiers for `gmail.read`.** The request now carries the stored `historyId`, an `internal` column, back to Gmail. It is Gmail's own number and says nothing about the org's data. Should the surface's tiers stay `[]`, with the comment naming the history ID, or become `['internal']`? |
+| # | Question | Status |
+|---|---|---|
+| Q1 | **Mail moved out of Spam or Trash.** The history records the move as a label removed, not a message added. Should the run read those records too? *Example:* a receipt lands in Spam on the 3rd and finance moves it to the inbox on the 5th. | **Decided** (coordinator ruling): yes. Taking `SPAM` or `TRASH` off a message counts as mail arriving, so nothing is lost. |
+| Q2 | **What counts as "growing".** As written, the alert fires when a run ends with more waiting than the last run. In the burst example, Day 1 (0 → 300) raises it, and Days 2–4 don't. Is one increase enough, or should it take two runs in a row? *With two:* a one-off burst like the example never alerts, and an alert means a run can't keep up with arrivals (say 50 → 80 → 120). | Open, with the owner. |
+| Q3 | **Does the backlog include mail waiting in the retry ledger?** *Example:* a fallback sweep reaches 100 of 400 messages and leaves 300 at-risk rows; counting history alone, the backlog reads 0. | **Decided** (coordinator ruling): yes. The backlog is mail not yet taken in: history after the checkpoint plus the retry ledger. |
+| Q4 | **Does the backlog alert clear itself?** *Example:* raised on Day 1, is it still listed on Day 6 when the backlog is 0? | **Decided** (coordinator ruling): it stays until someone dismisses it. Error chips never close on their own. |
+| Q5 | **First run.** Does the sweep after a deploy or a mailbox change raise an alert? | **Decided** (coordinator ruling): no. It isn't a failure, so it raises no "history expired" alert, and it is logged. |
+| Q6 | **Registry tiers for `gmail.read`.** The request now sends the stored `historyId`, an `internal` column. Should the tiers stay `[]` or become `['internal']`? | **Decided** (coordinator ruling): `['internal']`. The surface lists the tier of the field it sends, in the boundary step. |
 
 ## Alternatives considered
 
