@@ -43,7 +43,7 @@ might mislead, a schema note says what it holds.
 For members and families nothing changes. A household could only ever name its
 own trusted adults through a screen. After this, the API agrees: the Board and
 sysadmins lose an entry path that no screen used. Developers see corrected
-names. The cost is six small pull requests and no migration.
+names. The cost is five small pull requests and no migration.
 
 ## How a rename reaches the database
 
@@ -82,8 +82,8 @@ calendar-day fields: `dateOfBirth`, `memberSince` and `confirmationDeadline`.
 3. `Program.startAt`/`endAt`/`offSaleAt` stay as they are. The restructure's
    contract step drops them.
 
-**Blast radius.** A few readers: `lib/membership/positionHolders.ts`,
-`lib/person/merge/execute.ts`, the instance backfill and its integration tests.
+**Blast radius.** A few readers: `lib/membership/positionHolders.ts`, the instance
+backfill and its integration tests.
 
 **Release order.** One release. Old code never reads the instance dates, and
 the columns do not change.
@@ -160,10 +160,11 @@ hold it, but nothing writes it any more. There is no rename and no migration.
 
 **The route change.**
 
-- `api/trusted-adults/route.ts` drops the `householdId` body field, the
-  Board/sysadmin branch and its `isStaff` local. It always discloses for
-  `auth.user.householdId` with origin `SELF_DISCLOSED`. A request that names
-  another household is refused with 403, as a non-Board caller's is today.
+- `api/trusted-adults/route.ts` drops the Board/sysadmin branch and its
+  `isStaff` local. It always discloses for `auth.user.householdId` with origin
+  `SELF_DISCLOSED`. It still reads `householdId` from the body, but only to
+  refuse any value other than the caller's own household with 403, as it does
+  for a non-Board caller today.
   The route's note says the household discloses for itself.
 - `trusted-adult/service.ts`: the `origin` input narrows to
   `"SELF_DISCLOSED"`, or is removed so the service always writes the default.
