@@ -90,7 +90,7 @@ export const uploadedFileService = {
           ? await tx.transactionCommentRule.findMany({ where: { orgId, comment: { in: comments } } })
           : [];
       const ruleByComment = new Map(
-        rules.filter((r) => activeOwnerIds.has(r.ownerId)).map((r) => [r.comment, r]),
+        rules.filter((r) => activeOwnerIds.has(r.budgetOwnerId)).map((r) => [r.comment, r]),
       );
 
       const toInsert = [];
@@ -133,7 +133,7 @@ export const uploadedFileService = {
           donorLastName: row.donorLastName || null,
           donorComment: row.donorComment || null,
           isOrganizationalLevel: isAutoOrganizationalLevel(row.donorComment),
-          ...(rule ? { ownerId: rule.ownerId, ownerAssignedAt: now, ownerAssignedByUserId: userId } : {}),
+          ...(rule ? { budgetOwnerId: rule.budgetOwnerId, budgetOwnerAssignedAt: now, budgetOwnerAssignedByUserId: userId } : {}),
         });
       }
 
@@ -159,11 +159,11 @@ export const uploadedFileService = {
         toInsert.length > 0
           ? await tx.transaction.createManyAndReturn({
               data: toInsert,
-              select: { id: true, disbursementId: true, ownerId: true, donorComment: true },
+              select: { id: true, disbursementId: true, budgetOwnerId: true, donorComment: true },
             })
           : [];
       for (const t of inserted) {
-        const rule = t.ownerId !== null && t.donorComment ? ruleByComment.get(t.donorComment) : undefined;
+        const rule = t.budgetOwnerId !== null && t.donorComment ? ruleByComment.get(t.donorComment) : undefined;
         if (!rule) continue;
         await recordEvent(tx, {
           orgId,
@@ -174,7 +174,7 @@ export const uploadedFileService = {
           actorUserId: userId,
           actorUsername: username,
           correlationId,
-          payload: { ownerId: rule.ownerId, viaCommentRule: true, commentRuleId: rule.id },
+          payload: { ownerId: rule.budgetOwnerId, viaCommentRule: true, commentRuleId: rule.id },
         });
       }
 

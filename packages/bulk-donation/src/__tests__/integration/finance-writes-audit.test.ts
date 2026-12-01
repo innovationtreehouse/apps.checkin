@@ -34,7 +34,7 @@ async function onlyEvent() {
 describeDb("FINANCE writes are audited", () => {
   it("deleting a comment rule records COMMENT_RULE_DELETED without the donor comment", async () => {
     const rule = await db.transactionCommentRule.create({
-      data: { orgId, comment: "for the robotics team", ownerId: 9, createdByUserId: 1 },
+      data: { orgId, comment: "for the robotics team", budgetOwnerId: 9, createdByUserId: 1 },
     });
 
     await rules.deleteCommentRule({ req: req("DELETE"), params: { id: String(rule.id) } });

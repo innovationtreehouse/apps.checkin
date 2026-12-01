@@ -28,7 +28,7 @@ beforeEach(async () => {
 describeDb("concurrent successful processing", () => {
   it("produces exactly one disbursement event when many cycles race", async () => {
     const disbursementId = "race-success";
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, companyName: "Acme Corp" });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, companyName: "Acme Corp" });
     await makeAccountMapRule(orgId, { companyName: "Acme Corp" });
 
     // Fire five overlapping OWNER_ASSIGNED cycles.
@@ -56,7 +56,7 @@ describeDb("concurrent hold creation", () => {
   it("survives racing cycles and leaves exactly one pending hold per conflicting tx", async () => {
     const disbursementId = "race-hold";
     // No account map rule → every cycle lands on_hold.
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, companyName: "Unknown Corp" });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, companyName: "Unknown Corp" });
 
     const results = await Promise.allSettled(
       Array.from({ length: 5 }, () =>
@@ -91,7 +91,7 @@ describeDb("concurrent hold creation", () => {
 describeDb("concurrent resubmit + completion", () => {
   it("completes once when a resubmit races a duplicate resubmit", async () => {
     const disbursementId = "race-resubmit";
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, companyName: "Unknown Corp" });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, companyName: "Unknown Corp" });
 
     // First land it on_hold.
     await sendDisbursementEvent(orgId, disbursementId, { type: "OWNER_ASSIGNED", allReady: true });

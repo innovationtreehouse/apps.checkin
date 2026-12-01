@@ -124,20 +124,20 @@ model Transaction {
   donorComment           String?   @map("donor_comment")
 
   /// @sensitivity:internal
-  ownerId                Int?      @map("owner_id")
+  budgetOwnerId                Int?      @map("owner_id")
   /// @sensitivity:internal
-  ownerAssignedAt        DateTime? @map("owner_assigned_at")
+  budgetOwnerAssignedAt        DateTime? @map("owner_assigned_at")
   /// @sensitivity:internal
-  ownerAssignedByUserId  Int?      @map("owner_assigned_by_user_id")
+  budgetOwnerAssignedByUserId  Int?      @map("owner_assigned_by_user_id")
   /// @sensitivity:internal
-  isOrganizationalLevel  Boolean   @default(false) @map("is_organizational_level")
+  isOrganizationalLevel        Boolean   @default(false) @map("is_organizational_level")
   /// When finance released this fees-only row, its fee booked by hand in QuickBooks; null while unreleased.
   /// @sensitivity:internal
-  feeReleasedAt          DateTime? @map("fee_released_at")
+  feeReleasedAt                DateTime? @map("fee_released_at")
   /// @sensitivity:internal
-  feeReleasedByUserId    Int?      @map("fee_released_by_user_id")
+  feeReleasedByUserId          Int?      @map("fee_released_by_user_id")
   /// @sensitivity:internal
-  feeReleasedByName      String?   @map("fee_released_by_name")
+  feeReleasedByName            String?   @map("fee_released_by_name")
 
   disbursementHolds DisbursementHold[]
 
@@ -154,7 +154,7 @@ model TransactionCommentRule {
   /// @financeMark
   comment           String
   /// @sensitivity:internal
-  ownerId           Int      @map("owner_id")
+  budgetOwnerId     Int      @map("owner_id")
   /// @sensitivity:internal
   createdAt         DateTime @default(now()) @map("created_at")
   /// @sensitivity:internal

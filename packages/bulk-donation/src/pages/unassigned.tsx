@@ -20,7 +20,7 @@ export default function UnassignedPage() {
     act(
       () => api(`/transactions/${g.id}/owner`, {
         method: "PATCH",
-        body: JSON.stringify({ ownerId: Number(choice[g.id]), assignFutureMatchingComment: applyRule[g.id] ?? false }),
+        body: JSON.stringify({ budgetOwnerId: Number(choice[g.id]), assignFutureMatchingComment: applyRule[g.id] ?? false }),
       }),
       "Owner assigned",
       gifts.reload,
