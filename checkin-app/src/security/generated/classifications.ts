@@ -175,8 +175,6 @@ export const classifications = {
         devSigningTarget: 'internal',
         emailFromAddress: 'public',
         emailReplyToAddress: 'public',
-        scholarshipNotifyEmail: 'internal',
-        alertEmailAddress: 'internal',
         boardEmailAddress: 'internal',
         financeContactEmail: 'public',
         financeAlertEmailAddress: 'internal',

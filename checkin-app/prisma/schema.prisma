@@ -853,12 +853,11 @@ model BoardSettings {
   /// go to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
-  /// @deprecated Unread and unwritten; scholarship requests go to financeAlertEmailAddress.
+  /// Unused columns awaiting their drop. Hidden from the client so no code reads or
+  /// writes them before the columns go. @sensitivity:internal
+  scholarshipNotifyEmail     String? @ignore
   /// @sensitivity:internal
-  scholarshipNotifyEmail     String?
-  /// @deprecated Unread and unwritten; finance alerts go to financeAlertEmailAddress.
-  /// @sensitivity:internal
-  alertEmailAddress          String?
+  alertEmailAddress          String? @ignore
   /// The Board's group address. @sensitivity:internal
   boardEmailAddress          String?
   /// The address members see for finance questions. @sensitivity:public
