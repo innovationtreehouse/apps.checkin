@@ -121,6 +121,19 @@ describe('GET /api/facility/trends', () => {
         expect(await admitsKiosk(TRENDS)).toBe(false);
     });
 
+    it('passes the not-enrolled counts under their new names', async () => {
+        const { uniqueVolunteers, totalVolunteerHours, ...rest } = bucket;
+        const renamed = { ...rest, uniqueNotEnrolled: uniqueVolunteers, totalNotEnrolledHours: totalVolunteerHours };
+        const next = { buckets: [renamed], totals: { ...renamed, label: 'Total', periodStart: '' }, period: 'month' };
+        const { res } = await call(TRENDS, { isOperations: true }, { FacilityTrends: next });
+        expect(await res.json()).toEqual(next);
+    });
+
+    it('keeps each not-enrolled count at the tier of its old name', () => {
+        expect(tierOf('FacilityTrendBucket', 'uniqueNotEnrolled')).toBe(tierOf('FacilityTrendBucket', 'uniqueVolunteers'));
+        expect(tierOf('FacilityTrendBucket', 'totalNotEnrolledHours')).toBe(tierOf('FacilityTrendBucket', 'totalVolunteerHours'));
+    });
+
     it('drops a person id a bucket does not declare', async () => {
         const { res } = await call(TRENDS, { isOperations: true }, {
             FacilityTrends: { ...trends, buckets: [{ ...bucket, personIds: [3, 4] }] },

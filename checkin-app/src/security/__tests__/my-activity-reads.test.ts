@@ -223,6 +223,13 @@ describe(EVENTS, () => {
         expect(await res.json()).toEqual([row(99)]);
     });
 
+    it('passes the Program Leader flag under its new name', async () => {
+        const { isLead, ...rest } = row(5);
+        const renamed = { ...rest, isProgramLeader: isLead };
+        const { res } = await call(EVENTS, {}, { MyEventRow: [renamed] });
+        expect(await res.json()).toEqual([renamed]);
+    });
+
     it('grants nothing above public', () => {
         expect(tokensFor(EVENTS, 'authenticated')).toEqual(['public']);
     });
@@ -234,5 +241,6 @@ describe(EVENTS, () => {
         expect(tierOf('MyEventRow', 'rsvp')).toBe(tierOf('RSVP', 'status'));
         expect(tierOf('MyEventRow', 'isVolunteer')).toBe(tierOf('ProgramVolunteer', 'personId'));
         expect(tierOf('MyEventRow', 'isLead')).toBe(tierOf('Program', 'leadMentorId'));
+        expect(tierOf('MyEventRow', 'isProgramLeader')).toBe(tierOf('Program', 'leadMentorId'));
     });
 });
