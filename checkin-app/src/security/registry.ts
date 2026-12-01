@@ -1708,6 +1708,55 @@ defineRoute({
     ],
 });
 
+// The membership intake state (lib/membership/intake.ts getIntakeState): the
+// program first-time intake and the membership application page read the same
+// shape. Any session is admitted and the handler reads only the caller and
+// their own household. The caller's own state, agreement and check reach the
+// caller (their_own); the household's name, address and application reach
+// every member (their_households); each member's email, date of birth, age
+// declaration and allergies reach only a lead or a sysadmin in the household
+// (led_households). The emergency contact reaches only a lead's and a
+// sysadmin's view. The payment-plan flag is marked; the page is always the
+// caller's own, so no view of it is logged.
+const INTAKE_MEMBER_TOKENS = [
+    'their_own:personal', 'their_own:internal',
+    'their_households:pii', 'their_households:internal', 'their_households:hardship',
+    'led_households:pii', 'led_households:personal', 'led_households:internal',
+    'public',
+] as const;
+const INTAKE_LEAD_TOKENS = [...INTAKE_MEMBER_TOKENS, 'their_households:personal'] as const;
+const INTAKE_STATE_VIEW: readonly OrderedViewEntry[] = [
+    ['householdLead', INTAKE_LEAD_TOKENS],
+    ['isSysadmin',    INTAKE_LEAD_TOKENS],
+    ['authenticated', INTAKE_MEMBER_TOKENS],
+];
+// Bag: { IntakeState } with household (IntakeHousehold), primaryParent,
+// secondaryParent and children (IntakeMember), process (IntakeProcess),
+// external (IntakeExternal), personAgreement (IntakePersonAgreement) and
+// ownBackgroundCheck (IntakeOwnBackgroundCheck).
+const INTAKE_STATE_RETURNS = [
+    'IntakeState', 'IntakeHousehold', 'IntakeMember', 'IntakeProcess',
+    'IntakeExternal', 'IntakePersonAgreement', 'IntakeOwnBackgroundCheck',
+] as const;
+
+defineRoute({
+    endpoint: 'GET /api/household/intake',
+    authorize: 'authenticated',
+    envelope: null,
+    returns: INTAKE_STATE_RETURNS,
+    orderedView: INTAKE_STATE_VIEW,
+    financeView: { records: [{ key: 'IntakeState', id: 'personId', model: 'Person' }] },
+});
+
+defineRoute({
+    endpoint: 'GET /api/membership',
+    authorize: 'authenticated',
+    envelope: null,
+    returns: INTAKE_STATE_RETURNS,
+    orderedView: INTAKE_STATE_VIEW,
+    financeView: { records: [{ key: 'IntakeState', id: 'personId', model: 'Person' }] },
+});
+
 // A program lead's overlapping-visit conflicts. Any session is admitted and
 // the handler returns only clusters anchored to an event the caller leads, []
 // for anyone else. A cluster's sibling visit carries no person key and often no
