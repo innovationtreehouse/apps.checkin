@@ -18,7 +18,6 @@ export const classifications = {
   // GET /api/counts: one count per queue view.
   ExpenseCounts: {
     assign_ownership: "internal",
-    resolve_ownership: "internal",
     owner_approval: "internal",
     owner_exception: "internal",
     capital_review: "internal",
