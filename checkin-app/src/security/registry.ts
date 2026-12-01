@@ -946,6 +946,22 @@ defineRoute({
     ],
 });
 
+// The same person-merge preview at its people path; the entry above serves the
+// participants path until the route moves.
+defineRoute({
+    endpoint: 'GET /api/membership-ops/people/merge/analyze',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: null,
+    // Bag: { MergeAnalysis } with participants (MergeSubject → household
+    // MergeSubjectHousehold → orgMembership, householdMembers) and collisions
+    // (MergeCollision).
+    returns: ['MergeAnalysis', 'MergeSubject', 'MergeSubjectHousehold', 'MergeSubjectMembership', 'MergeSubjectHouseholdMember', 'MergeCollision'],
+    orderedView: [
+        ['isSysadmin',    MEMBERSHIP_OPS_TOKENS],
+        ['isBoardMember', MEMBERSHIP_OPS_TOKENS],
+    ],
+});
+
 // The needs-to-re-sign list on the membership compliance page: households and
 // adults whose membership signature this cycle is below the minimum. It sits
 // with the compliance page's other lists, sysadmin-or-board. Names, versions and
