@@ -20,7 +20,7 @@ export const commentRuleService = {
         entityId: id,
         eventType: "COMMENT_RULE_DELETED",
         ...audit,
-        payload: { ownerId: existing.budgetOwnerId },
+        payload: { budgetOwnerId: existing.budgetOwnerId },
       });
     });
   },

@@ -108,7 +108,7 @@ export const transactionService = {
         actorUserId: audit.actorUserId,
         actorUsername: audit.actorUsername,
         correlationId: audit.correlationId,
-        payload: { ownerId: budgetOwnerId, viaCommentRule: useCommentRule },
+        payload: { budgetOwnerId, viaCommentRule: useCommentRule },
       });
 
       const affectedDisbursementIds = new Set<string>();
@@ -143,7 +143,7 @@ export const transactionService = {
             actorUserId: audit.actorUserId,
             actorUsername: audit.actorUsername,
             correlationId: audit.correlationId,
-            payload: { ownerId: budgetOwnerId, viaCommentRule: true, sourceTransactionId: transactionId },
+            payload: { budgetOwnerId, viaCommentRule: true, sourceTransactionId: transactionId },
           });
           if (t.disbursementId) affectedDisbursementIds.add(t.disbursementId);
         }
