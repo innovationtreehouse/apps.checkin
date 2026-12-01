@@ -32,7 +32,6 @@
   "dependencies": {
     "@checkin/component-kit": "*",
     "@checkin/component-ui": "*",
-    "@checkin/donations": "*",
     "@checkin/gtin": "*",
     "@checkin/money": "*",
     "@checkin/pg-kit": "*",

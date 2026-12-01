@@ -1,6 +1,6 @@
 // Income books and matches every deposit. Donation hands each completed
 // disbursement's deposit to income and re-sends any income does not know.
-import { DisbursementPayloadV1 } from "@checkin/donations";
+import { DisbursementPayloadV1 } from "./disbursement-payload";
 import { sumCents } from "@checkin/money";
 import { TEST_PREFIX } from "@checkin/quickbooks";
 import { db } from "../db";
