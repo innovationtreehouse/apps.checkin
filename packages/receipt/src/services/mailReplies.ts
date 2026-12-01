@@ -2,17 +2,20 @@
 // its sender and to the person the receipt is credited to when that is someone else, so a person
 // whose name someone else mailed a receipt under hears about it. A verified sender is also told
 // once which files were refused: on the acknowledgement when it is going out then, else on its own.
+// Each is handed to the host's email outbox under a key fixed per message and copy, so a second
+// hand-over writes nothing, and a send that fails is the outbox's stuck item.
 import { db } from "../db";
 import type { MailAcknowledgement, MailPart, MailRefusal, ReceiptReplies } from "../contract";
 import type { Prisma } from "../generated/prisma/client";
-import { byDeadline, DeadlineError } from "../lib/deadline";
+import { byDeadline } from "../lib/deadline";
 import { withLivePeople } from "../lib/livePeople";
 import { getOrgId, replies } from "../runtime";
 
 /** Messages acknowledged per run; the rest wait for the next run. */
 export const REPLY_CAP = 50;
-/** Sends that report failure before a reply is given up. */
-export const REPLY_ATTEMPTS = 3;
+
+/** The outbox key of one copy of one message's reply. */
+export const replyKey = (noticeId: string): string => `receipt-mail-${noticeId}`;
 
 type Headers = { name: string; value: string }[];
 
@@ -56,7 +59,7 @@ export async function closeUnreplyable(tx: Prisma.TransactionClient | typeof db,
 type Send = { fields: ("senderSentAt" | "creditedSentAt" | "refusalSentAt")[]; ack: MailAcknowledgement };
 
 /**
- * The copies still owed on a claimed row. The sender's copy counts as the credited person's only
+ * The copies still owed on a row. The sender's copy counts as the credited person's only
  * when it is actually sent, so a forged From credited to the person it names still reaches them.
  * Refused files ride on the sender's copy when one is going out, else go alone.
  */
@@ -90,28 +93,22 @@ async function owedSends(out: ReceiptReplies, id: number, receiptId: string | nu
   return sends;
 }
 
-/** Finish a claimed row, or release it for a later run and count the attempt, giving up after REPLY_ATTEMPTS. */
-async function settle(id: number, allSent: boolean, hasReceipt: boolean): Promise<void> {
-  if (allSent && hasReceipt) {
+/** Finish a row once every copy is handed over; a row that only handed over a refusal notice stays open while a stored file may still earn an acknowledgement. */
+async function settle(id: number, hasReceipt: boolean): Promise<void> {
+  if (hasReceipt) {
     await db.receiptMailReply.update({ where: { id }, data: { doneAt: new Date() } });
     return;
   }
-  if (allSent) {
-    // Only a refusal notice went out: the row stays open for the acknowledgement a stored file may still earn.
-    const { gmailMessageId } = await db.receiptMailReply.update({ where: { id }, data: { claimedAt: null }, select: { gmailMessageId: true } });
-    await closeUnreplyable(db, [gmailMessageId]);
-    return;
-  }
-  const { attempts } = await db.receiptMailReply.update({ where: { id }, data: { claimedAt: null, attempts: { increment: 1 } }, select: { attempts: true } });
-  if (attempts >= REPLY_ATTEMPTS) await db.receiptMailReply.update({ where: { id }, data: { doneAt: new Date() } });
+  const { gmailMessageId } = await db.receiptMailReply.findUniqueOrThrow({ where: { id }, select: { gmailMessageId: true } });
+  await closeUnreplyable(db, [gmailMessageId]);
 }
 
 /**
- * Send each owed acknowledgement whose message now has a receipt, and each unsent refusal notice. A row is claimed before any
- * send and stays claimed once a send succeeds, so nothing is sent twice; a send that reports
- * failure releases the claim for a later run. A send abandoned at `deadline` (epoch ms) may still
- * deliver, so its row stays claimed and is never sent again; past the deadline no send starts.
- * Does nothing while the host's mail out is unbound.
+ * Hand over each owed acknowledgement whose message now has a receipt, and each refusal notice not yet
+ * handed over. A copy is stamped once the outbox holds it; one that fails to hand over is tried again
+ * on a later run under the same key. Past `deadline` (epoch ms) no hand-over starts, and one
+ * abandoned at it is tried again on a later run. Does nothing while the host's mail out is unbound.
+ * A row claimed and unfinished was tried outside the outbox and is never handed over.
  */
 export async function sendMailReplies(deadline = Infinity): Promise<{ sent: number; failed: number }> {
   const out = replies();
@@ -126,7 +123,7 @@ export async function sendMailReplies(deadline = Infinity): Promise<{ sent: numb
       ORDER BY i.id LIMIT 1
     ) AS "receiptId"
     FROM receipt_mail_replies r
-    WHERE r.org_id = ${orgId} AND r.done_at IS NULL AND r.claimed_at IS NULL AND r.attempts < ${REPLY_ATTEMPTS}
+    WHERE r.org_id = ${orgId} AND r.done_at IS NULL AND r.claimed_at IS NULL
       AND (
         EXISTS (SELECT 1 FROM receipt_mail_items i WHERE i.gmail_message_id = r.gmail_message_id AND i.receipt_id IS NOT NULL)
         OR (r.reply_to_sender AND r.refusals <> '[]'::jsonb AND r.refusal_sent_at IS NULL)
@@ -136,41 +133,35 @@ export async function sendMailReplies(deadline = Infinity): Promise<{ sent: numb
 
   for (const { id, receiptId } of owed) {
     if (Date.now() >= deadline) break;
-    const claimed = await db.receiptMailReply.updateMany({ where: { id, claimedAt: null, doneAt: null }, data: { claimedAt: new Date() } });
-    if (claimed.count !== 1) continue;
     let sends: Send[];
     try {
       sends = await owedSends(out, id, receiptId);
     } catch (err) {
-      // Nothing was sent, so the claim is released and the attempt counts.
       console.error("[receipt] mail acknowledgement could not be prepared for one message:", err);
       counts.failed++;
-      await settle(id, false, receiptId !== null).catch((e: unknown) => console.error("[receipt] mail acknowledgement claim not released:", e));
       continue;
     }
 
-    let allSent = true;
-    let abandoned = false;
+    let allHandedOver = true;
     for (const { fields, ack } of sends) {
       let ok = false;
       if (Date.now() < deadline) {
         try {
-          ok = await byDeadline(deadline, "an acknowledgement send", () => out.send(ack));
+          await byDeadline(deadline, "an acknowledgement hand-over", () => out.post(ack, replyKey(ack.noticeId)));
+          ok = true;
         } catch (err) {
-          if (err instanceof DeadlineError) abandoned = true;
-          console.error("[receipt] mail acknowledgement failed for one message:", err);
+          console.error("[receipt] mail acknowledgement not handed to the outbox for one message:", err);
         }
       }
       if (ok) {
         await db.receiptMailReply.update({ where: { id }, data: Object.fromEntries(fields.map((f) => [f, new Date()])) });
         counts.sent++;
       } else {
-        allSent = false;
+        allHandedOver = false;
         counts.failed++;
       }
     }
-    // ponytail: a crash between a send and its stamp, or an abandoned send, leaves the row claimed and never retried; that is the at-most-once side.
-    if (!abandoned) await settle(id, allSent, receiptId !== null);
+    if (allHandedOver) await settle(id, receiptId !== null);
   }
   return counts;
 }

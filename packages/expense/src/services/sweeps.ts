@@ -25,7 +25,7 @@ export async function runExpenseCatchUp() {
 
 /**
  * Expense's QuickBooks step: stranded QB recovery, the outbox drain, the QB-3 drift check, then the
- * retry of outcome emails still owed. Each part fails on its own. Returns counts only, and the names
+ * hand-over of outcome emails still owed to the email outbox. Each part fails on its own. Returns counts only, and the names
  * of the parts that failed so the host can record them on the cron run.
  */
 export async function runExpenseQbPosting(turn?: PostingTurn) {

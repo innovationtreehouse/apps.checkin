@@ -542,10 +542,7 @@ describeDb("mail intake call deadlines", () => {
       people: { submitterByEmail: async () => ALICE },
       replies: {
         contactOf: async () => ({ email: "alice@example.org", name: "Alice" }),
-        send: async (ack) => {
-          sent.push(ack.to);
-          return true;
-        },
+        post: async (ack) => void sent.push(ack.to),
       },
     });
 
@@ -588,11 +585,12 @@ describeDb("mail intake call deadlines", () => {
     expect(atRisk[1].receivedAt).not.toBeNull();
   });
 
-  it("counts a hung acknowledgement as failed, releases the lease, and never sends it again", async () => {
+  it("counts a hung acknowledgement hand-over as failed, releases the lease, and hands it over again under the same key", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.spyOn(console, "error").mockImplementation(() => {});
     send("m1");
     const sent: string[] = [];
+    const keys: string[] = [];
     let hang = true;
     configure({
       ocr: okOcr(),
@@ -601,14 +599,14 @@ describeDb("mail intake call deadlines", () => {
       people: { submitterByEmail: async () => ALICE },
       replies: {
         contactOf: async () => ({ email: "alice@example.org", name: "Alice" }),
-        send: async (ack) => {
+        post: async (ack, key) => {
+          keys.push(key);
           if (hang) {
             // Past the run's end-of-run deadline, short of its lease.
             vi.setSystemTime(Date.now() + MAIL_TIME_BUDGET_MS + DRAIN_BUDGET_MS + 9.5 * 60_000);
-            return new Promise<boolean>(() => {});
+            return new Promise<void>(() => {});
           }
           sent.push(ack.to);
-          return true;
         },
       },
     });
@@ -616,9 +614,10 @@ describeDb("mail intake call deadlines", () => {
     expect(await readMailbox()).toMatchObject({ status: "ok", receipts: 1, replied: 0, replyFailed: 1 });
     expect((await mailRunState()).running).toBe(false);
     hang = false;
-    expect(await readMailbox()).toMatchObject({ replied: 0, replyFailed: 0 });
-    expect(sent).toEqual([]);
-    expect((await db.receiptMailReply.findFirstOrThrow()).claimedAt).not.toBeNull();
+    expect(await readMailbox()).toMatchObject({ replied: 1, replyFailed: 0 });
+    expect(sent).toEqual(["alice@example.org"]);
+    expect(new Set(keys).size).toBe(1);
+    expect((await db.receiptMailReply.findFirstOrThrow()).doneAt).not.toBeNull();
   });
 });
 
@@ -987,10 +986,7 @@ describeDb("mail intake listing failure", () => {
       people: { submitterByEmail: async () => ALICE },
       replies: {
         contactOf: async () => ({ email: "alice@example.org", name: "Alice" }),
-        send: async (ack) => {
-          sent.push(ack.to);
-          return true;
-        },
+        post: async (ack) => void sent.push(ack.to),
       },
     });
     failListing();

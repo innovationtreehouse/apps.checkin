@@ -5,12 +5,10 @@ import { pushReceipt, runFullFlow } from "./lib/receipt-flow";
 import { DAY_MS } from "./lib/limits";
 import { getOrgId, rawMailRetentionDays } from "./runtime";
 import { processCapturedMessage } from "./services/mailIntake";
-import { retryOutcomeNotice, STUCK_NOTICE } from "./services/outcomeNotices";
 import { stuckSince, stuckUndelivered } from "./repositories/receipt";
 
 const FLOW = "flow";
 const PUSH = "push to mapping";
-const OUTCOME_EMAIL = "outcome email";
 /** The Problems list's step for a captured email left unprocessed. */
 export const MAIL_MESSAGE = "mail message";
 
@@ -40,21 +38,18 @@ const copyExpired = (capturedAt: Date, now = Date.now()): boolean => now - captu
 
 /**
  * Receipts stuck in the flow (`flow_error`) or finalized and not delivered to mapping, timed by
- * `stuckSince`; outcome emails that failed to send, timed by their first failure; and captured
- * emails left unprocessed, timed from capture and marked `expired` once their stored copy is gone.
+ * `stuckSince`; and captured emails left unprocessed, timed from capture and marked `expired` once their stored copy is gone.
  */
 export async function stuckItems(): Promise<StuckItem[]> {
   const orgId = await getOrgId();
   const steps = [FLOW, PUSH] as const;
-  const [since, notices, mail] = await Promise.all([
+  const [since, mail] = await Promise.all([
     Promise.all(steps.map((step) => stuckSince({ orgId, ...STUCK_IN[step]() }))),
-    db.receiptOutcomeNotice.findMany({ where: { orgId, ...STUCK_NOTICE }, select: { id: true, receiptId: true, firstFailedAt: true } }),
     db.receiptMailMessage.findMany({ where: stuckMail(orgId), select: { id: true, capturedAt: true }, orderBy: { capturedAt: "asc" } }),
   ]);
   return [
     ...steps.flatMap((step, i) => [...since[i]].map(([id, failedAt]) => ({ id, step, href: `/receipts/${id}`, failedAt }))),
-    ...notices.flatMap((n) => (n.firstFailedAt ? [{ id: String(n.id), step: OUTCOME_EMAIL, href: `/receipts/${n.receiptId}`, failedAt: n.firstFailedAt }] : [])),
-    ...mail.map((m) => ({ id: String(m.id), step: MAIL_MESSAGE, href: "/receipts/mail", failedAt: m.capturedAt, ...(copyExpired(m.capturedAt) && { expired: true }) })),
+    ...mail.map((m) => ({ id: String(m.id), step: MAIL_MESSAGE, href: "/receipts/mail", failedAt: m.capturedAt, ...(copyExpired(m.capturedAt) && { expired: true as const }) })),
   ];
 }
 
@@ -86,12 +81,10 @@ type ProblemRetrier = { userId: number; username: string | null };
 
 /**
  * Runs `step` once for one stuck item. Safe to repeat: the flow runs only from `uploaded` or
- * `flow_error`, a push only for a finalized receipt not yet delivered, an outcome email only to
- * a recipient not yet sent, and a mail message replay creates only what is missing. An item not
+ * `flow_error`, a push only for a finalized receipt not yet delivered, and a mail message replay creates only what is missing. An item not
  * stuck in `step` answers 404; one still stuck afterwards answers 409, with no error text.
  */
 export async function retryStuckItem({ id, step }: { id: string; step: string }, by: ProblemRetrier | null = null): Promise<void> {
-  if (step === OUTCOME_EMAIL) return retryOutcomeNotice(Number(id));
   if (step === MAIL_MESSAGE) return retryMail(id, by);
   if (step !== FLOW && step !== PUSH) throw new ServiceError(404, `No step ${step} in receipt`);
   if (!(await isStuck(id, step))) throw new ServiceError(404, "No receipt stuck in this step");

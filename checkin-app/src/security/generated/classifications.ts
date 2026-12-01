@@ -679,6 +679,7 @@ export const classifications = {
         list: 'internal',
         subject: 'personal',
         html: 'personal',
+        headers: 'internal',
         about: 'personal',
         idempotencyKey: 'internal',
         status: 'internal',
