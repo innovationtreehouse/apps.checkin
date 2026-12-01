@@ -176,7 +176,7 @@ async function reopenRefusal(tx: Prisma.TransactionClient, process: OrgMembershi
 
     const membership = householdId == null ? null : await tx.orgMembership.findUnique({ where: { householdId }, select: { status: true } });
     if (membership?.status === "DENIED") return "This household has been denied membership. Restore the household before reopening its application.";
-    if (process.kind === "INITIAL" && membership?.status === "ACTIVE") return "This household is already an active member, so its joining application cannot be reopened.";
+    if (process.kind === "INITIAL" && membership?.status === "ACTIVE") return "This household is already an active Treehouse Member, so its joining application cannot be reopened.";
 
     const sibling = await tx.orgMembershipProcess.findFirst({
         where: {

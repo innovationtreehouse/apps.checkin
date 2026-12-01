@@ -167,12 +167,12 @@ export function AdminEditHouseholdModal({
     if (form.memberSince) {
       const t = new Date(`${form.memberSince}T00:00:00.000Z`).getTime();
       if (isNaN(t)) {
-        setFieldErrors({ memberSince: "Invalid member-since date" });
+        setFieldErrors({ memberSince: "Invalid Treehouse Member since date" });
         return;
       }
       // Org didn't exist before this date, so no membership can predate it.
       if (t < Date.UTC(2023, 10, 1)) {
-        setFieldErrors({ memberSince: "Member-since cannot be before Nov 1, 2023" });
+        setFieldErrors({ memberSince: "Treehouse Member since cannot be before Nov 1, 2023" });
         return;
       }
     }
@@ -259,7 +259,7 @@ export function AdminEditHouseholdModal({
               <>
                 <TextInput
                   type="date"
-                  label="Member since"
+                  label="Treehouse Member since"
                   description="Household's membership start date. Editing this is recorded in the audit log."
                   value={form.memberSince}
                   onChange={(e) => { update({ memberSince: e.currentTarget.value }); setFieldErrors({}); }}
@@ -273,7 +273,7 @@ export function AdminEditHouseholdModal({
                 />
               </>
             ) : (
-              <Text size="sm" c="dimmed">This household isn&apos;t an org member — no membership date.</Text>
+              <Text size="sm" c="dimmed">This household isn&apos;t a Treehouse Member — no membership date.</Text>
             )}
             <Divider label="Household Leads" labelPosition="left" mt="sm" />
             <Stack gap="xs">
@@ -334,7 +334,7 @@ export function AdminEditHouseholdModal({
             </Stack>
 
             <Alert color="orange" mt="md">
-              You&apos;re editing <strong>{displayName}</strong>, a household you&apos;re not a member of. This
+              You&apos;re editing <strong>{displayName}</strong>, a household you&apos;re not in. This
               uses your administrative privileges and is recorded in the audit log.
             </Alert>
             <Group justify="flex-end">

@@ -148,16 +148,16 @@ export default function HouseholdDetailPage({ params }: { params: Promise<{ id: 
         ) : status === "DENIED" ? (
           <Badge color="red">Denied</Badge>
         ) : status === "ACTIVE" && isMembershipLapsed(validUntil, today) ? (
-          <Badge color="orange">Member (lapsed)</Badge>
+          <Badge color="orange">Treehouse Member (lapsed)</Badge>
         ) : status === "ACTIVE" ? (
-          <Badge>Member</Badge>
+          <Badge>Treehouse Member</Badge>
         ) : (
-          <Badge color="gray">Not a member</Badge>
+          <Badge color="gray">Not a Treehouse Member</Badge>
         )}
       </Group>
 
       <Group gap="lg">
-        <Text size="sm" c="dimmed">Member since: {fmtDate(household.orgMembership?.memberSince)}</Text>
+        <Text size="sm" c="dimmed">Treehouse Member since: {fmtDate(household.orgMembership?.memberSince)}</Text>
         <Text size="sm" c="dimmed">Valid until: {fmtDate(validUntil)}</Text>
         <Text size="sm" c="dimmed">BG valid until: {fmtDate(household.bgValidUntil)}</Text>
       </Group>

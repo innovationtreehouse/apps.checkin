@@ -595,7 +595,7 @@ describe("ProgramEnrollmentPage", () => {
         fireEvent.click(screen.getByLabelText("Too Young"));
         fireEvent.click(screen.getByRole("button", { name: "Complete Enrollment" }));
         await waitFor(() =>
-            expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Successfully enrolled 2 members!" })),
+            expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Successfully enrolled 2 household members!" })),
         );
     });
 
@@ -1036,7 +1036,7 @@ describe("ProgramEnrollmentPage", () => {
             "/api/programs/10": baseProgram({ viewerIsMember: true, viewerMemberPricingEligible: false }),
         });
         renderPage();
-        expect(await screen.findByText(/renew your membership first to enroll at the member price/)).toBeInTheDocument();
+        expect(await screen.findByText(/renew your membership first to enroll at the Treehouse Member price/)).toBeInTheDocument();
     });
 
     it("does not show the renew notice when the member is pricing-eligible or the fields are absent", async () => {

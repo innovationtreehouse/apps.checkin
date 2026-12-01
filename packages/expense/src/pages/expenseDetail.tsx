@@ -241,10 +241,10 @@ function ReimburseePicker({ base, onSet }: { base: string; onSet: () => void }) 
         />
       )}
       {options.error && <Text size="sm" c="red">{options.error}</Text>}
-      <Checkbox label="Not a member / not in the list" checked={newPerson !== null} onChange={(ev) => setNewPerson(ev.currentTarget.checked ? { name: "", isAdult: false } : null)} />
+      <Checkbox label="Not a Treehouse Member / not in the list" checked={newPerson !== null} onChange={(ev) => setNewPerson(ev.currentTarget.checked ? { name: "", isAdult: false } : null)} />
       {newPerson && (
         <>
-          <TextInput label="Their full name" description="Adds them as a non-member, who is reimbursed" maxLength={200} w={320} required
+          <TextInput label="Their full name" description="Adds them as someone who isn't a Treehouse Member" maxLength={200} w={320} required
             value={newPerson.name} onChange={(ev) => setNewPerson({ ...newPerson, name: ev.currentTarget.value })} />
           <Checkbox label="They are an adult (18 or over)" checked={newPerson.isAdult} onChange={(ev) => setNewPerson({ ...newPerson, isAdult: ev.currentTarget.checked })} />
         </>

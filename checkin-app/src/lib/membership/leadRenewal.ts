@@ -77,7 +77,7 @@ export async function openRenewalForUser(userId: number): Promise<OrgMembershipP
 }
 
 function inactiveRefusal(): RenewalError {
-    return new RenewalError("wrong_phase", "Your household isn't an active member, so there is no membership to renew.");
+    return new RenewalError("wrong_phase", "Your household isn't an active Treehouse Member, so there is no membership to renew.");
 }
 
 /**

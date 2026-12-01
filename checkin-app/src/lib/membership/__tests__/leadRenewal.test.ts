@@ -119,7 +119,7 @@ describe('openRenewalForUser refuses', () => {
 
     it('a revoked household', async () => {
         given({ status: 'REVOKED' });
-        await expect(openRenewalForUser(USER)).rejects.toMatchObject({ code: 'wrong_phase', message: "Your household isn't an active member, so there is no membership to renew." });
+        await expect(openRenewalForUser(USER)).rejects.toMatchObject({ code: 'wrong_phase', message: "Your household isn't an active Treehouse Member, so there is no membership to renew." });
         expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
     });
 

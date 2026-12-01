@@ -55,8 +55,8 @@ const PERSON_SELECT = { select: { id: true, name: true } };
 const CERTIFIER_ID = 5;
 const TARGET_ID = 9;
 const TOOL_ID = 7;
-const CERTIFIER_REFUSAL = 'Forbidden: certifier must belong to an active member family';
-const TARGET_REFUSAL = 'Forbidden: target must belong to an active member family';
+const CERTIFIER_REFUSAL = 'Forbidden: certifier must belong to an active Treehouse Member household';
+const TARGET_REFUSAL = 'Forbidden: target must belong to an active Treehouse Member household';
 
 beforeEach(() => {
     jest.clearAllMocks();

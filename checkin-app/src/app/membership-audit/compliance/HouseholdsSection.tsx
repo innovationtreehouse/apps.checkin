@@ -41,7 +41,7 @@ export function HouseholdsSection({ households }: { households: Household[] }) {
             <Stack gap="xs">
               {h.leads.map((l) => (
                 <Paper key={l.id} withBorder radius="sm" p="xs">
-                  <Text fw={500}>{l.name || l.email || `Member #${l.id}`}</Text>
+                  <Text fw={500}>{l.name || l.email || `Person #${l.id}`}</Text>
                   <Text size="sm" c="dimmed">Phone: {l.phone ? formatPhone(l.phone) : "Not provided"}</Text>
                   {l.email && <Text size="sm" c="dimmed">Email: {l.email}</Text>}
                 </Paper>
