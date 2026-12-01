@@ -1292,9 +1292,9 @@ model ProgramInstance {
   leadMentorId     Int?
   leadMentor       Person?          @relation("InstanceLeadMentor", fields: [leadMentorId], references: [id])
   /// @sensitivity:public
-  startAt          DateTime?        @db.Date
+  startDate        DateTime?        @map("startAt") @db.Date
   /// @sensitivity:public
-  endAt            DateTime?        @db.Date
+  endDate          DateTime?        @map("endAt") @db.Date
   /// @sensitivity:public
   phase            ProgramPhase     @default(PLANNING)
   /// @sensitivity:public
