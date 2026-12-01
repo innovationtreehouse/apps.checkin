@@ -41,7 +41,8 @@ Pulls each receipt file out of each message: the text body, when it says more th
 The type is read from the bytes, never the declared type. It skips images embedded
 in a message's HTML (`--keep-inline` keeps them), parts over 10 MB, and anything
 else the upload rules refuse. `work/prep/manifest.json` lists each file as a unit,
-and each unit's id becomes its `importSourceId`; it also lists every skipped part
+and each unit's id, its message's hash and its own content hash, becomes its
+`importSourceId`, so a re-run never renames a file. It also lists every skipped part
 with its reason.
 
 When `repeated-images.json` appears, it lists images found in three or more

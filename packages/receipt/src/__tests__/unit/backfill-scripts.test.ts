@@ -83,12 +83,23 @@ describe("prep-files", () => {
     const raw = mail({ body: "Order 123: Widget x1 $5.00 Total $5.00", parts: [{ type: "application/octet-stream", name: "receipt.pdf", bytes: PDF }, { type: "image/png", name: "photo.png", bytes: PNG }] });
     const { files, skipped } = await prepMessage("m1", Buffer.from(raw));
     expect(skipped).toEqual([]);
-    expect(files.map((f) => [f.unit.unitId, f.unit.kind, f.unit.mimeType])).toEqual([
-      ["m1:1", "body", "text/plain"],
-      ["m1:2", "file", "application/pdf"],
-      ["m1:3", "file", "image/png"],
+    expect(files.map((f) => [f.unit.kind, f.unit.mimeType])).toEqual([
+      ["body", "text/plain"],
+      ["file", "application/pdf"],
+      ["file", "image/png"],
     ]);
+    expect(files.map((f) => f.unit.unitId)).toEqual(files.map((f) => `m1:${f.unit.sha256.slice(0, 16)}`));
     expect(files[1].bytes.equals(PDF)).toBe(true);
+  });
+
+  it("gives a file the same id whatever else in its message is skipped", async () => {
+    const other = Buffer.concat([PNG, Buffer.from("other")]);
+    const raw = Buffer.from(mail({ body: "Order 9 Widget total $5.00", parts: [{ type: "image/png", name: "a.png", bytes: other }, { type: "application/pdf", name: "r.pdf", bytes: PDF }] }));
+    const { createHash } = await import("node:crypto");
+    const pdfId = async (ignore: Set<string>) => (await prepMessage("m9", raw, { ignoreHashes: ignore })).files.find((f) => f.unit.mimeType === "application/pdf")?.unit.unitId;
+    const before = await pdfId(new Set());
+    expect(before).toBeDefined();
+    expect(await pdfId(new Set([createHash("sha256").update(other).digest("hex")]))).toBe(before);
   });
 
   it("skips an empty body, an HTML-embedded image, an unaccepted type and a listed hash", async () => {

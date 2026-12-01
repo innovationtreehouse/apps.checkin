@@ -89,9 +89,10 @@ export async function prepMessage(messageId: string, raw: Buffer, opts: PrepOpti
     const hash = sha256(bytes);
     if (seen.has(hash)) return;
     seen.add(hash);
-    const n = files.length + 1;
-    const path = join("files", messageId, `${n}${EXTENSION[mimeType]}`);
-    files.push({ bytes, unit: { unitId: `${messageId}:${n}`, messageId, kind, path, mimeType, bytes: bytes.length, sha256: hash, subject, date } });
+    // Named by content, so a re-run with other skip options gives each file the same id.
+    const key = hash.slice(0, 16);
+    const path = join("files", messageId, `${key}${EXTENSION[mimeType]}`);
+    files.push({ bytes, unit: { unitId: `${messageId}:${key}`, messageId, kind, path, mimeType, bytes: bytes.length, sha256: hash, subject, date } });
   };
 
   if (email.text && bodyHasContent(email.text)) add(Buffer.from(email.text, "utf-8"), "text/plain", "body");
