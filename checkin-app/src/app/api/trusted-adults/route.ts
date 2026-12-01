@@ -17,10 +17,7 @@ interface Body {
 }
 
 /**
- * POST /api/trusted-adults — disclose a trusted adult for a household.
- *
- * A signed-in member discloses for their OWN household by default. Board/isSysadmin
- * may enter on another household's behalf by passing householdId (STAFF_ENTERED).
+ * POST /api/trusted-adults — a signed-in member discloses a trusted adult for their own household.
  */
 export const POST = withAuth({}, async (req, auth) => {
     let body: Body;
@@ -33,31 +30,21 @@ export const POST = withAuth({}, async (req, auth) => {
         return apiError("trustedAdultName and familyContext are required", 400);
     }
 
-    let householdId: number | undefined;
-    const disclosedById = auth.user.id;
-    let origin: "SELF_DISCLOSED" | "STAFF_ENTERED" = "SELF_DISCLOSED";
-
-    const isStaff = auth.user.isBoardMember || auth.user.isSysadmin;
-    if (body.householdId && body.householdId !== auth.user.householdId) {
-        if (!isStaff) {
-            return apiError("You may only add trusted adults for your own household.", 403);
-        }
-        householdId = body.householdId;
-        origin = "STAFF_ENTERED";
-    } else {
-        householdId = auth.user.householdId;
+    const householdId = auth.user.householdId;
+    if (!householdId || (body.householdId && body.householdId !== householdId)) {
+        return apiError("You may only add trusted adults for your own household.", 403);
     }
 
     try {
         const ta = await createTrustedAdult({
-            householdId: householdId!,
+            householdId,
             trustedAdultPersonId: body.trustedAdultPersonId ?? null,
             trustedAdultName: body.trustedAdultName,
             trustedAdultPhone: body.trustedAdultPhone,
             trustedAdultEmail: body.trustedAdultEmail,
             familyContext: body.familyContext,
-            origin,
-            disclosedById,
+            origin: "SELF_DISCLOSED",
+            disclosedById: auth.user.id,
         });
         return NextResponse.json({ id: ta.id }, { status: 201 });
     } catch (error) {
