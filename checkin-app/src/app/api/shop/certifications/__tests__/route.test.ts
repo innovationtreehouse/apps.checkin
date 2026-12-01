@@ -145,7 +145,54 @@ describe('POST active-member-family checks', () => {
         expect(res.status).toBe(403);
         expect(await res.json()).toMatchObject({ error: TARGET_REFUSAL });
         expect(mockIsActiveOrgMember).toHaveBeenCalledWith(TARGET_ID);
-        expectNoToolStatusWrite();
+        expect(tx.toolStatus.updateMany).not.toHaveBeenCalled();
+        expect(tx.toolStatus.createMany).not.toHaveBeenCalled();
+    });
+
+    describe('a target whose household is not an active member', () => {
+        const postLevel = (level: string) => POST(new Request('http://localhost/api/shop/certifications', {
+            method: 'POST',
+            body: JSON.stringify({ personId: TARGET_ID, toolId: TOOL_ID, level }),
+        }));
+        const targetHolds = (level: string) => {
+            tx.toolStatus.findUnique.mockResolvedValue({ personId: TARGET_ID, toolId: TOOL_ID, level });
+            tx.toolStatus.updateMany.mockResolvedValue({ count: 1 });
+        };
+
+        beforeEach(() => {
+            signInAs({});
+            activeMembers(CERTIFIER_ID);
+        });
+
+        it.each([
+            ['CERTIFIED', 'BASIC'],
+            ['DOF', 'CERTIFIED'],
+            ['INSTRUCTOR', 'BASIC'],
+        ])('lets a certifier lower them from %s to %s', async (from, to) => {
+            targetHolds(from);
+
+            const res = await postLevel(to);
+
+            expect(res.status).toBe(200);
+            expect(tx.toolStatus.updateMany).toHaveBeenCalledWith({
+                where: { personId: TARGET_ID, toolId: TOOL_ID, level: from },
+                data: { level: to },
+            });
+        });
+
+        it.each([
+            ['BASIC', 'CERTIFIED'],
+            ['CERTIFIED', 'DOF'],
+            ['CERTIFIED', 'CERTIFIED'],
+        ])('refuses a certifier moving them from %s to %s', async (from, to) => {
+            targetHolds(from);
+
+            const res = await postLevel(to);
+
+            expect(res.status).toBe(403);
+            expect(await res.json()).toMatchObject({ error: TARGET_REFUSAL });
+            expect(tx.toolStatus.updateMany).not.toHaveBeenCalled();
+        });
     });
 });
 
