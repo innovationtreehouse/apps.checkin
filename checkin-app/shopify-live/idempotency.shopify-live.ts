@@ -16,6 +16,7 @@ jest.mock("@/lib/email", () => ({ sendEmail: jest.fn() }));
 
 import crypto from "crypto";
 import { getAccessToken, shopifyFetch } from "@/lib/shopify/client";
+import { ACTIVATE_STOCK, ADJUST_STOCK } from "@/lib/shopify/stock";
 import { ensureLiveStore, testRunName, trackProduct, cleanupTracked } from "./helpers";
 
 const API_VERSION = "2026-04";
@@ -47,27 +48,11 @@ async function gqlOk<T>(query: string, variables: Record<string, unknown>, field
     return payload;
 }
 
-const ACTIVATE_KEYED = `
-    mutation ProgramStockActivate($inventoryItemId: ID!, $locationId: ID!, $idempotencyKey: String!) {
-        inventoryActivate(inventoryItemId: $inventoryItemId, locationId: $locationId) @idempotent(key: $idempotencyKey) {
-            inventoryLevel { id }
-            userErrors { field message }
-        }
-    }`;
-
 const ACTIVATE_PLAIN = `
     mutation Activate($inventoryItemId: ID!, $locationId: ID!) {
         inventoryActivate(inventoryItemId: $inventoryItemId, locationId: $locationId) {
             inventoryLevel { id }
             userErrors { field message }
-        }
-    }`;
-
-const ADJUST_STOCK = `
-    mutation ProgramStockAdjust($input: InventoryAdjustQuantitiesInput!, $idempotencyKey: String!) {
-        inventoryAdjustQuantities(input: $input) @idempotent(key: $idempotencyKey) {
-            inventoryAdjustmentGroup { id }
-            userErrors { code field message }
         }
     }`;
 
@@ -116,14 +101,14 @@ describe("live: Shopify idempotency keys on inventory mutations", () => {
 
     it("activate: inventoryActivate with a key, sent twice, is accepted once with no double effect", async () => {
         const vars = { inventoryItemId: itemId, locationId, idempotencyKey: `citest-activate-${crypto.randomUUID()}` };
-        const first = await gql(ACTIVATE_KEYED, vars);
+        const first = await gql(ACTIVATE_STOCK, vars);
         const firstPayload = first.data?.inventoryActivate as ActivatePayload;
         if (first.errors?.length || !firstPayload) {
             report("activate keyed x2", "FAIL", "API REJECTED @idempotent on inventoryActivate — the keyed activate call in lib/shopify/stock.ts would fail", first);
             await gqlOk(ACTIVATE_PLAIN, { inventoryItemId: itemId, locationId }, "inventoryActivate");
             throw new Error("inventoryActivate rejected the idempotency key");
         }
-        const second = await gql(ACTIVATE_KEYED, vars);
+        const second = await gql(ACTIVATE_STOCK, vars);
         const secondPayload = second.data?.inventoryActivate as ActivatePayload;
         const levels = await levelsAt();
         const quantity = levels[0]?.quantities[0]?.quantity ?? null;
