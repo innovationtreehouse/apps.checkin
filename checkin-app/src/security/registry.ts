@@ -1424,7 +1424,7 @@ defineRoute({
     ],
 });
 
-// Email identity settings (From/Reply-To/scholarship notify) — admin surface.
+// Email identity settings (From/Reply-To and the group addresses) — admin surface.
 // BoardSettings singleton, narrow select in the handler.
 defineRoute({
     endpoint: 'GET /api/settings/email',
