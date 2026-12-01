@@ -5,20 +5,13 @@
  *   npm run sync:incremental
  *   npm run sync:backfill
  *   INJECT_ALLOW=1 npm run inject -- <fixture.json> --reason "<why>" [--test | --historic]
+ *   HISTORIC_LOAD_BUCKET=… HISTORIC_LOAD_KEY=… HISTORIC_LOAD_REASON=… HISTORIC_LOAD_ACTOR=… cli.ts historic-load
  */
 import os from "node:os";
-import {
-  prisma,
-  loadDbConfig,
-  loadCutoverDate,
-  loadShopifyConfig,
-  injectFile,
-  logger,
-  withSyncRun,
-  SyncKind,
-} from "@checkin/s-ingest-core";
+import { prisma, loadShopifyConfig, logger } from "@checkin/s-ingest-core";
 import { handler, armSyncDeadline } from "./handler.js";
 import { createShopifyClient } from "./shopify/client.js";
+import { runInject, runHistoricLoad, loadHistoricLoadEnv } from "./inject.js";
 import {
   SHOP_PING_QUERY,
   ORDERS_PROBE_QUERY,
@@ -218,34 +211,19 @@ async function main(): Promise<void> {
       if (!file) throw new Error('Usage: INJECT_ALLOW=1 inject <fixture.json> --reason "<why>" [--test | --historic]');
       if (process.env.INJECT_ALLOW !== "1") throw new Error("inject refused: set INJECT_ALLOW=1 to write to the mirror");
       if (!reason) throw new Error("inject refused: --reason is required (recorded on the ADMIN sync_run)");
-      const { storeId } = loadDbConfig();
-      const historicCutover = historic ? loadCutoverDate() : undefined;
-      const source = test ? "TEST_LOADED" : "HAND_LOADED";
       const actor = `cli:${os.userInfo().username}`;
-      const summary = await withSyncRun(
-        prisma,
-        storeId,
-        SyncKind.ADMIN,
-        "inject",
-        async (syncRunId) => {
-          const results = await injectFile(prisma, file, { storeId, test, syncRunId, historicCutover });
-          return {
-            file,
-            source,
-            historic,
-            count: results.length,
-            inserted: results.filter((r) => r.inserted).length,
-            gids: results.map((r) => r.shopifyGid),
-          };
-        },
-        { actor, reason },
-      );
+      const summary = await runInject({ file, test, historic, actor, reason });
       logger.info("inject done", { ...summary, actor, reason });
+      break;
+    }
+    case "historic-load": {
+      const { gids, ...summary } = await runHistoricLoad(loadHistoricLoadEnv());
+      logger.info("historic load done", { ...summary, gidCount: gids.length });
       break;
     }
     default:
       throw new Error(
-        `Unknown command: ${command ?? "(none)"}. Use ping | read-orders | read-payouts | read-balance-txns | incremental | backfill | inject.`,
+        `Unknown command: ${command ?? "(none)"}. Use ping | read-orders | read-payouts | read-balance-txns | incremental | backfill | inject | historic-load.`,
       );
   }
 }
