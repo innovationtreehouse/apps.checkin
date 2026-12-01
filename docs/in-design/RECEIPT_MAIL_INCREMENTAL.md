@@ -32,7 +32,7 @@ in the daily problems email.
   acknowledged. A large batch drains run by run and doesn't age out after 30 days.
 - **Sysadmins and the Board:** three conditions show on the System Status Problems
   list and in the daily problems email: a failed mail run (as today), the expired-history
-  fallback being used, and a mail backlog growing from one run to the next.
+  fallback being used, and a mail backlog that grows on two runs in a row.
 - **Unchanged on purpose:** the read-only `gmail.readonly` grant, the
   message-ID ledger that prevents a second copy of any email, capture before
   processing, the per-run budgets, the lease, replay, and finance's ageing alert.
@@ -76,6 +76,7 @@ A new table, `receipt_mail_checkpoint`, in the receipt library's database:
 | `updatedAt` | timestamp | `internal` | When `historyId` last moved |
 | `backlog` | int, nullable | `internal` | Mail not yet taken in at the end of the last run: messages in the history after the checkpoint, plus messages waiting in the retry ledger; null when the run couldn't count the history |
 | `backlogExact` | boolean | `internal` | False when the count stopped short and `backlog` is a lower bound |
+| `priorBacklog` | int, nullable | `internal` | `backlog` as the run before the last one left it, so a run can tell whether the backlog grew twice in a row |
 
 Primary key `(orgId, mailboxAddress)`. The key includes the address because a history
 ID means nothing in another mailbox: if an environment is pointed at a new mailbox,
@@ -201,7 +202,7 @@ daily run (50 per catch-up), from the stored copies, which are kept for 90 days 
 prod. That pace is unchanged by this design. Messages captured and waiting more than
 25 hours already show as "mail message" items on the Problems list.
 
-Whether Day 1 raises the backlog alert is [Q2](#open-questions).
+None of these runs raises the backlog alert: the backlog grows once, on Day 1, and shrinks after. It takes two increases in a row to alert.
 
 ### Counting the backlog
 
@@ -286,7 +287,7 @@ lists everything on the Problems list. Neither closes on its own.
 |---|---|---|---|
 | Failed run | The mail step returns `listing_failed`: the history, or the fallback's listing, couldn't be read, or an outside call passed its deadline. The run counts as a failure in the cron result | Today's failed-job line for the daily run (unchanged) | When a later daily run succeeds (unchanged) |
 | History expired | A run used the fallback because the checkpoint had expired | "Receipt mail: Gmail no longer had the mailbox's change history from {checkpoint's date}, so the last 30 days were read again instead. Mail older than 30 days that was never taken in can't be recovered." | When a person dismisses it |
-| Backlog growing | A run ended with `backlog` greater than the previous run's `backlog` | "Receipt mail: {N} emails are waiting to be taken in, up from {M} after the last run. Run a catch-up from the mail page, or check the daily run is finishing." (`{N}` reads "at least {N}" when the count stopped short) | When a person dismisses it, even once the backlog is back to 0 |
+| Backlog growing | Two runs in a row each ended with `backlog` greater than the run before. *Example:* 50 → 80 → 120 alerts on the run that ends at 120; 0 → 300 → 203 never alerts | "Receipt mail: {N} emails are waiting to be taken in, up from {M} after the last run. Run a catch-up from the mail page, or check the daily run is finishing." (`{N}` reads "at least {N}" when the count stopped short) | When a person dismisses it, even once the backlog is back to 0 |
 
 **Where the lines come from.** History expired and backlog growing are Problems items
 built from undismissed `receipt_mail_intake_alert` rows, by the receipt library's
@@ -343,13 +344,12 @@ has it.
 
 ## Open questions
 
-Numbers are fixed IDs. Q2 needs an owner decision before step 5 is built; the rest
-are decided, and the design above follows them.
+Numbers are fixed IDs. All are decided, and the design above follows them.
 
 | # | Question | Status |
 |---|---|---|
 | Q1 | **Mail moved out of Spam or Trash.** The history records the move as a label removed, not a message added. Should the run read those records too? *Example:* a receipt lands in Spam on the 3rd and finance moves it to the inbox on the 5th. | **Decided** (coordinator ruling): yes. Taking `SPAM` or `TRASH` off a message counts as mail arriving, so nothing is lost. |
-| Q2 | **What counts as "growing".** As written, the alert fires when a run ends with more waiting than the last run. In the burst example, Day 1 (0 → 300) raises it, and Days 2–4 don't. Is one increase enough, or should it take two runs in a row? *With two:* a one-off burst like the example never alerts, and an alert means a run can't keep up with arrivals (say 50 → 80 → 120). | Open, with the owner. |
+| Q2 | **What counts as "growing".** As written, the alert fires when a run ends with more waiting than the last run. In the burst example, Day 1 (0 → 300) raises it, and Days 2–4 don't. Is one increase enough, or should it take two runs in a row? *With two:* a one-off burst like the example never alerts, and an alert means a run can't keep up with arrivals (say 50 → 80 → 120). | **Decided** (owner): two in a row. A one-off burst that drains on its own doesn't alert. |
 | Q3 | **Does the backlog include mail waiting in the retry ledger?** *Example:* a fallback sweep reaches 100 of 400 messages and leaves 300 at-risk rows; counting history alone, the backlog reads 0. | **Decided** (coordinator ruling): yes. The backlog is mail not yet taken in: history after the checkpoint plus the retry ledger. |
 | Q4 | **Does the backlog alert clear itself?** *Example:* raised on Day 1, is it still listed on Day 6 when the backlog is 0? | **Decided** (coordinator ruling): it stays until someone dismisses it. Error chips never close on their own. |
 | Q5 | **First run.** Does the sweep after a deploy or a mailbox change raise an alert? | **Decided** (coordinator ruling): no. It isn't a failure, so it raises no "history expired" alert, and it is logged. |
