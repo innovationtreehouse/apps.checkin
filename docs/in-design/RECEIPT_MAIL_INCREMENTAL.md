@@ -90,8 +90,10 @@ route returns this table; the mail page and Problems list read only `backlog` an
 
 **Checkpoint vs. lease.** The mail lease (`ReceiptMailLease`) already lets one run
 at a time read the mailbox, cron or finance's catch-up. The checkpoint is written only
-under that lease, and every write is a compare-and-set on the `historyId` the run
-started from, so a run that outlived its lease can't move it.
+under that lease, and every write is a compare-and-set on the `historyId` this run
+last read or wrote: the stored value at the start, then each value it moved the
+checkpoint to. If another writer has moved it since, the write is refused, so a run
+that outlived its lease can't move it.
 
 ### Alerts
 
@@ -281,7 +283,9 @@ through the sweep. That matches today's 30-day limit for an outage.
 
 All three appear in two places: the **System Status Problems list**, as red lines
 that stay until their condition is cleared, and the **daily problems email**, which
-lists everything on the Problems list. Neither closes on its own.
+lists everything on the Problems list. A failed run clears when a later daily run
+succeeds, as today. The two new alerts never close on their own: each stays until a
+person dismisses it.
 
 | Alert | Trigger | Text | Clears |
 |---|---|---|---|
@@ -363,7 +367,8 @@ Numbers are fixed IDs. All are decided, and the design above follows them.
   it, and makes every run list more.
 - **Store the mailbox's current history ID at the start of each run.** A run that stops
   on its budget would skip everything between where it stopped and that ID. Rejected by
-  decision 3.
+  the owner's decision that the checkpoint is the last record fully taken in (see
+  Provenance).
 
 ## Provenance
 
