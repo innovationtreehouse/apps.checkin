@@ -4,7 +4,8 @@
 /**
  * GET /api/shop/certifications through the real handler(): each view selects
  * only the cert, tool and person columns the certification pages read.
- * POST: the active-member-family checks on the certifier and the target.
+ * POST: the active-member-family checks on the certifier and the target, and
+ * who may set a level below certifier versus the certifier level itself.
  */
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
@@ -145,5 +146,106 @@ describe('POST active-member-family checks', () => {
         expect(await res.json()).toMatchObject({ error: TARGET_REFUSAL });
         expect(mockIsActiveOrgMember).toHaveBeenCalledWith(TARGET_ID);
         expectNoToolStatusWrite();
+    });
+});
+
+describe('POST who may set a level', () => {
+    const NOT_A_CERTIFIER = 'Forbidden: You are not authorized to certify users on this tool';
+    const post = (level: string) => POST(new Request('http://localhost/api/shop/certifications', {
+        method: 'POST',
+        body: JSON.stringify({ personId: TARGET_ID, toolId: TOOL_ID, level }),
+    }));
+    const signInAs = (roles: { isSysadmin?: boolean; isBoardMember?: boolean }) =>
+        mockSession.mockResolvedValue({ user: { id: CERTIFIER_ID, isSysadmin: false, isBoardMember: false, ...roles } });
+    const callerLevel = (level: string | null) =>
+        findUnique.mockResolvedValue(level ? { level } : null);
+    const targetLevel = (level: string | null) => {
+        tx.toolStatus.findUnique.mockResolvedValue(level ? { personId: TARGET_ID, toolId: TOOL_ID, level } : null);
+        tx.toolStatus.findUniqueOrThrow.mockResolvedValue({ personId: TARGET_ID, toolId: TOOL_ID, level: 'CERTIFIED' });
+    };
+    const expectNoWrite = () => {
+        expect(tx.toolStatus.updateMany).not.toHaveBeenCalled();
+        expect(tx.toolStatus.createMany).not.toHaveBeenCalled();
+    };
+
+    beforeEach(() => {
+        personFindUnique.mockResolvedValue({ householdId: 3 });
+        mockIsActiveOrgMember.mockResolvedValue(true);
+        tx.toolStatus.createMany.mockResolvedValue({ count: 1 });
+        tx.toolStatus.updateMany.mockResolvedValue({ count: 1 });
+        transaction.mockImplementation(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx));
+    });
+
+    it.each([
+        ['Board member', { isBoardMember: true }, null],
+        ['Board member certified (not certifier) on the tool', { isBoardMember: true }, 'CERTIFIED'],
+        ['sysadmin', { isSysadmin: true }, null],
+    ])('refuses a %s with no certifier level setting a level below certifier', async (_label, roles, held) => {
+        signInAs(roles);
+        callerLevel(held);
+        targetLevel('BASIC');
+
+        const res = await post('CERTIFIED');
+
+        expect(res.status).toBe(403);
+        expect(await res.json()).toMatchObject({ error: NOT_A_CERTIFIER });
+        expectNoWrite();
+    });
+
+    it.each([
+        ['tool certifier', {}],
+        ['Board member who is a certifier on the tool', { isBoardMember: true }],
+    ])('lets a %s set a level below certifier', async (_label, roles) => {
+        signInAs(roles);
+        callerLevel('MAY_CERTIFY_OTHERS');
+        targetLevel('BASIC');
+
+        const res = await post('CERTIFIED');
+
+        expect(res.status).toBe(200);
+        expect(tx.toolStatus.updateMany).toHaveBeenCalledWith({
+            where: { personId: TARGET_ID, toolId: TOOL_ID, level: 'BASIC' },
+            data: { level: 'CERTIFIED' },
+        });
+    });
+
+    it('lets a Board member with no certifier level grant the certifier level', async () => {
+        signInAs({ isBoardMember: true });
+        callerLevel(null);
+        targetLevel('CERTIFIED');
+
+        const res = await post('MAY_CERTIFY_OTHERS');
+
+        expect(res.status).toBe(200);
+        expect(tx.toolStatus.updateMany).toHaveBeenCalledWith({
+            where: { personId: TARGET_ID, toolId: TOOL_ID, level: 'CERTIFIED' },
+            data: { level: 'MAY_CERTIFY_OTHERS' },
+        });
+    });
+
+    it('lets a Board member with no certifier level change a certifier\'s level', async () => {
+        signInAs({ isBoardMember: true });
+        callerLevel(null);
+        targetLevel('MAY_CERTIFY_OTHERS');
+
+        const res = await post('CERTIFIED');
+
+        expect(res.status).toBe(200);
+        expect(tx.toolStatus.updateMany).toHaveBeenCalledWith({
+            where: { personId: TARGET_ID, toolId: TOOL_ID, level: 'MAY_CERTIFY_OTHERS' },
+            data: { level: 'CERTIFIED' },
+        });
+    });
+
+    it('refuses a tool certifier granting the certifier level', async () => {
+        signInAs({});
+        callerLevel('MAY_CERTIFY_OTHERS');
+        targetLevel('CERTIFIED');
+
+        const res = await post('MAY_CERTIFY_OTHERS');
+
+        expect(res.status).toBe(403);
+        expect(await res.json()).toMatchObject({ error: 'Forbidden: Only admins and board members can grant the Certifier level' });
+        expect(transaction).not.toHaveBeenCalled();
     });
 });

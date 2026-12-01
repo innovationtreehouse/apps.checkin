@@ -399,8 +399,9 @@ describe('Shop API Integration Tests', () => {
             }
         });
 
-        it('allows sysadmin to certify even without own membership', async () => {
+        it('allows a sysadmin certifier to certify even without own membership', async () => {
             const tool = await prisma.tool.create({ data: { name: 'Shop Test Tool Sysadmin' } });
+            await prisma.toolStatus.create({ data: { personId: adminId, toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } });
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
 
             const req = createReq('POST', { body: { personId: commonId, toolId: tool.id, level: 'CERTIFIED' } });
