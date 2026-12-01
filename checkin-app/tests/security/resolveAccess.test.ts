@@ -114,8 +114,14 @@ describe("resolveAccess 'household-lead'", () => {
         expect((await resolveAccess('household-lead', rctx(lead))).allowed).toBe(true);
     });
 
-    test('authenticated caller who is not a lead (and not admin) → denied', async () => {
+    test('authenticated caller who is not a lead → denied', async () => {
         expect((await resolveAccess('household-lead', rctx(session(1)))).allowed).toBe(false);
+    });
+
+    test.each(['isSysadmin', 'isBoardMember'] as const)('%s caller who is not a lead → denied', async (flag) => {
+        const admin = session(1);
+        if (admin.type === 'session') admin.user[flag] = true;
+        expect((await resolveAccess('household-lead', rctx(admin))).allowed).toBe(false);
     });
 
     test('no session → denied', async () => {
