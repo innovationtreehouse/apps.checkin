@@ -97,12 +97,12 @@ test.describe("membership onboarding in the browser", () => {
 
       expect((await send(family, "POST", "/api/dev/shopify/orders-paid", { processId: json.process.id })).status).toBe(200);
       await membership(page);
-      await expect(heading(page, "You're a member")).toBeVisible();
+      await expect(heading(page, "You're a Treehouse Member")).toBeVisible();
       await page.goto("/");
       await expect(page.getByText(/Welcome back/)).toBeVisible();
       await expect(page.getByText("Join the Treehouse")).toHaveCount(0);
       await page.goto("/my-household");
-      await expect(page.getByText(/✓ Member/)).toBeVisible();
+      await expect(page.getByText(/✓ Treehouse Member/)).toBeVisible();
       await expect(page.getByText("Pat Outside")).toBeVisible();
     });
   });
@@ -265,7 +265,7 @@ test.describe("membership onboarding in the browser", () => {
 
     await asViewer(browser, email, async (page) => {
       await membership(page);
-      await expect(heading(page, "You're a member")).toBeVisible();
+      await expect(heading(page, "You're a Treehouse Member")).toBeVisible();
     });
   });
 

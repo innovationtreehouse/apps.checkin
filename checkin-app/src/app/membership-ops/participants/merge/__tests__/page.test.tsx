@@ -379,7 +379,7 @@ describe("membership-ops/participants/merge page", () => {
     fireEvent.click(await screen.findByText("Otto Other", { exact: false }));
 
     // Otto out-scores Leo, so Leo (the household lead) is the one slated for deletion.
-    expect(await screen.findByText(/is the lead of a household with other members/)).toBeInTheDocument();
+    expect(await screen.findByText(/is the lead of a household with other household members/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Proceed to Preview" })).toBeDisabled();
   });
 

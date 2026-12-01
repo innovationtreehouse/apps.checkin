@@ -417,7 +417,7 @@ describe("ToolManagementPanel failed load", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "By Person" }));
     await settleAfter("/api/shop/org-members");
     expect(screen.queryByText("No people match.")).not.toBeInTheDocument();
-    expect(await screen.findByText("Couldn't load members")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load people")).toBeInTheDocument();
   });
 
   it.each([

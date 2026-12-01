@@ -421,7 +421,7 @@ describe("HouseholdPage", () => {
     renderWithProviders(<HouseholdPage />);
     await screen.findByRole("heading", { name: "Smith Household", level: 1 });
 
-    expect(screen.getByText("✓ Member")).toBeInTheDocument();
+    expect(screen.getByText("✓ Treehouse Member")).toBeInTheDocument();
     expect(screen.getByText("Volunteer-only family")).toBeInTheDocument();
   });
 
