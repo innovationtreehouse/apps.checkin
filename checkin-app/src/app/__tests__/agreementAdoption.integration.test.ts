@@ -285,6 +285,29 @@ describe('adopting an agreement version', () => {
         expect(await agreementMinimum(prisma, 'MEMBERSHIP')).toBe(9);
     });
 
+    it('a raise refuses when a version was adopted while it waited on the lock', async () => {
+        const holder = new Client({ connectionString: process.env.DATABASE_URL });
+        await holder.connect();
+        try {
+            await holder.query('BEGIN');
+            await holder.query("SELECT pg_advisory_xact_lock(hashtext('agreement-minimum:KEY_VOLUNTEER'))");
+            const raise = changeAgreementMinimum(boardId, { document: 'KEY_VOLUNTEER', minimumVersion: 4 });
+            const refused = expect(raise).rejects.toMatchObject({ code: 'minimum_changed', message: expect.stringContaining('Version 5') });
+            await waitForBlocked(holder);
+            // An adoption that keeps the minimum: only the current version moves.
+            await holder.query(
+                `INSERT INTO "AgreementDocumentVersion" (document, version, "s3Key", sha256, "byteSize", "pageCount", "minimumVersion", "adoptedById")
+                 VALUES ('KEY_VOLUNTEER', 5, 'agreements/key-volunteer/5.pdf', 'k5', 1, 1, 3, $1)`,
+                [boardId],
+            );
+            await holder.query('COMMIT');
+            await refused;
+        } finally {
+            await holder.end();
+        }
+        expect(await prisma.agreementMinimumChange.count({ where: { document: 'KEY_VOLUNTEER', minimumVersion: 4 } })).toBe(0);
+    });
+
     it('a raise locks the household membership row before the request it cancels, as lib/lockOrder.ts orders them', async () => {
         await prisma.orgMembershipProcess.update({ where: { id: renewalBId }, data: { agreementVersion: 9, zohoEnvelopeId: `renewal-env-2-${TAG}`, zohoActionId: 'action' } });
         const holder = new Client({ connectionString: process.env.DATABASE_URL });

@@ -136,13 +136,20 @@ function checkedNote(note: string | null | undefined): string | null {
 
 /**
  * Serialises adoptions and minimum changes of one document, then refuses when the
- * minimum is no longer the one the Board decided against.
+ * minimum, or with `expectedVersion` the current version, is no longer the one the
+ * Board decided against.
  */
-async function lockMinimum(tx: TxClient, document: AgreementDocument, expected: number) {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`agreement-minimum:${document}`}))`;
+async function lockMinimum(tx: TxClient, document: AgreementDocument, expected: number, expectedVersion?: number) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`agreement-minimum:${document}`}))`;
     const minimum = await agreementMinimum(tx, document);
     if (minimum !== expected) {
         throw new AgreementAdoptionError("minimum_changed", `The ${AGREEMENT_LABEL[document]}'s minimum changed to ${minimum} meanwhile. Reload and decide again.`);
+    }
+    if (expectedVersion !== undefined) {
+        const current = await currentAgreementVersion(tx, document);
+        if (current?.version !== expectedVersion) {
+            throw new AgreementAdoptionError("minimum_changed", `Version ${current?.version} of the ${AGREEMENT_LABEL[document]} was adopted meanwhile. Reload and decide again.`);
+        }
     }
 }
 
@@ -240,7 +247,7 @@ export async function changeAgreementMinimum(actorId: number, request: MinimumCh
 
     const actor = personActor(actorId);
     const committed = await prisma.$transaction(async (tx) => {
-        await lockMinimum(tx, document, previousMinimumVersion);
+        await lockMinimum(tx, document, previousMinimumVersion, current.version);
         const row = await tx.agreementMinimumChange.create({ data: { document, minimumVersion, resignTiming, note, changedById: actorId } });
         await recordAudit(tx, actor, {
             action: "CREATE",
