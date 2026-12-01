@@ -20,6 +20,7 @@ import { kindOf } from "@checkin/component-kit";
 const SAME_NIGHT_MS = 12 * 60 * 60 * 1000;
 
 export const GET = withCron(() => duringNightlyRun(async () => {
+    const runStartedAt = new Date();
     // Each one stays open until the next run departs it, so tonight's email names it.
     const failedCheckouts: string[] = [];
     try {
@@ -208,6 +209,6 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         });
     } finally {
         // The daily Problems email goes out even when a step above throws.
-        await sendProblemsDigest(new Date(), failedCheckouts);
+        await sendProblemsDigest(new Date(), failedCheckouts, runStartedAt);
     }
 }));
