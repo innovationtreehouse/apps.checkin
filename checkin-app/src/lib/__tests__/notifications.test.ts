@@ -90,8 +90,9 @@ describe('notifyLeaderChange', () => {
 
         expect(mockSendEmail).toHaveBeenCalledTimes(2);
         const [, newSubject, newHtml] = sentTo('new@b.com')!;
-        expect(newSubject).toBe('Your Innovation Treehouse Program has been Created!');
+        expect(newSubject).toBe('You now lead FLL Team A');
         expect(newHtml).toContain('/program-ops/programs/42');
+        expect(newHtml).not.toMatch(/Created|initialized|first couple of events/);
         const [, oldSubject, oldHtml] = sentTo('old@b.com')!;
         expect(oldSubject).toBe('You no longer lead FLL Team A');
         expect(oldHtml).toContain('Old Lead');

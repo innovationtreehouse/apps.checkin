@@ -63,6 +63,16 @@ export const REGISTRY = {
             + "Thank you again for your commitment to teaching and fostering community with this upcoming program,\n\n"
             + "Sincerely,\nInnovation Treehouse",
     },
+    "program.leaderAssigned": {
+        allowedTokens: { name: text, programName: text, actionLink: link("here") },
+        sampleCtx: { name: "Alex Rivera", programName: "Robotics Club", actionLink: SAMPLE_URL },
+        defaultSubject: "You now lead {{programName}}",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are now the leader of the Innovation Treehouse program {{programName}}.\n\n"
+            + "You can manage it {{actionLink}}.\n\n"
+            + "Thank you for your commitment to teaching and fostering community with this program,\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
     "program.leaderRemoved": {
         allowedTokens: { name: text, programName: text },
         sampleCtx: { name: "Alex Rivera", programName: "Robotics Club" },

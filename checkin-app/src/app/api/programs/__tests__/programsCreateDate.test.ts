@@ -11,7 +11,7 @@
  */
 
 import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
-import { notifyLeaderChange } from '@/lib/notifications';
+import { sendNotification } from '@/lib/notifications';
 import { POST } from '@/app/api/programs/route';
 import { getServerSession } from 'next-auth/next';
 import { formatDateOnly } from '@/lib/time';
@@ -145,10 +145,10 @@ describe('POST /api/programs — name', () => {
         expect(openPersonAgreementOnEngage).toHaveBeenCalledWith(7);
     });
 
-    it('emails the named leader the program link', async () => {
+    it('sends the named leader the program-created email with its link', async () => {
         mockProgramCreate.mockImplementation(({ data }: { data: object }) => Promise.resolve({ id: 45, ...data }));
         expect((await post('Woodshop')).status).toBe(200);
-        expect(notifyLeaderChange).toHaveBeenCalledWith(expect.objectContaining({ leadMentorId: 7 }), null, 7);
+        expect(sendNotification).toHaveBeenCalledWith(7, 'PROGRAM_ASSIGNMENT', { programName: 'Woodshop', programId: 45 });
     });
 
     it('writes the name key with the name', async () => {

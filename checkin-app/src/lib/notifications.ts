@@ -19,6 +19,7 @@ import {
 export type NotificationEvent =
     | 'PROGRAM_ENROLLMENT'
     | 'PROGRAM_ASSIGNMENT'
+    | 'PROGRAM_LEADER_ASSIGNED'
     | 'PROGRAM_LEADER_REMOVED';
 
 /**
@@ -54,9 +55,17 @@ export async function sendNotification(userId: number, eventType: NotificationEv
                 programName: String(payload.programName ?? 'your program'),
             });
         }
+        const actionLink = `${config.baseUrl()}/program-ops/programs/${payload.programId}`;
+        if (eventType === 'PROGRAM_LEADER_ASSIGNED') {
+            return await sendTemplated('program.leaderAssigned', user.email, {
+                name: user.name ?? '',
+                programName: String(payload.programName ?? 'your program'),
+                actionLink,
+            });
+        }
         return await sendTemplated('program.assignment', user.email, {
             programName: String(payload.programName ?? 'your program'),
-            actionLink: `${config.baseUrl()}/program-ops/programs/${payload.programId}`,
+            actionLink,
         });
 
     } catch (error) {
@@ -65,7 +74,7 @@ export async function sendNotification(userId: number, eventType: NotificationEv
     }
 }
 
-/** Tells a program's new leader they lead it, with its link, and its previous leader that they no longer do. */
+/** Tells an existing program's new leader they now lead it, with its link, and its previous leader that they no longer do. */
 export async function notifyLeaderChange(
     program: { id: number; name: string },
     previousLeaderId: number | null,
@@ -74,7 +83,7 @@ export async function notifyLeaderChange(
     if (previousLeaderId === newLeaderId) return;
     const payload = { programName: program.name, programId: program.id };
     await Promise.all([
-        newLeaderId !== null && sendNotification(newLeaderId, 'PROGRAM_ASSIGNMENT', payload),
+        newLeaderId !== null && sendNotification(newLeaderId, 'PROGRAM_LEADER_ASSIGNED', payload),
         previousLeaderId !== null && sendNotification(previousLeaderId, 'PROGRAM_LEADER_REMOVED', payload),
     ]);
 }
