@@ -45,7 +45,15 @@ beforeAll(async () => {
     restoreBoardSettings = await snapshotBoardSettings();
     await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: BOARD_LIST }, create: { id: 1, boardEmailAddress: BOARD_LIST } });
 });
-afterAll(() => restoreBoardSettings());
+afterAll(async () => {
+    await prisma.emailOutbox.deleteMany({ where: { recipient: BOARD_LIST } });
+    await restoreBoardSettings();
+});
+
+/** The Board digests written to the email outbox since `since`; the digest is sent through it, not the email mock. */
+const boardDigests = async (since: Date) =>
+    (await prisma.emailOutbox.findMany({ where: { templateKey: 'board.pendingDigest', recipient: BOARD_LIST, createdAt: { gte: since } } }))
+        .map((r) => ({ to: r.recipient, subject: r.subject, html: r.html, status: r.status }));
 
 describe('Cron Pending-Participants API Integration Tests', () => {
     beforeEach(() => __clearSentEmails());
@@ -195,12 +203,11 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
         it('sends no leadership digest when nothing is at day-3/7+', async () => {
             process.env.CRON_SECRET = 'test-secret';
+            const since = new Date();
             const res = await GET(mkReq('Bearer test-secret'));
             expect(res.status).toBe(200);
 
-            const sent = __getSentEmails();
-            const digest = sent.filter((e) => e.subject.startsWith('Non-payment digest:') && e.to === BOARD_LIST);
-            expect(digest).toHaveLength(0);
+            expect(await boardDigests(since)).toHaveLength(0);
         });
     });
 
@@ -325,13 +332,15 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
         it('sends exactly one leadership digest to the board, covering the day-3 and day-8 people', async () => {
             process.env.CRON_SECRET = 'test-secret';
+            const since = new Date();
             const res = await GET(mkReq('Bearer test-secret'));
             expect(res.status).toBe(200);
 
             const sent = __getSentEmails();
-            const digest = sent.filter((e) => e.subject.startsWith('Non-payment digest:') && e.to === BOARD_LIST);
+            const digest = await boardDigests(since);
             expect(digest).toHaveLength(1);
-            expect(digest[0].to).toBe(BOARD_LIST);
+            expect(digest[0]).toMatchObject({ to: BOARD_LIST, status: 'SENT' });
+            expect(digest[0].subject).toMatch(/^Non-payment digest:/);
             expect(sent.filter((e) => e.to === 'board-member-pending-cron-email-test@example.com')).toHaveLength(0);
             expect(digest[0].html).toContain('No Email Child — Pending Cron Email Test Program (day 3)');
             expect(digest[0].html).toContain('Overdue Person — Pending Cron Email Test Program (day 8)');

@@ -665,6 +665,25 @@ export const classifications = {
         dismissedById: 'internal',
         dismissedAt: 'internal',
     },
+    EmailOutbox: {
+        id: 'internal',
+        templateKey: 'internal',
+        recipient: 'pii',
+        list: 'internal',
+        subject: 'personal',
+        html: 'personal',
+        about: 'personal',
+        idempotencyKey: 'internal',
+        status: 'internal',
+        attempts: 'internal',
+        claimedAt: 'internal',
+        firstFailedAt: 'internal',
+        failureReason: 'internal',
+        providerMessageId: 'internal',
+        sentAt: 'internal',
+        dismissedAt: 'internal',
+        createdAt: 'internal',
+    },
 } as const;
 
 export const relations = {
@@ -915,6 +934,8 @@ export const relations = {
     QuickBooksPostingQueue: {
     },
     ProblemDismissal: {
+    },
+    EmailOutbox: {
     },
 } as const;
 

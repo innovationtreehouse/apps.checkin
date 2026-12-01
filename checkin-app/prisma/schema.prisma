@@ -2442,3 +2442,59 @@ model ProblemDismissal {
 
   @@unique([library, step, itemId, failedAt])
 }
+
+/// How a decision-or-money email's send stands (lib/emailOutbox.ts).
+enum EmailOutboxStatus {
+  PENDING
+  SENT
+  FAILED
+  UNCONFIRMED
+  DISMISSED
+}
+
+/// One decision-or-money email, rendered when it was owed. A failed or unconfirmed row is a stuck item on
+/// the Problems list until a person retries or dismisses it; Retry resends the stored copy under the same
+/// idempotency key.
+model EmailOutbox {
+  /// @sensitivity:internal
+  id                Int               @id @default(autoincrement())
+  /// @sensitivity:internal
+  templateKey       String            @map("template_key")
+  /// Empty while the role list in `list` is unset; Retry reads the list's address again.
+  /// @sensitivity:pii
+  recipient         String
+  /// @sensitivity:internal
+  list              String?
+  /// @sensitivity:personal
+  subject           String
+  /// @sensitivity:personal
+  html              String
+  /// The Problems list's name for the email, e.g. "Payment-open email to the Smith household leads".
+  /// @sensitivity:personal
+  about             String
+  /// Sent as Resend's Idempotency-Key header, the same on every try.
+  /// @sensitivity:internal
+  idempotencyKey    String            @unique @map("idempotency_key")
+  /// @sensitivity:internal
+  status            EmailOutboxStatus @default(PENDING)
+  /// @sensitivity:internal
+  attempts          Int               @default(0)
+  /// Set while a send is out; a PENDING row claimed 15 minutes ago with no answer is unconfirmed.
+  /// @sensitivity:internal
+  claimedAt         DateTime?         @map("claimed_at")
+  /// @sensitivity:internal
+  firstFailedAt     DateTime?         @map("first_failed_at")
+  /// @sensitivity:internal
+  failureReason     String?           @map("failure_reason")
+  /// @sensitivity:internal
+  providerMessageId String?           @map("provider_message_id")
+  /// @sensitivity:internal
+  sentAt            DateTime?         @map("sent_at")
+  /// @sensitivity:internal
+  dismissedAt       DateTime?         @map("dismissed_at")
+  /// @sensitivity:internal
+  createdAt         DateTime          @default(now()) @map("created_at")
+
+  @@index([status, claimedAt])
+  @@map("email_outbox")
+}
