@@ -16,7 +16,7 @@ import { classifications, getRoute, type Models, type Role, type Token } from '@
 import { handler, type ModelBag } from '@/security/handler';
 import { stripBag } from '@/security/stripper';
 import { resolveAccess, type CallerContext } from '@/security/access-resolvers';
-import { viewedRecords } from '@/security/financeView';
+import { rowRecords, viewedRecords } from '@/security/financeView';
 
 const { NextRequest } = jest.requireActual<{ NextRequest: typeof NextRequestType }>('next/server');
 const mockSession = getServerSession as jest.MockedFunction<typeof getServerSession>;
@@ -73,6 +73,7 @@ const state = {
     isLead: true,
     hasAdultLead: true,
     membershipStatus: 'NONE',
+    membershipLapsed: false,
     mayOpenRenewal: false,
     renewalNotOpenNotice: null,
     hasEmergencyContact: true,
@@ -295,6 +296,14 @@ describe.each(ENDPOINTS)('%s', (endpoint) => {
         const bag = stripBag({ IntakeState: state }, viewOf(endpoint, 'householdLead'), managerCtx);
         expect(viewedRecords(bag, route?.financeView, managerCtx, {})).toEqual([]);
     });
+
+    it('names the household’s application as the record the payment-plan flag belongs to', () => {
+        const records = getRoute(endpoint)?.financeView?.records ?? [];
+        expect(rowRecords('IntakeState', state, records, {})).toEqual([
+            { ref: 'OrgMembershipProcess:40', fields: ['process.isPaymentPlanRequested'] },
+        ]);
+        expect(rowRecords('IntakeState', { ...state, process: null }, records, {})).toEqual([]);
+    });
 });
 
 describe('intake model tiers', () => {
@@ -304,6 +313,7 @@ describe('intake model tiers', () => {
         expect(tierOf('IntakeState', 'isLead')).toBe(tierOf('Person', 'isHouseholdLead'));
         expect(tierOf('IntakeState', 'hasAdultLead')).toBe(tierOf('Person', 'isDeclaredAdult'));
         expect(tierOf('IntakeState', 'membershipStatus')).toBe(tierOf('OrgMembership', 'status'));
+        expect(tierOf('IntakeState', 'membershipLapsed')).toBe(tierOf('OrgMembership', 'status'));
         expect(tierOf('IntakeState', 'mayOpenRenewal')).toBe(tierOf('OrgMembershipProcess', 'status'));
         expect(tierOf('IntakeState', 'hasEmergencyContact')).toBe(tierOf('EmergencyContact', 'name'));
 

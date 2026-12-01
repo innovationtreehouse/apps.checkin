@@ -8,7 +8,8 @@
  * IntakeState — the top level: the caller's own state. `personId` (the caller)
  * is its their_own key. `hasHousehold` and `isLead` come from Person's
  * householdId and isHouseholdLead, `membershipStatus` from OrgMembership.status,
- * and `renewalNotOpenNotice` from that status, the valid-through date and the
+ * `membershipLapsed` from that status and the valid-through date, and
+ * `renewalNotOpenNotice` from that status, the valid-through date and the
  * year label, all `public`. `hasAdultLead`, from the leads' age declaration
  * and date of birth, is `internal` as Person.isDeclaredAdult. `mayOpenRenewal`,
  * from the household's open and settled applications, is `internal` as
@@ -58,6 +59,7 @@ export const classifications = {
     isLead: "public",
     hasAdultLead: "internal",
     membershipStatus: "public",
+    membershipLapsed: "public",
     mayOpenRenewal: "internal",
     renewalNotOpenNotice: "public",
     hasEmergencyContact: "personal",

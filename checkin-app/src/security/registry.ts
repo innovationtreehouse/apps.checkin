@@ -1747,7 +1747,7 @@ defineRoute({
     envelope: null,
     returns: INTAKE_STATE_RETURNS,
     orderedView: INTAKE_STATE_VIEW,
-    financeView: { records: [{ key: 'IntakeState', id: 'personId', model: 'Person' }] },
+    financeView: { records: [{ key: 'IntakeState', id: 'process.id', model: 'OrgMembershipProcess' }] },
 });
 
 defineRoute({
@@ -1756,7 +1756,7 @@ defineRoute({
     envelope: null,
     returns: INTAKE_STATE_RETURNS,
     orderedView: INTAKE_STATE_VIEW,
-    financeView: { records: [{ key: 'IntakeState', id: 'personId', model: 'Person' }] },
+    financeView: { records: [{ key: 'IntakeState', id: 'process.id', model: 'OrgMembershipProcess' }] },
 });
 
 // A program lead's overlapping-visit conflicts. Any session is admitted and
