@@ -775,6 +775,20 @@ defineRoute({
     ],
 });
 
+// Whether the conflict-of-interest rule bars the viewer from each link in the
+// board's queue, decided on the server from the viewer's own household contacts.
+defineRoute({
+    endpoint: 'GET /api/safety/trusted-adults/conflicts',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'conflicts',
+    // Bag: { TrustedAdultViewerConflict }.
+    returns: ['TrustedAdultViewerConflict'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:internal', 'public']],
+        ['isBoardMember', ['everyones:internal', 'public']],
+    ],
+});
+
 // Operational pickup view for keyholders (global) and program leads (the
 // households whose kids they oversee). They get the board's shared note + the
 // adult's name/contact (personal), but NOT the family's board-facing context
