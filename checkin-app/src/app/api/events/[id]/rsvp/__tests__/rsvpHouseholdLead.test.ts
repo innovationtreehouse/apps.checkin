@@ -114,3 +114,12 @@ it('forbids a lead from RSVPing for someone outside their household', async () =
     expect(res.status).toBe(403);
     expect(mockRsvpUpsert).not.toHaveBeenCalled();
 });
+
+it('refuses a body that names participantId instead of RSVPing the caller', async () => {
+    (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 1, householdId: 10, householdLead: true } });
+
+    const res = await PATCH(body({ status: 'ATTENDING', participantId: 2 }), { params });
+
+    expect(res.status).toBe(400);
+    expect(mockRsvpUpsert).not.toHaveBeenCalled();
+});
