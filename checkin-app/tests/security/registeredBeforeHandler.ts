@@ -6,7 +6,6 @@ export const REGISTERED_BEFORE_HANDLER: ReadonlySet<string> = new Set([
     'GET /api/membership-audit/unclaimed-households',
     'GET /api/membership/renewal-status',
     'GET /api/household/emergency-contacts',
-    'GET /api/household/visits',
     'GET /api/people/search',
     'GET /api/profile/onboarding-status',
     'GET /api/my-programs/conflicts',
