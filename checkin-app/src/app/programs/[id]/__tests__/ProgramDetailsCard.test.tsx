@@ -17,12 +17,12 @@ const renderCard = (p: ProgramDetail) => renderWithProviders(
 describe("ProgramDetailsCard prices", () => {
   it("shows both prices on an open program", () => {
     renderCard(program);
-    expect(screen.getByText("Non-Member Price:")).toBeInTheDocument();
+    expect(screen.getByText("Full Price:")).toBeInTheDocument();
   });
 
   it("hides a stored non-member price on a members-only program", () => {
     renderCard({ ...program, orgMemberOnly: true });
-    expect(screen.queryByText("Non-Member Price:")).not.toBeInTheDocument();
+    expect(screen.queryByText("Full Price:")).not.toBeInTheDocument();
     expect(screen.getByText("Treehouse Member Price:")).toBeInTheDocument();
   });
 

@@ -47,7 +47,7 @@ const expense = (over: Record<string, unknown> = {}) => ({
   id: "e1", vendorName: "Acme", receiptDate: "2026-10-01", receiptTotalCents: 234_000, taxCents: 1240, shippingCents: 0, discountCents: 0,
   currency: "USD", submittedAt: "2026-10-01T00:00:00Z", state: "owner_approval", needsReimbursement: false, reimburseePersonId: null, backfill: false,
   qbMatchState: "UNMATCHED",
-  lineItems: [{ id: 1, lineNumber: 1, description: "Bolts", partNumber: null, quantity: 1, unitPriceCents: 1000, totalPriceCents: 1000, isCapital: false, depreciationYears: null, capitalOwnerId: null }],
+  lineItems: [{ id: 1, lineNumber: 1, description: "Bolts", partNumber: null, quantity: 1, unitPriceCents: 1000, totalPriceCents: 1000, isCapital: false, depreciationYears: null, capitalBudgetOwnerId: null }],
   approvals: [],
   flags: [],
   ...over,
@@ -223,7 +223,7 @@ describe("back to the queue", () => {
   });
 
   it("returns to the Account holds tab after Resubmit clears the last hold", async () => {
-    const line = { id: 1, lineNumber: 1, description: "Bolts", partNumber: null, quantity: 1, unitPriceCents: 1000, totalPriceCents: 1000, isCapital: false, depreciationYears: null, capitalOwnerId: null, manualQbAccount: "6110" };
+    const line = { id: 1, lineNumber: 1, description: "Bolts", partNumber: null, quantity: 1, unitPriceCents: 1000, totalPriceCents: 1000, isCapital: false, depreciationYears: null, capitalBudgetOwnerId: null, manualQbAccount: "6110" };
     load(
       expense({ lineItems: [line], holds: [{ id: 3, lineItemId: 1, reason: "NO_PART_NUMBER", matchedRows: "[]", status: "PENDING" }] }),
       [reason("ACCOUNT_HOLD", { tab: "holds", count: 1 })],
@@ -257,7 +257,7 @@ describe("back to the queue", () => {
 describe("required notes", () => {
   it("marks the exception note required", async () => {
     load(expense({ state: "owner_approval" }), [], {
-      "/expenses/e1/line-item-approvals": [{ id: 5, lineItemId: 1, ownerId: 7, status: "pending" }],
+      "/expenses/e1/line-item-approvals": [{ id: 5, lineItemId: 1, budgetOwnerId: 7, status: "pending" }],
       "/expenses/e1/signoffs": [{
         lineItemId: 1, filled: [], missing: [], blocked: [], awaiting: [],
         actions: [{ act: "raise-exception", primary: true, noteRequired: true }],
@@ -271,7 +271,7 @@ describe("required notes", () => {
 });
 
 describe("a refused QuickBooks action", () => {
-  const line = { id: 1, lineNumber: 1, description: "Bolts", partNumber: null, quantity: 1, unitPriceCents: 1000, totalPriceCents: 1000, isCapital: false, depreciationYears: null, capitalOwnerId: null, manualQbAccount: "6110" };
+  const line = { id: 1, lineNumber: 1, description: "Bolts", partNumber: null, quantity: 1, unitPriceCents: 1000, totalPriceCents: 1000, isCapital: false, depreciationYears: null, capitalBudgetOwnerId: null, manualQbAccount: "6110" };
   const cases: [string, () => void][] = [
     ["Retry QuickBooks post", () => load(expense({ qbMatchState: "NEEDS_FINANCE" }), [reason("QB_POST_FAILED", { tab: "qb", count: 5 })])],
     ["Book it", () => load(expense({ qbMatchState: "UNBOOKED" }), [reason("QB_UNBOOKED", { tab: "qb" })], { "/expenses/e1/qb-candidates": [] })],

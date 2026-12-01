@@ -20,7 +20,7 @@ import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/membership/positionCheck', () => ({ ...jest.requireActual('@/lib/membership/positionCheck'), emailAfterAssignment: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn().mockResolvedValue(undefined), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const TAG = 'program-copy-test';

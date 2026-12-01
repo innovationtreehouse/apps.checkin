@@ -65,7 +65,7 @@ describe('expense tiering', () => {
             'ExpenseAuditLog.username',
             'ExpenseFlag.checkedOffByUserId',
             'ExpenseFlag.checkedOffByUsername',
-            'ExpenseLineItem.capitalOwnerId',
+            'ExpenseLineItem.capitalBudgetOwnerId',
             'ExpenseLineSignoff.signerUserId',
             'ExpenseLineSignoff.signerUsername',
             'ExpenseOrgAuditLog.actorUserId',
@@ -160,8 +160,8 @@ describe('expense stripper', () => {
     });
 
     it('an internal-only view strips the approver and notes on an approval', () => {
-        const approval = { id: 2, lineItemId: 3, ownerId: 5, status: 'approved', decidedByUserId: 9, notes: 'ok by me' };
-        expect(strip('LineItemOwnerApproval', approval, INTERNAL_ONLY)).toEqual({ id: 2, lineItemId: 3, ownerId: 5, status: 'approved' });
+        const approval = { id: 2, lineItemId: 3, budgetOwnerId: 5, status: 'approved', decidedByUserId: 9, notes: 'ok by me' };
+        expect(strip('LineItemOwnerApproval', approval, INTERNAL_ONLY)).toEqual({ id: 2, lineItemId: 3, budgetOwnerId: 5, status: 'approved' });
     });
 
     it('an internal-only view strips the stored intake payload', () => {

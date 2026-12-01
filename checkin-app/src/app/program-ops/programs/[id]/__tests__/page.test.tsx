@@ -308,7 +308,7 @@ describe("ProgramDetailsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
     expect(screen.getByRole("button", { name: "Save Settings" })).toBeDisabled();
 
-    const mentorSearchInput = screen.getByPlaceholderText("Search Adult Members...");
+    const mentorSearchInput = screen.getByPlaceholderText("Search adults...");
     fireEvent.change(mentorSearchInput, { target: { value: "Andy" } });
     fireEvent.click(await screen.findByText("Andy Adult"));
     expect(screen.getByRole("button", { name: "Save Settings" })).toBeEnabled();
@@ -342,7 +342,7 @@ describe("ProgramDetailsPage", () => {
 
     expect(screen.getByLabelText("Treehouse Member Price ($)")).toBeDisabled();
     expect(screen.getByLabelText("Treehouse Member Price ($)")).toHaveValue("15");
-    expect(screen.getByLabelText("Non-Member Price ($)")).toHaveValue("7.5");
+    expect(screen.getByLabelText("Full Price ($)")).toHaveValue("7.5");
     expect(screen.getByText(/No max participants set/)).toBeInTheDocument();
   });
 

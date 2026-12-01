@@ -40,7 +40,7 @@ const transaction = () => ({
     donorFirstName: 'Pat',
     donorLastName: 'Doe',
     donorComment: 'in memory of Sam',
-    ownerId: 3,
+    budgetOwnerId: 3,
 });
 
 describe('bulk-donation field-stripping (Transaction)', () => {
@@ -49,7 +49,7 @@ describe('bulk-donation field-stripping (Transaction)', () => {
         expect(out.donationAmountCents).toBe(2500);
         expect(out.matchAmountCents).toBe(2500);
         expect(out.companyName).toBe('Acme');
-        expect(out.ownerId).toBe(3);
+        expect(out.budgetOwnerId).toBe(3);
         expect(out.donorFirstName).toBeUndefined();
         expect(out.donorLastName).toBeUndefined();
         expect(out.donorComment).toBeUndefined();
@@ -74,9 +74,9 @@ describe('bulk-donation field-stripping (Transaction)', () => {
 
 describe('bulk-donation field-stripping (comment rules)', () => {
     it('an internal-only view strips the comment-rule text', () => {
-        const rule = { id: 1, comment: 'for the robotics team', ownerId: 3 };
+        const rule = { id: 1, comment: 'for the robotics team', budgetOwnerId: 3 };
         const out = stripValue('TransactionCommentRule', rule, INTERNAL_ONLY, ctx()) as Record<string, unknown>;
-        expect(out.ownerId).toBe(3);
+        expect(out.budgetOwnerId).toBe(3);
         expect(out.comment).toBeUndefined();
     });
 

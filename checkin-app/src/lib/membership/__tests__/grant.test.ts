@@ -93,7 +93,7 @@ describe('grantMembership opening an application', () => {
         jest.mocked(prisma.$queryRaw).mockResolvedValue([{ status: 'ACTIVE' }]);
         jest.mocked(prisma.orgMembershipProcess.findMany).mockResolvedValue([]);
 
-        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, 2026)).rejects.toThrow(/already an active member/);
+        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, 2026)).rejects.toThrow(/already an active Treehouse Member/);
         expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
     });
 

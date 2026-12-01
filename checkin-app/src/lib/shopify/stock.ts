@@ -91,7 +91,7 @@ const READ_STOCK = `
         }
     }`;
 
-const ACTIVATE_STOCK = `
+export const ACTIVATE_STOCK = `
     mutation ProgramStockActivate($inventoryItemId: ID!, $locationId: ID!, $idempotencyKey: String!) {
         inventoryActivate(inventoryItemId: $inventoryItemId, locationId: $locationId) @idempotent(key: $idempotencyKey) {
             inventoryLevel { id }
@@ -99,7 +99,7 @@ const ACTIVATE_STOCK = `
         }
     }`;
 
-const ADJUST_STOCK = `
+export const ADJUST_STOCK = `
     mutation ProgramStockAdjust($input: InventoryAdjustQuantitiesInput!, $idempotencyKey: String!) {
         inventoryAdjustQuantities(input: $input) @idempotent(key: $idempotencyKey) {
             inventoryAdjustmentGroup { id }

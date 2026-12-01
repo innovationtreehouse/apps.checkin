@@ -32,7 +32,7 @@ const wrap = (ui: ReactElement) => render(<MantineProvider>{ui}</MantineProvider
 const line = {
   id: 1, lineNumber: 1, description: "Bolts", partNumber: "B-100", manufacturer: "Acme Fasteners", quantity: 4,
   unitPriceCents: 250, totalPriceCents: 1000, gtin13: "0012345678905", isDelayed: false, isCapital: false,
-  depreciationYears: null, capitalOwnerId: null,
+  depreciationYears: null, capitalBudgetOwnerId: null,
 };
 
 function loadExpense(overrides: Record<string, unknown> = {}, lineItems: unknown[] = [line]) {

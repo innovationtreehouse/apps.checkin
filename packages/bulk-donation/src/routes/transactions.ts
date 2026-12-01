@@ -7,7 +7,7 @@ import type { DonationRouteHandler } from "../contract";
 import { auditContext } from "./_shared";
 
 const ownerSchema = z.object({
-  ownerId: z.number().int().positive("ownerId is required"),
+  budgetOwnerId: z.number().int().positive("budgetOwnerId is required"),
   assignFutureMatchingComment: z.boolean().optional(),
 });
 
@@ -30,12 +30,12 @@ export const detail: DonationRouteHandler = async ({ params }) => {
 
 export const assignOwner: DonationRouteHandler = async ({ req, params }) => {
   const id = parseId(params.id);
-  const { ownerId, assignFutureMatchingComment } = await parseBody(req, ownerSchema);
+  const { budgetOwnerId, assignFutureMatchingComment } = await parseBody(req, ownerSchema);
   const orgId = await getOrgId();
   const audit = await auditContext(req);
   return {
     Transaction: await mapServiceErrors(() =>
-      transactionService.assignOwner(orgId, id, ownerId, assignFutureMatchingComment ?? false, audit),
+      transactionService.assignOwner(orgId, id, budgetOwnerId, assignFutureMatchingComment ?? false, audit),
     ),
   };
 };

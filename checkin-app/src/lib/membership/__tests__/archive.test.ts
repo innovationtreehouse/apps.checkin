@@ -192,7 +192,7 @@ describe('unarchiveApplication (Reopen)', () => {
     it('refuses a joining application once the household is ACTIVE', async () => {
         findUnique.mockResolvedValue(row({ status: 'ARCHIVED', archivedFromStatus: 'INTAKE' }));
         tx.orgMembership.findUnique.mockResolvedValue({ status: 'ACTIVE' });
-        await expect(unarchiveApplication(1, 2)).rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringMatching(/already an active member/) });
+        await expect(unarchiveApplication(1, 2)).rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringMatching(/already an active Treehouse Member/) });
         expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
     });
 

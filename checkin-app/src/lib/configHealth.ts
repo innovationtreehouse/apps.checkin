@@ -48,10 +48,10 @@ export function getConfigHealth(): ConfigCheck[] {
             // Presence only: whether the object itself is uploaded shows on the membership settings page.
             ok: !!config.agreementPdfBucket() || mock,
             detail: config.agreementPdfBucket()
-                ? `Read from ${config.kvaPdfKey()} in the agreement bucket (KVA_PDF_S3_KEY).`
+                ? "Read from the current adopted version's key (agreements/key-volunteer/<n>.pdf) in the agreement bucket."
                 : mock
                   ? "Not required — Zoho mock skips the S3 PDF load."
-                  : "NOT configured — set AGREEMENT_PDF_S3_BUCKET; the Key Volunteer Agreement is read from KVA_PDF_S3_KEY in it.",
+                  : "NOT configured — set AGREEMENT_PDF_S3_BUCKET; the Key Volunteer Agreement's adopted versions are read from it.",
         },
         {
             id: "receipt-files-s3",

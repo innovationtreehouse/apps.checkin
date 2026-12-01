@@ -14,7 +14,7 @@ const NEEDS_ATTENTION = "Your application needs attention.";
 const STILL_REVIEWING = "Your background check is being reviewed in the background";
 /** A blocked application carries a red alert for the family and the Board, by design. */
 const BLOCKED_ALERT = /blocked|needs attention/i;
-const HOUSEHOLD_FILTER = "Filter by household or participant name, email, or ID";
+const HOUSEHOLD_FILTER = "Filter by household or person name, email, or ID";
 
 const heading = (page: Page, name: string) => page.getByRole("heading", { name });
 const card = (page: Page, text: string): Locator => page.locator(".mantine-Card-root").filter({ hasText: text });
@@ -51,7 +51,7 @@ test.describe("membership onboarding in the browser", () => {
     await asViewer(browser, email, async (page) => {
       await membership(page);
       await page.getByRole("button", { name: "Ask me next time" }).click();
-      await expect(heading(page, "Become a member")).toBeVisible();
+      await expect(heading(page, "Become a Treehouse Member")).toBeVisible();
       await page.getByRole("button", { name: "Start application" }).click();
 
       await expect(heading(page, "Your household")).toBeVisible();
@@ -97,12 +97,12 @@ test.describe("membership onboarding in the browser", () => {
 
       expect((await send(family, "POST", "/api/dev/shopify/orders-paid", { processId: json.process.id })).status).toBe(200);
       await membership(page);
-      await expect(heading(page, "You're a member")).toBeVisible();
+      await expect(heading(page, "You're a Treehouse Member")).toBeVisible();
       await page.goto("/");
       await expect(page.getByText(/Welcome back/)).toBeVisible();
       await expect(page.getByText("Join the Treehouse")).toHaveCount(0);
       await page.goto("/my-household");
-      await expect(page.getByText(/✓ Member/)).toBeVisible();
+      await expect(page.getByText(/✓ Treehouse Member/)).toBeVisible();
       await expect(page.getByText("Pat Outside")).toBeVisible();
     });
   });
@@ -223,7 +223,7 @@ test.describe("membership onboarding in the browser", () => {
 
     await asViewer(browser, email, async (page) => {
       await membership(page);
-      await expect(heading(page, "Become a member")).toBeVisible();
+      await expect(heading(page, "Become a Treehouse Member")).toBeVisible();
     });
 
     await asViewer(browser, BOARD, async (page) => {
@@ -265,7 +265,7 @@ test.describe("membership onboarding in the browser", () => {
 
     await asViewer(browser, email, async (page) => {
       await membership(page);
-      await expect(heading(page, "You're a member")).toBeVisible();
+      await expect(heading(page, "You're a Treehouse Member")).toBeVisible();
     });
   });
 
@@ -306,7 +306,7 @@ test.describe("membership onboarding in the browser", () => {
 
     await asViewer(browser, email, async (page) => {
       await membership(page);
-      await expect(heading(page, "Become a member")).toBeVisible();
+      await expect(heading(page, "Become a Treehouse Member")).toBeVisible();
     });
   });
 });

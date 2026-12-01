@@ -12,6 +12,7 @@ import { GET } from '../route';
 jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: jest.fn() } }));
 
 jest.mock('@/lib/cronAuth', () => ({ withCron: (handler: () => unknown) => handler }));
+jest.mock('@/lib/emailOutbox', () => ({ sweepEmailOutbox: jest.fn().mockResolvedValue({ unconfirmed: 0, sent: 0, failed: 0 }) }));
 jest.mock('@/lib/attendance/nightlyClose', () => ({ duringNightlyRun: (run: () => unknown) => run() }));
 jest.mock('@/lib/attendance/close', () => ({ executePendingCloses: jest.fn(), logCloseDepartures: jest.fn() }));
 jest.mock('@/lib/attendanceTransitions', () => ({ processVisitCheckout: jest.fn() }));
@@ -73,5 +74,8 @@ describe('nightly cron failures', () => {
         expect((await res.json()).failed).toBe(1);
         expect(run.reports).toEqual([{ lane: 'attendance nightly-close', kind: 'bug', detail: 'visit 7, person 3' }]);
         expect(jest.mocked(sendProblemsDigest).mock.calls.at(-1)?.[1]).toEqual([expect.stringContaining('visit 7, person 3')]);
+        const [sentAt, , runStartedAt] = jest.mocked(sendProblemsDigest).mock.calls.at(-1) ?? [];
+        expect(runStartedAt).toBeInstanceOf(Date);
+        expect(Number(runStartedAt) <= Number(sentAt)).toBe(true);
     });
 });

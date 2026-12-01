@@ -136,7 +136,7 @@ export function useProgramEnrollment(id: string) {
   const household = householdLoad.data?.household;
   const householdMembers: HouseholdMember[] = !householdLoad.data ? []
     : household?.householdMembers ?? (session ? [{ id: session.user.id, name: "Myself", dateOfBirth: null }] : []);
-  const memberName = (personId: number) => householdMembers.find((m) => m.id === personId)?.name || 'One member';
+  const memberName = (personId: number) => householdMembers.find((m) => m.id === personId)?.name || 'One household member';
   // After an intake save the picker waits for the re-read, so it never shows the household as it was.
   const [refreshingHousehold, setRefreshingHousehold] = useState(false);
   const loadingHousehold = refreshingHousehold || (!householdLoad.data && !householdLoad.error) || (!intakeLoad.data && !intakeLoad.error);
@@ -216,9 +216,9 @@ export function useProgramEnrollment(id: string) {
         if (res.status === 200) {
           anyRequested = true;
         } else if (enrollRes.status === 200 && res.status >= 500) {
-          errors.push("Enrolled as pending, but failed to alert the Scholarship Review Team for one member. Please email them directly.");
+          errors.push("Enrolled as pending, but failed to alert the Scholarship Review Team for one household member. Please email them directly.");
         } else {
-          const name = householdMembers.find((m) => m.id === personId)?.name ?? "One member";
+          const name = householdMembers.find((m) => m.id === personId)?.name ?? "One household member";
           errors.push(res.status < 500
             ? `${name}: ${res.error ?? "This request can't go ahead."}`
             : `${name}: We couldn't send your request to the Scholarship Review Team. Please email them directly.`);
@@ -383,7 +383,7 @@ export function useProgramEnrollment(id: string) {
       }
 
       if (enrolledIds.length > 0) {
-        showSuccess(enrolledIds.length > 1 ? `Successfully enrolled ${enrolledIds.length} members!` : "Successfully enrolled!");
+        showSuccess(enrolledIds.length > 1 ? `Successfully enrolled ${enrolledIds.length} household members!` : "Successfully enrolled!");
       }
       named.forEach((r) => showError(`${r.name}: ${r.reason}`));
     } catch (e) {

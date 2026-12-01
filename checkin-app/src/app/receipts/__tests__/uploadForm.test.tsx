@@ -194,7 +194,7 @@ describe("Naming who is reimbursed", () => {
   it("offers adding someone not on file only to finance, operations or the board", () => {
     renderManual();
     fireEvent.click(screen.getByLabelText("Someone needs to be reimbursed"));
-    expect(screen.queryByLabelText("Not a member / not in the list")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Not a Treehouse Member / not in the list")).not.toBeInTheDocument();
   });
 
   it("adds a non-member by name, declared an adult, instead of a picked person", async () => {
@@ -202,7 +202,7 @@ describe("Naming who is reimbursed", () => {
     uploadMock.mockResolvedValue({ id: "r6" });
     renderManual();
     fireEvent.click(screen.getByLabelText("Someone needs to be reimbursed"));
-    fireEvent.click(screen.getByLabelText("Not a member / not in the list"));
+    fireEvent.click(screen.getByLabelText("Not a Treehouse Member / not in the list"));
     expect(screen.queryByRole("textbox", { name: /^Reimburse/ })).not.toBeInTheDocument();
     type("Their full name", " Dana Field ");
     expect(screen.getByRole("button", { name: "Upload" })).toBeDisabled();

@@ -78,7 +78,7 @@ export function HouseholdRow({
             {household.name || `Household #${household.id}`}
           </Text>
           {hasBrokenEmail && (
-            <Tooltip label="A member's email is undeliverable — update their address">
+            <Tooltip label="A household member's email is undeliverable — update their address">
               <Badge color="red" variant="filled" size="sm" style={{ cursor: "default" }}>
                 ✉ Broken email
               </Badge>
@@ -143,10 +143,10 @@ export function HouseholdRow({
             size="xs" fz={15}
             variant="light"
             disabled={isStaffHousehold}
-            title={isStaffHousehold ? "Staff households can't add participants." : undefined}
+            title={isStaffHousehold ? "Staff households can't add people." : undefined}
             onClick={() => navigate(`/membership-ops/participants/new?householdId=${household.id}`)}
           >
-            + Add Participant
+            + Add Person
           </Button>
         </Group>
         <Group gap="xs" wrap="nowrap">

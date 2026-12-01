@@ -149,7 +149,7 @@ describe('Household Lead API Integration Tests', () => {
             const res = await POST(req as unknown as import("next/server").NextRequest);
             expect(res.status).toBe(403);
             const data = await res.json();
-            expect(data.error).toBe('Only household leads, board members, or sysadmins can promote members');
+            expect(data.error).toBe('Only household leads, board members, or sysadmins can promote household members');
         });
 
         it('should return 403 Forbidden if a non-privileged lead tries to promote a member outside of their household', async () => {
@@ -163,7 +163,7 @@ describe('Household Lead API Integration Tests', () => {
             const res = await POST(req as unknown as import("next/server").NextRequest);
             expect(res.status).toBe(403);
             const data = await res.json();
-            expect(data.error).toBe('Only household leads, board members, or sysadmins can promote members');
+            expect(data.error).toBe('Only household leads, board members, or sysadmins can promote household members');
         });
 
         it('should reject promoting a youth to lead (server-side youth exclusion)', async () => {
@@ -197,7 +197,7 @@ describe('Household Lead API Integration Tests', () => {
             const res = await POST(req as unknown as import("next/server").NextRequest);
             expect(res.status).toBe(200);
             const data = await res.json();
-            expect(data.message).toBe('Member is already a lead');
+            expect(data.message).toBe('This household member is already a lead');
         });
 
         it('should successfully promote a household member to lead', async () => {
@@ -213,7 +213,7 @@ describe('Household Lead API Integration Tests', () => {
             
             const data = await res.json();
             expect(data.lead).toBeDefined();
-            expect(data.message).toBe('Member promoted to lead successfully.');
+            expect(data.message).toBe('Household member promoted to lead successfully.');
 
             // Validate the changes
             const newLead = await prisma.person.findFirst({

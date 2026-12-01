@@ -40,7 +40,7 @@ describeDb("large amounts", () => {
   it("preserves a large donation amount without loss", async () => {
     const disbursementId = "money-large";
     // $1,000,000.50 and $250,000.25 in cents.
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, donationAmountCents: 100_000_050, matchAmountCents: 25_000_025 });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, donationAmountCents: 100_000_050, matchAmountCents: 25_000_025 });
 
     const items = await processAndRead(disbursementId);
     expect(items.find((i) => i.type === "donation")!.amountCents).toBe(100_000_050);
@@ -51,7 +51,7 @@ describeDb("large amounts", () => {
 describeDb("two-decimal amounts", () => {
   it("keeps a $123.45 donation intact as 12345 cents", async () => {
     const disbursementId = "money-precise";
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, donationAmountCents: 12345 });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, donationAmountCents: 12345 });
 
     const items = await processAndRead(disbursementId);
     expect(items.find((i) => i.type === "donation")!.amountCents).toBe(12345);
@@ -61,7 +61,7 @@ describeDb("two-decimal amounts", () => {
 describeDb("negative amounts (refund / clawback)", () => {
   it("emits negative donation and match line items rather than dropping them", async () => {
     const disbursementId = "money-negative";
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, donationAmountCents: -10000, matchAmountCents: -4000 });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, donationAmountCents: -10000, matchAmountCents: -4000 });
 
     const items = await processAndRead(disbursementId);
     expect(items.find((i) => i.type === "donation")!.amountCents).toBe(-10000);
@@ -73,7 +73,7 @@ describeDb("fees net into the gift (exact integer cents)", () => {
   it("sums the three fee components and nets them into the donation, with no fee item", async () => {
     const disbursementId = "money-fees-int";
     await makeTransaction(orgId, fileId, {
-      disbursementId, ownerId: 1, donationAmountCents: 10000,
+      disbursementId, budgetOwnerId: 1, donationAmountCents: 10000,
       causeSupportFeeCents: 500, merchantFeeCents: 300, checkFeeCents: 200,
     });
 
@@ -84,7 +84,7 @@ describeDb("fees net into the gift (exact integer cents)", () => {
   it("nets sub-dollar fees exactly with no float artifacts (100 - (10 + 10 + 10) = 70)", async () => {
     const disbursementId = "money-fees-three-frac";
     await makeTransaction(orgId, fileId, {
-      disbursementId, ownerId: 1,
+      disbursementId, budgetOwnerId: 1,
       causeSupportFeeCents: 10, merchantFeeCents: 10, checkFeeCents: 10,
     });
 
@@ -95,7 +95,7 @@ describeDb("fees net into the gift (exact integer cents)", () => {
   it("splits a row's fee across its donation and match by amount", async () => {
     const disbursementId = "money-fees-split";
     await makeTransaction(orgId, fileId, {
-      disbursementId, ownerId: 1, donationAmountCents: 500, matchAmountCents: 9500, causeSupportFeeCents: 250,
+      disbursementId, budgetOwnerId: 1, donationAmountCents: 500, matchAmountCents: 9500, causeSupportFeeCents: 250,
     });
 
     const items = await processAndRead(disbursementId);
@@ -105,7 +105,7 @@ describeDb("fees net into the gift (exact integer cents)", () => {
   it("holds a row with fees and no amount, and finishes nothing", async () => {
     const disbursementId = "money-fees-only";
     await makeTransaction(orgId, fileId, {
-      disbursementId, ownerId: 1, donationAmountCents: 0, matchAmountCents: 0, causeSupportFeeCents: 250,
+      disbursementId, budgetOwnerId: 1, donationAmountCents: 0, matchAmountCents: 0, causeSupportFeeCents: 250,
     });
 
     expect(await processAndRead(disbursementId)).toEqual([]);
@@ -118,7 +118,7 @@ describeDb("all-zero transaction", () => {
   it("emits no line items when donation, match, and fees are all zero", async () => {
     const disbursementId = "money-zero";
     await makeTransaction(orgId, fileId, {
-      disbursementId, ownerId: 1,
+      disbursementId, budgetOwnerId: 1,
       donationAmountCents: 0, matchAmountCents: 0, causeSupportFeeCents: 0, merchantFeeCents: 0, checkFeeCents: 0,
     });
 

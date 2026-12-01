@@ -77,7 +77,7 @@ describeDb("the sign route's response", () => {
     as(FINANCE);
     const id = await seedExpense({ state: "qb_pending" });
     const lineItemId = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, lineItemId, { ownerId: 100, status: "approved", decidedByUserId: 2 });
+    await seedApproval(id, lineItemId, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
     const req = new Request(`http://test/api/expense/expenses/${id}/line-items/${lineItemId}/signoffs`, { method: "POST", body: JSON.stringify({ seat: "TREASURER" }) });
     const res = (await expenses.sign({ req, params: { id, lineItemId: String(lineItemId) }, principal: caller })) as { ExpenseLineSignoffStatus: { filled: string[]; actions: unknown[]; awaiting: string[] }[] };
     // A card charge takes no submitter seat, so the Treasurer's signature leaves nothing to wait on.

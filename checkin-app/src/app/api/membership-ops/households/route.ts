@@ -62,9 +62,8 @@ export const GET = handler(
                         householdMembers: {
                             select: {
                                 id: true, name: true, email: true, isHouseholdLead: true, lastBackgroundCheck: true,
-                                // dateOfBirth: the Edit Info modal excludes youth from the
-                                // "Make lead" control (mirrors membership-audit/broken).
-                                dateOfBirth: true,
+                                // The Edit Info modal offers "Make lead" only to a known adult (isKnownAdult).
+                                dateOfBirth: true, isDeclaredAdult: true,
                                 // Program enrollments for the household detail view. Extra field the
                                 // Edit Info modal (same endpoint) simply ignores.
                                 programParticipants: {

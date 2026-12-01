@@ -25,6 +25,7 @@ jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
 jest.mock('@/lib/notifications', () => ({
+    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     sendNotification: jest.fn(),
 }));
 // Avoid hitting the real Shopify API; the route tolerates a null result.

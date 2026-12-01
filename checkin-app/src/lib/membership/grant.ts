@@ -93,7 +93,7 @@ export async function grantMembership(
 
     const opened = await openInitial(membership.id, householdId, actor, liveYear);
     if (opened === "active") {
-        throw new PaymentError("wrong_phase", "This household is already an active member; there is no application to pay.");
+        throw new PaymentError("wrong_phase", "This household is already an active Treehouse Member; there is no application to pay.");
     }
     if (opened === "denied") refuseDenied();
     if (opened === "blocked") {

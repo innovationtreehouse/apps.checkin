@@ -40,11 +40,11 @@ export function recipientOf(notice: PurchaseOutcomeNotice, to: OutcomeRecipient)
   return notice.reimburseePersonId;
 }
 
-/** Absent means on; turning off all email also stops these. */
+/** Absent means on. */
 export function wantsPurchaseOutcomes(notificationSettings: unknown): boolean {
   if (typeof notificationSettings !== "object" || notificationSettings === null) return true;
   const settings = notificationSettings as Record<string, unknown>;
-  return settings.email !== false && settings.emailPurchaseOutcomes !== false;
+  return settings.emailPurchaseOutcomes !== false;
 }
 
 function writtenDate(receiptDate: string | null): string {

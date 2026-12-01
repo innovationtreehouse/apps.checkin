@@ -176,8 +176,6 @@ export const classifications = {
         devSigningTarget: 'internal',
         emailFromAddress: 'public',
         emailReplyToAddress: 'public',
-        scholarshipNotifyEmail: 'internal',
-        alertEmailAddress: 'internal',
         boardEmailAddress: 'internal',
         financeContactEmail: 'public',
         financeAlertEmailAddress: 'internal',
@@ -310,8 +308,8 @@ export const classifications = {
         programId: 'public',
         name: 'public',
         leadMentorId: 'public',
-        startAt: 'public',
-        endAt: 'public',
+        startDate: 'public',
+        endDate: 'public',
         phase: 'public',
         enrollmentStatus: 'public',
         maxParticipants: 'public',
@@ -666,6 +664,25 @@ export const classifications = {
         dismissedById: 'internal',
         dismissedAt: 'internal',
     },
+    EmailOutbox: {
+        id: 'internal',
+        templateKey: 'internal',
+        recipient: 'pii',
+        list: 'internal',
+        subject: 'personal',
+        html: 'personal',
+        about: 'personal',
+        idempotencyKey: 'internal',
+        status: 'internal',
+        attempts: 'internal',
+        claimedAt: 'internal',
+        firstFailedAt: 'internal',
+        failureReason: 'internal',
+        providerMessageId: 'internal',
+        sentAt: 'internal',
+        dismissedAt: 'internal',
+        createdAt: 'internal',
+    },
 } as const;
 
 export const relations = {
@@ -916,6 +933,8 @@ export const relations = {
     QuickBooksPostingQueue: {
     },
     ProblemDismissal: {
+    },
+    EmailOutbox: {
     },
 } as const;
 

@@ -2,7 +2,7 @@ import prisma from "@/lib/prisma";
 import { ServiceError } from "@checkin/component-kit";
 import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { emailHouseholdLeads } from "@/lib/emailRecipients";
+import { emailHouseholdLeadsDecision } from "@/lib/emailOutbox";
 import { logBackendError, logger } from "@/lib/logger";
 import { notifyBoardPaidReject } from "@/lib/membership/boardAlerts";
 import { runClearanceStep } from "@/lib/membership/clearanceSteps";
@@ -513,10 +513,5 @@ export async function activateByProcessId(processId: number, shopifyOrderId: str
  * years reads as if we don't know them.
  */
 export async function sendCongrats(householdId: number, isInitial: boolean) {
-    await emailHouseholdLeads(
-        householdId,
-        isInitial ? "membership.welcome" : "membership.renewed",
-        { actionLink: config.baseUrl() },
-        "Congrats email failed:",
-    );
+    await emailHouseholdLeadsDecision(householdId, isInitial ? "membership.welcome" : "membership.renewed", { actionLink: config.baseUrl() });
 }

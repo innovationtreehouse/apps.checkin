@@ -44,6 +44,8 @@ function fakeMailbox() {
   const reader: MailboxReader = {
     address: "receipts@example.org",
     listRecent: async (days) => [...messages.values()].filter((m) => Number(m.internalDate) > Date.now() - days * DAY_MS).map((m) => m.id),
+    history: async () => ({ status: "page", records: [], mailboxHistoryId: "1" }),
+    currentHistoryId: async () => "1",
     getRaw: async (id) => {
       const msg = messages.get(id);
       if (!msg) throw new Error(`no message ${id}`);

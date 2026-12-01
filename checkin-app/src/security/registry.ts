@@ -1424,7 +1424,7 @@ defineRoute({
     ],
 });
 
-// Email identity settings (From/Reply-To/scholarship notify) — admin surface.
+// Email identity settings (From/Reply-To and the group addresses) — admin surface.
 // BoardSettings singleton, narrow select in the handler.
 defineRoute({
     endpoint: 'GET /api/settings/email',
@@ -1933,9 +1933,10 @@ defineOutbound({
     // packages/receipt/src/lib/gmail.ts → gmail.googleapis.com. Read-only by intent:
     // the token comes from gmail-refresher-function, whose consent CLI refuses any
     // scope but gmail.readonly. The app does not check the scope at runtime.
-    // List/get requests only: a date-window query string and message/attachment ids;
-    // no model data. Mail read back is tiered by the receipt models that store it.
-    tiers: [],
+    // History, profile, list and get requests only: the stored history ID ('internal'),
+    // a date-window query string and message ids. Mail read back is tiered by the
+    // receipt models that store it.
+    tiers: ['internal'],
 });
 
 defineOutbound({

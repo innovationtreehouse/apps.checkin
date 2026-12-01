@@ -215,7 +215,7 @@ function NewParticipantForm() {
               {linkedError && <LoadError what="the linked household" message={linkedError} onRetry={reloadLinked} />}
               <EntityPicker<HouseholdOption>
                 label="Add to Existing Household (Optional)"
-                description="Search by household name or member name/email. If left blank, a new household will be created automatically for adults."
+                description="Search by household name or household member name/email. If left blank, a new household will be created automatically for adults."
                 placeholder="Search households..."
                 selectedId={householdId || null}
                 selectedLabel={householdSearch}

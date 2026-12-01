@@ -34,6 +34,7 @@ jest.mock('next-auth/next', () => ({
 }));
 // Mock Notifications to avoid external calls
 jest.mock('@/lib/notifications', () => ({
+    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     sendNotification: jest.fn()
 }));
 

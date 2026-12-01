@@ -73,7 +73,7 @@ export default function BrokenHouseholdsPage() {
                     ))}
                   </Stack>
                 ) : (
-                  <Text size="sm" c="dimmed">No members to promote.</Text>
+                  <Text size="sm" c="dimmed">No household members to promote.</Text>
                 )}
               </Card>
             ))}

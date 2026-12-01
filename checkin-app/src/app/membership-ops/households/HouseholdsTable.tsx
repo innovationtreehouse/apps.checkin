@@ -11,9 +11,9 @@ export function HouseholdsTable({ filtered, ...rowActions }: HouseholdRowActions
         <Table.Thead>
           <Table.Tr>
             <Table.Th>Household</Table.Th>
-            <Table.Th>Participants</Table.Th>
-            <Table.Th>Is Member?</Table.Th>
-            <Table.Th>Member since</Table.Th>
+            <Table.Th>People</Table.Th>
+            <Table.Th>Treehouse Member?</Table.Th>
+            <Table.Th>Treehouse Member since</Table.Th>
             <Table.Th>Valid until</Table.Th>
             <Table.Th>BG valid until</Table.Th>
             <Table.Th>Actions</Table.Th>

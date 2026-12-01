@@ -10,6 +10,28 @@ const ListSchema = z.object({
   nextPageToken: z.string().optional(),
 });
 const RawSchema = z.object({ raw: z.string(), internalDate: z.string().regex(/^\d+$/) });
+const HistoryIdSchema = z.string().regex(/^\d+$/);
+const HistoryMessageSchema = z.object({ id: z.string().min(1), labelIds: z.array(z.string()).optional() });
+const HistorySchema = z.object({
+  history: z
+    .array(
+      z.object({
+        id: HistoryIdSchema,
+        messagesAdded: z.array(z.object({ message: HistoryMessageSchema })).optional(),
+        labelsRemoved: z.array(z.object({ message: HistoryMessageSchema, labelIds: z.array(z.string()).optional() })).optional(),
+      }),
+    )
+    .optional(),
+  historyId: HistoryIdSchema,
+  nextPageToken: z.string().optional(),
+});
+const ProfileSchema = z.object({ historyId: HistoryIdSchema });
+const ErrorBodySchema = z.object({ error: z.object({ message: z.string() }) });
+
+// Labels of mail not taken in: what `listRecent`'s query and Gmail's default search leave out.
+const NOT_ARRIVED = new Set(["SENT", "DRAFT", "SPAM", "TRASH"]);
+// Taking one of these off a message brings it back into the mailbox.
+const RETURNED_FROM = ["SPAM", "TRASH"];
 
 /**
  * A read-only reader for one mailbox. Requests name the mailbox as the Gmail user, so a token
@@ -17,13 +39,21 @@ const RawSchema = z.object({ raw: z.string(), internalDate: z.string().regex(/^\
  * never a body; a token-source failure passes through as the source threw it.
  */
 export function createGmailReader(mailboxAddress: string, accessToken: () => Promise<string>): MailboxReader {
-  const base = `https://${GMAIL_API_HOST}/gmail/v1/users/${encodeURIComponent(mailboxAddress)}/messages`;
+  const user = `https://${GMAIL_API_HOST}/gmail/v1/users/${encodeURIComponent(mailboxAddress)}`;
+  const base = `${user}/messages`;
 
-  async function get<T>(url: string, schema: z.ZodType<T>): Promise<T> {
+  async function send(url: string): Promise<Response> {
     const token = await accessToken();
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } }).catch((err: unknown) => {
+    return fetch(url, { headers: { Authorization: `Bearer ${token}` } }).catch((err: unknown) => {
       throw new KindedError("system", "Gmail did not answer", { cause: err });
     });
+  }
+
+  async function get<T>(url: string, schema: z.ZodType<T>): Promise<T> {
+    return read(await send(url), schema);
+  }
+
+  async function read<T>(res: Response, schema: z.ZodType<T>): Promise<T> {
     if (!res.ok) throw new KindedError(gmailStatusKind(res.status), `Gmail request failed: ${res.status}`);
     const body = schema.safeParse(await res.json().catch(() => undefined));
     if (!body.success) throw new KindedError("bug", "Gmail's answer could not be read");
@@ -49,7 +79,43 @@ export function createGmailReader(mailboxAddress: string, accessToken: () => Pro
       const { raw, internalDate } = await get(`${base}/${encodeURIComponent(id)}?format=raw`, RawSchema);
       return { raw: Buffer.from(raw, "base64url"), internalDate };
     },
+    async history(startId, pageToken) {
+      const q = new URLSearchParams({ startHistoryId: startId, maxResults: "500" });
+      q.append("historyTypes", "messageAdded");
+      q.append("historyTypes", "labelRemoved");
+      if (pageToken) q.set("pageToken", pageToken);
+      const res = await send(`${user}/history?${q}`);
+      if (await isExpiredHistory(res)) return { status: "expired" };
+      const page = await read(res, HistorySchema);
+      return {
+        status: "page",
+        records: (page.history ?? []).map((record) => ({ id: record.id, arrivals: arrivals(record) })),
+        mailboxHistoryId: page.historyId,
+        nextPageToken: page.nextPageToken,
+      };
+    },
+    async currentHistoryId() {
+      return (await get(`${user}/profile`, ProfileSchema)).historyId;
+    },
   };
+}
+
+type HistoryRecord = NonNullable<z.infer<typeof HistorySchema>["history"]>[number];
+
+/** Ids of the messages a record brought in, each once, in the record's order. */
+function arrivals(record: HistoryRecord): string[] {
+  const added = (record.messagesAdded ?? []).map((m) => m.message);
+  const returned = (record.labelsRemoved ?? []).filter((r) => r.labelIds?.some((l) => RETURNED_FROM.includes(l))).map((r) => r.message);
+  const ids = [...added, ...returned].filter((m) => !m.labelIds?.some((l) => NOT_ARRIVED.has(l))).map((m) => m.id);
+  return [...new Set(ids)];
+}
+
+/** Gmail answers 404 for a start ID older than the history it keeps, and 400 naming `startHistoryId` for one it can't use. */
+async function isExpiredHistory(res: Response): Promise<boolean> {
+  if (res.status === 404) return true;
+  if (res.status !== 400) return false;
+  const body = ErrorBodySchema.safeParse(await res.json().catch(() => undefined));
+  return body.success && /startHistoryId/i.test(body.data.error.message);
 }
 
 /** 401/403: the mailbox's access is lost; 404: no such mailbox; 429 and 5xx: Gmail is down or busy. */

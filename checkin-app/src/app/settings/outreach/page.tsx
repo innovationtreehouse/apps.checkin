@@ -47,8 +47,8 @@ const SAMPLE_NAME = "Jordan Rivera";
 const STATUS_PATH = "/api/outreach/status";
 const TEMPLATE_LABEL: Record<TemplateKey, string> = { opening: "Opening of renewals", reminder: "Reminder" };
 const AUDIENCE_LABEL: Record<TemplateKey, string> = {
-  opening: "every member household's leads",
-  reminder: "leads of member households that have not completed renewal",
+  opening: "every Treehouse Member household's leads",
+  reminder: "leads of Treehouse Member households that have not completed renewal",
 };
 
 export default function OutreachSettingsPage() {
@@ -346,7 +346,7 @@ function SendPanel({ deadlineSet }: { deadlineSet: boolean }) {
               Last sent: {TEMPLATE_LABEL[lastCompleted.emailType as TemplateKey] ?? lastCompleted.emailType}{" "}
               — {lastCompleted.counts.sent} sent, {lastCompleted.counts.failed} failed,{" "}
               {lastCompleted.counts.skipped_denied > 0 && `${lastCompleted.counts.skipped_denied} skipped (denied), `}
-              {lastCompleted.counts.skipped_not_member > 0 && `${lastCompleted.counts.skipped_not_member} skipped (no longer a member), `}
+              {lastCompleted.counts.skipped_not_member > 0 && `${lastCompleted.counts.skipped_not_member} skipped (no longer a Treehouse Member), `}
               {lastCompleted.counts.skipped_not_audience > 0 && `${lastCompleted.counts.skipped_not_audience} skipped (won't renew, already renewed, or no longer the lead), `}on{" "}
               {lastCompleted.completedAt ? new Date(lastCompleted.completedAt).toLocaleString() : ""}.
               {lastCompleted.counts.failed > 0 && (

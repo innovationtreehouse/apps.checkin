@@ -53,7 +53,7 @@ function bind() {
 async function completed(disbursementId: string, overrides: { date?: string | null; netCents?: number; feeItem?: boolean } = {}) {
   const { date = "2026-09-10", netCents = 950, feeItem = false } = overrides;
   const file = await makeFile(orgId);
-  const tx = await makeTransaction(orgId, file.id, { disbursementId, disbursementDate: "2026-09-10", ownerId: 1 });
+  const tx = await makeTransaction(orgId, file.id, { disbursementId, disbursementDate: "2026-09-10", budgetOwnerId: 1 });
   const items = [
     { type: "donation", account: "4000-Donations", accountId: "60", amountCents: netCents, transactionId: tx.transactionId },
     ...(feeItem ? [{ type: "fees", account: "6000-Fees", amountCents: 50, transactionId: tx.transactionId }] : []),
@@ -65,7 +65,7 @@ async function completed(disbursementId: string, overrides: { date?: string | nu
 /** Complete a disbursement through the workflow, as an upload or owner assignment does. */
 async function complete(disbursementId: string) {
   const file = await makeFile(orgId);
-  await makeTransaction(orgId, file.id, { disbursementId, disbursementDate: "2026-09-10", ownerId: 1, donationAmountCents: 1000 });
+  await makeTransaction(orgId, file.id, { disbursementId, disbursementDate: "2026-09-10", budgetOwnerId: 1, donationAmountCents: 1000 });
   await sendDisbursementEvent(orgId, disbursementId, { type: "OWNER_ASSIGNED", allReady: true });
   expect(await db.disbursementEvent.count({ where: { orgId, disbursementId } })).toBe(1);
 }
@@ -182,7 +182,7 @@ describeDb("hand-over after the completion commit, with its re-send job", () => 
 
   it("raises a batch finished before its rules named accounts to finance, and hands over nothing", async () => {
     const file = await makeFile(orgId);
-    const tx = await makeTransaction(orgId, file.id, { disbursementId: "TEST-OLD", disbursementDate: "2026-09-10", ownerId: 1 });
+    const tx = await makeTransaction(orgId, file.id, { disbursementId: "TEST-OLD", disbursementDate: "2026-09-10", budgetOwnerId: 1 });
     const items = [{ type: "donation", account: "4000-Donations", amountCents: 1000, transactionId: tx.transactionId }];
     const payload = { version: 1, orgId, disbursementId: "TEST-OLD", disbursementDate: "2026-09-10", disbursementFrom: "Benevity", items };
     await db.disbursementEvent.create({ data: { orgId, disbursementId: "TEST-OLD", payload: JSON.stringify(payload) } });

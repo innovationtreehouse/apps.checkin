@@ -4,7 +4,7 @@ import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { personActor } from "@/lib/auditActor";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
-import { householdApplicationOpenOrBlockedWhere, RenewalError } from "@/lib/membership/renewal";
+import { closeEarlierRenewals, householdApplicationOpenOrBlockedWhere, liveRenewalWindowOpenedAt, RenewalError } from "@/lib/membership/renewal";
 import { liveYearRenewalBar, type RenewalBar } from "@/lib/membership/grant";
 import { isMembershipLapsed } from "@/lib/membership/lapsed";
 import { membershipValidThrough } from "@/lib/orgMembership";
@@ -55,13 +55,14 @@ export async function openRenewalForUser(userId: number): Promise<OrgMembershipP
 
     const membership = await prisma.orgMembership.findUnique({ where: { householdId }, select: { id: true, status: true } });
     if (!membership) throw inactiveRefusal();
+    const { liveYear, bar } = await liveYearRenewalBar(membership.id);
     if (membership.status === "ACTIVE") {
-        const { liveYear, bar } = await liveYearRenewalBar(membership.id);
         const refusal = barRefusal(liveYear, bar);
         if (refusal) throw refusal;
     }
+    if (liveYear === null) throw inactiveRefusal();
 
-    const outcome = await openUnderLock(membership.id, householdId, userId);
+    const outcome = await openUnderLock(membership.id, householdId, userId, liveYear, await liveRenewalWindowOpenedAt());
     if (typeof outcome === "object") return outcome.process;
     switch (outcome) {
         case "denied":
@@ -77,28 +78,30 @@ export async function openRenewalForUser(userId: number): Promise<OrgMembershipP
 }
 
 function inactiveRefusal(): RenewalError {
-    return new RenewalError("wrong_phase", "Your household isn't an active member, so there is no membership to renew.");
+    return new RenewalError("wrong_phase", "Your household isn't an active Treehouse Member, so there is no membership to renew.");
 }
 
 /**
  * The status, archive and open-application checks sit under the Membership row lock,
  * then the Household lock, so a concurrent deny, archive, Board open or double-click
- * either commits first and is seen here or waits for this open.
+ * either commits first and is seen here or waits for this open. A renewal from before
+ * the live year's window opened is closed first. The renewal is for `membershipYear`.
  */
-async function openUnderLock(orgMembershipId: number, householdId: number, userId: number): Promise<OpenOutcome> {
+async function openUnderLock(orgMembershipId: number, householdId: number, userId: number, membershipYear: number, windowOpenedAt: Date | null): Promise<OpenOutcome> {
     try {
         return await prisma.$transaction(async (tx): Promise<OpenOutcome> => {
             const [locked] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "OrgMembership" WHERE id = ${orgMembershipId} FOR UPDATE`;
             if (locked?.status === "DENIED") return "denied";
             if (locked?.status !== "ACTIVE") return "inactive";
             await lockLiveHouseholds(tx, [householdId]);
+            if (windowOpenedAt && !(await closeEarlierRenewals(tx, orgMembershipId, windowOpenedAt))) return "open";
             const open = await tx.orgMembershipProcess.findMany({
                 where: { orgMembershipId, ...householdApplicationOpenOrBlockedWhere },
                 select: { status: true },
             });
             if (open.some((p) => p.status === "BLOCKED")) return "blocked";
             if (open.length > 0) return "open";
-            const process = await tx.orgMembershipProcess.create({ data: { orgMembershipId, kind: "RENEWAL", status: "PENDING_RENEWAL" } });
+            const process = await tx.orgMembershipProcess.create({ data: { orgMembershipId, kind: "RENEWAL", status: "PENDING_RENEWAL", membershipYear } });
             await tx.auditLog.create({
                 data: {
                     ...personActor(userId),
@@ -106,7 +109,7 @@ async function openUnderLock(orgMembershipId: number, householdId: number, userI
                     tableName: "OrgMembershipProcess",
                     affectedEntityId: process.id,
                     secondaryAffectedEntity: householdId,
-                    newData: { orgMembershipId, kind: "RENEWAL", status: "PENDING_RENEWAL", openedByLead: true },
+                    newData: { orgMembershipId, kind: "RENEWAL", status: "PENDING_RENEWAL", membershipYear, openedByLead: true },
                 },
             });
             return { process };
