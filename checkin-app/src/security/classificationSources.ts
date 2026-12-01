@@ -30,6 +30,7 @@ import * as budgetOwnerSynthetic from './budgetOwnerSyntheticClassifications';
 import * as keyVolunteerSynthetic from './keyVolunteerSyntheticClassifications';
 import * as agreementVersionSynthetic from './agreementVersionSyntheticClassifications';
 import * as checkStartedSynthetic from './checkStartedSyntheticClassifications';
+import * as trustedAdultConflictSynthetic from './trustedAdultConflictSyntheticClassifications';
 import * as volunteerRosterSynthetic from './volunteerRosterSyntheticClassifications';
 import * as householdSynthetic from './householdSyntheticClassifications';
 import * as problemsSynthetic from './problemsSyntheticClassifications';
@@ -74,6 +75,7 @@ export const CLASSIFICATION_SOURCES = [
     { source: 'key-volunteer-synthetic', classifications: keyVolunteerSynthetic.classifications, relations: keyVolunteerSynthetic.relations, marks: keyVolunteerSynthetic.marks },
     { source: 'agreement-version-synthetic', classifications: agreementVersionSynthetic.classifications, relations: agreementVersionSynthetic.relations, marks: agreementVersionSynthetic.marks },
     { source: 'check-started-synthetic', classifications: checkStartedSynthetic.classifications, relations: checkStartedSynthetic.relations, marks: checkStartedSynthetic.marks },
+    { source: 'trusted-adult-conflict-synthetic', classifications: trustedAdultConflictSynthetic.classifications, relations: trustedAdultConflictSynthetic.relations, marks: trustedAdultConflictSynthetic.marks },
     { source: 'volunteer-roster-synthetic', classifications: volunteerRosterSynthetic.classifications, relations: volunteerRosterSynthetic.relations, marks: volunteerRosterSynthetic.marks },
     { source: 'household-synthetic', classifications: householdSynthetic.classifications, relations: householdSynthetic.relations, marks: householdSynthetic.marks },
     { source: 'problems-synthetic', classifications: problemsSynthetic.classifications, relations: problemsSynthetic.relations, marks: problemsSynthetic.marks },
