@@ -9,7 +9,7 @@ import { useFreshRead } from "@/hooks/useFreshRead";
 import { modals } from "@mantine/modals";
 import { pickAddress, type StructuredAddress } from "@/lib/address";
 import { isValidPhone, PHONE_ERROR } from "@/lib/phone";
-import { isYouth } from "@/lib/time";
+import { isKnownAdult } from "@/lib/programAge";
 import EmergencyContactNotice from "@/components/ui/EmergencyContactNotice";
 
 // Per-household lead cap. Server enforces it atomically in
@@ -23,7 +23,7 @@ export type AdminHousehold = {
   name: string | null;
   emergencyContactName: string | null;
   emergencyContactPhone: string | null;
-  householdMembers?: Array<{ id: number; name: string | null; email: string | null; dateOfBirth?: string | null }>;
+  householdMembers?: Array<{ id: number; name: string | null; email: string | null; dateOfBirth?: string | null; isDeclaredAdult?: boolean }>;
   householdLeads?: Array<{ personId: number }>;
   orgMembership?: { memberSince: string | null; isVolunteerFamily?: boolean } | null;
 } & Partial<StructuredAddress>;
@@ -305,10 +305,9 @@ export function AdminEditHouseholdModal({
                 <Text size="xs" c="dimmed">A household must keep at least one lead.</Text>
               )}
 
-              {/* Promote a non-lead member. Youth excluded (mirrors
-                  membership-audit/broken); cap of 2 hides the controls once full. */}
+              {/* Promote a non-lead known adult; the server refuses anyone else. Cap of 2 hides the controls once full. */}
               {leadIds.length < MAX_HOUSEHOLD_LEADS && (() => {
-                const promotable = members.filter((m) => !leadIds.includes(m.id) && !isYouth(m.dateOfBirth, today));
+                const promotable = members.filter((m) => !leadIds.includes(m.id) && isKnownAdult({ dateOfBirth: m.dateOfBirth ?? null, isDeclaredAdult: m.isDeclaredAdult }, today));
                 if (promotable.length === 0) return null;
                 return (
                   <>

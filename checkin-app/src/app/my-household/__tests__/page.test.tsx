@@ -639,6 +639,26 @@ describe("HouseholdPage", () => {
     await waitFor(() => expectToast("Already a lead."));
   });
 
+  it("offers Make Lead only to a known adult, not to a member with no age on file", async () => {
+    const mixedHousehold = {
+      ...householdData,
+      householdMembers: [
+        { id: 10, name: "Sam Smith", email: "sam@example.com", phone: "5125551234", dateOfBirth: "1980-01-01", isHouseholdLead: true },
+        { id: 12, name: "Casey Smith", email: "", isDeclaredAdult: true, isHouseholdLead: false },
+        { id: 13, name: "Alex Smith", email: "", isHouseholdLead: false },
+        { id: 14, name: "Jamie Smith", email: "", dateOfBirth: "2012-05-01", isHouseholdLead: false },
+      ],
+    };
+    setSession({ id: 10, email: "sam@example.com" });
+    mockRoutes({ "/api/household": { household: mixedHousehold } });
+    renderWithProviders(<HouseholdPage />);
+    await screen.findByRole("heading", { name: "Smith Household", level: 1 });
+
+    expect(screen.getAllByRole("button", { name: "Make Lead" })).toHaveLength(1);
+    const casey = screen.getByText("Casey Smith").closest(".mantine-Card-root") as HTMLElement;
+    expect(within(casey).getByRole("button", { name: "Make Lead" })).toBeInTheDocument();
+  });
+
   it("hides add-member controls for staff accounts and renders varied age badges", async () => {
     const variedHousehold = {
       ...householdData,
