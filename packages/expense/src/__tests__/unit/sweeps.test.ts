@@ -56,7 +56,7 @@ describe("expense sweeps", () => {
     vi.mocked(recoverStrandedQbExpenses).mockResolvedValue(stranded);
     vi.mocked(drainExpenseOutbox).mockRejectedValue(new Error("drain"));
     vi.mocked(checkQbDrift).mockResolvedValue("unbound");
-    vi.mocked(sweepOutcomeNotices).mockResolvedValue({ sent: 0, failed: 0 });
+    vi.mocked(sweepOutcomeNotices).mockResolvedValue({ handedOver: 0, failed: 0 });
 
     expect((await runExpenseQbPosting()).failedParts).toEqual(["qbPost"]);
 
@@ -68,7 +68,7 @@ describe("expense sweeps", () => {
     vi.mocked(recoverStrandedQbExpenses).mockResolvedValue({ checked: 0, failed: 0 });
     vi.mocked(drainExpenseOutbox).mockResolvedValue("unbound");
     vi.mocked(checkQbDrift).mockResolvedValue("unbound");
-    vi.mocked(sweepOutcomeNotices).mockResolvedValue({ sent: 0, failed: 0 });
+    vi.mocked(sweepOutcomeNotices).mockResolvedValue({ handedOver: 0, failed: 0 });
     vi.mocked(checkQbDrift).mockClear();
     const turn = { yielded: false, renew: vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false) };
 

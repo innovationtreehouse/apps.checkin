@@ -46,6 +46,12 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "board.programAgeMisfit": "Program-age-misfit email",
     "board.youthHouseholdLead": "Under-18-lead email",
     "board.notRenewing": "Not-renewing email",
+    "receipt.rejected": "Receipt-rejected email",
+    "expense.lineRejected": "Expense-line-rejected email",
+    "expense.reimbursementComplete": "Reimbursement-complete email",
+    "receipt.mailRefused": "Mailed-receipt refusal email",
+    "receipt.mailReplySender": "Mailed-receipt acknowledgement",
+    "receipt.mailReplyCredited": "Mailed-receipt acknowledgement",
 };
 
 const label = (key: TemplateKey): string => LABELS[key] ?? `"${key}" email`;
@@ -63,7 +69,14 @@ function stuckWhere(now: Date): Prisma.EmailOutboxWhereInput {
 /** When a send claimed at `claimedAt` became unconfirmed. */
 const unconfirmedAt = (claimedAt: Date): Date => new Date(claimedAt.getTime() + UNCONFIRMED_AFTER_MS);
 
-type Row = { recipient: string; subject: string; html: string; idempotencyKey: string; firstFailedAt: Date | null };
+type Row = { recipient: string; subject: string; html: string; headers: Prisma.JsonValue; idempotencyKey: string; firstFailedAt: Date | null };
+
+/** The stored headers as the transport takes them; anything not a string map is sent without. */
+function headersOf(stored: Prisma.JsonValue): Record<string, string> | undefined {
+    if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return undefined;
+    const entries = Object.entries(stored).filter((e): e is [string, string] => typeof e[1] === "string");
+    return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
 
 /**
  * Renders the email `key` for `to` and writes it to the outbox through `db`, so in the caller's
@@ -151,9 +164,13 @@ async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput): Pr
     if (count === 0) return null;
     const row = await prisma.emailOutbox.findUniqueOrThrow({
         where: { id },
-        select: { recipient: true, subject: true, html: true, idempotencyKey: true, firstFailedAt: true },
+        select: { recipient: true, subject: true, html: true, headers: true, idempotencyKey: true, firstFailedAt: true },
     });
-    const delivery = await deliverEmail(row.recipient, row.subject, row.html, { idempotencyKey: row.idempotencyKey, logFailures: false });
+    const delivery = await deliverEmail(row.recipient, row.subject, row.html, {
+        headers: headersOf(row.headers),
+        idempotencyKey: row.idempotencyKey,
+        logFailures: false,
+    });
     await record(id, row, claim, delivery);
     return delivery.outcome;
 }
@@ -171,6 +188,44 @@ export async function deliverOutbox(ids: readonly number[]): Promise<void> {
             logger.error(`[email outbox] could not send row ${id}:`, err);
         }
     }
+}
+
+/** What a library hands over from its own database: the email, who it is for, and the key that makes a second hand-over a no-op. */
+export interface KeyedEmail<K extends TemplateKey> {
+    key: K;
+    to: string;
+    ctx: TemplateCtx<K>;
+    /** Follows the email's name on the Problems list, e.g. "to the uploader of receipt r1". */
+    about: string;
+    /** Fixed per email by the library, at most 256 characters; doubles as Resend's Idempotency-Key. */
+    idempotencyKey: string;
+    headers?: Record<string, string>;
+    /** Fixed text after the editable body. */
+    appendix?: string;
+}
+
+/**
+ * Writes an email a library hands over from its own database, then sends it. The library cannot
+ * share the outbox's transaction, so it hands over after its own commit and again until it has
+ * recorded the hand-over; a row already under `idempotencyKey` is kept as it is, so a repeat writes
+ * nothing and sends only a row still pending. Rejects only when the row could not be written.
+ */
+export async function postKeyed<K extends TemplateKey>(email: KeyedEmail<K>): Promise<void> {
+    const { subject, html } = await renderTemplated(prisma, email.key, email.ctx, email.appendix);
+    await prisma.emailOutbox.createMany({
+        data: [{
+            templateKey: email.key,
+            recipient: email.to,
+            about: `${label(email.key)} ${email.about}`,
+            subject,
+            html,
+            ...(email.headers && { headers: email.headers }),
+            idempotencyKey: email.idempotencyKey,
+        }],
+        skipDuplicates: true,
+    });
+    const row = await prisma.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey: email.idempotencyKey }, select: { id: true } });
+    await deliverOutbox([row.id]);
 }
 
 /** Writes the email `key` to a role list and sends it. Never rejects. */

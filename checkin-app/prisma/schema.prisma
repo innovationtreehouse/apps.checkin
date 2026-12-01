@@ -2476,6 +2476,9 @@ model EmailOutbox {
   subject           String
   /// @sensitivity:personal
   html              String
+  /// Extra message headers, as { name: value }, e.g. Auto-Submitted on a reply to mailed receipts.
+  /// @sensitivity:internal
+  headers           Json?
   /// The Problems list's name for the email, e.g. "Payment-open email to the Smith household leads".
   /// @sensitivity:personal
   about             String

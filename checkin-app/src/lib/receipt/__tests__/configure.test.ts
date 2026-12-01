@@ -6,7 +6,7 @@ import { expenseOutcomes } from '@checkin/expense';
 import { receivingOutcomes } from '@checkin/workflow-mapping';
 import { giftOutcomes } from '@checkin/bulk-donation';
 import { sessionUser } from '@/lib/components/host';
-import { sendPurchaseOutcome } from '@/lib/purchaseOutcomeMail';
+import { postPurchaseOutcome } from '@/lib/purchaseOutcomeMail';
 import { configureRuntime } from '../configure';
 
 jest.mock('@aws-sdk/client-lambda', () => ({ LambdaClient: jest.fn(), InvokeCommand: jest.fn() }));
@@ -22,7 +22,7 @@ jest.mock('@checkin/workflow-mapping', () => ({ ingestReceipt: jest.fn(), receiv
 jest.mock('@checkin/bulk-donation', () => ({ recordInKindDonor: jest.fn(), withdrawInKind: jest.fn(), giftOutcomes: jest.fn() }));
 jest.mock('@/lib/components/host', () => ({ getOrg: jest.fn(), sessionUser: jest.fn() }));
 jest.mock('@/lib/emailRecipients', () => ({ emailAlert: jest.fn().mockResolvedValue(true) }));
-jest.mock('@/lib/purchaseOutcomeMail', () => ({ sendPurchaseOutcome: jest.fn() }));
+jest.mock('@/lib/purchaseOutcomeMail', () => ({ postPurchaseOutcome: jest.fn() }));
 
 const ADULT_DOB = new Date('1980-01-01');
 
@@ -269,13 +269,13 @@ describe('receipt runtime: mailed receipt acknowledgements', () => {
 describe('receipt runtime: outcome emails', () => {
     afterEach(() => jest.clearAllMocks());
 
-    it("hands each copy to the host's purchase outcome mail and passes on whether it is done", async () => {
+    it("hands each copy, with its key, to the host's purchase outcome mail and passes on a failed hand-over", async () => {
         const notice = { receiptId: 'r-1', outcome: 'receipt_rejected' as const, uploaderPersonId: 7, reimburseePersonId: 8, retailer: 'Acme', receiptDate: '2026-10-02' };
-        jest.mocked(sendPurchaseOutcome).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+        jest.mocked(postPurchaseOutcome).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('db down'));
         const mail = boundConfig().outcomeMail;
-        expect(await mail?.send(notice, 'uploader')).toBe(true);
-        expect(await mail?.send(notice, 'reimbursee')).toBe(false);
-        expect(jest.mocked(sendPurchaseOutcome).mock.calls).toEqual([[notice, 'uploader'], [notice, 'reimbursee']]);
+        await expect(mail?.post(notice, 'uploader', 'k-u')).resolves.toBeUndefined();
+        await expect(mail?.post(notice, 'reimbursee', 'k-r')).rejects.toThrow('db down');
+        expect(jest.mocked(postPurchaseOutcome).mock.calls).toEqual([[notice, 'uploader', 'k-u'], [notice, 'reimbursee', 'k-r']]);
     });
 });
 

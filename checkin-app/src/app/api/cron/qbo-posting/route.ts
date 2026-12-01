@@ -28,7 +28,7 @@ async function inSlot<L extends PostingLane>(lane: L) {
 
 /**
  * Daily QuickBooks posting: first the refresh of the app's copy of QuickBooks' account and Class lists, then expense's step (stranded recovery, the outbox drain, the drift check, the
- * retry of outcome emails still owed),
+ * hand-over of outcome emails still owed to the email outbox),
  * then donation handing completed disbursements to income, then the in-kind drain, then income's drain (reconcile, then the outbox), then income's orphan sweep, then any lane still queued for the posting slot, then the lanes' posting warnings (a lane throttled three runs in a row, or a run that lapsed holding the slot), each a failure of the run.
  * The expense, in-kind and income steps each take the posting slot, so a finance catch-up queued meanwhile runs between them. Answers only to QBO_POSTING_CRON_SECRET (registry `cronSecret`).
  *
