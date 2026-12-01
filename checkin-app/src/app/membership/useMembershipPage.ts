@@ -41,6 +41,8 @@ export interface MembershipProcess {
 export interface IntakeState {
   hasHousehold: boolean;
   isLead: boolean;
+  /** Whether a lead of the household is known to be 18 or over; without one nobody can apply. */
+  hasAdultLead: boolean;
   membershipStatus: OrgMembershipStatus | null;
   /** The caller is a lead of an ACTIVE household with no open application, and its renewal for the live year can open now. */
   mayOpenRenewal?: boolean;

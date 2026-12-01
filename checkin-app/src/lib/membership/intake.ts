@@ -15,7 +15,9 @@ import { ensureHouseholdMembership, lockAndFindDeniedHousehold, raiseDeniedHouse
 import { fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { findOpenPersonAgreement } from "@/lib/membership/personAgreementTriggers";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
-import { addHouseholdLead, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, MAX_HOUSEHOLD_LEADS } from "@/lib/household/leads";
+import { addHouseholdLead, householdHasAdultLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, MAX_HOUSEHOLD_LEADS } from "@/lib/household/leads";
+import { ADD_OWN_AGE_TO_APPLY, hasAdultLead, NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
+import { hasKnownAge } from "@/lib/programAge";
 import { upsertPrimaryContact, reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/lib/address";
 import { INTAKE_PROFILES, missingRequiredFields } from "@/lib/intake/profiles";
@@ -50,7 +52,7 @@ export class IntakeError extends Error {
      *                "primaryName".
      */
     constructor(
-        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "age_lead_only" | "treehouse_account",
+        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "age_lead_only" | "treehouse_account" | "no_adult_lead" | "own_age_unknown",
         message: string,
         public readonly fields?: string[],
     ) {
@@ -66,7 +68,7 @@ export class IntakeError extends Error {
  */
 export type IntakeRejection = {
     section: "primaryParent" | "secondaryParent";
-    code: "lead_limit" | "name_required" | "household_denied" | "not_lead" | "youth";
+    code: "lead_limit" | "name_required" | "household_denied" | "not_lead" | "youth" | "age_unknown";
     message: string;
 };
 
@@ -138,6 +140,7 @@ export async function getIntakeState(userId: number) {
     });
 
     const external = process ? await getExternalStatus(process) : null;
+    const today = await orgToday();
 
     // The caller's own individual agreement, if they have one open. Person-scoped,
     // so it never appears in membership.processes above (orgMembershipId is null) and is
@@ -151,6 +154,7 @@ export async function getIntakeState(userId: number) {
     return {
         hasHousehold: !!household,
         isLead,
+        hasAdultLead: hasAdultLead(parents, today),
         membershipStatus: membership?.status ?? null,
         mayOpenRenewal,
         process: process ? { id: process.id, kind: process.kind, status: process.status, isPaymentPlanRequested: process.isPaymentPlanRequested } : null,
@@ -185,7 +189,9 @@ export async function getIntakeState(userId: number) {
  * Refused when the household is DENIED (raised to the board), ACTIVE (renewals
  * only), has a BLOCKED application (only the board moves it on), or has an open
  * renewal (one open household application at a time; a REVOKED household
- * continues that renewal instead).
+ * continues that renewal instead). A new application is also refused while no
+ * lead of the household is known to be 18 or over, unless the caller has no age on
+ * file: the application form asks for it, and submitting checks again.
  *
  * Every check runs inside a transaction holding a `SELECT ... FOR UPDATE` lock on
  * the Membership row, so overlapping starts, renewal opens and status changes
@@ -200,6 +206,7 @@ export async function startIntake(userId: number) {
     const householdId = user.householdId!;
 
     const membership = await ensureHouseholdMembership(prisma, householdId);
+    const today = await orgToday();
 
     try {
         const outcome = await prisma.$transaction(async (tx): Promise<{ process: OrgMembershipProcess } | { refuse: StartRefusal }> => {
@@ -216,6 +223,7 @@ export async function startIntake(userId: number) {
             const existing = open.find((p) => p.kind === "INITIAL");
             if (existing) return { process: existing };
             if (open.length > 0) return { refuse: "renewal_open" };
+            if (hasKnownAge(user) && !(await householdHasAdultLead(tx, householdId, today))) return { refuse: "no_adult_lead" };
 
             const process = await tx.orgMembershipProcess.create({
                 data: { orgMembershipId: membership.id, kind: "INITIAL", status: "INTAKE" },
@@ -249,7 +257,7 @@ export async function startIntake(userId: number) {
     }
 }
 
-type StartRefusal = "denied" | "already_member" | "blocked" | "renewal_open";
+type StartRefusal = "denied" | "already_member" | "blocked" | "renewal_open" | "no_adult_lead";
 
 async function startRefusal(code: StartRefusal, householdId: number, userId: number) {
     switch (code) {
@@ -262,6 +270,8 @@ async function startRefusal(code: StartRefusal, householdId: number, userId: num
             return new IntakeError("blocked", "Your household's application is with the board. Please contact the board.");
         case "renewal_open":
             return new IntakeError("renewal_open", "Your household has a renewal open. Continue the renewal instead.");
+        case "no_adult_lead":
+            return new IntakeError("no_adult_lead", NO_ADULT_LEAD_REFUSAL);
     }
 }
 
@@ -356,6 +366,14 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             if (e instanceof HouseholdLeadDeniedError) {
                 deniedPromotions.push(e);
                 rejections.push({ section: "secondaryParent", code: "household_denied", message: `We saved this person's details, but ${e.message.charAt(0).toLowerCase()}${e.message.slice(1)}` });
+                return;
+            }
+            if (e instanceof HouseholdLeadAgeUnknownError) {
+                rejections.push({
+                    section: "secondaryParent",
+                    code: "age_unknown",
+                    message: "We saved this person's details, but they need a date of birth, or to be confirmed as over 25, before they can be a parent/guardian, so they were added as a household member instead.",
+                });
                 return;
             }
             if (e instanceof HouseholdLeadYouthError) {
@@ -587,7 +605,13 @@ export async function submitIntake(userId: number) {
         );
     }
 
+    const today = await orgToday();
     await prisma.$transaction(async (tx) => {
+        if (!(await householdHasAdultLead(tx, household.id, today))) {
+            throw hasKnownAge(user)
+                ? new IntakeError("no_adult_lead", NO_ADULT_LEAD_REFUSAL)
+                : new IntakeError("own_age_unknown", ADD_OWN_AGE_TO_APPLY, ["primaryParent"]);
+        }
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: process.id, ...fromWhere("INTAKE") },
             data: { status: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
