@@ -115,7 +115,11 @@ export async function getIntakeState(userId: number) {
     // a member" card. ARCHIVED (board-disposed) is terminal like ACTIVE, so a
     // returning applicant sees a clean slate rather than resuming a ghost.
     const process = membership?.processes
-        .filter((p) => openProcess.has(p))
+        .filter((p) => p.kind !== "MEMBERSHIP_RESIGN" && openProcess.has(p))
+        .sort((a, b) => b.id - a.id)[0] ?? null;
+    // A lead's re-sign of a newly adopted version: separate from the application, and it blocks nothing.
+    const householdResign = membership?.processes
+        .filter((p) => p.kind === "MEMBERSHIP_RESIGN" && p.status === "PENDING_EXTERNAL_ACTION")
         .sort((a, b) => b.id - a.id)[0] ?? null;
 
     // Parents/guardians are the household leads; children are non-lead members.
@@ -164,6 +168,7 @@ export async function getIntakeState(userId: number) {
         process: process ? { id: process.id, kind: process.kind, status: process.status, ...(isLead ? { isPaymentPlanRequested: process.isPaymentPlanRequested } : {}) } : null,
         external,
         personAgreement: ownAgreement ? { id: ownAgreement.id, started: !!ownAgreement.zohoEnvelopeId } : null,
+        householdResign: householdResign ? { id: householdResign.id, started: !!householdResign.zohoEnvelopeId } : null,
         ownBackgroundCheck,
         hasEmergencyContact: !!(contact?.name?.trim() && contact?.phone?.trim()),
         household: household

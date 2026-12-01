@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import type { TxClient } from "@/lib/db-client";
-import { closePersonAgreementOnLead, membershipYearAt, openPersonAgreement, openPersonAgreementOnEngage, previousMembershipYear, runPersonAgreementSweep } from "@/lib/membership/personAgreementTriggers";
+import { agreementHandledSinceWhere, closePersonAgreementOnLead, membershipYearAt, openPersonAgreement, openPersonAgreementOnEngage, previousMembershipYear, runPersonAgreementSweep } from "@/lib/membership/personAgreementTriggers";
 
 let mockOrgZone = "America/Chicago";
 jest.mock("@/lib/appSettings", () => ({
@@ -76,6 +76,33 @@ describe("openPersonAgreementOnEngage — taking part never fails on it", () => 
 
         expect(errors).toHaveBeenCalledWith(expect.stringContaining("person 7"), expect.any(Error));
         errors.mockRestore();
+    });
+});
+
+describe("agreementHandledSinceWhere — what the guard counts as handled this year", () => {
+    const SINCE = new Date("2025-09-01");
+
+    it("counts an open agreement, and any settled since the year's start, before a membership version is adopted", () => {
+        expect(agreementHandledSinceWhere(5, SINCE)).toEqual({
+            kind: "PERSON_AGREEMENT",
+            subjectPersonId: 5,
+            OR: [
+                { status: "PENDING_EXTERNAL_ACTION" },
+                { status: { in: ["ACTIVE", "ARCHIVED"] }, stageEnteredAt: { gte: SINCE } },
+            ],
+        });
+    });
+
+    it("with a re-sign-now floor, counts a signature only at or above it, and any archive", () => {
+        expect(agreementHandledSinceWhere(5, SINCE, 8)).toEqual({
+            kind: "PERSON_AGREEMENT",
+            subjectPersonId: 5,
+            OR: [
+                { status: "PENDING_EXTERNAL_ACTION" },
+                { status: "ACTIVE", agreementVersion: { gte: 8 }, stageEnteredAt: { gte: SINCE } },
+                { status: "ARCHIVED", stageEnteredAt: { gte: SINCE } },
+            ],
+        });
     });
 });
 

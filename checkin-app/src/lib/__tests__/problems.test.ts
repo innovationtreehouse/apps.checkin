@@ -50,6 +50,7 @@ const NOW = new Date("2026-11-08T08:00:00Z");
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3600_000);
 const findSettings = jest.fn();
 const countEmailFailures = jest.fn();
+const findAgreementFileFailures = jest.fn();
 const findPreviousRun = jest.fn();
 const firstRuns = jest.fn();
 type Dismissal = { library: string; step: string; itemId: string; failedAt: Date; dismissedById: number };
@@ -75,6 +76,8 @@ beforeEach(() => {
     mapping.problemNotices.mockResolvedValue([]);
     prisma.boardSettings.findUnique = findSettings;
     prisma.integrationErrorLog.count = countEmailFailures;
+    prisma.integrationErrorLog.findMany = findAgreementFileFailures;
+    findAgreementFileFailures.mockResolvedValue([]);
     prisma.cronRunLog.findFirst = findPreviousRun;
     prisma.cronRunLog.groupBy = firstRuns;
     findPreviousRun.mockResolvedValue(null);
@@ -313,6 +316,17 @@ describe("getProblems", () => {
         expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: "email", timestamp: { gt: hoursAgo(24), lte: NOW } } });
         expect(notices).toEqual([{ text: "Emails failed to send: 1 in the last day", href: "/system-status/links" }]);
         expect(JSON.stringify(notices)).not.toMatch(/@|subject/i);
+    });
+
+    it("names each agreement file that failed the nightly check, linking to System status", async () => {
+        findAgreementFileFailures.mockResolvedValue([
+            { context: { document: "MEMBERSHIP", version: 8, s3Key: "agreements/membership/8.pdf", problem: "changed", detail: "no longer matches" } },
+        ]);
+
+        const { notices } = await getProblems(NOW);
+
+        expect(findAgreementFileFailures).toHaveBeenCalledWith(expect.objectContaining({ where: { source: "agreement-file", resolvedAt: null } }));
+        expect(notices).toEqual([{ text: "Membership agreement version 8 failed the nightly file check: the file has changed", href: "/system-status" }]);
     });
 
     it("names email as unread when its failures cannot be counted", async () => {

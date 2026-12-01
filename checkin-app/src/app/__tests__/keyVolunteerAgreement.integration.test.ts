@@ -3,12 +3,14 @@
  */
 /**
  * The Key Volunteer Agreement outside the role write: the caller's own status,
- * which signatures count against the adopted minimum, and who may act on an
- * agreement by hand.
+ * the retired version bump, which signatures count against the adopted minimum,
+ * and who may act on an agreement by hand. Adopting a version is
+ * agreementAdoption.integration.test.ts.
  */
 import prisma from '@/lib/prisma';
 import { POST as EXTERNAL_POST } from '@/app/api/membership-ops/applications/external/route';
 import { getKeyVolunteerSelfStatus } from '@/lib/membership/keyVolunteer';
+import { POST as BUMP_POST } from '@/app/api/settings/membership/key-volunteer-version/route';
 import { currentKvaVersion, hasSignedCurrentKva } from '@/lib/membership/keyVolunteerProcess';
 import { getServerSession } from 'next-auth/next';
 
@@ -98,6 +100,13 @@ describe('Key Volunteer Agreement service', () => {
         expect(await prisma.orgMembershipProcess.findUnique({ where: { id: staleOpenProcessId } })).toMatchObject({
             status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: null,
         });
+    });
+
+    it('refuses the retired version bump and changes nothing', async () => {
+        asSession({ id: boardId, isBoardMember: true });
+        const res = await BUMP_POST(new Request('http://localhost:4000/api/settings/membership/key-volunteer-version', { method: 'POST' }) as unknown as import('next/server').NextRequest);
+        expect(res.status).toBe(410);
+        expect((await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } })).keyVolunteerAgreementVersion).toBe(versionBefore);
     });
 
     it('counts a signature at or above the adopted minimum, and opens agreements at the current version', async () => {

@@ -23,6 +23,7 @@ jest.mock('@/lib/membership/personAgreementTriggers', () => ({
     runPersonAgreementSweep: jest.fn().mockResolvedValue({ opened: 0, failed: 0 }),
 }));
 jest.mock('@/lib/problems', () => ({ sendProblemsDigest: jest.fn() }));
+jest.mock('@/lib/membership/agreementFileCheck', () => ({ checkAgreementFiles: jest.fn().mockResolvedValue({ checked: 0, failures: 0 }) }));
 jest.mock('@/lib/facilityLock', () => ({ lockFacility: jest.fn() }));
 jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
 

@@ -281,7 +281,7 @@ export type ClassifyRow = { status: ProcessStatus; kind: ProcessKind } & Process
 
 /** The kinds that reach ACTIVE on a signature, owing no clearance stamp. An
  *  exemption list, not an allowlist: a kind added later owes the stamp by default. */
-export const SETTLES_ON_SIGNATURE: readonly ProcessKind[] = ["PERSON_AGREEMENT", "KEY_VOLUNTEER_AGREEMENT"];
+export const SETTLES_ON_SIGNATURE: readonly ProcessKind[] = ["PERSON_AGREEMENT", "KEY_VOLUNTEER_AGREEMENT", "MEMBERSHIP_RESIGN"];
 
 /**
  * Name a row's lifecycle state, or null when it's off-diagram. Total over the
@@ -433,6 +433,7 @@ export const TRANSITIONS: readonly Transition<TState, string, ProcessKind>[] = [
     { from: "∅", to: "PENDING_BG_REVIEW", event: "markCheckStarted", actor: "person/lead/board", guardSite: "checkStarted.ts markCheckStarted: Person FOR UPDATE", kind: "PERSON_BG" },
     { from: "∅", to: "PENDING_BG_REVIEW", event: "legacy household flag (no subject)", actor: "system", guardSite: "settleHouseholdBg.ts openRequestedReview: application FOR UPDATE", kind: "PERSON_BG", legacy: true },
     { from: "∅", to: "PENDING_EXTERNAL_ACTION", event: "personAgreementTriggers", actor: "system/board", guardSite: "personAgreementTriggers.ts openPersonAgreement: Person FOR UPDATE + handled-this-cycle guard", kind: "PERSON_AGREEMENT" },
+    { from: "∅", to: "PENDING_EXTERNAL_ACTION", event: "adoptAgreementVersion / changeAgreementMinimum", actor: "board", guardSite: "agreementAdoption.ts openHouseholdResigns: OrgMembership FOR UPDATE (taken before any request is cancelled) + no open re-sign, in the raise transaction", kind: "MEMBERSHIP_RESIGN" },
     { from: "∅", to: "PENDING_EXTERNAL_ACTION", event: "openKvaIfNeeded", actor: "board", guardSite: "keyVolunteerProcess.ts openKvaIfNeeded (in setRoleFlag, under the BOARD role lock) / createKva (version bump)", kind: "KEY_VOLUNTEER_AGREEMENT" },
     // External step
     { from: "INTAKE", to: "PENDING_EXTERNAL_ACTION", event: "submitIntake", actor: "applicant", guardSite: "intake.ts submitIntake: updateMany CAS from INTAKE", kind: "INITIAL" },
@@ -444,6 +445,10 @@ export const TRANSITIONS: readonly Transition<TState, string, ProcessKind>[] = [
     { from: "PENDING_EXTERNAL_ACTION", to: "ACTIVE", event: "markContractSigned", actor: "subject", guardSite: "external.ts markContractSigned: updateMany where contractSignedAt=null + fromWhere", kind: "PERSON_AGREEMENT" },
     { from: "PENDING_EXTERNAL_ACTION", to: "ARCHIVED", event: "closePersonAgreementOnLead", actor: "system", guardSite: "personAgreementTriggers.ts closePersonAgreementOnLead: in addHouseholdLead's Household lock, updateMany where contractSignedAt=null + fromWhere", kind: "PERSON_AGREEMENT" },
     { from: "PENDING_EXTERNAL_ACTION", to: "ACTIVE", event: "markContractSigned", actor: "subject/board", guardSite: "external.ts markContractSigned: updateMany where contractSignedAt=null + fromWhere", kind: "KEY_VOLUNTEER_AGREEMENT" },
+    { from: "PENDING_EXTERNAL_ACTION", to: "ACTIVE", event: "markContractSigned", actor: "lead/board", guardSite: "external.ts markContractSigned: updateMany where contractSignedAt=null + fromWhere", kind: "MEMBERSHIP_RESIGN" },
+    { from: "PENDING_EXTERNAL_ACTION", to: "ARCHIVED", event: "markContractSigned closes the household's open re-sign", actor: "lead/board", guardSite: "external.ts closeOpenResigns: in the application's signature transaction, updateMany where contractSignedAt=null + fromWhere", kind: "MEMBERSHIP_RESIGN" },
+    // A raised minimum archives a Key Volunteer agreement below it; every other agreement keeps its place and loses only its request.
+    { from: "PENDING_EXTERNAL_ACTION", to: "ARCHIVED", event: "adoptAgreementVersion / changeAgreementMinimum", actor: "board", guardSite: "agreementAdoption.ts cancelRequests: under the advisory lock and the Person row lock, updateMany where contractSignedAt=null + request + version + fromWhere", kind: "KEY_VOLUNTEER_AGREEMENT" },
     // Payment convergence
     { from: "PENDING_PAYMENT", to: "ACTIVE", event: "activate", actor: "shopify/board", guardSite: "payment.ts settle: process + OrgMembership FOR UPDATE, DENIED changes nothing (bgClearedAt set)" },
     { from: "PENDING_PAYMENT", to: "PENDING_BG_CLEARANCE", event: "activate", actor: "shopify/board", guardSite: "payment.ts settle: process + OrgMembership FOR UPDATE, DENIED changes nothing (not cleared)" },
