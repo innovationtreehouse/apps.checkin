@@ -36,7 +36,6 @@ POST /api/dev/shopify/orders-paid
 POST /api/dev/zoho-sign/complete
 PATCH /api/events/[id]
 PATCH /api/events/[id]/rsvp
-GET /api/events/mine
 POST /api/events
 GET /api/facility/trends
 PATCH /api/facility/visits
@@ -86,12 +85,10 @@ POST /api/membership/reviews
 GET /api/membership
 POST /api/membership
 POST /api/my-programs/conflicts/resolve
-GET /api/my-programs/conflicts
 GET /api/nav/todo-counts
 GET /api/notifications
 POST /api/outreach/process-batch
 POST /api/outreach/send
-GET /api/outreach/status
 POST /api/outreach/status
 POST /api/outreach/test-send
 GET /api/people/search
@@ -107,7 +104,6 @@ POST /api/programs/[id]/sync-shopify
 POST /api/programs/[id]/volunteers
 PATCH /api/programs/[id]/volunteers
 DELETE /api/programs/[id]/volunteers
-GET /api/programs/mine
 GET /api/programs
 POST /api/programs
 GET /api/safety/emergency-contacts

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
+import { handler } from "@/security/handler";
 import type { BusinessRole } from "@/types/auth";
 import type { BulkSend } from "@/generated/prisma/client";
 
@@ -27,14 +28,14 @@ async function summarize(bulkSend: BulkSend) {
 
 /** GET /api/outreach/status — the send panel's data: the current in-flight send (if any,
  * so the page can offer Resume) and the last completed send (the "last sent" log line). */
-export const GET = withAuth({ roles: ROLES }, async () => {
+export const GET = handler("GET /api/outreach/status", async () => {
     const inFlight = await prisma.bulkSend.findFirst({ where: { completedAt: null }, orderBy: { id: "desc" } });
     const lastCompleted = await prisma.bulkSend.findFirst({ where: { completedAt: { not: null } }, orderBy: { id: "desc" } });
 
-    return NextResponse.json({
+    return { OutreachStatus: {
         inFlight: inFlight ? await summarize(inFlight) : null,
         lastCompleted: lastCompleted ? await summarize(lastCompleted) : null,
-    });
+    } };
 });
 
 /** POST /api/outreach/status — `{ action: "retry", bulkSendId }` re-queues that send's
