@@ -2,12 +2,14 @@
  * @jest-environment node
  */
 /**
- * LIVE contract: a resend of the inventory mutations the program-stock writer
- * sends under `@idempotent(key:)` never writes twice — Admin API 2026-04,
- * same mutation shapes. Whether the key itself was honoured is logged, not asserted. Each check logs one `[idempotency] <check>: PASS|FAIL|INFO` line plus the
- * raw response fields, so the result reads straight off the workflow log.
- *
- * d runs first: the item must be stocked at the location before a–c can set it.
+ * LIVE contract: the two keyed inventory mutations the program-stock writer
+ * (lib/shopify/stock.ts) sends, at Admin API 2026-04 and in the same shapes.
+ * Asserted:
+ * - inventoryActivate resent under one key leaves one level at available 0;
+ * - inventoryAdjustQuantities (+1, no compare) resent under one key applies once,
+ *   and the resend's reply carries no error, so the writer reads it as applied.
+ * Each check logs one `[idempotency] <check>: PASS|FAIL` line plus the raw
+ * response fields, so the result reads straight off the workflow log.
  */
 jest.mock("@/lib/prisma", () => ({ __esModule: true, default: {} }));
 jest.mock("@/lib/email", () => ({ sendEmail: jest.fn() }));
@@ -45,14 +47,6 @@ async function gqlOk<T>(query: string, variables: Record<string, unknown>, field
     return payload;
 }
 
-const SET_STOCK = `
-    mutation ProgramStockSet($input: InventorySetQuantitiesInput!, $idempotencyKey: String!) {
-        inventorySetQuantities(input: $input) @idempotent(key: $idempotencyKey) {
-            inventoryAdjustmentGroup { id }
-            userErrors { code field message }
-        }
-    }`;
-
 const ACTIVATE_KEYED = `
     mutation ProgramStockActivate($inventoryItemId: ID!, $locationId: ID!, $idempotencyKey: String!) {
         inventoryActivate(inventoryItemId: $inventoryItemId, locationId: $locationId) @idempotent(key: $idempotencyKey) {
@@ -69,23 +63,15 @@ const ACTIVATE_PLAIN = `
         }
     }`;
 
-/** What refused a set: the idempotency key, the compare-and-set, something else, or null when it was accepted. */
-function refusedBy(r: { errors?: unknown[]; userErrors: UserError[] }): string | null {
-    const codes = r.userErrors.map((e) => e.code ?? "");
-    if (r.errors?.length || codes.some((c) => c.startsWith("IDEMPOTENCY"))) return "the key";
-    if (codes.includes("CHANGE_FROM_QUANTITY_STALE")) return "CHANGE_FROM_QUANTITY_STALE (not the key)";
-    return codes.length ? `userErrors ${codes.join(",")}` : null;
-}
-
 const ADJUST_STOCK = `
-    mutation ProbeAdjust($input: InventoryAdjustQuantitiesInput!, $idempotencyKey: String!) {
+    mutation ProgramStockAdjust($input: InventoryAdjustQuantitiesInput!, $idempotencyKey: String!) {
         inventoryAdjustQuantities(input: $input) @idempotent(key: $idempotencyKey) {
             inventoryAdjustmentGroup { id }
             userErrors { code field message }
         }
     }`;
 
-function report(check: string, outcome: "PASS" | "FAIL" | "INFO", note: string, raw: unknown): void {
+function report(check: string, outcome: "PASS" | "FAIL", note: string, raw: unknown): void {
     // Straight to stdout: jest's console capture buries console.log under stack frames.
     process.stdout.write(`\n[idempotency] ${check}: ${outcome} — ${note}\n${JSON.stringify(raw, null, 2)}\n`);
 }
@@ -94,8 +80,6 @@ const passFail = (pass: boolean) => (pass ? "PASS" : "FAIL");
 describe("live: Shopify idempotency keys on inventory mutations", () => {
     let itemId: string;
     let locationId: string;
-    const k1 = `citest-set-${crypto.randomUUID()}`;
-    let firstGroup: string | null = null;
 
     async function levelsAt(): Promise<Level[]> {
         const r = await gql(`query($id: ID!) { inventoryItem(id: $id) {
@@ -105,17 +89,6 @@ describe("live: Shopify idempotency keys on inventory mutations", () => {
         return item.inventoryLevels.nodes.filter((l) => l.location.id === locationId);
     }
     const available = async () => (await levelsAt())[0]?.quantities[0]?.quantity ?? null;
-
-    const setVars = (changeFromQuantity: number, quantity: number, key: string) => ({
-        input: { name: "available", reason: "correction", quantities: [{ inventoryItemId: itemId, locationId, quantity, changeFromQuantity }] },
-        idempotencyKey: key,
-    });
-
-    async function set(changeFromQuantity: number, quantity: number, key = k1) {
-        const r = await gql(SET_STOCK, setVars(changeFromQuantity, quantity, key));
-        const p = r.data?.inventorySetQuantities as { inventoryAdjustmentGroup: { id: string } | null; userErrors: UserError[] } | undefined;
-        return { status: r.status, errors: r.errors, group: p?.inventoryAdjustmentGroup?.id ?? null, userErrors: p?.userErrors ?? [] };
-    }
 
     beforeAll(async () => {
         ensureLiveStore();
@@ -141,12 +114,12 @@ describe("live: Shopify idempotency keys on inventory mutations", () => {
         await cleanupTracked();
     });
 
-    it("d. inventoryActivate with a key, sent twice, is accepted once with no double effect", async () => {
+    it("activate: inventoryActivate with a key, sent twice, is accepted once with no double effect", async () => {
         const vars = { inventoryItemId: itemId, locationId, idempotencyKey: `citest-activate-${crypto.randomUUID()}` };
         const first = await gql(ACTIVATE_KEYED, vars);
         const firstPayload = first.data?.inventoryActivate as ActivatePayload;
         if (first.errors?.length || !firstPayload) {
-            report("d. inventoryActivate keyed x2", "FAIL", "API REJECTED @idempotent on inventoryActivate — the keyed activate call in lib/shopify/stock.ts would fail", first);
+            report("activate keyed x2", "FAIL", "API REJECTED @idempotent on inventoryActivate — the keyed activate call in lib/shopify/stock.ts would fail", first);
             await gqlOk(ACTIVATE_PLAIN, { inventoryItemId: itemId, locationId }, "inventoryActivate");
             throw new Error("inventoryActivate rejected the idempotency key");
         }
@@ -156,80 +129,31 @@ describe("live: Shopify idempotency keys on inventory mutations", () => {
         const quantity = levels[0]?.quantities[0]?.quantity ?? null;
         const pass = !firstPayload.userErrors.length && !second.errors?.length && !!secondPayload && !secondPayload.userErrors.length
             && secondPayload.inventoryLevel?.id === firstPayload.inventoryLevel?.id && levels.length === 1 && quantity === 0;
-        report("d. inventoryActivate keyed x2", passFail(pass), pass ? "second call accepted, same level, one level, available 0" : "see raw fields",
+        report("activate keyed x2", passFail(pass), pass ? "second call accepted, same level, one level, available 0" : "see raw fields",
             { key: vars.idempotencyKey, first: { status: first.status, payload: firstPayload }, second: { status: second.status, errors: second.errors, payload: secondPayload }, levelsAtLocation: levels.length, available: quantity });
         if (levels.length === 0) await gqlOk(ACTIVATE_PLAIN, { inventoryItemId: itemId, locationId }, "inventoryActivate");
         expect(pass).toBe(true);
     });
 
-    it("a. inventorySetQuantities with K1, 0 → 5, applies", async () => {
-        const a = await set(0, 5);
-        firstGroup = a.group;
-        const q = await available();
-        const pass = !a.errors?.length && !a.userErrors.length && q === 5;
-        report("a. set 0→5 with K1", passFail(pass), `available now ${q}`, { key: k1, ...a, available: q });
-        expect(pass).toBe(true);
-    });
-
-    // The assertion is "no double write": the resend is deduped by the key or refused,
-    // and available stays 5. Which of the two happened is logged as information only.
-    it("b. the identical request with K1 is not applied twice", async () => {
-        // changeFromQuantity 0 against available 5: a replay the key did not dedupe answers CHANGE_FROM_QUANTITY_STALE.
-        const b = await set(0, 5);
-        const q = await available();
-        const deduped = !b.errors?.length && !b.userErrors.length && b.group === firstGroup;
-        const pass = (deduped || refusedBy(b) !== null) && q === 5;
-        report("b. identical replay with K1", passFail(pass), `${deduped ? "key honoured: original result returned" : `key NOT honoured; refused by ${refusedBy(b)}`}, available ${q}`,
-            { key: k1, ...b, firstGroup, available: q });
-        expect(pass).toBe(true);
-    });
-
-    it("c. K1 reused with a different quantity (7) is refused", async () => {
-        const c = await set(0, 7);
-        const q = await available();
-        const by = refusedBy(c);
-        report("c. K1 reused with quantity 7", passFail(by !== null && q === 5), by ? `refused by ${by}, available ${q}` : `ACCEPTED a different request under K1 (available ${q})`,
-            { key: k1, ...c, available: q });
-        expect(by !== null && q === 5).toBe(true);
-    });
-
-    // e and f isolate the key: neither resend can be refused by a stale compare.
-    // INFO only — they report what the store did and never fail the suite.
-    it("e. INFO: inventoryAdjustQuantities +1 with K2, sent twice", async () => {
-        const k2 = `citest-adjust-${crypto.randomUUID()}`;
+    it("adjust: inventoryAdjustQuantities +1 with one key, sent twice, applies once", async () => {
+        const key = `citest-adjust-${crypto.randomUUID()}`;
         const variables = {
             input: { name: "available", reason: "correction", changes: [{ inventoryItemId: itemId, locationId, delta: 1, changeFromQuantity: null }] },
-            idempotencyKey: k2,
+            idempotencyKey: key,
         };
-        try {
-            const before = await available();
-            const first = await gql(ADJUST_STOCK, variables);
-            const second = await gql(ADJUST_STOCK, variables);
-            const after = await available();
-            const change = before === null || after === null ? null : after - before;
-            const verdict = change === 1 ? "key HONOURED (+1 total)" : change === 2 ? "key IGNORED (+2 total)" : `unexpected change ${change}`;
-            report("e. adjust +1 x2 with K2", "INFO", `${verdict}; available ${before} → ${after}`,
-                { request: { query: ADJUST_STOCK, variables }, first, second, before, after });
-        } catch (err) {
-            report("e. adjust +1 x2 with K2", "INFO", "probe errored", { error: String(err) });
-        }
-    });
-
-    it("f. INFO: inventorySetQuantities current → current+1 with K3, sent twice", async () => {
-        const k3 = `citest-set-${crypto.randomUUID()}`;
-        try {
-            const before = await available();
-            if (before === null) throw new Error("no inventory level to read");
-            const variables = setVars(before, before + 1, k3);
-            const first = await set(before, before + 1, k3);
-            const second = await set(before, before + 1, k3);
-            const after = await available();
-            const deduped = !second.errors?.length && !second.userErrors.length && second.group === first.group;
-            const verdict = deduped ? "key HONOURED (first result returned)" : `key NOT honoured; second refused by ${refusedBy(second)}`;
-            report("f. set current→+1 x2 with K3", "INFO", `${verdict}; available ${before} → ${after}`,
-                { request: { query: SET_STOCK, variables }, first, second, before, after });
-        } catch (err) {
-            report("f. set current→+1 x2 with K3", "INFO", "probe errored", { error: String(err) });
-        }
+        const before = await available();
+        const first = await gql(ADJUST_STOCK, variables);
+        const second = await gql(ADJUST_STOCK, variables);
+        const after = await available();
+        const payload = (r: GqlReply) => r.data?.inventoryAdjustQuantities as { inventoryAdjustmentGroup: { id: string } | null; userErrors: UserError[] } | undefined;
+        const clean = (r: GqlReply) => r.status === 200 && !r.errors?.length && !!payload(r) && !payload(r)?.userErrors.length;
+        const change = before === null || after === null ? null : after - before;
+        const pass = clean(first) && clean(second) && change === 1;
+        const note = change === 2 ? "key IGNORED: applied twice (+2)"
+            : !clean(second) ? `resend replied with an error, so the writer would not read it as applied; change ${change}`
+            : `change ${change}`;
+        report("adjust +1 keyed x2", passFail(pass), `${pass ? "applied once (+1), resend replied clean" : note}; available ${before} → ${after}`,
+            { key, first: { status: first.status, errors: first.errors, payload: payload(first) }, second: { status: second.status, errors: second.errors, payload: payload(second) }, before, after });
+        expect(pass).toBe(true);
     });
 });
