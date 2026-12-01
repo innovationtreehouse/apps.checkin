@@ -72,7 +72,7 @@ function saveDob(onFile: Date | null) {
     (prisma.person.findUnique as jest.Mock).mockResolvedValue(coLead(onFile));
     return PATCH(new Request("http://localhost/api/household/member", {
         method: "PATCH",
-        body: JSON.stringify({ participantId: CO_LEAD, dob: UNDER_18.toISOString().slice(0, 10) }),
+        body: JSON.stringify({ personId: CO_LEAD, dob: UNDER_18.toISOString().slice(0, 10) }),
     }) as unknown as NextRequest);
 }
 

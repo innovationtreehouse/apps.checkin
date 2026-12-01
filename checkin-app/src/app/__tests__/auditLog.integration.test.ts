@@ -218,7 +218,7 @@ describe('AuditLog Integration Tests', () => {
     it('should generate an AuditLog when an Admin enrolls a participant', async () => {
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: testParticipantId, override: true })
+            body: JSON.stringify({ personId: testParticipantId, override: true })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -259,7 +259,7 @@ describe('AuditLog Integration Tests', () => {
             method: 'PATCH',
             body: JSON.stringify({
                 action: 'manualEditAttendance',
-                participantId: testParticipantId,
+                personId: testParticipantId,
                 status: 'Present',
                 arrivedAt: arrivedAt.toISOString(),
                 departedAt: departedAt.toISOString()

@@ -74,12 +74,12 @@ export default function PendingParticipantsPage() {
 
   const [view, setView] = useUrlChoice('view', VIEWS, 'pending');
   const [confirmApproveOpened, { open: openConfirmApprove, close: closeConfirmApprove }] = useDisclosure(false);
-  const [pendingApproval, setPendingApproval] = useState<{ programId: number; participantId: number } | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<{ programId: number; personId: number } | null>(null);
   const [confirmRefuseOpened, { open: openConfirmRefuse, close: closeConfirmRefuse }] = useDisclosure(false);
-  const [pendingRefusal, setPendingRefusal] = useState<{ programId: number; participantId: number } | null>(null);
+  const [pendingRefusal, setPendingRefusal] = useState<{ programId: number; personId: number } | null>(null);
   // The row whose write is in flight; its buttons stay disabled so a second click can't send again.
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const rowKey = (programId: number, participantId: number) => `${programId}-${participantId}`;
+  const rowKey = (programId: number, personId: number) => `${programId}-${personId}`;
 
   // Each read logs a finance view, so it reads once on mount and once after this page's own write, with no retry.
   const { data, error: loadError, reload } = useLoad<{ ProgramParticipant?: PaymentPlanRequest[]; BoardSettings?: { orgMembershipYearBoundary?: string | null } | null }>(
@@ -89,15 +89,15 @@ export default function PendingParticipantsPage() {
   const cutoff = data?.BoardSettings?.orgMembershipYearBoundary ?? null;
   const orgDay = today();
 
-  const handleApprove = (programId: number, participantId: number) => {
-    setPendingApproval({ programId, participantId });
+  const handleApprove = (programId: number, personId: number) => {
+    setPendingApproval({ programId, personId });
     openConfirmApprove();
   };
 
-  const doApprove = async (programId: number, participantId: number) => {
-    setBusyKey(rowKey(programId, participantId));
+  const doApprove = async (programId: number, personId: number) => {
+    setBusyKey(rowKey(programId, personId));
     try {
-      await api('/api/finance-ops/payment-plans', { method: 'POST', body: JSON.stringify({ programId, participantId }) });
+      await api('/api/finance-ops/payment-plans', { method: 'POST', body: JSON.stringify({ programId, personId }) });
       await reload();
       notifyNavRefresh();
       showSuccess('Scholarship / payment plan approved.');
@@ -112,20 +112,20 @@ export default function PendingParticipantsPage() {
   const confirmApprove = async () => {
     if (!pendingApproval) return;
     closeConfirmApprove();
-    const { programId, participantId } = pendingApproval;
+    const { programId, personId } = pendingApproval;
     setPendingApproval(null);
-    await doApprove(programId, participantId);
+    await doApprove(programId, personId);
   };
 
-  const handleRefuse = (programId: number, participantId: number) => {
-    setPendingRefusal({ programId, participantId });
+  const handleRefuse = (programId: number, personId: number) => {
+    setPendingRefusal({ programId, personId });
     openConfirmRefuse();
   };
 
-  const doRefuse = async (programId: number, participantId: number) => {
-    setBusyKey(rowKey(programId, participantId));
+  const doRefuse = async (programId: number, personId: number) => {
+    setBusyKey(rowKey(programId, personId));
     try {
-      await api('/api/finance-ops/payment-plans/refuse', { method: 'POST', body: JSON.stringify({ programId, participantId }) });
+      await api('/api/finance-ops/payment-plans/refuse', { method: 'POST', body: JSON.stringify({ programId, personId }) });
       await reload();
       notifyNavRefresh();
       showSuccess('Scholarship / payment plan refused.');
@@ -140,9 +140,9 @@ export default function PendingParticipantsPage() {
   const confirmRefuse = async () => {
     if (!pendingRefusal) return;
     closeConfirmRefuse();
-    const { programId, participantId } = pendingRefusal;
+    const { programId, personId } = pendingRefusal;
     setPendingRefusal(null);
-    await doRefuse(programId, participantId);
+    await doRefuse(programId, personId);
   };
 
   if (authLoading) {

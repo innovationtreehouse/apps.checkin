@@ -112,7 +112,7 @@ export default function EventAdminPage({ params }: { params: Promise<{ id: strin
         method: 'PATCH',
         body: JSON.stringify({
           action: 'manualEditAttendance',
-          participantId: editingAttendance.personId,
+          personId: editingAttendance.personId,
           status: manualStatus,
           arrivedAt: manualStatus === 'Present' ? fromDatetimeLocal(manualArrived) : null,
           departedAt: manualStatus === 'Present' && manualDeparted ? fromDatetimeLocal(manualDeparted) : null

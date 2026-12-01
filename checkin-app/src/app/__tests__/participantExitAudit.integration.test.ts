@@ -91,7 +91,7 @@ describe('participant exit and its audit commit together', () => {
         const remove = (mode: 'remove' | 'withdraw') => DELETE(
             new Request(`http://localhost:4000/api/programs/${programId}/participants`, {
                 method: 'DELETE',
-                body: JSON.stringify({ participantId: personId, mode }),
+                body: JSON.stringify({ personId: personId, mode }),
             }) as unknown as import('next/server').NextRequest,
             { params: Promise.resolve({ id: String(programId) }) } as unknown as never,
         );

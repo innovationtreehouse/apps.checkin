@@ -209,7 +209,7 @@ describe("a lead's self-service member add and email edit", () => {
     const addMember = (memberEmail: string) =>
         addHouseholdMember(jsonReq("/api/household", "PATCH", { memberName: `${TAG} Kid`, memberOver25: true, memberEmail }));
     const editEmail = (participantId: number, email: string) =>
-        editHouseholdMember(jsonReq("/api/household/member", "PATCH", { participantId, email }));
+        editHouseholdMember(jsonReq("/api/household/member", "PATCH", { personId: participantId, email }));
 
     beforeEach(signInAsLead);
 

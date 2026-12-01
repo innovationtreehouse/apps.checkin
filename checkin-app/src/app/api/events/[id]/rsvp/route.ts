@@ -28,7 +28,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
 
         // Target defaults to self; a household lead may RSVP for a member of
         // their household. Authorize the target before trusting it.
-        const targetId = typeof body.participantId === "number" ? body.participantId : session.user.id;
+        const targetId = typeof body.personId === "number" ? body.personId : session.user.id;
         if (!(await canActFor(session, targetId))) {
             return apiError("Forbidden", 403);
         }

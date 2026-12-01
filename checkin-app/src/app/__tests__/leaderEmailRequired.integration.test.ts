@@ -168,7 +168,7 @@ describe('a household edit clearing an email', () => {
         const { lead, member } = await leadAndMember();
         await program(member.id);
         signedInAs(lead.id);
-        const res = await patch({ participantId: member.id, email: '' });
+        const res = await patch({ personId: member.id, email: '' });
         expect(res.status).toBe(400);
         expect(await errorOf(res)).toMatch(/contact the Board/);
         expect(await storedEmail(member.id)).toBe(member.email);
@@ -178,7 +178,7 @@ describe('a household edit clearing an email', () => {
         const { lead } = await leadAndMember();
         await program(lead.id);
         signedInAs(lead.id);
-        expect((await patch({ participantId: lead.id, email: '' })).status).toBe(400);
+        expect((await patch({ personId: lead.id, email: '' })).status).toBe(400);
         expect(await storedEmail(lead.id)).toBe(lead.email);
     });
 
@@ -186,7 +186,7 @@ describe('a household edit clearing an email', () => {
         const { lead, member } = await leadAndMember();
         await reassign((await program(member.id)).id, otherLeaderId);
         signedInAs(lead.id);
-        expect((await patch({ participantId: member.id, email: '' })).status).toBe(200);
+        expect((await patch({ personId: member.id, email: '' })).status).toBe(200);
         expect(await storedEmail(member.id)).toBeNull();
     });
 });

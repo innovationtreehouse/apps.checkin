@@ -55,7 +55,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });
         const req = new Request(`http://localhost:4000/api/programs/${closedProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: userId }),
+            body: JSON.stringify({ personId: userId }),
         });
         const res = await ENROLL(req as unknown as import('next/server').NextRequest, params(closedProgramId) as unknown as never);
         expect(res.status).toBe(400);
@@ -71,7 +71,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });
         const req = new Request(`http://localhost:4000/api/programs/${program.id}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: userId }),
+            body: JSON.stringify({ personId: userId }),
         });
         const res = await ENROLL(req as unknown as import('next/server').NextRequest, params(program.id) as unknown as never);
         expect(res.status).toBe(400);
@@ -87,7 +87,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });
         const req = new Request(`http://localhost:4000/api/programs/${program.id}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: userId }),
+            body: JSON.stringify({ personId: userId }),
         });
         const res = await ENROLL(req as unknown as import('next/server').NextRequest, params(program.id) as unknown as never);
         expect(res.status).toBe(409);

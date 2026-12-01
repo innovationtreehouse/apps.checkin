@@ -17,10 +17,10 @@ export default function BrokenHouseholdsPage() {
   const households = data?.households ?? [];
   const [promoting, setPromoting] = useState<number | null>(null);
 
-  const makeLead = async (householdName: string, participantId: number) => {
-    setPromoting(participantId);
+  const makeLead = async (householdName: string, personId: number) => {
+    setPromoting(personId);
     try {
-      await api("/api/household/lead", { method: "POST", body: JSON.stringify({ participantId }) });
+      await api("/api/household/lead", { method: "POST", body: JSON.stringify({ personId }) });
       showSuccess("Lead assigned.");
       notifyNavRefresh();
     } catch (e) {

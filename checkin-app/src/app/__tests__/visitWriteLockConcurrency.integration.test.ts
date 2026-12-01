@@ -134,7 +134,7 @@ describe('visit-write advisory locks', () => {
 
         const markPresent = (eventId: number) => eventPatch(eventId, {
             action: 'manualEditAttendance',
-            participantId: subjectId,
+            personId: subjectId,
             status: 'Present',
             arrivedAt: new Date(Date.now() - 90 * 60 * 1000).toISOString(),
             departedAt: new Date(Date.now() - 60 * 1000).toISOString(),

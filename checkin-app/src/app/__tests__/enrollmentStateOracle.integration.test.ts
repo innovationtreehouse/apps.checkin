@@ -122,11 +122,11 @@ describe('enrollment state — validator oracle over real transitions', () => {
     }
 
     const reqReq = (kind?: string) => new Request(`http://localhost/api/programs/${programId}/request-payment-plan`, {
-        method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ participantId: selfId, kind }),
+        method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ personId: selfId, kind }),
     }) as unknown as import('next/server').NextRequest;
     const params = () => ({ params: Promise.resolve({ id: String(programId) }) });
     const financeReq = (url: string) => new Request(url, {
-        method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ programId, participantId: selfId }),
+        method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ programId, personId: selfId }),
     }) as unknown as import('next/server').NextRequest;
 
     it('T3 apply (−1 ok): PENDING_UNPAID → PENDING_HELD', async () => {
@@ -332,7 +332,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
         try {
             mockSession.mockResolvedValue({ user: { id: selfId } });
             const res = await EnrollPost(new Request(`http://localhost/api/programs/${programId}/participants`, {
-                method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ participantId: selfId }),
+                method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ personId: selfId }),
             }) as unknown as import('next/server').NextRequest, params());
             expect(res.status).toBe(200);
             await assertState('PENDING_UNPAID');
@@ -361,7 +361,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
         await withdrawParticipant(programId, selfId, program);
         mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const res = await EnrollPost(new Request(`http://localhost/api/programs/${programId}/participants`, {
-            method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ participantId: selfId, override: true }),
+            method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ personId: selfId, override: true }),
         }) as unknown as import('next/server').NextRequest, params());
         expect(res.status).toBe(200);
         await assertState('ACTIVE');

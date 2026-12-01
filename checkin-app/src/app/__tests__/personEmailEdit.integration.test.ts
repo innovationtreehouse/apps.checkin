@@ -140,42 +140,42 @@ describe('person email edits', () => {
         });
 
         it('stores the lowercase, trimmed form', async () => {
-            const res = await patch({ participantId: targetId, email: ` ${FRESH.toUpperCase()} ` });
+            const res = await patch({ personId: targetId, email: ` ${FRESH.toUpperCase()} ` });
             expect(res.status).toBe(200);
             expect(await storedEmail(targetId)).toBe(FRESH);
         });
 
         it('refuses a case variant of a held address', async () => {
-            const res = await patch({ participantId: targetId, email: HELD.toUpperCase() });
+            const res = await patch({ personId: targetId, email: HELD.toUpperCase() });
             expect(res.status).toBe(400);
             expect((await res.json()).error).toBe(EMAIL_IN_USE_REFUSAL);
             expect(await storedEmail(targetId)).toBe(`target-${TAG}@example.com`);
         });
 
         it('refuses a malformed address', async () => {
-            const res = await patch({ participantId: targetId, email: MALFORMED });
+            const res = await patch({ personId: targetId, email: MALFORMED });
             expect(res.status).toBe(400);
             expect(await storedEmail(targetId)).toBe(`target-${TAG}@example.com`);
         });
 
         it('refuses a non-string address', async () => {
-            expect((await patch({ participantId: targetId, email: 42 })).status).toBe(400);
+            expect((await patch({ personId: targetId, email: 42 })).status).toBe(400);
         });
 
         it('saves a record whose stored malformed address is resent unchanged', async () => {
             await prisma.person.update({ where: { id: targetId }, data: { email: MALFORMED } });
-            const res = await patch({ participantId: targetId, name: 'Renamed', email: MALFORMED });
+            const res = await patch({ personId: targetId, name: 'Renamed', email: MALFORMED });
             expect(res.status).toBe(200);
         });
 
         it('clears the address on a blank', async () => {
-            const res = await patch({ participantId: targetId, email: '' });
+            const res = await patch({ personId: targetId, email: '' });
             expect(res.status).toBe(200);
             expect(await storedEmail(targetId)).toBeNull();
         });
 
         it('clears the address on a whitespace-only email', async () => {
-            const res = await patch({ participantId: targetId, email: '   ' });
+            const res = await patch({ personId: targetId, email: '   ' });
             expect(res.status).toBe(200);
             expect(await storedEmail(targetId)).toBeNull();
         });
