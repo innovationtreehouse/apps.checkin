@@ -33,7 +33,7 @@ Status: **ALL 7 chips folded (V1–V7).** Every step tagged vs live code at base
 11. ✅ Scholarship/payment-plan request — the **ask** is now modeled distinctly (`scholarshipRequestKind`: SCHOLARSHIP / PAYMENT_PLAN / UNSURE, stated by the family, shown on the queue); the **grant** still rides the board payment-plan-certify override, and granted terms stay out of the app by decision
 
 ### A2. Returning family (annual renewal)  [bucket M]  — validated V1
-1. 🟡 Board's "open renewals" button OPENS the process ✅ (Board ruling B6, 2026-10-27: no scheduled run) but **auto-reminder SEND is gutted** (`renewalReminderSentAt` write-never — `CM5`); manual outreach only
+1. 🟡 Board's "open renewals" button OPENS the process ✅ (Board ruling B6, 2026-10-27: no scheduled run) but **auto-reminder SEND is gutted** (`renewalReminderSentAt` write-never — `CM5`); manual outreach only. ✅ A household lead also opens their own renewal from Membership ("Renew") whenever none is open for the live year: lapsed after the boundary, or in the window with none opened or the Board's closed
 2. ✅ Login yellow "renew by…" banner
 3. ✅ Renewal by session userId — no email lookup (anti-enumeration)
 4. ✅ BG re-trigger if stale (29mo = board `bgRecheckMonths`, `SA5`)

@@ -179,7 +179,9 @@ describe("KioskHeartbeatBox", () => {
 
   it.each([29, -29])("does not warn at %d seconds", async (value) => {
     renderHeartbeat([{ metric: "kiosk_clock_skew", value }]);
-    expect(await screen.findByText(/Kiosk clock agrees with the server/)).toBeInTheDocument();
+    const line = await screen.findByText(/Kiosk clock agrees with the server/);
+    expect(line.style.color).not.toMatch(/red/);
+    expect(line).not.toHaveStyle({ fontWeight: "700" });
   });
 
   it.each([
@@ -188,7 +190,9 @@ describe("KioskHeartbeatBox", () => {
     [-300, /5m behind the server/],
   ])("warns at %d seconds", async (value, copy) => {
     renderHeartbeat([{ metric: "kiosk_last_seen", value: 5 }, { metric: "kiosk_clock_skew", value }]);
-    expect(await screen.findByText(copy)).toBeInTheDocument();
+    const line = await screen.findByText(copy);
+    expect(line.style.color).toMatch(/red/);
+    expect(line).toHaveStyle({ fontWeight: "700" });
     expect(screen.getByText(/Kiosk last seen 5s ago/)).toBeInTheDocument();
   });
 

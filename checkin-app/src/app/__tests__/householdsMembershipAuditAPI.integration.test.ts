@@ -18,6 +18,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { grantableYears, liveMembershipYear } from '@/lib/membership/renewal';
 import { membershipYearOf } from '@/lib/programYear';
 import { getServerSession } from 'next-auth/next';
+import { config } from '@/lib/config';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -28,6 +29,20 @@ const TAG = 'membership-audit-test';
 const BG_RECHECK_MONTHS = 31;
 const BOUNDARY = new Date(Date.UTC(2000, 7, 1)); // Aug 1 (year rolls forward)
 const YEAR = membershipYearOf(BOUNDARY, new Date());
+
+// Runs `fn` with the live year's store product set to `variantId` (null: none), then puts the row back.
+async function withLiveYearVariant(variantId: string | null, fn: () => Promise<void>) {
+    const membershipYear = liveMembershipYear(BOUNDARY, new Date())!;
+    const previous = await prisma.membershipYearVariant.findUnique({ where: { membershipYear } });
+    await prisma.membershipYearVariant.deleteMany({ where: { membershipYear } });
+    if (variantId) await prisma.membershipYearVariant.create({ data: { membershipYear, shopifyVariantId: variantId } });
+    try {
+        await fn();
+    } finally {
+        await prisma.membershipYearVariant.deleteMany({ where: { membershipYear } });
+        if (previous) await prisma.membershipYearVariant.create({ data: previous });
+    }
+}
 
 function post(body: unknown) {
     return POST(new Request('http://localhost:4000/api/membership-ops/households', {
@@ -250,18 +265,35 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         const householdId = await makeHousehold('lapsedactive');
         const m = await prisma.orgMembership.create({ data: { householdId, status: 'ACTIVE' } });
 
-        const res = await post({ householdId, year: YEAR, reason: 'Paid by check' });
-        expect(res.status).toBe(200);
-        expect(await res.json()).toMatchObject({ paid: false, opened: true });
-        expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.id } })).status).toBe('ACTIVE');
-        const processes = await prisma.orgMembershipProcess.findMany({ where: { orgMembershipId: m.id } });
-        expect(processes).toHaveLength(1);
-        expect(processes[0]).toMatchObject({ kind: 'RENEWAL', status: 'PENDING_RENEWAL', paidAt: null });
+        await withLiveYearVariant('990000000003887', async () => {
+            const res = await post({ householdId, year: YEAR, reason: 'Paid by check' });
+            expect(res.status).toBe(200);
+            expect(await res.json()).toMatchObject({ paid: false, opened: true });
+            expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.id } })).status).toBe('ACTIVE');
+            const processes = await prisma.orgMembershipProcess.findMany({ where: { orgMembershipId: m.id } });
+            expect(processes).toHaveLength(1);
+            expect(processes[0]).toMatchObject({ kind: 'RENEWAL', status: 'PENDING_RENEWAL', paidAt: null });
 
-        // Granting again before the family reaches payment refuses and opens nothing new.
-        const again = await post({ householdId, year: YEAR, reason: 'Paid by check' });
-        expect(again.status).toBe(409);
-        expect(await prisma.orgMembershipProcess.count({ where: { orgMembershipId: m.id } })).toBe(1);
+            // Granting again before the family reaches payment refuses and opens nothing new.
+            const again = await post({ householdId, year: YEAR, reason: 'Paid by check' });
+            expect(again.status).toBe(409);
+            expect(await prisma.orgMembershipProcess.count({ where: { orgMembershipId: m.id } })).toBe(1);
+        });
+    });
+
+    it('grant on a lapsed ACTIVE household refuses to open a renewal while the live year has no store product', async () => {
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        const householdId = await makeHousehold('noproduct');
+        const m = await prisma.orgMembership.create({ data: { householdId, status: 'ACTIVE' } });
+
+        // The dev mock variant would stand in for a missing product; this case needs none.
+        const mockActive = jest.spyOn(config, 'shopifyMockActive').mockReturnValue(false);
+        await withLiveYearVariant(null, async () => {
+            const res = await post({ householdId, year: YEAR, reason: 'Paid by check' });
+            expect(res.status).toBe(409);
+            expect((await res.json()).error).toMatch(/^No membership product is set for \d{4}-\d{4}, so the family couldn't pay\./);
+            expect(await prisma.orgMembershipProcess.count({ where: { orgMembershipId: m.id } })).toBe(0);
+        }).finally(() => mockActive.mockRestore());
     });
 
     it('grant on an ACTIVE household already paid for the live year refuses and opens nothing', async () => {
@@ -279,7 +311,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
 
     it("refuses revoke, deny and restore on the actor's OWN household", async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        for (const body of [{ active: false }, { deny: true }, { deny: false }]) {
+        for (const body of [{ active: false }, { deny: true }, { deny: false }].map((b) => ({ ...b, reason: 'test' }))) {
             const res = await post({ householdId: boardHouseholdId, ...body });
             expect(res.status).toBe(403);
         }
@@ -502,7 +534,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('revokes an active household, sets REVOKED, and writes an audit row', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
 
-        const res = await post({ householdId: activeHouseholdId, active: false });
+        const res = await post({ householdId: activeHouseholdId, active: false, reason: 'payment lapsed' });
         expect(res.status).toBe(200);
 
         const membership = await prisma.orgMembership.findUnique({ where: { householdId: activeHouseholdId } });
@@ -515,14 +547,14 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         expect(audit).not.toBeNull();
         expect(audit!.actorId).toBe(boardId);
         expect((audit!.oldData as { status: string }).status).toBe('ACTIVE');
-        expect((audit!.newData as { status: string }).status).toBe('REVOKED');
+        expect(audit!.newData).toMatchObject({ status: 'REVOKED', reason: 'payment lapsed' });
     });
 
     it('revoke never overwrites a deny that landed first', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold('revokeafterdeny');
         const m = await prisma.orgMembership.create({ data: { householdId, status: 'DENIED' } });
-        const res = await post({ householdId, active: false });
+        const res = await post({ householdId, active: false, reason: 'payment lapsed' });
         expect(res.status).toBe(200);
         expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.id } })).status).toBe('DENIED');
     });

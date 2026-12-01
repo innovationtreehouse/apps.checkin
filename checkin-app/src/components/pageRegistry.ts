@@ -166,6 +166,7 @@ export const PAGES: PageEntry[] = [
   // reviewers (Review). Pages that are not tabs take the admin gate.
   { href: '/membership-ops', label: 'Membership Ops', section: 'Membership Ops', visible: isMembershipOpsAdmin },
   { href: '/membership-ops/applications', label: 'Applications', section: 'Membership Ops', visible: MOPS('/membership-ops/applications') },
+  { href: '/membership-ops/applications-with-no-year', label: 'Applications with no year', section: 'Membership Ops', visible: MOPS('/membership-ops/applications-with-no-year') },
   { href: '/membership-ops/households', label: 'Households', section: 'Membership Ops', visible: MOPS('/membership-ops/households') },
   { href: '/membership-ops/volunteer-memberships', label: 'Volunteer Families', section: 'Membership Ops', visible: MOPS('/membership-ops/volunteer-memberships') },
   { href: '/membership-ops/participants', label: 'Participants', section: 'Membership Ops', visible: MOPS('/membership-ops/participants') },

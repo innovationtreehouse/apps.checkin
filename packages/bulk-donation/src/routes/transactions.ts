@@ -1,10 +1,10 @@
 /** Gifts: the lists and detail, and the two owner decisions. */
-import { httpError, mapServiceErrors, parseBody, parseId } from "@checkin/component-kit";
+import { httpError, mapServiceErrors, pageArgs, parseBody, parseId, query } from "@checkin/component-kit";
 import { z } from "zod";
 import { transactionService } from "../services/transactionService";
 import { getOrgId } from "../runtime";
 import type { DonationRouteHandler } from "../contract";
-import { auditContext, pageArgs } from "./_shared";
+import { auditContext } from "./_shared";
 
 const ownerSchema = z.object({
   ownerId: z.number().int().positive("ownerId is required"),
@@ -14,11 +14,11 @@ const ownerSchema = z.object({
 export const list: DonationRouteHandler = async ({ req }) => {
   const raw = new URL(req.url).searchParams.get("assigned");
   if (raw !== null && raw !== "true" && raw !== "false") throw httpError(400, "assigned must be true or false");
-  return { Transaction: await transactionService.listTransactions(await getOrgId(), raw ?? undefined, pageArgs(req)) };
+  return { Transaction: await transactionService.listTransactions(await getOrgId(), raw ?? undefined, pageArgs(query(req))) };
 };
 
 export const unassigned: DonationRouteHandler = async ({ req }) => {
-  return { Transaction: await transactionService.listUnassignedTransactions(await getOrgId(), pageArgs(req)) };
+  return { Transaction: await transactionService.listUnassignedTransactions(await getOrgId(), pageArgs(query(req))) };
 };
 
 export const detail: DonationRouteHandler = async ({ params }) => {

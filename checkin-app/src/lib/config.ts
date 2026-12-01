@@ -21,6 +21,9 @@ function requireEnv(name: string): string {
  */
 export type CheckinEnv = 'prod' | 'dev' | 'local';
 
+/** The Org registry id seeded by the initial org migration, used when CHECKIN_ORG_ID is unset. */
+export const DEFAULT_ORG_ID = 'treehouse';
+
 /** Verified Google Workspace hosted-domain (`hd`) allowed on the dev instance. */
 export const ORG_DOMAIN = 'innovationtreehouse.org';
 
@@ -290,6 +293,9 @@ export const config = {
     // Gates getOrCreateContractSigningUrl + syncContractStatus, rather than bare
     // zohoConfigured() checks, so the mock can drive them in dev.
     zohoAvailable: (): boolean => zohoConfiguredEnv() || zohoMockActiveEnv(),
+
+    // The one org this deployment and its databases serve; must match the sole Org registry row.
+    orgId: (): string => process.env.CHECKIN_ORG_ID || DEFAULT_ORG_ID,
 
     // Cron — shared secret gating the session-less cron routes (see cronAuth.ts).
     cronSecret: (): string | null => process.env.CRON_SECRET || null,

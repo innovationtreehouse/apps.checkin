@@ -73,6 +73,10 @@ GOOGLE_CLIENT_SECRET="your-google-client-secret"
 # NextAuth
 NEXTAUTH_URL="http://localhost:4000"
 NEXTAUTH_SECRET="any-random-secret-string"
+
+# Optional: the one org this deployment serves (default "treehouse").
+# It must match the only row in the Org registry table.
+# CHECKIN_ORG_ID="treehouse"
 ```
 
 > [!IMPORTANT]

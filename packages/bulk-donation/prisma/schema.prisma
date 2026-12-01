@@ -361,9 +361,6 @@ model InKindDonation {
   bucketAssignedByUserId     Int?       @map("bucket_assigned_by_user_id")
   /// @sensitivity:internal
   bucketAssignedAt           DateTime?  @map("bucket_assigned_at")
-  // Not read or written; dropped in a later release, once no running code reads it.
-  /// @sensitivity:internal
-  capitalSubmittedAt         DateTime?  @map("capital_submitted_at") @ignore
   // When registering the gift's capital lines first failed; set while null, cleared once a run registers them. Set means stuck.
   /// @sensitivity:internal
   capitalFirstFailedAt       DateTime?  @map("capital_first_failed_at")
@@ -437,9 +434,6 @@ model ManualInKindDonation {
   bucketAssignedByUserId     Int?       @map("bucket_assigned_by_user_id")
   /// @sensitivity:internal
   bucketAssignedAt           DateTime?  @map("bucket_assigned_at")
-  // Not read or written; dropped in a later release, once no running code reads it.
-  /// @sensitivity:internal
-  capitalSubmittedAt         DateTime?  @map("capital_submitted_at") @ignore
   // When registering the gift's capital lines first failed; set while null, cleared once a run registers them. Set means stuck.
   /// @sensitivity:internal
   capitalFirstFailedAt       DateTime?  @map("capital_first_failed_at")
@@ -603,6 +597,9 @@ model InKindPosting {
   // The latest failed post's error, kept while the gift is stuck; the gift's own page shows it to finance and the Board.
   /// @sensitivity:internal
   qbLastError         String?   @map("qb_last_error")
+  // The fault's own words from QuickBooks' refusal of the latest failed post, beside qbLastError; finance's alone.
+  /// @sensitivity:finance
+  qbFaultText         String?   @map("qb_fault_text")
   /// @sensitivity:internal
   qbNote              String?   @map("qb_note")
   /// @sensitivity:internal

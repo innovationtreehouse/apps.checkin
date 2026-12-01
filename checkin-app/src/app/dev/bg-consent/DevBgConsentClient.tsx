@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { errorMessage, FAILURE_TEXT, HttpError } from "@checkin/component-ui";
+import { api } from "@/lib/api";
 
 /**
  * Dev background-check consent mock UI (the page 404s off a dev instance). Stands in
@@ -18,16 +20,10 @@ export default function DevBgConsentClient() {
         setBusy(true);
         setError(null);
         try {
-            const res = await fetch("/api/dev/bg-consent/complete", { method: "POST" });
-            if (!res.ok) {
-                const data = await res.json().catch(() => ({}));
-                setError(data.error ? `${data.error} (${res.status})` : `Consent failed (${res.status}). Check server logs.`);
-                setBusy(false);
-                return;
-            }
+            await api("/api/dev/bg-consent/complete", { method: "POST" });
             router.push("/membership");
         } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(consentFailure(e));
             setBusy(false);
         }
     }
@@ -61,4 +57,10 @@ export default function DevBgConsentClient() {
             </div>
         </div>
     );
+}
+
+/** A refusal names its status; one with no words of its own points at the server logs. */
+function consentFailure(e: unknown): string {
+    if (!(e instanceof HttpError)) return errorMessage(e);
+    return e.message === FAILURE_TEXT ? `Consent failed (${e.status}). Check server logs.` : `${e.message} (${e.status})`;
 }

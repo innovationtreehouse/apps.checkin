@@ -1,6 +1,7 @@
 import prisma from "@/lib/prisma";
 import { resolveScholarshipRecipients, notifyReviewTeam, sendScholarshipAck } from "../scholarshipEmails";
 import { REGISTRY } from "@/lib/email-templates/registry";
+import { logBackendError } from "@/lib/logger";
 
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
@@ -11,6 +12,7 @@ jest.mock("@/lib/prisma", () => ({
 }));
 
 jest.mock("@/lib/email");
+jest.mock("@/lib/logger", () => ({ ...jest.requireActual("@/lib/logger"), logBackendError: jest.fn() }));
 // `@/lib/email`'s real module has no __getSentEmails/__clearSentEmails — those
 // only exist on the manual mock (src/lib/__mocks__/email.ts) that jest.mock
 // above swaps in. jest.requireMock (not a direct import) fetches that swapped
@@ -110,35 +112,23 @@ describe("sendScholarshipAck", () => {
 describe("notifyReviewTeam", () => {
     const REVIEW_CTX = { householdId: "42", requestKind: "Payment plan", actionLink: "https://x.org/review" };
 
-    it("scholarshipNotifyEmail set to a comma-list → sends to both", async () => {
-        (prisma.boardSettings.findUnique as jest.Mock).mockResolvedValue({ scholarshipNotifyEmail: "a@x.org, b@x.org" });
+    it("sends to the finance list alone", async () => {
+        (prisma.boardSettings.findUnique as jest.Mock).mockResolvedValue({ financeAlertEmailAddress: "finance@x.org", boardEmailAddress: "board@x.org" });
 
-        await notifyReviewTeam("scholarship.membershipReview", REVIEW_CTX, "err:");
+        await notifyReviewTeam("scholarship.membershipReview", REVIEW_CTX);
 
-        const sent = __getSentEmails().map((e) => e.to).sort();
-        expect(sent).toEqual(["a@x.org", "b@x.org"]);
-        expect(prisma.person.findMany).not.toHaveBeenCalled(); // never falls back to board
+        expect(__getSentEmails().map((e) => e.to)).toEqual(["finance@x.org"]);
+        expect(prisma.person.findMany).not.toHaveBeenCalled();
     });
 
-    it("scholarshipNotifyEmail null → falls back to emailBoardMembers", async () => {
-        (prisma.boardSettings.findUnique as jest.Mock).mockResolvedValue({ scholarshipNotifyEmail: null });
-        (prisma.person.findMany as jest.Mock).mockResolvedValue([{ email: "board@x.org" }]);
+    it("sends nothing, and never falls back to Board members, when the finance list is unset", async () => {
+        (prisma.boardSettings.findUnique as jest.Mock).mockResolvedValue({ financeAlertEmailAddress: null, boardEmailAddress: "board@x.org" });
+        (prisma.person.findMany as jest.Mock).mockResolvedValue([{ email: "member@x.org" }]);
 
-        await notifyReviewTeam("scholarship.membershipReview", REVIEW_CTX, "err:");
+        await notifyReviewTeam("scholarship.membershipReview", REVIEW_CTX);
 
-        expect(prisma.person.findMany).toHaveBeenCalledWith({
-            where: { isBoardMember: true, email: { not: null } },
-            select: { email: true },
-        });
-        expect(__getSentEmails().map((e) => e.to)).toEqual(["board@x.org"]);
-    });
-
-    it("malformed stored value → falls back to emailBoardMembers", async () => {
-        (prisma.boardSettings.findUnique as jest.Mock).mockResolvedValue({ scholarshipNotifyEmail: "not-an-email" });
-        (prisma.person.findMany as jest.Mock).mockResolvedValue([{ email: "board@x.org" }]);
-
-        await notifyReviewTeam("scholarship.membershipReview", REVIEW_CTX, "err:");
-
-        expect(__getSentEmails().map((e) => e.to)).toEqual(["board@x.org"]);
+        expect(__getSentEmails()).toEqual([]);
+        expect(prisma.person.findMany).not.toHaveBeenCalled();
+        expect(logBackendError).toHaveBeenCalledWith(expect.any(Error), "emailList", { list: "finance", key: "scholarship.membershipReview" });
     });
 });

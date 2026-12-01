@@ -25,7 +25,7 @@ jest.unmock('@/lib/prisma');
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { allRoutes, CRON_SECRET_ENV, getRoute, type Authorize, type SessionFlagRole } from '@/security/core';
+import { allRoutes, authorizeBodyField, CRON_SECRET_ENV, getRoute, type Authorize, type SessionFlagRole } from '@/security/core';
 import type { AuthenticatedUser } from '@/types/auth';
 import prisma from '@/lib/prisma';
 import { REGISTERED_BEFORE_HANDLER } from './registeredBeforeHandler';
@@ -67,7 +67,7 @@ function cronSecretFor(endpoint: string): string {
     return value;
 }
 
-type Gate = 'public' | 'session' | 'household-member' | 'anyRole' | 'certifier' | 'program-scoped' | 'catalog-viewer' | 'receipt-submitter' | 'inventory-manager' | 'finance' | 'finance-or-board' | 'expense-approver' | 'expense-signer' | 'cron-secret' | 'unhandled';
+type Gate = 'public' | 'session' | 'household-member' | 'anyRole' | 'certifier' | 'program-scoped' | 'catalog-viewer' | 'receipt-submitter' | 'inventory-manager' | 'finance' | 'finance-or-board' | 'expense-approver' | 'expense-signer' | 'cron-secret' | 'household-lead-only' | 'unhandled';
 
 interface RoutePlan {
     endpoint: string;
@@ -108,6 +108,10 @@ function planAuthorize(authorize: Authorize): { gate: Gate; requiredRoles: Sessi
     if (typeof authorize === 'object' && authorize !== null && 'cronSecret' in authorize) {
         return { gate: 'cron-secret', requiredRoles: null };
     }
+    // Both forms admit a household lead alone, read from the database.
+    if (authorize === 'household-lead-only' || (typeof authorize === 'object' && authorize !== null && 'householdLeadOnly' in authorize)) {
+        return { gate: 'household-lead-only', requiredRoles: null };
+    }
     // household-lead / kiosk: not in the current registry. Surfaced as
     // 'unhandled' so a future route can't be silently skipped — it'll fail the
     // explicit guard test below.
@@ -144,6 +148,8 @@ function routeFileExists(routePath: string): boolean {
 describe('Registry route admission gates', () => {
     let plainUser: AuthenticatedUser;
     let leadUser: AuthenticatedUser;
+    let payingLeadUser: AuthenticatedUser;
+    let payingMembershipId: number;
     let programId: number;
     let eventId: number;
     let bucketId: number;
@@ -196,6 +202,22 @@ describe('Registry route admission gates', () => {
         householdIds.push(lead.householdId);
         leadUser = { ...plainUser, id: lead.id, email: lead.email ?? '', householdId: lead.householdId };
 
+        // GET /api/membership/payment answers 409 unless the lead's household has an application awaiting payment.
+        const payingLead = await prisma.person.create({
+            data: {
+                name: 'Authz Paying Lead',
+                email: `paying-lead-${TAG}@example.com`,
+                isHouseholdLead: true,
+                household: { create: { name: `Paying Lead ${TAG}` } },
+            },
+        });
+        participantIds.push(payingLead.id);
+        householdIds.push(payingLead.householdId);
+        payingLeadUser = { ...plainUser, id: payingLead.id, email: payingLead.email ?? '', householdId: payingLead.householdId };
+        const payingMembership = await prisma.orgMembership.create({ data: { householdId: payingLead.householdId, status: 'NONE' } });
+        payingMembershipId = payingMembership.id;
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: payingMembership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT' } });
+
         // [personId] target outside the caller and their household, so
         // self/own-household edit guards never decide the case.
         const other = await prisma.person.create({
@@ -245,6 +267,8 @@ describe('Registry route admission gates', () => {
         await prisma.budgetOwnerTreasurer.deleteMany({ where: { budgetOwnerId: bucketId } });
         await prisma.budgetOwner.deleteMany({ where: { id: bucketId } });
         await prisma.program.deleteMany({ where: { id: programId } });
+        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: payingMembershipId } });
+        await prisma.orgMembership.deleteMany({ where: { id: payingMembershipId } });
         await prisma.person.deleteMany({ where: { id: { in: participantIds } } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
     });
@@ -263,7 +287,9 @@ describe('Registry route admission gates', () => {
                     : programId,
         );
         const valueFor = (name: string) => (name === 'personId' ? String(otherPersonId) : idValue);
-        const url = `http://localhost${plan.routePath.replace(/\[(\w+)\]/g, (_, name: string) => valueFor(name))}`;
+        // The merge preview answers 400 without the two people it compares.
+        const query = plan.endpoint === 'GET /api/membership-ops/participants/merge/analyze' ? `?a=${plainUser.id}&b=${otherPersonId}` : '';
+        const url = `http://localhost${plan.routePath.replace(/\[(\w+)\]/g, (_, name: string) => valueFor(name))}${query}`;
         const hasParams = /\[(\w+)\]/.test(plan.routePath);
         const ctx = hasParams
             ? { params: Promise.resolve(Object.fromEntries(
@@ -381,6 +407,12 @@ describe('Registry route admission gates', () => {
                     expect((await call(plan, { authorization: `Bearer ${CRON_SHARED}` })).status).toBe(401);
                 });
             }
+            if (plan.gate === 'household-lead-only') {
+                itServed('rejects a sysadmin and board member who leads no household with 403', async () => {
+                    mockSession.mockResolvedValue({ user: { ...plainUser, isSysadmin: true, isBoardMember: true } });
+                    expect((await call(plan)).status).toBe(403);
+                });
+            }
             // session / household-member / public gates have no role-level
             // under-privileged caller — any authenticated (resp. any) caller is
             // admitted by design, so there is no 403 to assert. Field-level
@@ -388,7 +420,9 @@ describe('Registry route admission gates', () => {
 
             // ── allowed (sanity) ─────────────────────────────────────────────
             const admitted = plan.method === 'GET' ? '2xx' : 'not 401/403';
-            itServed(`admits an allowed caller (${admitted})`, async () => {
+            // The sweep sends no body, so a gate that reads its target from the body refuses every caller here.
+            const readsBody = authorizeBodyField(getRoute(plan.endpoint)?.authorize ?? 'public') !== null;
+            (readsBody ? it.skip : itServed)(`admits an allowed caller (${admitted})`, async () => {
                 let headers: Record<string, string> = {};
                 if (plan.gate === 'public') {
                     mockSession.mockResolvedValue(null);
@@ -416,7 +450,9 @@ describe('Registry route admission gates', () => {
                     // handler fn adds an inline staff-only roster gate the registry grammar
                     // can't express ([id] is an event id). An admin clears that inline gate.
                     mockSession.mockResolvedValue({ user: { ...plainUser, isSysadmin: true } });
-                } else if (plan.routePath === '/api/membership/not-renewing' || plan.endpoint === 'PATCH /api/household') {
+                } else if (plan.endpoint === 'GET /api/membership/payment') {
+                    mockSession.mockResolvedValue({ user: payingLeadUser });
+                } else if (plan.gate === 'household-lead-only' || plan.routePath === '/api/membership/not-renewing' || plan.endpoint === 'PATCH /api/household') {
                     mockSession.mockResolvedValue({ user: leadUser });
                 } else {
                     // session / household-member: any real authenticated user.

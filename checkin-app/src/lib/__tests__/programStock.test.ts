@@ -54,15 +54,14 @@ jest.mock('../prisma', () => {
                 findMany: jest.fn(async () => (mockState.row ? [{ ...mockState.row, shopifyVariantId: '67890' }] : [])),
                 count: jest.fn(async () => (mockState.row ? 1 : 0)),
             },
-            boardSettings: { findUnique: jest.fn(async () => ({ programStoreClosedAt: mockState.storeClosedAt })) },
-            person: { findMany: jest.fn(async () => [{ email: 'admin@test.com' }]) },
+            boardSettings: { findUnique: jest.fn(async () => ({ programStoreClosedAt: mockState.storeClosedAt, sysadminEmailAddress: 'admin@test.com' })) },
             integrationErrorLog: { findMany: jest.fn(async () => []) },
             auditLog: { create: jest.fn() },
     };
     return { __esModule: true, default: client };
 });
 
-const db = prisma as unknown as { __state: { row: Record<string, unknown> | null; locked: boolean; storeClosedAt: Date | null }; person: { findMany: jest.Mock } };
+const db = prisma as unknown as { __state: { row: Record<string, unknown> | null; locked: boolean; storeClosedAt: Date | null } };
 
 type Vars = Record<string, unknown> & { idempotencyKey?: string; input?: { changes: { delta: number; changeFromQuantity: null }[] } };
 type Reply = { status?: number; data?: unknown; errors?: unknown[]; unreadable?: boolean; delayMs?: number } | Error;
@@ -209,9 +208,6 @@ describe('adjustProgramInventory (the one program-stock writer)', () => {
         expect(s.adjusts()).toHaveLength(2);
         expect(after()).toEqual({ ...clean, carry: 1, flagged: true });
         emailed('needs a push');
-        expect(db.person.findMany).toHaveBeenCalledWith(expect.objectContaining({
-            where: expect.objectContaining({ OR: expect.arrayContaining([{ isBoardMember: true }]) }),
-        }));
     });
 
     it('hitting the cap leaves the write pending (resent later under its key), flags and alerts', async () => {

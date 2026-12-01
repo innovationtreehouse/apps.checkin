@@ -1,5 +1,5 @@
 /**
- * @jest-environment node
+ * @jest-environment ./test/tzNodeEnvironment.mjs
  *
  * Facility-trends period boundaries and labels follow the org timezone, as every
  * other server-side date path does. Local calendar fields

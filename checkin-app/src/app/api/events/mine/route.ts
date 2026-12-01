@@ -8,7 +8,6 @@ import { activityMembers } from "@/lib/household/activityMembers";
 import { apiError } from "@/lib/api-response";
 
 export const GET = withAuth({}, async (_req, auth) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     // activityMembers only reads session.user; reconstruct the minimal shape from auth.user.
     const session = { user: auth.user } as unknown as Session;
 

@@ -1,7 +1,7 @@
 // Ports the host (checkin-app) binds via configureBulkDonation(). The library never imports the
 // host or another library; every crossing is one of these, bound once at boot.
 import { z } from "zod";
-import type { OnFailure } from "@checkin/component-kit";
+import type { OnFailure, OrgIdentity } from "@checkin/component-kit";
 import type { BooksMap, BooksMapRole, QboAccountList, QuickBooksClient } from "@checkin/quickbooks";
 import type { ResolvedInventoryDelta } from "@checkin/receipt-types";
 
@@ -16,11 +16,7 @@ export interface BulkDonationAuth {
   getPrincipal(): Promise<BulkDonationPrincipal | null>;
 }
 
-/** The org this process serves; an accessor so multi-org can resolve it per request. */
-export interface OrgIdentity {
-  id: string;
-  name: string;
-}
+export type { OrgIdentity };
 
 /** A budget-owner bucket (checkin's BudgetOwner). Same shape income declares. */
 export interface OwnerInfo {

@@ -32,7 +32,6 @@ export const GET = handler('GET /api/settings/membership/volunteer-designations'
  * Board sees who else holds it.
  */
 export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     let body: { email?: string; confirmHouseholdId?: number };
     try {
         body = await req.json();

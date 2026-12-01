@@ -15,7 +15,7 @@ beforeEach(() => resetRtl());
 describe("EmailSettingsPage", () => {
   it("first-time set: fields editable, no unlock checkbox, saves the entered identity", async () => {
     setSession({ id: 1, isSysadmin: true });
-    const fetchMock = mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
+    const fetchMock = mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
     renderWithProviders(<EmailSettingsPage />);
 
     const from = await screen.findByLabelText(/From address/i);
@@ -31,7 +31,6 @@ describe("EmailSettingsPage", () => {
     expect(JSON.parse(putOpts!.body as string)).toEqual({
       emailFromAddress: "Org <no-reply@org.test>",
       emailReplyToAddress: "board@org.test",
-      scholarshipNotifyEmail: null,
       financeAlertEmailAddress: null,
       boardEmailAddress: null,
       sysadminEmailAddress: null,
@@ -43,9 +42,18 @@ describe("EmailSettingsPage", () => {
     });
   });
 
+  it("has no scholarship review notifications field", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
+    renderWithProviders(<EmailSettingsPage />);
+
+    await screen.findByLabelText(/From address/i);
+    expect(screen.queryByLabelText(/Scholarship review notifications/i)).not.toBeInTheDocument();
+  });
+
   it("already set: From and Reply-To locked until the confirm checkbox unlocks them; other fields stay editable", async () => {
     setSession({ id: 1, isSysadmin: true });
-    mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: "Org <no-reply@org.test>", emailReplyToAddress: null } } });
+    mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": { settings: { emailFromAddress: "Org <no-reply@org.test>", emailReplyToAddress: null } } });
     renderWithProviders(<EmailSettingsPage />);
 
     const from = await screen.findByLabelText(/From address/i);
@@ -63,7 +71,7 @@ describe("EmailSettingsPage", () => {
 
   it("already set: saves a finance alert address without unlocking, sending no sender fields", async () => {
     setSession({ id: 1, isSysadmin: true });
-    const fetchMock = mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: "Org <no-reply@org.test>", emailReplyToAddress: null } } });
+    const fetchMock = mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": { settings: { emailFromAddress: "Org <no-reply@org.test>", emailReplyToAddress: null } } });
     renderWithProviders(<EmailSettingsPage />);
 
     await screen.findByLabelText(/From address/i);
@@ -80,7 +88,7 @@ describe("EmailSettingsPage", () => {
 
   it("already set: a From edited then re-locked is not sent, and the field shows the saved From again", async () => {
     setSession({ id: 1, isSysadmin: true });
-    const fetchMock = mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: "Org <no-reply@org.test>", emailReplyToAddress: null } } });
+    const fetchMock = mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": { settings: { emailFromAddress: "Org <no-reply@org.test>", emailReplyToAddress: null } } });
     renderWithProviders(<EmailSettingsPage />);
 
     const from = await screen.findByLabelText(/From address/i);
@@ -102,7 +110,7 @@ describe("EmailSettingsPage", () => {
 
   it("accepts a comma-separated Reply-To list: no inline error, PUT fires", async () => {
     setSession({ id: 1, isSysadmin: true });
-    const fetchMock = mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
+    const fetchMock = mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
     renderWithProviders(<EmailSettingsPage />);
 
     await screen.findByLabelText(/From address/i);
@@ -115,7 +123,6 @@ describe("EmailSettingsPage", () => {
     expect(JSON.parse(putOpts!.body as string)).toEqual({
       emailFromAddress: null,
       emailReplyToAddress: "info@org.test, ops@org.test",
-      scholarshipNotifyEmail: null,
       financeAlertEmailAddress: null,
       boardEmailAddress: null,
       sysadminEmailAddress: null,
@@ -129,7 +136,7 @@ describe("EmailSettingsPage", () => {
 
   it("validates client-side: a malformed From shows an inline error and never PUTs", async () => {
     setSession({ id: 1, isBoardMember: true });
-    const fetchMock = mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
+    const fetchMock = mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
     renderWithProviders(<EmailSettingsPage />);
 
     const from = await screen.findByLabelText(/From address/i);
@@ -141,43 +148,13 @@ describe("EmailSettingsPage", () => {
     expect(fetchMock.mock.calls.some(([, opts]) => opts?.method === "PUT")).toBe(false);
   });
 
-  it("Scholarship review notifications: renders, loads its value, and trims into the PUT body", async () => {
-    setSession({ id: 1, isSysadmin: true });
-    const fetchMock = mockFetchJson({
-      "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null, scholarshipNotifyEmail: "finance@org.test" } },
-    });
-    renderWithProviders(<EmailSettingsPage />);
-
-    const notify = await screen.findByLabelText(/Scholarship review notifications/i);
-    expect(notify).toHaveValue("finance@org.test");
-
-    fireEvent.change(notify, { target: { value: " board@org.test, ops@org.test  " } });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/settings/email", expect.objectContaining({ method: "PUT" })));
-    const [, putOpts] = fetchMock.mock.calls.find(([, opts]) => opts?.method === "PUT")!;
-    expect(JSON.parse(putOpts!.body as string)).toEqual({
-      emailFromAddress: null,
-      emailReplyToAddress: null,
-      scholarshipNotifyEmail: "board@org.test, ops@org.test",
-      financeAlertEmailAddress: null,
-      boardEmailAddress: null,
-      sysadminEmailAddress: null,
-      bgReviewerEmailAddress: null,
-      financeContactEmail: null,
-      scholarshipAckSubject: null,
-      scholarshipAckMembershipBody: null,
-      scholarshipAckProgramBody: null,
-    });
-  });
-
   it("Scholarship ACK fields: render with default-copy placeholders, load configured values, and trim into the PUT body", async () => {
     setSession({ id: 1, isSysadmin: true });
     const fetchMock = mockFetchJson({
+      "/api/settings/templates": { templates: [{ key: "scholarship.ackMembership", subject: "Custom subject", body: "" }] },
       "/api/settings/email": {
         settings: {
           emailFromAddress: null, emailReplyToAddress: null,
-          scholarshipAckSubject: "Custom subject", scholarshipAckMembershipBody: null, scholarshipAckProgramBody: null,
         },
       },
     });
@@ -199,7 +176,6 @@ describe("EmailSettingsPage", () => {
     expect(JSON.parse(putOpts!.body as string)).toEqual({
       emailFromAddress: null,
       emailReplyToAddress: null,
-      scholarshipNotifyEmail: null,
       financeAlertEmailAddress: null,
       boardEmailAddress: null,
       sysadminEmailAddress: null,
@@ -211,22 +187,35 @@ describe("EmailSettingsPage", () => {
     });
   });
 
-  it("Scholarship review notifications: a malformed value shows an inline error and blocks save", async () => {
+  it("saving another field resends the saved ACK copy, so it is not cleared", async () => {
     setSession({ id: 1, isSysadmin: true });
-    const fetchMock = mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null, scholarshipNotifyEmail: null } } });
+    const fetchMock = mockFetchJson({
+      "/api/settings/templates": {
+        templates: [
+          { key: "scholarship.ackMembership", subject: "Saved subject", body: "Saved membership body." },
+          { key: "scholarship.ackProgram", subject: "Saved subject", body: "Saved program body." },
+        ],
+      },
+      "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } },
+    });
     renderWithProviders(<EmailSettingsPage />);
 
-    const notify = await screen.findByLabelText(/Scholarship review notifications/i);
-    fireEvent.change(notify, { target: { value: "not-an-email" } });
+    fireEvent.change(await screen.findByLabelText(/From address/i), { target: { value: "no-reply@org.test" } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
 
-    expect(await screen.findByText(/Enter one or more comma-separated addresses/i)).toBeInTheDocument();
-    expect(fetchMock.mock.calls.some(([, opts]) => opts?.method === "PUT")).toBe(false);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/settings/email", expect.objectContaining({ method: "PUT" })));
+    const [, putOpts] = fetchMock.mock.calls.find(([, opts]) => opts?.method === "PUT")!;
+    expect(JSON.parse(putOpts!.body as string)).toMatchObject({
+      emailFromAddress: "no-reply@org.test",
+      scholarshipAckSubject: "Saved subject",
+      scholarshipAckMembershipBody: "Saved membership body.",
+      scholarshipAckProgramBody: "Saved program body.",
+    });
   });
 
   it("Finance alert address: saves one address, and a malformed one shows an inline error and blocks save", async () => {
     setSession({ id: 1, isSysadmin: true });
-    const fetchMock = mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null, financeAlertEmailAddress: null } } });
+    const fetchMock = mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null, financeAlertEmailAddress: null } } });
     renderWithProviders(<EmailSettingsPage />);
 
     const alert = await screen.findByLabelText(/^Finance alert address/i);
@@ -244,7 +233,7 @@ describe("EmailSettingsPage", () => {
 
   it("shows a Not set pill beside each empty address, and none beside a saved one", async () => {
     setSession({ id: 1, isSysadmin: true });
-    mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null, financeAlertEmailAddress: "alerts@org.test", boardEmailAddress: null, financeContactEmail: null } } });
+    mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null, financeAlertEmailAddress: "alerts@org.test", boardEmailAddress: null, financeContactEmail: null } } });
     renderWithProviders(<EmailSettingsPage />);
 
     expect(await screen.findByLabelText(/^Board address/i)).toBeInTheDocument();
@@ -259,7 +248,7 @@ describe("EmailSettingsPage", () => {
 
   it("Finance contact address: a malformed value blocks save, a valid one is sent", async () => {
     setSession({ id: 1, isSysadmin: true });
-    const fetchMock = mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
+    const fetchMock = mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
     renderWithProviders(<EmailSettingsPage />);
 
     const contact = await screen.findByLabelText(/^Finance contact address/i);
@@ -277,7 +266,7 @@ describe("EmailSettingsPage", () => {
 
   it("redirects a user without board/sysadmin and never renders the form", async () => {
     setSession({ id: 9 }); // authenticated but no roles
-    mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
+    mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
     renderWithProviders(<EmailSettingsPage />);
 
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/"));
@@ -295,7 +284,7 @@ describe("EmailSettingsPage", () => {
     it("keeps unsaved input when the answer changes", async () => {
       setSession({ id: 1, isSysadmin: true });
       let current = answer("first@example.com");
-      const fetchMock = mockFetchJson({ "/api/settings/email": () => current });
+      const fetchMock = mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": () => current });
       renderWithProviders(<EmailSettingsPage />);
       await screen.findByDisplayValue("first@example.com");
       fireEvent.click(screen.getByRole("checkbox"));
@@ -311,7 +300,7 @@ describe("EmailSettingsPage", () => {
     it("updates a clean form with the new answer", async () => {
       setSession({ id: 1, isSysadmin: true });
       let current = answer("first@example.com");
-      const fetchMock = mockFetchJson({ "/api/settings/email": () => current });
+      const fetchMock = mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": () => current });
       renderWithProviders(<EmailSettingsPage />);
       await screen.findByDisplayValue("first@example.com");
 
@@ -327,7 +316,7 @@ describe("EmailSettingsPage", () => {
     [/^Background-check reviewer list/i, "bgReviewerEmailAddress"],
   ])("%s: a malformed value blocks save, a valid one is sent as %s", async (label, field) => {
     setSession({ id: 1, isSysadmin: true });
-    const fetchMock = mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
+    const fetchMock = mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
     renderWithProviders(<EmailSettingsPage />);
 
     const input = await screen.findByLabelText(label);
@@ -343,16 +332,15 @@ describe("EmailSettingsPage", () => {
     expect(JSON.parse(putOpts!.body as string)).toMatchObject({ [field]: "list@org.test" });
   });
 
-  it("says each required address must be set, shows no separate alert address field, and leaves the scholarship list optional", async () => {
+  it("says each required address must be set and shows no separate alert address field", async () => {
     setSession({ id: 1, isSysadmin: true });
-    mockFetchJson({ "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
+    mockFetchJson({ "/api/settings/templates": { templates: [] }, "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
     renderWithProviders(<EmailSettingsPage />);
 
     await screen.findByLabelText(/^Finance alert address/i);
     for (const label of [/^Finance alert address/i, /^Board address/i, /^Sysadmin list/i, /^Background-check reviewer list/i, /^Finance contact address/i]) {
       expect(screen.getByLabelText(label)).toHaveAccessibleDescription(/Must be set\./);
     }
-    expect(screen.getByLabelText(/Scholarship review notifications/i)).not.toHaveAccessibleDescription(/Must be set/);
     expect(screen.queryByLabelText(/^Alert address/i)).not.toBeInTheDocument();
   });
 });

@@ -46,17 +46,17 @@ describe('PUT /api/settings/email — group and contact addresses', () => {
         });
     });
 
-    it('saves the finance alert address to both its column and the alert column', async () => {
+    it('saves the finance alert address to its own column alone', async () => {
         const res = await put({ financeAlertEmailAddress: ' finance@example.org ' });
         expect(res.status).toBe(200);
-        const written = { financeAlertEmailAddress: 'finance@example.org', alertEmailAddress: 'finance@example.org' };
+        const written = { financeAlertEmailAddress: 'finance@example.org' };
         expect(upsert.mock.calls[0][0].update).toEqual(written);
         expect(upsert.mock.calls[0][0].create).toEqual({ id: 1, ...written });
         expect(audit).toHaveBeenCalledWith({ data: expect.objectContaining({ newData: written }) });
     });
 
-    it('ignores a posted alertEmailAddress on both the update and the create path', async () => {
-        await put({ alertEmailAddress: 'old@example.org' });
+    it.each(['alertEmailAddress', 'scholarshipNotifyEmail'])('ignores a posted %s on both the update and the create path', async (field) => {
+        await put({ [field]: 'old@example.org' });
         expect(upsert.mock.calls[0][0].update).toEqual({});
         expect(upsert.mock.calls[0][0].create).toEqual({ id: 1 });
     });
@@ -80,8 +80,8 @@ describe('PUT /api/settings/email — group and contact addresses', () => {
         expect(upsert.mock.calls[0][0].update).toEqual({ [field]: null });
     });
 
-    it('clears a blank finance alert address in both columns', async () => {
+    it('clears a blank finance alert address in its own column alone', async () => {
         await put({ financeAlertEmailAddress: '' });
-        expect(upsert.mock.calls[0][0].update).toEqual({ financeAlertEmailAddress: null, alertEmailAddress: null });
+        expect(upsert.mock.calls[0][0].update).toEqual({ financeAlertEmailAddress: null });
     });
 });
