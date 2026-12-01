@@ -26,7 +26,7 @@ type EventData = {
   participant: { id: number; name: string | null };
   rsvp: RsvpStatus | null;
   isVolunteer: boolean;
-  isLead: boolean;
+  isProgramLeader: boolean;
 };
 
 // Group (event, member) rows into one bucket per event, preserving first-seen order.
@@ -130,7 +130,7 @@ export default function ParticipantEventsDashboard() {
                       <Text size="sm" c="dimmed">📅 {startStr} – {endStr}</Text>
                     </div>
                     <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
-                      {rows.some((r) => r.isLead) && (
+                      {rows.some((r) => r.isProgramLeader) && (
                         <Badge color="indigo" variant="light">Program Leader</Badge>
                       )}
                       {rows.some((r) => r.isVolunteer) && (
