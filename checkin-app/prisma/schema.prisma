@@ -2163,6 +2163,71 @@ enum PaymentExceptionStatus {
   RESOLVED
 }
 
+/// An order whose money went back. Once a row exists, no payment or clearance
+/// activates anything on this order. Only recordReversal writes it.
+model OrderReversal {
+  /// @sensitivity:internal
+  shopifyOrderId String   @id
+  /// The first reversal kind seen; null only on a row copied from a note that named none.
+  /// @sensitivity:internal
+  kind           String?
+  /// @sensitivity:internal
+  recordedAt     DateTime @default(now())
+}
+
+/// A refund that put store lines back in stock, recorded once per refund.
+model RefundRestock {
+  /// @sensitivity:internal
+  refundId      String              @id
+  /// @sensitivity:internal
+  orderLegacyId String
+  /// @sensitivity:internal
+  recordedAt    DateTime            @default(now())
+  lines         RefundRestockLine[]
+
+  @@index([orderLegacyId])
+}
+
+/// One restocked line of a refund. A refund can restock the same variant on
+/// two lines that name different children, so lines have no natural key.
+model RefundRestockLine {
+  /// @sensitivity:internal
+  id        Int           @id @default(autoincrement())
+  /// @sensitivity:internal
+  refundId  String
+  /// @sensitivity:internal
+  variantId String
+  /// @sensitivity:internal
+  quantity  Int
+  refund    RefundRestock @relation(fields: [refundId], references: [refundId], onDelete: Cascade)
+
+  @@index([refundId])
+}
+
+/// A refund's restocked seats, settled once per program.
+model RefundRestockSettlement {
+  /// @sensitivity:internal
+  refundId  String
+  /// @sensitivity:internal
+  programId Int
+  /// @sensitivity:internal
+  claimedAt DateTime @default(now())
+
+  @@id([refundId, programId])
+}
+
+/// A test order's seats, given back once per program.
+model TestOrderStockReturn {
+  /// @sensitivity:internal
+  orderLegacyId String
+  /// @sensitivity:internal
+  programId     Int
+  /// @sensitivity:internal
+  claimedAt     DateTime @default(now())
+
+  @@id([orderLegacyId, programId])
+}
+
 model PaymentException {
   /// @sensitivity:public
   id                   Int                      @id @default(autoincrement())
