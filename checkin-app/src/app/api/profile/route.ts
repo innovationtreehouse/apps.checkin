@@ -9,6 +9,7 @@ import { isYouth } from "@/lib/time";
 import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown, normalizeAdultDob } from "@/lib/person/adultDob";
 import { setsHouseholdAges } from "@/lib/household/leads";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
+import { NOTIFICATION_SETTINGS_REFUSAL, parseNotificationSettings } from "@/lib/person/notificationSettings";
 import { apiError } from "@/lib/api-response";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
@@ -62,6 +63,11 @@ export const PATCH = withAuth(
                 return apiError("Invalid nickname", 400);
             }
 
+            const settings = notificationSettings === undefined ? undefined : parseNotificationSettings(notificationSettings);
+            if (settings === null) {
+                return apiError(NOTIFICATION_SETTINGS_REFUSAL, 400);
+            }
+
             // The profile form always submits both age fields, so either one
             // stands for both; notification-only PATCHes leave them unchanged.
             const age = dob !== undefined || over25 !== undefined ? normalizeAdultDob(dob || null, today, !!over25) : {};
@@ -80,7 +86,7 @@ export const PATCH = withAuth(
                         nickname: nicknameWrite(nickname),
                         phone: phone !== undefined ? (phone === "" ? null : formatPhone(phone)) : undefined,
                         ...age,
-                        notificationSettings: notificationSettings !== undefined ? notificationSettings : undefined,
+                        notificationSettings: settings,
                     },
                     select: {
                         name: true,

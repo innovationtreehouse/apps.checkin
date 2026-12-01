@@ -28,18 +28,11 @@ export async function sendNotification(userId: number, eventType: NotificationEv
     try {
         const user = await prisma.person.findUnique({
             where: { id: userId },
-            select: { email: true, notificationSettings: true, name: true }
+            select: { email: true, name: true }
         });
 
         // No user / no address: nothing can ever be sent here — treat as done, not retryable.
         if (!user || !user.email) return true;
-
-        // Check user preferences
-        const settings = user.notificationSettings as unknown as Record<string, boolean>;
-        const wantsEmail = settings?.email !== false; // Active by default
-
-        // Email disabled: return true so a user who opted out isn't retried forever.
-        if (!wantsEmail) return true;
 
         if (eventType === 'PROGRAM_ENROLLMENT') {
             return await sendTemplated('enrollment.confirm', user.email, {
@@ -61,7 +54,7 @@ export async function sendNotification(userId: number, eventType: NotificationEv
 /**
  * Broadcast a "new program announced" email to members whose household membership
  * covers the program's FULL DURATION (the isActiveOrgMemberThrough rule), respecting each
- * person's notifyNewPrograms / email prefs (default ON). sendEmail paces it at 2/sec.
+ * person's notifyNewPrograms pref (default ON). sendEmail paces it at 2/sec.
  *
  * The single gate is maybeAnnounceOnOpen in @/lib/programAnnounce — it owns the
  * announceOnOpen opt-in, the transition rule, and the once-per-lifetime announcedAt
@@ -86,7 +79,6 @@ export async function notifyNewProgramAnnounced(
             if (!u.email) continue;
             const s = u.notificationSettings as unknown as Record<string, boolean> | null;
             if (s?.notifyNewPrograms === false) continue; // opted out of this notice
-            if (s?.email === false) continue;              // opted out of all email
             // ponytail: reuse isActiveOrgMemberThrough verbatim (one definition of
             // "covered for the program year"). N indexed reads over the active-member set;
             // fires once per program, fire-and-forget — fine. If the member base grows,
