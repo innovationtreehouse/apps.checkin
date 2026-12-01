@@ -45,9 +45,9 @@ export interface CallerContext {
     /** Person IDs with an un-departed Visit. Only populated for keyholders. */
     activeVisitorIds: Set<number>;
     /** Members of the caller's household, INCLUDING the caller. Populated
-     *  only when the caller may manage their household (householdLeadship →
-     *  canManage: a lead OR a sysadmin) — the empty set for everyone else is
-     *  what makes 'led_households' narrower than 'their_households'.
+     *  only when the caller leads their household (householdLeadship → isLead);
+     *  a sysadmin who is not a lead gets none. The empty set for everyone else
+     *  is what makes 'led_households' narrower than 'their_households'.
      *  Visit has no householdId column; it reaches a household only via
      *  personId ∈ this set. Drives 'led_households'. */
     ledHouseholdMemberIds: Set<number>;
@@ -121,15 +121,12 @@ export async function buildCallerContext(auth: AuthResult, needs: CtxNeeds): Pro
                   select: { personId: true },
               })
             : [],
-        // Resolve leadership from the DB via householdLeadship — the SAME
-        // predicate the authz gate uses (visitSubject → canManage), so the view
-        // roster cannot be narrower than the write it accompanies. canManage
-        // folds in the sysadmin override; a non-lead member gets canManage=false
-        // and the empty set, which is what keeps led_households strictly
-        // narrower than their_households.
+        // Leadership comes from the DB, not the session claim, so a promotion
+        // applies at once. Only an actual lead gets the roster; a non-lead
+        // member, sysadmin or not, gets the empty set.
         needs.ledHouseholdMembers
             ? householdLeadship(auth.user.id).then(lead =>
-                  lead?.canManage
+                  lead?.isLead
                       ? prisma.person.findMany({
                             where: { householdId: lead.householdId },
                             select: { id: true },
@@ -506,7 +503,7 @@ export async function resolveAccess(
             }
             case 'household-lead': {
                 if (auth.type !== 'session') return { allowed: false };
-                return { allowed: !!auth.user.householdLead || isAdmin };
+                return { allowed: !!auth.user.householdLead };
             }
             case 'household-member': {
                 if (auth.type !== 'session') return { allowed: false };

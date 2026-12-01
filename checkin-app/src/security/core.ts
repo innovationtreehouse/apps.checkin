@@ -211,6 +211,8 @@ export type Authorize =
     // The person params.personId, if an adult, or a lead of their household, read
     // from the database. No sysadmin or board admit.
     | 'person-or-household-lead'
+    // A lead of the caller's household, read from the session claim. No sysadmin
+    // or board admit.
     | 'household-lead'
     | 'household-member'
     // A lead of the caller's own household, read from the database. No sysadmin
