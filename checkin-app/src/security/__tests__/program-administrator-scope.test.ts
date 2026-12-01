@@ -2,10 +2,10 @@
  * @jest-environment node
  */
 /**
- * Program administrators: the
- * programsAdministered claim, the programAdministrator role, the reservation
- * staff gate, the family's confirm gate, and the administrator's roster view,
- * which carries contact details (pii) and nothing a leader's personal band holds.
+ * Program administrators: the programsAdministered claim, the programAdministrator
+ * role, the reservation staff gate, the family's confirm gate, and the
+ * administrator's roster view, which carries household leads' contact details
+ * (pii) and no participant's own.
  */
 import prisma from '@/lib/prisma';
 import { stripValue } from '@/security/stripper';
@@ -178,9 +178,9 @@ describe('the administrator roster view on GET /api/programs/[id]', () => {
         expect(roles.indexOf('programAdministrator')).toBeLessThan(roles.indexOf('programEnrolledHousehold'));
     });
 
-    it("shows a participant's contact details but not their date of birth", () => {
+    it("shows a participant's name but not their contact details or date of birth, whatever their age", () => {
         expect(stripValue('Person', person(CHILD, false), tokens, administrator)).toEqual({
-            id: CHILD, name: `P${CHILD}`, email: `p${CHILD}@example.com`, phone: '555', householdId: FAMILY, isHouseholdLead: false,
+            id: CHILD, name: `P${CHILD}`, householdId: FAMILY, isHouseholdLead: false,
         });
     });
 
@@ -191,7 +191,7 @@ describe('the administrator roster view on GET /api/programs/[id]', () => {
 
     it('shows no contact details on another program', () => {
         const other = ctx({ programsAdministered: new Set([OTHER_PROGRAM]) });
-        expect(stripValue('Person', person(CHILD, false), tokens, other)).not.toHaveProperty('email');
+        expect(stripValue('Person', person(PARENT, true), tokens, other)).not.toHaveProperty('email');
     });
 
     it('shows the reserved/paid mark and nothing on how anyone pays', () => {

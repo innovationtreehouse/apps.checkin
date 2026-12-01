@@ -219,13 +219,12 @@ defineRoute({
                                   'their_program_households:pii',
                                   'their_program_households:personal',
                                   'member', 'public', 'roster']],
-        // An administrator chases families who have not confirmed: the roster with
-        // its reserved/confirmed/paid marks, and the contact details (pii) of adult
-        // participants and household leads. Its own scopes, so it carries none of
-        // the leader's personal band (dates of birth, emergency contacts) and no
-        // field on how anyone pays.
-        ['programAdministrator', ['their_administered_participants:pii',
-                                  'their_administered_households:pii',
+        // An administrator chases families who have not confirmed: the roster, and
+        // the contact details (pii) of each participant's household leads. No
+        // participant's own pii, so a child's email never reaches them; none of the
+        // leader's personal band (dates of birth, emergency contacts) and no field
+        // on how anyone pays.
+        ['programAdministrator', ['their_administered_households:pii',
                                   'member', 'public', 'roster']],
         ['programEnrolledHousehold', ['their_own:pii', 'their_own:personal', 'public', 'roster']],
         ['authenticated',        ['their_own:pii', 'their_own:personal', 'public']],
