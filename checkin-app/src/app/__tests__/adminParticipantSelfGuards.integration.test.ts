@@ -59,7 +59,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
         ownHouseholdId = own.id;
         otherHouseholdId = other.id;
         deniedHouseholdId = denied.id;
-        boardId = (await prisma.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isSysadmin: true, householdId: own.id } })).id;
+        boardId = (await prisma.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isSysadmin: true, isDeclaredAdult: true, householdId: own.id } })).id;
         spouseId = (await prisma.person.create({ data: { email: `spouse-${TAG}@example.com`, name: 'Spouse', isDeclaredAdult: true, householdId: own.id } })).id;
         outsiderId = (await prisma.person.create({ data: { email: `outsider-${TAG}@example.com`, name: 'Outsider', isDeclaredAdult: true, householdId: other.id } })).id;
         deniedMemberId = (await prisma.person.create({ data: { email: `denied-${TAG}@example.com`, name: 'Denied', isDeclaredAdult: true, householdId: denied.id } })).id;

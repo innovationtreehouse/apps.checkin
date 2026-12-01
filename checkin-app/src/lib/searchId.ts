@@ -1,3 +1,5 @@
+import { MAX_INT4 } from "@checkin/component-kit/int4";
+
 /**
  * The row id a search query names, or null when the query is not a bare id.
  *
@@ -10,7 +12,7 @@ export function searchId(query: string): number | null {
     const trimmed = query.trim();
     if (!/^\d+$/.test(trimmed)) return null;
     const id = Number(trimmed);
-    return id <= 2147483647 ? id : null;
+    return id <= MAX_INT4 ? id : null;
 }
 
 /**

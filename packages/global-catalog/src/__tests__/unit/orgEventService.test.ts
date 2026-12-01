@@ -14,12 +14,13 @@ describeDb("recordTransition", () => {
   it("inserts a workflow transition log row inside a transaction", async () => {
     await resetDb();
     await prisma.$transaction(async (tx) => {
-      await recordTransition(tx, "conversion_challenge", 42, "pending", "accepted", 7);
+      await recordTransition(tx, "conversion_challenge", 42, "org-a", "pending", "accepted", 7);
     });
     const rows = await prisma.workflowTransitionLog.findMany();
     expect(rows).toHaveLength(1);
     expect(rows[0].workflowType).toBe("conversion_challenge");
     expect(rows[0].recordId).toBe(42);
+    expect(rows[0].orgId).toBe("org-a");
     expect(rows[0].fromStatus).toBe("pending");
     expect(rows[0].toStatus).toBe("accepted");
     expect(rows[0].transitionedByUserId).toBe(7);
@@ -29,7 +30,7 @@ describeDb("recordTransition", () => {
   it("stores optional note when provided", async () => {
     await resetDb();
     await prisma.$transaction(async (tx) => {
-      await recordTransition(tx, "reference_conflict", 1, "open", "use_proposed", null, "admin override");
+      await recordTransition(tx, "reference_conflict", 1, "org-a", "open", "use_proposed", null, "admin override");
     });
     const rows = await prisma.workflowTransitionLog.findMany();
     expect(rows[0].note).toBe("admin override");
@@ -39,7 +40,7 @@ describeDb("recordTransition", () => {
   it("handles null userId and stores null in the log", async () => {
     await resetDb();
     await prisma.$transaction(async (tx) => {
-      await recordTransition(tx, "item_reference_proposal", 5, "pending", "rejected", null);
+      await recordTransition(tx, "item_reference_proposal", 5, "org-a", "pending", "rejected", null);
     });
     const rows = await prisma.workflowTransitionLog.findMany();
     expect(rows[0].transitionedByUserId).toBeNull();

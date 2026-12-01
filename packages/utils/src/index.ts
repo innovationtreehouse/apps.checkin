@@ -54,10 +54,11 @@ export async function resolveUrl(raw: string): Promise<string | null> {
 /**
  * Reads a request body of at most `cap` bytes. An over-cap declared length is refused before
  * any read; otherwise reading stops (and the stream is cancelled) as soon as the total passes
- * the cap. `tooLarge` builds the error each caller throws.
+ * the cap. A body already held as bytes (node-fetch's Request keeps a string body as a Buffer)
+ * is measured as one chunk. `tooLarge` builds the error each caller throws.
  */
 export async function readCapped(
-  body: AsyncIterable<Uint8Array> | null,
+  body: AsyncIterable<Uint8Array> | Uint8Array | null,
   declaredLength: string | null,
   cap: number,
   tooLarge: () => Error,
@@ -66,7 +67,9 @@ export async function readCapped(
   if (declaredLength !== null && Number.isFinite(declared) && declared > cap) throw tooLarge();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let total = 0;
-  for await (const value of body ?? []) {
+  // isView, not instanceof: a Buffer from another realm (a Jest VM) is still a byte view.
+  const parts = ArrayBuffer.isView(body) ? [body] : (body ?? []);
+  for await (const value of parts) {
     total += value.byteLength;
     if (total > cap) throw tooLarge();
     chunks.push(new Uint8Array(value));

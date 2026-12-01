@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@/generated/prisma/client";
-import { addHouseholdLead } from "@/lib/household/leads";
+import { addFoundingHouseholdLead, addHouseholdLead } from "@/lib/household/leads";
 import { KEY_VOLUNTEER_GATED_FLAGS, setRoleFlag, type RoleFlag } from "@/lib/roles";
 import { systemActor } from "@/lib/auditActor";
 import { programNameFields } from "@/lib/programs/nameKey";
@@ -224,7 +224,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
         },
     });
     // A solo adult is their own household's lead, as sign-up makes every new adult.
-    await addHouseholdLead(prisma, certifiedAdult.householdId, certifiedAdult.id);
+    await addFoundingHouseholdLead(prisma, certifiedAdult.householdId, certifiedAdult.id);
     await seedEmergencyContact(prisma, certifiedAdult.householdId);
 
     // No carte-blanche "may certify others" role exists. This persona is a plain
@@ -240,7 +240,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
             household: { create: { name: "Tool Certifier Household", orgMembership: { create: { status: "ACTIVE" } } } },
         },
     });
-    await addHouseholdLead(prisma, toolCertifier.householdId, toolCertifier.id);
+    await addFoundingHouseholdLead(prisma, toolCertifier.householdId, toolCertifier.id);
 
     const bgReviewer = await prisma.person.upsert({
         where: { email: "bg.reviewer@example.com" },
@@ -311,7 +311,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
             household: { create: { name: "Age Step Household" } },
         },
     });
-    await addHouseholdLead(prisma, ageStep.householdId, ageStep.id);
+    await addFoundingHouseholdLead(prisma, ageStep.householdId, ageStep.id);
 
     // 3. Household assignments & leads
     await prisma.person.update({ where: { id: parentFamily.id }, data: { householdId: household1.id } });
@@ -393,7 +393,6 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     // Placeholder group and contact addresses for local and dev, each unless one is set.
     // Prod's are set by a person.
     const placeholderAddresses = {
-        alertEmailAddress: "alerts@example.com",
         financeAlertEmailAddress: "alerts@example.com",
         boardEmailAddress: "board@example.com",
         sysadminEmailAddress: "sysadmins@example.com",
@@ -484,14 +483,19 @@ type SeedProgram = {
     events: number[];
 };
 
+/** Days from `today` to two weeks into the membership year after the one `today` is in. */
+export function nextYearProgramOffset(boundary: Date, today: Date): number {
+    const nextYearStart = nextBoundary(boundary, dayFrom(today, 1));
+    return (nextYearStart.getTime() - today.getTime()) / DAY_MS + 14;
+}
+
 // One program per sale state, dated from the day the seed runs. Phase is set by
 // hand in the app; enrollment and saleEndedAt are what the sale sweep leaves.
 async function seedProgramSpread(prisma: Db): Promise<void> {
     const settings = await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } });
     const today = await seedToday(prisma);
     const day = (offset: number) => dayFrom(today, offset);
-    const nextYearStart = nextBoundary(settings.orgMembershipYearBoundary!, day(0));
-    const nextYearOffset = Math.round((nextYearStart.getTime() - day(0).getTime()) / DAY_MS) + 14;
+    const nextYearOffset = nextYearProgramOffset(settings.orgMembershipYearBoundary!, today);
 
     const specs: SeedProgram[] = [
         { name: "Seed: finished", startAt: day(-60), endAt: day(-30), phase: "FINISHED", enrollmentStatus: "CLOSED", saleEnded: true, enroll: true, events: [-45] },
@@ -499,6 +503,7 @@ async function seedProgramSpread(prisma: Db): Promise<void> {
         { name: "Seed: upcoming", startAt: day(21), endAt: day(60), phase: "UPCOMING", enrollmentStatus: "OPEN", events: [21] },
         { name: "Seed: near off sale", startAt: day(28), endAt: day(70), offSaleAt: day(2), phase: "UPCOMING", enrollmentStatus: "OPEN", events: [28] },
         { name: "Seed: off sale", startAt: day(14), endAt: day(50), offSaleAt: day(-3), phase: "UPCOMING", enrollmentStatus: "CLOSED", saleEnded: true, events: [14] },
+        { name: "Seed: not on sale", startAt: day(35), endAt: day(75), phase: "UPCOMING", enrollmentStatus: "CLOSED", events: [35] },
         { name: "Seed: full", startAt: day(21), endAt: day(60), phase: "UPCOMING", enrollmentStatus: "OPEN", maxParticipants: 2, enroll: true, events: [21] },
         { name: "Seed: next membership year", startAt: day(nextYearOffset), endAt: day(nextYearOffset + 42), phase: "UPCOMING", enrollmentStatus: "OPEN", events: [nextYearOffset] },
         { name: "Seed: members only", startAt: day(21), endAt: day(60), phase: "UPCOMING", enrollmentStatus: "OPEN", orgMemberOnly: true, events: [21] },

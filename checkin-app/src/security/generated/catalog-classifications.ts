@@ -51,6 +51,7 @@ export const classifications = {
     ReferenceConflict: {
         id: 'public',
         itemReferenceId: 'public',
+        orgId: 'public',
         existingGtin13: 'public',
         proposedGtin13: 'public',
         manufacturer: 'public',
@@ -133,6 +134,7 @@ export const classifications = {
         id: 'public',
         workflowType: 'public',
         recordId: 'public',
+        orgId: 'public',
         fromStatus: 'public',
         toStatus: 'public',
         transitionedByUserId: 'internal',

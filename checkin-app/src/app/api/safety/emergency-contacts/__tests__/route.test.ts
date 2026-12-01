@@ -5,6 +5,8 @@
  * GET /api/safety/emergency-contacts serves contact pii to the front desk, so the
  * query selects only the household, member and contact columns the sheet shows.
  */
+import type { NextRequest } from 'next/server';
+import { getServerSession } from 'next-auth/next';
 import { GET } from '../route';
 
 const findMany = jest.fn();
@@ -12,13 +14,12 @@ jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: { household: { findMany: (...a: unknown[]) => findMany(...a) } },
 }));
-jest.mock('@/lib/auth', () => ({
-    withAuth: (_options: unknown, handler: (req: Request) => Promise<Response>) => (req: Request) => handler(req),
-}));
 
-const req = () => new Request('http://localhost/api/safety/emergency-contacts');
+const mockSession = getServerSession as jest.Mock;
+const req = () => new Request('http://localhost/api/safety/emergency-contacts') as unknown as NextRequest;
 
 beforeEach(() => {
+    mockSession.mockResolvedValue({ user: { id: 1, isKeyholder: true } });
     findMany.mockReset();
     findMany.mockResolvedValue([
         {
@@ -57,5 +58,19 @@ it('ships each household with the fields the sheet reads', async () => {
         isPresent: true,
         householdMembers: [{ id: 2, name: 'Lead', isPresent: true }],
         leads: [{ id: 2, name: 'Lead', phone: '555', email: 'lead@example.com' }],
+    });
+});
+
+describe('GET /api/safety/emergency-contacts gate', () => {
+    it('refuses an anonymous caller with 401', async () => {
+        mockSession.mockResolvedValue(null);
+        expect((await GET(req())).status).toBe(401);
+        expect(findMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses a caller who is neither sysadmin, board nor keyholder with 403', async () => {
+        mockSession.mockResolvedValue({ user: { id: 9, isOperations: true } });
+        expect((await GET(req())).status).toBe(403);
+        expect(findMany).not.toHaveBeenCalled();
     });
 });

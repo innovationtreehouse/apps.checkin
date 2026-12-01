@@ -111,9 +111,8 @@ export async function checkOwnershipAutoTransition(expenseId: string, actor: Act
   const approvals = await db.lineItemOwnerApproval.findMany({ where: { expenseId } });
 
   const allHaveOwners = approvals.length > 0 && approvals.every((a) => a.ownerId !== null);
-  const hasUnknowns = approvals.some((a) => a.status === "unknown");
 
-  if (allHaveOwners && !hasUnknowns) {
+  if (allHaveOwners) {
     const moved = await advanceWorkflow({
       db,
       expenseId,

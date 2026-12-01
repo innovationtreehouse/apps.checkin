@@ -3,7 +3,7 @@
  * configureLocalInventory() once at boot; the library reads the configured
  * runtime and never imports the host.
  */
-import { NotWiredError } from "@checkin/component-kit";
+import { NotWiredError, type OrgIdentity, type OrgEventRecord as OrgEventBase } from "@checkin/component-kit";
 
 /** The acting host user, projected to what inventory rows stamp. */
 export interface InventoryPrincipal {
@@ -13,11 +13,7 @@ export interface InventoryPrincipal {
   name: string | null;
 }
 
-/** Org identity stamped on every inventory row. */
-export interface OrgIdentity {
-  id: string;
-  name: string;
-}
+export type { OrgIdentity };
 
 export interface InventoryAuth {
   /**
@@ -48,14 +44,8 @@ export interface CatalogItemReader {
   searchItems(query: string, take: number): Promise<{ gtin13: string }[]>;
 }
 
-/** One catalog OrgEvent row; `payload` is its stored JSON body without `eventType`. */
-export interface OrgEventRecord {
-  id: number;
-  orgId: string;
-  eventType: string;
-  payload: string;
-  createdAt: Date;
-}
+/** The catalog OrgEvent row with its `createdAt`. */
+export type OrgEventRecord = OrgEventBase & { createdAt: Date };
 
 /** Replay read: the org's events with id greater than `afterId`, ascending. */
 export interface CatalogEventSource {

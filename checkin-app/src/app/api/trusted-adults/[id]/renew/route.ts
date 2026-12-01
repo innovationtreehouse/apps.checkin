@@ -12,7 +12,6 @@ export const dynamic = "force-dynamic";
  * fact on the link and opens a fresh board review. Subject or household lead only.
  */
 export const POST = withAuth({}, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     const id = parseInt(req.nextUrl.pathname.split("/").at(-2) ?? "", 10);
     if (isNaN(id)) return apiError("Invalid id", 400);
     try {

@@ -4,6 +4,7 @@ import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@
 import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
+import { createSignificance } from "@/lib/visit/significance";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
 
@@ -45,7 +46,7 @@ export const POST = handler('POST /api/facility/visits/restore', async ({ req, a
                 affectedEntityId: visitId,
                 secondaryAffectedEntity: current.personId,
                 oldData: JSON.parse(JSON.stringify(current)),
-                newData: JSON.parse(JSON.stringify({ ...restored, type: "staff_restore", ...overlapFlag(overlaps.closedIds) })),
+                newData: JSON.parse(JSON.stringify({ ...restored, type: "staff_restore", ...overlapFlag(overlaps.closedIds, createSignificance()) })),
             },
         });
         return "restored";

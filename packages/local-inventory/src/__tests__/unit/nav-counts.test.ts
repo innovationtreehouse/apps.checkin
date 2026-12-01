@@ -38,6 +38,6 @@ describeDb("local-inventory nav counts", () => {
 
     expect(counts).toMatchObject({ pendingMergeConflicts: 1, unlocated: 2 });
     const page = await countItems({ req: new Request("http://test/?unlocated=true"), params: {} });
-    expect(page).toEqual({ InventoryCount: { total: counts.unlocated } });
+    expect(page).toEqual({ InventoryCount: { total: counts.unlocated, truncated: false } });
   });
 });

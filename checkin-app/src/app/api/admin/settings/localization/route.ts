@@ -26,7 +26,6 @@ export const GET = handler('GET /api/admin/settings/localization', async () => {
  * previous value survives rather than being overwritten with garbage.
  */
 export const PUT = withAuth({ roles: ["isSysadmin"] }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     let body: { timezone?: string; locale?: string };
     try {
         body = await req.json();

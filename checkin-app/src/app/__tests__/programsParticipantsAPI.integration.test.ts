@@ -26,6 +26,7 @@ describe('Program Participants API Integration Tests', () => {
     let leadId: number;
     let commonId: number;
     let otherId: number;
+    let otherGuardianId: number;
     let boardId: number;   // board member who leads a household
     let depId: number;     // dependent (25yo) in the board member's household
     let youthDepId: number; // youth dependent in the same household
@@ -79,6 +80,7 @@ describe('Program Participants API Integration Tests', () => {
                 name: 'Admin',
                 isSysadmin: true,
                 dateOfBirth: new Date(Date.now() - (35 * 31556952000)),
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } },
             }
         });
@@ -91,6 +93,7 @@ describe('Program Participants API Integration Tests', () => {
                 email: 'lead-partic-api-test@example.com',
                 name: 'Lead',
                 dateOfBirth: new Date(Date.now() - (30 * 31556952000)),
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } },
             }
         });
@@ -102,18 +105,30 @@ describe('Program Participants API Integration Tests', () => {
                 email: 'common-partic-api-test@example.com',
                 name: 'Common',
                 dateOfBirth: new Date(Date.now() - (25 * 31556952000)),
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } }
             }
         });
         commonId = commonUser.id;
 
-        // Create Other User (underage: 10 years old)
+        // Create Other User (underage: 10 years old), in a household with an adult lead
+        const otherHousehold = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
+        const otherGuardian = await prisma.person.create({
+            data: {
+                email: 'other-guardian-partic-api-test@example.com',
+                name: 'Other Guardian',
+                isDeclaredAdult: true,
+                isHouseholdLead: true,
+                householdId: otherHousehold.id
+            }
+        });
+        otherGuardianId = otherGuardian.id;
         const otherUser = await prisma.person.create({
             data: {
                 email: 'other-partic-api-test@example.com',
                 name: 'Other Underage',
                 dateOfBirth: new Date(Date.now() - (10 * 31556952000)),
-                household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } }
+                householdId: otherHousehold.id
             }
         });
         otherId = otherUser.id;
@@ -221,6 +236,7 @@ describe('Program Participants API Integration Tests', () => {
                 email: 'member-partic-api-test@example.com',
                 name: 'Org Member',
                 dateOfBirth: new Date(Date.now() - (25 * 31556952000)),
+                isHouseholdLead: true,
                 householdId: memberHouseholdId
             }
         });
@@ -233,7 +249,7 @@ describe('Program Participants API Integration Tests', () => {
     });
 
     afterAll(async () => {
-        const existingUserIds = [adminId, leadId, commonId, otherId, boardId, depId, youthDepId, boardNonLeadId, dep2Id, memberId, boardRemoverId].filter(id => id !== undefined);
+        const existingUserIds = [adminId, leadId, commonId, otherId, otherGuardianId, boardId, depId, youthDepId, boardNonLeadId, dep2Id, memberId, boardRemoverId].filter(id => id !== undefined);
         const validProgramIds = [standardProgramId, freeProgramId, fullProgramId, exactAgeProgramId, memberOnlyProgramId].filter(id => id !== undefined);
 
         if (existingUserIds.length > 0) {
@@ -682,6 +698,7 @@ describe('Program Participants API Integration Tests', () => {
                      email: 'paid-pending-partic-api-test@example.com',
                      name: 'Paid Pending',
                      dateOfBirth: new Date('1990-01-01'),
+                     isHouseholdLead: true,
                      household: {
                          create: {
                              name: 'Test HH',
@@ -755,8 +772,13 @@ describe('Program Participants API Integration Tests', () => {
         });
 
         it('should block a self-enroller whose age is unverifiable, pointing them at age capture', async () => {
+             // An adult lead lets the household enroll, so the refusal is about this person's own age.
+             const noAgeHousehold = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
+             const noAgeLead = await prisma.person.create({
+                 data: { email: 'noage-lead-partic-api-test@example.com', name: 'No Age Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: noAgeHousehold.id }
+             });
              const noAge = await prisma.person.create({
-                 data: { email: 'noage-partic-api-test@example.com', name: 'No Age', household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+                 data: { email: 'noage-partic-api-test@example.com', name: 'No Age', householdId: noAgeHousehold.id }
              });
              try {
                  (getServerSession as jest.Mock).mockResolvedValue({ user: { id: noAge.id } });
@@ -773,7 +795,7 @@ describe('Program Participants API Integration Tests', () => {
                  expect((await res.json()).error).toMatch(/date of birth|over 25/i);
              } finally {
                  await prisma.programParticipant.deleteMany({ where: { personId: noAge.id } });
-                 await prisma.person.delete({ where: { id: noAge.id } });
+                 await prisma.person.deleteMany({ where: { id: { in: [noAge.id, noAgeLead.id] } } });
                  await prisma.household.deleteMany({ where: { householdMembers: { none: {} }, name: "Test HH" } });
              }
         });

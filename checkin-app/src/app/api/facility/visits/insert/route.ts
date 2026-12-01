@@ -5,8 +5,10 @@ import { parseVisitTime, departureAfterArrival, withinMaxDuration } from "@/lib/
 import { findAssociatedEventAt } from "@/lib/attendanceTransitions";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
+import { createSignificance } from "@/lib/visit/significance";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
+import { appendPresenceEvent, PresenceClass } from "@/lib/presence/events";
 
 // Staff insert-for-others at an arbitrary past time: the path for a
 // genuine unenrolled walk-in, which the event-roster mark (program-scoped, event
@@ -69,6 +71,22 @@ export const POST = handler('POST /api/facility/visits/insert', async ({ req, au
                 associatedEventId: eventId,
             },
         });
+        await appendPresenceEvent(tx, {
+            personId: subjectId,
+            occurredAt: ar.value,
+            direction: "IN",
+            source: "TYPED",
+            classification: PresenceClass.PROJECTED,
+            visitId: visit.id,
+        });
+        await appendPresenceEvent(tx, {
+            personId: subjectId,
+            occurredAt: dr.value,
+            direction: "OUT",
+            source: "TYPED",
+            classification: PresenceClass.PROJECTED,
+            visitId: visit.id,
+        });
         await tx.auditLog.create({
             data: {
                 actorId: auth.user.id,
@@ -76,7 +94,7 @@ export const POST = handler('POST /api/facility/visits/insert', async ({ req, au
                 tableName: "Visit",
                 affectedEntityId: visit.id,
                 secondaryAffectedEntity: subjectId,
-                newData: { arrivedAt: ar.value, departedAt: dr.value, type: "staff_entry", ...overlapFlag(overlaps.closedIds) },
+                newData: { arrivedAt: ar.value, departedAt: dr.value, type: "staff_entry", ...overlapFlag(overlaps.closedIds, createSignificance()) },
             },
         });
         return { visit };

@@ -2,14 +2,15 @@ import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { config } from "@/lib/config";
 import { getCronJobStatuses, type CronJobStatus } from "@/lib/cronRuns";
-import { sendTemplated } from "@/lib/email-templates/send";
+import { emailList } from "@/lib/emailRecipients";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { unreadLine } from "@/lib/problemsLines";
 import { currentPostingWarnings } from "@/lib/finance/postingRuns";
 import { checkEmailStuckItems, retryCheckEmail } from "@/lib/membership/positionCheck";
-import { resolveDisplayTimezone } from "@/lib/appSettings";
-import { formatDate, formatDateTime } from "@/lib/time";
+import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
+import { inLapseWarningWindow, nextYearStart, upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
+import { formatDate, formatDateOnly, formatDateTime } from "@/lib/time";
 
 /** The name the Problems list gives the receipt library's items. */
 export const RECEIPT_LIBRARY = "receipt";
@@ -162,6 +163,30 @@ const COUNT_SOURCES: { library: string; notices: (now: Date) => Promise<Notice[]
     { library: "Shopify payouts", notices: unpaidPayoutNotices },
 ];
 
+/** Where the compliance page lists the checks that lapse before the next membership year. */
+export const UPCOMING_LAPSES_HREF = "/membership-audit/compliance#upcoming-lapses";
+
+/** The count of check-obligated adults whose check lapses before the next membership year, inside the warning window. */
+async function upcomingLapseNotices(now: Date): Promise<Notice[]> {
+    const [settings, today] = await Promise.all([
+        prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true, bgRecheckMonths: true } }),
+        orgToday(now),
+    ]);
+    const boundary = settings?.orgMembershipYearBoundary;
+    if (!boundary || !inLapseWarningWindow(today, nextYearStart(boundary, today))) return [];
+    const lapses = await upcomingCheckLapses(settings, today);
+    if (!lapses.policySet || lapses.people.length === 0) return [];
+    const n = lapses.people.length;
+    const before = formatDateOnly(lapses.boundary, { dateStyle: "medium" });
+    const text = n === 1 ? `1 adult's background check lapses before ${before}` : `${n} adults' background checks lapse before ${before}`;
+    return [{ text, href: UPCOMING_LAPSES_HREF }];
+}
+
+/** Count lines shown on the Problems page and never in the daily email. */
+const PAGE_ONLY_COUNT_SOURCES: typeof COUNT_SOURCES = [
+    { library: "background-check lapses", notices: upcomingLapseNotices },
+];
+
 /**
  * Runs one listed item's step once, through the library the Problems list names it by. A library
  * that is not listed or has no database answers 404; the library's own retry answers the rest.
@@ -218,22 +243,24 @@ export async function withoutDismissed<T extends DismissalKey>(items: T[]): Prom
 
 /**
  * Every stuck item across the receipt flow and membership that no person has dismissed, oldest first, and the
- * count lines (`notices`): the libraries' own, failed email sends, the Shopify reader's, and unpaid Shopify payouts. A source whose read fails is named in `unread`.
+ * count lines (`notices`): the libraries' own, failed email sends, the Shopify reader's, and unpaid Shopify payouts,
+ * plus the page-only lines when `forPage` is set. A source whose read fails is named in `unread`.
  */
-export async function getProblems(now = new Date()): Promise<{ items: Problem[]; unread: string[]; notices: Notice[] }> {
+export async function getProblems(now = new Date(), { forPage = false } = {}): Promise<{ items: Problem[]; unread: string[]; notices: Notice[] }> {
     const sources = SOURCES.filter(isWired);
+    const countSources = forPage ? [...COUNT_SOURCES, ...PAGE_ONLY_COUNT_SOURCES] : COUNT_SOURCES;
     const results = await Promise.allSettled([
         ...sources.map(async (s) => ({
             items: await s.read(),
             notices: s.notices ? await s.notices() : [],
         })),
-        ...COUNT_SOURCES.map(async (c) => ({ items: [], notices: await c.notices(now) })),
+        ...countSources.map(async (c) => ({ items: [], notices: await c.notices(now) })),
     ]);
     const items: Problem[] = [];
     const unread: string[] = [];
     const notices: Notice[] = [];
     results.forEach((result, i) => {
-        const library = i < sources.length ? sources[i].library : COUNT_SOURCES[i - sources.length].library;
+        const library = i < sources.length ? sources[i].library : countSources[i - sources.length].library;
         if (result.status === "fulfilled") {
             items.push(...result.value.items.map((item) => ({ ...item, library })));
             notices.push(...result.value.notices);
@@ -246,8 +273,6 @@ export async function getProblems(now = new Date()): Promise<{ items: Problem[];
     listed.sort((a, b) => a.failedAt.getTime() - b.failedAt.getTime());
     return { items: listed, unread, notices };
 }
-
-const address = (value: string | null | undefined): string | null => value?.trim() || null;
 
 /** A job whose latest run reported failures; a late job is listed as late instead. */
 export const failingJob = (j: CronJobStatus): j is CronJobStatus & { lastError: string; lastErrorAt: Date } =>
@@ -265,18 +290,17 @@ async function quickBooksPostingLines(): Promise<string[]> {
 
 /**
  * The daily email: while anything has been stuck more than a day, a job has not run on time or its
- * latest run reported failures, or a library has a line of its own, the alert address gets the list; the Board address gets a copy once anything has been stuck more than
- * two weeks. Ids, steps and dates only. An unset address sends nothing. Never throws.
+ * latest run reported failures, or a library has a line of its own, the sysadmin list gets the list; the Board list gets a copy once anything has been stuck more than
+ * two weeks. Ids, steps and dates only. An unset list sends nothing. Never throws.
  * `tonight` is the calling run's own failures, which its run record does not hold yet.
  *
  * ponytail: it sends on every nightly run, so a same-night rerun of the nightly job sends it twice.
  */
 export async function sendProblemsDigest(now = new Date(), tonight: string[] = []): Promise<void> {
     try {
-        const [{ items, unread, notices }, jobs, settings, quickBooks, timeZone] = await Promise.all([
+        const [{ items, unread, notices }, jobs, quickBooks, timeZone] = await Promise.all([
             getProblems(now),
             getCronJobStatuses(),
-            prisma.boardSettings.findUnique({ where: { id: 1 }, select: { alertEmailAddress: true, boardEmailAddress: true } }),
             quickBooksPostingLines(),
             resolveDisplayTimezone(),
         ]);
@@ -298,11 +322,9 @@ export async function sendProblemsDigest(now = new Date(), tonight: string[] = [
         ];
         const ctx = { count: String(lines.length), items: lines.join("\n"), actionLink: `${config.baseUrl()}/system-status/health` };
 
-        const alertTo = address(settings?.alertEmailAddress);
-        const boardTo = address(settings?.boardEmailAddress);
         const forBoard = stuck.some((i) => age(i.failedAt) > BOARD_AFTER_MS) || stale.some((j) => age(j.lastSuccessAt) > BOARD_AFTER_MS);
-        if (alertTo) await sendTemplated("ops.problemsDigest", alertTo, ctx);
-        if (boardTo && forBoard) await sendTemplated("ops.problemsDigest", boardTo, ctx);
+        await emailList("sysadmin", "ops.problemsDigest", ctx);
+        if (forBoard) await emailList("board", "ops.problemsDigest", ctx);
     } catch (err) {
         logger.error("[problems] daily email failed:", err);
     }

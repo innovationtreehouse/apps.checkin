@@ -83,7 +83,7 @@ describe('Program price round-trip (dollars -> cents) Integration Tests', () => 
             const name = `${PROGRAM_NAME_TAG} decimal`;
             const req = new Request('http://localhost:4000/api/programs', {
                 method: 'POST',
-                body: JSON.stringify({ name, leadMentorId: leadId, startAt: '2026-01-01', endAt: '2026-06-30', memberPrice: '25.99', nonMemberPrice: '100', maxParticipants: 50 }),
+                body: JSON.stringify({ name, leadMentorId: leadId, startAt: '2026-01-01', endAt: '2026-06-30', orgMemberPrice: '25.99', nonOrgMemberPrice: '100', maxParticipants: 50 }),
             });
             const res = await POST(req as unknown as import('next/server').NextRequest);
             expect(res.status).toBe(200);
@@ -99,7 +99,7 @@ describe('Program price round-trip (dollars -> cents) Integration Tests', () => 
             const name = `${PROGRAM_NAME_TAG} wholedollar`;
             const req = new Request('http://localhost:4000/api/programs', {
                 method: 'POST',
-                body: JSON.stringify({ name, leadMentorId: leadId, startAt: '2026-01-01', endAt: '2026-06-30', memberPrice: '30', nonMemberPrice: '', maxParticipants: 50 }),
+                body: JSON.stringify({ name, leadMentorId: leadId, startAt: '2026-01-01', endAt: '2026-06-30', orgMemberPrice: '30', nonOrgMemberPrice: '', maxParticipants: 50 }),
             });
             const res = await POST(req as unknown as import('next/server').NextRequest);
             expect(res.status).toBe(200);
@@ -137,7 +137,7 @@ describe('Program price round-trip (dollars -> cents) Integration Tests', () => 
 
             const req = new Request(`http://localhost:4000/api/programs/${program.id}`, {
                 method: 'PATCH',
-                body: JSON.stringify({ memberPrice: '12.50', nonMemberPrice: '99.99' }),
+                body: JSON.stringify({ orgMemberPrice: '12.50', nonOrgMemberPrice: '99.99' }),
             });
             const res = await PATCH(req as unknown as Request, { params: Promise.resolve({ id: String(program.id) }) });
             expect(res.status).toBe(200);
@@ -157,7 +157,7 @@ describe('Program price round-trip (dollars -> cents) Integration Tests', () => 
 
             const req = new Request(`http://localhost:4000/api/programs/${program.id}`, {
                 method: 'PATCH',
-                body: JSON.stringify({ memberPrice: '' }),
+                body: JSON.stringify({ orgMemberPrice: '' }),
             });
             const res = await PATCH(req as unknown as Request, { params: Promise.resolve({ id: String(program.id) }) });
             expect(res.status).toBe(200);

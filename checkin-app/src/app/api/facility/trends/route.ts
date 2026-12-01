@@ -1,9 +1,7 @@
-import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { withAuth } from "@/lib/auth";
 import { getAppSettings } from "@/lib/appSettings";
-import { apiError } from "@/lib/api-response";
+import { handler, ApiResponseError, badRequest } from "@/security/handler";
 import { toZonedTime } from "date-fns-tz";
 import { getPeriodStart, type PeriodType } from "@/lib/timePeriods";
 
@@ -52,9 +50,9 @@ export interface TrendBucket {
     bySource: Record<string, number>;
 }
 
-export const GET = withAuth(
-    { roles: ['isSysadmin', 'isBoardMember', 'isOperations'] },
-    async (req) => {
+export const GET = handler(
+    'GET /api/facility/trends',
+    async ({ req }) => {
         try {
             const url = new URL(req.url);
             const period = (url.searchParams.get("period") || "month") as PeriodType;
@@ -62,7 +60,7 @@ export const GET = withAuth(
             const programId = programIdParam ? parseInt(programIdParam, 10) : null;
 
             if (!["week", "month", "quarter", "year"].includes(period)) {
-                return apiError("Invalid period. Use week, month, quarter, or year.", 400);
+                throw badRequest("Invalid period. Use week, month, quarter, or year.");
             }
 
             const { locale, timezone } = await getAppSettings();
@@ -192,10 +190,11 @@ export const GET = withAuth(
                 bySource: bySourceTotals,
             };
 
-            return NextResponse.json({ buckets, totals, period });
+            return { FacilityTrends: { buckets, totals, period } };
         } catch (error) {
+            if (error instanceof ApiResponseError) throw error;
             logger.error("Trends API error:", error);
-            return apiError("Internal Server Error", 500);
+            throw new ApiResponseError(500, "Internal Server Error");
         }
     }
 );
