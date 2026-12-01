@@ -342,7 +342,7 @@ describe("ProgramDetailsPage", () => {
 
     expect(screen.getByLabelText("Treehouse Member Price ($)")).toBeDisabled();
     expect(screen.getByLabelText("Treehouse Member Price ($)")).toHaveValue("15");
-    expect(screen.getByLabelText("Non-Member Price ($)")).toHaveValue("7.5");
+    expect(screen.getByLabelText("Full Price ($)")).toHaveValue("7.5");
     expect(screen.getByText(/No max participants set/)).toBeInTheDocument();
   });
 

@@ -242,7 +242,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
         {!isFree && (
           <SimpleGrid cols={{ base: 1, sm: orgMemberOnly ? 1 : 2 }}>
             <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} disabled />
-            {!orgMemberOnly && <NumberInput label="Non-Member Price ($)" value={nonOrgMemberPrice} disabled />}
+            {!orgMemberOnly && <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} disabled />}
           </SimpleGrid>
         )}
 
@@ -253,8 +253,8 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
             ml="lg"
             checked={publiclyVisible}
             onChange={e => setPubliclyVisible(e.currentTarget.checked)}
-            label="Show to non-members"
-            description="List this members-only program publicly so non-members can see it. They still must be a member to enroll."
+            label="Show to everyone"
+            description="List this Treehouse Members-only program publicly so everyone can see it. Only Treehouse Members can enroll."
           />
         )}
 

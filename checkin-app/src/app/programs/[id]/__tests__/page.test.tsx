@@ -1036,7 +1036,7 @@ describe("ProgramEnrollmentPage", () => {
             "/api/programs/10": baseProgram({ viewerIsMember: true, viewerMemberPricingEligible: false }),
         });
         renderPage();
-        expect(await screen.findByText(/renew your membership first to enroll at the member price/)).toBeInTheDocument();
+        expect(await screen.findByText(/renew your membership first to enroll at the Treehouse Member price/)).toBeInTheDocument();
     });
 
     it("does not show the renew notice when the member is pricing-eligible or the fields are absent", async () => {

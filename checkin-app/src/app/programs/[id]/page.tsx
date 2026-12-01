@@ -115,7 +115,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
             `reason` reinforces this at checkout time, so it isn't repeated here. */}
         {program.viewerIsMember === true && program.viewerMemberPricingEligible === false && (
           <Alert color="yellow" variant="light" mb="lg">
-            Your membership ends before this program finishes, so member pricing doesn&apos;t apply — renew your membership first to enroll at the member price.
+            Your membership ends before this program finishes, so the Treehouse Member price doesn&apos;t apply — renew your membership first to enroll at the Treehouse Member price.
           </Alert>
         )}
 

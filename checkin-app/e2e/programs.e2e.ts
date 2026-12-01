@@ -85,7 +85,7 @@ test.describe("programs in the browser", () => {
       await page.getByLabel("End Date").fill(PROGRAM_DATES.endAt);
       await page.getByLabel("This is a free program").uncheck();
       await page.getByLabel("Treehouse Member Price ($)").fill("40");
-      await page.getByLabel("Non-Member Price ($)").fill("50");
+      await page.getByLabel("Full Price ($)").fill("50");
       await page.getByLabel("Max Participants").fill("2");
       await page.getByRole("button", { name: "Create Program" }).click();
       await expect(page).toHaveURL(/\/program-ops\/programs\/\d+$/);
