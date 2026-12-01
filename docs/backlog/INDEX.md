@@ -192,14 +192,9 @@ Rows cite issues, PRs and files on `main`. The July baseline's evidence branch n
 
 ---
 
-## Reverse coverage — open GH issues → backlog mapping
+## Coverage
 
-All 40 open issues are associated above **except** these, which are pure bugs/chores that don't merit a backlog *feature* (track as-is in GH), or are stale/close-candidates:
-
-- **Closed by hand** (2026-07-20, audit-confirmed done): #237, #235, #160 — no longer tracked here.
-- **Keep/kill decisions**: #354 (FR7), #975 (CO8).
-- **Rescope**: #472 (CM11 — RSVP ripped out).
-- Everything else maps to an item above (see GH column). No open issue is unaccounted-for.
+GitHub issues are the full list of open work. INDEX is the curated view of it by area, so a new issue needs no row here.
 
 ## Near-term priority signals (from Q33 triage)
 
