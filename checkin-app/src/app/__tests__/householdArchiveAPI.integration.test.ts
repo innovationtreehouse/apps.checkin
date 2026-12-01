@@ -11,7 +11,7 @@ import type { NextRequest } from 'next/server';
 import type PrismaSingleton from '@/lib/prisma';
 import type * as ArchiveRoute from '@/app/api/membership-ops/households/[id]/archive/route';
 import type * as Archived from '@/lib/household/archived';
-import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
+import type * as BoardSettingsHelpers from '@/test-helpers/boardSettings';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -23,6 +23,7 @@ let prisma: typeof PrismaSingleton;
 let archivePOST: typeof ArchiveRoute.POST;
 let unarchivePOST: typeof ArchiveRoute.POST;
 let withArchivedHouseholds: typeof Archived.withArchivedHouseholds;
+let setMembershipYearBoundary: typeof BoardSettingsHelpers.setMembershipYearBoundary;
 let boardId: number;
 let sysadminId: number;
 const householdIds: number[] = [];
@@ -72,6 +73,7 @@ beforeAll(async () => {
     ({ POST: archivePOST } = await import('@/app/api/membership-ops/households/[id]/archive/route'));
     ({ POST: unarchivePOST } = await import('@/app/api/membership-ops/households/[id]/unarchive/route'));
     ({ withArchivedHouseholds } = await import('@/lib/household/archived'));
+    ({ setMembershipYearBoundary } = await import('@/test-helpers/boardSettings'));
     const board = await prisma.person.create({
         data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
