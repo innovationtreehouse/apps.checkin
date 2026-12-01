@@ -26,7 +26,7 @@ const OUTREACH_SAMPLE = { name: "Jordan Rivera", deadline: "2027-01-01", actionL
 
 export const REGISTRY = {
     // ── checkin (attendance) ────────────────────────────────────────────────
-    "checkin.receipt": {
+    "checkin.visit": {
         allowedTokens: { name: text, emoji: text, visitWord: text, action: text, date: text, time: text, via: text },
         sampleCtx: { name: "Alex Rivera", emoji: "✅", visitWord: "Started", action: "checked in to", date: "Saturday, March 7", time: "10:05 AM", via: "📍 via badge scan" },
         defaultSubject: "{{emoji}} {{name}} {{action}} Innovation Treehouse",
