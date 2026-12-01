@@ -18,7 +18,6 @@ export const classifications = {
         lastBackgroundCheck: 'internal',
         emailUndeliverableAt: 'internal',
         notificationSettings: 'personal',
-        emailSuppressed: 'personal',
         householdId: 'public',
         isHouseholdLead: 'public',
         allergies: 'personal',
@@ -105,6 +104,8 @@ export const classifications = {
         zohoClaimedAt: 'internal',
         contractSignedAt: 'internal',
         agreementVersion: 'internal',
+        agreementSha256: 'internal',
+        signatureSource: 'internal',
         bgConsentAt: 'internal',
         bgClearedAt: 'internal',
         bgSettleFailedAt: 'internal',
@@ -120,6 +121,27 @@ export const classifications = {
         isPaymentPlanRequested: 'hardship',
         scholarshipRequestKind: 'hardship',
         paymentPlanYear: 'hardship',
+    },
+    ClearanceStepFailure: {
+        id: 'public',
+        processId: 'internal',
+        step: 'internal',
+        failedAt: 'internal',
+        error: 'internal',
+    },
+    AgreementDocumentVersion: {
+        id: 'public',
+        document: 'public',
+        version: 'public',
+        s3Key: 'internal',
+        sha256: 'internal',
+        byteSize: 'internal',
+        pageCount: 'internal',
+        minimumVersion: 'public',
+        resignTiming: 'internal',
+        adoptedAt: 'public',
+        adoptedById: 'internal',
+        note: 'internal',
     },
     MembershipYearVariant: {
         membershipYear: 'public',
@@ -157,16 +179,15 @@ export const classifications = {
         alertEmailAddress: 'internal',
         boardEmailAddress: 'internal',
         financeContactEmail: 'public',
-        scholarshipAckSubject: 'internal',
-        scholarshipAckMembershipBody: 'internal',
-        scholarshipAckProgramBody: 'internal',
-        outreachOpeningSubject: 'internal',
-        outreachOpeningBody: 'internal',
-        outreachReminderSubject: 'internal',
-        outreachReminderBody: 'internal',
+        financeAlertEmailAddress: 'internal',
+        sysadminEmailAddress: 'internal',
+        bgReviewerEmailAddress: 'internal',
         shopifyOrgMembershipProductId: 'internal',
         shopifyPriceSyncedAt: 'internal',
         shopifyReconcileCursorAt: 'internal',
+        shopifyReconcileCursorGid: 'internal',
+        shopifyReconcileLeaseUntil: 'internal',
+        shopifyReconcileLeaseToken: 'internal',
         releasedLibraries: 'public',
         programStoreClosedAt: 'internal',
         updatedAt: 'internal',
@@ -274,6 +295,14 @@ export const classifications = {
         shopifyStockParked: 'internal',
         shopifySyncStartedAt: 'internal',
         shopifySyncToken: 'internal',
+        previousRunId: 'public',
+        ongoing: 'public',
+        ongoingReminderSentAt: 'internal',
+        reservationsEnabled: 'public',
+        confirmationDeadline: 'public',
+        confirmationReminderDays: 'public',
+        confirmationRemindersSetAt: 'internal',
+        confirmationRemindersSent: 'internal',
     },
     ProgramInstance: {
         id: 'public',
@@ -310,6 +339,20 @@ export const classifications = {
         seatTakenWithoutSaleAt: 'hardship',
         enrollmentBasis: 'hardship',
         endedAt: 'personal',
+        reservedById: 'personal',
+        reservedAt: 'personal',
+    },
+    ProgramAdministrator: {
+        programId: 'public',
+        personId: 'public',
+    },
+    ReservationNotice: {
+        id: 'public',
+        personId: 'public',
+        programId: 'public',
+        kind: 'public',
+        createdAt: 'public',
+        sentAt: 'public',
     },
     Event: {
         id: 'public',
@@ -474,24 +517,6 @@ export const classifications = {
         error: 'internal',
         failuresByKind: 'internal',
     },
-    OpsIncident: {
-        id: 'internal',
-        key: 'internal',
-        openKey: 'internal',
-        cause: 'internal',
-        kind: 'internal',
-        lanes: 'internal',
-        firstSeenAt: 'internal',
-        lastSeenAt: 'internal',
-        notifiedAt: 'internal',
-        lastRemindedAt: 'internal',
-        escalatedAt: 'internal',
-        closedAt: 'internal',
-        recoveryNotifiedAt: 'internal',
-        runsSeen: 'internal',
-        itemsAffected: 'internal',
-        detail: 'internal',
-    },
     QboFaultCodeSeen: {
         code: 'internal',
         kind: 'internal',
@@ -605,6 +630,15 @@ export const classifications = {
         requestedById: 'internal',
         requestedAt: 'internal',
     },
+    ProblemDismissal: {
+        id: 'internal',
+        library: 'internal',
+        step: 'internal',
+        itemId: 'internal',
+        failedAt: 'internal',
+        dismissedById: 'internal',
+        dismissedAt: 'internal',
+    },
 } as const;
 
 export const relations = {
@@ -618,6 +652,7 @@ export const relations = {
         bgAttestationsAsSubject: { model: 'BackgroundCheckAttestation', isList: true },
         personBgProcesses: { model: 'OrgMembershipProcess', isList: true },
         zohoSigningRequests: { model: 'OrgMembershipProcess', isList: true },
+        agreementVersionsAdopted: { model: 'AgreementDocumentVersion', isList: true },
         corporationLeads: { model: 'CorporationLead', isList: true },
         corporationMembers: { model: 'CorporationMember', isList: true },
         programVolunteers: { model: 'ProgramVolunteer', isList: true },
@@ -625,6 +660,9 @@ export const relations = {
         budgetOwnerTreasurerships: { model: 'BudgetOwnerTreasurer', isList: true },
         mailAliases: { model: 'PersonMailAlias', isList: true },
         programParticipants: { model: 'ProgramParticipant', isList: true },
+        placesReserved: { model: 'ProgramParticipant', isList: true },
+        programsAdministered: { model: 'ProgramAdministrator', isList: true },
+        reservationNotices: { model: 'ReservationNotice', isList: true },
         programsLed: { model: 'Program', isList: true },
         instancesLed: { model: 'ProgramInstance', isList: true },
         rsvps: { model: 'RSVP', isList: true },
@@ -673,6 +711,13 @@ export const relations = {
         requestedForHousehold: { model: 'Household', isList: false },
         zohoSigner: { model: 'Person', isList: false },
         attestations: { model: 'BackgroundCheckAttestation', isList: true },
+        clearanceStepFailures: { model: 'ClearanceStepFailure', isList: true },
+    },
+    ClearanceStepFailure: {
+        process: { model: 'OrgMembershipProcess', isList: false },
+    },
+    AgreementDocumentVersion: {
+        adoptedBy: { model: 'Person', isList: false },
     },
     MembershipYearVariant: {
     },
@@ -713,8 +758,12 @@ export const relations = {
     },
     Program: {
         leadMentor: { model: 'Person', isList: false },
+        previousRun: { model: 'Program', isList: false },
+        nextRun: { model: 'Program', isList: false },
         volunteers: { model: 'ProgramVolunteer', isList: true },
+        administrators: { model: 'ProgramAdministrator', isList: true },
         participants: { model: 'ProgramParticipant', isList: true },
+        reservationNotices: { model: 'ReservationNotice', isList: true },
         events: { model: 'Event', isList: true },
         instances: { model: 'ProgramInstance', isList: true },
     },
@@ -730,6 +779,15 @@ export const relations = {
     ProgramParticipant: {
         program: { model: 'Program', isList: false },
         person: { model: 'Person', isList: false },
+        reservedBy: { model: 'Person', isList: false },
+    },
+    ProgramAdministrator: {
+        program: { model: 'Program', isList: false },
+        person: { model: 'Person', isList: false },
+    },
+    ReservationNotice: {
+        person: { model: 'Person', isList: false },
+        program: { model: 'Program', isList: false },
     },
     Event: {
         attendanceConfirmedBy: { model: 'Person', isList: false },
@@ -779,8 +837,6 @@ export const relations = {
     },
     CronRunLog: {
     },
-    OpsIncident: {
-    },
     QboFaultCodeSeen: {
     },
     LifecycleDriftReport: {
@@ -819,6 +875,8 @@ export const relations = {
     QuickBooksPostingSlot: {
     },
     QuickBooksPostingQueue: {
+    },
+    ProblemDismissal: {
     },
 } as const;
 

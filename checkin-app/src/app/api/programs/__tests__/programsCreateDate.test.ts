@@ -10,10 +10,12 @@
  *    saves it trimmed.
  */
 
+import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
 import { POST } from '@/app/api/programs/route';
 import { getServerSession } from 'next-auth/next';
 import { formatDateOnly } from '@/lib/time';
 import prisma from '@/lib/prisma';
+import { LEADER_NEEDS_EMAIL } from '@/lib/programs/leaderEligibility';
 import { ArchivedHouseholdError, lockLiveHouseholdsOf } from '@/lib/household/archiveGuard';
 
 // The archived-household guard has its own tests; here every household is live.
@@ -51,6 +53,7 @@ jest.mock('@/lib/shopify/stock', () => ({
 jest.mock('@/lib/logger', () => ({
     logBackendError: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('@/lib/membership/personAgreementTriggers', () => ({ openPersonAgreementOnEngage: jest.fn() }));
 
 const mockProgramCreate = jest.fn();
 const mockAuditLogCreate = jest.fn().mockResolvedValue({});
@@ -58,7 +61,7 @@ const mockAuditLogCreate = jest.fn().mockResolvedValue({});
 jest.mock('@/lib/prisma', () => {
     const db = {
         person: {
-            findUnique: jest.fn().mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: true }),
+            findUnique: jest.fn().mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: true, email: 'lead@example.com' }),
         },
         household: {
             count: jest.fn().mockResolvedValue(1),
@@ -102,6 +105,28 @@ describe('POST /api/programs — name', () => {
         expect(mockProgramCreate).not.toHaveBeenCalled();
     });
 
+    it('refuses a leader with no email on file, creating nothing', async () => {
+        (prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ dateOfBirth: null, isDeclaredAdult: true, email: null });
+        const res = await post('Woodshop');
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe(LEADER_NEEDS_EMAIL);
+        expect(mockProgramCreate).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['memberPrice', { memberPrice: '40' }],
+        ['nonMemberPrice', { nonMemberPrice: '50' }],
+    ])('refuses a body that still sends %s, creating nothing', async (_label, prices) => {
+        const res = await POST(new Request('http://localhost/api/programs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, ...prices }),
+        }) as unknown as import('next/server').NextRequest);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toMatch(/Reload it/);
+        expect(mockProgramCreate).not.toHaveBeenCalled();
+    });
+
     it('accepts 250 characters', async () => {
         const name = 'a'.repeat(250);
         expect((await post(name)).status).toBe(200);
@@ -111,6 +136,11 @@ describe('POST /api/programs — name', () => {
     it('saves the trimmed name', async () => {
         expect((await post('  Woodshop  ')).status).toBe(200);
         expect(mockProgramCreate.mock.calls[0][0].data.name).toBe('Woodshop');
+    });
+
+    it('opens the named leader\'s individual agreement if they owe one: leading a program is taking part', async () => {
+        expect((await post('Woodshop')).status).toBe(200);
+        expect(openPersonAgreementOnEngage).toHaveBeenCalledWith(7);
     });
 
     it('writes the name key with the name', async () => {
@@ -123,7 +153,7 @@ describe('POST /api/programs — name', () => {
         const res = await POST(new Request('http://localhost/api/programs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, nonMemberPrice: '50' }),
+            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, nonOrgMemberPrice: '50' }),
         }) as unknown as import('next/server').NextRequest);
         expect(res.status).toBe(409);
         expect((await res.json()).error).toBe('A program with this name already exists for that membership year.');
@@ -139,7 +169,7 @@ describe('POST /api/programs — name', () => {
         const res = await POST(new Request('http://localhost/api/programs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, nonMemberPrice: '50' }),
+            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, nonOrgMemberPrice: '50' }),
         }) as unknown as import('next/server').NextRequest);
         expect(res.status).toBe(200);
         expect((await res.json()).warning).toMatch(/reserved-seat product failed/);

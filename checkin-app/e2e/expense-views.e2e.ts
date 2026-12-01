@@ -15,7 +15,6 @@ const LABELS: Record<string, string> = {
   all: "All",
   awaiting_me: "Waiting on you",
   assign_ownership: "Assign ownership",
-  resolve_ownership: "Resolve ownership",
   owner_approval: "Owner approval",
   owner_exception: "Exceptions",
   capital_review: "Capital review",
@@ -29,7 +28,7 @@ const VIEWERS: Viewer[] = [
   {
     email: FINANCE,
     page: "/expense/expenses",
-    views: ["all", "assign_ownership", "resolve_ownership", "owner_approval", "owner_exception", "capital_review", "set_depreciation_cycle", "qb_pending"],
+    views: ["all", "assign_ownership", "owner_approval", "owner_exception", "capital_review", "set_depreciation_cycle", "qb_pending"],
   },
   { email: BOARD, page: "/expense/expenses", views: ["all", "awaiting_me", "owner_approval", "qb_pending"] },
   { email: APPROVER, page: "/programs-i-lead/expense-approvals", views: ["all", "awaiting_me", "owner_approval"] },

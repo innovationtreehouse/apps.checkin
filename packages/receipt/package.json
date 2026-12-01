@@ -30,6 +30,7 @@
     "db:deploy": "node --env-file=.env node_modules/.bin/prisma migrate deploy",
     "db:seed": "node -e \"console.log('receipt: no seed rows; it starts empty')\"",
     "test": "vitest run",
+    "test:ci": "vitest run --coverage",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -49,7 +50,6 @@
   },
   "devDependencies": {
     "@checkin/pg-test-harness": "*",
-    "@checkin/receipt-contract-fixtures": "*",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.0.0",
     "dotenv": "^17.0.0",

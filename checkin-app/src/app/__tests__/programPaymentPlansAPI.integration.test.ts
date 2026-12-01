@@ -107,6 +107,7 @@ describe('Program payment-plan routes', () => {
                 name: 'PP Self',
                 email: `self-${TAG}@example.com`,
                 dateOfBirth: new Date(Date.now() - (30 * 31556952000)),
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } },
             },
         });
@@ -120,6 +121,7 @@ describe('Program payment-plan routes', () => {
                 name: 'PP Other',
                 email: `other-${TAG}@example.com`,
                 dateOfBirth: new Date(Date.now() - (30 * 31556952000)),
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } },
             },
         });
@@ -467,6 +469,57 @@ describe('Program payment-plan routes', () => {
                 where: { programId_personId: { programId, personId: selfId } },
             });
             expect(row?.isPaymentPlanRequested).toBe(true);
+        });
+
+        describe('acting for the participant as a household lead', () => {
+            const ADULT_DOB = new Date(Date.now() - (40 * 31556952000));
+            let selfLeadId: number;
+            let selfKinId: number;
+            let otherLeadId: number;
+
+            beforeAll(async () => {
+                const { householdId } = await prisma.person.findUniqueOrThrow({ where: { id: selfId }, select: { householdId: true } });
+                selfLeadId = (await prisma.person.create({
+                    data: { name: 'PP Self Lead', email: `selflead-${TAG}@example.com`, dateOfBirth: ADULT_DOB, isHouseholdLead: true, householdId },
+                })).id;
+                selfKinId = (await prisma.person.create({
+                    data: { name: 'PP Self Kin', email: `selfkin-${TAG}@example.com`, dateOfBirth: ADULT_DOB, householdId },
+                })).id;
+                const otherLead = await prisma.person.create({
+                    data: {
+                        name: 'PP Other Lead', email: `otherlead-${TAG}@example.com`, dateOfBirth: ADULT_DOB, isHouseholdLead: true,
+                        household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } },
+                    },
+                });
+                otherLeadId = otherLead.id;
+                householdIds.push(otherLead.householdId);
+            });
+
+            afterAll(async () => {
+                await prisma.person.deleteMany({ where: { id: { in: [selfLeadId, selfKinId, otherLeadId] } } });
+            });
+
+            const requestAs = async (actorId: number) => {
+                await enroll(selfId, { requested: false });
+                mockSession.mockResolvedValue({ user: { id: actorId } });
+                const res = await RequestPost(requestReq({ participantId: selfId }), params(programId));
+                const row = await prisma.programParticipant.findUnique({
+                    where: { programId_personId: { programId, personId: selfId } },
+                });
+                return { status: res.status, requested: row?.isPaymentPlanRequested };
+            };
+
+            it("200 when a lead of the participant's household requests", async () => {
+                await expect(requestAs(selfLeadId)).resolves.toEqual({ status: 200, requested: true });
+            });
+
+            it('403 when a lead of another household requests', async () => {
+                await expect(requestAs(otherLeadId)).resolves.toEqual({ status: 403, requested: false });
+            });
+
+            it("403 when a non-lead of the participant's household requests", async () => {
+                await expect(requestAs(selfKinId)).resolves.toEqual({ status: 403, requested: false });
+            });
         });
 
         it('records the kind the family stated', async () => {
@@ -1078,11 +1131,8 @@ describe('Program payment-plan routes', () => {
         });
     });
 
-    // scholarshipNotifyEmail is unset throughout this file, so notifyReviewTeam
-    // always falls back to emailBoardMembers — which finds exactly {boardId,
-    // board2Id} (the only two isBoardMember:true rows this suite ever creates).
     describe('email behavior', () => {
-        const REVIEW_TEAM_EMAILS = [`board-${TAG}@example.com`, `board2-${TAG}@example.com`].sort();
+        const REVIEW_TEAM_EMAILS = [`finance-${TAG}@example.com`];
         let emailProgramId: number;
         const createdPersonIds: number[] = [];
         const createdHouseholdIds: number[] = [];
@@ -1124,11 +1174,9 @@ describe('Program payment-plan routes', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `PP Email Behavior Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01') },
             });
             emailProgramId = p.id;
-            // Pin the review-team address list so the exact-recipients assertions are
-            // hermetic: unset, the fallback emails EVERY isBoardMember row, and other
-            // suites' board personas share the DB in a full CI run.
+            // The review team is the finance list.
             restoreBoardSettings = await snapshotBoardSettings();
-            await prisma.boardSettings.upsert({ where: { id: 1 }, update: { scholarshipNotifyEmail: REVIEW_TEAM_EMAILS.join(', ') }, create: { id: 1, scholarshipNotifyEmail: REVIEW_TEAM_EMAILS.join(', ') } });
+            await prisma.boardSettings.upsert({ where: { id: 1 }, update: { financeAlertEmailAddress: REVIEW_TEAM_EMAILS[0] }, create: { id: 1, financeAlertEmailAddress: REVIEW_TEAM_EMAILS[0] } });
         });
 
         afterAll(async () => {

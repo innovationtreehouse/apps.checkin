@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { orgToday } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { logBackendError } from "@/lib/logger";
@@ -17,6 +18,8 @@ import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } f
 import { lockBoardRoles } from "@/lib/roles";
 import { lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, TreehouseHouseholdError, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { isOrgAccount } from "@/lib/orgAccount";
 
 /** The household the person would join is DENIED. */
 class DeniedHouseholdAddError extends Error {
@@ -35,10 +38,6 @@ class SelfGrantAddError extends Error {
 const OWN_HOUSEHOLD_ADD = "You cannot add someone to your own household — someone outside your household must.";
 
 export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (req, auth) => {
-    if (auth.type !== 'session') {
-        return apiError("Unauthorized", 401);
-    }
-
     try {
         const body = await req.json();
         const { name, email, parentEmail, parentName, parentDob, parentOver25, dob, over25, householdId } = body;
@@ -80,6 +79,16 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
             return NextResponse.json({ error: AGE_REQUIRED_REFUSAL, fields: ["dob"] }, { status: 400 });
         }
 
+        // A Treehouse sign-in stays in a household of its own.
+        if ((parentEmail || householdId) && joinsWithTreehouseSignIn(email)) {
+            return NextResponse.json({ error: TREEHOUSE_SIGN_IN_REFUSAL, fields: ["email"] }, { status: 409 });
+        }
+
+        // A Treehouse account parent would make the participant a member of its household.
+        if (parentEmail && isOrgAccount({ email: parentEmail })) {
+            return NextResponse.json({ error: TREEHOUSE_HOUSEHOLD_REFUSAL, fields: ["parentEmail"] }, { status: 409 });
+        }
+
         // Every participant must belong to a household, so resolve it before
         // creating: parent's household > explicitly provided household > a new
         // household of their own.
@@ -87,6 +96,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         // Set when the person joins a household that already existed before this request.
         let joinsExistingHousehold = false;
 
+        const today = await orgToday();
         if (parentEmail) {
             // Reads are not normalized by the client extension, so a case variant of a
             // stored address must still find that parent and their household.
@@ -105,7 +115,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 }
                 parent = await withTx(prisma, async (tx) => {
                     await removeAliasesForSignInEmail(tx, parentEmail, personActor(auth.user.id), "participant_add");
-                    return createInOwnHousehold(tx, { email: parentEmail, name: parentName.trim(), ...normalizeAdultDob(parentDob, !!parentOver25) });
+                    return createInOwnHousehold(tx, { email: parentEmail, name: parentName.trim(), ...normalizeAdultDob(parentDob, today, !!parentOver25) });
                 });
             } else {
                 joinsExistingHousehold = true;
@@ -139,6 +149,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                     throw new DeniedHouseholdAddError(targetHouseholdId);
                 }
                 await lockLiveHouseholds(tx, [targetHouseholdId]);
+                if (await isTreehouseHousehold(tx, targetHouseholdId)) throw new TreehouseHouseholdError();
                 // Re-read under the Household lock, so an actor who joined the household since the check above is refused.
                 const lockedRefusal = await ownHouseholdRefusal(tx, targetHouseholdId);
                 if (lockedRefusal) throw new SelfGrantAddError(lockedRefusal);
@@ -148,7 +159,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                         id: await mintPersonId(tx),
                         name: nameWrite(name),
                         ...(email && { email }),
-                        ...normalizeAdultDob(dob, !!over25),
+                        ...normalizeAdultDob(dob, today, !!over25),
                         householdId: targetHouseholdId
                     }
                 });
@@ -159,7 +170,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 return createInOwnHousehold(tx, {
                     name: nameWrite(name)!,
                     ...(email && { email }),
-                    ...normalizeAdultDob(dob, !!over25),
+                    ...normalizeAdultDob(dob, today, !!over25),
                 });
             });
         }
@@ -173,7 +184,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         if (error instanceof HouseholdLeadLimitError) {
             return apiError(error.message, 400);
         }
-        if (error instanceof ArchivedHouseholdError) {
+        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseHouseholdError) {
             return apiError(error.message, error.status);
         }
         if (error instanceof DeniedHouseholdAddError) {

@@ -5,15 +5,15 @@
  * `scanLifecycleViolations` runs each machine's OWN `validate` over every live
  * row and returns the off-diagram set — read-only, shared by the System Status
  * surface (§6.2) and the reconciler cron. `runLifecycleReconcile` adds the one
- * safe auto-heal (enrollment I1) and sends sysadmins and the board one digest of
- * the rest.
+ * safe auto-heal (enrollment I1) and sends the sysadmin list one digest of the
+ * rest.
  *
  * This module NEVER re-derives an invariant: it calls the machines' `validate`,
  * so picture, panel, and reconciler cannot disagree with the guards.
  */
 import prisma from "@/lib/prisma";
 import { config } from "@/lib/config";
-import { emailSysadminsAndBoard } from "@/lib/emailRecipients";
+import { emailList } from "@/lib/emailRecipients";
 import { logger, logIntegrationError } from "@/lib/logger";
 import {
     toRow as toEnrollmentRow,
@@ -23,6 +23,7 @@ import { validate as validateMembership } from "@/lib/membership/lifecycle";
 import { recordAudit, systemActor } from "@/lib/auditActor";
 import { changeProgramStockWith } from "@/lib/shopify/stock";
 import { isSaleEnded } from "@/lib/programs/saleState";
+import { orgToday } from "@/lib/appSettings";
 
 const DRIFT_SOURCE = "lifecycle-drift";
 
@@ -140,6 +141,7 @@ async function healEnrollmentI1(): Promise<{ healed: number; failed: number }> {
         },
     });
 
+    const today = await orgToday();
     let healed = 0;
     let failed = 0;
     for (const row of stranded) {
@@ -147,7 +149,7 @@ async function healEnrollmentI1(): Promise<{ healed: number; failed: number }> {
             // Guarded CAS: only the caller that flips held→null gets count 1 and
             // owns the compensating +1; a racing release/withdrawal takes count 0.
             // The clear and its +1 commit together. Once the sale has ended the seat is not resold: no +1.
-            const saleEnded = isSaleEnded(row.program);
+            const saleEnded = isSaleEnded(row.program, today);
             const { result: cleared, landed: shopifyOk } = await changeProgramStockWith(
                 { id: row.programId, shopifyVariantId: row.program.shopifyVariantId },
                 "reconcile-heal",
@@ -224,7 +226,7 @@ async function reportDrift(violations: LifecycleViolation[]): Promise<{ newViola
     if (fresh.length > 0) {
         await logIntegrationError(DRIFT_SOURCE, `${fresh.length} new off-diagram lifecycle row(s)`, { rows: fresh });
     }
-    const delivered = await emailSysadminsAndBoard("lifecycle.driftDigest", {
+    const delivered = await emailList("sysadmin", "lifecycle.driftDigest", {
         newCount: String(fresh.length),
         stillPresentCount: String(stillPresent.length),
         newList: driftLines(fresh),

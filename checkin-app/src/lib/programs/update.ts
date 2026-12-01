@@ -7,10 +7,11 @@ import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { validateProgramAgeBounds, isLeaderAgeEligible, checkProgramAge } from "@/lib/programAge";
 import { recordSelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { emailBoardMembers } from "@/lib/emailRecipients";
+import { emailList } from "@/lib/emailRecipients";
 import { config } from "@/lib/config";
-import { orgCalendarDay, parseDateOnly } from "@/lib/time";
-import { programLeaderIneligibility } from "@/lib/programs/leaderEligibility";
+import { parseDateOnly } from "@/lib/time";
+import { orgToday } from "@/lib/appSettings";
+import { leaderEmailRefusal, programLeaderIneligibility } from "@/lib/programs/leaderEligibility";
 import { classify, isSaleEnded, saleStockDelta } from "@/lib/programs/saleState";
 import { countStockTakenSeats } from "@/lib/program/capacity";
 import { membershipYearLabel, programYearsTouched } from "@/lib/programYear";
@@ -19,6 +20,7 @@ import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { personActor, recordAudit } from "@/lib/auditActor";
+import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 
 export interface ProgramEditor {
     id: number;
@@ -43,8 +45,8 @@ export interface ProgramPatch {
     maxAge?: number | null;
     maxParticipants?: unknown;
     leadMentorNotificationSettings?: unknown;
-    memberPrice?: unknown;
-    nonMemberPrice?: unknown;
+    orgMemberPrice?: unknown;
+    nonOrgMemberPrice?: unknown;
     shopifyProductId?: string | null;
     shopifyVariantId?: string | null;
 }
@@ -147,8 +149,9 @@ export async function authorizeProgramEdit(programId: number, actor: ProgramEdit
 export async function updateProgram(currentProgram: Program, patch: ProgramPatch, actor: ProgramEditor): Promise<ProgramUpdateResult> {
     const programId = currentProgram.id;
     const isSysAdminOrBoard = actor.isSysadmin || actor.isBoardMember;
+    const today = await orgToday();
 
-    const { name, startAt, endAt, orgMemberOnly, publiclyVisible, announceOnOpen, phase, enrollmentStatus, minAge, maxAge, maxParticipants, leadMentorNotificationSettings, memberPrice, nonMemberPrice, shopifyProductId, shopifyVariantId } = patch;
+    const { name, startAt, endAt, orgMemberOnly, publiclyVisible, announceOnOpen, phase, enrollmentStatus, minAge, maxAge, maxParticipants, leadMentorNotificationSettings, orgMemberPrice, nonOrgMemberPrice, shopifyProductId, shopifyVariantId } = patch;
     let leadMentorId: number | undefined;
     let namedLeader: { lastBackgroundCheck: Date | null } | undefined;
 
@@ -201,14 +204,16 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         }
         const mentor = await prisma.person.findUnique({
             where: { id: leadMentorId },
-            select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true, lastBackgroundCheck: true },
+            select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true, lastBackgroundCheck: true, email: true },
         });
         if (!mentor) {
             return refuse("invalid", "Program Leader not found");
         }
-        if (!isLeaderAgeEligible(mentor)) {
+        if (!isLeaderAgeEligible(mentor, today)) {
             return refuse("invalid", "Program Leader must be at least 23 years old");
         }
+        const noEmail = leadMentorId !== currentProgram.leadMentorId ? leaderEmailRefusal(mentor) : null;
+        if (noEmail) return refuse("invalid", noEmail);
         // Nobody names themself or their household as a program's leader (Ethics
         // Policy III.5). The edit form resends the current lead on every save, so
         // only a change is refused.
@@ -274,7 +279,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         return refuse("invalid", "Start date must be on or before the end date");
     }
     // A program's leader marks it finished on or after its end date; before that, ending it is the Board's alone.
-    if (phase === 'FINISHED' && currentProgram.phase !== 'FINISHED' && !actor.isBoardMember && currentProgram.endAt > orgCalendarDay()) {
+    if (phase === 'FINISHED' && currentProgram.phase !== 'FINISHED' && !actor.isBoardMember && currentProgram.endAt > today) {
         return refuse("forbidden", `Only the Board can end this program before its end date (${currentProgram.endAt.toISOString().slice(0, 10)}).`);
     }
 
@@ -288,7 +293,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     if (offSaleAt != null && (typeof offSaleAt !== "string" || isNaN(Date.parse(offSaleAt)))) {
         return refuse("invalid", "Invalid off-sale date");
     }
-    const saleEndedNow = isSaleEnded(currentProgram);
+    const saleEndedNow = isSaleEnded(currentProgram, today);
     const followsStart = currentProgram.offSaleAt == null
         || currentProgram.offSaleAt.getTime() === currentProgram.startAt.getTime();
     const newOffSaleAt = offSaleAt !== undefined
@@ -299,7 +304,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     // Only the board reopens an ended sale, by moving the off-sale date itself
     // later: that re-arms the sweep. Enrollment stays closed unless this save opens it.
     const rearmSale = actor.isBoardMember && saleEndedNow && offSaleAt !== undefined
-        && !isSaleEnded({ startAt: newStartAt ?? currentProgram.startAt, offSaleAt: newOffSaleAt ?? null, saleEndedAt: null });
+        && !isSaleEnded({ startAt: newStartAt ?? currentProgram.startAt, offSaleAt: newOffSaleAt ?? null, saleEndedAt: null }, today);
     if (enrollmentStatus === 'OPEN' && currentProgram.enrollmentStatus !== 'OPEN' && saleEndedNow && !rearmSale) {
         return refuse("conflict", "Sales for this program have ended. To reopen enrollment, move the off-sale date later.");
     }
@@ -314,7 +319,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         startAt: effStartAt,
         offSaleAt: newOffSaleAt !== undefined ? newOffSaleAt : currentProgram.offSaleAt,
         saleEndedAt: rearmSale ? null : currentProgram.saleEndedAt,
-    });
+    }, today);
     if (phase === 'FINISHED' && currentProgram.phase !== 'FINISHED' && saleAfterSave === 'ON_SALE') {
         return refuse("conflict", "This program is still on sale. Close enrollment or end the sale before ending the program.");
     }
@@ -327,11 +332,11 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     // program, and nulling both prices out from under an existing variant.
     // One check on the effective state covers both — guarding only one
     // direction is a false sense of safety.
-    const newOrgMemberPriceCents = memberPrice !== undefined
-        ? dollarsToCentsOrNull(memberPrice != null ? String(memberPrice) : undefined)
+    const newOrgMemberPriceCents = orgMemberPrice !== undefined
+        ? dollarsToCentsOrNull(orgMemberPrice != null ? String(orgMemberPrice) : undefined)
         : undefined;
-    const newNonOrgMemberPriceCents = nonMemberPrice !== undefined
-        ? dollarsToCentsOrNull(nonMemberPrice != null ? String(nonMemberPrice) : undefined)
+    const newNonOrgMemberPriceCents = nonOrgMemberPrice !== undefined
+        ? dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined)
         : undefined;
     // Prices are sysadmin/board-only. The edit page echoes the current prices on
     // every save, so only a value that differs from the stored one is rejected.
@@ -479,11 +484,11 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     } else if (oldMax !== newMax && hasShopifyVariant) {
         if (oldMax !== null && newMax !== null) {
             // After the sale ends a cut still goes through; a raise does not.
-            const delta = saleStockDelta(updatedProgram, newMax - oldMax);
+            const delta = saleStockDelta(updatedProgram, newMax - oldMax, today);
             if (delta !== 0 && !(await adjustProgramInventory(updatedProgram, delta, "capacity-edit", { inRequest: true }))) {
                 warning = "Program updated, but the Shopify inventory adjustment failed. Capacity may be out of sync — check System Status > Link Status.";
             }
-        } else if (!isSaleEnded(updatedProgram)) {
+        } else if (!isSaleEnded(updatedProgram, today)) {
             // Null transition (capped <-> uncapped): a relative adjust can't express
             // "start/stop tracking inventory" — that needs an inventory_management
             // flip on the variant, which is not attempted here.
@@ -500,7 +505,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     if (newBase !== before.nonOrgMemberPriceCents) {
         const ok = await syncProgramPrice(updatedProgram, newBase);
         if (!ok) {
-            const priceWarning = "Program saved, but the Shopify price is out of date — admins have been emailed. Set the price by hand in Shopify on both the public and reserved-seat products.";
+            const priceWarning = "Program saved, but the Shopify price is out of date — the sysadmin list has been emailed. Set the price by hand in Shopify on both the public and reserved-seat products.";
             warning = warning ? `${warning} ${priceWarning}` : priceWarning;
         }
     }
@@ -509,6 +514,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     const notice = rearmSale && before.productHiddenAt
         ? "Sale reopened. The public store product stays hidden: re-list it in Shopify by hand if it should sell again."
         : undefined;
+    if (newLeader !== null) await openPersonAgreementOnEngage(newLeader);
     return { ok: true, program: updatedProgram, warning, notice };
 }
 
@@ -541,10 +547,10 @@ async function flagEnrollmentsNoLongerFitting(before: Program, after: Program): 
     });
     if (misfits.length === 0) return;
 
-    await emailBoardMembers("board.programAgeMisfit", {
+    await emailList("board", "board.programAgeMisfit", {
         programName: after.name,
         count: String(misfits.length),
-        people: misfits.map(m => `${m.name ?? "Unnamed"}: ${m.label} (${m.status === "ACTIVE" ? "paid" : "not paid yet"})`).join("\n"),
+        people: misfits.map(m => `${m.name ?? "Unnamed"}: ${m.label} (${m.status === "ACTIVE" ? "paid" : m.status === "RESERVED" ? "reserved" : "not paid yet"})`).join("\n"),
         actionLink: `${config.baseUrl()}/program-ops/programs/${after.id}`,
-    }, "Program age re-check board alert failed:");
+    });
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
+import { orgToday } from "@/lib/appSettings";
 import { apiError } from "@/lib/api-response";
 import { config } from "@/lib/config";
 import { handler } from "@/security/handler";
@@ -22,7 +23,7 @@ export const GET = handler('GET /api/settings/membership', async () => {
     const settings = await prisma.boardSettings.upsert({ where: { id: 1 }, create: DEFAULTS, update: {} });
     const boundary = settings.orgMembershipYearBoundary;
     const variants = boundary
-        ? await prisma.membershipYearVariant.findMany({ where: { membershipYear: { in: variantSlotYears(boundary, new Date()) } } })
+        ? await prisma.membershipYearVariant.findMany({ where: { membershipYear: { in: variantSlotYears(boundary, await orgToday()) } } })
         : [];
     return { BoardSettings: settings, MembershipYearVariant: variants };
 });
@@ -30,10 +31,10 @@ export const GET = handler('GET /api/settings/membership', async () => {
 type YearVariantWrite = { membershipYear: number; shopifyVariantId: string; productUrl: string | null };
 
 /** The rows a save may write: a numeric variant for a year the settings page shows, or an error message. */
-function parseYearVariants(raw: unknown, boundary: Date | null | undefined): YearVariantWrite[] | string {
+function parseYearVariants(raw: unknown, boundary: Date | null | undefined, today: Date): YearVariantWrite[] | string {
     if (!boundary) return "Set the membership-year boundary before entering a year's variant";
     if (!Array.isArray(raw)) return "membershipYearVariants must be a list";
-    const years: number[] = variantSlotYears(boundary, new Date());
+    const years: number[] = variantSlotYears(boundary, today);
     const rows: YearVariantWrite[] = [];
     for (const entry of raw as ({ membershipYear?: unknown; shopifyVariantId?: unknown; productUrl?: unknown } | null)[]) {
         const { membershipYear, shopifyVariantId, productUrl } = entry ?? {};
@@ -64,7 +65,6 @@ function parseYearVariants(raw: unknown, boundary: Date | null | undefined): Yea
  * rejected, so it can't 400 the whole batch. Only genuinely malformed user values fail the save.
  */
 export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     let body: {
         standardMembershipFeeCents?: number;
         volunteerMembershipFeeCents?: number;
@@ -137,7 +137,7 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
     let yearVariants: YearVariantWrite[] = [];
     if (body.membershipYearVariants !== undefined) {
         const stored = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
-        const parsed = parseYearVariants(body.membershipYearVariants, stored?.orgMembershipYearBoundary);
+        const parsed = parseYearVariants(body.membershipYearVariants, stored?.orgMembershipYearBoundary, await orgToday());
         if (typeof parsed === "string") return apiError(parsed, 400);
         yearVariants = parsed;
     }

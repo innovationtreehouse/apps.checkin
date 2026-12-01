@@ -15,7 +15,7 @@ interface EnrollmentRow {
 }
 
 interface GuardWhere {
-    OR: [{ status: { not: string } }, { endedAt: { gt: Date } }];
+    OR: [{ status: { not: string } }, { status: string; endedAt: { gt: Date } }];
 }
 
 let enrollment: EnrollmentRow | null;
@@ -56,7 +56,7 @@ beforeEach(() => {
         if (!enrollment) return null;
         const [enrolled, leftAfter] = where.OR;
         const matches = enrollment.status !== enrolled.status.not
-            || (enrollment.endedAt !== null && enrollment.endedAt > leftAfter.endedAt.gt);
+            || (enrollment.status === leftAfter.status && enrollment.endedAt !== null && enrollment.endedAt > leftAfter.endedAt.gt);
         return matches ? { personId: 2 } : null;
     });
 });
@@ -105,7 +105,76 @@ it('records the arrival and departure source of a detached badged visit', async 
                 arrivedVia: 'SCANNER', departedVia: 'FACILITY_CLOSE',
                 associatedEventId: 5,
             },
+            newData: {
+                associatedEventId: null, type: 'lead_attendance_correction', status: 'Absent',
+                significance: { score: 0, flagged: false },
+            },
         })],
+    });
+});
+
+it('scores the Present mark that links a covering badged visit', async () => {
+    enrollment = { status: 'ACTIVE', endedAt: null };
+    const visit = {
+        id: 9, associatedEventId: null, arrivedAt: new Date('2026-06-10T18:05:00Z'), departedAt: new Date('2026-06-10T19:55:00Z'),
+        arrivedVia: 'SCANNER', departedVia: 'SCANNER',
+    };
+    const create = jest.fn();
+    const tx = {
+        $executeRaw: jest.fn(),
+        visit: { findMany: jest.fn().mockResolvedValue([visit]), update: jest.fn() },
+        auditLog: { create },
+    };
+    (prisma.$transaction as jest.Mock).mockImplementation(async (fn: (t: typeof tx) => unknown) => fn(tx));
+
+    const present = await manualEditAttendance(ctx, {
+        participantId: 2, status: 'Present', arrivedAt: '2026-06-10T18:00:00Z', departedAt: '2026-06-10T20:00:00Z',
+    });
+    expect(present.ok).toBe(true);
+    expect(tx.visit.update).toHaveBeenCalledWith({ where: { id: 9 }, data: { associatedEventId: 5 } });
+    expect(create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+            action: 'EDIT',
+            newData: {
+                associatedEventId: 5, type: 'lead_attendance_correction', status: 'Present',
+                significance: { score: 0, flagged: false },
+            },
+        }),
+    });
+});
+
+describe('a Present mark that creates a visit', () => {
+    const markPresent = async (otherVisits: unknown[]) => {
+        enrollment = { status: 'ACTIVE', endedAt: null };
+        const tx = {
+            $executeRaw: jest.fn(),
+            visit: {
+                findMany: jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(otherVisits),
+                create: jest.fn().mockResolvedValue({ id: 21 }),
+            },
+            auditLog: { create: jest.fn() },
+        };
+        (prisma.$transaction as jest.Mock).mockImplementation(async (fn: (t: typeof tx) => unknown) => fn(tx));
+        const result = await manualEditAttendance(ctx, {
+            participantId: 2, status: 'Present', arrivedAt: '2026-06-10T18:00:00Z', departedAt: '2026-06-10T20:00:00Z',
+        });
+        expect(result.ok).toBe(true);
+        expect(tx.visit.create).toHaveBeenCalled();
+        return tx.auditLog.create.mock.calls[0][0].data;
+    };
+
+    it('scores it 0, not flagged, when it overlaps nothing closed', async () => {
+        const audit = await markPresent([]);
+        expect(audit.action).toBe('CREATE');
+        expect(audit.newData).toMatchObject({ type: 'lead_attendance_correction', significance: { score: 0, flagged: false } });
+        expect(audit.newData).not.toHaveProperty('overlapsVisitIds');
+    });
+
+    it('flags it when it overlaps a closed visit', async () => {
+        const audit = await markPresent([
+            { id: 13, arrivedAt: new Date('2026-06-10T19:00:00Z'), departedAt: new Date('2026-06-10T21:00:00Z') },
+        ]);
+        expect(audit.newData).toMatchObject({ significance: { score: 0, flagged: true }, overlapsVisitIds: [13] });
     });
 });
 

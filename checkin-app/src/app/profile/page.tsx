@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from 'react';
+import { useOrgTime } from "@/components/TimezoneProvider";
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { Anchor, Button, Card, Checkbox, Stack, Text, TextInput, Title } from '@mantine/core';
@@ -24,17 +25,19 @@ interface Profile {
 }
 
 export default function ProfilePage() {
+  const today = useOrgTime().today();
   const { data: session, status } = useSession();
   const router = useRouter();
 
   const signedIn = status === "authenticated";
   const { data, error, reload } = useLoad<{ profile: Profile }>(signedIn ? '/api/profile' : null);
-  // The household read supplies the sign-in email help text and who leads the household; its failure leaves the defaults.
-  const { data: household } = useLoad<{ boardReplyTo?: string | null; household?: { householdMembers?: { id: number; isHouseholdLead?: boolean }[] } | null }>(signedIn ? '/api/household' : null);
+  const { data: household, error: householdError, reload: reloadHousehold } = useLoad<{ boardReplyTo?: string | null; household?: { householdMembers?: { id: number; isHouseholdLead?: boolean }[] } | null }>(signedIn ? '/api/household' : null);
   const boardReplyTo = household?.boardReplyTo ?? null;
   const userId = session?.user?.id;
-  const agesLocked = userId !== undefined
-    && !mayDeclareAges(userId, (household?.household?.householdMembers ?? []).filter((m) => m.isHouseholdLead).map((m) => m.id));
+  const leadOnlyAges = household !== null && userId !== undefined
+    && !mayDeclareAges(userId, (household.household?.householdMembers ?? []).filter((m) => m.isHouseholdLead).map((m) => m.id));
+  // Who may set ages is unknown until the household loads, so the age fields stay locked until then.
+  const agesLocked = household === null || leadOnlyAges;
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
 
@@ -96,7 +99,7 @@ export default function ProfilePage() {
 
   if (!data) return <PageLoader />;
 
-  const readOnly = isYouth(form.dob);
+  const readOnly = isYouth(form.dob, today);
 
   return (
     <PageContainer>
@@ -108,6 +111,10 @@ export default function ProfilePage() {
               : "Manage your personal information and contact details."}
           </Text>
 
+          {householdError && (
+            <LoadError what="your household details" message={householdError} onRetry={reloadHousehold} />
+          )}
+
           <form onSubmit={handleSubmit}>
             <Stack>
               <TextInput label="Email Address" value={form.email} disabled description={signInEmailHelp(boardReplyTo)} />
@@ -118,7 +125,7 @@ export default function ProfilePage() {
                 label="I am over 25"
                 checked={form.over25}
                 disabled={readOnly || agesLocked}
-                description={agesLocked ? AGE_LEAD_ONLY_REFUSAL : undefined}
+                description={leadOnlyAges ? AGE_LEAD_ONLY_REFUSAL : undefined}
                 onChange={(e) => edit({ ...form, over25: e.currentTarget.checked, dob: e.currentTarget.checked ? "" : form.dob })}
               />
               {!form.over25 && (

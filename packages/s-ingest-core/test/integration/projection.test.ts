@@ -5,7 +5,7 @@
  *
  *   SHOPIFY_READ_DATABASE_URL=postgresql://... npm test
  */
-import { it, expect, beforeEach, afterAll } from "vitest";
+import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { prisma } from "../../src/db/client.js";
 import { injectFixtures } from "../../src/ingest/inject.js";
 import { ingestNode } from "../../src/ingest/ingestNode.js";
@@ -150,6 +150,16 @@ describeDb("projection into live tables (real Postgres)", () => {
     expect(row?.payoutGid).toBe(PAYOUT_GID);
   });
 
+  it("a replay of the newest balance transaction event re-applies it", async () => {
+    const newer = txnNode({ id: PAYOUT_GID });
+    const { rawEventId: newerId } = await ingest(ObjectType.BALANCE_TXN, newer);
+    const row = () => prisma.shopBalanceTransaction.findFirst({ where: { storeId: STORE, txnGid: TXN_GID } });
+
+    await prisma.shopBalanceTransaction.updateMany({ where: { storeId: STORE }, data: { netCents: 1, feeCents: 1, payoutGid: null } });
+    await project(ObjectType.BALANCE_TXN, newer, newerId);
+    expect(await row()).toMatchObject({ netCents: 9700, feeCents: 300, payoutGid: PAYOUT_GID });
+  });
+
   it("tags injected rows by source in the append-only log", async () => {
     await injectFixtures(prisma, [{ objectType: ObjectType.ORDER, node: orderNode() }], { storeId: STORE, test: true });
     const events = await prisma.shopifyRawEvent.findMany({ where: { storeId: STORE } });
@@ -213,5 +223,160 @@ describeDb("projection into live tables (real Postgres)", () => {
       injectFixtures(prisma, [{ objectType: ObjectType.ORDER, node: orderNode({ name: "#fixed" }) }], { storeId: STORE }),
     ).resolves.toHaveLength(1);
     expect((await orderRow())?.name).toBe("#fixed");
+  });
+
+  describe("the store's copy outranks a hand-made one", () => {
+    const storeRead = (node: unknown, source: EventSource = EventSource.INCREMENTAL) =>
+      ingestNode(prisma, { storeId: STORE, objectType: ObjectType.ORDER, node, source });
+    const handProject = (node: unknown) =>
+      prisma.$transaction((tx) => projectNode(tx, STORE, ObjectType.ORDER, node, EventSource.HAND_LOADED, 1n));
+
+    it("a store version replaces a hand-made one stamped later", async () => {
+      await injectFixtures(
+        prisma,
+        [{ objectType: ObjectType.ORDER, node: orderNode({ email: "fixture@example.com", updatedAt: "2026-02-01T11:00:00Z" }) }],
+        { storeId: STORE },
+      );
+      await storeRead(orderNode({ updatedAt: "2026-02-01T10:00:00Z", displayFinancialStatus: "REFUNDED" }));
+
+      const row = await orderRow();
+      expect(row).toMatchObject({ source: EventSource.INCREMENTAL, customerEmail: "buyer@example.com", financialStatus: "REFUNDED" });
+      expect(row?.updatedAt?.toISOString()).toBe("2026-02-01T10:00:00.000Z");
+    });
+
+    it("an older store snapshot still loses to the store version that replaced the hand-made one", async () => {
+      await injectFixtures(prisma, [{ objectType: ObjectType.ORDER, node: orderNode({ updatedAt: "2026-02-01T11:00:00Z" }) }], {
+        storeId: STORE,
+      });
+      await storeRead(orderNode({ updatedAt: "2026-02-01T10:00:00Z", displayFinancialStatus: "REFUNDED" }));
+      await storeRead(orderNode({ updatedAt: "2026-01-15T00:00:00Z", displayFinancialStatus: "PAID" }), EventSource.BACKFILL);
+
+      expect(await orderRow()).toMatchObject({ source: EventSource.INCREMENTAL, financialStatus: "REFUNDED" });
+    });
+
+    it("a hand-made version never replaces a row the store wrote, even stamped later", async () => {
+      await storeRead(orderNode(), EventSource.BACKFILL);
+      await handProject(orderNode({ email: "fixture@example.com", updatedAt: "2026-02-01T11:00:00Z" }));
+      expect(await orderRow()).toMatchObject({ source: EventSource.BACKFILL, customerEmail: "buyer@example.com" });
+
+      await prisma.shopOrder.updateMany({ where: { storeId: STORE }, data: { source: null } });
+      await handProject(orderNode({ email: "fixture@example.com", updatedAt: "2026-02-01T11:00:00Z" }));
+      expect(await orderRow()).toMatchObject({ source: null, customerEmail: "buyer@example.com" });
+    });
+
+    const lineNode = (id: string, sku: string, quantity: number, amount: string) => ({
+      id,
+      sku,
+      quantity,
+      originalUnitPriceSet: { shopMoney: { amount, currencyCode: "USD" } },
+    });
+    const refundNode = (id: string, amount: string) => ({
+      id,
+      createdAt: "2026-02-01T09:00:00Z",
+      totalRefundedSet: { shopMoney: { amount, currencyCode: "USD" } },
+    });
+    const injectHandMade = (node: unknown) =>
+      injectFixtures(prisma, [{ objectType: ObjectType.ORDER, node }], { storeId: STORE });
+
+    it("a store version replacing a hand-made one reconciles its lines to the store's", async () => {
+      await injectHandMade(
+        orderNode({
+          updatedAt: "2026-02-01T11:00:00Z",
+          lineItems: {
+            nodes: [
+              lineNode("gid://shopify/LineItem/2001", "HAND-A", 9, "1.00"),
+              lineNode("gid://shopify/LineItem/2002", "HAND-B", 1, "5.00"),
+            ],
+          },
+        }),
+      );
+      await storeRead(
+        orderNode({
+          lineItems: {
+            nodes: [
+              lineNode("gid://shopify/LineItem/2001", "WIDGET-1", 2, "50.00"),
+              lineNode("gid://shopify/LineItem/2003", "WIDGET-3", 1, "7.00"),
+            ],
+          },
+        }),
+      );
+
+      const lines = await prisma.shopOrderLine.findMany({ where: { storeId: STORE }, orderBy: { lineGid: "asc" } });
+      expect(lines.map(({ lineGid, sku, quantity, priceCents, removed }) => ({ lineGid, sku, quantity, priceCents, removed }))).toEqual([
+        { lineGid: "gid://shopify/LineItem/2001", sku: "WIDGET-1", quantity: 2, priceCents: 5000, removed: false },
+        { lineGid: "gid://shopify/LineItem/2002", sku: "HAND-B", quantity: 1, priceCents: 500, removed: true },
+        { lineGid: "gid://shopify/LineItem/2003", sku: "WIDGET-3", quantity: 1, priceCents: 700, removed: false },
+      ]);
+    });
+
+    it("a truncated store version replacing a hand-made one keeps the lines it did not list", async () => {
+      await injectHandMade(
+        orderNode({
+          updatedAt: "2026-02-01T11:00:00Z",
+          lineItems: {
+            nodes: [
+              lineNode("gid://shopify/LineItem/2001", "HAND-A", 9, "1.00"),
+              lineNode("gid://shopify/LineItem/2002", "HAND-B", 1, "5.00"),
+            ],
+          },
+        }),
+      );
+      await storeRead(
+        orderNode({
+          lineItems: {
+            nodes: [lineNode("gid://shopify/LineItem/2001", "WIDGET-1", 2, "50.00")],
+            pageInfo: { hasNextPage: true },
+          },
+        }),
+      );
+
+      const lines = await prisma.shopOrderLine.findMany({ where: { storeId: STORE }, orderBy: { lineGid: "asc" } });
+      expect(lines.map(({ lineGid, sku, removed }) => ({ lineGid, sku, removed }))).toEqual([
+        { lineGid: "gid://shopify/LineItem/2001", sku: "WIDGET-1", removed: false },
+        { lineGid: "gid://shopify/LineItem/2002", sku: "HAND-B", removed: false },
+      ]);
+    });
+
+    it("a store version replacing a hand-made one rewrites a refund they share and the order's refund total", async () => {
+      await injectHandMade(
+        orderNode({
+          updatedAt: "2026-02-01T11:00:00Z",
+          totalRefundedSet: { shopMoney: { amount: "99.00", currencyCode: "USD" } },
+          refunds: [refundNode("gid://shopify/Refund/3001", "99.00")],
+        }),
+      );
+      await storeRead(
+        orderNode({
+          totalRefundedSet: { shopMoney: { amount: "20.00", currencyCode: "USD" } },
+          refunds: [refundNode("gid://shopify/Refund/3001", "20.00")],
+        }),
+      );
+
+      const refunds = await prisma.shopRefund.findMany({ where: { storeId: STORE } });
+      expect(refunds.map(({ refundGid, totalRefundedCents }) => ({ refundGid, totalRefundedCents }))).toEqual([
+        { refundGid: "gid://shopify/Refund/3001", totalRefundedCents: 2000 },
+      ]);
+      expect((await orderRow())?.totalRefundedCents).toBe(2000);
+    });
+
+    it("accepted limit: a hand-made-only refund stays after a store version replaces the order", async () => {
+      await injectHandMade(
+        orderNode({ updatedAt: "2026-02-01T11:00:00Z", refunds: [refundNode("gid://shopify/Refund/3099", "99.00")] }),
+      );
+      await storeRead(orderNode({ refunds: [refundNode("gid://shopify/Refund/3001", "20.00")] }));
+
+      const refunds = await prisma.shopRefund.findMany({ where: { storeId: STORE }, orderBy: { refundGid: "asc" } });
+      expect(refunds.map(({ refundGid, totalRefundedCents }) => ({ refundGid, totalRefundedCents }))).toEqual([
+        { refundGid: "gid://shopify/Refund/3001", totalRefundedCents: 2000 },
+        { refundGid: "gid://shopify/Refund/3099", totalRefundedCents: 9900 },
+      ]);
+    });
+
+    it("a hand-made order with no store version still projects as hand-loaded", async () => {
+      await injectFixtures(prisma, [{ objectType: ObjectType.ORDER, node: orderNode({ email: "fixture@example.com" }) }], {
+        storeId: STORE,
+      });
+      expect(await orderRow()).toMatchObject({ source: EventSource.HAND_LOADED, customerEmail: "fixture@example.com" });
+    });
   });
 });

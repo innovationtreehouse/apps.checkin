@@ -7,12 +7,15 @@ import { POST as ShopifyWebhook } from '@/app/api/webhooks/shopify/route';
 import prisma from '@/lib/prisma';
 import crypto from 'crypto';
 import { signCheckout } from '@/lib/programs/checkoutSignature';
+import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
 
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
 
 // Mocking dependencies
 // The archived-household guard has its own tests; here every household is live.
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
+// The agreement trigger has its own tests; this flow's prisma mock carries no household rows.
+jest.mock('@/lib/membership/personAgreementTriggers', () => ({ openPersonAgreementOnEngage: jest.fn() }));
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 jest.mock("@/lib/household/archiveGuard", () => ({
     ...jest.requireActual("@/lib/household/archiveGuard"),
@@ -140,8 +143,8 @@ describe('Full Program Signup Integration Flow', () => {
                 name: 'Integration Test Program',
                 startAt: '2026-01-01',
                 endAt: '2026-06-30',
-                memberPrice: 50,
-                nonMemberPrice: 100,
+                orgMemberPrice: 50,
+                nonOrgMemberPrice: 100,
                 leadMentorId: mentorId,
                 maxParticipants: 50,
             }),
@@ -217,6 +220,8 @@ describe('Full Program Signup Integration Flow', () => {
         });
         (prisma.person.findUnique as jest.Mock).mockResolvedValue({ id: childParticipantId, householdId, dateOfBirth: new Date('2015-01-01') });
         (prisma.person.findFirst as jest.Mock).mockResolvedValue({ id: leadUserId, dateOfBirth: null, isDeclaredAdult: true });
+        // The household's leads: the declared-adult lead.
+        (prisma.person.findMany as jest.Mock).mockResolvedValue([{ dateOfBirth: null, isDeclaredAdult: true }]);
         (prisma.programParticipant.create as jest.Mock).mockResolvedValue({ programId, personId: childParticipantId, status: 'PENDING' });
 
         const enrollReq = new Request(`http://localhost/api/programs/${programId}/participants`, {
@@ -225,6 +230,9 @@ describe('Full Program Signup Integration Flow', () => {
         });
         const enrollRes = await EnrollParticipant(enrollReq as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(programId) }) });
         expect(enrollRes.status).toBe(200);
+        // Naming the leader and enrolling are both taking part.
+        expect(openPersonAgreementOnEngage).toHaveBeenCalledWith(mentorId);
+        expect(openPersonAgreementOnEngage).toHaveBeenCalledWith(childParticipantId);
 
         // 7. Verify PENDING status
         (prisma.programParticipant.findUnique as jest.Mock).mockResolvedValue({ programId, personId: childParticipantId, status: 'PENDING' });

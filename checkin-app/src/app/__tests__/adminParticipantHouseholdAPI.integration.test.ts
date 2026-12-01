@@ -66,7 +66,7 @@ describe('Admin Participant Household API Integration Tests', () => {
 
     beforeEach(async () => {
         const participant = await prisma.person.create({
-            data: { email: 'subject-household-api-test@example.com', name: 'Subject Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'subject-household-api-test@example.com', name: 'Subject Test', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
         });
         testParticipantId = participant.id;
     });
@@ -153,6 +153,7 @@ describe('Admin Participant Household API Integration Tests', () => {
             try {
                 const res = await POST(moveReq(testParticipantId, { householdId: testHouseholdId }), { params: Promise.resolve({ id: String(testParticipantId) }) });
                 expect(res.status).toBe(409);
+                expect((await res.json()).error).toMatch(/moved to another household while you were working/);
             } finally {
                 spy.mockRestore();
             }

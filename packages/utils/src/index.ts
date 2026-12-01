@@ -54,10 +54,11 @@ export async function resolveUrl(raw: string): Promise<string | null> {
 /**
  * Reads a request body of at most `cap` bytes. An over-cap declared length is refused before
  * any read; otherwise reading stops (and the stream is cancelled) as soon as the total passes
- * the cap. `tooLarge` builds the error each caller throws.
+ * the cap. A body already held as bytes (node-fetch's Request keeps a string body as a Buffer)
+ * is measured as one chunk. `tooLarge` builds the error each caller throws.
  */
 export async function readCapped(
-  body: AsyncIterable<Uint8Array> | null,
+  body: AsyncIterable<Uint8Array> | Uint8Array | null,
   declaredLength: string | null,
   cap: number,
   tooLarge: () => Error,
@@ -66,7 +67,9 @@ export async function readCapped(
   if (declaredLength !== null && Number.isFinite(declared) && declared > cap) throw tooLarge();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let total = 0;
-  for await (const value of body ?? []) {
+  // isView, not instanceof: a Buffer from another realm (a Jest VM) is still a byte view.
+  const parts = ArrayBuffer.isView(body) ? [body] : (body ?? []);
+  for await (const value of parts) {
     total += value.byteLength;
     if (total > cap) throw tooLarge();
     chunks.push(new Uint8Array(value));
@@ -106,4 +109,31 @@ export function redactSecrets(text: string, maxChars = REDACT_MAX_CHARS): string
     ? `${text.slice(0, maxChars)}…[truncated ${text.length - maxChars} chars]`
     : text;
   return PATTERNS.reduce((s, [re, sub]) => s.replace(re, sub), capped);
+}
+
+// The organization's fiscal year ends June 30, so its Form 990 is due November 15.
+const FISCAL_YEAR_END_MONTH = 6;
+const FORM_990_DUE = { month: 11, day: 15 };
+
+/**
+ * The first day a record dated `day` (YYYY-MM-DD, or an ISO timestamp read in UTC) may be deleted,
+ * when it is kept `keepYears` past its fiscal year's Form 990 deadline. It is kept through the
+ * deadline day itself.
+ */
+export function form990DeleteAfter(day: string, keepYears: number): Date {
+  const year = Number(day.slice(0, 4));
+  const fiscalYearEnd = Number(day.slice(5, 7)) > FISCAL_YEAR_END_MONTH ? year + 1 : year;
+  return new Date(Date.UTC(fiscalYearEnd + keepYears, FORM_990_DUE.month - 1, FORM_990_DUE.day + 1));
+}
+
+/**
+ * The start of the oldest fiscal year still kept at `now`: every record dated before it is past
+ * form990DeleteAfter, and none dated at or after it is.
+ */
+export function form990DueBefore(now: Date, keepYears: number): Date {
+  let fiscalYearEnd = now.getUTCFullYear() - keepYears;
+  const lastMonth = `${fiscalYearEnd}-${String(FISCAL_YEAR_END_MONTH).padStart(2, "0")}-01`;
+  if (form990DeleteAfter(lastMonth, keepYears) > now) fiscalYearEnd--;
+  // Date.UTC months count from 0, so FISCAL_YEAR_END_MONTH is the month after the year ends.
+  return new Date(Date.UTC(fiscalYearEnd, FISCAL_YEAR_END_MONTH, 1));
 }

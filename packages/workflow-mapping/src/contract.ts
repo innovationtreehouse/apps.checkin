@@ -4,7 +4,7 @@
  * sibling library. Every crossing is one port; flipping a crossing swaps one
  * binding. Unbound ports fall back to the inert adapters below.
  */
-import { NotWiredError } from "@checkin/component-kit";
+import { NotWiredError, type OrgIdentity, type OrgEventRecord } from "@checkin/component-kit";
 import { z } from "zod";
 import type {
   CatalogCheckReferences,
@@ -22,10 +22,7 @@ export interface WorkflowPrincipal {
   name: string | null;
 }
 
-export interface OrgIdentity {
-  id: string;
-  name: string;
-}
+export type { OrgIdentity };
 
 export interface WorkflowAuth {
   /** The current host user, or null when unauthenticated (including a session with no integer id). */
@@ -66,6 +63,10 @@ export const orgProvisionalItemSchema = z
   .nullable();
 export type OrgProvisionalItem = z.infer<typeof orgProvisionalItemSchema>;
 
+/** A pending or local-only (rejected) provisional part of the injected org, as the receipt picker lists it. */
+export const orgProvisionalPartsSchema = z.array(z.object({ gtin13: z.string(), name: z.string(), status: z.string() }));
+export type OrgProvisionalPart = z.infer<typeof orgProvisionalPartsSchema>[number];
+
 export const createdIdSchema = z.object({ id: z.number().int() });
 export const gtin13Schema = z.string().min(1);
 
@@ -77,6 +78,8 @@ export interface CatalogReader {
   getActiveItem(gtin13: string): Promise<ActiveCatalogItem>;
   /** The injected org's provisional part with this GTIN, or null; another org's part is null. */
   getOrgProvisionalItem(gtin13: string): Promise<OrgProvisionalItem>;
+  /** Up to 20 of the injected org's pending or local-only parts whose name contains `q` in any case, or whose GTIN or short Part ID is `q`. */
+  searchOrgProvisionalItems(q: string): Promise<OrgProvisionalPart[]>;
 }
 
 /** Catalog writes. The adapter stamps the injected org; `localUserId` is the acting Person.id. */
@@ -109,13 +112,7 @@ export interface InventorySink {
 
 // ── S5: catalog org events ───────────────────────────────────────────────────
 
-/** One catalog OrgEvent row; `payload` is its stored JSON body without `eventType`. */
-export interface OrgEventRecord {
-  id: number;
-  orgId: string;
-  eventType: string;
-  payload: string;
-}
+export type { OrgEventRecord };
 
 /** The shape the catalog's post-commit call-out invokes. */
 export interface OrgEventConsumer {
@@ -140,6 +137,7 @@ export const inertCatalogReader: CatalogReader = {
   checkReferences: async () => notWired("CatalogReader.checkReferences"),
   getActiveItem: async () => notWired("CatalogReader.getActiveItem"),
   getOrgProvisionalItem: async () => notWired("CatalogReader.getOrgProvisionalItem"),
+  searchOrgProvisionalItems: async () => notWired("CatalogReader.searchOrgProvisionalItems"),
 };
 
 export const inertCatalogSubmissions: CatalogSubmissions = {

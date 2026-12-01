@@ -16,11 +16,16 @@ operations over the same core.
 EventBridge (cron)  ─▶  handler  ─┬─ incremental sync (orders + payouts, updated_at cursor)
                                    └─ backfill (Bulk Operation lifecycle, from cutover date)
                                             │
-   Shopify Admin GraphQL  ──fetch──▶  shopify_raw_event   (append-only log, never mutated)
+   Shopify Admin GraphQL  ──fetch──▶  shopify_raw_event   (append-only log, never updated)
                                             │  (separate, replayable step)
                                    loader / projection  ──upsert by GID──▶  shop_* live tables
 ```
 
+- **Retention** runs after each daily incremental sync, capped per run and recorded as an
+  ADMIN `sync_run` (`retention`). A raw event is deleted seven years after the Form 990
+  deadline for its store event's fiscal year, and only once a later entry for the same gid
+  supersedes it, so a replay still rebuilds every live row. A bulk export is deleted 90 days
+  after its run ended.
 - **`shopify_raw_event`** is an append-only diagnosis log. Every row records how it
   arrived via the `source` column (`BACKFILL` / `INCREMENTAL` / `HAND_LOADED` /
   `TEST_LOADED`), so synthetic rows stay distinguishable from real API data forever.
@@ -38,6 +43,13 @@ EventBridge (cron)  ─▶  handler  ─┬─ incremental sync (orders + payout
   balance-transaction pull filters on `processed_at` — documented (2026-04) as the same
   instant as the node's `transactionDate`, which is the field the watermark advances on, so
   the filter axis matches the watermark axis (no skips, no full re-pull).
+- Payouts are pulled by `issued_at` and balance transactions by `processed_at`, and a later
+  payout status change or payout assignment moves neither. So after the forward pull every
+  incremental run also re-reads the last 30 days of both (`REREAD_WINDOW_DAYS` in
+  `src/sync/streams.ts`). An unchanged node appends nothing; a changed one is appended and
+  projected like any other read. A read that matches a hand-made version is appended so the
+  store's own read is the latest, but is not counted as a change. The re-read never moves the watermark, and it stops once the
+  run has used half of its deadline, leaving the rest of the window to the next run.
 
 ## Where to put credentials
 
@@ -128,7 +140,8 @@ All run locally with no AWS dependency (they read `.env`):
 ```bash
 npm run sync:incremental     # delta pull (orders + payouts) since the last watermark
 npm run sync:backfill        # Bulk Operation backfill from CUTOVER_DATE forward
-INJECT_ALLOW=1 npm run inject -- <fixture.json> --reason "<why>" [--test]   # load a hand-authored/fixture node
+INJECT_ALLOW=1 npm run inject -- <fixture.json> --reason "<why>" [--test]   # load a hand-authored/fixture node (dev/staging only)
+INJECT_ALLOW=1 npm run inject -- <exports.json> --reason "<why>" --historic   # one-time pre-cutover bulk load (prod allowed)
 ```
 
 `inject` validates the node with the same Zod schema the API path uses, appends it
@@ -142,9 +155,18 @@ overwrite real data. This is also how batch/test infrastructure seeds matching r
 Guard rails: inject refuses to run without `INJECT_ALLOW=1` and a non-empty
 `--reason`, and records the operator (`cli:<os user>`) and reason on an `ADMIN`
 `sync_run` that the injected raw events link to. `--test` also forces each order's
-`test` flag on (every checkin reader filters `test = false`) and is refused against
-the production store, by `STORE_ID` or by the mirror's `store` registry. A fixture
-file looks like:
+`test` flag on (every checkin reader filters `test = false`).
+
+Single loads (no flag, or `--test`) are a dev and staging tool only. Inject refuses
+them against the production store's copy, when `STORE_ID` names the production store
+or when the database's `store` registry holds it, and writes nothing.
+
+The one production exception is `--historic`, the one-time bulk load of exports from
+before the API cutover. It needs `CUTOVER_DATE`, tags rows `HAND_LOADED`, records the
+operator and reason on the `ADMIN` `sync_run` like any inject, and refuses the whole
+file, writing nothing, if any record is undated or dated on or after `CUTOVER_DATE`.
+It cannot be combined with `--test`. These checks live in `@checkin/s-ingest-core`'s
+inject library, so every caller gets them, not just this CLI. A fixture file looks like:
 
 ```json
 { "objectType": "PAYOUT", "node": { "id": "gid://shopify/ShopifyPaymentsPayout/1", "...": "..." } }
@@ -171,7 +193,7 @@ order status transitions (cancellation/refund), and watermark advancement.
   benign skip), so it holds under any runtime — ECS has no Lambda `reserved_concurrency`
   knob to lean on.
 - **Stale-run reaper (built in).** On startup the handler relabels `sync_run` rows
-  stuck in `RUNNING` past a staleness threshold to `ABANDONED` (a process killed by
+  stuck in `RUNNING` past the run deadline plus 5 minutes to `ABANDONED` (a process killed by
   timeout/OOM) and pushes a failure heartbeat for it. It touches no watermark or data;
   the next scheduled run self-heals via the watermark. Nothing is auto-reprojected.
 - **Primary health signal: a freshness heartbeat,** not watermark lag. Alarm on

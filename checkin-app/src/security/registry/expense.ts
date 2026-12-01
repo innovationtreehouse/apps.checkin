@@ -31,6 +31,11 @@ const APPROVER_VIEW: readonly OrderedViewEntry[] = [
     ['isBoardMember', FULL],
     ['authenticated', ['everyones:internal']],
 ];
+// The detail page also gives finance alone the `finance` tier: a failed post's QuickBooks fault text.
+const DETAIL_VIEW: readonly OrderedViewEntry[] = [
+    ['isFinance', [...FULL, 'everyones:finance']],
+    ...APPROVER_VIEW.slice(1),
+];
 
 const EXPENSE_DETAIL = ['Expense', 'ExpenseLineItem', 'LineItemOwnerApproval', 'ExpenseLineSignoff', 'ExpenseHold', 'ExpenseAuditLog', 'ExpenseFlag', 'ExpenseQueueReason', 'ExpenseWaitingOn'] as const;
 
@@ -38,7 +43,7 @@ const EXPENSE_DETAIL = ['Expense', 'ExpenseLineItem', 'LineItemOwnerApproval', '
 // handler-filtered to the caller's buckets. Sign-off admits every seat holder.
 defineRoute({ endpoint: 'GET /api/expense/expenses', authorize: 'expense-approver', envelope: null, returns: ['Expense', 'ExpenseWaitingOn'], orderedView: APPROVER_VIEW });
 defineRoute({ endpoint: 'GET /api/expense/expenses/count', authorize: 'expense-approver', envelope: null, returns: ['ExpenseListCount'], orderedView: APPROVER_VIEW });
-defineRoute({ endpoint: 'GET /api/expense/expenses/[id]', authorize: 'expense-approver', envelope: null, returns: EXPENSE_DETAIL, orderedView: APPROVER_VIEW, financeView: { records: [{ key: 'Expense', id: { param: 'id' }, model: 'Expense' }, { key: 'ExpenseQueueReason', id: { param: 'id' }, model: 'Expense' }] } });
+defineRoute({ endpoint: 'GET /api/expense/expenses/[id]', authorize: 'expense-approver', envelope: null, returns: EXPENSE_DETAIL, orderedView: DETAIL_VIEW, financeView: { records: [{ key: 'Expense', id: { param: 'id' }, model: 'Expense' }, { key: 'ExpenseQueueReason', id: { param: 'id' }, model: 'Expense' }] } });
 defineRoute({ endpoint: 'GET /api/expense/expenses/[id]/line-item-approvals', authorize: 'expense-approver', envelope: null, returns: ['LineItemOwnerApproval', 'ExpenseBucketView'], orderedView: APPROVER_VIEW });
 defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/approve', authorize: 'expense-approver', envelope: null, returns: ['LineItemOwnerApproval'], orderedView: APPROVER_VIEW });
 // Approve All: every line the caller approves on the expense, or none. The
@@ -65,8 +70,6 @@ defineRoute({ endpoint: 'GET /api/expense/received-expense-payloads', authorize:
 defineRoute({ endpoint: 'GET /api/expense/qb-exclusions', authorize: 'finance-or-board', envelope: null, returns: ['ExpenseQbMatchExclusion'], orderedView: FINANCE_OR_BOARD_VIEW });
 defineRoute({ endpoint: 'GET /api/expense/org-settings', authorize: 'finance-or-board', envelope: null, returns: ['ExpenseOrgSettings'], orderedView: FINANCE_OR_BOARD_VIEW });
 defineRoute({ endpoint: 'PUT /api/expense/org-settings', authorize: 'finance-or-board', envelope: null, returns: ['ExpenseOrgSettings'], orderedView: FINANCE_OR_BOARD_VIEW });
-// Donated gift lines at or over the capital thresholds, in or past capital review.
-defineRoute({ endpoint: 'GET /api/expense/donated-capital', authorize: 'finance-or-board', envelope: null, returns: ['DonatedCapitalLineView'], orderedView: FINANCE_OR_BOARD_VIEW, financeView: { records: [{ key: 'DonatedCapitalLineView', id: 'id', model: 'DonatedCapitalLine' }] } });
 // The finance queue's expense tabs: a tab's rows, and every tab's counts.
 defineRoute({ endpoint: 'GET /api/expense/finance-queue', authorize: 'finance-or-board', envelope: null, returns: ['FinanceQueueRow'], orderedView: FINANCE_OR_BOARD_VIEW, financeView: { records: [{ key: 'FinanceQueueRow', id: 'expenseId', model: 'Expense' }, { key: 'FinanceQueueRow', id: 'receiptId', model: 'Receipt' }], query: ['tab'] } });
 defineRoute({ endpoint: 'GET /api/expense/finance-queue/counts', authorize: 'finance-or-board', envelope: null, returns: ['FinanceQueueCounts'], orderedView: FINANCE_OR_BOARD_VIEW });
@@ -85,7 +88,6 @@ defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/sign-lines', authorize:
 defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/reject', authorize: 'finance', envelope: null, returns: ['LineItemOwnerApproval'], orderedView: FINANCE_VIEW });
 defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/assign-owner', authorize: 'finance', envelope: null, returns: ['LineItemOwnerApproval'], orderedView: FINANCE_VIEW });
 defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/finance-assign', authorize: 'finance', envelope: null, returns: ['LineItemOwnerApproval'], orderedView: FINANCE_VIEW });
-defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/resolve-unknown', authorize: 'finance', envelope: null, returns: ['LineItemOwnerApproval'], orderedView: FINANCE_VIEW });
 defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/capital-review/submit', authorize: 'finance', envelope: null, returns: ['Expense', 'ExpenseLineItem'], orderedView: FINANCE_VIEW });
 defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/set-depreciation-cycle/submit', authorize: 'finance', envelope: null, returns: ['Expense', 'ExpenseLineItem'], orderedView: FINANCE_VIEW });
 // Finance approves the tax on an expense that no receipt approval covered; the note is optional.
@@ -110,8 +112,6 @@ defineRoute({ endpoint: 'PUT /api/expense/qb-accounts/[id]', authorize: 'finance
 defineRoute({ endpoint: 'DELETE /api/expense/qb-accounts/[id]', authorize: 'finance', envelope: null, orderedView: FINANCE_VIEW });
 defineRoute({ endpoint: 'PUT /api/expense/ownership-map', authorize: 'finance', envelope: null, returns: ['PartOwnerMap'], orderedView: FINANCE_VIEW });
 defineRoute({ endpoint: 'POST /api/expense/capital-assets/seed', authorize: 'finance', envelope: null, returns: ['ExpenseCapitalSeedResult'], orderedView: FINANCE_VIEW });
-// Finance's capital decision on a donated gift line. No donor field is returned.
-defineRoute({ endpoint: 'POST /api/expense/donated-capital/[id]/review', authorize: 'finance', envelope: null, returns: ['DonatedCapitalLineView'], orderedView: FINANCE_VIEW });
 // QuickBooks matching per expense: the expense's candidates, and pick one.
 defineRoute({ endpoint: 'GET /api/expense/expenses/[id]/qb-candidates', authorize: 'finance', envelope: null, returns: ['ExpenseQbCandidateView'], orderedView: FINANCE_VIEW, financeView: { records: [{ key: 'ExpenseQbCandidateView', id: 'id', model: 'QuickBooks.Transaction' }, { key: 'ExpenseQbCandidateView', id: { param: 'id' }, model: 'Expense' }] } });
 defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/qb-match', authorize: 'finance', envelope: null, returns: ['Expense'], orderedView: FINANCE_VIEW });

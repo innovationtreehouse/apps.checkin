@@ -16,6 +16,7 @@ jest.mock("@/lib/prisma", () => ({
     default: {
         program: { findUnique: jest.fn(), findMany: jest.fn() },
         programVolunteer: { findMany: jest.fn() },
+        programAdministrator: { findMany: jest.fn().mockResolvedValue([]) },
         programParticipant: { findMany: jest.fn() },
         person: { findMany: jest.fn(), findFirst: jest.fn() },
         event: { findUnique: jest.fn(), findMany: jest.fn() },
@@ -154,6 +155,27 @@ it("keeps the parent's email on the program roster for the lead mentor", async (
     const rows = await programRoster();
     const under13 = rows.find(r => r.personId === UNDER_13.id);
     expect(under13?.person.household?.householdMembers[0].email).toBe(PARENT.email);
+});
+
+describe("a core volunteer on the program", () => {
+    const CORE_ID = 61;
+
+    beforeEach(() => {
+        db.program.findUnique.mockResolvedValue({
+            ...programRow(),
+            volunteers: [{ programId: PROGRAM_ID, personId: CORE_ID, isCore: true, person: { id: CORE_ID, name: "Core", email: "core@example.com" } }],
+        });
+        db.programVolunteer.findMany.mockResolvedValue([{ programId: PROGRAM_ID, program: { participants: KIDS.map(k => ({ personId: k.id })) } }]);
+        mockSession.mockResolvedValue({ user: { ...ROLES, id: CORE_ID, householdId: 9 } });
+    });
+
+    it("has under 13 and unknown DOB withheld on the program roster, like the lead mentor", async () => {
+        expect(emails(await programRoster())).toEqual({
+            [UNDER_13.id]: null,
+            [EXACTLY_13.id]: EXACTLY_13.email,
+            [UNKNOWN_DOB.id]: null,
+        });
+    });
 });
 
 describe("an enrolled participant who is also a household lead", () => {

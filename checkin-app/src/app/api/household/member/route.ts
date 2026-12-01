@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
+import { orgToday } from "@/lib/appSettings";
 import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
-import { addHouseholdLead, removeHouseholdLead, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError } from "@/lib/household/leads";
+import { addHouseholdLead, removeHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError } from "@/lib/household/leads";
 import { reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { HOUSEHOLD_PEER_SELECT } from "@/lib/household/participantProjection";
@@ -26,6 +27,7 @@ import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 
 class BecameTrustedError extends Error {}
@@ -35,7 +37,6 @@ export const PATCH = withAuth(
     async (req, auth) => {
         let requestedEmail: unknown;
         try {
-            if (auth.type !== 'session') return apiError("Unauthorized", 401);
             const userId = auth.user.id;
 
             const body = await req.json();
@@ -80,15 +81,16 @@ export const PATCH = withAuth(
                 return apiError("That household member was not found", 404);
             }
 
-            if (participantId === userId && isYouth(targetHouseholdMember.dateOfBirth)) {
+            const today = await orgToday();
+            if (participantId === userId && isYouth(targetHouseholdMember.dateOfBirth, today)) {
                 return apiError("Youth profiles are read-only.", 403);
             }
 
-            if (replacesUnder18Date(dob, over25, targetHouseholdMember.dateOfBirth)) {
+            if (replacesUnder18Date(dob, over25, targetHouseholdMember.dateOfBirth, today)) {
                 return apiError(UNDER_18_DECLARATION_REFUSAL, 400);
             }
 
-            const age = normalizeAdultDob(dob, over25, targetHouseholdMember.dateOfBirth);
+            const age = normalizeAdultDob(dob, today, over25, targetHouseholdMember.dateOfBirth);
             if (changesAge(age, targetHouseholdMember) && leavesAgeUnknown(age, targetHouseholdMember)) {
                 return apiError(AGE_REQUIRED_REFUSAL, 400);
             }
@@ -135,6 +137,7 @@ export const PATCH = withAuth(
 
             const { updatedHouseholdMember, leadRejection, deniedLead, warning, promoted } = await prisma.$transaction(async (tx) => {
                 await lockLiveHouseholds(tx, [householdId]);
+                if (emailChanged && await refusesTreehouseSignIn(tx, { id: participantId, householdId }, email)) throw new TreehouseSignInError();
                 if (email && !holdsGrant && email.toLowerCase() !== targetHouseholdMember.email?.toLowerCase()) {
                     await removeAliasesForSignInEmail(tx, email, personActor(userId), "household_card_edit");
                 }
@@ -158,7 +161,7 @@ export const PATCH = withAuth(
                 }
 
                 // Set when the field edits saved but the requested promotion to lead
-                // was refused (lead cap, youth, or denied household). Reported back
+                // was refused (lead cap, youth, no age, or denied household). Reported back
                 // rather than failing the whole edit, so the form can say the household
                 // member's details were saved even though they weren't made a lead.
                 let leadRejection: string | null = null;
@@ -185,7 +188,7 @@ export const PATCH = withAuth(
                                 }
                             });
                         } catch (e) {
-                            if (e instanceof HouseholdLeadLimitError || e instanceof HouseholdLeadYouthError) {
+                            if (e instanceof HouseholdLeadLimitError || e instanceof HouseholdLeadYouthError || e instanceof HouseholdLeadAgeUnknownError) {
                                 leadRejection = e.message;
                             } else if (e instanceof HouseholdLeadDeniedError) {
                                 leadRejection = e.message;
@@ -252,7 +255,7 @@ export const PATCH = withAuth(
             }, { status: 200 });
 
         } catch (error: unknown) {
-            if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
+            if (error instanceof ArchivedHouseholdError || error instanceof TreehouseSignInError) return apiError(error.message, error.status);
             if (error instanceof HouseholdLeadLimitError) {
                 return apiError(error.message, 400);
             }

@@ -12,14 +12,17 @@ import { boardResetReview } from '@/lib/membership/review';
 import { markContractSigned } from '@/lib/membership/external';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
-import { notifyBoardPaidReject } from '@/lib/membership/boardAlerts';
+import { notifyBoardPaidReject, notifyBoardSettleStuck } from '@/lib/membership/boardAlerts';
+import { recordUnreportedReversalOnProcess } from '@/lib/finance/reconcile/liveOrder';
+import { notRenewingTargetYear } from '@/lib/membership/notRenewing';
+import { computeRecipientSnapshot } from '@/lib/outreach/recipients';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
     recordUnreportedReversalOnProcess: jest.fn().mockResolvedValue(undefined),
 }));
-jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue(undefined), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue(undefined), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined), notifyBoardSettleStuck: jest.fn().mockResolvedValue(undefined) }));
 
 const TAG = 'settle-household-bg-test';
 const FRESH = new Date();
@@ -28,7 +31,7 @@ const EXPIRED = new Date('2000-01-01T00:00:00Z');
 let seq = 0;
 let restoreBoardSettings: () => Promise<void> = async () => {};
 
-async function family(opts: { leadCheck?: Date | null; otherCheck?: Date | null; membership?: 'NONE' | 'DENIED' | 'ACTIVE' } = {}) {
+async function family(opts: { leadCheck?: Date | null; otherCheck?: Date | null; membership?: 'NONE' | 'DENIED' | 'ACTIVE' | 'REVOKED' } = {}) {
     const n = seq++;
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     const lead = await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: opts.leadCheck === undefined ? FRESH : opts.leadCheck } });
@@ -379,6 +382,26 @@ describe('releaseDepartedRejection', () => {
         expect((await row(d.reviewId)).status).toBe('BLOCKED');
     });
 
+    it('stands when the settle after it fails, and leaves the application stuck for Retry', async () => {
+        const f = await family();
+        const reviewId = await checkReview(f.otherId, 'BLOCKED');
+        const id = await application(f.orgMembershipId, 'PENDING_BG_CLEARANCE', { paidAt: new Date() });
+        expect(await settleHouseholdBg(f.householdId)).toEqual(['blocked', 'paidReject']);
+        const elsewhere = await prisma.household.create({ data: { name: `${TAG} elsewhere ${seq++}` } });
+        await prisma.person.update({ where: { id: f.otherId }, data: { householdId: elsewhere.id } });
+        const board = await family();
+        jest.mocked(notifyBoardSettleStuck).mockClear();
+        jest.mocked(recordUnreportedReversalOnProcess).mockRejectedValueOnce(new Error('Shopify unavailable'));
+
+        expect(await releaseDepartedRejection(id, board.leadId, 'moved out')).toEqual({ status: 'PENDING_BG_CLEARANCE', steps: [] });
+        const p = await row(id);
+        expect(p).toMatchObject({ status: 'PENDING_BG_CLEARANCE', bgSettleError: 'Shopify unavailable' });
+        expect(p.bgSettleFailedAt).not.toBeNull();
+        expect(notifyBoardSettleStuck).toHaveBeenCalledTimes(1);
+        const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: id, actorId: board.leadId } });
+        expect(audit.newData).toMatchObject({ status: 'PENDING_BG_CLEARANCE', action: "released from a departed person's rejection", releasedReviewIds: [reviewId] });
+    });
+
     it('returns an application blocked before review to the step it was blocked from', async () => {
         const f = await family();
         await checkReview(f.otherId, 'BLOCKED');
@@ -556,5 +579,53 @@ describe('a paid application its household never signed for', () => {
         await markContractSigned(id);
         expect((await row(id)).status).toBe('ACTIVE');
         expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: f.orgMembershipId } })).status).toBe('ACTIVE');
+    });
+});
+
+describe("a won't-renew note when a paid application activates", () => {
+    const BOUNDARY = new Date('2000-09-01T00:00:00Z');
+    const noteOf = async (orgMembershipId: number) => (await prisma.orgMembership.findUniqueOrThrow({ where: { id: orgMembershipId } })).notRenewingYear;
+    const membershipAudit = (orgMembershipId: number) => prisma.auditLog.findMany({ where: { tableName: 'OrgMembership', affectedEntityId: orgMembershipId }, orderBy: { id: 'asc' } });
+    const noteRows = async (orgMembershipId: number) =>
+        (await membershipAudit(orgMembershipId)).filter((r) => typeof r.newData === 'object' && r.newData !== null && 'notRenewingYear' in r.newData);
+
+    it('a revoked household that rejoins clears its note on activation and is back in renewal outreach', async () => {
+        const f = await family({ membership: 'REVOKED' });
+        const year = notRenewingTargetYear(BOUNDARY, new Date());
+        await prisma.orgMembership.update({ where: { id: f.orgMembershipId }, data: { notRenewingYear: year } });
+        const id = await application(f.orgMembershipId, 'PENDING_BG_CLEARANCE', { paidAt: new Date() });
+
+        expect(await settleHouseholdBg(f.householdId)).toEqual(['cleared']);
+
+        expect((await row(id)).status).toBe('ACTIVE');
+        expect(await noteOf(f.orgMembershipId)).toBeNull();
+        const [cleared] = await noteRows(f.orgMembershipId);
+        expect(cleared.newData).toEqual({ notRenewingYear: null, reason: `joining application #${id} activated` });
+        expect(cleared.actorSystem).toBe('system:membership-bg-settle');
+        const { items } = await computeRecipientSnapshot('opening');
+        expect(items.map((i) => i.personId)).toContain(f.leadId);
+    });
+
+    it('a household with no note activates with no note audit row', async () => {
+        const f = await family({ membership: 'REVOKED' });
+        await application(f.orgMembershipId, 'PENDING_BG_CLEARANCE', { paidAt: new Date() });
+
+        expect(await settleHouseholdBg(f.householdId)).toEqual(['cleared']);
+
+        expect(await noteOf(f.orgMembershipId)).toBeNull();
+        expect(await noteRows(f.orgMembershipId)).toEqual([]);
+    });
+
+    it("a renewal's activation leaves the note as it is", async () => {
+        const f = await family({ membership: 'ACTIVE' });
+        const year = notRenewingTargetYear(BOUNDARY, new Date());
+        await prisma.orgMembership.update({ where: { id: f.orgMembershipId }, data: { notRenewingYear: year } });
+        const id = await application(f.orgMembershipId, 'PENDING_BG_CLEARANCE', { paidAt: new Date(), kind: 'RENEWAL' });
+
+        expect(await settleHouseholdBg(f.householdId)).toEqual(['cleared']);
+
+        expect((await row(id)).status).toBe('ACTIVE');
+        expect(await noteOf(f.orgMembershipId)).toBe(year);
+        expect(await noteRows(f.orgMembershipId)).toEqual([]);
     });
 });

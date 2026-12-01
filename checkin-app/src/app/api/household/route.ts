@@ -1,10 +1,12 @@
 import prisma from "@/lib/prisma";
+import { orgToday } from "@/lib/appSettings";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { ApiResponseError, badRequest, forbidden, handler, notFound, unauthorized } from "@/security/handler";
 import { reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { isOrgAccount } from "@/lib/orgAccount";
+import { TREEHOUSE_SIGN_IN_REFUSAL, TreehouseHouseholdError, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { HOUSEHOLD_PEER_SELECT, HOUSEHOLD_PEER_WITH_EMAIL_LOCK_SELECT } from "@/lib/household/participantProjection";
 import { householdLeadship, setsHouseholdAges } from "@/lib/household/leads";
 import { isEmailLocked } from "@/lib/person/emailLock";
@@ -47,14 +49,14 @@ export const GET = handler('GET /api/household', async ({ auth }) => {
 
     if (!user) throw notFound("User not found");
 
-    const now = new Date();
+    const today = await orgToday();
     const settings = user.household
         ? await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true, bgRecheckMonths: true } })
         : null;
     const bgTracked = !!settings?.orgMembershipYearBoundary && isRecheckPolicySet(settings.bgRecheckMonths);
     const membership = user.household?.orgMembership;
     // A note for a year that has passed means nothing, so the page never sees it.
-    if (membership?.notRenewingYear != null && !noteStands(membership.notRenewingYear, settings?.orgMembershipYearBoundary, now)) {
+    if (membership?.notRenewingYear != null && !noteStands(membership.notRenewingYear, settings?.orgMembershipYearBoundary, today)) {
         membership.notRenewingYear = null;
     }
 
@@ -66,11 +68,11 @@ export const GET = handler('GET /api/household', async ({ auth }) => {
                 _count, budgetOwnersOwned, budgetOwnerTreasurerships, instancesLed,
                 household: _household, lastBackgroundCheck, canAccessStaging, ...peer
             } = m;
-            const isAdult = m.isDeclaredAdult || (!!m.dateOfBirth && !isYouth(m.dateOfBirth));
+            const isAdult = m.isDeclaredAdult || (!!m.dateOfBirth && !isYouth(m.dateOfBirth, today));
             // Every adult carries bgStatus while the policy is set, so its presence says nothing about a check
             // on file. Only the computed status leaves, never the date; the stripper keeps it for the person and their lead.
             if (!settings || !bgTracked || !isAdult) return { ...peer, emailLocked: isEmailLocked(m) };
-            const status = bgStatus(lastBackgroundCheck, settings, now);
+            const status = bgStatus(lastBackgroundCheck, settings, today);
             return { ...peer, emailLocked: isEmailLocked(m), bgStatus: { personId: m.id, ...(status && { status }) } };
         }),
     };
@@ -89,11 +91,9 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
     if (auth.type !== 'session') throw unauthorized();
     const userId = auth.user.id;
 
-    // Internal staff (@innovationtreehouse.org) accounts are not real member families,
-    // so they may not build out a household with extra members via self-service. The
-    // admin participant-add flow (isSysadmin/isBoardMember) is separate and stays open.
+    // A Treehouse account is not a member family, so its household holds only that account.
     if (isOrgAccount(auth.user)) {
-        throw forbidden("Staff accounts cannot add household members. Use the membership-ops participant tools instead.");
+        throw forbidden("Staff accounts cannot add household members.");
     }
 
     const body = (await req.json().catch(() => null)) ?? {};
@@ -106,6 +106,8 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
     if (!hh.canManage) throw forbidden("Only household leads can add members");
 
     if (memberEmail && !isValidEmail(memberEmail)) throw badRequest("Invalid email format");
+
+    if (joinsWithTreehouseSignIn(memberEmail)) throw new ApiResponseError(409, TREEHOUSE_SIGN_IN_REFUSAL);
 
     if (memberEmail && await isDesignatedEmail(prisma, memberEmail)) {
         throw badRequest(await designatedEmailRefusalForBoard());
@@ -124,10 +126,12 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
     const householdId = hh.householdId;
     // Every new member carries an age, so adding one is an age write.
     if (!(await setsHouseholdAges(prisma, userId, householdId))) throw forbidden(AGE_LEAD_ONLY_REFUSAL);
+    const today = await orgToday();
 
     try {
         const { member, warning } = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholds(tx, [householdId]);
+            if (await isTreehouseHousehold(tx, householdId)) throw new TreehouseHouseholdError();
             if (memberEmail) await removeAliasesForSignInEmail(tx, memberEmail, personActor(userId), "household_add_member");
             // Always create a fresh member — never reparent an existing account by
             // email. Real account linking happens at Google sign-in via
@@ -138,7 +142,7 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
                     id: await mintPersonId(tx),
                     name: memberName,
                     ...(memberEmail && { email: memberEmail.toLowerCase() }),
-                    ...normalizeAdultDob(memberDob, memberOver25),
+                    ...normalizeAdultDob(memberDob, today, memberOver25),
                     ...(memberPhone && { phone: formatPhone(memberPhone) }),
                     allergies: memberAllergies || null,
                     householdId,
@@ -171,7 +175,7 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
         // error framed around login-time linking — do NOT attach the existing
         // account, and do NOT confirm it exists.
         if (isPrismaError(error, 'P2002')) throw badRequest(EMAIL_IN_USE_REFUSAL);
-        if (error instanceof ArchivedHouseholdError) throw new ApiResponseError(error.status, error.message);
+        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseHouseholdError) throw new ApiResponseError(error.status, error.message);
         throw error;
     }
 });

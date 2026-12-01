@@ -72,8 +72,9 @@ describe('Household Lead API Integration Tests', () => {
         });
         testAdultId = adultUser.id;
 
+        // A known adult, so promoting them as a third lead reaches the lead-count limit.
         const childUser = await prisma.person.create({
-            data: { email: 'child-lead-api-test@example.com', name: 'Child User', householdId: household.id }
+            data: { email: 'child-lead-api-test@example.com', name: 'Child User', isDeclaredAdult: true, householdId: household.id }
         });
         testChildId = childUser.id;
 

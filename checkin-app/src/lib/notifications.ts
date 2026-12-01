@@ -1,4 +1,5 @@
 import prisma from "./prisma";
+import { householdLeadsWhere } from "./household/leads";
 import { runPaced } from "./email";
 import { formatTime, formatDate } from "./time";
 import { resolveDisplayTimezone } from "./appSettings";
@@ -60,7 +61,7 @@ export async function sendNotification(userId: number, eventType: NotificationEv
 /**
  * Broadcast a "new program announced" email to members whose household membership
  * covers the program's FULL DURATION (the isActiveOrgMemberThrough rule), respecting each
- * person's notifyNewPrograms / email prefs (default ON). Paced at 5/sec.
+ * person's notifyNewPrograms / email prefs (default ON). sendEmail paces it at 2/sec.
  *
  * The single gate is maybeAnnounceOnOpen in @/lib/programAnnounce — it owns the
  * announceOnOpen opt-in, the transition rule, and the once-per-lifetime announcedAt
@@ -89,7 +90,7 @@ export async function notifyNewProgramAnnounced(
             // ponytail: reuse isActiveOrgMemberThrough verbatim (one definition of
             // "covered for the program year"). N indexed reads over the active-member set;
             // fires once per program, fire-and-forget — fine. If the member base grows,
-            // dedupe the horizon per householdId via membershipValidThrough.
+            // dedupe the horizon per householdId via membershipCoveredThrough.
             if (!(await isActiveOrgMemberThrough(u.id, coverageDate))) continue;
             const email = u.email;
             const name = u.name ?? "";
@@ -164,7 +165,7 @@ export async function sendCheckinNotifications(participantId: number, type: 'che
         // 2. Notify household leads if the participant is in a household
         if (participant.householdId) {
             const householdLeads = await prisma.person.findMany({
-                where: { householdId: participant.householdId, isHouseholdLead: true },
+                where: householdLeadsWhere(participant.householdId),
                 select: {
                     id: true,
                     email: true,

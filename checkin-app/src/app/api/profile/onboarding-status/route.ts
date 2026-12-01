@@ -1,15 +1,14 @@
-import { NextResponse } from 'next/server';
+import { orgToday } from "@/lib/appSettings";
 import { isValidContact } from "@/lib/emergencyContacts/valid";
 import { logger } from "@/lib/logger";
 import prisma from '@/lib/prisma';
-import { withAuth } from "@/lib/auth";
 import { isYouth } from "@/lib/time";
-import { apiError } from "@/lib/api-response";
+import { handler, ApiResponseError, notFound, unauthorized } from "@/security/handler";
 
-export const GET = withAuth(
-    {},
-    async (_req, auth) => {
-        if (auth.type !== 'session') return apiError("Unauthorized", 401);
+export const GET = handler(
+    'GET /api/profile/onboarding-status',
+    async ({ auth }) => {
+        if (auth.type !== 'session') throw unauthorized();
         const userId = auth.user.id;
 
         try {
@@ -23,11 +22,11 @@ export const GET = withAuth(
             });
 
             if (!user) {
-                return apiError("Participant not found", 404);
+                throw notFound("Participant not found");
             }
 
             // Youth are never required to provide a phone number
-            const needsPhone = !user.phone && !isYouth(user.dateOfBirth);
+            const needsPhone = !user.phone && !isYouth(user.dateOfBirth, await orgToday());
             const isLead = user.isHouseholdLead;
 
             // A lead needs a contact when no valid (non-member, complete) one exists.
@@ -35,17 +34,19 @@ export const GET = withAuth(
             const primaryContact = user.household?.emergencyContacts[0];
             const needsEmergencyContact = isLead && !validContact;
 
-            return NextResponse.json({
+            return { OnboardingStatus: {
+                personId: user.id,
                 phone: user.phone || "",
                 needsPhone,
                 isLead: Boolean(isLead),
                 needsEmergencyContact: Boolean(needsEmergencyContact),
                 emergencyContactName: primaryContact?.name || "",
                 emergencyContactPhone: primaryContact?.phone || ""
-            });
+            } };
         } catch (error) {
+            if (error instanceof ApiResponseError) throw error;
             logger.error("Error checking onboarding status:", error);
-            return apiError("Failed to check status", 500);
+            throw new ApiResponseError(500, "Failed to check status");
         }
     }
 );

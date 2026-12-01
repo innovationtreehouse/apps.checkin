@@ -4,15 +4,17 @@ import { ServiceError } from "@checkin/component-kit";
 import { RENEWAL_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { logger } from "@/lib/logger";
-import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, asHouseholdProcess, handledThisCycleWhere, fromWhere } from "@/lib/membership/lifecycle";
+import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, asHouseholdProcess, handledThisCycleWhere, fromWhere, feeSettledWhere } from "@/lib/membership/lifecycle";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { personActor, systemActor } from "@/lib/auditActor";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
-import { membershipYearLabel, membershipYearOf, membershipYearStart, nextBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear, RENEWAL_LEAD_MONTHS } from "@/lib/programYear";
+import { membershipYearLabel, membershipYearOf, membershipYearStart, nextBoundary, upcomingBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear, RENEWAL_LEAD_MONTHS } from "@/lib/programYear";
+import { resolveDisplayTimezone } from "@/lib/appSettings";
+import { calendarDayIn, dayStartIn } from "@/lib/time";
 import { lockProcessRows } from "@/lib/lockOrder";
 
-export { nextBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear };
+export { nextBoundary, upcomingBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear };
 
 /**
  * Annual renewal. A common membership-year boundary (BoardSettings) drives every
@@ -89,13 +91,13 @@ export function bgValidUntilBoundary(
 
 
 /**
- * The years a board grant may record at `now`, earliest first: the year in progress
+ * The years a board grant may record on `today`, an org calendar day, earliest first: the year in progress
  * and, inside the renewal window, the coming year. None with no boundary set.
  */
-export function grantableYears(configuredBoundary: Date | null | undefined, now: Date): { year: number; label: string }[] {
+export function grantableYears(configuredBoundary: Date | null | undefined, today: Date): { year: number; label: string }[] {
     if (!configuredBoundary) return [];
-    const inProgress = membershipYearOf(configuredBoundary, now);
-    const live = membershipYearCycle(configuredBoundary, now).cycleStart.getUTCFullYear();
+    const inProgress = membershipYearOf(configuredBoundary, today);
+    const live = membershipYearCycle(configuredBoundary, today).cycleStart.getUTCFullYear();
     return (live > inProgress ? [inProgress, live] : [inProgress]).map((year) => ({ year, label: membershipYearLabel(year) }));
 }
 
@@ -107,6 +109,37 @@ export function grantableYears(configuredBoundary: Date | null | undefined, now:
  */
 export function coveredThrough(cycle: { cycleStart: Date; cycleEnd: Date }, settled: boolean): Date {
     return settled ? cycle.cycleEnd : cycle.cycleStart;
+}
+
+/**
+ * The "Valid through" date a household is shown: the boundary closing the latest
+ * membership year it settled, and the live year's closing boundary once it settled
+ * that year. With no settled year on record it falls back to {@link coveredThrough}'s
+ * unsettled answer, the boundary that opened the live year.
+ */
+export function validThroughShown(
+    configuredBoundary: Date,
+    cycle: { cycleStart: Date; cycleEnd: Date },
+    lastSettledYear: number | null,
+): Date {
+    if (lastSettledYear === null) return cycle.cycleStart;
+    if (lastSettledYear >= cycle.cycleStart.getUTCFullYear()) return cycle.cycleEnd;
+    return membershipYearStart(configuredBoundary, lastSettledYear + 1);
+}
+
+/** Each membership's latest settled year ({@link feeSettledWhere}), keyed by membership id; a membership with none is absent. */
+export async function lastSettledYears(orgMembershipIds: number[]): Promise<Map<number, number>> {
+    if (orgMembershipIds.length === 0) return new Map();
+    const rows = await prisma.orgMembershipProcess.groupBy({
+        by: ["orgMembershipId"],
+        where: { orgMembershipId: { in: orgMembershipIds }, ...feeSettledWhere, appliesToYear: { not: null } },
+        _max: { appliesToYear: true },
+    });
+    const years = new Map<number, number>();
+    for (const { orgMembershipId, _max } of rows) {
+        if (orgMembershipId !== null && _max.appliesToYear !== null) years.set(orgMembershipId, _max.appliesToYear);
+    }
+    return years;
 }
 
 /**
@@ -142,15 +175,17 @@ export async function runRenewalSweep(now: Date) {
         return { opened: 0, skipped: 0, reason: "no membership-year boundary configured" };
     }
 
-    const { boundary, windowStart, inSeason } = renewalWindow(settings.orgMembershipYearBoundary, now);
+    const timeZone = await resolveDisplayTimezone();
+    const today = calendarDayIn(now, timeZone);
+    const { boundary, windowStart, inSeason } = renewalWindow(settings.orgMembershipYearBoundary, today);
     if (!inSeason) {
         return { opened: 0, skipped: 0, reason: "not yet within renewal window" };
     }
 
     // In season the live year is the coming year. Lazy: payment.ts imports this module.
-    const comingYear = membershipYearCycle(settings.orgMembershipYearBoundary, now).cycleStart.getUTCFullYear();
+    const comingYear = membershipYearCycle(settings.orgMembershipYearBoundary, today).cycleStart.getUTCFullYear();
     const { liveYearVariantId } = await import("@/lib/membership/payment");
-    if (!(await liveYearVariantId(settings.orgMembershipYearBoundary, now))) {
+    if (!(await liveYearVariantId(settings.orgMembershipYearBoundary, today))) {
         return { opened: 0, skipped: 0, reason: `no membership product set for ${membershipYearLabel(comingYear)}` };
     }
 
@@ -168,7 +203,7 @@ export async function runRenewalSweep(now: Date) {
                 where: {
                     OR: [
                         { kind: "RENEWAL", status: { in: [...IN_FLIGHT_RENEWAL] } },
-                        handledThisCycleWhere(comingYear, windowStart),
+                        handledThisCycleWhere(comingYear, dayStartIn(windowStart, timeZone)),
                     ],
                 },
                 select: { id: true },
@@ -231,7 +266,7 @@ export async function beginRenewal(processId: number, actorId: number) {
                 data: { ...personActor(actorId), action: "EDIT", tableName: "OrgMembershipProcess", affectedEntityId: processId, oldData: { status: "PENDING_RENEWAL" }, newData: { status: "PENDING_EXTERNAL_ACTION" } },
             });
             // Confirming the renewal takes back a "won't renew" note.
-            await clearNotRenewingInTx(tx, orgMembershipId, actorId);
+            await clearNotRenewingInTx(tx, orgMembershipId, personActor(actorId));
         }
         return count === 1 ? ("moved" as const) : null;
     });

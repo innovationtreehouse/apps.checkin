@@ -8,36 +8,33 @@ import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { sendNotification } from "@/lib/notifications";
 import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
 import { deleteAndReleaseHold, type ExitOptions, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, ProgramCapacityError, withdrawParticipant } from "@/lib/program/capacity";
-import { checkProgramAge, isKnownAdult } from "@/lib/programAge";
+import { checkProgramAge, hasKnownAge, isKnownAdult } from "@/lib/programAge";
 import { hasHouseholdConflict, sharesHousehold } from "@/lib/conflictOfInterest";
-import { householdLeadship } from "@/lib/household/leads";
+import { householdHasAdultLead, householdLeadship, householdLeadsWhere } from "@/lib/household/leads";
+import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 import { isMembershipFeeSettled } from "@/lib/orgMembership";
 import { isProgramCheckoutBroken } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { changeProgramStockWith } from "@/lib/shopify/stock";
 import { isSaleEnded } from "@/lib/programs/saleState";
+import { orgToday } from "@/lib/appSettings";
 import { PROGRAM_ENDED_PAYMENT } from "@/lib/programs/checkoutSignature";
 import { apiError } from "@/lib/api-response";
-import { httpError, isComponentHttpError, parseId, ServiceError } from "@checkin/component-kit";
+import { isComponentHttpError, parseId, ServiceError } from "@checkin/component-kit";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { enrollByHandIn, isEnrollmentBasis, readMatchedOrder, type MatchedOrder } from "@/lib/programs/enrollByHand";
-
-function parseParticipantId(raw: unknown): number {
-    if (raw === undefined || raw === null) throw httpError(400, "participantId is required");
-    if (typeof raw !== "number") throw httpError(400, "Invalid participantId");
-    return parseId(String(raw), "participantId");
-}
+import { parseParticipantId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
+import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 
 export const POST = withAuth({}, async (req, auth, { params }: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await params;
 
     try {
         const programId = parseId(id, "program ID");
 
-        const body = await req.json();
+        const body = await readObjectBody(req);
         const participantId = parseParticipantId(body.participantId);
 
         // A basis asks to enroll by hand: no store payment, recording what the place stands for.
@@ -59,6 +56,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         if (!currentProgram) {
             return apiError("Program not found", 404);
         }
+        const today = await orgToday();
 
         const currentUserId = auth.user.id;
         const isSelfEnrollment = currentUserId === participantId;
@@ -72,11 +70,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
 
         const leadRecord = participantData?.householdId
             ? await prisma.person.findFirst({
-                where: {
-                    id: currentUserId,
-                    householdId: participantData.householdId,
-                    isHouseholdLead: true
-                },
+                where: { id: currentUserId, ...householdLeadsWhere(participantData.householdId) },
                 select: { dateOfBirth: true, isDeclaredAdult: true }
             })
             : null;
@@ -85,9 +79,17 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             return apiError("Forbidden: Not authorized to enroll this participant. Program leads cannot manually add participants.", 403);
         }
 
+        // While no lead of the household is a known adult, nobody in it enrolls anyone. An
+        // actor with no age on file is asked for it by the refusals below instead.
+        const actorAge = isSelfEnrollment ? participantData : leadRecord;
+        if (!basis && actorAge && hasKnownAge(actorAge) && participantData
+            && !(await householdHasAdultLead(prisma, participantData.householdId, today))) {
+            return apiError(NO_ADULT_LEAD_REFUSAL, 403);
+        }
+
         // Enrolling someone takes on their payment, so a household lead acting for
         // them must be a known adult; a youth or unknown-age lead stays a lead.
-        if (!isSelfEnrollment && !isSysAdminOrBoard && !basis && leadRecord && !isKnownAdult(leadRecord)) {
+        if (!isSelfEnrollment && !isSysAdminOrBoard && !basis && leadRecord && !isKnownAdult(leadRecord, today)) {
             return apiError(leadRecord.dateOfBirth
                 ? "A household lead under 18 can't enroll a participant."
                 : "Add your date of birth (or confirm you are over 25) before enrolling someone.", 403);
@@ -125,13 +127,17 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
                 const { result: enrollment, landed } = await changeProgramStockWith(currentProgram, "enroll-by-hand",
                     async (tx) => {
                         await lockLiveHouseholdsOf(tx, [participantId]);
-                        const { row, delta } = await enrollByHandIn(tx, currentProgram, participantId, basis, order, currentUserId, note);
+                        const { row, delta } = await enrollByHandIn(tx, currentProgram, participantId, basis, order, currentUserId, note, today);
                         return { result: row, delta };
                     }, { inRequest: true });
                 return NextResponse.json({ success: true, enrollment, ...(!landed && { warning: STOCK_WARNING }) });
             }
             if (currentProgram.phase === 'FINISHED') return apiError(PROGRAM_ENDED_PAYMENT, 400);
             return apiError("Participant is already enrolled in this program.", 409);
+        }
+        // A reservation becomes an enrollment only when the family confirms it.
+        if (existingClaim?.status === 'RESERVED') {
+            return apiError(RESERVED_PLACE, 409);
         }
 
         // Re-judged under the lock below; this answers the common case before any other check.
@@ -165,7 +171,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             }
             // The off-sale date closes new claims at once; the daily sweep only
             // records it. Claims made in time returned 409 above and still pay.
-            if (isSaleEnded(currentProgram)) {
+            if (isSaleEnded(currentProgram, today)) {
                 return NextResponse.json({ error: "Sales for this program have ended.", requiresOverride: true }, { status: 400 });
             }
 
@@ -202,7 +208,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             // them — the guardian-consent line at 18, independent of the
             // program's own minAge/maxAge above. Unverifiable age refuses too,
             // and routes to the age capture the enroll page already offers.
-            if (isSelfEnrollment && participantData && !isKnownAdult(participantData)) {
+            if (isSelfEnrollment && participantData && !isKnownAdult(participantData, today)) {
                 return apiError(participantData.dateOfBirth
                     ? "A household lead must enroll a participant under 18."
                     : "Add your date of birth (or confirm you are over 25) before enrolling yourself.", 403);
@@ -236,7 +242,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // so a crash leaves all or none. What a crash can still leave is a recorded change
         // not yet pushed; it stays owed in the carry and the daily heal lands it.
         const byHand = (tx: TxClient) => basis && initialStatus === 'PENDING'
-            ? enrollByHandIn(tx, currentProgram, participantId, basis, order, currentUserId, note)
+            ? enrollByHandIn(tx, currentProgram, participantId, basis, order, currentUserId, note, today)
             : null;
         const { result: enrollment, landed: stockLanded } = await changeProgramStockWith(currentProgram, "enroll", async (tx) => {
             await lockLiveHouseholdsOf(tx, [participantId]);
@@ -296,6 +302,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
 
         // Trigger notification
         await sendNotification(participantId, 'PROGRAM_ENROLLMENT', { programName: currentProgram.name });
+        await openPersonAgreementOnEngage(participantId);
 
         // The stock writer has already logged and emailed the board when a push failed.
         let warning: string | undefined;
@@ -327,6 +334,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
 
 const REMOVAL_REASON_MAX_LEN = 2000;
 
+const RESERVED_PLACE = "This place is reserved. The family confirms or declines it; its leader, an administrator or the Board unreserves it.";
 const STOCK_WARNING = "Participant enrolled, but the Shopify inventory change failed. Capacity may be out of sync — check System Status > Link Status.";
 
 async function owesShortfall(programId: number): Promise<boolean> {
@@ -342,13 +350,12 @@ async function isLeadOfParticipant(actorId: number, participantId: number): Prom
 }
 
 export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await params;
 
     try {
         const programId = parseId(id, "program ID");
 
-        const body = await req.json();
+        const body = await readObjectBody(req);
         const participantId = parseParticipantId(body.participantId);
         const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
 
@@ -414,7 +421,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
                 where: { id: participantId },
                 select: { dateOfBirth: true, isDeclaredAdult: true },
             });
-            if (self && !isKnownAdult(self)) {
+            if (self && !isKnownAdult(self, await orgToday())) {
                 return apiError("A household lead must withdraw a participant under 18.", 403);
             }
         }
@@ -426,12 +433,16 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
         if (!current || current.status === 'WITHDRAWN') {
             return NextResponse.json({ success: true, idempotent: true });
         }
+        // A reservation is declined or unreserved on its own routes, never removed or withdrawn here.
+        if (current.status === 'RESERVED') {
+            return apiError(RESERVED_PLACE, 409);
+        }
 
         // "remove" deletes a place nobody really took up; "withdraw" keeps the row
         // as history. Unchosen, a PENDING place is removed and an ACTIVE one
         // withdrawn. Either exit is pinned to the status read here, so a payment
         // landing mid-request gets a 409 instead of an exit chosen for the old status.
-        const mode: 'remove' | 'withdraw' = body.mode ?? (current.status === 'ACTIVE' ? 'withdraw' : 'remove');
+        const mode = body.mode === 'remove' || body.mode === 'withdraw' ? body.mode : current.status === 'ACTIVE' ? 'withdraw' : 'remove';
         const only: Prisma.ProgramParticipantWhereInput = {
             AND: [{ status: current.status }, unpaidOnly ? unpaidWhere : {}],
         };
@@ -507,7 +518,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
         const hasShopifyVariant = !!currentProgram.shopifyVariantId;
         // After the sale ends a freed seat is not resold, so there is nothing to advise.
         // An over-capacity program (negative carry) owes this seat to its shortfall, not to the store.
-        if (isSysAdminOrBoard && !released && current.status === 'ACTIVE' && currentProgram.maxParticipants !== null && hasShopifyVariant && !isSaleEnded(currentProgram)
+        if (isSysAdminOrBoard && !released && current.status === 'ACTIVE' && currentProgram.maxParticipants !== null && hasShopifyVariant && !isSaleEnded(currentProgram, await orgToday())
             && !(await owesShortfall(programId))) {
             responseObj.notice = "Seat freed. This enrollment held a seat in Shopify; it was NOT put back on sale automatically. If you want it available for a paying family, add +1 to this program's inventory in Shopify.";
         }

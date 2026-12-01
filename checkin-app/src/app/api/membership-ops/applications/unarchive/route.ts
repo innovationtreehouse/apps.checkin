@@ -15,7 +15,6 @@ export const dynamic = "force-dynamic";
  * application; 403 on the actor's own household.
  */
 export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     let body: { processId?: number };
     try {
         body = await req.json();

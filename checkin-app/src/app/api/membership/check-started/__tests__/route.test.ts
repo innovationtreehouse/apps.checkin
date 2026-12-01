@@ -28,7 +28,7 @@ const post = (body: unknown) => POST(req({ method: 'POST', body: JSON.stringify(
 
 function signedIn(lead: boolean) {
     jest.mocked(getServerSession).mockResolvedValue({ user: { id: 7, householdId: 3, isHouseholdLead: lead } });
-    jest.mocked(householdLeadship).mockResolvedValue(lead ? { householdId: 3, canManage: true } : null);
+    jest.mocked(householdLeadship).mockResolvedValue(lead ? { householdId: 3, isLead: true, canManage: true } : null);
 }
 
 // Extra fields stand in for a service that leaked detail; the view must strip them.

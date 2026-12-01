@@ -322,19 +322,55 @@ describe('Membership payment-plan routes', () => {
             expect((await RequestPost(requestReq({ processId: leadProcessId }))).status).toBe(401);
         });
 
-        it('400 when processId is missing', async () => {
+        it('403 when processId is missing', async () => {
             mockSession.mockResolvedValue({ user: { id: leadId } });
-            expect((await RequestPost(requestReq({}))).status).toBe(400);
+            expect((await RequestPost(requestReq({}))).status).toBe(403);
         });
 
-        it('404 for a non-existent process', async () => {
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-            expect((await RequestPost(requestReq({ processId: 999999999 }))).status).toBe(404);
+        it('403 for a non-existent process', async () => {
+            mockSession.mockResolvedValue({ user: { id: leadId } });
+            expect((await RequestPost(requestReq({ processId: 999999999 }))).status).toBe(403);
+        });
+
+        it('400 on a kind that is not one of the three, leaving the stated kind', async () => {
+            await prisma.orgMembershipProcess.update({ where: { id: leadProcessId }, data: { scholarshipRequestKind: 'PAYMENT_PLAN' } });
+            mockSession.mockResolvedValue({ user: { id: leadId } });
+
+            const res = await RequestPost(requestReq({ processId: leadProcessId, kind: 'FREE_MONEY' }));
+            expect(res.status).toBe(400);
+            expect((await res.json()).error).toBe('kind must be SCHOLARSHIP, PAYMENT_PLAN or UNSURE');
+            const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: leadProcessId } });
+            expect(proc?.scholarshipRequestKind).toBe('PAYMENT_PLAN');
+            expect(__getSentEmails()).toHaveLength(0);
         });
 
         it('403 (IDOR) when an unrelated user requests on another household\'s membership', async () => {
             const fresh = await makeProc('IdorTarget', { requested: false, withLead: true });
-            mockSession.mockResolvedValue({ user: { id: otherId } }); // not board, not this household's lead
+            mockSession.mockResolvedValue({ user: { id: otherId } }); // not this household's lead
+            const res = await RequestPost(requestReq({ processId: fresh.processId }));
+            expect(res.status).toBe(403);
+
+            const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: fresh.processId } });
+            expect(proc?.isPaymentPlanRequested).toBe(false);
+        });
+
+        it('403 when a lead of another household requests on this household\'s membership', async () => {
+            const fresh = await makeProc('OtherLeadTarget', { requested: false, withLead: true });
+            const elsewhere = await makeProc('OtherLeadHome', { requested: false, withLead: true });
+            mockSession.mockResolvedValue({ user: { id: elsewhere.personId } });
+            const res = await RequestPost(requestReq({ processId: fresh.processId }));
+            expect(res.status).toBe(403);
+
+            const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: fresh.processId } });
+            expect(proc?.isPaymentPlanRequested).toBe(false);
+        });
+
+        it('403 when a non-lead member of the same household requests', async () => {
+            const fresh = await makeProc('NonLeadTarget', { requested: false, withLead: true });
+            const member = await prisma.person.create({
+                data: { email: `member-${seq++}-${TAG}@example.com`, name: 'Member', householdId: fresh.householdId },
+            });
+            mockSession.mockResolvedValue({ user: { id: member.id } });
             const res = await RequestPost(requestReq({ processId: fresh.processId }));
             expect(res.status).toBe(403);
 
@@ -362,26 +398,38 @@ describe('Membership payment-plan routes', () => {
             expect(proc?.isPaymentPlanRequested).toBe(true);
         });
 
-        it('200 when a board member requests on any household', async () => {
-            const fresh = await makeProc('BoardReq', { requested: false, withLead: true });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-            const res = await RequestPost(requestReq({ processId: fresh.processId }));
+        it('a fresh request records the stated kind', async () => {
+            const fresh = await makeProc('LeadKindReq', { requested: false, withLead: true });
+            mockSession.mockResolvedValue({ user: { id: fresh.personId } });
+            const res = await RequestPost(requestReq({ processId: fresh.processId, kind: 'PAYMENT_PLAN' }));
             expect(res.status).toBe(200);
 
             const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: fresh.processId } });
             expect(proc?.isPaymentPlanRequested).toBe(true);
+            expect(proc?.scholarshipRequestKind).toBe('PAYMENT_PLAN');
+        });
+
+        it.each([
+            ['a board member', { isBoardMember: true }],
+            ['a sysadmin', { isSysadmin: true }],
+        ])('403 when %s who is not a lead of the household requests', async (_label, flags) => {
+            const fresh = await makeProc('AdminReq', { requested: false, withLead: true });
+            mockSession.mockResolvedValue({ user: { id: otherId, ...flags } });
+            const res = await RequestPost(requestReq({ processId: fresh.processId }));
+            expect(res.status).toBe(403);
+
+            const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: fresh.processId } });
+            expect(proc?.isPaymentPlanRequested).toBe(false);
         });
     });
 
     describe('email behavior', () => {
-        // Pin the review-team address so these counts are hermetic: unset, the
-        // fallback emails EVERY isBoardMember row, and other suites' board
-        // personas share the DB in a full CI run.
+        // The review team is the finance list.
         const REVIEW_TEAM = `review-team-${TAG}@example.com`;
         let restoreBoardSettings: () => Promise<void> = async () => {};
         beforeAll(async () => {
             restoreBoardSettings = await snapshotBoardSettings();
-            await prisma.boardSettings.upsert({ where: { id: 1 }, update: { scholarshipNotifyEmail: REVIEW_TEAM }, create: { id: 1, scholarshipNotifyEmail: REVIEW_TEAM } });
+            await prisma.boardSettings.upsert({ where: { id: 1 }, update: { financeAlertEmailAddress: REVIEW_TEAM }, create: { id: 1, financeAlertEmailAddress: REVIEW_TEAM } });
         });
         afterAll(async () => {
             await restoreBoardSettings();
@@ -403,6 +451,30 @@ describe('Membership payment-plan routes', () => {
             mockSession.mockResolvedValue({ user: { id: leadId } });
 
             const res = await RequestPost(requestReq({ processId: leadProcessId }));
+            expect(res.status).toBe(200);
+            expect(__getSentEmails()).toHaveLength(0);
+        });
+
+        it('a re-POST with a new kind updates the kind and sends only the review-team notify', async () => {
+            await prisma.orgMembershipProcess.update({ where: { id: leadProcessId }, data: { scholarshipRequestKind: 'PAYMENT_PLAN' } });
+            mockSession.mockResolvedValue({ user: { id: leadId } });
+
+            const res = await RequestPost(requestReq({ processId: leadProcessId, kind: 'SCHOLARSHIP' }));
+            expect(res.status).toBe(200);
+
+            const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: leadProcessId } });
+            expect(proc?.scholarshipRequestKind).toBe('SCHOLARSHIP');
+            expect(proc?.isPaymentPlanRequested).toBe(true);
+            const sent = __getSentEmails();
+            expect(sent.filter((e) => e.subject.includes('New membership scholarship') && e.to === REVIEW_TEAM)).toHaveLength(1);
+            expect(sent.filter((e) => e.subject === 'We received your scholarship / payment-plan request')).toHaveLength(0);
+        });
+
+        it('a re-POST with the same kind sends zero emails', async () => {
+            await prisma.orgMembershipProcess.update({ where: { id: leadProcessId }, data: { scholarshipRequestKind: 'PAYMENT_PLAN' } });
+            mockSession.mockResolvedValue({ user: { id: leadId } });
+
+            const res = await RequestPost(requestReq({ processId: leadProcessId, kind: 'PAYMENT_PLAN' }));
             expect(res.status).toBe(200);
             expect(__getSentEmails()).toHaveLength(0);
         });

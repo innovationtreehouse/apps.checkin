@@ -120,6 +120,32 @@ describe("ProgramEnrollmentPage", () => {
         );
     });
 
+    it("tells a household with no adult lead that an adult must sign up, in place of Enroll", async () => {
+        setSession({ id: 101, ageBand: 'adult' });
+        mockFetchJson({
+            "/api/household/intake": intakeWithContact, "/api/household": household,
+            "/api/programs/10": baseProgram({ viewerHasAdultLead: false }),
+        });
+        renderPage();
+
+        await screen.findByText("Robotics Club");
+        expect(screen.getByText("A parent or other adult needs to sign up and add you before your household can apply.")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Enroll" })).not.toBeInTheDocument();
+    });
+
+    it("asks a viewer with no age on file for theirs, even with no adult lead", async () => {
+        setSession({ id: 101 });
+        mockFetchJson({
+            "/api/household/intake": intakeWithContact, "/api/household": household,
+            "/api/programs/10": baseProgram({ viewerHasAdultLead: false }),
+        });
+        renderPage();
+
+        await screen.findByText("Robotics Club");
+        expect(screen.getByRole("button", { name: "Add your date of birth to continue" })).toBeInTheDocument();
+        expect(screen.queryByText("A parent or other adult needs to sign up and add you before your household can apply.")).not.toBeInTheDocument();
+    });
+
     // A youth is shown no payment obligation, action, or status — their own or
     // their household's. The refusal is an absence, not a door that won't open:
     // the CTA names who may act and never mentions money, on free and paid alike.
@@ -1329,6 +1355,37 @@ describe("ProgramEnrollmentPage", () => {
 
         await toggleMember("Kid One");
         expect(requestButton).toBeEnabled();
+    });
+
+    it("priced program: the scholarship request button is disabled while a checkout claim is in flight", async () => {
+        setSession({ id: 101, ageBand: 'adult' });
+        setShopifyStoreDomain("shop.example.com");
+        let release: () => void = () => {};
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        const routes = mockFetchJson({
+            "/api/programs/10/discount-code": { code: null },
+            "/api/household/intake": intakeWithContact, "/api/household": household,
+            "/api/programs/10": baseProgram({ nonOrgMemberPriceCents: 5000, minAge: null, maxAge: null, shopifyVariantId: "gid://variant" }),
+        });
+        global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            if (String(input).includes("/participants")) {
+                await held;
+                return res({ ok: true });
+            }
+            return routes(input, init);
+        }) as unknown as typeof fetch;
+        renderPage();
+        await screen.findByText("Robotics Club");
+        fireEvent.click(screen.getByRole("button", { name: "Enroll" }));
+        await toggleMember("Kid One");
+        const requestButton = screen.getByRole("button", { name: /request a scholarship or payment plan/i });
+        expect(requestButton).toBeEnabled();
+
+        fireEvent.click(screen.getByRole("button", { name: "Pay on Shopify" }));
+        await waitFor(() => expect(requestButton).toBeDisabled());
+
+        release();
+        await waitFor(() => expect(requestButton).toBeEnabled());
     });
 
     // An adult clears a program with no upper age limit, so auto-selecting the

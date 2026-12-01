@@ -4,6 +4,7 @@ import { screen, fireEvent, act } from "@testing-library/react";
 import { ModalsProvider } from "@mantine/modals";
 import { renderWithProviders, mockFetchJson, resetRtl } from "@/test-helpers/rtl";
 import { pinTimezone } from "@/test-helpers/tz";
+import { TimezoneProvider } from "@/components/TimezoneProvider";
 import { jsonBody } from "@/test-helpers/jsonBody";
 import CompliancePage from "../page";
 
@@ -43,6 +44,47 @@ describe("membership-audit/compliance page", () => {
     expect(container.textContent).not.toContain("8/14/2024");
   });
 
+  it("lists each upcoming lapse by name, household and the day it lapses, under its own anchor", async () => {
+    mockFetchJson({
+      "/api/membership-audit/compliance": {
+        upcomingLapses: {
+          policySet: true,
+          boundary: "2027-09-01T00:00:00.000Z",
+          people: [{ personId: 5, name: "Jo Lapse", householdId: 9, lastBackgroundCheck: "2025-07-10T00:00:00.000Z", lapsesOn: "2027-07-11T00:00:00.000Z" }],
+        },
+      },
+    });
+    const { container } = renderPage();
+    await screen.findByText("Jo Lapse");
+
+    expect(container.querySelector("#upcoming-lapses")).not.toBeNull();
+    expect(container.textContent).toContain("Lapses 7/11/2027 · Household #9");
+  });
+
+  it("says the policy is unset instead of listing upcoming lapses", async () => {
+    mockFetchJson({ "/api/membership-audit/compliance": { upcomingLapses: { policySet: false } } });
+    renderPage();
+
+    expect(await screen.findByText(/no lapse dates can be worked out/)).toBeInTheDocument();
+  });
+
+  it("dates a free-time visit in the org's zone, not the compiled-in one", async () => {
+    mockFetchJson({
+      "/api/membership-audit/compliance": {
+        peopleFreeTimeWithoutAgreement: [
+          { personId: 21, name: "Kai Visit", householdId: 6, programId: null, programName: null, reason: "FREE_TIME", lastVisitAt: "2026-11-30T03:00:00.000Z" },
+        ],
+      },
+    });
+    const { container } = renderWithProviders(<ModalsProvider><CompliancePage /></ModalsProvider>, {
+      wrapper: ({ children }) => <TimezoneProvider value="Asia/Tokyo">{children}</TimezoneProvider>,
+    });
+    await screen.findByText("Kai Visit");
+
+    expect(container.textContent).toContain("Last free-time visit: Nov 30, 2026");
+    expect(container.textContent).not.toContain("Nov 29, 2026");
+  });
+
   it("renders the everyone-in-compliance empty state", async () => {
     mockFetchJson({ "/api/membership-audit/compliance": {} });
     renderPage();
@@ -50,12 +92,14 @@ describe("membership-audit/compliance page", () => {
     expect(await screen.findByText(/Everyone is in compliance/)).toBeInTheDocument();
   });
 
-  it("shows the failure and a retry when the load is refused", async () => {
+  it("shows the failure and a retry in place of the page when the load is refused", async () => {
     global.fetch = jest.fn(async () => ({ ok: false, status: 403, ...jsonBody({ error: "Forbidden" }) }) as Response) as unknown as typeof fetch;
     renderPage();
 
     expect(await screen.findByText("Couldn't load compliance data")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByText(/Households out of compliance/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Everyone is in compliance/)).not.toBeInTheDocument();
   });
 
   it("labels the likely subject of a blanket-stamped household and never pre-selects one", async () => {
@@ -82,6 +126,33 @@ describe("membership-audit/compliance page", () => {
 
     expect(await screen.findByText("Rivera Household")).toBeInTheDocument();
     expect(fetchMock.mock.calls.at(-1)?.[0]).toBe("/api/membership-audit/compliance?bgClearedSince=2026-07-01");
+  });
+
+  it("shows a UTC-midnight merge-inherited check date as its own calendar day to a viewer west of UTC", async () => {
+    // Jest's process timezone stays UTC, so default the formatter to a western zone instead.
+    const original = Date.prototype.toLocaleDateString;
+    const westOfUtc = jest.spyOn(Date.prototype, "toLocaleDateString").mockImplementation(function (
+      this: Date,
+      locales?: Intl.LocalesArgument,
+      options?: Intl.DateTimeFormatOptions,
+    ) {
+      return original.call(this, locales, { timeZone: "America/Chicago", ...options });
+    });
+    try {
+      mockFetchJson({
+        "/api/membership-audit/compliance": {
+          mergeInheritedBgChecks: [
+            { personId: 20, name: "Jo Chen", householdId: 4, lastBackgroundCheck: "2026-06-01T00:00:00.000Z", fromName: "Jo Chen (duplicate)" },
+          ],
+        },
+      });
+      renderPage();
+
+      expect(await screen.findByText(/Checked 6\/1\/2026/)).toBeInTheDocument();
+      expect(screen.queryByText(/5\/31\/2026/)).not.toBeInTheDocument();
+    } finally {
+      westOfUtc.mockRestore();
+    }
   });
 
   it("shows merge-inherited dates as a separate, permanent list", async () => {

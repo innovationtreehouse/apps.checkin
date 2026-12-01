@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { leadMembersWhere } from "@/lib/household/leads";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
@@ -53,7 +54,7 @@ export const GET = handler('GET /api/finance-ops/payment-plans', async ({ req })
                                 id: true,
                                 orgMembership: { select: { status: true } },
                                 householdMembers: {
-                                    where: { isHouseholdLead: true },
+                                    where: leadMembersWhere(),
                                     select: { id: true, name: true, email: true },
                                 },
                             },
@@ -92,9 +93,6 @@ export const POST = withAuth(
                 return apiError("programId and participantId are required", 400);
             }
 
-            if (auth.type !== 'session') {
-                return apiError("Unauthorized", 401);
-            }
 
             // Conflict of interest: no actor may approve their OWN household's program
             // payment plan (activate an enrollment without payment for their own

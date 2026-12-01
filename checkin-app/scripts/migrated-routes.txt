@@ -25,6 +25,7 @@ GET /api/system-status/links
 GET /api/system-status/unsynced-scans
 POST /api/system-status/unsynced-scans/[id]
 GET /api/system-status/kiosk-heartbeat
+POST /api/system-status/problems/dismiss
 # Global catalog — library route factories via handler().
 GET /api/catalog/categories
 GET /api/catalog/subcategories
@@ -125,7 +126,6 @@ GET /api/expense/expenses/[id]/signoffs
 GET /api/expense/expenses/[id]/line-item-approvals
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/raise-exception
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/reject
-POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/resolve-unknown
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/finance-assign
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/assign-owner
 POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/approve
@@ -159,6 +159,7 @@ POST /api/workflow-mapping/receipts/[id]/lines/[lineStatusId]/associate
 POST /api/workflow-mapping/receipts/[id]/lines/[lineStatusId]/propose
 POST /api/workflow-mapping/receipts/[id]/lines/[lineStatusId]/non-inventory
 GET /api/workflow-mapping/audit-log
+GET /api/workflow-mapping/provisional-parts
 
 # Income: library route factories via handler().
 GET /api/income/payouts
@@ -211,6 +212,8 @@ DELETE /api/membership-ops/bg-attestations/[id]
 POST /api/membership-ops/households/[id]/archive
 POST /api/membership-ops/households/[id]/unarchive
 GET /api/membership-ops/volunteer-memberships
+GET /api/membership-ops/applications-with-no-year
+POST /api/membership-ops/applications-with-no-year
 GET /api/household
 PATCH /api/household
 POST /api/membership/reviews/undo
@@ -220,7 +223,9 @@ POST /api/membership/check-started
 
 # Shopify mirror (s-read) — board payment queue and s-read routes via handler().
 GET /api/finance-ops/payments
+POST /api/finance-ops/payments/reconcile
 GET /api/finance-ops/s-read/sync
+GET /api/finance-ops/s-read/sync/status
 POST /api/finance-ops/s-read/sync
 GET /api/finance-ops/s-read/diagnose
 GET /api/finance-ops/s-read/match-audit

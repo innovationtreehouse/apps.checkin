@@ -1,15 +1,20 @@
-import { NextResponse } from "next/server";
+import { leadMembersWhere } from "@/lib/household/leads";
 import prisma from "@/lib/prisma";
-import { withAuth } from "@/lib/auth";
+import { orgToday } from "@/lib/appSettings";
 import { bgThresholdForYear, liveMembershipYear } from "@/lib/membership/renewal";
 import { membershipYearStart } from "@/lib/programYear";
 import { disputingReviews, householdCheckStandings, householdQualifies, loadCheckReviews } from "@/lib/membership/checkStanding";
-import { personBgOpen } from "@/lib/membership/lifecycle";
+import { fromWhere, personBgOpen } from "@/lib/membership/lifecycle";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { bgFreshThreshold, personBgVerdict } from "@/lib/membership/personBgCheck";
-import { agreementCycleFloor, autoPopulationWhere } from "@/lib/membership/personAgreementTriggers";
+import { AGREEMENT_OWED_WHERE, membershipYearAt } from "@/lib/membership/personAgreementTriggers";
+import { isAdultAsOf } from "@/lib/household/secondLead";
+import { LIVE_VISIT } from "@/lib/visit/filters";
 import { bgObligatedWhere, ENROLLED_PARTICIPANT, recentProgramWhere } from "@/lib/person/filters";
 import { positionHolders } from "@/lib/membership/positionHolders";
+import { upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
+import { logBackendError } from "@/lib/logger";
+import { handler, ApiResponseError } from "@/security/handler";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +56,9 @@ function mergeSourceIdentities(s: { mergedArchive: { fromId: number; snapshot: u
  *   peopleWithDisputedCheck — people whose own check review is rejected, or whose
  *                          rejection was sent back and has not cleared (BG_DISPUTED).
  *                          Listed whatever the policy: a dispute ignores the window.
+ *   upcomingLapses       — check-obligated people whose check counts today but not
+ *                          at the start of the next membership year, with the day it
+ *                          lapses. Says the policy is unset instead of listing.
  *   positionHolders      — everyone holding a volunteer, program-leader, bucket or
  *                          role position, one row per person with their positions
  *                          and whether their check is valid at the start of the
@@ -66,15 +74,25 @@ function mergeSourceIdentities(s: { mergedArchive: { fromId: number; snapshot: u
  *                             record's date. A standing list: it is how the board
  *                             spots a merge of two different people.
  */
-export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (req) => {
+export const GET = handler("GET /api/membership-audit/compliance", async ({ req }) => {
+    try {
+        return { CompliancePage: await complianceAnswer(req) };
+    } catch (error) {
+        await logBackendError(error, "GET /api/membership-audit/compliance");
+        throw new ApiResponseError(500, "Internal Server Error");
+    }
+});
+
+async function complianceAnswer(req: Request) {
     const now = new Date();
+    const today = await orgToday(now);
     const sinceParam = new URL(req.url).searchParams.get("bgClearedSince");
     const since = sinceParam ? new Date(sinceParam) : null;
     const bgClearedSince = since && !Number.isNaN(since.getTime()) ? since : null;
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
     const bgRecheckMonths = settings?.bgRecheckMonths;
     const boundary = settings?.orgMembershipYearBoundary ?? null;
-    const liveYear = liveMembershipYear(boundary, now);
+    const liveYear = liveMembershipYear(boundary, today);
 
     // householdId -> Set<reason>
     const reasons = new Map<number, Set<string>>();
@@ -145,13 +163,13 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
     const peopleNeedingBgCheck: PersonRow[] = [];
     const peopleMissingDob: PersonRow[] = [];
     if (isRecheckPolicySet(bgRecheckMonths) && boundary && liveYear !== null) {
-        const recent = recentProgramWhere(now);
+        const recent = recentProgramWhere(today);
         const programSelect = { select: { id: true, name: true, appliesToYear: true } };
         // A superset of who the new-member trigger opens for (it takes the
         // program-attached arm only), so every obligation it creates has a row here.
         // The submit action opens or reuses a person's review for anyone listed.
         const people = await prisma.person.findMany({
-            where: bgObligatedWhere(now),
+            where: bgObligatedWhere(today),
             select: {
                 id: true,
                 name: true,
@@ -183,11 +201,12 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
             const yearStart = membershipYearStart(boundary, year);
             const verdict = personBgVerdict(p, yearStart, bgFreshThreshold(yearStart, bgRecheckMonths));
             if (verdict === "FRESH" || verdict === "MINOR") continue;
-            // One program for context — first attachment found across the three roles.
+            // One program for context — first attachment found across the four roles.
             const prog =
                 p.programParticipants[0]?.program ??
                 p.programVolunteers[0]?.program ??
                 p.programsLed[0] ??
+                p.instancesLed[0]?.program ??
                 null;
             const row: PersonRow = {
                 personId: p.id,
@@ -223,7 +242,7 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
 
     // 4c. Position holders, judged against the start of the year each serves in.
     const positionHolderRows = isRecheckPolicySet(bgRecheckMonths) && settings?.orgMembershipYearBoundary
-        ? await positionHolders(prisma, settings.orgMembershipYearBoundary, bgRecheckMonths, now)
+        ? await positionHolders(prisma, settings.orgMembershipYearBoundary, bgRecheckMonths, today)
         : [];
 
     // 5. Blanket-stamped background checks: a household clearance with no per-adult
@@ -252,7 +271,7 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
                             id: true,
                             name: true,
                             householdMembers: {
-                                where: { isHouseholdLead: true },
+                                where: leadMembersWhere(),
                                 select: { id: true, name: true, email: true, lastBackgroundCheck: true },
                             },
                         },
@@ -330,15 +349,32 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
             email: true,
             householdId: true,
             lastBackgroundCheck: true,
-            mergedArchive: { select: { fromId: true, snapshot: true } },
+            mergedArchive: { select: { fromId: true, snapshot: true }, orderBy: [{ mergedAt: "asc" }, { id: "asc" }] },
         },
         orderBy: { name: "asc" },
     });
-    const mergeInheritedBgChecks = survivors
-        .map((s) => ({
-            survivor: s,
-            source: mergeSourceIdentities(s).find((m) => m.lastBackgroundCheck?.getTime() === s.lastBackgroundCheck!.getTime()),
-        }))
+    const dateMatches = survivors.map((s) => ({
+        survivor: s,
+        matches: mergeSourceIdentities(s).filter((m) => m.lastBackgroundCheck?.getTime() === s.lastBackgroundCheck!.getTime()),
+    }));
+    // A merge chain (A into B, then B into C) leaves several rows on C holding A's
+    // date; the one to name is the record whose own check review cleared.
+    const chainIds = dateMatches.filter((r) => r.matches.length > 1).flatMap((r) => r.matches.map((m) => m.id));
+    const clearedIds = new Set<number>();
+    if (chainIds.length) {
+        const clearances = await prisma.auditLog.findMany({
+            where: {
+                tableName: "OrgMembershipProcess",
+                newData: { path: ["bgCleared"], equals: true },
+                OR: chainIds.map((id) => ({ newData: { path: ["subjectPersonId"], equals: id } })),
+            },
+            select: { newData: true },
+        });
+        for (const c of clearances) clearedIds.add((c.newData as { subjectPersonId: number }).subjectPersonId);
+    }
+    // Earliest merge first among cleared records; with none cleared, the earliest matching merge.
+    const mergeInheritedBgChecks = dateMatches
+        .map(({ survivor, matches }) => ({ survivor, source: matches.find((m) => clearedIds.has(m.id)) ?? matches[0] }))
         .filter((r) => r.source !== undefined)
         .map(({ survivor, source }) => ({
             personId: survivor.id,
@@ -348,15 +384,13 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
             fromName: source!.name || `Person #${source!.id}`,
         }));
 
-    // 7. Individual adult-child membership agreements. Independent of the BG
-    //    recheck policy — this is a signature obligation, not a check.
+    // 7. Individual membership agreements. Independent of the BG recheck policy —
+    //    this is a signature obligation, not a check.
     //    - awaiting: opened and not yet signed. The board's chase list.
-    //    - notRequested: non-lead adults in member households that the nightly rule
-    //      SKIPS because they're past its age ceiling (isDeclaredAdult = over 25). The
-    //      board decides whether each is an adult child or an unmarked spouse.
-    //    ponytail: the manual route accepts any personId, but this list only surfaces
-    //    program-attached candidates — reaching someone not in a program needs a person
-    //    picker we don't have a surface for yet.
+    //    - freeTimeWithoutAgreement: adults who aren't a household lead, in a member
+    //      household, and checked in outside any program this year with no agreement signed this year and none
+    //      open (an open one is on the awaiting list). Nothing opens at the door; the
+    //      board decides.
     const openAgreements = await prisma.orgMembershipProcess.findMany({
         where: { kind: "PERSON_AGREEMENT", status: "PENDING_EXTERNAL_ACTION" },
         select: { subjectPerson: { select: { id: true, name: true, householdId: true } } },
@@ -372,46 +406,41 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
             reason: "AGREEMENT_OUTSTANDING",
         }));
 
-    // The same population the nightly rule uses, minus its age band — these are the
-    // over-25s it deliberately skips. Sharing the predicate keeps the board's candidate
-    // list from offering people the automatic pass would never have considered.
-    const overCeiling = await prisma.person.findMany({
+    // The people the automatic rule asks to sign, over the year the yearly pass uses. With no
+    // boundary configured there is no membership year, and the list is empty, as the pass is.
+    const agreementSince = boundary ? membershipYearAt(boundary, today).start : null;
+    const freeTimeVisits = agreementSince ? await prisma.visit.findMany({
         where: {
-            ...autoPopulationWhere(now),
-            isDeclaredAdult: true,
+            ...LIVE_VISIT,
+            associatedEventId: null,
+            arrivedAt: { gte: agreementSince },
+            person: {
+                ...AGREEMENT_OWED_WHERE,
+                household: { ...AGREEMENT_OWED_WHERE.household, archivedAt: null },
+                OR: [{ isDeclaredAdult: true }, { dateOfBirth: { not: null } }],
+                personBgProcesses: { none: { kind: "PERSON_AGREEMENT", OR: [{ contractSignedAt: { gte: agreementSince } }, fromWhere("PENDING_EXTERNAL_ACTION")] } },
+            },
         },
-        select: { id: true, name: true, householdId: true },
-        orderBy: { name: "asc" },
-    });
-    const floor = settings?.orgMembershipYearBoundary ? agreementCycleFloor(settings.orgMembershipYearBoundary, now) : null;
-    const handled = await prisma.orgMembershipProcess.findMany({
-        where: {
-            kind: "PERSON_AGREEMENT",
-            subjectPersonId: { in: overCeiling.map((p) => p.id) },
-            OR: [
-                { status: "PENDING_EXTERNAL_ACTION" },
-                // No boundary configured ⇒ no cycle to roll, so any settled one counts.
-                { status: { in: ["ACTIVE", "ARCHIVED"] }, ...(floor ? { stageEnteredAt: { gte: floor } } : {}) },
-            ],
-        },
-        select: { subjectPersonId: true },
-    });
-    const handledIds = new Set(handled.map((h) => h.subjectPersonId));
-    const peopleNeedingAgreement: PersonRow[] = overCeiling
-        .filter((p) => !handledIds.has(p.id))
-        .map((p) => ({
-            personId: p.id,
-            name: p.name || `Person #${p.id}`,
-            householdId: p.householdId,
-            programId: null,
-            programName: null,
-            reason: "AGREEMENT_NOT_REQUESTED",
-        }));
+        select: { arrivedAt: true, person: { select: { id: true, name: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true } } },
+        orderBy: { arrivedAt: "desc" },
+    }) : [];
+    const lastFreeVisit = new Map<number, (typeof freeTimeVisits)[number]>();
+    for (const v of freeTimeVisits) if (!lastFreeVisit.has(v.person.id) && isAdultAsOf(v.person, today)) lastFreeVisit.set(v.person.id, v);
+    const peopleFreeTimeWithoutAgreement = [...lastFreeVisit.values()].map((v) => ({
+        personId: v.person.id,
+        name: v.person.name || `Person #${v.person.id}`,
+        householdId: v.person.householdId,
+        programId: null,
+        programName: null,
+        reason: "FREE_TIME_WITHOUT_AGREEMENT",
+        lastVisitAt: v.arrivedAt.toISOString(),
+    }));
 
-    const agreementLists = { peopleAwaitingAgreement, peopleNeedingAgreement };
+    const agreementLists = { peopleAwaitingAgreement, peopleFreeTimeWithoutAgreement };
+    const upcomingLapses = await upcomingCheckLapses(settings, today);
 
     if (reasons.size === 0) {
-        return NextResponse.json({ households: [], peopleNeedingBgCheck, peopleMissingDob, peopleWithDisputedCheck, positionHolders: positionHolderRows, blanketStamped, mergeInheritedBgChecks, ...agreementLists });
+        return { households: [], peopleNeedingBgCheck, peopleMissingDob, peopleWithDisputedCheck, positionHolders: positionHolderRows, upcomingLapses, blanketStamped, mergeInheritedBgChecks, ...agreementLists };
     }
 
     const households = await prisma.household.findMany({
@@ -420,7 +449,7 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
             id: true,
             name: true,
             householdMembers: {
-                where: { isHouseholdLead: true },
+                where: leadMembersWhere(),
                 select: { id: true, name: true, phone: true, email: true, lastBackgroundCheck: true },
             },
         },
@@ -449,5 +478,5 @@ export const GET = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         };
     });
 
-    return NextResponse.json({ households: result, peopleNeedingBgCheck, peopleMissingDob, peopleWithDisputedCheck, positionHolders: positionHolderRows, blanketStamped, mergeInheritedBgChecks, ...agreementLists });
-});
+    return { households: result, peopleNeedingBgCheck, peopleMissingDob, peopleWithDisputedCheck, positionHolders: positionHolderRows, upcomingLapses, blanketStamped, mergeInheritedBgChecks, ...agreementLists };
+}

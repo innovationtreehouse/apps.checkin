@@ -12,7 +12,7 @@ import { resolveNextState } from "../workflows/receipt.invariants";
 import { NEUTRAL_CONTEXT, type ReceiptMachineContext } from "../workflows/receipt.guards";
 import { disagreementText, receiptMath, type StoredLine } from "./lineMath";
 import { missingDetails, missingDetailsNote } from "./missingDetails";
-import { describeCorrection, editsSinceReading, READING_APPLIED, submitterCorrections } from "./submitterCorrections";
+import { describeCorrection, submitterCorrections } from "./submitterCorrections";
 
 export function validateLineItemMath(
   lineItems: StoredLine[],
@@ -45,21 +45,19 @@ export const SUBMITTER_CORRECTION_FIELDS: readonly string[] = ["taxCents", "rece
 /**
  * The review flags for a receipt. Tax and age also check the values its submitter corrected away,
  * read from the audited field edits, so a correction never drops a reason the original raised.
- * Only edits since the latest reading count, because that reading replaced the values before it.
+ * A reading never overwrites an edited field, so every edit still describes the receipt.
  */
 async function reviewFlags(row: ReceiptRow, settings: ReceiptOrgSettings) {
-  const rows = await db.receiptAuditLog.findMany({
+  const edits = await db.receiptAuditLog.findMany({
     where: {
       receiptId: row.id,
-      OR: [
-        { action: READING_APPLIED },
-        { action: "field_edit", userId: { in: await ports().personIds.storedIdsOf(row.uploadedByUserId) }, fieldChanged: { in: [...SUBMITTER_CORRECTION_FIELDS] } },
-      ],
+      action: "field_edit",
+      userId: { in: await ports().personIds.storedIdsOf(row.uploadedByUserId) },
+      fieldChanged: { in: [...SUBMITTER_CORRECTION_FIELDS] },
     },
-    select: { id: true, action: true, fieldChanged: true, valueBefore: true },
+    select: { fieldChanged: true, valueBefore: true },
     orderBy: [{ changedAt: "asc" }, { id: "asc" }],
   });
-  const edits = editsSinceReading(rows);
   const before = (field: string) =>
     edits.flatMap((e) => (e.fieldChanged === field && e.valueBefore !== null ? [e.valueBefore] : []));
   const date = row.receiptDate ?? "";
@@ -260,44 +258,44 @@ export async function runFullFlow(receiptId: string, actor: Actor | null): Promi
     }
   };
 
-  const total = row.receiptTotalCents;
-  const missing = missingDetails(row);
-  if (total === null || missing.length > 0) {
-    const held = resolveNextState(row.state, { type: "RUN_PIPELINE" }, { ...NEUTRAL_CONTEXT, detailsMissing: true });
-    if (held !== "submitter_review") throw new Error(`Unexpected next state '${held}' from '${row.state}' for a receipt missing details`);
-    await transition({ state: "submitter_review", validationNotes: missingDetailsNote(missing) }, `submitter_review (missing ${missing.join(", ")})`);
-    return;
-  }
-
-  const lineItems = await receiptRepo.listLineItems(receiptId);
-  const dupId = await checkDuplicate(row);
-  const settings = await getOrgSettings(orgId);
-  // A receipt with no lines can balance, but delivery requires at least one line.
-  const noLines = lineItems.length === 0;
-  const math = receiptMath(lineItems, row.shippingCents, row.taxCents, row.discountCents, total);
-  const valid = !noLines && math.balanced;
-  const disagreeing = math.disagreeing.map((i) => disagreementText(lineItems[i], i));
-  const { taxReview, ageReview, futureReview, corrected, corrections, ageLimitDays, diffDays } = await reviewFlags(row, settings);
-
-  // QB-linked backfill is already reconciled in QuickBooks: the submitter step is implied and the
-  // age gate is waived (historical by definition). Tax, future-dated, math and dedup still apply.
-  const isQbLinked = !!row.qbTxnId;
-
-  const context: ReceiptMachineContext = {
-    detailsMissing: false,
-    isDuplicate: !!dupId,
-    mathValid: valid,
-    needsReimbursement: row.needsReimbursement,
-    cameByEmail: row.intakeSource === "email",
-    readByOcr: row.ocrStartedAt !== null,
-    submitterReviewed: !!row.reviewedAt || isQbLinked,
-    financialApproved: !!row.approvedAt,
-    needsFinancialReview: taxReview || futureReview || (ageReview && !isQbLinked) || corrected,
-  };
-
-  const nextState = resolveNextState(row.state, { type: "RUN_PIPELINE" }, context);
-
   try {
+    const total = row.receiptTotalCents;
+    const missing = missingDetails(row);
+    if (total === null || missing.length > 0) {
+      const held = resolveNextState(row.state, { type: "RUN_PIPELINE" }, { ...NEUTRAL_CONTEXT, detailsMissing: true });
+      if (held !== "submitter_review") throw new Error(`Unexpected next state '${held}' from '${row.state}' for a receipt missing details`);
+      await transition({ state: "submitter_review", validationNotes: missingDetailsNote(missing) }, `submitter_review (missing ${missing.join(", ")})`);
+      return;
+    }
+
+    const lineItems = await receiptRepo.listLineItems(receiptId);
+    const dupId = await checkDuplicate(row);
+    const settings = await getOrgSettings(orgId);
+    // A receipt with no lines can balance, but delivery requires at least one line.
+    const noLines = lineItems.length === 0;
+    const math = receiptMath(lineItems, row.shippingCents, row.taxCents, row.discountCents, total);
+    const valid = !noLines && math.balanced;
+    const disagreeing = math.disagreeing.map((i) => disagreementText(lineItems[i], i));
+    const { taxReview, ageReview, futureReview, corrected, corrections, ageLimitDays, diffDays } = await reviewFlags(row, settings);
+
+    // QB-linked backfill is already reconciled in QuickBooks: the submitter step is implied and the
+    // age gate is waived (historical by definition). Tax, future-dated, math and dedup still apply.
+    const isQbLinked = !!row.qbTxnId;
+
+    const context: ReceiptMachineContext = {
+      detailsMissing: false,
+      isDuplicate: !!dupId,
+      mathValid: valid,
+      needsReimbursement: row.needsReimbursement,
+      cameByEmail: row.intakeSource === "email",
+      readByOcr: row.ocrStartedAt !== null,
+      submitterReviewed: !!row.reviewedAt || isQbLinked,
+      financialApproved: !!row.approvedAt,
+      needsFinancialReview: taxReview || futureReview || (ageReview && !isQbLinked) || corrected,
+    };
+
+    const nextState = resolveNextState(row.state, { type: "RUN_PIPELINE" }, context);
+
     switch (nextState) {
       case "duplicate_flagged":
         await transition(

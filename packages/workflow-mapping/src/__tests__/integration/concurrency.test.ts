@@ -4,7 +4,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { db } from "../../db";
 import { tryAutoProceedApply } from "../../lib/auto-proceed";
-import { APPLY_CLAIM_TTL_MS } from "../../lib/apply-receipt";
+import { APPLY_CLAIM_TTL_MS, executePushAndSettle } from "../../lib/apply-receipt";
 import { receiptService } from "../../services/receiptService";
 import { ingestReceipt } from "../../services/receiptIntakeService";
 import { describeDb } from "../helpers/db";
@@ -65,6 +65,7 @@ describeDb("§4 S1 concurrent first deliveries", () => {
           throw new Error("unused");
         },
         getOrgProvisionalItem: async () => null,
+        searchOrgProvisionalItems: async () => [],
         getActiveItem: async () => {
           throw new Error("unused");
         },
@@ -128,6 +129,51 @@ describeDb("apply and retry-apply are claimed once", () => {
     expect(await receiptService.apply(stale.id)).toEqual({ state: "resolved" });
     expect(sinks.calls.inventory).toHaveLength(1);
     expect((await db.receivedReceipt.findUniqueOrThrow({ where: { id: stale.id } })).applyClaimedAt).toBeNull();
+  });
+
+  it("a push that outlives its claim leaves the outcome to the caller that took it over", async () => {
+    const r = await makeReceipt({ state: "applying" });
+    await makeLineStatus(r.id, { recognitionStatus: "recognized", assignedGtin13: "0000000000017" });
+    const gates: Array<() => void> = [];
+    let expenseCalls = 0;
+    configure({
+      ...sinks,
+      // The first push's expense leg fails; the takeover's succeeds.
+      expenseSink: {
+        pushReceipt: async (receipt) => {
+          sinks.calls.expense.push(receipt);
+          if (++expenseCalls === 1) throw new Error("expense down");
+        },
+      },
+      inventorySink: {
+        openBackorders: async () => new Map(),
+        applyDelta: async (d) => {
+          sinks.calls.inventory.push(d);
+          await new Promise<void>((res) => gates.push(res));
+        },
+      },
+    });
+
+    const outlived = executePushAndSettle(r.id, r);
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    await db.receivedReceipt.update({ where: { id: r.id }, data: { applyClaimedAt: new Date(Date.now() - APPLY_CLAIM_TTL_MS - 1_000) } });
+    const takeover = executePushAndSettle(r.id, r);
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+
+    gates[0]();
+    expect(await outlived).toBeNull();
+    expect(await db.receivedReceipt.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({
+      state: "applying",
+      validationNotes: null,
+      applyFirstFailedAt: null,
+    });
+
+    gates[1]();
+    expect(await takeover).toEqual({ state: "resolved" });
+    expect(await db.receivedReceipt.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ state: "resolved", applyClaimedAt: null });
+    const audits = await db.workflowAuditLog.findMany({ where: { receivedReceiptId: r.id } });
+    expect(audits.filter((a) => a.eventType === "receipt_apply_failed")).toHaveLength(0);
+    expect(audits.filter((a) => a.eventType === "receipt_apply_succeeded")).toHaveLength(1);
   });
 
   it("two concurrent retry-applies: one wins, the other gets 409", async () => {

@@ -1,14 +1,14 @@
 import prisma from "@/lib/prisma";
+import { householdLeadsWhere, leadMembersWhere } from "@/lib/household/leads";
 import { runPaced } from "@/lib/email";
 import { sendTemplated } from "@/lib/email-templates/send";
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
-import { logBackendError, logIntegrationError, logger } from "@/lib/logger";
+import { logBackendError, logger } from "@/lib/logger";
 
 /**
  * Email fan-out helpers. Kept dependency-light (prisma + email + templates + logger only) so
- * any path can resolve-and-send without an import cycle. Callers name a template,
- * fill its tokens and pass a distinct errorLabel; these helpers only resolve
- * recipients and swallow send/query errors, except where a helper says it throws.
+ * any path can resolve-and-send without an import cycle. Callers name a template and
+ * fill its tokens; these helpers only resolve recipients and swallow send/query errors.
  */
 
 export interface HouseholdRecipient { email: string; settings: Record<string, unknown> | null; }
@@ -26,7 +26,7 @@ export async function resolveHouseholdRecipients(
         const people = await prisma.person.findMany({
             where: {
                 householdId,
-                ...(alsoPersonId ? { OR: [{ isHouseholdLead: true }, { id: alsoPersonId }] } : { isHouseholdLead: true }),
+                ...(alsoPersonId ? { OR: [leadMembersWhere(), { id: alsoPersonId }] } : leadMembersWhere()),
             },
             select: { email: true, notificationSettings: true },
         });
@@ -59,7 +59,7 @@ function fanOutEmails<K extends TemplateKey>(emails: string[], key: K, ctx: Temp
 export async function emailHouseholdLeads<K extends TemplateKey>(householdId: number, key: K, ctx: TemplateCtx<K>, errorLabel: string): Promise<void> {
     try {
         const leads = await prisma.person.findMany({
-            where: { householdId, isHouseholdLead: true },
+            where: householdLeadsWhere(householdId),
             select: { email: true },
         });
         const emails = leads.map((l) => l.email).filter((e): e is string => !!e);
@@ -69,60 +69,45 @@ export async function emailHouseholdLeads<K extends TemplateKey>(householdId: nu
     }
 }
 
-async function boardMemberEmails(): Promise<string[]> {
-    const board = await prisma.person.findMany({
-        where: { isBoardMember: true, email: { not: null } },
-        select: { email: true },
-    });
-    return board.map((b) => b.email).filter((e): e is string => !!e);
-}
+/** The role lists on Settings → Email, each a group address. */
+const LIST_FIELDS = {
+    finance: { field: "financeAlertEmailAddress", label: "finance alert address" },
+    board: { field: "boardEmailAddress", label: "Board address" },
+    sysadmin: { field: "sysadminEmailAddress", label: "sysadmin list" },
+    bgReviewer: { field: "bgReviewerEmailAddress", label: "background-check reviewer list" },
+} as const;
+
+export type EmailList = keyof typeof LIST_FIELDS;
+
+const LIST_SELECT = {
+    financeAlertEmailAddress: true,
+    boardEmailAddress: true,
+    sysadminEmailAddress: true,
+    bgReviewerEmailAddress: true,
+} as const;
 
 /**
- * Email every board member with an address on file. Resolve + fan-out; all errors logged and swallowed.
- * A Board with no address is logged as an email failure, so the Problems digest counts it.
- * Resolves to how many sends the provider accepted, which is 0 after any swallowed error.
+ * Send one email to a role's list address, a group address, so no personal opt-out applies.
+ * Unset, nothing is sent and the gap is logged; Settings → Email and System Status show it
+ * too. Resolves to whether the provider accepted the send; never rejects.
  */
-export async function emailBoardMembers<K extends TemplateKey>(key: K, ctx: TemplateCtx<K>, errorLabel: string): Promise<number> {
+export async function emailList<K extends TemplateKey>(list: EmailList, key: K, ctx: TemplateCtx<K>): Promise<boolean> {
+    const { field, label } = LIST_FIELDS[list];
     try {
-        const emails = await boardMemberEmails();
-        if (emails.length === 0) {
-            await logIntegrationError("email", `No Board member has an email address on file; "${key}" was not sent.`, { template: key });
-            return 0;
-        }
-        const sent = await fanOutEmails(emails, key, ctx);
-        return sent.filter(Boolean).length;
-    } catch (e) {
-        logger.error(errorLabel, e);
-        return 0;
-    }
-}
-
-/** Email every sysadmin and board member with an address on file. Returns whether anyone was reached; a failed query throws. */
-export async function emailSysadminsAndBoard<K extends TemplateKey>(key: K, ctx: TemplateCtx<K>): Promise<boolean> {
-    const people = await prisma.person.findMany({
-        where: { OR: [{ isSysadmin: true }, { isBoardMember: true }], email: { not: null } },
-        select: { email: true },
-    });
-    const sent = await fanOutEmails(people.map((p) => p.email).filter((e): e is string => !!e), key, ctx);
-    return sent.some(Boolean);
-}
-
-/**
- * Send one finance or ops alert to the alert address setting, a group address, so no
- * personal opt-out applies. Unset, nothing is sent and the gap is logged; System Status
- * shows it too. Resolves to whether the provider accepted the send; never rejects.
- */
-export async function emailAlert<K extends TemplateKey>(key: K, ctx: TemplateCtx<K>): Promise<boolean> {
-    try {
-        const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { alertEmailAddress: true } });
-        const to = settings?.alertEmailAddress?.trim();
+        const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: LIST_SELECT });
+        const to = settings?.[field]?.trim();
         if (!to) {
-            await logBackendError(new Error("Alert not sent: the alert address is not set"), "emailAlert", { key });
+            await logBackendError(new Error(`Email not sent: the ${label} is not set`), "emailList", { list, key });
             return false;
         }
         return await sendTemplated(key, to, ctx);
     } catch (e) {
-        logger.error(`emailAlert ${key} failed:`, e);
+        logger.error(`emailList ${list} ${key} failed:`, e);
         return false;
     }
+}
+
+/** Send one finance alert to the finance list. */
+export function emailAlert<K extends TemplateKey>(key: K, ctx: TemplateCtx<K>): Promise<boolean> {
+    return emailList("finance", key, ctx);
 }

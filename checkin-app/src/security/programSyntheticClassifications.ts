@@ -24,6 +24,18 @@
  * date say a request existed, so they carry the request's `hardship` tier; the
  * decider is staff-action metadata, `internal`.
  *
+ * CarryOverCandidate — one person on the previous run's roster, as the carry-over
+ * screen lists them (GET /api/programs/[id]/carry-over): name, their place's status
+ * on the previous run (paid or unpaid, never how), whether it starts ticked, and a
+ * verdict against the new run ("eligible", "too old", "too young", "membership",
+ * "already on run"). Admission to the new run's reservation staff is the boundary;
+ * no date of birth leaves.
+ *
+ * ReservationBatch — the outcome of one reserve call
+ * (POST /api/programs/[id]/reservations): how many places were reserved, the
+ * run's confirmation deadline, and whether the call fell inside the reminder
+ * window, which the reserve screen warns about.
+ *
  * Hand-authored, not generated: this describes an API response, not a table.
  * This is a security-boundary artifact — changes ship in a boundary PR.
  */
@@ -36,6 +48,19 @@ export const classifications = {
   ProgramRosterAge: {
     personId: "public",
     age: "personal",
+  },
+  CarryOverCandidate: {
+    personId: "public",
+    name: "public",
+    previousStatus: "public",
+    ticked: "public",
+    verdict: "public",
+  },
+  ReservationBatch: {
+    programId: "public",
+    reserved: "public",
+    confirmationDeadline: "public",
+    insideReminderWindow: "public",
   },
   UnconfirmedStockRow: {
     programId: "internal",

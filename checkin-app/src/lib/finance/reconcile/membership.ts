@@ -1,8 +1,10 @@
 import prisma from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { leadMembersWhere } from "@/lib/household/leads";
 import { config, DEV_MOCK_MEMBERSHIP_VARIANT_ID } from "@/lib/config";
 import { activateByProcessId, type ActivateOutcome, type MembershipLine } from "@/lib/membership/payment";
 import { liveMembershipYear } from "@/lib/membership/renewal";
+import { orgToday } from "@/lib/appSettings";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import * as mirror from "@/lib/shopifyRead/client";
 import type { MirrorOrder } from "@/lib/shopifyRead/client";
@@ -93,7 +95,7 @@ async function raisePaidWhileBlocked(ref: { shopifyOrderId: string | null; proce
  * rule. Exported so matchAudit.ts consumes the same keys as the item gate; a variant
  * missed in a private copy would silently VANISH from the audit (filtered out in
  * SQL), not show as a gap. The dev-mock variant (when the Shopify mock is active)
- * sells the live year at `paidAt` unless a row claims it.
+ * sells the live year on the org calendar day of `paidAt` unless a row claims it.
  */
 export async function membershipVariantYears(
     settings: { orgMembershipYearBoundary: Date | null } | null,
@@ -102,7 +104,7 @@ export async function membershipVariantYears(
     const rows = await prisma.membershipYearVariant.findMany({ select: { shopifyVariantId: true, membershipYear: true } });
     const years = new Map<string, number | null>(rows.map((r) => [r.shopifyVariantId, r.membershipYear]));
     if (config.shopifyMockActive() && !years.has(DEV_MOCK_MEMBERSHIP_VARIANT_ID)) {
-        years.set(DEV_MOCK_MEMBERSHIP_VARIANT_ID, liveMembershipYear(settings?.orgMembershipYearBoundary, paidAt));
+        years.set(DEV_MOCK_MEMBERSHIP_VARIANT_ID, liveMembershipYear(settings?.orgMembershipYearBoundary, await orgToday(paidAt)));
     }
     return years;
 }
@@ -170,7 +172,7 @@ async function resolveMembershipProcess(order: MirrorOrder): Promise<ResolvedPro
 
     const email = order.customerEmail?.toLowerCase().trim();
     if (!email) return "none";
-    const leads = await prisma.person.findMany({ where: { email, isHouseholdLead: true }, select: { householdId: true } });
+    const leads = await prisma.person.findMany({ where: { email, ...leadMembersWhere() }, select: { householdId: true } });
     const householdIds = [...new Set(leads.map((l) => l.householdId))];
     if (householdIds.length === 0) return "none";
 
@@ -228,6 +230,7 @@ export async function reconcileForwardMembership(order: MirrorOrder): Promise<bo
             await raiseDeniedHouseholdActivity({
                 householdId: membership.householdId,
                 processId: proc.id,
+                shopifyOrderId: order.legacyId || null,
                 what: `Shopify membership payment (order ${order.legacyId || "?"}) on application #${proc.id}, found by the nightly reconcile`,
             });
         } else {

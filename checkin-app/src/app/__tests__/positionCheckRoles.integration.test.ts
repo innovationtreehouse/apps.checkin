@@ -9,6 +9,7 @@
  */
 import { PATCH } from '@/app/api/roles/route';
 import prisma from '@/lib/prisma';
+import { orgToday } from '@/lib/appSettings';
 import { sendEmail } from '@/lib/email';
 import { retryProblem } from '@/lib/problems';
 import { checkEmailStuckItems, positionCheckThreshold } from '@/lib/membership/positionCheck';
@@ -104,7 +105,7 @@ describe('a grantee without a current check', () => {
     });
 
     it('is warned when the check lapsed before the yardstick date, by one day', async () => {
-        const threshold = await positionCheckThreshold(prisma);
+        const threshold = await positionCheckThreshold(prisma, await orgToday());
         const grantee = await person({ lastBackgroundCheck: dateOnly(new Date(threshold!.getTime() - DAY)) });
         expect((await patch({ targetUserId: grantee.id, isKeyholder: true })).status).toBe(409);
     });
@@ -120,7 +121,7 @@ describe('a grantee with a current check', () => {
     });
 
     it('counts a check dated exactly on the yardstick date', async () => {
-        const threshold = await positionCheckThreshold(prisma);
+        const threshold = await positionCheckThreshold(prisma, await orgToday());
         const grantee = await person({ lastBackgroundCheck: dateOnly(threshold!) });
         expect((await patch({ targetUserId: grantee.id, isKeyholder: true })).status).toBe(200);
         expect(sendEmail).not.toHaveBeenCalled();
@@ -141,7 +142,7 @@ describe('a failed email', () => {
         expect(await holds(grantee.id)).toBe(true);
         const [ack] = await acks(grantee.id);
         const item = { library: 'background check', step: 'check email', id: String(ack.id) };
-        expect(await checkEmailStuckItems()).toContainEqual(expect.objectContaining({ id: item.id, step: item.step }));
+        expect(await checkEmailStuckItems()).toContainEqual(expect.objectContaining({ id: item.id, step: item.step, href: '/membership-ops/roles' }));
 
         await expect(retryProblem(item, { userId: boardId, username: null })).rejects.toMatchObject({ status: 409 });
         expect(await checkEmailStuckItems()).toContainEqual(expect.objectContaining({ id: item.id }));

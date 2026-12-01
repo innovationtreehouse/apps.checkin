@@ -4,9 +4,8 @@
 import, reads it with OCR when nobody typed the details, holds it for a person
 when something looks wrong, and hands each finalized receipt to the rest of the
 purchasing pipeline. It runs in the checkin process against its own database,
-`RECEIPT_DATABASE_URL`. Files are stored in that database today; the move to a
-private S3 bucket is partly built, and [File storage](#file-storage) says exactly
-how far it has got.
+`RECEIPT_DATABASE_URL`. Its files live in a private S3 bucket per environment,
+described in [File storage](#file-storage).
 
 This file describes the shape of the code.
 
@@ -32,7 +31,7 @@ so work waits for a retry and nothing pretends to have been delivered.
 | `ocr` | `fixtureOcr` under `CHECKIN_ENV=local`, else `createAnthropicOcr` | every reading fails with "OCR is not configured" |
 | `mailbox` | a Gmail reader, on the conditions under [Mail](#mail) | mail intake reports `unbound` and does nothing |
 | `replies` | checkin's outgoing mail | acknowledgements wait unsent |
-| `alerts` | checkin's alert address | logged only |
+| `alerts` | checkin's finance alert address | logged only |
 | `fileStore` | see [File storage](#file-storage) | every file read and write throws |
 
 ## Intake paths
@@ -53,6 +52,8 @@ such as its limit pre-check, does not reach import.
   already loaded, by the unique `(orgId, importSourceId)`. A receipt with a
   QuickBooks link skips the submitter step and the age check, and goes downstream
   marked `backfill`.
+  The operator scripts that prepare these batches from an old mailbox are in
+  `packages/receipt/scripts/`; `docs/ops/receipt-backfill.md` is their runbook.
 
 **File checks** (`src/lib/file-type.ts`). A file may be at most 10 MB (11 MB for
 the whole upload request), and a receipt at most 200 lines. The file's type is one
@@ -335,8 +336,17 @@ for a receipt not stuck in that step and 409 when the receipt is still stuck aft
 capture (`WAITING_NOTICE_MS`), so the next daily run failed it too, as step "mail message",
 timed from capture and linking to the mail page. Its Retry replays the email, is the Board's
 only (see [Mail](#mail)), and answers 409 when the email is still not processed afterwards.
-A captured email whose stored copy expires before it is processed drops off the list at
-expiry. The decided design keeps it listed instead; see "Not built" under [File storage](#file-storage).
+A captured email whose stored copy expires before it is processed stays listed, marked
+`expired` and shown as "expired, can't be replayed", with Dismiss only; a Retry sent anyway
+answers 409 with the expiry message. It is never dropped silently: it leaves the list when it
+is processed or when a person dismisses it.
+
+Every stuck item on the Problems list, in any library, can be dismissed by whoever may retry it
+(`mayRetry`: the Board any step, a sysadmin any step outside the Board-only ones).
+`POST /api/system-status/problems/dismiss` records the dismissal in the app's
+`ProblemDismissal` table against the item's `failedAt`, and the list leaves out an item
+dismissed at its current `failedAt`. An item that succeeds and later fails again carries a new
+`failedAt` and is listed again.
 
 A failed reading leaves nothing stuck: the receipt waits in `ocr_failed` for its submitter. So
 `problemNotices()` counts the `ocr_failed:<kind>` audit rows of the last day, and at
@@ -381,7 +391,18 @@ is not yet paid, and a failed read shows as "status unavailable".
 
 Every receipt and held mail item keeps its file in the store, under the row's
 `file_key`. The `file_blob` column still exists, unread and unwritten, until its
-drop. The buckets are set up outside this repo.
+drop.
+
+**The buckets**, set up outside this repo. Each environment has its own private
+bucket, and only that environment's app task role reads or writes it; no access key
+is stored anywhere. Public access is blocked, objects are encrypted with an
+AWS-managed key, and a file can be read only from inside the organization's AWS
+network, through its S3 endpoint. Versioning is on and the task role cannot delete a
+version, so an app delete only hides an object: prod keeps a deleted object for 30
+days, the window in which an admin can restore a mistaken discard, and dev and
+staging for 1 day. Dev and staging expire every object 30 days after it is written.
+A deployed instance outside AWS, such as the self-hosted compose stack, has no
+bucket and refuses receipt files.
 
 **Built.**
 
@@ -394,17 +415,13 @@ drop. The buckets are set up outside this repo.
   `receipts.file_blob` is nullable.
 - Every new file goes to the store. The object goes first and the row second, and
   a failed insert deletes the object. Keys are `receipts/<receiptId>` and
-  `mail-items/<uuid>`, and say nothing about the file.
+  `mail-items/<uuid>`, and say nothing about the file. A crash between the put and that
+  delete leaves an object no row names; it is never served, and nothing sweeps it.
 - `readStoredFile` reads by `file_key` only. A row with no key logs and reads as
   missing: the file route answers 404 and OCR lands in `ocr_failed`.
 - Assigning or discarding a stored mail item deletes its object after the commit.
   A discarded item keeps its `fileKey`, to name the object for an admin restore; an
   assigned one clears it.
-- `backfillFiles` and `verifyFiles` in `src/services/fileBackfill.ts`, run by
-  `checkin-app/scripts/receipt-file-backfill.ts`, copy existing rows' bytes to the
-  store and check the copy. The copy sets `file_key` and `file_size` and never
-  touches `file_blob`. How and when to run it is in
-  `docs/ops/receipt-files-backfill.md`.
 - Retention (`src/services/retention.ts`): an approved receipt's file is kept until
   7 years after its fiscal year's Form 990 deadline (November 15; the fiscal year
   ends June 30), dated by the receipt's date, else its approval; a rejected or
@@ -440,16 +457,14 @@ stays after the copy expires, so a message is never captured twice.
 
 **Not built.**
 
-- Keeping expired captured mail on the stuck list, the decided design: a captured
-  email whose stored copy expires before it is processed stays on the Problems list
-  as a stuck "mail message", marked "expired, can't be replayed", with Dismiss only,
-  until a person dismisses it, and is never dropped silently.
 - Dropping the `file_blob` column, after re-pointing both file routes' registry
   entries from `fileBlob` to `fileKey`.
 
 **Serving a file.** `GET /api/receipts/[id]/file` and
 `GET /api/receipts/mail-items/[id]/file` are the only way a file's bytes leave, and
-no presigned URL is issued. Both are `defineFileRoute` entries served by
+no presigned URL is issued: a presigned URL would bypass `fileHandler`'s headers,
+the audit row per view and the per-row check at request time, and would need the
+bucket reachable from outside the network. Both are `defineFileRoute` entries served by
 `fileHandler`, and both registry entries still name `fileBlob` as the served field,
 whichever store the bytes came from: the route loads them and passes them in under
 that name.

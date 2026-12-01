@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Alert, Badge, Button, Card, Center, Checkbox, Loader, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { useUnsavedGuard, shallowEqual } from "@/components/UnsavedChangesProvider";
@@ -18,20 +18,32 @@ const ACK_PROGRAM = REGISTRY["scholarship.ackProgram"];
 interface Settings {
   emailFromAddress: string | null;
   emailReplyToAddress: string | null;
-  scholarshipNotifyEmail: string | null;
-  alertEmailAddress: string | null;
+  financeAlertEmailAddress: string | null;
   boardEmailAddress: string | null;
+  sysadminEmailAddress: string | null;
+  bgReviewerEmailAddress: string | null;
   financeContactEmail: string | null;
-  scholarshipAckSubject: string | null;
-  scholarshipAckMembershipBody: string | null;
-  scholarshipAckProgramBody: string | null;
+}
+
+interface TemplateRow {
+  key: string;
+  subject: string;
+  body: string;
+}
+
+/** A saved part of a template row, or "" when the row is missing or the part is blank. */
+function savedPart(rows: TemplateRow[], key: string, part: "subject" | "body"): string {
+  const value = rows.find((row) => row.key === key)?.[part] ?? "";
+  return value.trim() ? value : "";
 }
 
 const HEADER_ERROR = 'Enter an email address or "Name <addr@domain>".';
 const ADDRESS_ERROR = "Enter one email address.";
 const REPLY_TO_ERROR = 'Enter one or more comma-separated addresses, each an email address or "Name <addr@domain>".';
 
-type FieldErrors = { from?: string; replyTo?: string; scholarshipNotify?: string; alertAddress?: string; boardAddress?: string; financeContact?: string };
+type FieldErrors = { from?: string; replyTo?: string; financeAlert?: string; boardAddress?: string; sysadminList?: string; bgReviewerList?: string; financeContact?: string };
+
+const MUST_BE_SET = "Must be set.";
 
 /** A label with a "Not set" pill while the saved value is empty. */
 function labelWithPill(text: string, saved: string | undefined) {
@@ -51,9 +63,10 @@ export default function EmailSettingsPage() {
 
   const [emailFrom, setEmailFrom] = useState("");
   const [emailReplyTo, setEmailReplyTo] = useState("");
-  const [scholarshipNotify, setScholarshipNotify] = useState("");
-  const [alertAddress, setAlertAddress] = useState("");
+  const [financeAlert, setFinanceAlert] = useState("");
   const [boardAddress, setBoardAddress] = useState("");
+  const [sysadminList, setSysadminList] = useState("");
+  const [bgReviewerList, setBgReviewerList] = useState("");
   const [financeContact, setFinanceContact] = useState("");
   const [ackSubject, setAckSubject] = useState("");
   const [ackMembershipBody, setAckMembershipBody] = useState("");
@@ -67,7 +80,14 @@ export default function EmailSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
-  const { data, error, reload } = useLoad<{ settings: Settings }>(ready ? "/api/settings/email" : null);
+  const { data: settingsData, error: settingsError, reload: reloadSettings } = useLoad<{ settings: Settings }>(ready ? "/api/settings/email" : null);
+  const { data: templatesData, error: templatesError, reload: reloadTemplates } = useLoad<{ templates: TemplateRow[] }>(ready ? "/api/settings/templates" : null);
+  const data = useMemo(
+    () => (settingsData && templatesData ? { settings: settingsData.settings, templates: templatesData.templates } : null),
+    [settingsData, templatesData],
+  );
+  const error = settingsError ?? templatesError;
+  const reload = () => Promise.all([reloadSettings(), reloadTemplates()]);
 
   const wasSet = !!(initial?.emailFrom || initial?.emailReplyTo);
   const locked = wasSet && !unlocked;
@@ -80,16 +100,18 @@ export default function EmailSettingsPage() {
     // duplicated) so a typo is caught inline instead of surfacing as a raw API error.
     const from = emailFrom.trim();
     const replyTo = emailReplyTo.trim();
-    const notify = scholarshipNotify.trim();
-    const alert = alertAddress.trim();
+    const finance = financeAlert.trim();
     const board = boardAddress.trim();
+    const sysadmins = sysadminList.trim();
+    const reviewers = bgReviewerList.trim();
     const contact = financeContact.trim();
     const fe: FieldErrors = {};
     if (!locked && from && !isValidEmailHeader(from)) fe.from = HEADER_ERROR;
     if (!locked && replyTo && !parseEmailHeaderList(replyTo)) fe.replyTo = REPLY_TO_ERROR;
-    if (notify && !parseEmailHeaderList(notify)) fe.scholarshipNotify = REPLY_TO_ERROR;
-    if (alert && !isValidEmail(alert)) fe.alertAddress = ADDRESS_ERROR;
+    if (finance && !isValidEmail(finance)) fe.financeAlert = ADDRESS_ERROR;
     if (board && !isValidEmail(board)) fe.boardAddress = ADDRESS_ERROR;
+    if (sysadmins && !isValidEmail(sysadmins)) fe.sysadminList = ADDRESS_ERROR;
+    if (reviewers && !isValidEmail(reviewers)) fe.bgReviewerList = ADDRESS_ERROR;
     if (contact && !isValidEmail(contact)) fe.financeContact = ADDRESS_ERROR;
     if (Object.keys(fe).length > 0) { setFieldErrors(fe); return; }
     setFieldErrors({});
@@ -102,9 +124,10 @@ export default function EmailSettingsPage() {
         method: "PUT",
         body: JSON.stringify({
           ...sender,
-          scholarshipNotifyEmail: notify || null,
-          alertEmailAddress: alert || null,
+          financeAlertEmailAddress: finance || null,
           boardEmailAddress: board || null,
+          sysadminEmailAddress: sysadmins || null,
+          bgReviewerEmailAddress: reviewers || null,
           financeContactEmail: contact || null,
           scholarshipAckSubject: ackSubject.trim() || null,
           scholarshipAckMembershipBody: ackMembershipBody.trim() || null,
@@ -120,26 +143,28 @@ export default function EmailSettingsPage() {
     finally { setSaving(false); }
   };
 
-  const current = { emailFrom, emailReplyTo, scholarshipNotify, alertAddress, boardAddress, financeContact, ackSubject, ackMembershipBody, ackProgramBody };
+  const current = { emailFrom, emailReplyTo, financeAlert, boardAddress, sysadminList, bgReviewerList, financeContact, ackSubject, ackMembershipBody, ackProgramBody };
   const isDirty = !!initial && !shallowEqual(initial, current);
   useUnsavedGuard(isDirty);
-  useSeedForm(data, isDirty, ({ settings }) => {
+  useSeedForm(data, isDirty, ({ settings, templates }) => {
     const snap = {
       emailFrom: settings.emailFromAddress ?? "",
       emailReplyTo: settings.emailReplyToAddress ?? "",
-      scholarshipNotify: settings.scholarshipNotifyEmail ?? "",
-      alertAddress: settings.alertEmailAddress ?? "",
+      financeAlert: settings.financeAlertEmailAddress ?? "",
       boardAddress: settings.boardEmailAddress ?? "",
+      sysadminList: settings.sysadminEmailAddress ?? "",
+      bgReviewerList: settings.bgReviewerEmailAddress ?? "",
       financeContact: settings.financeContactEmail ?? "",
-      ackSubject: settings.scholarshipAckSubject ?? "",
-      ackMembershipBody: settings.scholarshipAckMembershipBody ?? "",
-      ackProgramBody: settings.scholarshipAckProgramBody ?? "",
+      ackSubject: savedPart(templates, "scholarship.ackMembership", "subject"),
+      ackMembershipBody: savedPart(templates, "scholarship.ackMembership", "body"),
+      ackProgramBody: savedPart(templates, "scholarship.ackProgram", "body"),
     };
     setEmailFrom(snap.emailFrom);
     setEmailReplyTo(snap.emailReplyTo);
-    setScholarshipNotify(snap.scholarshipNotify);
-    setAlertAddress(snap.alertAddress);
+    setFinanceAlert(snap.financeAlert);
     setBoardAddress(snap.boardAddress);
+    setSysadminList(snap.sysadminList);
+    setBgReviewerList(snap.bgReviewerList);
     setFinanceContact(snap.financeContact);
     setAckSubject(snap.ackSubject);
     setAckMembershipBody(snap.ackMembershipBody);
@@ -215,26 +240,17 @@ export default function EmailSettingsPage() {
           <Title order={4} mt="xl" mb="xs">Recipients and message text</Title>
           <Stack gap="md">
             <TextInput
-              label="Scholarship review notifications"
-              description="Comma-separated for multiple addresses. Blank = the whole board is notified of new scholarship / payment-plan requests."
-              placeholder="scholarships@example.com"
+              label={labelWithPill("Finance alert address", initial?.financeAlert)}
+              description={`Finance's group address, for finance and QuickBooks alerts and scholarship and payment-plan requests. ${MUST_BE_SET}`}
+              placeholder="finance-alerts@example.com"
               w={440}
-              value={scholarshipNotify}
-              error={fieldErrors.scholarshipNotify}
-              onChange={(e) => { setScholarshipNotify(e.currentTarget.value); setFieldErrors((f) => ({ ...f, scholarshipNotify: undefined })); }}
-            />
-            <TextInput
-              label={labelWithPill("Alert address", initial?.alertAddress)}
-              description="A group address for finance and QuickBooks alerts."
-              placeholder="alerts@example.com"
-              w={440}
-              value={alertAddress}
-              error={fieldErrors.alertAddress}
-              onChange={(e) => { setAlertAddress(e.currentTarget.value); setFieldErrors((f) => ({ ...f, alertAddress: undefined })); }}
+              value={financeAlert}
+              error={fieldErrors.financeAlert}
+              onChange={(e) => { setFinanceAlert(e.currentTarget.value); setFieldErrors((f) => ({ ...f, financeAlert: undefined })); }}
             />
             <TextInput
               label={labelWithPill("Board address", initial?.boardAddress)}
-              description="The Board's group address."
+              description={`The Board's group address, for Board alerts and digests. ${MUST_BE_SET}`}
               placeholder="board@example.com"
               w={440}
               value={boardAddress}
@@ -242,8 +258,26 @@ export default function EmailSettingsPage() {
               onChange={(e) => { setBoardAddress(e.currentTarget.value); setFieldErrors((f) => ({ ...f, boardAddress: undefined })); }}
             />
             <TextInput
+              label={labelWithPill("Sysadmin list", initial?.sysadminList)}
+              description={`The sysadmins' group address, for the daily Problems email, Shopify failures and lifecycle drift. ${MUST_BE_SET}`}
+              placeholder="sysadmins@example.com"
+              w={440}
+              value={sysadminList}
+              error={fieldErrors.sysadminList}
+              onChange={(e) => { setSysadminList(e.currentTarget.value); setFieldErrors((f) => ({ ...f, sysadminList: undefined })); }}
+            />
+            <TextInput
+              label={labelWithPill("Background-check reviewer list", initial?.bgReviewerList)}
+              description={`The background-check reviewers' group address, for applications awaiting review. ${MUST_BE_SET}`}
+              placeholder="bg-reviewers@example.com"
+              w={440}
+              value={bgReviewerList}
+              error={fieldErrors.bgReviewerList}
+              onChange={(e) => { setBgReviewerList(e.currentTarget.value); setFieldErrors((f) => ({ ...f, bgReviewerList: undefined })); }}
+            />
+            <TextInput
               label={labelWithPill("Finance contact address", initial?.financeContact)}
-              description="The address members see for finance questions."
+              description={`The address members see for finance questions. ${MUST_BE_SET}`}
               placeholder="finance@example.com"
               w={440}
               value={financeContact}

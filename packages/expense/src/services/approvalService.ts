@@ -373,32 +373,3 @@ export async function assignOwner(
     await checkOwnershipAutoTransition(id, actor);
   }
 }
-
-export async function resolveUnknown(
-  principal: ExpensePrincipal,
-  expenseId: string,
-  approvalId: number,
-  ownerId: number,
-): Promise<void> {
-  requireFinance(principal);
-  const actor = actorOf(principal);
-  await requireLiveBuckets([ownerId]);
-  const { approval } = await loadApproval(expenseId, approvalId);
-  requireStatus(approval, "unknown");
-
-  await db.$transaction(async (tx) => {
-    await lockExpense(tx, expenseId);
-    await lockBucketLines(tx, ownerId);
-    await transition(tx, approval, { ownerId, status: "pending", decidedAt: new Date(), decidedByUserId: actor.userId });
-    await writeAudit(tx, actor, {
-      expenseId,
-      action: "finance_resolved_unknown",
-      lineItemId: approval.lineItemId,
-      valueBefore: "unknown",
-      valueAfter: String(ownerId),
-    });
-    await deriveSystemApprovals(tx, actor, expenseId);
-  });
-
-  await checkOwnershipAutoTransition(expenseId, actor);
-}

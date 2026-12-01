@@ -4,138 +4,113 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { MEMBERSHIP_OPS_ADMIN_ROLES } from '@/lib/nav/sections/membershipOps';
-import { Badge, Button, Group, List, Modal, Stack, Table, Text, Textarea, TextInput, Tooltip } from '@mantine/core';
+import { Stack, Text, TextInput } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { clearError, errorMessage, LoadError, showError, showSuccess } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { AdminEditHouseholdModal } from '@/components/admin/AdminEditHouseholdModal';
-import { sharesHousehold } from '@/lib/conflictOfInterest';
-import { formatDateOnly } from '@/lib/time';
-import { membershipYearLabel } from '@/lib/programYear';
 import { useOrgTime } from '@/components/TimezoneProvider';
-import { isMembershipLapsed } from '@/lib/membership/lapsed';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 import { householdQueryMatcher, personQueryMatcher } from "@/lib/searchId";
+import type { GrantYear, Household, PendingGrant } from './households';
+import { HouseholdsTable } from './HouseholdsTable';
+import { StatusReasonModal, type PendingStatusAction, type StatusAction } from './StatusReasonModal';
+import { GrantModal } from './GrantModal';
 
-type GrantYear = { year: number; label: string };
+const fallbackSuccess = ({ effect, year }: PendingGrant) =>
+  effect === "grant" ? `Granted ${year.label}.` : effect === "openRenewal" ? "Renewal opened." : "Application opened.";
 
-type Household = {
-  id: number;
-  name?: string | null;
-  orgMembership?: { status: string; memberSince?: string | null } | null;
-  // The live year is already settled: the member paid, or the Board granted it.
-  settledForComingYear?: boolean;
-  validUntil?: string | null;
-  householdMembers?: { id: number; name?: string | null; email?: string | null; isBoardMember?: boolean; emailUndeliverableAt?: string | null }[] | null;
-  // An application (joining or renewing) is at PENDING_PAYMENT: granting certifies it.
-  awaitingPayment?: boolean;
-  bgValidUntil?: string | null;
-  // The household has said it won't renew into `year`, on `since`.
-  notRenewing?: { year: number; since: string } | null;
+const LAPSED_REVOKE_REASON = "payment lapsed";
+
+const STATUS_SUCCESS: Record<StatusAction, string> = {
+  deny: 'Membership denied — members can no longer log in.',
+  restore: 'Membership restored.',
+  revoke: 'Membership revoked.',
 };
-
-// Every date this renders (memberSince, validUntil, bgValidUntil) is a calendar
-// date at UTC midnight, so it must be read UTC-pinned or it shows the day before.
-const fmtDate = (s?: string | null) =>
-  s ? formatDateOnly(s, { year: "numeric", month: "short", day: "numeric" }) : "—";
 
 export default function AdminHouseholdsPage() {
   const { user: me, ready, loading: authLoading } = useRequireRole(MEMBERSHIP_OPS_ADMIN_ROLES);
-  // Certifying a payment is Board-only (the server 403s a sysadmin), so a Grant that
-  // would certify is hidden from anyone else. One that only opens an application stays.
+  // Certifying a payment is Board-only (the server 403s a sysadmin), so a Grant is
+  // hidden from anyone else. Opening a renewal or an application stays.
   const isBoard = me?.isBoardMember === true;
-  const { formatDate } = useOrgTime();
+  const { formatDate, today: orgToday } = useOrgTime();
+  const today = orgToday();
   const router = useRouter();
 
-  const { data, error, reload } = useLoad<{ households: Household[]; grantYears?: GrantYear[] }>(ready ? '/api/membership-ops/households' : null);
+  const { data, error, reload } = useLoad<{ households: Household[]; grantYears?: GrantYear[]; renewalProductMissing?: string | null }>(ready ? '/api/membership-ops/households' : null);
   const households = data?.households ?? [];
   // The year in progress and, inside the renewal window, the coming year.
   const [yearInProgress, comingYear] = data?.grantYears ?? [];
   const [editHouseholdId, setEditHouseholdId] = useState<number | null>(null);
   const [filter, setFilter] = useState("");
-  const [confirmDenyOpened, { open: openConfirmDeny, close: closeConfirmDeny }] = useDisclosure(false);
-  const [pendingDenyHouseholdId, setPendingDenyHouseholdId] = useState<number | null>(null);
+  const [pendingStatus, setPendingStatus] = useState<PendingStatusAction | null>(null);
+  const [statusReason, setStatusReason] = useState("");
   const [grantOpened, { open: openGrantModal, close: closeGrantModal }] = useDisclosure(false);
   const [pendingGrantHouseholdId, setPendingGrantHouseholdId] = useState<number | null>(null);
   const [grantReason, setGrantReason] = useState("");
-  // The year the reason modal confirms.
-  const [pendingGrantYear, setPendingGrantYear] = useState<GrantYear | null>(null);
+  // The effect and year the reason modal confirms.
+  const [pendingGrant, setPendingGrant] = useState<PendingGrant | null>(null);
 
-  const revokeMembership = async (householdId: number) => {
-    clearError('revoke-membership');
+  // Revoking a lapsed household starts from the usual reason; the Board can edit it.
+  const openRevoke = (householdId: number, lapsed: boolean) => {
+    setStatusReason(lapsed ? LAPSED_REVOKE_REASON : "");
+    setPendingStatus({ householdId, action: "revoke" });
+  };
+
+  // Deny blocks login for every member of the household; restore returns it to NONE so
+  // they can log in again with no privileges. Separate from grant/revoke.
+  const openSetDenied = (householdId: number, deny: boolean) => {
+    setStatusReason("");
+    setPendingStatus({ householdId, action: deny ? "deny" : "restore" });
+  };
+
+  const confirmStatus = async () => {
+    const reason = statusReason.trim();
+    if (pendingStatus === null || !reason) return;
+    const { householdId, action } = pendingStatus;
+    setPendingStatus(null);
+    const errorKey = `${action}-membership`;
+    clearError(errorKey);
     try {
       await api('/api/membership-ops/households', {
         method: 'POST',
-        body: JSON.stringify({ householdId, active: false })
+        body: JSON.stringify(action === "revoke" ? { householdId, active: false, reason } : { householdId, deny: action === "deny", reason })
       });
-      showSuccess('Membership revoked.');
+      showSuccess(STATUS_SUCCESS[action]);
     } catch (e) {
-      showError(errorMessage(e), { key: 'revoke-membership' });
+      showError(errorMessage(e), { key: errorKey });
     }
   };
 
-  // A grant pays an application (money only) and records the year on its button. The
-  // background check still applies, and the server rejects a board member's own household.
-  const grant = async (householdId: number, reason: string, grantYear: GrantYear) => {
+  // The server picks the effect at click time and its message names the one it took.
+  const grant = async (householdId: number, reason: string, pending: PendingGrant) => {
     clearError('grant-membership');
     try {
       const data = await api<{ message?: string }>('/api/membership-ops/households', {
         method: 'POST',
-        body: JSON.stringify({ householdId, year: grantYear.year, reason })
+        body: JSON.stringify({ householdId, year: pending.year.year, reason })
       });
-      showSuccess(data?.message || `Granted ${grantYear.label}.`);
+      showSuccess(data?.message || fallbackSuccess(pending));
     } catch (e) {
       showError(errorMessage(e), { key: 'grant-membership' });
     }
   };
 
-  const openGrant = (householdId: number, grantYear: GrantYear) => {
-    setPendingGrantYear(grantYear);
+  const openGrant = (householdId: number, pending: PendingGrant) => {
+    setPendingGrant(pending);
     setPendingGrantHouseholdId(householdId);
     setGrantReason("");
     openGrantModal();
   };
 
   const confirmGrant = async () => {
-    if (pendingGrantHouseholdId === null || pendingGrantYear === null || !grantReason.trim()) return;
+    if (pendingGrantHouseholdId === null || pendingGrant === null || !grantReason.trim()) return;
     closeGrantModal();
     const householdId = pendingGrantHouseholdId;
     const reason = grantReason.trim();
     setPendingGrantHouseholdId(null);
-    await grant(householdId, reason, pendingGrantYear);
-  };
-
-  // Deny blocks login for every member of the household; restore (deny=false) returns it
-  // to NONE so they can log in again with no privileges. Separate from grant/revoke.
-  const setDenied = async (householdId: number, deny: boolean) => {
-    if (deny) {
-      setPendingDenyHouseholdId(householdId);
-      openConfirmDeny();
-      return;
-    }
-    await doSetDenied(householdId, false);
-  };
-
-  const doSetDenied = async (householdId: number, deny: boolean) => {
-    clearError('deny-membership');
-    try {
-      await api('/api/membership-ops/households', {
-        method: 'POST',
-        body: JSON.stringify({ householdId, deny })
-      });
-      showSuccess(deny ? 'Membership denied — members can no longer log in.' : 'Membership restored.');
-    } catch (e) {
-      showError(errorMessage(e), { key: 'deny-membership' });
-    }
-  };
-
-  const confirmDeny = async () => {
-    if (pendingDenyHouseholdId === null) return;
-    closeConfirmDeny();
-    const householdId = pendingDenyHouseholdId;
-    setPendingDenyHouseholdId(null);
-    await doSetDenied(householdId, true);
+    await grant(householdId, reason, pendingGrant);
   };
 
   if (authLoading) {
@@ -176,204 +151,21 @@ export default function AdminHouseholdsPage() {
         maw={400}
       />
 
-      {data && <Table.ScrollContainer minWidth={600}>
-        <Table verticalSpacing="sm" highlightOnHover>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Household</Table.Th>
-              <Table.Th>Participants</Table.Th>
-              <Table.Th>Is Member?</Table.Th>
-              <Table.Th>Member since</Table.Th>
-              <Table.Th>Valid until</Table.Th>
-              <Table.Th>BG valid until</Table.Th>
-              <Table.Th>Actions</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {filtered.map((household) => {
-              const status = household.orgMembership?.status;
-              const hasActiveMembership = status === "ACTIVE";
-              const isDenied = status === "DENIED";
-              const hasBoardMember = household.householdMembers?.some((p) => p.isBoardMember) ?? false;
-              // Conflict of interest: no actor may grant, revoke, deny or restore their own
-              // household. Mirrors the server guard; disabled state is UX only.
-              const ownHouseholdConflict = sharesHousehold(me?.householdId, household.id);
-              const ownHouseholdTitle = "You can't change your own household's membership — someone outside your household must.";
-              const hasBrokenEmail = household.householdMembers?.some((p) => p.emailUndeliverableAt) ?? false;
-              // Staff households (@innovationtreehouse.org) aren't program families: block
-              // adding participants and granting membership. Revoke stays allowed.
-              const isStaffHousehold = household.householdMembers?.some(
-                (p) => p.email?.toLowerCase().endsWith('@innovationtreehouse.org')
-              ) ?? false;
-              const settledForComingYear = household.settledForComingYear === true;
-              const awaitingPayment = household.awaitingPayment === true;
-              const showGrantInProgress = !!yearInProgress && (isBoard || !awaitingPayment) &&
-                (!hasActiveMembership || (!isStaffHousehold && (awaitingPayment || isMembershipLapsed(household.validUntil))));
-
-              return (
-                <Table.Tr key={household.id}>
-                  <Table.Td>
-                    <Group gap="xs" wrap="nowrap">
-                      <Text
-                        fw={600}
-                        c="blue"
-                        style={{ cursor: "pointer" }}
-                        onClick={() => router.push(`/membership-ops/households/${household.id}`)}
-                      >
-                        {household.name || `Household #${household.id}`}
-                      </Text>
-                      {hasBrokenEmail && (
-                        <Tooltip label="A member's email is undeliverable — update their address">
-                          <Badge color="red" variant="filled" size="sm" style={{ cursor: "default" }}>
-                            ✉ Broken email
-                          </Badge>
-                        </Tooltip>
-                      )}
-                      {household.notRenewing && (
-                        <Badge color="gray" variant="light" size="sm">
-                          Not renewing {membershipYearLabel(household.notRenewing.year)} · said {formatDate(household.notRenewing.since)}
-                        </Badge>
-                      )}
-                    </Group>
-                  </Table.Td>
-                  <Table.Td>
-                    {household.householdMembers && household.householdMembers.length > 0 ? (
-                      <List size="sm">
-                        {household.householdMembers.map((p) => (
-                          <List.Item key={p.id}>
-                            {p.name || p.email}
-                            {p.emailUndeliverableAt && (
-                              <Tooltip label="This email bounced or was marked spam — undeliverable">
-                                <Text span c="red" fw={700} ml={4}>✉ undeliverable</Text>
-                              </Tooltip>
-                            )}
-                          </List.Item>
-                        ))}
-                      </List>
-                    ) : (
-                      <Text size="sm" c="dimmed" fs="italic">Empty</Text>
-                    )}
-                  </Table.Td>
-                  <Table.Td>
-                    {isDenied ? (
-                      <Text c="red" fw={700}>Denied</Text>
-                    ) : hasActiveMembership && isMembershipLapsed(household.validUntil) ? (
-                      <Tooltip label="Active, but no membership fee for the current membership year is recorded here">
-                        <Text c="orange" fw={700} style={{ cursor: "default" }}>Lapsed</Text>
-                      </Tooltip>
-                    ) : hasActiveMembership ? (
-                      <Text c="green" fw={700}>Yes</Text>
-                    ) : (
-                      <Text c="dimmed">No</Text>
-                    )}
-                  </Table.Td>
-                  <Table.Td>{fmtDate(household.orgMembership?.memberSince)}</Table.Td>
-                  <Table.Td>
-                    <Text c={isMembershipLapsed(household.validUntil) ? "red" : undefined} fw={isMembershipLapsed(household.validUntil) ? 700 : undefined}>
-                      {fmtDate(household.validUntil)}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>{fmtDate(household.bgValidUntil)}</Table.Td>
-                  <Table.Td>
-                    <Stack gap="xs" align="flex-start">
-                    <Group gap="xs" wrap="nowrap">
-                      <Button
-                        size="xs" fz={15}
-                        variant="light"
-                        onClick={() => setEditHouseholdId(household.id)}
-                      >
-                        Edit Info
-                      </Button>
-                      <Button
-                        size="xs" fz={15}
-                        variant="light"
-                        disabled={isStaffHousehold}
-                        title={isStaffHousehold ? "Staff households can't add participants." : undefined}
-                        onClick={() => router.push(`/membership-ops/participants/new?householdId=${household.id}`)}
-                      >
-                        + Add Participant
-                      </Button>
-                      {isDenied ? (
-                        <Button
-                          size="xs" fz={15}
-                          variant="light"
-                          color="blue"
-                          disabled={ownHouseholdConflict}
-                          title={ownHouseholdConflict ? ownHouseholdTitle : undefined}
-                          onClick={() => setDenied(household.id, false)}
-                        >
-                          Restore Access
-                        </Button>
-                      ) : (
-                        <>
-                          {hasActiveMembership && <Button
-                            size="xs" fz={15}
-                            variant="light"
-                            color="red"
-                            disabled={ownHouseholdConflict}
-                            title={ownHouseholdConflict ? ownHouseholdTitle : undefined}
-                            onClick={() => revokeMembership(household.id)}
-                          >
-                            Revoke Membership
-                          </Button>}
-                          {showGrantInProgress && <Button
-                            size="xs" fz={15}
-                            variant="light"
-                            color="treehouseGreen"
-                            disabled={ownHouseholdConflict || isStaffHousehold}
-                            title={
-                              isStaffHousehold
-                                ? "Staff households can't be granted membership."
-                                : ownHouseholdConflict
-                                  ? ownHouseholdTitle
-                                  : undefined
-                            }
-                            onClick={() => openGrant(household.id, yearInProgress)}
-                          >
-                            Grant {yearInProgress.label}
-                          </Button>}
-                          <Button
-                            size="xs" fz={15}
-                            variant="outline"
-                            color="red"
-                            disabled={hasBoardMember || ownHouseholdConflict}
-                            title={hasBoardMember ? "Remove the board role before denying membership" : ownHouseholdConflict ? ownHouseholdTitle : undefined}
-                            onClick={() => setDenied(household.id, true)}
-                          >
-                            Deny Membership
-                          </Button>
-                        </>
-                      )}
-                    </Group>
-                    {/* Inside the renewal window only. A settled live year shows as a disabled
-                        confirmation; an application awaiting payment shows it live. */}
-                    {comingYear && isBoard && !isDenied && !isStaffHousehold && !ownHouseholdConflict && (awaitingPayment || settledForComingYear) && (
-                      <Button
-                        size="xs" fz={15}
-                        variant="light"
-                        disabled={settledForComingYear}
-                        title={settledForComingYear ? "This household is already set for this year." : undefined}
-                        onClick={() => openGrant(household.id, comingYear)}
-                      >
-                        {settledForComingYear ? "Granted" : "Grant"} {comingYear.label}
-                      </Button>
-                    )}
-                    </Stack>
-                  </Table.Td>
-                </Table.Tr>
-              );
-            })}
-
-            {filtered.length === 0 && (
-              <Table.Tr>
-                <Table.Td colSpan={7} ta="center">
-                  <Text c="dimmed" py="md">No households found.</Text>
-                </Table.Td>
-              </Table.Tr>
-            )}
-          </Table.Tbody>
-        </Table>
-      </Table.ScrollContainer>}
+      {data && <HouseholdsTable
+        filtered={filtered}
+        meHouseholdId={me?.householdId}
+        isBoard={isBoard}
+        today={today}
+        formatDate={formatDate}
+        yearInProgress={yearInProgress}
+        comingYear={comingYear}
+        renewalProductMissing={data?.renewalProductMissing}
+        navigate={(href) => router.push(href)}
+        onEdit={setEditHouseholdId}
+        onRevoke={openRevoke}
+        onSetDenied={openSetDenied}
+        onOpenGrant={openGrant}
+      />}
 
       <AdminEditHouseholdModal
         householdId={editHouseholdId}
@@ -381,43 +173,22 @@ export default function AdminHouseholdsPage() {
         onClose={() => setEditHouseholdId(null)}
       />
 
-      <Modal
-        opened={confirmDenyOpened}
-        onClose={closeConfirmDeny}
-        title={<Text span fw={700} fz="lg">Deny Membership</Text>}
-        centered
-      >
-        <Text mb="lg">Deny membership for this household? Every member will be unable to log in.</Text>
-        <Group justify="flex-end">
-          <Button variant="default" onClick={closeConfirmDeny}>Cancel</Button>
-          <Button color="red" onClick={confirmDeny}>Deny Membership</Button>
-        </Group>
-      </Modal>
+      <StatusReasonModal
+        pending={pendingStatus}
+        onClose={() => setPendingStatus(null)}
+        reason={statusReason}
+        setReason={setStatusReason}
+        onConfirm={confirmStatus}
+      />
 
-      <Modal
+      <GrantModal
         opened={grantOpened}
         onClose={closeGrantModal}
-        title={<Text span fw={700} fz="lg">Grant {pendingGrantYear?.label}</Text>}
-        centered
-      >
-        <Text mb="sm">
-          Mark this household&apos;s application as paid for {pendingGrantYear?.label} without a Shopify payment. The membership becomes active once its background check clears; if there is no application yet, one is opened for the family to complete.
-        </Text>
-        <Textarea
-          value={grantReason}
-          onChange={(e) => setGrantReason(e.currentTarget.value)}
-          label="Reason"
-          placeholder="Why is this being granted?"
-          autosize
-          minRows={3}
-          mb="lg"
-          required
-        />
-        <Group justify="flex-end">
-          <Button variant="default" onClick={closeGrantModal}>Cancel</Button>
-          <Button onClick={confirmGrant} disabled={!grantReason.trim()}>Grant</Button>
-        </Group>
-      </Modal>
+        pendingGrant={pendingGrant}
+        reason={grantReason}
+        setReason={setGrantReason}
+        onConfirm={confirmGrant}
+      />
     </Stack>
   );
 }

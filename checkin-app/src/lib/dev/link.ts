@@ -7,6 +7,7 @@ import { listQuickBooksAccounts } from "@/lib/finance/booksMap";
 import { getAccessToken } from "@/lib/shopify/client";
 import { getProductByHandle, type AdminProduct } from "@/lib/shopify/products";
 import { variantSlotYears } from "@/lib/programYear";
+import { orgToday } from "@/lib/appSettings";
 import { BOOKS_MAP_ROLES, BOOKS_MAP_ROLE_ACCOUNT_TYPES } from "@checkin/quickbooks";
 import { DEV_SEED_MEMBERSHIP_HANDLE, DEV_SEED_ROLE_ACCOUNTS, devSeedProgramHandle } from "@/lib/dev/linkNames";
 
@@ -76,7 +77,7 @@ async function findShopifyIds(missing: string[], writes: Write[]): Promise<{ yea
     const product = (handle: string): Promise<AdminProduct | null> => getProductByHandle(storeDomain, accessToken, handle);
 
     const settings = await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
-    const years = settings.orgMembershipYearBoundary ? variantSlotYears(settings.orgMembershipYearBoundary, new Date()) : [];
+    const years = settings.orgMembershipYearBoundary ? variantSlotYears(settings.orgMembershipYearBoundary, await orgToday()) : [];
     const membership = await product(DEV_SEED_MEMBERSHIP_HANDLE);
     if (!membership) missing.push(`Shopify product "${DEV_SEED_MEMBERSHIP_HANDLE}"`);
     for (const membershipYear of membership ? years : []) {

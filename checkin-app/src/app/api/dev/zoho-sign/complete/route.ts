@@ -18,11 +18,10 @@ export const dynamic = "force-dynamic";
  *
  * 404s whenever the mock isn't active — always in prod.
  */
-export const POST = withAuth({}, async (req, auth) => {
+export const POST = withAuth({}, async (req) => {
     // Honors the dev settings radio too (signingMockActive) — available exactly
     // when signing requests are routed to the debug interstitial.
     if (!(await signingMockActive())) return apiError("Not available", 404);
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
 
     const { rid } = await req.json().catch(() => ({ rid: undefined }));
     if (!rid || typeof rid !== "string") return apiError("Missing rid", 400);

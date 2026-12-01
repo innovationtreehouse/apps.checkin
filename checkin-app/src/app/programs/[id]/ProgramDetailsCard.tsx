@@ -11,14 +11,14 @@ export default function ProgramDetailsCard({ program, ageRange, enrolledCount, i
   ageRange: string | null;
   enrolledCount: number;
   isFull: boolean;
-  myEnrolled: { name: string; unpaid: boolean }[];
+  myEnrolled: { name: string; unpaid: boolean; reserved: boolean }[];
   seesPayment: boolean;
   isClosed: boolean;
   hasEnded: boolean;
   onPayNow: () => void;
 }) {
   // Nobody outside a membership can enroll in a members-only program, whatever price is stored.
-  const nonMemberPriceCents = program.orgMemberOnly ? null : program.nonOrgMemberPriceCents;
+  const nonOrgMemberPriceCents = program.orgMemberOnly ? null : program.nonOrgMemberPriceCents;
   return (
     <Card withBorder radius="md" padding="lg" mb="lg">
       <Title order={4} c="dimmed" mb="md">Details</Title>
@@ -53,8 +53,8 @@ export default function ProgramDetailsCard({ program, ageRange, enrolledCount, i
             <Divider />
             <Text><strong>Already enrolled from your household:</strong></Text>
             {myEnrolled.map((m, i) => (
-              <Text key={i} size="sm" c={m.unpaid ? 'yellow' : 'green'} ml="sm">
-                {m.name} — {m.unpaid ? 'Enrolled, not paid yet' : 'Enrolled'}
+              <Text key={i} size="sm" c={m.unpaid || m.reserved ? 'yellow' : 'green'} ml="sm">
+                {m.name} — {m.reserved ? 'Reserved, not yet confirmed' : m.unpaid ? 'Enrolled, not paid yet' : 'Enrolled'}
                 {m.unpaid && (hasEnded
                   ? <>. This program has ended; ask the board about payment.</>
                   : <>{' '}<Anchor component="button" size="sm" onClick={onPayNow}>Pay now</Anchor></>
@@ -63,12 +63,12 @@ export default function ProgramDetailsCard({ program, ageRange, enrolledCount, i
             ))}
           </>
         )}
-        {(program.orgMemberPriceCents !== null || nonMemberPriceCents !== null) && (
+        {(program.orgMemberPriceCents !== null || nonOrgMemberPriceCents !== null) && (
           <>
             <Divider />
             {program.orgMemberPriceCents !== null && <Text><strong>Treehouse Member Price:</strong> {formatCents(program.orgMemberPriceCents)}</Text>}
-            {nonMemberPriceCents !== null && <Text><strong>Non-Member Price:</strong> {formatCents(nonMemberPriceCents)}</Text>}
-            {(!program.orgMemberPriceCents && !nonMemberPriceCents) && <Text><strong>Cost:</strong> Free</Text>}
+            {nonOrgMemberPriceCents !== null && <Text><strong>Non-Member Price:</strong> {formatCents(nonOrgMemberPriceCents)}</Text>}
+            {(!program.orgMemberPriceCents && !nonOrgMemberPriceCents) && <Text><strong>Cost:</strong> Free</Text>}
           </>
         )}
       </Stack>

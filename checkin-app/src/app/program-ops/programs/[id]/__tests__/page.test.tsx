@@ -3,9 +3,11 @@ jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- jest.mock factories run hoisted, before imports exist
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
+jest.mock("@mantine/modals", () => ({ ...jest.requireActual("@mantine/modals"), modals: { openConfirmModal: jest.fn() } }));
 
 import { act, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
+import { modals } from "@mantine/modals";
 import { jsonBody } from "@/test-helpers/jsonBody";
 import { renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
 import ProgramDetailsPage from "../page";
@@ -242,7 +244,7 @@ describe("ProgramDetailsPage", () => {
 
   it("shows a save's price-sync warning and sale-reopened notice until dismissed, instead of plain Saved", async () => {
     setSession({ id: 1, isSysadmin: true });
-    const warning = "Program saved, but the Shopify price is out of date — admins have been emailed. Set the price by hand in Shopify on both the public and reserved-seat products.";
+    const warning = "Program saved, but the Shopify price is out of date — the sysadmin list has been emailed. Set the price by hand in Shopify on both the public and reserved-seat products.";
     const notice = "Sale reopened. The public store product stays hidden: re-list it in Shopify by hand if it should sell again.";
     jest.mocked(notifications.show).mockClear();
     routedFetch([
@@ -386,6 +388,75 @@ describe("ProgramDetailsPage", () => {
         expect.objectContaining({ method: "DELETE", body: JSON.stringify({ participantId: 201 }) }),
       ),
     );
+  });
+
+  describe("a volunteer whose background check isn't current", () => {
+    const warning = { error: "This person isn't current on their background check.", code: "CHECK_ACKNOWLEDGEMENT_REQUIRED" };
+    // Answers the warning until the request carries the acknowledgement.
+    const warnUntilAcknowledged = (method: string) => ({
+      url: "/api/programs/1/volunteers",
+      method,
+      result: () => {
+        const calls = (global.fetch as jest.Mock).mock.calls.filter(([u, i]) => String(u).includes("/volunteers") && (i as RequestInit | undefined)?.method === method);
+        const body = JSON.parse((calls[calls.length - 1][1] as RequestInit).body as string);
+        return body.acknowledgeCheck ? { ok: true, body: {} } : { ok: false, status: 409, body: warning };
+      },
+    });
+    const bodiesSent = (fetchMock: jest.Mock, method: string) => fetchMock.mock.calls
+      .filter(([u, i]) => String(u).includes("/volunteers") && (i as RequestInit | undefined)?.method === method)
+      .map(([, i]) => JSON.parse((i as RequestInit).body as string));
+
+    beforeEach(() => { jest.mocked(modals.openConfirmModal).mockClear(); jest.mocked(notifications.show).mockClear(); });
+
+    it("warns on add, and adds with the acknowledgement on Got it", async () => {
+      setSession({ id: 1, isSysadmin: true });
+      const fetchMock = routedFetch([
+        { url: "/api/programs/1/eligible-participants", method: "GET", result: { ok: true, body: { members: [{ id: 555, name: "Wendy West", ageWarning: null }] } } },
+        warnUntilAcknowledged("POST"),
+        { url: "/api/programs/1", method: "GET", result: { ok: true, body: programData } },
+      ]);
+      renderPage();
+      await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+      fireEvent.click(screen.getByRole("tab", { name: "Roster" }));
+      fireEvent.change((await screen.findAllByPlaceholderText("Start typing to search..."))[0], { target: { value: "Wendy" } });
+      fireEvent.click(await screen.findByText("Wendy West"));
+      fireEvent.click(screen.getAllByRole("button", { name: "Add" })[0]);
+
+      await waitFor(() => expect(modals.openConfirmModal).toHaveBeenCalledTimes(1));
+      const ack = jest.mocked(modals.openConfirmModal).mock.calls[0][0];
+      expect(ack.title).toBe("Wendy West isn't current on their background check");
+      expect(ack.labels).toEqual({ confirm: "Got it", cancel: "Cancel" });
+      expect(notifications.show).not.toHaveBeenCalled();
+      expect(screen.getByDisplayValue("Wendy West")).toBeInTheDocument();
+
+      await act(async () => { await ack.onConfirm?.(); });
+
+      expect(bodiesSent(fetchMock, "POST")).toEqual([{ participantId: 555 }, { participantId: 555, acknowledgeCheck: true }]);
+      expect(screen.queryByDisplayValue("Wendy West")).not.toBeInTheDocument();
+      expect(notifications.show).not.toHaveBeenCalled();
+    });
+
+    it("warns on making core, and saves with the acknowledgement on Got it", async () => {
+      setSession({ id: 1, isSysadmin: true });
+      const plain = { ...programData, volunteers: [{ ...programData.volunteers[0], isCore: false }] };
+      const fetchMock = routedFetch([
+        warnUntilAcknowledged("PATCH"),
+        { url: "/api/programs/1", method: "GET", result: { ok: true, body: plain } },
+      ]);
+      renderPage();
+      await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+      fireEvent.click(screen.getByRole("tab", { name: "Roster" }));
+      fireEvent.click(await screen.findByLabelText("Core Volunteer"));
+
+      await waitFor(() => expect(modals.openConfirmModal).toHaveBeenCalledTimes(1));
+      const ack = jest.mocked(modals.openConfirmModal).mock.calls[0][0];
+      expect(ack.title).toBe("Vera Volunteer isn't current on their background check");
+
+      await act(async () => { await ack.onConfirm?.(); });
+
+      expect(bodiesSent(fetchMock, "PATCH")).toEqual([{ participantId: 201, isCore: true }, { participantId: 201, isCore: true, acknowledgeCheck: true }]);
+      expect(notifications.show).not.toHaveBeenCalled();
+    });
   });
 
   it("keeps the volunteer selection when the add request fails", async () => {
@@ -1035,7 +1106,8 @@ describe("a load that lands while the Board is editing", () => {
       { url: "/api/programs/1/eligible-participants", result: { ok: true, body: { members: [{ id: 555, name: "Wendy West", ageWarning: null }] } } },
       { url: "/api/programs/1/volunteers", method: "POST", result: { ok: true, body: {} } },
       { url: "/api/programs/1", method: "PATCH", result: { ok: true, body: {} } },
-      { url: "/api/programs/1", method: "GET", result: () => { reads += 1; return { ok: true, body: programData }; } },
+      // Every read after the first answers changed data, so only the edited form's guard keeps the typing.
+      { url: "/api/programs/1", method: "GET", result: () => { reads += 1; return { ok: true, body: reads === 1 ? programData : { ...programData, maxParticipants: 21, shopifyProductId: "80000000001" } }; } },
     ]);
     renderPage();
     await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
@@ -1050,8 +1122,36 @@ describe("a load that lands while the Board is editing", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "General" }));
     expect(screen.getByLabelText("Off-Sale Date")).toHaveValue("2026-01-03");
+    expect(screen.getByLabelText("Max Participants (Optional)")).toHaveValue("20");
+    // The unedited Shopify form takes the late read.
+    expect(screen.getByLabelText("Product ID (optional)")).toHaveValue("80000000001");
     fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
     await waitFor(() => expect(patchBody(fetchMock)).toEqual(expect.objectContaining({ offSaleAt: "2026-01-03" })));
+  });
+
+  it("keeps typed Shopify identifiers when a re-read with changed data answers after them", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    let reads = 0;
+    routedFetch([
+      { url: "/api/programs/1/eligible-participants", result: { ok: true, body: { members: [{ id: 555, name: "Wendy West", ageWarning: null }] } } },
+      { url: "/api/programs/1/volunteers", method: "POST", result: { ok: true, body: {} } },
+      { url: "/api/programs/1", method: "GET", result: () => { reads += 1; return { ok: true, body: reads === 1 ? programData : { ...programData, maxParticipants: 21, shopifyProductId: "80000000001" } }; } },
+    ]);
+    renderPage();
+    await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+    fireEvent.change(screen.getByLabelText("Product ID (optional)"), { target: { value: "80000000999" } });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Roster" }));
+    fireEvent.change((await screen.findAllByPlaceholderText("Start typing to search..."))[0], { target: { value: "Wendy" } });
+    fireEvent.click(await screen.findByText("Wendy West"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Add" })[0]);
+    await waitFor(() => expect(reads).toBe(3));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    fireEvent.click(screen.getByRole("tab", { name: "General" }));
+    expect(screen.getByLabelText("Product ID (optional)")).toHaveValue("80000000999");
+    // The unedited general form takes the late read.
+    expect(screen.getByLabelText("Max Participants (Optional)")).toHaveValue("21");
   });
 
   it("keeps the newer read when an older one answers last", async () => {

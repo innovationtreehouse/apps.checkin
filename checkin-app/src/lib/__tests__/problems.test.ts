@@ -6,10 +6,23 @@ import { getCronJobStatuses } from "@/lib/cronRuns";
 import type { TemplateCtx } from "@/lib/email-templates/registry";
 import { sendTemplated } from "@/lib/email-templates/send";
 import prisma from "@/lib/prisma";
-import { getProblems, LIBRARY_DB_VARS, retryProblem, sendProblemsDigest } from "../problems";
+import { upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
+import { dismissProblem, getProblems, LIBRARY_DB_VARS, retryProblem, sendProblemsDigest, SHOPIFY_READ_STALE_AFTER_MS, UNPAID_PAYOUT_LINES_MAX, UPCOMING_LAPSES_HREF } from "../problems";
 
+// Model objects made on first use and open to assignment, $transaction included, which the shared mock does not take.
+jest.mock("@/lib/prisma", () => ({
+    __esModule: true,
+    default: new Proxy<Record<string | symbol, unknown>>({}, {
+        get: (models, key) => (models[key] ??= {}),
+        set: (models, key, value) => {
+            models[key] = value;
+            return true;
+        },
+    }),
+}));
 jest.mock("@/lib/cronRuns", () => ({ getCronJobStatuses: jest.fn() }));
 jest.mock("@/lib/email-templates/send", () => ({ sendTemplated: jest.fn() }));
+jest.mock("@/lib/logger", () => ({ ...jest.requireActual("@/lib/logger"), logBackendError: jest.fn() }));
 jest.mock("@checkin/receipt", () => ({ stuckItems: jest.fn(), problemNotices: jest.fn(), retryStuckItem: jest.fn() }));
 jest.mock("@checkin/expense", () => ({ stuckItems: jest.fn(), retryStuckItem: jest.fn() }));
 jest.mock("@checkin/bulk-donation", () => ({ stuckItems: jest.fn(), retryStuckItem: jest.fn(), getOrgId: jest.fn(), manualInKindService: { loadInventory: jest.fn() } }));
@@ -17,6 +30,8 @@ jest.mock("@checkin/workflow-mapping", () => ({ stuckItems: jest.fn(), problemNo
 jest.mock("@checkin/local-inventory", () => ({ stuckItems: jest.fn(), retryStuckItem: jest.fn() }));
 jest.mock("@/lib/finance/postingRuns", () => ({ currentPostingWarnings: jest.fn() }));
 jest.mock("@/lib/membership/positionCheck", () => ({ checkEmailStuckItems: jest.fn(), retryCheckEmail: jest.fn() }));
+jest.mock("@/lib/shopifyRead/client", () => ({ scheduledReadState: jest.fn(), unpaidPayoutsPastRereadWindow: jest.fn(), PAYOUT_REREAD_WINDOW_DAYS: 30 }));
+jest.mock("@/lib/appSettings", () => ({ resolveDisplayTimezone: jest.fn(), orgToday: jest.fn() }));
 
 const receipt = jest.requireMock<{ stuckItems: jest.Mock; problemNotices: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/receipt");
 const expense = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/expense");
@@ -25,11 +40,25 @@ const mapping = jest.requireMock<{ stuckItems: jest.Mock; problemNotices: jest.M
 const inventory = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/local-inventory");
 const { currentPostingWarnings } = jest.requireMock<{ currentPostingWarnings: jest.Mock }>("@/lib/finance/postingRuns");
 const positionCheck = jest.requireMock<{ checkEmailStuckItems: jest.Mock; retryCheckEmail: jest.Mock }>("@/lib/membership/positionCheck");
+const { scheduledReadState, unpaidPayoutsPastRereadWindow } = jest.requireMock<{ scheduledReadState: jest.Mock; unpaidPayoutsPastRereadWindow: jest.Mock }>("@/lib/shopifyRead/client");
+const { resolveDisplayTimezone, orgToday } = jest.requireMock<{ resolveDisplayTimezone: jest.Mock; orgToday: jest.Mock }>("@/lib/appSettings");
 
 const NOW = new Date("2026-11-08T08:00:00Z");
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3600_000);
 const findSettings = jest.fn();
 const countEmailFailures = jest.fn();
+type Dismissal = { library: string; step: string; itemId: string; failedAt: Date; dismissedById: number };
+let dismissals: Dismissal[] = [];
+type Wanted = { library: string; step: string; itemId: string; failedAt: Date };
+const findDismissals = jest.fn().mockImplementation(async ({ where }: { where: { OR: Wanted[] } }) =>
+    dismissals.filter((d) => where.OR.some((w) => w.library === d.library && w.step === d.step && w.itemId === d.itemId && w.failedAt.getTime() === d.failedAt.getTime())));
+const createDismissals = jest.fn().mockImplementation(async ({ data }: { data: Dismissal[] }) => {
+    const fresh = data.filter((d) => !dismissals.some((e) => e.library === d.library && e.step === d.step && e.itemId === d.itemId && e.failedAt.getTime() === d.failedAt.getTime()));
+    dismissals.push(...fresh);
+    return { count: fresh.length };
+});
+const auditCreate = jest.fn();
+const tx = { problemDismissal: { createMany: createDismissals }, auditLog: { create: auditCreate } };
 const digestCtx = () => jest.mocked(sendTemplated).mock.calls[0][2] as TemplateCtx<"ops.problemsDigest">;
 
 beforeEach(() => {
@@ -41,13 +70,21 @@ beforeEach(() => {
     mapping.problemNotices.mockResolvedValue([]);
     prisma.boardSettings.findUnique = findSettings;
     prisma.integrationErrorLog.count = countEmailFailures;
+    dismissals = [];
+    prisma.problemDismissal.findMany = findDismissals;
+    auditCreate.mockResolvedValue({});
+    prisma.$transaction = jest.fn().mockImplementation(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx));
     prisma.orgMembershipProcess.findMany = jest.fn().mockResolvedValue([]);
+    prisma.clearanceStepFailure.findMany = jest.fn().mockResolvedValue([]);
     countEmailFailures.mockResolvedValue(0);
-    findSettings.mockResolvedValue({ alertEmailAddress: "alerts@example.org", boardEmailAddress: "board@example.org" });
+    findSettings.mockResolvedValue({ financeAlertEmailAddress: "finance@example.org", sysadminEmailAddress: "sysadmins@example.org", boardEmailAddress: "board@example.org" });
     jest.mocked(getCronJobStatuses).mockResolvedValue([{ job: "nightly", lastSuccessAt: hoursAgo(1), stale: false }]);
     jest.mocked(sendTemplated).mockResolvedValue(true);
     currentPostingWarnings.mockResolvedValue([]);
     positionCheck.checkEmailStuckItems.mockResolvedValue([]);
+    scheduledReadState.mockResolvedValue(null);
+    unpaidPayoutsPastRereadWindow.mockResolvedValue([]);
+    resolveDisplayTimezone.mockResolvedValue("America/Chicago");
 });
 
 afterAll(() => {
@@ -120,6 +157,20 @@ describe("retryProblem", () => {
         });
     });
 
+    it("sends a stuck clearance step to its own retry, and a stuck settle to the settle's", async () => {
+        const failedAt = hoursAgo(3);
+        prisma.clearanceStepFailure.findUnique = jest.fn().mockResolvedValue({ id: 1, failedAt, process: { shopifyOrderId: "77", orgMembership: { householdId: 4 } } });
+        const cleared = jest.fn().mockResolvedValue({ count: 1 });
+        prisma.clearanceStepFailure.deleteMany = cleared;
+
+        await retryProblem({ library: "membership", step: "person agreement trigger", id: "12" }, BY);
+        expect(cleared).toHaveBeenCalledWith({ where: { id: 1 } });
+
+        prisma.orgMembershipProcess.findFirst = jest.fn().mockResolvedValue(null);
+        await expect(retryProblem({ library: "membership", step: "background-check settle", id: "12" }, BY)).rejects.toMatchObject({ status: 404 });
+        expect(cleared).toHaveBeenCalledTimes(1);
+    });
+
     it("hands the receipt library who pressed Retry", async () => {
         await retryProblem({ library: "receipt", step: "mail message", id: "7" }, BY);
 
@@ -143,15 +194,70 @@ describe("retryProblem", () => {
     });
 });
 
+describe("dismissProblem", () => {
+    const BY = { userId: 5 };
+    const stuck = (failedAt: Date) => [{ id: "e1", step: "intake", href: null, failedAt }];
+
+    it("takes a listed item off the list, recording its failure time and who dismissed it, audited in the same transaction", async () => {
+        expense.stuckItems.mockResolvedValue(stuck(hoursAgo(30)));
+        await dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY);
+        expect(dismissals).toEqual([{ library: "expense", step: "intake", itemId: "e1", failedAt: hoursAgo(30), dismissedById: 5 }]);
+        expect(auditCreate).toHaveBeenCalledTimes(1);
+        expect(auditCreate.mock.calls[0][0].data).toEqual({
+            actorId: 5,
+            actorSystem: null,
+            action: "CREATE",
+            tableName: "PROBLEM_DISMISS",
+            affectedEntityId: 0,
+            newData: { library: "expense", step: "intake", id: "e1" },
+        });
+        expect((await getProblems()).items).toEqual([]);
+    });
+
+    it("answers 404 with no audit row when a concurrent press dismissed it first", async () => {
+        expense.stuckItems.mockResolvedValue(stuck(hoursAgo(30)));
+        findDismissals.mockResolvedValueOnce([]);
+        dismissals.push({ library: "expense", step: "intake", itemId: "e1", failedAt: hoursAgo(30), dismissedById: 7 });
+        await expect(dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY)).rejects.toMatchObject({ status: 404 });
+        expect(auditCreate).not.toHaveBeenCalled();
+    });
+
+    it("lists the item again once it fails again later", async () => {
+        expense.stuckItems.mockResolvedValue(stuck(hoursAgo(30)));
+        await dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY);
+        expense.stuckItems.mockResolvedValue(stuck(hoursAgo(2)));
+        expect((await getProblems()).items).toEqual([expect.objectContaining({ library: "expense", id: "e1", failedAt: hoursAgo(2) })]);
+    });
+
+    it("answers 404 for an item not listed, an already dismissed one, or a library not on the list", async () => {
+        expense.stuckItems.mockResolvedValue(stuck(hoursAgo(30)));
+        await expect(dismissProblem({ library: "expense", step: "intake", id: "e2" }, BY)).rejects.toMatchObject({ status: 404 });
+        await expect(dismissProblem({ library: "expense", step: "QuickBooks posting", id: "e1" }, BY)).rejects.toMatchObject({ status: 404 });
+        await dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY);
+        await expect(dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY)).rejects.toMatchObject({ status: 404 });
+        await expect(dismissProblem({ library: "nowhere", step: "intake", id: "e1" }, BY)).rejects.toMatchObject({ status: 404 });
+        expect(dismissals).toHaveLength(1);
+    });
+
+    it("keeps a dismissed item out of the daily email", async () => {
+        expense.stuckItems.mockResolvedValue(stuck(hoursAgo(30)));
+        await dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY);
+        await sendProblemsDigest(NOW);
+        expect(sendTemplated).not.toHaveBeenCalled();
+    });
+});
+
 describe("getProblems", () => {
     it("lists every library's stuck items, oldest first, each named by its library", async () => {
         expense.stuckItems.mockResolvedValue([{ id: "e1", step: "QuickBooks posting", href: null, failedAt: hoursAgo(5) }]);
         mapping.stuckItems.mockResolvedValue([{ id: "r1", step: "apply", href: null, failedAt: hoursAgo(50) }]);
         positionCheck.checkEmailStuckItems.mockResolvedValue([{ id: "9", step: "check email", href: "/membership-ops/roles", failedAt: hoursAgo(2) }]);
+        prisma.clearanceStepFailure.findMany = jest.fn().mockResolvedValue([{ processId: 31, step: "PERSON_BG_TRIGGER", failedAt: hoursAgo(4), process: { orgMembership: { householdId: 8 } } }]);
 
         const { items, unread, notices } = await getProblems();
 
-        expect(items.map((i) => [i.library, i.id])).toEqual([["workflow mapping", "r1"], ["expense", "e1"], ["background check", "9"]]);
+        expect(items.map((i) => [i.library, i.id])).toEqual([["workflow mapping", "r1"], ["expense", "e1"], ["membership", "31"], ["background check", "9"]]);
+        expect(items[2]).toMatchObject({ step: "person background-check trigger", href: "/membership-ops/households/8" });
         expect(items[1]).toMatchObject({ step: "QuickBooks posting" });
         expect(unread).toEqual([]);
         expect(notices).toEqual([]);
@@ -213,11 +319,185 @@ describe("getProblems", () => {
     });
 });
 
+describe("the Shopify reader's line", () => {
+    const PAYMENTS = "/finance-ops/payments";
+    const readerLines = async () => (await getProblems(NOW)).notices.filter((n) => n.href === PAYMENTS);
+
+    it("has no line while the mirror is not configured", async () => {
+        scheduledReadState.mockResolvedValue(null);
+        expect(await readerLines()).toEqual([]);
+    });
+
+    it("has no line after a fresh completed scheduled read", async () => {
+        scheduledReadState.mockResolvedValue({ latestStatus: "COMPLETED", lastCompletedAt: hoursAgo(3) });
+        expect(await readerLines()).toEqual([]);
+    });
+
+    it("has no line at exactly the staleness threshold", async () => {
+        scheduledReadState.mockResolvedValue({ latestStatus: "COMPLETED", lastCompletedAt: new Date(NOW.getTime() - SHOPIFY_READ_STALE_AFTER_MS) });
+        expect(await readerLines()).toEqual([]);
+    });
+
+    it("lists the store copy's age once the last completed read is past the threshold", async () => {
+        scheduledReadState.mockResolvedValue({ latestStatus: "COMPLETED", lastCompletedAt: hoursAgo(30.5) });
+        expect(await readerLines()).toEqual([{ text: "Shopify store copy is 30 hours old", href: PAYMENTS }]);
+    });
+
+    it.each([["FAILED", "failed"], ["ABANDONED", "abandoned"]])("lists a latest scheduled read that ended %s, with no error text", async (status, word) => {
+        scheduledReadState.mockResolvedValue({ latestStatus: status, lastCompletedAt: hoursAgo(3) });
+        expect(await readerLines()).toEqual([{ text: `Shopify read failed: ${word}`, href: PAYMENTS }]);
+    });
+
+    it("lists a reader that has never completed a scheduled read", async () => {
+        scheduledReadState.mockResolvedValue({ latestStatus: null, lastCompletedAt: null });
+        expect(await readerLines()).toEqual([{ text: "Shopify store copy has never been read", href: PAYMENTS }]);
+    });
+
+    it("names the reader as unread when its runs cannot be read", async () => {
+        jest.spyOn(console, "error").mockImplementation(() => undefined);
+        scheduledReadState.mockRejectedValue(new Error("db down"));
+        expect(await getProblems(NOW)).toMatchObject({ unread: ["Shopify reader"], notices: [] });
+    });
+
+    it("reaches the daily email", async () => {
+        scheduledReadState.mockResolvedValue({ latestStatus: "FAILED", lastCompletedAt: hoursAgo(3) });
+
+        await sendProblemsDigest(NOW);
+
+        expect(digestCtx().items).toContain("Shopify read failed: failed");
+    });
+});
+
+describe("the unpaid Shopify payouts line", () => {
+    const PAYOUTS = "/income/payouts";
+    const payoutLines = async () => (await getProblems(NOW)).notices.filter((n) => n.href === PAYOUTS);
+    const payout = (gid: string, issuedAt: string, status: string) => ({ payoutGid: gid, issuedAt: new Date(issuedAt), status, netCents: 100, currency: "USD", source: null });
+
+    it("asks for the payouts as of the run's own time", async () => {
+        await getProblems(NOW);
+        expect(unpaidPayoutsPastRereadWindow).toHaveBeenCalledWith(NOW);
+    });
+
+    it("has no line when every payout is paid or still within the re-read window", async () => {
+        expect(await payoutLines()).toEqual([]);
+    });
+
+    it("lists each unpaid payout by its issue date and status, with no error text", async () => {
+        unpaidPayoutsPastRereadWindow.mockResolvedValue([payout("p1", "2026-10-01T18:00:00Z", "IN_TRANSIT"), payout("p2", "2026-10-03T18:00:00Z", "SCHEDULED")]);
+        expect(await payoutLines()).toEqual([
+            { text: "Shopify payout of Oct 1, 2026 still in transit after 30 days", href: PAYOUTS },
+            { text: "Shopify payout of Oct 3, 2026 still scheduled after 30 days", href: PAYOUTS },
+        ]);
+    });
+
+    it("dates each payout in the org's configured zone", async () => {
+        resolveDisplayTimezone.mockResolvedValue("Asia/Tokyo");
+        unpaidPayoutsPastRereadWindow.mockResolvedValue([payout("p1", "2026-10-01T18:00:00Z", "IN_TRANSIT")]);
+        expect(await payoutLines()).toEqual([{ text: "Shopify payout of Oct 2, 2026 still in transit after 30 days", href: PAYOUTS }]);
+    });
+
+    it("says so when a payout has no status", async () => {
+        unpaidPayoutsPastRereadWindow.mockResolvedValue([payout("p1", "2026-10-01T18:00:00Z", "")]);
+        expect(await payoutLines()).toEqual([{ text: "Shopify payout of Oct 1, 2026 still with no status after 30 days", href: PAYOUTS }]);
+    });
+
+    it(`gives one count line naming the oldest when more than ${UNPAID_PAYOUT_LINES_MAX} are unpaid`, async () => {
+        const many = Array.from({ length: UNPAID_PAYOUT_LINES_MAX + 1 }, (_, i) => payout(`p${i}`, `2026-09-${String(i + 10)}T18:00:00Z`, "IN_TRANSIT"));
+        unpaidPayoutsPastRereadWindow.mockResolvedValue(many);
+        expect(await payoutLines()).toEqual([{ text: `${many.length} Shopify payouts still not paid after 30 days, oldest Sep 10, 2026`, href: PAYOUTS }]);
+    });
+
+    it("names the payouts as unread when they cannot be read", async () => {
+        jest.spyOn(console, "error").mockImplementation(() => undefined);
+        unpaidPayoutsPastRereadWindow.mockRejectedValue(new Error("db down"));
+        expect(await getProblems(NOW)).toMatchObject({ unread: ["Shopify payouts"], notices: [] });
+    });
+
+    it("reaches the daily email", async () => {
+        unpaidPayoutsPastRereadWindow.mockResolvedValue([payout("p1", "2026-10-01T18:00:00Z", "IN_TRANSIT")]);
+
+        await sendProblemsDigest(NOW);
+
+        expect(digestCtx().items).toContain("Shopify payout of Oct 1, 2026 still in transit after 30 days");
+    });
+});
+
+describe("the upcoming check lapses line", () => {
+    const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+    const lapseSettings = { orgMembershipYearBoundary: day("2000-09-01"), bgRecheckMonths: 24 };
+    const adult = { dateOfBirth: day("1980-01-01"), isDeclaredAdult: false };
+    const findPeople = jest.fn();
+    const lapseLines = async () => (await getProblems(NOW, { forPage: true })).notices.filter((n) => n.href === UPCOMING_LAPSES_HREF);
+
+    beforeEach(() => {
+        findSettings.mockResolvedValue(lapseSettings);
+        prisma.person.findMany = findPeople;
+        findPeople.mockResolvedValue([
+            { id: 1, name: "A", householdId: 10, ...adult, lastBackgroundCheck: day("2025-07-10") },
+            { id: 2, name: "B", householdId: 11, ...adult, lastBackgroundCheck: day("2025-08-31") },
+            { id: 3, name: "C", householdId: 12, ...adult, lastBackgroundCheck: day("2026-01-01") },
+        ]);
+    });
+
+    it("counts the adults the compliance page lists, linking to that list, with no names", async () => {
+        const today = day("2027-06-15");
+        orgToday.mockResolvedValue(today);
+        const view = await upcomingCheckLapses(lapseSettings, today);
+
+        expect(view.policySet && view.people.length).toBe(2);
+        expect(await lapseLines()).toEqual([{ text: "2 adults' background checks lapse before Sep 1, 2027", href: UPCOMING_LAPSES_HREF }]);
+    });
+
+    it("reads one adult in the singular", async () => {
+        orgToday.mockResolvedValue(day("2027-06-15"));
+        findPeople.mockResolvedValue([{ id: 1, name: "A", householdId: 10, ...adult, lastBackgroundCheck: day("2025-07-10") }]);
+        expect((await lapseLines())[0]?.text).toBe("1 adult's background check lapses before Sep 1, 2027");
+    });
+
+    it("shows from exactly three months before the boundary", async () => {
+        orgToday.mockResolvedValue(day("2027-06-01"));
+        expect(await lapseLines()).toHaveLength(1);
+    });
+
+    it("shows nothing the day before the window opens, without reading anyone", async () => {
+        orgToday.mockResolvedValue(day("2027-05-31"));
+        expect(await lapseLines()).toEqual([]);
+        expect(findPeople).not.toHaveBeenCalled();
+    });
+
+    it("shows nothing on the boundary day, when the next boundary is a year out", async () => {
+        orgToday.mockResolvedValue(day("2027-09-01"));
+        expect(await lapseLines()).toEqual([]);
+    });
+
+    it("shows nothing while the recheck window or the boundary is unset", async () => {
+        orgToday.mockResolvedValue(day("2027-06-15"));
+        findSettings.mockResolvedValue({ ...lapseSettings, bgRecheckMonths: 0 });
+        expect(await lapseLines()).toEqual([]);
+        findSettings.mockResolvedValue({ ...lapseSettings, orgMembershipYearBoundary: null });
+        expect(await lapseLines()).toEqual([]);
+    });
+
+    it("shows nothing when no check lapses before the boundary", async () => {
+        orgToday.mockResolvedValue(day("2027-06-15"));
+        findPeople.mockResolvedValue([]);
+        expect(await lapseLines()).toEqual([]);
+    });
+
+    it("never reaches the daily email", async () => {
+        orgToday.mockResolvedValue(day("2027-06-15"));
+        expect((await getProblems(NOW)).notices).toEqual([]);
+        await sendProblemsDigest(NOW);
+        expect(findPeople).not.toHaveBeenCalled();
+        expect(sendTemplated).not.toHaveBeenCalled();
+    });
+});
+
 describe("sendProblemsDigest", () => {
     it("emails the calling run's own failures, which no run record holds yet", async () => {
         await sendProblemsDigest(NOW, ["Nightly close could not check out visit 7, person 3"]);
 
-        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["alerts@example.org"]);
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
         expect(digestCtx().items).toBe("Nightly close could not check out visit 7, person 3");
     });
 
@@ -252,7 +532,7 @@ describe("sendProblemsDigest", () => {
         const [key, to] = jest.mocked(sendTemplated).mock.calls[0];
         const ctx = digestCtx();
         expect(key).toBe("ops.problemsDigest");
-        expect(to).toBe("alerts@example.org");
+        expect(to).toBe("sysadmins@example.org");
         expect(ctx.count).toBe("1");
         expect(ctx.items).toContain("old");
         expect(ctx.items).not.toContain("new");
@@ -263,7 +543,7 @@ describe("sendProblemsDigest", () => {
 
         await sendProblemsDigest(NOW);
 
-        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["alerts@example.org"]);
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
         expect(digestCtx().items).toBe("Receipt reading failed 3 times in the last day");
         expect(jest.mocked(sendTemplated).mock.calls).toHaveLength(1);
     });
@@ -273,7 +553,7 @@ describe("sendProblemsDigest", () => {
 
         await sendProblemsDigest(NOW);
 
-        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["alerts@example.org"]);
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
         expect(digestCtx().items).toBe("Emails failed to send: 1 in the last day");
     });
 
@@ -284,7 +564,7 @@ describe("sendProblemsDigest", () => {
 
         await sendProblemsDigest(NOW);
 
-        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["alerts@example.org"]);
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
         expect(digestCtx().items).toBe("Could not read the stuck items in gifts.\nFailed email sends could not be counted.");
     });
 
@@ -293,7 +573,7 @@ describe("sendProblemsDigest", () => {
 
         await sendProblemsDigest(NOW);
 
-        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["alerts@example.org", "board@example.org"]);
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
     });
 
     it("counts a job that has not run on time", async () => {
@@ -312,7 +592,7 @@ describe("sendProblemsDigest", () => {
 
         await sendProblemsDigest(NOW);
 
-        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["alerts@example.org"]);
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
         expect(digestCtx().items).toMatch(/^Scheduled job reconcile-shopify: last run reported failures, /);
         expect(digestCtx().items).not.toContain("item(s) failed");
     });
@@ -325,6 +605,15 @@ describe("sendProblemsDigest", () => {
         await sendProblemsDigest(NOW);
 
         expect(digestCtx().items).toMatch(/^Scheduled job new-job: last run reported failures, /);
+    });
+
+    it("gives a late job's last run in the org's configured zone", async () => {
+        resolveDisplayTimezone.mockResolvedValue("Asia/Tokyo");
+        jest.mocked(getCronJobStatuses).mockResolvedValue([{ job: "nightly", lastSuccessAt: hoursAgo(72), stale: true }]);
+
+        await sendProblemsDigest(NOW);
+
+        expect(digestCtx().items).toMatch(/^Scheduled job nightly: last ran Nov 5, 2026, 5:00\sPM$/);
     });
 
     it("sends nothing for a job once a later run is clean", async () => {
@@ -344,8 +633,8 @@ describe("sendProblemsDigest", () => {
         expect(digestCtx().items).toMatch(/^Scheduled job nightly: last ran /);
     });
 
-    it("an unset address sends nothing, with no fallback", async () => {
-        findSettings.mockResolvedValue({ alertEmailAddress: " ", boardEmailAddress: null });
+    it("an unset list sends nothing, with no fallback to another list", async () => {
+        findSettings.mockResolvedValue({ financeAlertEmailAddress: "finance@example.org", sysadminEmailAddress: " ", boardEmailAddress: null });
         expense.stuckItems.mockResolvedValue([{ id: "e1", step: "intake", href: null, failedAt: hoursAgo(20 * 24) }]);
 
         await sendProblemsDigest(NOW);
@@ -355,8 +644,17 @@ describe("sendProblemsDigest", () => {
 
     it("never throws", async () => {
         const logged = jest.spyOn(console, "error").mockImplementation(() => undefined);
-        findSettings.mockRejectedValue(new Error("db down"));
+        jest.mocked(getCronJobStatuses).mockRejectedValue(new Error("db down"));
         await expect(sendProblemsDigest(NOW)).resolves.toBeUndefined();
         expect(logged).toHaveBeenCalledWith("[problems] daily email failed:", expect.any(Error));
+    });
+
+    it("never throws when the list read fails", async () => {
+        const logged = jest.spyOn(console, "error").mockImplementation(() => undefined);
+        findSettings.mockRejectedValue(new Error("db down"));
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "intake", href: null, failedAt: hoursAgo(20 * 24) }]);
+        await expect(sendProblemsDigest(NOW)).resolves.toBeUndefined();
+        expect(sendTemplated).not.toHaveBeenCalled();
+        expect(logged).toHaveBeenCalledWith("emailList sysadmin ops.problemsDigest failed:", expect.any(Error));
     });
 });

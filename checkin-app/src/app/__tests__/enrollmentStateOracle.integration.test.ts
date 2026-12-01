@@ -52,6 +52,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
                 name: 'Oracle Self',
                 email: `self-${TAG}@example.com`,
                 dateOfBirth: new Date(Date.now() - (30 * 31556952000)),
+                isHouseholdLead: true,
                 household: { create: { name: 'HH', ...WITH_EMERGENCY_CONTACT } },
             },
         });

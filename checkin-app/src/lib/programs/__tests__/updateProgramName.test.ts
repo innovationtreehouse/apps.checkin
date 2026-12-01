@@ -12,7 +12,7 @@ jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn() } }));
 jest.mock('@/lib/programAnnounce', () => ({ maybeAnnounceOnOpen: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/shopify/stock', () => ({ STOCK_BOOKKEEPING_RESET: {} }));
-jest.mock('@/lib/emailRecipients', () => ({ emailBoardMembers: jest.fn() }));
+jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/household/archiveGuard', () => ({ lockLiveHouseholdsOf: jest.fn().mockResolvedValue(undefined) }));
 
@@ -43,7 +43,7 @@ jest.mock('@/lib/prisma', () => ({
         $transaction: (fn: (t: unknown) => unknown) => fn(tx),
         auditLog: { create: jest.fn().mockResolvedValue({}) },
         programParticipant: { findMany: jest.fn().mockResolvedValue([]) },
-        person: { findUnique: jest.fn().mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: true, householdId: 3 }) },
+        person: { findUnique: jest.fn().mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: true, householdId: 3, email: 'lead@example.com' }) },
     },
 }));
 
@@ -126,8 +126,8 @@ describe('updateProgram post-commit checks', () => {
         prisma.programParticipant.findMany.mockResolvedValueOnce([
             { status: 'ACTIVE', person: { name: 'Kid', dateOfBirth: new Date('2020-01-01'), isDeclaredAdult: false } },
         ]);
-        const { emailBoardMembers } = jest.requireMock('@/lib/emailRecipients');
+        const { emailList } = jest.requireMock('@/lib/emailRecipients');
         await updateProgram(program, { minAge: 10 }, actor);
-        expect(emailBoardMembers).not.toHaveBeenCalled();
+        expect(emailList).not.toHaveBeenCalled();
     });
 });

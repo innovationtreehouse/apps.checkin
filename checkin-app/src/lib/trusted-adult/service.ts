@@ -4,7 +4,7 @@ import { isLiveHousehold } from "@/lib/household/archived";
 import { ARCHIVED_HOUSEHOLD_REFUSAL, ArchivedHouseholdError, lockHouseholdRows, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { TRUSTED_ADULT_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { personActor, systemActor, type AuditActor } from "@/lib/auditActor";
-import { emailBoardMembers, emailHouseholdLeads } from "@/lib/emailRecipients";
+import { emailList, emailHouseholdLeads } from "@/lib/emailRecipients";
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
 import { trustedAdultConflictReason } from "@/lib/trusted-adult/conflict";
 import { recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
@@ -12,6 +12,7 @@ import { authorizedReview, expiringApprovals, isAuthorizedApproval } from "@/lib
 import { config } from "@/lib/config";
 import { validateContact } from "@/lib/trusted-adult/contact";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
+import { householdLeadsWhere } from "@/lib/household/leads";
 import type { DbClient, TxClient } from "@/lib/db-client";
 
 /**
@@ -956,19 +957,19 @@ export async function runExpirySweep(now: Date) {
 /** Actor must be a lead of the given household, and the household not archived. */
 export async function assertHouseholdLead(householdId: number, actorId: number) {
     const lead = await prisma.person.findFirst({
-        where: { id: actorId, householdId, isHouseholdLead: true },
+        where: { id: actorId, ...householdLeadsWhere(householdId) },
         select: { id: true },
     });
     if (!lead) throw new TrustedAdultError("forbidden", "You must be a lead of this household.");
     if (!(await isLiveHousehold(householdId))) throw new TrustedAdultError("wrong_phase", ARCHIVED_HOUSEHOLD_REFUSAL);
 }
 
-/** Email every board member that a trusted-adult review is waiting. */
+/** Email the Board list that a trusted-adult review is waiting. */
 async function notifyBoard(): Promise<void> {
-    await emailBoardMembers(
+    await emailList(
+        "board",
         "trustedAdult.boardReview",
         { actionLink: `${config.baseUrl()}/safety/trusted-adults` },
-        "Board trusted-adult ping failed:",
     );
 }
 

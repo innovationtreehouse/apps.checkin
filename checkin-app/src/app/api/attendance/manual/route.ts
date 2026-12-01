@@ -10,6 +10,7 @@ import { withinMaxDuration } from "@/lib/visitTimes";
 import { visitSubject } from "@/lib/visit/scope";
 import { appendPresenceEvent, PresenceClass } from "@/lib/presence/events";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
+import { createSignificance } from "@/lib/visit/significance";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
 
@@ -26,7 +27,6 @@ import { ServiceError } from "@checkin/component-kit";
 // — it is not a security or integrity boundary. Recurring-audit note: this is
 // not an IDOR and not a fabrication vuln; do not re-flag the arbitrary backdate.
 export const POST = withAuth({}, async (req, auth) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     try {
         const userId = auth.user.id;
         const body = await req.json();
@@ -128,7 +128,7 @@ export const POST = withAuth({}, async (req, auth) => {
                     tableName: "Visit",
                     affectedEntityId: created.id,
                     secondaryAffectedEntity: Number(subjectId),
-                    newData: { arrivedAt, departedAt, type: "manual_entry", ...overlapFlag(overlaps.closedIds) }
+                    newData: { arrivedAt, departedAt, type: "manual_entry", ...overlapFlag(overlaps.closedIds, createSignificance()) }
                 }
             });
             return { visit: created };

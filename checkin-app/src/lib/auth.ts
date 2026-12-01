@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { unstable_rethrow } from 'next/navigation';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth-options';
 import { getKioskPublicKeys, verifyKioskSignature } from './verify-kiosk';
 import { config, isStagingAccessAllowed } from './config';
 import { apiError } from './api-response';
+import { logBackendError } from './logger';
 import { isAcceptedSession } from './session/acceptedSession';
 import type { AuthenticatedUser, BusinessRole, AuthResult } from '@/types/auth';
 
@@ -124,9 +126,25 @@ export async function getOptionalSessionUser(req: Request): Promise<Authenticate
     return auth.type === 'session' ? auth.user : undefined;
 }
 
+export type SessionAuth = Extract<AuthResult, { type: 'session' }>;
+type RouteHandler<A, Ctx> = (req: NextRequest, auth: A, ctx: Ctx) => Promise<NextResponse>;
+type WrappedRoute<Ctx> = (req: Request, ctx?: Ctx) => Promise<NextResponse>;
+type SessionOnlyOptions = { roles?: BusinessRole[]; allowKiosk?: false };
+type KioskReadOptions = { roles?: BusinessRole[]; allowKiosk: true };
+type KioskReadArgs<Ctx> = [KioskReadOptions, RouteHandler<AuthResult, Ctx>];
+type WithAuthArgs<Ctx> = [SessionOnlyOptions, RouteHandler<SessionAuth, Ctx>] | KioskReadArgs<Ctx>;
+
+function isKioskRead<Ctx>(args: WithAuthArgs<Ctx>): args is KioskReadArgs<Ctx> {
+    return args[0].allowKiosk === true;
+}
+
 /**
  * Higher-order function for route handlers with auth.
  * `roles` uses the actual Prisma business role field names — no abstract groupings.
+ *
+ * Without `allowKiosk` the wrapper rejects every non-session caller, so the
+ * handler receives only a `SessionAuth`. With `allowKiosk: true` it also
+ * receives a kiosk read, and gets the full `AuthResult`.
  *
  * Example usage:
  *   export const GET = withAuth(
@@ -135,12 +153,16 @@ export async function getOptionalSessionUser(req: Request): Promise<Authenticate
  *   );
  */
 export function withAuth<Ctx = unknown>(
-    options: {
-        roles?: BusinessRole[];
-        allowKiosk?: boolean;
-    },
-    handler: (req: NextRequest, auth: AuthResult, ctx: Ctx) => Promise<NextResponse>
-) {
+    options: SessionOnlyOptions,
+    handler: RouteHandler<SessionAuth, Ctx>
+): WrappedRoute<Ctx>;
+export function withAuth<Ctx = unknown>(
+    options: KioskReadOptions,
+    handler: RouteHandler<AuthResult, Ctx>
+): WrappedRoute<Ctx>;
+export function withAuth<Ctx = unknown>(...args: WithAuthArgs<Ctx>): WrappedRoute<Ctx> {
+    const [options, handler] = args;
+    const kioskHandler = isKioskRead(args) ? args[1] : undefined;
     // Ctx is the Next.js route-handler context ({ params }). Forwarded so dynamic
     // routes can read their params; non-dynamic handlers (and unit tests that call
     // the route with just a request) simply omit it.
@@ -160,7 +182,7 @@ export function withAuth<Ctx = unknown>(
 
         // The kiosk signature is checked here over an empty body, so it only
         // authenticates a bodiless read: a kiosk write must verify its own body.
-        if (auth.type === 'kiosk' && (!options.allowKiosk || !['GET', 'HEAD'].includes(nreq.method))) {
+        if (auth.type === 'kiosk' && (!kioskHandler || !['GET', 'HEAD'].includes(nreq.method))) {
             return apiError('Forbidden', 403);
         }
 
@@ -172,6 +194,17 @@ export function withAuth<Ctx = unknown>(
             }
         }
 
-        return handler(nreq, auth, ctx as Ctx);
+        try {
+            if (auth.type === 'session') return await handler(nreq, auth, ctx as Ctx);
+            if (kioskHandler) return await kioskHandler(nreq, auth, ctx as Ctx);
+            return apiError('Forbidden', 403);
+        } catch (error) {
+            // Next's redirect()/notFound() and render bailouts are control flow, not failures.
+            unstable_rethrow(error);
+            const route = `${nreq.method} ${new URL(nreq.url).pathname}`;
+            console.error(`Route error (${route}):`, error);
+            await logBackendError(error, route);
+            return apiError('Internal Server Error', 500);
+        }
     };
 }

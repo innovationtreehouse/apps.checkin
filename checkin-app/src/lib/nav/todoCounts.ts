@@ -7,7 +7,7 @@ import { canReviewBackgroundChecks, reviewQueueCounts } from "@/lib/membership/r
 import { awaitingBgReview, openProcess, refundableApplication, SETTLES_ON_SIGNATURE } from "@/lib/membership/lifecycle";
 import { getLeadConflicts } from "@/lib/attendanceConflicts";
 import { pickAddress, validateAddress } from "@/lib/address";
-import { alertAddressCheck, getConfigHealth, openConfigIssues } from "@/lib/configHealth";
+import { emailAddressChecks, getConfigHealth, openConfigIssues, REQUIRED_EMAIL_SELECT } from "@/lib/configHealth";
 import { countUnhealthyCronJobs } from "@/lib/cronRuns";
 import { programCheckoutBrokenWhere } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
@@ -19,8 +19,10 @@ import { expiringApprovals } from "@/lib/trusted-adult/filters";
 import { buildingLink } from "@/lib/kioskSeen";
 import { collectLibraryCounts, type LibraryCounts } from "@/lib/navLibraryCounts";
 import { variantSlotYears } from "@/lib/programYear";
+import { orgToday } from "@/lib/appSettings";
 import { liveMembershipYear } from "@/lib/membership/renewal";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
+import { householdLeadsWhere } from "@/lib/household/leads";
 
 /**
  * Aggregate "things to do" counts for the left-nav badges. Every count is scoped
@@ -201,7 +203,7 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
     // From the DB, not the session claim, so a lead change applies at once.
     const [isLead, seesPayments] = await Promise.all([
         prisma.person.findFirst({
-            where: { id: user.id, householdId, isHouseholdLead: true },
+            where: { id: user.id, ...householdLeadsWhere(householdId) },
             select: { id: true },
         }).then((p) => p !== null),
         seesHouseholdPaymentStatus(user.id),
@@ -233,7 +235,7 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
         // page highlights the member box; this drives the nav badge count.
         isLead
             ? prisma.person.findMany({
-                  where: { householdId, isHouseholdLead: true, OR: [{ phone: null }, { phone: "" }] },
+                  where: { ...householdLeadsWhere(householdId), OR: [{ phone: null }, { phone: "" }] },
                   select: { id: true, name: true },
               })
             : Promise.resolve([]),
@@ -446,13 +448,14 @@ async function leadCounts(userId: number): Promise<TodoCounts["lead"]> {
 }
 
 /**
- * How many of the live year and the coming year have no variant row, counting a year
- * once when they are the same. With no boundary there is no year to ask about.
+ * How many of the live year and the coming year on `today`, an org calendar day, have
+ * no variant row, counting a year once when they are the same. With no boundary there
+ * is no year to ask about.
  */
-export async function variantYearsUnset(boundary: Date | null | undefined, now: Date): Promise<number> {
-    const live = liveMembershipYear(boundary, now);
+export async function variantYearsUnset(boundary: Date | null | undefined, today: Date): Promise<number> {
+    const live = liveMembershipYear(boundary, today);
     if (!boundary || live === null) return 0;
-    const years = [...new Set([live, variantSlotYears(boundary, now)[1]])];
+    const years = [...new Set([live, variantSlotYears(boundary, today)[1]])];
     const rows = await prisma.membershipYearVariant.findMany({
         where: { membershipYear: { in: years } },
         select: { membershipYear: true },
@@ -542,7 +545,7 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         // a null orgMembershipYearBoundary means the renewal cycle has no anchor date.
         prisma.boardSettings.findUnique({
             where: { id: 1 },
-            select: { volunteerFamilyDiscountCode: true, bgRecheckMonths: true, orgMembershipYearBoundary: true, alertEmailAddress: true },
+            select: { volunteerFamilyDiscountCode: true, bgRecheckMonths: true, orgMembershipYearBoundary: true, ...REQUIRED_EMAIL_SELECT },
         }),
         // Cron sweeps that stopped running, plus ones running but failing rows. The
         // schedule lives in a separate infra repo, so this is the app's only way to
@@ -550,15 +553,15 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         countUnhealthyCronJobs(),
     ]);
     const settingsMisconfig =
-        (await variantYearsUnset(boardSettings?.orgMembershipYearBoundary, new Date())) +
+        (await variantYearsUnset(boardSettings?.orgMembershipYearBoundary, await orgToday())) +
         (boardSettings?.volunteerFamilyDiscountCode ? 0 : 1) +
         (isRecheckPolicySet(boardSettings?.bgRecheckMonths) ? 0 : 1) +
         (boardSettings?.orgMembershipYearBoundary ? 0 : 1);
     return {
         admin: { membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, paymentPlanPending, membershipPaymentPlanPending, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, settingsMisconfig, programsMisconfig, openPaymentExceptions },
-        // Env-var/deploy gaps and the alert address (presence checks), cron sweeps that
+        // Env-var/deploy gaps and unset Settings → Email addresses (presence checks), cron sweeps that
         // stopped running or stopped working all fold into the single red
         // System Status pill.
-        configHealth: { openIssues: openConfigIssues([...getConfigHealth(), alertAddressCheck(boardSettings?.alertEmailAddress)]), unhealthyCronJobs },
+        configHealth: { openIssues: openConfigIssues([...getConfigHealth(), ...emailAddressChecks(boardSettings)]), unhealthyCronJobs },
     };
 }

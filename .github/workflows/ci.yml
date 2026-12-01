@@ -108,7 +108,7 @@ jobs:
         run: |
           rc=0
           grep -rnE '(^|[^|])\|&?\s*grep(\s+-\S+)*\s+-[a-zA-Z]*q' .github scripts checkin-app/scripts deploy client \
-            --include='*.sh' --include='*.yml' --include='*.yaml' --exclude=security-boundary-isolation-diff.selfcheck.sh || rc=$?
+            --include='*.sh' --include='*.yml' --include='*.yaml' || rc=$?
           if [ "$rc" -eq 0 ]; then
             echo "::error::pipe into grep -q can misfire under pipefail; use grep -q PATTERN <<<\"\$VAR\" instead"
             exit 1
@@ -173,16 +173,16 @@ jobs:
           # lint reads the root eslint.config.mjs; its plugins resolve through
           # package-lock.json, already listed. Every package and function
           # tsconfig extends the root tsconfig.base.json.
-          if grep -qE '^(packages/|[^/]+-function/|package(-lock)?\.json$|eslint\.config\.mjs$|tsconfig\.base\.json$|\.github/workflows/ci\.yml$|\.github/actions/ecr-public-login/|scripts/(test-)?check-library-boundaries\.(mjs|sh)$|checkin-app/prisma/schema\.prisma$)' <<<"$changed"; then
+          if grep -qE '^(packages/|[^/]+-function/|package(-lock)?\.json$|eslint\.config\.mjs$|tsconfig\.base\.json$|\.github/workflows/ci\.yml$|\.github/actions/ecr-public-login/|scripts/(test-)?check-library-boundaries\.(mjs|sh)$|scripts/check-prisma-layer-versions\.mjs$|layers/prisma-runtime/nodejs/package(-lock)?\.json$|checkin-app/prisma/schema\.prisma$)' <<<"$changed"; then
             echo "A package/function workspace (or this workflow) changed — running the Vitest tier."
             echo "packages=true" >> "$GITHUB_OUTPUT"
           else
             echo "No packages/** or *-function/** change — skipping the Vitest tier."
             echo "packages=false" >> "$GITHUB_OUTPUT"
           fi
-          # The deploy scripts' checks (dump-task-logs.sh, smoke-live-app.sh) run
-          # when a script, its test, or this workflow changes.
-          if grep -qE '^(scripts/(test-)?(dump-task-logs|smoke-live-app)\.sh|\.github/workflows/ci\.yml)$' <<<"$changed"; then
+          # The scripts' checks (dump-task-logs.sh, smoke-live-app.sh, test-affected.mjs)
+          # run when a script, its test, or this workflow changes.
+          if grep -qE '^(scripts/(test-)?(dump-task-logs|smoke-live-app)\.sh|scripts/test-affected\.mjs|scripts/test-test-affected\.sh|\.github/workflows/ci\.yml)$' <<<"$changed"; then
             echo "A deploy script (or this workflow) changed — running the script checks."
             echo "scripts=true" >> "$GITHUB_OUTPUT"
           else
@@ -727,6 +727,11 @@ jobs:
           npm run check:library-boundaries
           bash scripts/test-check-library-boundaries.sh
 
+      # The functions' tests load the root tree's Prisma runtime; Lambda loads the layer's.
+      - name: Prisma layer versions match the root tree
+        if: needs.changes.outputs.packages == 'true'
+        run: npm run check:prisma-layer-versions
+
       - name: Log in to Amazon ECR Public
         if: needs.changes.outputs.packages == 'true'
         uses: ./.github/actions/ecr-public-login
@@ -740,9 +745,19 @@ jobs:
         if: needs.changes.outputs.packages == 'true'
         run: bash scripts/ci-pull-image.sh public.ecr.aws/docker/library/postgres:17-alpine
 
+      # A package with a `test:ci` script runs that instead of `test`: the
+      # finance libraries use it to run with coverage, so their 85% line floor
+      # (thresholds in each vitest.config.ts) fails this step.
       - name: Test packages
         if: needs.changes.outputs.packages == 'true'
-        run: npm run test:packages
+        run: |
+          for dir in packages/*; do
+            if jq -e '.scripts["test:ci"]' "$dir/package.json" >/dev/null; then
+              npm run test:ci -w "$dir"
+            else
+              npm run test -w "$dir" --if-present
+            fi
+          done
 
       - name: Test functions
         if: needs.changes.outputs.packages == 'true'
@@ -822,11 +837,16 @@ jobs:
         if: needs.changes.outputs.scripts == 'true'
         run: bash scripts/test-smoke-live-app.sh
 
+      - name: Run test-affected check
+        if: needs.changes.outputs.scripts == 'true'
+        run: bash scripts/test-test-affected.sh
+
       - name: Run AI-review router self-tests
         if: needs.changes.outputs.aireview == 'true'
         run: |
           python3 .github/scripts/ai-review-route.py route-selftest
           python3 .github/scripts/ai-review-route.py scrub-selftest
+          python3 .github/scripts/ai-review-route.py answer-selftest
 
   # Build the exact production image the dev deploy uses (Dockerfile -> `npm run build`),
   # but never push or deploy it. This gates the PR on build-only failures (e.g. a Turbopack
@@ -925,11 +945,6 @@ jobs:
           docker run --rm --entrypoint sh checkin-deploy-build:${{ github.sha }} \
             -c 'cd checkin-app && npx --no-install prisma --version' \
             || { echo "::error::prisma CLI is not resolvable inside the image — the migrate task would fall back to a registry download"; exit 1; }
-
-          # The receipt file backfill's bundle loads in the image and stops at its unset database.
-          docker run --rm --entrypoint sh checkin-deploy-build:${{ github.sha }} \
-            -c 'node checkin-app/receipt-file-backfill.mjs 2>&1 | grep RECEIPT_DATABASE_URL >/dev/null' \
-            || { echo "::error::the receipt file backfill bundle does not load inside the image"; exit 1; }
 
       # Probe each wired library's error statuses against the production image
       # with a migrated DB and a signed-in FINANCE+BOARD+INVENTORY_MANAGER person:

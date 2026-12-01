@@ -262,8 +262,8 @@ pending-participants cron (rows below) calls `resolveHouseholdRecipients` direct
 The ACK is three email templates: `scholarship.ackMembership`,
 `scholarship.ackProgram` (with a `{{programName}}` token) and
 `scholarship.ackProgramHoldFailed`, sent when the Shopify seat hold fails. The Board
-edits their wording on Settings → Email Templates, and also on Settings → Email beside
-`scholarshipNotifyEmail` (one subject for all three, the membership and program bodies); a template with no saved wording sends its
+edits their wording on Settings → Email Templates, and also on Settings → Email (one
+subject for all three, the membership and program bodies); a template with no saved wording sends its
 registry default (`email-templates/registry.ts`). The contract above is unchanged:
 still the applicant's only automatic email.
 
@@ -271,15 +271,16 @@ still the applicant's only automatic email.
 
 | Event | Route | Review Team | Household |
 |---|---|---|---|
-| Program request (fresh hold) | `POST /api/programs/[id]/request-payment-plan` | ✅ `scholarshipNotifyEmail` → else all board | ✅ ack (leads ∪ participant), ungated |
+| Program request (fresh hold) | `POST /api/programs/[id]/request-payment-plan` | ✅ the finance list (`financeAlertEmailAddress`) | ✅ ack (leads ∪ participant), ungated |
 | Membership request | `POST /api/membership/request-payment-plan` | ✅ | ✅ ack (leads only), ungated |
+| Membership request, repeat with a different kind | `POST /api/membership/request-payment-plan` | ✅ re-notify showing the corrected kind | — (no second ack) |
 | Program approve | `POST /api/finance-ops/payment-plans` | — | **no automatic email** |
 | Program deny | `POST /api/finance-ops/payment-plans/refuse` | — | **no automatic email** |
 | Membership approve (certify) | `POST /api/finance-ops/membership-payment-plans` | — | **no automatic email** |
 | Membership deny | `POST /api/finance-ops/membership-payment-plans/refuse` | — | **no automatic email** |
 | Manual-hold | `…/payment-plans/manual-hold` | — | **no email** |
 | Non-payment warning (day 1 / 3 / 6) | `GET /api/cron/pending-participants` | — | ✅ warning (non-payer household: leads ∪ participant), ungated |
-| Leadership digest (board) | `GET /api/cron/pending-participants` | ✅ all board (`emailBoardMembers`) — one digest per run, day-3 + day-7+ tiers | — |
+| Leadership digest (board) | `GET /api/cron/pending-participants` | ✅ the Board list (`boardEmailAddress`) — one digest per run, day-3 + day-7+ tiers | — |
 
 (The cron rows are not scholarship-applicant emails — the sweep excludes requested and
 denied rows by design; they are ordinary non-payment notices and do not count against the
@@ -289,9 +290,9 @@ one-automatic-email rule.)
 decisions (program approve/deny, membership approve) **manually** — hence no automatic
 applicant email. A **denial** sends no automatic notice; the silence is deliberate, not a gap.
 
-**3. Fallback rule.** `BoardSettings.scholarshipNotifyEmail` unset (or unparseable) → email
-**all board members** (the board *is* the review team until configured). Set on
-**Settings → Email**.
+**3. No fallback.** The Review Team is the finance list, `BoardSettings.financeAlertEmailAddress`,
+set on **Settings → Email**. Unset, nothing is sent and the field shows a red "Not set" pill;
+no one is emailed one by one instead.
 
 **4. Membership deny — parity closed, still silent.** The membership side now has both approve and deny (`POST /api/finance-ops/membership-payment-plans/refuse`). Denial clears `isPaymentPlanRequested` back to `false`; the process stays `PENDING_PAYMENT` and the household returns to normal pay-to-activate (membership holds no seat, so denial state is the cleared flag plus the audit row). Like every other board decision it sends **no automatic email** — the board communicates the denial manually.
 
@@ -302,7 +303,7 @@ now real sends). Day-7+ rows are classified `overdue`, not deleted; removal is a
 board action via `DELETE /api/programs/[id]/participants` (§3(a)), which routes through
 `deleteAndReleaseHold` or `withdrawParticipant` for the hold-ledger release. Any accompanying communication is
 manual too (§5.2) — no automatic "you've been removed" email. The cron also sends **one
-leadership digest per run** (`emailBoardMembers`, subject `Non-payment digest: <a>
+leadership digest per run** (to the Board list, subject `Non-payment digest: <a>
 approaching deadline, <b> overdue`) whenever there's ≥1 day-3 ("approaching deadline") or
 day-7+ ("overdue") row, listing each by person/program/day-count so the board can decide to
 remove or reach out. Nothing sends when both lists are empty.

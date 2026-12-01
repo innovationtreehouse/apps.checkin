@@ -9,6 +9,7 @@
  * has no relative imports: Turbopack resolves only the package's `.` export.
  */
 import { dbFailureKind } from "@checkin/pg-kit";
+import { MAX_INT4 } from "@checkin/component-kit/int4";
 import type { ZodType } from "zod";
 
 const SERVICE_ERROR = Symbol.for("@checkin/component-kit/ServiceError");
@@ -120,8 +121,6 @@ export async function settleCounts<T extends Record<string, unknown>>(
   return settled;
 }
 
-const MAX_INT4 = 2_147_483_647;
-
 /** A positive int4 path or query id: decimal digits only, so `0x1f`, `1e2`, ` 42` and `2147483648` are a 400. */
 export function parseId(raw: string | null | undefined, label = "id"): number {
   const n = Number(raw);
@@ -145,6 +144,19 @@ export async function parseBody<T>(req: Request, schema: ZodType<T>): Promise<T>
 
 export function query(req: Request): URLSearchParams {
   return new URL(req.url).searchParams;
+}
+
+/** `page` (1-based, default 1) and `limit` (1–200, default 50) from a list query; unparseable values take the default. */
+export function pageParams(sp: URLSearchParams): { page: number; limit: number } {
+  const page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
+  const limit = Math.min(200, Math.max(1, Number.parseInt(sp.get("limit") ?? "50", 10) || 50));
+  return { page, limit };
+}
+
+/** `pageParams` as Prisma skip/take. */
+export function pageArgs(sp: URLSearchParams): { skip: number; take: number } {
+  const { page, limit } = pageParams(sp);
+  return { skip: (page - 1) * limit, take: limit };
 }
 
 /**
@@ -246,6 +258,8 @@ export interface StuckItem {
   step: string;
   href: string | null;
   failedAt: Date;
+  /** The item can no longer be retried, so the Problems list offers Dismiss only. */
+  expired?: true;
 }
 
 /**
@@ -338,6 +352,20 @@ export function defineRuntime<Config extends RuntimeShape<Principal>, Principal 
       if (orgId !== (await getOrgId())) throw new Error(`orgId ${orgId} is not this org`);
     },
   };
+}
+
+/** The org a library process serves, as stamped on the rows it writes (checkin's Org registry row). */
+export interface OrgIdentity {
+  id: string;
+  name: string;
+}
+
+/** One catalog OrgEvent row; `payload` is its stored JSON body without `eventType`. */
+export interface OrgEventRecord {
+  id: number;
+  orgId: string;
+  eventType: string;
+  payload: string;
 }
 
 /** What consuming one catalog org event came to. */

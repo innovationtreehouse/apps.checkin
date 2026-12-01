@@ -10,6 +10,7 @@ import { notifyBoardPaidReject, notifyBoardSettleStuck } from "@/lib/membership/
 import { checkValidForApplication, householdCheckStandings, householdCheckStarted, householdQualifies, jsonField, legacyHouseholdCheckStarted, reviewHoldsRejection } from "@/lib/membership/checkStanding";
 import { advanceExternalIfComplete } from "@/lib/membership/external";
 import { lockAndFindDeniedHousehold, setHouseholdStatus } from "@/lib/membership/householdStatus";
+import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { lockProcessRows } from "@/lib/lockOrder";
 import { SETTLE_BLOCKABLE_STATUSES, fromWhere, openProcess, personBgOpen, type ProcessStatus } from "@/lib/membership/lifecycle";
 import {
@@ -299,12 +300,14 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     if (to === "ACTIVE") {
         await setHouseholdStatus(tx, orgMembershipId, { from: ["NONE", "REVOKED", "ACTIVE"], to: "ACTIVE", actor: ACTOR, reason: "background check settled on a paid application" });
         if (process.shopifyOrderId) await resolvePaidWhileBlocked(tx, processId, process.shopifyOrderId);
+        // A joining application's activation makes the household a member again, which takes back a "won't renew" note.
+        if (process.kind === "INITIAL") await clearNotRenewingInTx(tx, orgMembershipId, ACTOR, `joining application #${processId} activated`);
     }
     await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, false);
     await record({ status }, { status: to, bgCleared: true, reason: "household qualifies on its people's checks", ...(refunded ? { refundedOrder: true } : {}) });
     const clearance: ClearanceOutcome = refunded
-        ? { status: to, activated: false, householdId: null, isInitial: false, refunded: { processId, shopifyOrderId: process.shopifyOrderId! } }
-        : { status: to, activated: paid, householdId, isInitial: process.kind === "INITIAL" };
+        ? { status: to, activated: false, processId, householdId: null, isInitial: false, refunded: { shopifyOrderId: process.shopifyOrderId! } }
+        : { status: to, activated: paid, processId, householdId, isInitial: process.kind === "INITIAL" };
     return { steps: [...steps, "cleared"], clearance };
 }
 
@@ -389,7 +392,7 @@ export async function releaseDepartedRejection(processId: number, actorId: numbe
         });
         return to;
     });
-    return { status, steps: await settleHouseholdBg(householdId) };
+    return { status, steps: await settleAfterEvent(householdId, "release from a departed person's rejection", {}, { processId }) };
 }
 
 const notReleasable = () =>

@@ -1,17 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
+import { leadMembersWhere, personHouseholdHasAdultLead } from "@/lib/household/leads";
 import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
 import { logger } from "@/lib/logger";
 import { withAuth, authenticateRequest } from "@/lib/auth";
 import prisma from "@/lib/prisma";
-import { handler, notFound, forbidden, badRequest } from "@/security/handler";
+import { handler, notFound, forbidden } from "@/security/handler";
 import { getRoute, type Role } from "@/security/core";
 import { isActiveOrgMember, isMembershipFeeSettled, isMembershipFeeSettledThrough, programCoverageDate } from "@/lib/orgMembership";
 import { apiError } from "@/lib/api-response";
+import { isComponentHttpError, parseId } from "@checkin/component-kit";
+import { toApiResponseError } from "@/lib/components/route";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { adultPhoneOnly, emailWithheldParticipants, rosterHousehold, rosterPerson, withholdEmail } from "@/lib/person/leaderEmail";
 import { householdPaymentViewer } from "@/lib/programs/paymentVisibility";
 import { authorizeProgramEdit, updateProgram, type ProgramRefusal } from "@/lib/programs/update";
 import { enrollmentClosedBy } from "@/lib/programs/saleState";
+import { orgToday } from "@/lib/appSettings";
 import { calculateAge } from "@/lib/time";
 
 // ORDER MATTERS: this export sits ABOVE getProgram so the routeAuthDrift
@@ -22,7 +26,7 @@ import { calculateAge } from "@/lib/time";
 // generated from /// @sensitivity comments) — it has no channel for a
 // viewer-computed scalar that isn't a real Program column, and adding one
 // would mean a schema change this feature doesn't get. So viewerIsMember /
-// viewerMemberPricingEligible are computed AFTER the registry response comes
+// viewerMemberPricingEligible / viewerHasAdultLead are computed AFTER the registry response comes
 // back and merged on top, session callers only, as is enrollmentClosedBy for
 // every caller — the registry envelope above
 // (roster shaping, per-tier stripping) runs completely untouched first.
@@ -34,7 +38,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     if (res.status !== 200) return res;
 
     const body = withRosterAges((await res.json()) as ProgramBag);
-    const closure = { enrollmentClosedBy: closedBy(body) };
+    const today = await orgToday();
+    const closure = { enrollmentClosedBy: closedBy(body, today) };
 
     const auth = await authenticateRequest(req);
     if (auth.type !== 'session') return NextResponse.json({ ...body, ...closure });
@@ -45,12 +50,14 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     });
     // viewerIsMember answers "is this household a Treehouse Member" (ACTIVE only);
     // viewerMemberPricingEligible answers the pricing question, which also covers a
-    // paid household still awaiting background clearance.
-    const [viewerIsMember, viewerMemberPricingEligible] = await Promise.all([
+    // paid household still awaiting background clearance. viewerHasAdultLead is false
+    // while no lead of the viewer's household is a known adult, so nobody in it enrolls.
+    const [viewerIsMember, viewerMemberPricingEligible, viewerHasAdultLead] = await Promise.all([
         isActiveOrgMember(auth.user.id),
         isMembershipFeeSettledThrough(auth.user.id, coverageDate),
+        personHouseholdHasAdultLead(prisma, auth.user.id, today),
     ]);
-    return NextResponse.json({ ...body, ...closure, viewerIsMember, viewerMemberPricingEligible });
+    return NextResponse.json({ ...body, ...closure, viewerIsMember, viewerMemberPricingEligible, viewerHasAdultLead });
 }
 
 type ProgramBody = {
@@ -72,14 +79,14 @@ function withRosterAges({ Program, ProgramRosterAge }: ProgramBag): ProgramBag['
 }
 
 // saleEndedAt is internal-tier and absent here; the off-sale date alone decides, as the claim route does until the sweep runs.
-function closedBy(body: ProgramBody) {
+function closedBy(body: ProgramBody, today: Date) {
     return enrollmentClosedBy({
         enrollmentStatus: body.enrollmentStatus,
         startAt: new Date(body.startAt),
         offSaleAt: body.offSaleAt ? new Date(body.offSaleAt) : null,
         saleEndedAt: null,
         maxParticipants: body.maxParticipants,
-    }, body._count?.participants);
+    }, body._count?.participants, today);
 }
 
 const ENDPOINT = 'GET /api/programs/[id]';
@@ -90,8 +97,12 @@ function viewHoldsRoster(role: Role): boolean {
 }
 
 const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role }) => {
-    const programId = parseInt(params.id, 10);
-    if (isNaN(programId)) throw badRequest('Invalid program ID');
+    let programId: number;
+    try {
+        programId = parseId(params.id, "program ID");
+    } catch (error) {
+        throw toApiResponseError(error);
+    }
 
     // Explicit select, not include: whole rows would ship every pii/personal
     // column a lead mentor's view happens to grant (googleId, dateOfBirth,
@@ -175,7 +186,7 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
                                               // Person their_program_households binding: drop either and a
                                               // lead resolves no scope, so name/email/phone strip away.
                                               householdMembers: {
-                                                  where: { isHouseholdLead: true },
+                                                  where: leadMembersWhere(),
                                                   orderBy: { id: "asc" },
                                                   select: { id: true, householdId: true, isHouseholdLead: true, name: true, email: true, phone: true },
                                               },
@@ -222,14 +233,15 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
     if (!rosterBag) return { Program: program, ProgramRosterAge: [] };
 
     const viewerIsLeader = (isLeadMentor || isCoreVolunteer) && !isSysAdminOrBoard;
-    const emailWithheldFrom = emailWithheldParticipants(rosterBag.participants, viewerIsLeader);
+    const today = await orgToday();
+    const emailWithheldFrom = emailWithheldParticipants(rosterBag.participants, viewerIsLeader, today);
     const ages = rosterBag.participants.map(p => ({
         personId: p.personId,
         age: p.person.dateOfBirth ? calculateAge(p.person.dateOfBirth, program.startAt) : null,
     }));
     const roster = rosterBag.participants.map(p => ({
         ...p,
-        person: { ...rosterPerson(adultPhoneOnly(p.person, program.startAt), viewerIsLeader), household: rosterHousehold(p.person.household, emailWithheldFrom) },
+        person: { ...rosterPerson(adultPhoneOnly(p.person, program.startAt), viewerIsLeader, today), household: rosterHousehold(p.person.household, emailWithheldFrom) },
     }));
 
     if (isPrivileged) {
@@ -247,9 +259,17 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
         p.personId === sessionUser?.id ||
         p.person?.householdId === viewer.householdId
     );
-    const participants = roster.map(({ status, pendingSince, ...row }) =>
-        seesPayment(row) ? { ...row, status, pendingSince } : row
-    );
+    // A reservation owes nothing, so its status says nothing about payment: everyone
+    // in the household sees it.
+    const ownHouseholdId = viewer?.householdId ?? (sessionUser
+        ? (await prisma.person.findUnique({ where: { id: sessionUser.id }, select: { householdId: true } }))?.householdId
+        : undefined);
+    const inHousehold = (p: { personId: number; person: { householdId: number } | null }) =>
+        p.personId === sessionUser?.id || (ownHouseholdId !== undefined && p.person?.householdId === ownHouseholdId);
+    const participants = roster.map(({ status, pendingSince, ...row }) => {
+        if (seesPayment(row)) return { ...row, status, pendingSince };
+        return status === 'RESERVED' && inHousehold(row) ? { ...row, status } : row;
+    });
     return { Program: { ...program, volunteers: rosterBag.volunteers, participants }, ProgramRosterAge: ages };
 });
 
@@ -257,14 +277,10 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
 // withAuth rejects unauthenticated AND denied households at admission, so a
 // denied lead mentor cannot edit their program.
 export const PATCH = withAuth({}, async (req, auth, ctx: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await ctx.params;
 
     try {
-        const programId = parseInt(id, 10);
-        if (isNaN(programId)) {
-            return apiError("Invalid program ID", 400);
-        }
+        const programId = parseId(id, "program ID");
 
         const access = await authorizeProgramEdit(programId, auth.user);
         if (!access.ok) return apiError(access.message, REFUSAL_STATUS[access.refusal]);
@@ -277,6 +293,9 @@ export const PATCH = withAuth({}, async (req, auth, ctx: { params: Promise<{ id:
         if (result.notice) responseObj.notice = result.notice;
         return NextResponse.json(responseObj);
     } catch (error) {
+        if (isComponentHttpError(error)) {
+            return apiError(error.message, error.status);
+        }
         logger.error("Program update error:", error);
         return apiError("Failed to update program", 500);
     }

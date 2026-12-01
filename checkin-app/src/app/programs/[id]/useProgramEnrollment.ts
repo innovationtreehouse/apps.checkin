@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { useOrgTime } from "@/components/TimezoneProvider";
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { useDisclosure } from '@mantine/hooks';
@@ -44,6 +45,8 @@ export type ProgramDetail = {
   // for member pricing even though viewerIsMember is true.
   viewerIsMember?: boolean;
   viewerMemberPricingEligible?: boolean;
+  // False while no lead of the viewer's household is a known adult: nobody in it enrolls.
+  viewerHasAdultLead?: boolean;
 };
 
 type HouseholdMember = { id: number; name: string | null; dateOfBirth: string | null; isDeclaredAdult?: boolean };
@@ -66,6 +69,7 @@ async function attempt(write: Promise<unknown>): Promise<{ status: number; error
 
 /** Program load, household picker state and the enroll / payment-plan actions for the program page. */
 export function useProgramEnrollment(id: string) {
+  const { today } = useOrgTime();
   const { data: session, status, update: updateSession } = useSession();
   const router = useRouter();
   // /signin validates callbackUrl and returns the visitor here once signed in.
@@ -108,6 +112,8 @@ export function useProgramEnrollment(id: string) {
     // idempotent path as a double-click). Anything else is locked: ACTIVE, or no
     // status at all because this viewer may not see payment status.
     if (enrolledRow) {
+        // A reservation is confirmed or declined, never enrolled over.
+        if (enrolledRow.status === 'RESERVED') return { reason: 'enrolled', label: 'Reserved' };
         if (enrolledRow.status !== 'PENDING') return { reason: 'enrolled', label: 'Enrolled' };
         if (selfBlocked) return { reason: 'dob', label: 'DOB missing' };
         return { reason: 'pending', label: 'Not paid yet — select to pay now' };
@@ -115,7 +121,7 @@ export function useProgramEnrollment(id: string) {
     if (!program) return { reason: null, label: '' };
     // Same eligibility rule as the enroll route: a declared over-25 adult clears
     // a youth minimum like "16 and up" without a DOB on file.
-    const check = checkProgramAge(member, { minAge: program.minAge, maxAge: program.maxAge, asOf: program.startAt ?? undefined });
+    const check = checkProgramAge(member, { minAge: program.minAge, maxAge: program.maxAge, asOf: program.startAt ?? today() });
     if (!check.ok) return { reason: check.reason, label: check.label };
     // An unverifiable age keeps the 'dob' reason so the row still routes into the
     // intake panel, where a DOB or "over 25" can be set.

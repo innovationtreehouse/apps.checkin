@@ -68,6 +68,7 @@ describe('Program Lifecycle Integration Tests', () => {
                 email: "participant@test.com",
                 googleId: "test-auth-std",
                 dateOfBirth: new Date('2000-01-01'),
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } }
             }
         });

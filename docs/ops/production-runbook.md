@@ -137,8 +137,9 @@ email. Every scheduled job ends its run in one shared step
 its failures by kind. A run counts as failing when it has an error or any failure
 other than `data`; `data` failures wait in finance's queue.
 
-The alert address and the Board address come from app settings (Settings →
-Email). Both are group addresses, and alerts ignore personal email opt-outs.
+The finance alert address, the sysadmin list and the Board address come from app
+settings (Settings → Email). Each is a group address, and alerts ignore personal
+email opt-outs.
 
 **Acting on one.** For a stuck item, open its page, fix the cause, then press
 Retry. For a QuickBooks connection, that is
@@ -157,11 +158,16 @@ System Status → Health has a Problems list. It shows:
 - a library whose stuck items could not be read;
 - a line when three or more receipt readings failed in a day.
 
-**The daily email.** The nightly job sends the list to the alert address while
+**The daily email.** The nightly job sends the list to the sysadmin list while
 anything is on it: an item stuck over a day, a late or failing job, an unread
 library, or a reading-failure line. The Board address is copied once a stuck item
 or a late job has waited over 14 days. The email carries ids, steps and dates
-only. With no address set, nothing is sent.
+only. An unset address gets nothing, and no one else is emailed instead.
 
 **Retry is manual.** Nothing on the list retries by itself: a stuck item stays
-until a person retries it.
+until a person retries or dismisses it.
+
+**Dismiss.** Whoever may retry an item may dismiss it instead, taking it off the
+list and out of the daily email. A dismissed item that later fails again is
+listed again. A captured email whose stored copy expired before it was processed
+stays listed as "expired, can't be replayed", with Dismiss only.

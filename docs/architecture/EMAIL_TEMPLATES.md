@@ -1,0 +1,70 @@
+# Email templates
+
+Every email the app sends goes through one door, `sendTemplated` in
+`checkin-app/src/lib/email-templates/send.ts`. The Board can change any email's subject and
+body without a code change or a deploy, and every email gets the same branded layout.
+
+## Where the copy lives
+
+- **The registry** (`email-templates/registry.ts`) holds one entry per email key, such as
+  `membership.welcome`. An entry names the tokens the email may use, sample values for the
+  preview, and the default subject and body. The registry is the only per-key code.
+- **The `EmailTemplate` table** holds the Board's overrides, one row per key. The table starts
+  empty, and no migration seeds it. A row exists only once someone saves an override.
+
+`sendTemplated` sends the row's subject and body, and falls back to the registry default for
+whichever of the two is missing or blank, so an email is never sent blank. Because nothing
+copies the defaults into rows, a wording fix in the registry reaches every email the Board has
+not edited.
+
+## What an editor can write
+
+A body is plain text with `{{tokens}}`, never HTML. A blank line starts a paragraph, a single
+newline is a line break, and a paragraph that is empty once its tokens are filled is dropped.
+The HTML shell, the branding and the links come from code. Editors have no way to author HTML,
+so saved copy cannot inject markup or break the layout.
+
+- **Text tokens** are HTML-escaped in the body. The subject is not HTML, so tokens go into it
+  unescaped, and "Arts & Crafts" arrives intact.
+- **Link tokens** render as a link whose URL comes from the sending code. Its label ("Review
+  application", "View your trusted adults") is fixed per key in the registry, next to the
+  destination it names, so an editor cannot mislabel a link. Changing a label is a code change.
+  A link token with no label shows its URL.
+- **Saving** rejects any `{{token}}` the key does not allow.
+
+Where a sentence depends on reconciliation detail rather than Board-tuned copy, the code fills
+a text token. `board.paymentException` is the example: the one-line description of each
+exception kind (`EXCEPTION_BLURB` in `membership/boardAlerts.ts`) fills `{{blurb}}`, and the
+Board edits the sentence around it.
+
+## What stays with the caller
+
+`sendTemplated` owns copy, rendering and sending, nothing else.
+
+- **Notification preferences** are per flow and per recipient, so the caller checks them
+  before it calls `sendTemplated`.
+- **The result** is the `sendEmail` boolean, and callers that retry a failed send branch on it.
+  `sendTemplated` never rejects.
+
+## Who receives a group email
+
+An email meant for a role goes through `emailList` (`checkin-app/src/lib/emailRecipients.ts`)
+as one send to that role's list address on Settings → Email: finance, the Board, the
+sysadmins or the background-check reviewers. A list address is a group address, so no
+personal opt-out applies. When the address is unset, nothing is sent and the gap is logged;
+Settings → Email and System Status show it too. Which list a key goes to is set by its
+sender's code, not by the template.
+
+## The one door
+
+App code may not call `sendEmail` directly. `email-templates/__tests__/sendDoor.test.ts` scans
+`checkin-app/src` and fails on any `sendEmail(` call or import outside `lib/email.ts` and
+`lib/email-templates/send.ts`. A new email therefore needs a registry entry.
+
+## Where the Board edits it
+
+- **Settings → Email Templates** (`settings/templates`) lists every key, edits its subject and
+  body, previews it with the key's sample values, and can send a test to the editor.
+- **Settings → Email** edits the three scholarship acknowledgement emails, and **Settings →
+  Outreach** edits the two renewal outreach emails. Both read and write the same
+  `EmailTemplate` rows as the templates tab.

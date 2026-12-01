@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { getMembershipNotifications } from "@/lib/membership/notifications";
 import { getEmergencyContactNotifications } from "@/lib/emergencyContacts/notifications";
-import { apiError } from "@/lib/api-response";
 
 export const dynamic = "force-dynamic";
 
@@ -13,8 +12,6 @@ export const dynamic = "force-dynamic";
  *   { membership: { pendingReviews, blocked }, emergencyContacts: { householdsMissingValidContact } }
  */
 export const GET = withAuth({}, async (_req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
-
     const [membership, emergencyContacts] = await Promise.all([
         getMembershipNotifications(auth.user),
         getEmergencyContactNotifications(auth.user),

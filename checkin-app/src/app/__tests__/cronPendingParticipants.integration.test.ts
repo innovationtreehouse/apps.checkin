@@ -19,6 +19,7 @@
 
 import { GET } from '@/app/api/cron/pending-participants/route';
 import prisma from '@/lib/prisma';
+import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
 jest.mock('@/lib/email');
 // `@/lib/email`'s real module has no __getSentEmails/__clearSentEmails — those
@@ -36,6 +37,15 @@ const mkReq = (auth?: string) => new Request('http://localhost:4000/api/cron/pen
     method: 'GET',
     headers: auth ? { authorization: auth } : {}
 }) as unknown as Request;
+
+const BOARD_LIST = 'board-pending-cron-email-test@example.com';
+
+let restoreBoardSettings: () => Promise<void> = async () => {};
+beforeAll(async () => {
+    restoreBoardSettings = await snapshotBoardSettings();
+    await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: BOARD_LIST }, create: { id: 1, boardEmailAddress: BOARD_LIST } });
+});
+afterAll(() => restoreBoardSettings());
 
 describe('Cron Pending-Participants API Integration Tests', () => {
     beforeEach(() => __clearSentEmails());
@@ -189,9 +199,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             expect(res.status).toBe(200);
 
             const sent = __getSentEmails();
-            const digest = sent.filter((e) => e.subject.startsWith('Non-payment digest:') && e.to === 'board-pending-cron-email-test@example.com');
-            // Scoped to this suite's board member: emailBoardMembers fans out to EVERY
-            // isBoardMember row, and other suites' board personas share the DB in CI.
+            const digest = sent.filter((e) => e.subject.startsWith('Non-payment digest:') && e.to === BOARD_LIST);
             expect(digest).toHaveLength(0);
         });
     });
@@ -258,11 +266,11 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             });
             eids.overdue = overdue.id;
 
-            // Board member: the digest's only recipient.
+            // A Board member, whom the digest reaches only through the Board list.
             const boardHousehold = await prisma.household.create({ data: { name: 'Email Test HH Board' } });
             householdBoardId = boardHousehold.id;
             const board = await prisma.person.create({
-                data: { email: 'board-pending-cron-email-test@example.com', name: 'Board Member', householdId: householdBoardId, isBoardMember: true }
+                data: { email: 'board-member-pending-cron-email-test@example.com', name: 'Board Member', householdId: householdBoardId, isBoardMember: true }
             });
             eids.board = board.id;
 
@@ -321,11 +329,10 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             expect(res.status).toBe(200);
 
             const sent = __getSentEmails();
-            const digest = sent.filter((e) => e.subject.startsWith('Non-payment digest:') && e.to === 'board-pending-cron-email-test@example.com');
-            // Scoped to this suite's board member: emailBoardMembers fans out to EVERY
-            // isBoardMember row, and other suites' board personas share the DB in CI.
+            const digest = sent.filter((e) => e.subject.startsWith('Non-payment digest:') && e.to === BOARD_LIST);
             expect(digest).toHaveLength(1);
-            expect(digest[0].to).toBe('board-pending-cron-email-test@example.com');
+            expect(digest[0].to).toBe(BOARD_LIST);
+            expect(sent.filter((e) => e.to === 'board-member-pending-cron-email-test@example.com')).toHaveLength(0);
             expect(digest[0].html).toContain('No Email Child — Pending Cron Email Test Program (day 3)');
             expect(digest[0].html).toContain('Overdue Person — Pending Cron Email Test Program (day 8)');
             expect(digest[0].html).toContain('action needed: remove the enrollment or contact the household');

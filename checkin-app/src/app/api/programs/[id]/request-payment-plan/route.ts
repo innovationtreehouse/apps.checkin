@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
+import { orgToday } from "@/lib/appSettings";
 import { logger } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { apiError } from "@/lib/api-response";
+import { isComponentHttpError, parseId } from "@checkin/component-kit";
 import { isKnownAdult } from "@/lib/programAge";
 import { changeProgramStockWith, StockNotRecordedError } from "@/lib/shopify/stock";
 import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
@@ -11,35 +13,37 @@ import { scholarshipRequestKindLabel } from "@/lib/scholarshipRequestKind";
 import { resolveScholarshipRecipients, notifyReviewTeam, sendScholarshipAck } from "@/lib/scholarshipEmails";
 import { config } from "@/lib/config";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
+import { householdLeadsWhere } from "@/lib/household/leads";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
+import { parseParticipantId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
+
+function isScholarshipRequestKind(value: unknown): value is ScholarshipRequestKind {
+    return Object.values<unknown>(ScholarshipRequestKind).includes(value);
+}
 
 export const POST = withAuth({}, async (req, auth, { params }: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await params;
 
     try {
-        const programId = parseInt(id, 10);
-        if (isNaN(programId)) {
-            return apiError("Invalid program ID", 400);
-        }
+        const programId = parseId(id, "program ID");
 
-        const body = await req.json();
-        const { participantId, kind } = body;
-
-        if (!participantId) {
+        const body = await readObjectBody(req);
+        if (!body.participantId) {
             return apiError("participantId is required", 400);
         }
+        const participantId = parseParticipantId(body.participantId);
+        const kind = body.kind ?? null;
 
         // An absent kind records as null rather than 400: during a rolling deploy's
         // drain window a stale tab still POSTs without one, and losing the request
         // is worse than not knowing which ask it was. A present-but-wrong kind is
         // still a client bug, so that does fail.
-        if (kind !== undefined && kind !== null && !Object.values(ScholarshipRequestKind).includes(kind)) {
+        if (kind !== null && !isScholarshipRequestKind(kind)) {
             return apiError("kind must be SCHOLARSHIP, PAYMENT_PLAN or UNSURE", 400);
         }
         // Spread, not a plain value: writing `null` would let a kind-less hold-failed
         // retry erase a kind the family already stated. A retry that carries one overwrites.
-        const kindData = kind ? { scholarshipRequestKind: kind as ScholarshipRequestKind } : {};
+        const kindData = kind ? { scholarshipRequestKind: kind } : {};
 
         const participant = await prisma.programParticipant.findUnique({
             where: {
@@ -68,11 +72,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
 
         const leadRecord = !isSelf && !isSysAdminOrBoard && participant.person?.householdId
             ? await prisma.person.findFirst({
-                where: {
-                    id: currentUserId,
-                    householdId: participant.person.householdId,
-                    isHouseholdLead: true
-                },
+                where: { id: currentUserId, ...householdLeadsWhere(participant.person.householdId) },
                 select: { dateOfBirth: true, isDeclaredAdult: true }
             })
             : null;
@@ -82,7 +82,8 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         }
 
         // Same rule as the enroll route's lead path: only a known adult lead takes on a payment.
-        if (leadRecord && !isKnownAdult(leadRecord)) {
+        const today = await orgToday();
+        if (leadRecord && !isKnownAdult(leadRecord, today)) {
             return apiError(leadRecord.dateOfBirth
                 ? "A household lead under 18 can't request a payment plan."
                 : "Add your date of birth (or confirm you are over 25) before requesting a payment plan.", 403);
@@ -94,7 +95,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         if (isSelf && !isKnownAdult({
             dateOfBirth: participant.person?.dateOfBirth ?? null,
             isDeclaredAdult: participant.person?.isDeclaredAdult,
-        })) {
+        }, today)) {
             return apiError("A household lead must request a payment plan for a participant under 18.", 403);
         }
 
@@ -146,7 +147,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             // Only a failed -1 falls back; any other error is a 500.
             if (!(error instanceof StockNotRecordedError)) throw error;
             outcome.held = 0;
-            // The -1 could not be recorded (the stock writer has alerted the board), so neither
+            // The -1 could not be recorded (the stock writer has alerted the sysadmin list), so neither
             // was the hold. A fresh request stands without one: PENDING_HOLD_FAILED
             // { status: PENDING, inventoryHeldAt: null, isPaymentPlanRequested: true,
             // paymentPlanDeniedAt: null } — a legitimate state, NOT a bug: the board finishes
@@ -165,7 +166,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             if (retried) {
                 // Applicant-facing: never tell them to retry — the request is
                 // recorded and the board finalizes it. Nothing is required of them.
-                warning = "Your scholarship / payment-plan request has been recorded and the board notified. A seat-reservation step needs a board member to finish it — nothing more is required from you.";
+                warning = "Your scholarship / payment-plan request has been recorded and the Scholarship Review Team notified. A seat-reservation step needs a board member to finish it — nothing more is required from you.";
             } else {
                 // A concurrent request placed the hold after this one's -1 failed: that request recorded it, and its kind stands.
                 const row = await prisma.programParticipant.findUnique({
@@ -195,7 +196,6 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             await notifyReviewTeam(
                 "scholarship.programReview",
                 { personName, programName, requestKind: scholarshipRequestKindLabel(kind), actionLink: `${base}/finance-ops/payment-plan` },
-                "Scholarship review-team notify failed (program request):",
             );
             // A participant with no household can't have leads to ack — skip the
             // ack, review-team notify above still fired.
@@ -213,6 +213,9 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         if (warning) responseObj.warning = warning;
         return NextResponse.json(responseObj);
     } catch (error) {
+        if (isComponentHttpError(error)) {
+            return apiError(error.message, error.status);
+        }
         logger.error("Payment plan request error:", error);
         return apiError("Failed to request payment plan", 500);
     }

@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { orgToday } from "@/lib/appSettings";
 import type { Prisma } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
 import { nameWrite } from "@/lib/person/name";
@@ -8,8 +9,9 @@ import { personActor } from "@/lib/auditActor";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { isYouth } from "@/lib/time";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { leadsUnfinishedProgram } from "@/lib/programs/leaderEligibility";
 
-export type JoinRefusal = "not_pending" | "youth" | "denied";
+export type JoinRefusal = "not_pending" | "youth" | "denied" | "leads_program";
 
 export class JoinQuestionError extends Error {
     constructor(public readonly refusal: JoinRefusal) {
@@ -28,7 +30,7 @@ export async function asksHouseholdQuestion(db: DbClient, personId: number): Pro
         where: { id: personId },
         select: { householdId: true, dateOfBirth: true, _count: { select: { accounts: true } } },
     });
-    if (!person || person._count.accounts > 0 || isYouth(person.dateOfBirth)) return false;
+    if (!person || person._count.accounts > 0 || isYouth(person.dateOfBirth, await orgToday(new Date(), db))) return false;
     const peer = await db.person.findFirst({
         where: { householdId: person.householdId, id: { not: personId }, accounts: { some: {} } },
         select: { id: true },
@@ -61,6 +63,7 @@ function nameFromIdToken(idToken: string | null | undefined): string | undefined
  * no longer matches its record, so the jwt callback ends it.
  */
 export async function answerHouseholdQuestion(personId: number, join: boolean): Promise<void> {
+    const today = await orgToday();
     await prisma.$transaction(async (tx) => {
         const person = await tx.person.findUnique({
             where: { id: personId },
@@ -69,7 +72,7 @@ export async function answerHouseholdQuestion(personId: number, join: boolean): 
         if (!person?.householdJoinPending || !person.email) {
             throw new JoinQuestionError("not_pending");
         }
-        if (isYouth(person.dateOfBirth)) throw new JoinQuestionError("youth");
+        if (isYouth(person.dateOfBirth, today)) throw new JoinQuestionError("youth");
         if (await lockAndFindDeniedHousehold(tx, [person.householdId]) !== null) {
             throw new JoinQuestionError("denied");
         }
@@ -97,6 +100,8 @@ export async function answerHouseholdQuestion(personId: number, join: boolean): 
             return;
         }
 
+        // A no takes the address off this record, and a sitting program leader keeps one.
+        if (await leadsUnfinishedProgram(tx, [personId])) throw new JoinQuestionError("leads_program");
         const account = await tx.account.findFirst({ where: { userId: personId }, select: { id_token: true } });
         // Cleared first: Person.email is unique and the new person takes it.
         await close({ email: null, emailVerified: null, googleId: null, image: null });

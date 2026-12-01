@@ -11,6 +11,7 @@ import type { NextRequest } from 'next/server';
 import type PrismaSingleton from '@/lib/prisma';
 import type * as ArchiveRoute from '@/app/api/membership-ops/households/[id]/archive/route';
 import type * as Archived from '@/lib/household/archived';
+import type * as BoardSettingsHelpers from '@/test-helpers/boardSettings';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -22,6 +23,7 @@ let prisma: typeof PrismaSingleton;
 let archivePOST: typeof ArchiveRoute.POST;
 let unarchivePOST: typeof ArchiveRoute.POST;
 let withArchivedHouseholds: typeof Archived.withArchivedHouseholds;
+let setMembershipYearBoundary: typeof BoardSettingsHelpers.setMembershipYearBoundary;
 let boardId: number;
 let sysadminId: number;
 const householdIds: number[] = [];
@@ -47,10 +49,10 @@ async function household(status?: 'NONE' | 'ACTIVE' | 'DENIED' | 'REVOKED') {
     return { householdId: person.householdId, personId: person.id, membershipId: membership?.id ?? 0 };
 }
 
-async function program() {
+async function program(data: { phase?: 'FINISHED'; leadMentorId?: number; appliesToYear?: number } = {}) {
     const now = new Date();
     return prisma.program.create({
-        data: { name: `Program ${TAG}`, startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear() },
+        data: { name: `Program ${TAG}`, startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), ...data },
     });
 }
 
@@ -71,6 +73,7 @@ beforeAll(async () => {
     ({ POST: archivePOST } = await import('@/app/api/membership-ops/households/[id]/archive/route'));
     ({ POST: unarchivePOST } = await import('@/app/api/membership-ops/households/[id]/unarchive/route'));
     ({ withArchivedHouseholds } = await import('@/lib/household/archived'));
+    ({ setMembershipYearBoundary } = await import('@/test-helpers/boardSettings'));
     const board = await prisma.person.create({
         data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
@@ -91,8 +94,12 @@ afterAll(async () => {
     await prisma.orgMembershipProcess.deleteMany({ where: { subjectPersonId: { in: personIds } } });
     await prisma.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
+    await prisma.programAdministrator.deleteMany({ where: { personId: { in: personIds } } });
+    await prisma.programInstance.deleteMany({ where: { program: { name: `Program ${TAG}` } } });
     await prisma.program.deleteMany({ where: { name: `Program ${TAG}` } });
     await prisma.personRole.deleteMany({ where: { personId: { in: personIds } } });
+    await prisma.budgetOwnerTreasurer.deleteMany({ where: { budgetOwner: { name: `Bucket ${TAG}` } } });
+    await prisma.budgetOwner.deleteMany({ where: { name: `Bucket ${TAG}` } });
     await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await withArchivedHouseholds((tx) => tx.household.deleteMany({ where: { id: { in: householdIds } } }));
@@ -139,6 +146,80 @@ describe('archive refusals', () => {
         const { householdId, personId } = await household();
         await prisma.programVolunteer.create({ data: { programId: (await program()).id, personId } });
         await expectRefused(householdId, 'volunteers on or leads');
+    });
+
+    it('refuses a household whose member leads a program not yet finished', async () => {
+        const { householdId, personId } = await household();
+        await program({ leadMentorId: personId });
+        await expectRefused(householdId, 'volunteers on or leads');
+    });
+
+    it('refuses a household whose member leads a program run not yet finished', async () => {
+        const { householdId, personId } = await household();
+        const finished = await program({ phase: 'FINISHED' });
+        await prisma.programInstance.create({ data: { programId: finished.id, name: `Run ${TAG}`, leadMentorId: personId } });
+        await expectRefused(householdId, 'volunteers on or leads');
+    });
+
+    it('archives a household whose member was enrolled in, volunteered on and led only finished programs', async () => {
+        const { householdId, personId } = await household();
+        const finished = await program({ phase: 'FINISHED', leadMentorId: personId });
+        await prisma.programParticipant.create({ data: { programId: finished.id, personId } });
+        await prisma.programVolunteer.create({ data: { programId: finished.id, personId } });
+        await prisma.programInstance.create({ data: { programId: finished.id, name: `Run ${TAG}`, leadMentorId: personId, phase: 'FINISHED' } });
+        asBoard();
+        expect((await post(householdId, { archive: true })).status).toBe(200);
+        expect((await archivedAt(householdId))?.archivedAt).not.toBeNull();
+    });
+
+    describe('with a membership-year boundary of 1 September', () => {
+        let restoreSettings: () => Promise<void>;
+        beforeAll(async () => {
+            restoreSettings = await setMembershipYearBoundary();
+        });
+        afterAll(() => restoreSettings());
+
+        it('refuses a household whose member administers a program in the current membership year', async () => {
+            const { householdId, personId } = await household();
+            await prisma.programAdministrator.create({ data: { programId: (await program()).id, personId } });
+            await expectRefused(householdId, 'administrator of a program');
+        });
+
+        it('refuses a household whose member administers a finished program in a future membership year', async () => {
+            const { householdId, personId } = await household();
+            const future = await program({ phase: 'FINISHED', appliesToYear: new Date().getUTCFullYear() + 1 });
+            await prisma.programAdministrator.create({ data: { programId: future.id, personId } });
+            await expectRefused(householdId, 'administrator of a program');
+        });
+
+        it('archives a household whose member administered only a program in a past membership year', async () => {
+            const { householdId, personId } = await household();
+            await prisma.programAdministrator.create({ data: { programId: (await program({ appliesToYear: 2000 })).id, personId } });
+            asBoard();
+            expect((await post(householdId, { archive: true })).status).toBe(200);
+            expect((await archivedAt(householdId))?.archivedAt).not.toBeNull();
+        });
+    });
+
+    it('refuses a household whose member owns a bucket', async () => {
+        const { householdId, personId } = await household();
+        await prisma.budgetOwner.create({ data: { name: `Bucket ${TAG}`, ownerId: personId } });
+        await expectRefused(householdId, 'owns a bucket');
+    });
+
+    it('refuses a household whose member is a treasurer of a bucket', async () => {
+        const { householdId, personId } = await household();
+        await prisma.budgetOwner.create({ data: { name: `Bucket ${TAG}`, treasurers: { create: { personId } } } });
+        await expectRefused(householdId, 'treasurer of a bucket');
+    });
+
+    it('archives a household whose only bucket positions are on archived buckets', async () => {
+        const { householdId, personId } = await household();
+        await prisma.budgetOwner.create({ data: { name: `Bucket ${TAG}`, ownerId: personId, archivedAt: new Date() } });
+        await prisma.budgetOwner.create({ data: { name: `Bucket ${TAG}`, archivedAt: new Date(), treasurers: { create: { personId } } } });
+        asBoard();
+        expect((await post(householdId, { archive: true })).status).toBe(200);
+        expect((await archivedAt(householdId))?.archivedAt).not.toBeNull();
     });
 
     it('refuses a denied household', async () => {

@@ -167,7 +167,6 @@ describe('Parent volunteers, the shape the route already returns', () => {
             ...parentRow,
             dateOfBirth: new Date('1985-04-02'),
             allergies: 'penicillin',
-            emailSuppressed: false,
         },
     };
 
@@ -190,7 +189,6 @@ describe('Parent volunteers, the shape the route already returns', () => {
         };
         expect(out.person.dateOfBirth).toEqual(new Date('1985-04-02'));
         expect(out.person.allergies).toBe('penicillin');
-        expect(out.person.emailSuppressed).toBe(false);
     });
 
     it('a volunteer who is not a household lead keeps public tier only', () => {

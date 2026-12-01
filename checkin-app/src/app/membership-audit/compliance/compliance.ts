@@ -1,0 +1,47 @@
+import type { PositionHolderRow } from "@/lib/membership/positionHolders";
+import type { UpcomingLapses } from "@/lib/membership/upcomingCheckLapses";
+
+export type Lead = { id: number; name: string | null; phone: string | null; email: string | null };
+export type Household = {
+  id: number;
+  name: string | null;
+  reasons: string[];
+  lastBackgroundCheck: string | null;
+  leads: Lead[];
+};
+export type PersonRow = {
+  personId: number;
+  name: string;
+  householdId: number;
+  programId: number | null;
+  programName: string | null;
+  reason: string;
+  lastVisitAt?: string;
+};
+export type BlanketStampedRow = {
+  processId: number;
+  householdId: number;
+  householdName: string;
+  bgClearedAt: string;
+  consentRecorded: boolean;
+  leads: { personId: number; name: string; email: string | null; likelySubject: boolean }[];
+};
+export type MergeInheritedRow = {
+  personId: number;
+  name: string;
+  householdId: number;
+  lastBackgroundCheck: string;
+  fromName: string;
+};
+export type ComplianceAnswer = {
+  households?: Household[];
+  peopleNeedingBgCheck?: PersonRow[];
+  peopleMissingDob?: PersonRow[];
+  peopleWithDisputedCheck?: PersonRow[];
+  positionHolders?: PositionHolderRow[];
+  upcomingLapses?: UpcomingLapses;
+  blanketStamped?: BlanketStampedRow[];
+  mergeInheritedBgChecks?: MergeInheritedRow[];
+  peopleAwaitingAgreement?: PersonRow[];
+  peopleFreeTimeWithoutAgreement?: PersonRow[];
+};

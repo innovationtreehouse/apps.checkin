@@ -35,8 +35,8 @@ export async function newProgram(capacity = 2): Promise<Named & { leader: string
     name,
     leadMentorId: (await loginAs(LEADER)).personaId,
     ...PROGRAM_DATES,
-    memberPrice: "40",
-    nonMemberPrice: "50",
+    orgMemberPrice: "40",
+    nonOrgMemberPrice: "50",
     maxParticipants: capacity,
   }).finally(restoreWindow);
   if (created.status !== 200) throw new Error(`create program: ${created.status}`);

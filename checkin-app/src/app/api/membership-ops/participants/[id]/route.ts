@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { orgToday } from "@/lib/appSettings";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
@@ -14,14 +15,12 @@ import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { isYouth } from "@/lib/time";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { leaderEmailClearRefusal } from "@/lib/programs/leaderEligibility";
 
 export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
     { roles: ['isSysadmin', 'isBoardMember'] },
     async (request: NextRequest, auth, { params }) => {
-    if (auth.type !== 'session') {
-        return apiError("Unauthorized", 401);
-    }
-
     let requestedEmail: unknown;
     try {
         const resolvedParams = await params;
@@ -81,6 +80,8 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
         if (isBadEmailChange(body.email, prior.email)) {
             return apiError("Invalid email format", 400);
         }
+        const leaderKeepsEmail = await leaderEmailClearRefusal(prisma, id, body.email, prior.email);
+        if (leaderKeepsEmail) return apiError(leaderKeepsEmail, 409);
 
         // A date of birth on file supersedes the over-25 declaration (normalizeAdultDob):
         // a person has one or the other, never both. Coerced rather than refused so a row
@@ -117,12 +118,13 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
 
         // A new address gets its own first sign-in, and a youth stays where they were added:
         // a Board edit closes a household question that the record's youth cannot answer.
-        if (emailChanged || (auth.user.isBoardMember && isYouth(priorDob))) {
+        if (emailChanged || (auth.user.isBoardMember && isYouth(priorDob, await orgToday()))) {
             updateData.householdJoinPending = false;
         }
 
         const updatedParticipant = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholds(tx, [householdId]);
+            if (emailChanged && await refusesTreehouseSignIn(tx, { id, householdId }, updateData.email)) throw new TreehouseSignInError();
             if (emailChanged && body.email) await removeAliasesForSignInEmail(tx, body.email, personActor(auth.user.id), "board_email_change");
             const unlinked = emailChanged ? (await tx.account.deleteMany({ where: { userId: id } })).count : 0;
             const updated = await tx.person.update({
@@ -178,7 +180,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
 
         return NextResponse.json({ participant: formatted });
     } catch (error) {
-        if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
+        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseSignInError) return apiError(error.message, error.status);
         if (isEmailInUseError(error, requestedEmail)) {
             return apiError(EMAIL_IN_USE_REFUSAL, 400);
         }
