@@ -63,8 +63,8 @@
  * `validUntil`, `public`.
  *
  * OpsHouseholdMember — a member: Person's id, name, email, isBoardMember,
- * emailUndeliverableAt, isHouseholdLead, lastBackgroundCheck and dateOfBirth at
- * Person's tiers; `bgValidUntil` and `disputed`, from the check date and the
+ * emailUndeliverableAt, isHouseholdLead, lastBackgroundCheck, dateOfBirth and
+ * isDeclaredAdult at Person's tiers; `bgValidUntil` and `disputed`, from the check date and the
  * check reviews, `internal`. Its `programParticipants` are OpsMemberEnrollment
  * rows (ProgramParticipant.status) with an OpsEnrollmentProgram (Program's id
  * and name).
@@ -192,6 +192,7 @@ export const classifications = {
     isHouseholdLead: "public",
     lastBackgroundCheck: "internal",
     dateOfBirth: "personal",
+    isDeclaredAdult: "internal",
     bgValidUntil: "internal",
     disputed: "internal",
   },
