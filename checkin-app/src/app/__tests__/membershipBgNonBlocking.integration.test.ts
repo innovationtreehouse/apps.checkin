@@ -248,7 +248,9 @@ describe('background check is non-blocking', () => {
         expect(proc?.paidAt).not.toBeNull();                  // payment recorded, not dropped
         expect(proc?.shopifyOrderId).toBe('late-pay');
         expect(await membershipStatusOf(orgMembershipId)).toBe('NONE');
-        expect(sendEmail as jest.Mock).toHaveBeenCalled();    // board alerted for refund
+        // The Board is alerted for a refund, through the email outbox.
+        const alerts = { templateKey: 'board.paidReject', html: { contains: `#${processId})` } };
+        expect(await prisma.emailOutbox.count({ where: alerts })).toBe(1);
 
         // Webhook retry is idempotent: paidAt unchanged, no second alert.
         const firstPaidAt = proc?.paidAt?.getTime();
@@ -257,6 +259,8 @@ describe('background check is non-blocking', () => {
         const proc2 = await prisma.orgMembershipProcess.findUnique({ where: { id: processId } });
         expect(proc2?.paidAt?.getTime()).toBe(firstPaidAt);
         expect(sendEmail as jest.Mock).not.toHaveBeenCalled();
+        expect(await prisma.emailOutbox.count({ where: alerts })).toBe(1);
+        await prisma.emailOutbox.deleteMany({ where: alerts });
     });
 
     it('a still-valid prior check auto-clears at submit — no consent needed, pay activates directly', async () => {

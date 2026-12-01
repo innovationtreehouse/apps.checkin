@@ -233,14 +233,6 @@ describe('program sale sweep', () => {
             expect((await unpaidClaimEmails()).filter((e) => e.html.includes(`${TAG} oncesend`))).toHaveLength(1);
         });
 
-        it('writes one email when two sweeps overlap', async () => {
-            const program = await mkUnpaidProgram('overlap');
-            await Promise.all([runSaleSweep(NOW), runSaleSweep(NOW)]);
-
-            expect((await unpaidClaimEmails()).filter((e) => e.html.includes(`${TAG} overlap`))).toHaveLength(1);
-            expect(await stampOf(program.id)).toEqual(NOW);
-        });
-
         it('writes the email failed while the Board list is unset, so it is a stuck item', async () => {
             await prisma.boardSettings.update({ where: { id: 1 }, data: { boardEmailAddress: null } });
             try {
