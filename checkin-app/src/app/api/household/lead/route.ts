@@ -11,6 +11,11 @@ import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 
+/** A board member or sysadmin acting on a household other than their own. */
+function actsFromOps(user: { isSysadmin: boolean; isBoardMember: boolean; householdId: number | null } | null, targetHouseholdId: number | null): boolean {
+    return !!user && (user.isSysadmin || user.isBoardMember) && user.householdId !== targetHouseholdId;
+}
+
 /** The actor shares the target's household, found under its lock; recorded after the rollback. */
 class SelfGrantLeadError extends Error {
     constructor(public readonly refusal: SelfGrantRefusal) {
@@ -45,10 +50,10 @@ export const POST = withAuth(
             }
             const targetHouseholdId = targetMember.householdId;
 
-            // Board members can set a lead on any household, and sysadmins on any but
-            // their own (e.g. fixing a leadless household imported without a primary
-            // contact). A regular household lead can only promote within their own household.
-            const isPrivileged = !!user?.isBoardMember || (!!user?.isSysadmin && user.householdId !== targetHouseholdId);
+            // Board members and sysadmins set a lead on any household but their own (e.g.
+            // fixing a leadless household imported without a primary contact); the
+            // self-grant check below refuses, and records, an attempt on their own.
+            const isPrivileged = !!user?.isSysadmin || !!user?.isBoardMember;
             const isLeadOfTarget = !!user?.isHouseholdLead && user.householdId === targetHouseholdId;
             if (!isPrivileged && !isLeadOfTarget) {
                 return apiError("Only household leads, board members, or sysadmins can promote household members", 403);
@@ -144,9 +149,9 @@ export const DELETE = withAuth(
                 return apiError("This person has no household", 400);
             }
 
-            // The mirror of the promote path in POST: board members on any household,
-            // sysadmins on any but their own, a regular lead only within their own.
-            const isPrivileged = !!user?.isBoardMember || (!!user?.isSysadmin && user.householdId !== targetHouseholdId);
+            // Board members and sysadmins remove a lead on any household but their own;
+            // in their own household only a lead does.
+            const isPrivileged = actsFromOps(user, targetHouseholdId);
             const isLeadOfTarget = !!user?.isHouseholdLead && user.householdId === targetHouseholdId;
             if (!isPrivileged && !isLeadOfTarget) {
                 return apiError("Only household leads, board members, or sysadmins can remove leads", 403);
