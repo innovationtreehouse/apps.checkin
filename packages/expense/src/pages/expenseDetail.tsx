@@ -38,12 +38,12 @@ interface Line {
   isDelayed: boolean;
   isCapital: boolean;
   depreciationYears: number | null;
-  capitalOwnerId: number | null;
+  capitalBudgetOwnerId: number | null;
 }
 interface Approval {
   id: number;
   lineItemId: number;
-  ownerId: number | null;
+  budgetOwnerId: number | null;
   status: string;
   notes?: string | null;
 }
@@ -137,7 +137,7 @@ function actLabel(a: LineAction): string {
 function approvalRoute(act: Act, approval: Approval): string {
   switch (act) {
     case "reject-exception": return "reject";
-    case "assign-bucket": return approval.ownerId === null ? "assign-owner" : "finance-assign";
+    case "assign-bucket": return approval.budgetOwnerId === null ? "assign-owner" : "finance-assign";
     default: return act;
   }
 }
@@ -502,8 +502,8 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
     const body =
       action.act === "approve" ? { reason: text || null }
       : action.act === "raise-exception" || action.act === "reject-exception" ? { notes: text }
-      : route === "finance-assign" ? { ownerId: Number(bucket), final, note: final ? text : null }
-      : { ownerId: Number(bucket), ...(route === "assign-owner" ? { permanent } : {}) };
+      : route === "finance-assign" ? { budgetOwnerId: Number(bucket), final, note: final ? text : null }
+      : { budgetOwnerId: Number(bucket), ...(route === "assign-owner" ? { permanent } : {}) };
     if (await postAction(action, approval, body)) {
       setDialog(null);
       await decided();
@@ -536,7 +536,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
   if (expense.error) return <LoadError what="the expense" message={expense.error} onRetry={expense.reload} />;
   if (!e) return <Text c="dimmed">Loading…</Text>;
 
-  const capitalRows = e.lineItems.map((l) => ({ line: l, value: capital[l.id] ?? { isCapital: l.isCapital, years: l.depreciationYears ?? "", owner: l.capitalOwnerId ? String(l.capitalOwnerId) : "" } }));
+  const capitalRows = e.lineItems.map((l) => ({ line: l, value: capital[l.id] ?? { isCapital: l.isCapital, years: l.depreciationYears ?? "", owner: l.capitalBudgetOwnerId ? String(l.capitalBudgetOwnerId) : "" } }));
   const needsBucket = dialog?.action.act === "assign-bucket";
   const takesNote = !needsBucket && dialog !== null;
   // "Always use this bucket" maps the line's GTIN, so a non-inventory line or one without a GTIN never offers it.
@@ -684,8 +684,8 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
                 <Table.Td ta="right">{formatCents(l.totalPriceCents, e.currency)}</Table.Td>
                 <Table.Td><Text size="xs" ff="monospace">{l.gtin13 ? formatGtinDisplay(l.gtin13) : "—"}</Text></Table.Td>
                 <Table.Td>
-                  <Marked on={open("BUCKET_TO_ASSIGN") && a?.ownerId == null}>
-                    {a?.ownerId != null ? bucketNames.get(a.ownerId) ?? `#${a.ownerId}` : "—"}
+                  <Marked on={open("BUCKET_TO_ASSIGN") && a?.budgetOwnerId == null}>
+                    {a?.budgetOwnerId != null ? bucketNames.get(a.budgetOwnerId) ?? `#${a.budgetOwnerId}` : "—"}
                   </Marked>
                 </Table.Td>
                 <Table.Td>{a && <Badge variant="light">{a.status}</Badge>}</Table.Td>
@@ -807,7 +807,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
                   }, "Capital review submitted")
                 : await send(`${base}/set-depreciation-cycle/submit`, "POST", {
                     items: capitalRows.filter(({ line }) => line.isCapital).map(({ line, value }) => ({
-                      lineItemId: line.id, depreciationYears: Number(value.years), ownerId: Number(value.owner),
+                      lineItemId: line.id, depreciationYears: Number(value.years), budgetOwnerId: Number(value.owner),
                       ...(e.backfill ? { seededAssetNumbers: (value.seeded ?? "").split(",").map((n) => n.trim()).filter(Boolean) } : {}),
                     })),
                   }, "Depreciation cycle set");

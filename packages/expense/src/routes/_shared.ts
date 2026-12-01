@@ -17,13 +17,13 @@ export async function viewerScope(principal: ExpensePrincipal): Promise<ViewerSc
 }
 
 export function scopedExpenses(orgId: string, scope: ViewerScope): Prisma.ExpenseWhereInput {
-  return scope.all ? { orgId } : { orgId, approvals: { some: { ownerId: { in: scope.buckets } } } };
+  return scope.all ? { orgId } : { orgId, approvals: { some: { budgetOwnerId: { in: scope.buckets } } } };
 }
 
 export function scopedLines(scope: ViewerScope): Prisma.ExpenseLineItemWhereInput {
-  return scope.all ? {} : { approvals: { some: { ownerId: { in: scope.buckets } } } };
+  return scope.all ? {} : { approvals: { some: { budgetOwnerId: { in: scope.buckets } } } };
 }
 
 export function scopedApprovals(scope: ViewerScope): Prisma.LineItemOwnerApprovalWhereInput {
-  return scope.all ? {} : { ownerId: { in: scope.buckets } };
+  return scope.all ? {} : { budgetOwnerId: { in: scope.buckets } };
 }

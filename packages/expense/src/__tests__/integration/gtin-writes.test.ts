@@ -14,7 +14,7 @@ function call(route: ExpenseRouteHandler, method: string, body: unknown, params:
   return route({ req: new Request("http://test/api/expense", { method, body: JSON.stringify(body) }), params, principal: principal(3, { isFinance: true }) });
 }
 
-const own = (gtin13: string) => call(finance.setOwnership, "PUT", { gtin13, ownerId: 100 });
+const own = (gtin13: string) => call(finance.setOwnership, "PUT", { gtin13, budgetOwnerId: 100 });
 const rule = (partNumber: string) => ({ category: "*", subcategory: "*", partNumber, isDelayed: null, isCapital: null, qbAccount: "5000" });
 
 describeDb("GTIN writes", () => {
@@ -71,11 +71,11 @@ describeDb("GTIN writes", () => {
   });
 
   it("still moves a part already mapped to another bucket, whatever its GTIN", async () => {
-    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: "0012345678905", ownerId: 101 } });
+    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: "0012345678905", budgetOwnerId: 101 } });
 
     await own("0012345678905");
 
-    expect(await db.partOwnerMap.findFirst({ where: { orgId: ORG, gtin13: "0012345678905" } })).toMatchObject({ ownerId: 100 });
+    expect(await db.partOwnerMap.findFirst({ where: { orgId: ORG, gtin13: "0012345678905" } })).toMatchObject({ budgetOwnerId: 100 });
   });
 
   it("an account rule takes `*` or a checked GTIN-13 as its part", async () => {

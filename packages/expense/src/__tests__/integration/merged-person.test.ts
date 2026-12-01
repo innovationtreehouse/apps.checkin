@@ -41,7 +41,7 @@ let approvalId: number;
 async function seed(over: { submitterId?: number; reimburseePersonId?: number; needsReimbursement?: boolean; state?: string } = {}): Promise<string> {
   const expenseId = await seedExpense({ state: "owner_approval", submitterId: A, ...over });
   lineItemId = await seedLineItem(expenseId);
-  approvalId = await seedApproval(expenseId, lineItemId, { ownerId: BUCKET, status: "pending" });
+  approvalId = await seedApproval(expenseId, lineItemId, { budgetOwnerId: BUCKET, status: "pending" });
   return expenseId;
 }
 

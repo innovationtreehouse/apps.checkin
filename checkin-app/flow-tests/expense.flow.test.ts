@@ -87,7 +87,7 @@ const denied = (status: number) => status === 401 || status === 403;
 
 type BucketRow = { id: number; name: string };
 type ExpenseRow = { id: string; submitterId?: number; state: string; vendorName: string | null };
-type Approval = { id: number; lineItemId: number; ownerId: number | null; status: string };
+type Approval = { id: number; lineItemId: number; budgetOwnerId: number | null; status: string };
 type SignoffStatus = { lineItemId: number; filled: string[]; missing: string[] };
 
 let bucketId: number;
@@ -242,15 +242,15 @@ describe("expense — FINANCE journey", () => {
     expect(facility).toBeDefined();
     const catalog = await api<Array<{ gtin13: string; name: string }>>(f, "/api/catalog/items?q=Power%20Distribution%20Hub");
     const part = catalog.json.find((i) => i.name === "Power Distribution Hub")!.gtin13;
-    expect((await send(f, "PUT", "/api/expense/ownership-map", { gtin13: "0000000000017", ownerId: facility.id })).status).toBe(400);
-    expect((await send(f, "PUT", "/api/expense/ownership-map", { gtin13: part, ownerId: facility.id })).status).toBe(200);
+    expect((await send(f, "PUT", "/api/expense/ownership-map", { gtin13: "0000000000017", budgetOwnerId: facility.id })).status).toBe(400);
+    expect((await send(f, "PUT", "/api/expense/ownership-map", { gtin13: part, budgetOwnerId: facility.id })).status).toBe(200);
 
     // Assign the unassigned card-charge line to the org-level bucket: such a line takes no approval step, so the system approves it.
     const U = `/api/expense/expenses/${UNASSIGNED_EXPENSE}`;
     const [unassigned] = (await api<{ LineItemOwnerApproval: Approval[] }>(f, `${U}/line-item-approvals`)).json.LineItemOwnerApproval;
-    const assigned = await send(f, "POST", `${U}/line-item-approvals/${unassigned.id}/assign-owner`, { ownerId: facility.id });
+    const assigned = await send(f, "POST", `${U}/line-item-approvals/${unassigned.id}/assign-owner`, { budgetOwnerId: facility.id });
     expect(assigned.status).toBe(200);
-    expect(assigned.json).toMatchObject({ ownerId: facility.id, status: "approved", decidedByUserId: null });
+    expect(assigned.json).toMatchObject({ budgetOwnerId: facility.id, status: "approved", decidedByUserId: null });
 
     // Finance queue: the unknown reimbursee and the unreviewed tax are reasons read from the expense.
     type QueueRow = { expenseId: string | null; reasons: { code: string }[] };

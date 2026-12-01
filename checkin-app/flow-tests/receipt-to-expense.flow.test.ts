@@ -15,7 +15,7 @@ const APPROVER = "keyholder1@example.com";
 interface Receipt { id: string; state: string }
 type Received = { id: number; receiptId: string; state: string };
 type Detail = { ReceivedReceipt: Received; ReceivedReceiptLineStatus: Array<{ id: number; recognitionStatus: string }> };
-type Approval = { id: number; lineItemId: number; ownerId: number | null; status: string };
+type Approval = { id: number; lineItemId: number; budgetOwnerId: number | null; status: string };
 type ExpenseRow = { id: string; state: string };
 
 const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -107,11 +107,11 @@ describe("receipt to expense journey", () => {
     const expenseId = copy.json.id;
     expect((await api(finance, `/api/expense/expenses/${expenseId}`)).status).toBe(200);
     const [unassigned] = await approvals(finance, expenseId);
-    expect(unassigned).toMatchObject({ ownerId: null });
-    const assigned = await post<Approval>(finance, `/api/expense/expenses/${expenseId}/line-item-approvals/${unassigned.id}/assign-owner`, { ownerId: bucketId });
+    expect(unassigned).toMatchObject({ budgetOwnerId: null });
+    const assigned = await post<Approval>(finance, `/api/expense/expenses/${expenseId}/line-item-approvals/${unassigned.id}/assign-owner`, { budgetOwnerId: bucketId });
     expect(assigned.status).toBe(200);
     lineAssigned = true;
-    expect(assigned.json).toMatchObject({ ownerId: bucketId, status: "pending" });
+    expect(assigned.json).toMatchObject({ budgetOwnerId: bucketId, status: "pending" });
 
     const awaiting = await api<{ Expense: ExpenseRow[] }>(approver, "/api/expense/expenses?view=owner_approval&page=1&limit=50");
     expect(awaiting.status).toBe(200);
@@ -124,7 +124,7 @@ describe("receipt to expense journey", () => {
     const listed = await api<{ Expense: ExpenseRow[] }>(finance, "/api/expense/expenses?view=all&page=1&limit=50");
     expect(listed.status).toBe(200);
     expect(listed.json.Expense.some((e) => e.id === expenseId)).toBe(true);
-    expect(await approvals(finance, expenseId)).toEqual([expect.objectContaining({ id: unassigned.id, ownerId: bucketId, status: "approved" })]);
+    expect(await approvals(finance, expenseId)).toEqual([expect.objectContaining({ id: unassigned.id, budgetOwnerId: bucketId, status: "approved" })]);
     const receipts = await api<Receipt[]>(finance, "/api/receipts");
     expect(receipts.json.find((r) => r.id === copy.json.id)).toMatchObject({ state: "receipt_finalized" });
   }, 60_000);
