@@ -2,7 +2,7 @@ import { Prisma, type OrgMembershipProcess, type OrgMembershipProcessStatus } fr
 import prisma from "@/lib/prisma";
 import { ServiceError } from "@checkin/component-kit";
 import { REVIEW_ERROR_STATUS } from "@/lib/domainErrorResponse";
-import { emailHouseholdLeads, emailList } from "@/lib/emailRecipients";
+import { emailHouseholdLeadsDecision, emailListDecision } from "@/lib/emailOutbox";
 import { logBackendError, logger } from "@/lib/logger";
 import { sendCongrats } from "@/lib/membership/payment";
 import { notifyBoardCheckRejected } from "@/lib/membership/boardAlerts";
@@ -94,7 +94,7 @@ export async function reviewTransaction<T>(fn: (tx: TxClient) => Promise<T>): Pr
 
 /** Email the background-check reviewer list that an application awaits review. */
 export async function notifyReviewers(): Promise<void> {
-    await emailList("bgReviewer", "membership.reviewNeeded", { actionLink: `${config.baseUrl()}/membership-ops/review` });
+    await emailListDecision("bgReviewer", "membership.reviewNeeded", { actionLink: `${config.baseUrl()}/membership-ops/review` });
 }
 
 async function loadReviewer(reviewerId: number) {
@@ -622,7 +622,7 @@ async function afterClearanceCommitted(step: string, outcome: ClearanceOutcome, 
  * The steps every clearance owes after it commits: the board item for a refunded
  * order, congrats + the new-member triggers on activation, else the payment-open
  * notice. Never throws. A failed raise or trigger becomes a stuck item on the
- * Problems list (runClearanceStep); a failed email is logged.
+ * Problems list (runClearanceStep), as does a failed email (lib/emailOutbox.ts).
  */
 export async function notifyClearanceOutcome(outcome: ClearanceOutcome, opts?: { paymentOpenNotice?: (householdId: number) => Promise<void> }) {
     const { refunded, processId, householdId } = outcome;
@@ -951,21 +951,11 @@ export function blockedResetStatus(process: BlockedResetRow, checkStarted: boole
  * completed when no reviewer read anything.
  */
 export async function notifyPaymentOpenOnExistingCheck(householdId: number) {
-    await emailHouseholdLeads(
-        householdId,
-        "membership.paymentOpenExistingCheck",
-        { actionLink: `${config.baseUrl()}/membership` },
-        "Payment-open notice failed:",
-    );
+    await emailHouseholdLeadsDecision(householdId, "membership.paymentOpenExistingCheck", { actionLink: `${config.baseUrl()}/membership` });
 }
 
 async function notifyPaymentOpen(householdId: number) {
-    await emailHouseholdLeads(
-        householdId,
-        "membership.paymentOpen",
-        { actionLink: `${config.baseUrl()}/membership` },
-        "Payment-open notice failed:",
-    );
+    await emailHouseholdLeadsDecision(householdId, "membership.paymentOpen", { actionLink: `${config.baseUrl()}/membership` });
 }
 
 function audit(db: DbClient, actor: AuditActor, processId: number, oldData: object, newData: object) {

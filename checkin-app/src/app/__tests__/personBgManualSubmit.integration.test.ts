@@ -126,6 +126,7 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
     });
 
     afterAll(async () => {
+        await prisma.emailOutbox.deleteMany({ where: { recipient: REVIEWER_LIST } });
         await cleanup();
         await restoreBoardSettings();
         await prisma.$disconnect();
@@ -137,6 +138,8 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
         await attachToProgram('submit', subject.id);
 
         sendEmailMock.mockClear();
+        const reviewerPings = () => prisma.emailOutbox.count({ where: { recipient: REVIEWER_LIST, templateKey: 'membership.reviewNeeded' } });
+        const pingsBefore = await reviewerPings();
         await submitPersonBgForReview(subject.id, board);
 
         const proc = await personBgFor(subject.id);
@@ -147,13 +150,14 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
         // Audit: the open (CREATE) + the consent mark (EDIT) both landed on this process.
         const audits = await prisma.auditLog.count({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: proc!.id } });
         expect(audits).toBeGreaterThanOrEqual(1);
-        // First submit pinged the reviewer list alone.
-        expect(sendEmailMock.mock.calls.map((c) => c[0])).toContain(REVIEWER_LIST);
+        // First submit pinged the reviewer list alone, through the email outbox.
+        expect(await reviewerPings()).toBe(pingsBefore + 1);
+        expect(sendEmailMock.mock.calls.length).toBe(0);
 
         // Idempotent: a second submit does not double-open and does not re-ping.
-        sendEmailMock.mockClear();
         await submitPersonBgForReview(subject.id, board);
         expect(await personBgCountFor(subject.id)).toBe(1);
+        expect(await reviewerPings()).toBe(pingsBefore + 1);
         expect(sendEmailMock.mock.calls.length).toBe(0);
     });
 

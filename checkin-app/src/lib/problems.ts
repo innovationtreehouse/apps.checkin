@@ -2,7 +2,9 @@ import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { config } from "@/lib/config";
 import { getCronJobStatuses, type CronJobStatus } from "@/lib/cronRuns";
+import type { TxClient } from "@/lib/db-client";
 import { emailList } from "@/lib/emailRecipients";
+import { dismissOutboxEmail, OUTBOX_LIBRARY, outboxStuckItems, retryOutboxEmail } from "@/lib/emailOutbox";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { unreadLine } from "@/lib/problemsLines";
@@ -15,9 +17,10 @@ import { formatDate, formatDateOnly, formatDateTime } from "@/lib/time";
 /** The name the Problems list gives the receipt library's items. */
 export const RECEIPT_LIBRARY = "receipt";
 
-/** One stuck item on the Problems list, named by the library that holds it. */
+/** One stuck item on the Problems list, named by the library that holds it, with a line saying what it is where the library gives one. */
 export interface Problem extends StuckItem {
     library: string;
+    detail?: string;
 }
 
 /** The person who pressed Retry. */
@@ -25,12 +28,15 @@ type ProblemRetrier = { userId: number; username: string | null };
 
 type Retry = (item: { id: string; step: string }, by: ProblemRetrier) => Promise<void>;
 
+/** A library's own record of a dismissal, written in the dismissal's transaction. */
+type Dismiss = (tx: TxClient, item: { id: string; step: string }) => Promise<void>;
+
 /**
  * Each receipt-flow library's "stuck items" and "retry" ports, and its own Problems lines where it
  * has them; one with no database configured is not read. A source with no `env` lives in the app's
  * own database and is always read.
  */
-const SOURCES: { library: string; env?: string; read: () => Promise<StuckItem[]>; retry: Retry; notices?: () => Promise<Notice[]> }[] = [
+const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem & { detail?: string })[]>; retry: Retry; dismiss?: Dismiss; notices?: () => Promise<Notice[]> }[] = [
     {
         library: RECEIPT_LIBRARY,
         env: "RECEIPT_DATABASE_URL",
@@ -82,6 +88,12 @@ const SOURCES: { library: string; env?: string; read: () => Promise<StuckItem[]>
         library: "background check",
         read: checkEmailStuckItems,
         retry: retryCheckEmail,
+    },
+    {
+        library: OUTBOX_LIBRARY,
+        read: () => outboxStuckItems(),
+        retry: (item) => retryOutboxEmail(item),
+        dismiss: (tx, item) => dismissOutboxEmail(tx, item),
     },
 ];
 
@@ -239,6 +251,7 @@ export async function dismissProblem({ library, step, id }: { library: string; s
         });
         // A concurrent press dismissed it first, and wrote the audit row.
         if (count === 0) throw new ServiceError(404, "No such item on the Problems list");
+        await source.dismiss?.(tx, { step, id });
         await recordAudit(tx, personActor(by.userId), {
             action: "CREATE",
             tableName: "PROBLEM_DISMISS",
