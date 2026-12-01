@@ -11,7 +11,7 @@
  */
 import { getOwnBackgroundCheck as getOwnBackgroundCheckFn } from '@/lib/membership/checkStarted';
 import { getIntakeState, startIntake, saveIntake, submitIntake, IntakeError } from '@/lib/membership/intake';
-import { renewalOpenable } from '@/lib/membership/leadRenewal';
+import { renewalOffer } from '@/lib/membership/leadRenewal';
 import { ArchivedHouseholdError, lockLiveHouseholds } from '@/lib/household/archiveGuard';
 import { Prisma } from '@/generated/prisma/client';
 import { findSelfGrantRefusal, recordSelfGrantRefusal } from '@/lib/membership/selfGrantGuard';
@@ -67,7 +67,7 @@ jest.mock('@/lib/household/leads', () => {
 jest.mock('@/lib/membership/renewal', () => ({
     householdApplicationOpenOrBlockedWhere: { OR: [] },
 }));
-jest.mock('@/lib/membership/leadRenewal', () => ({ renewalOpenable: jest.fn().mockResolvedValue(false) }));
+jest.mock('@/lib/membership/leadRenewal', () => ({ renewalOffer: jest.fn().mockResolvedValue({ openable: false, notOpenNotice: null }) }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/membership/householdStatus', () => ({
     ensureHouseholdMembership: jest.fn(),
@@ -425,26 +425,40 @@ describe('getIntakeState', () => {
         expect(state.children.map((c) => c.id)).toEqual([3]);
     });
 
+    const activeHousehold = (lead: boolean) => prisma.person.findUnique.mockResolvedValue({
+        id: 1,
+        householdId: 7,
+        household: {
+            name: 'H', line1: null, line2: null, city: null, state: null, postalCode: null,
+            householdMembers: [{ id: 1, name: 'P', email: null, dateOfBirth: null, allergies: null, isHouseholdLead: lead }],
+            orgMembership: { id: 3, householdId: 7, status: 'ACTIVE', processes: [{ id: 5, kind: 'INITIAL', status: 'ACTIVE' }] },
+            emergencyContacts: [],
+        },
+    });
+
     it.each([
         ['a lead', true, true, true],
         ['a lead, while the renewal cannot open', true, false, false],
         ['a non-lead', false, true, false],
     ])('an ACTIVE household with nothing open: mayOpenRenewal for %s', async (_who, lead, openable, offered) => {
-        jest.mocked(renewalOpenable).mockResolvedValueOnce(openable);
-        prisma.person.findUnique.mockResolvedValue({
-            id: 1,
-            householdId: 7,
-            household: {
-                name: 'H', line1: null, line2: null, city: null, state: null, postalCode: null,
-                householdMembers: [{ id: 1, name: 'P', email: null, dateOfBirth: null, allergies: null, isHouseholdLead: lead }],
-                orgMembership: { id: 3, status: 'ACTIVE', processes: [{ id: 5, kind: 'INITIAL', status: 'ACTIVE' }] },
-                emergencyContacts: [],
-            },
-        });
+        jest.mocked(renewalOffer).mockResolvedValueOnce({ openable, notOpenNotice: null });
+        activeHousehold(lead);
 
         const state = await getIntakeState(1);
 
+        expect(renewalOffer).toHaveBeenCalledWith(3, 7);
         expect(state.mayOpenRenewal).toBe(offered);
+        expect(state.renewalNotOpenNotice).toBeNull();
+    });
+
+    it("an ACTIVE lapsed household whose renewal can't open yet carries the notice", async () => {
+        jest.mocked(renewalOffer).mockResolvedValueOnce({ openable: false, notOpenNotice: "Renewal for 2026-2027 isn't open yet. Please contact the board." });
+        activeHousehold(true);
+
+        const state = await getIntakeState(1);
+
+        expect(state.mayOpenRenewal).toBe(false);
+        expect(state.renewalNotOpenNotice).toBe("Renewal for 2026-2027 isn't open yet. Please contact the board.");
     });
 
     it('every process ACTIVE → process is null, no external lookup', async () => {

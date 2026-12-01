@@ -2,7 +2,8 @@
  * @jest-environment node
  */
 import prisma from '@/lib/prisma';
-import { openRenewalForUser, renewalOpenable } from '@/lib/membership/leadRenewal';
+import { openRenewalForUser, renewalOffer } from '@/lib/membership/leadRenewal';
+import { membershipValidThrough } from '@/lib/orgMembership';
 import { raiseDeniedHouseholdActivity } from '@/lib/membership/householdStatus';
 import { liveYearVariantId } from '@/lib/membership/payment';
 import { ArchivedHouseholdError, lockLiveHouseholds } from '@/lib/household/archiveGuard';
@@ -22,6 +23,10 @@ jest.mock('@/lib/prisma', () => {
 jest.mock('@/lib/membership/payment', () => ({
     ...jest.requireActual('@/lib/membership/payment'),
     liveYearVariantId: jest.fn(),
+}));
+jest.mock('@/lib/orgMembership', () => ({
+    ...jest.requireActual('@/lib/orgMembership'),
+    membershipValidThrough: jest.fn(),
 }));
 jest.mock('@/lib/membership/householdStatus', () => ({
     ...jest.requireActual('@/lib/membership/householdStatus'),
@@ -163,27 +168,43 @@ describe('openRenewalForUser refuses', () => {
     });
 });
 
-describe('renewalOpenable', () => {
+describe('renewalOffer', () => {
+    const LAPSED = new Date(Date.UTC(2026, 6, 31));
+    const COVERED = new Date(Date.UTC(2027, 6, 31));
+
     beforeEach(() => at(OFF_SEASON));
 
     it('offers a lapsed household its renewal', async () => {
         given();
-        await expect(renewalOpenable(MEMBERSHIP)).resolves.toBe(true);
+        jest.mocked(membershipValidThrough).mockResolvedValue(LAPSED);
+        await expect(renewalOffer(MEMBERSHIP, HOUSEHOLD)).resolves.toEqual({ openable: true, notOpenNotice: null });
     });
 
-    it('does not offer it while the year has no store product', async () => {
+    it("tells a lapsed household its renewal isn't open while the year has no store product", async () => {
         given({ product: false });
-        await expect(renewalOpenable(MEMBERSHIP)).resolves.toBe(false);
+        jest.mocked(membershipValidThrough).mockResolvedValue(LAPSED);
+        await expect(renewalOffer(MEMBERSHIP, HOUSEHOLD)).resolves.toEqual({
+            openable: false,
+            notOpenNotice: "Renewal for 2026-2027 isn't open yet. Please contact the board.",
+        });
+        expect(membershipValidThrough).toHaveBeenCalledWith(HOUSEHOLD);
     });
 
-    it('does not offer it once the household has paid for the live year', async () => {
+    it('gives a household still covered no notice while the year has no store product', async () => {
+        at(IN_WINDOW);
+        given({ product: false });
+        jest.mocked(membershipValidThrough).mockResolvedValue(COVERED);
+        await expect(renewalOffer(MEMBERSHIP, HOUSEHOLD)).resolves.toEqual({ openable: false, notOpenNotice: null });
+    });
+
+    it('offers nothing once the household has paid for the live year', async () => {
         given({ paid: true });
-        await expect(renewalOpenable(MEMBERSHIP)).resolves.toBe(false);
+        await expect(renewalOffer(MEMBERSHIP, HOUSEHOLD)).resolves.toEqual({ openable: false, notOpenNotice: null });
     });
 
-    it('does not offer it with no membership-year boundary set', async () => {
+    it('offers nothing with no membership-year boundary set', async () => {
         given();
         jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue({ orgMembershipYearBoundary: null } as Settings);
-        await expect(renewalOpenable(MEMBERSHIP)).resolves.toBe(false);
+        await expect(renewalOffer(MEMBERSHIP, HOUSEHOLD)).resolves.toEqual({ openable: false, notOpenNotice: null });
     });
 });

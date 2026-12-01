@@ -7,9 +7,12 @@ import { isMembershipLapsed } from '@/lib/membership/lapsed';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import type { OrgMembership } from './household';
 
+const DATE_FORMAT: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric' };
+
 // A household with a renewal open, or an ACTIVE one that has lapsed, gets the
-// "Renew now" nudge; a revoked household with none gets the join prompt, as does
-// one that never joined; an ACTIVE member with nothing due gets the member badge.
+// "Renew now" nudge, which shows a lapsed household's valid-through date; a revoked
+// household with none gets the join prompt, as does one that never joined; an ACTIVE
+// member with nothing due gets the member badge.
 export default function MembershipStatusAlert({ orgMembership, renewalDue, validUntil, viewerIsLead }: {
   orgMembership: OrgMembership | null | undefined;
   renewalDue: boolean;
@@ -17,13 +20,19 @@ export default function MembershipStatusAlert({ orgMembership, renewalDue, valid
   viewerIsLead: boolean;
 }) {
   const router = useRouter();
-  const lapsed = isMembershipLapsed(validUntil, useOrgTime().today());
+  const today = useOrgTime().today();
+  const lapsed = orgMembership?.status === 'ACTIVE' && isMembershipLapsed(validUntil, today);
 
-  if (renewalDue || (orgMembership?.status === 'ACTIVE' && lapsed)) {
+  if (renewalDue || lapsed) {
     return (
       <Alert color="blue" mb="lg">
         <Group justify="space-between" align="center" wrap="wrap">
-          <Text c="dimmed">Renew your membership now!</Text>
+          <Group gap="xs" wrap="wrap">
+            {lapsed && validUntil && (
+              <Text c="red" fw={700}>Valid through {formatDateOnly(validUntil, DATE_FORMAT)} (lapsed)</Text>
+            )}
+            <Text c="dimmed">Renew your membership now!</Text>
+          </Group>
           {viewerIsLead && <Button size="xs" fz={15} onClick={() => router.push('/membership')}>Renew!</Button>}
         </Group>
       </Alert>
@@ -36,11 +45,7 @@ export default function MembershipStatusAlert({ orgMembership, renewalDue, valid
         <Group gap="xs" wrap="wrap">
           {/* memberSince is a calendar date at UTC midnight — getUTCFullYear, or a Jan 1 start reads as the prior year. */}
           <Text fw={600}>✓ Member{orgMembership.memberSince ? ` since ${new Date(orgMembership.memberSince).getUTCFullYear()}` : ''}</Text>
-          {validUntil && (
-            <Text c={lapsed ? 'red' : 'dimmed'} fw={lapsed ? 700 : undefined}>
-              Valid through {formatDateOnly(validUntil, { year: 'numeric', month: 'short', day: 'numeric' })}{lapsed ? ' (lapsed)' : ''}
-            </Text>
-          )}
+          {validUntil && <Text c="dimmed">Valid through {formatDateOnly(validUntil, DATE_FORMAT)}</Text>}
           {orgMembership.isVolunteerFamily && <Badge variant="light">Volunteer-only family</Badge>}
         </Group>
       </Alert>

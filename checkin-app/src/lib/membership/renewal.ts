@@ -167,7 +167,8 @@ export function membershipYearCycleForLabel(
  * Open renewal processes for every ACTIVE membership, inside the lead window only
  * and only while the coming year has a product to pay through, unless the
  * household was already handled this cycle. Backs the board's
- * "Open renewals" button, the only way renewals start. Returns a summary.
+ * "Open renewals" button; a household lead can also open their own household's
+ * renewal (openRenewalForUser). Returns a summary.
  */
 export async function runRenewalSweep(now: Date) {
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
