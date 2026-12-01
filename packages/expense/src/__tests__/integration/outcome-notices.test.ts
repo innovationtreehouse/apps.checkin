@@ -32,7 +32,7 @@ async function reimbursementInApproval() {
   const id = await seedExpense({ state: "owner_approval", needsReimbursement: true, reimburseePersonId: REIMBURSEE, submitterId: UPLOADER });
   await db.expense.update({ where: { id }, data: { receiptDate: "2026-10-02" } });
   const li = await seedLineItem(id, { gtin13: "0000000000017" });
-  return { id, li, approvalId: await seedApproval(id, li, { ownerId: 100 }) };
+  return { id, li, approvalId: await seedApproval(id, li, { budgetOwnerId: 100 }) };
 }
 
 async function inQbPending(opts: { needsReimbursement: boolean; backfill?: boolean }) {

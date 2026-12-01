@@ -31,7 +31,7 @@ const NONE = {
 
 const counts = (p: ExpensePrincipal) => expenseActionCounts(p);
 
-async function seedLine(state: string, approval: { ownerId?: number | null; status?: string } = {}, opts: Parameters<typeof seedExpense>[0] = {}) {
+async function seedLine(state: string, approval: { budgetOwnerId?: number | null; status?: string } = {}, opts: Parameters<typeof seedExpense>[0] = {}) {
   const id = await seedExpense({ state, submitterId: 1, ...opts });
   const li = await seedLineItem(id);
   await seedApproval(id, li, approval);
@@ -56,14 +56,14 @@ describeDb("expense action counts", () => {
   });
 
   it("leaves out a view whose count fails and still counts the others", async () => {
-    await seedLine("capital_review", { ownerId: 100, status: "approved" });
+    await seedLine("capital_review", { budgetOwnerId: 100, status: "approved" });
     const failing = directory({ finance: [3], board: [5] });
     bindPorts({ signoff: { ...failing, bucketsApprovedBy: async () => { throw new Error("directory down"); } } });
     expect(await counts(FINANCE)).toEqual({ assign_ownership: 0, owner_exception: 0, capital_review: 1, set_depreciation_cycle: 0, qb_pending: 0 });
   });
 
   describe("assign ownership", () => {
-    beforeEach(() => seedLine("assign_ownership", { ownerId: null }));
+    beforeEach(() => seedLine("assign_ownership", { budgetOwnerId: null }));
 
     it("counts an unassigned line's expense for FINANCE, a conflicted holder included", async () => {
       expect(await counts(FINANCE)).toEqual({ ...NONE, assign_ownership: 1 });
@@ -78,11 +78,11 @@ describeDb("expense action counts", () => {
 
   describe("owner approval", () => {
     beforeEach(async () => {
-      await seedLine("owner_approval", { ownerId: 100 });
-      await seedLine("owner_approval", { ownerId: 100 });
-      await seedLine("owner_approval", { ownerId: 200 });
-      await seedLine("owner_approval", { ownerId: 100, status: "approved" });
-      await seedLine("assign_ownership", { ownerId: 100 });
+      await seedLine("owner_approval", { budgetOwnerId: 100 });
+      await seedLine("owner_approval", { budgetOwnerId: 100 });
+      await seedLine("owner_approval", { budgetOwnerId: 200 });
+      await seedLine("owner_approval", { budgetOwnerId: 100, status: "approved" });
+      await seedLine("assign_ownership", { budgetOwnerId: 100 });
     });
 
     it("counts expenses with a pending line in the viewer's own buckets", async () => {
@@ -91,13 +91,13 @@ describeDb("expense action counts", () => {
     });
 
     it("counts an expense whose line finance moved into the viewer's bucket", async () => {
-      await seedLine("owner_approval", { ownerId: 200, status: "finance_assigned" });
+      await seedLine("owner_approval", { budgetOwnerId: 200, status: "finance_assigned" });
       expect(await counts(OTHER_APPROVER)).toEqual({ ...NONE, owner_approval: 2 });
     });
 
     it("counts an expense with several pending lines once, as the list shows it", async () => {
-      const { id } = await seedLine("owner_approval", { ownerId: 200 });
-      await seedApproval(id, await seedLineItem(id), { ownerId: 200 });
+      const { id } = await seedLine("owner_approval", { budgetOwnerId: 200 });
+      await seedApproval(id, await seedLineItem(id), { budgetOwnerId: 200 });
       expect(await counts(OTHER_APPROVER)).toEqual({ ...NONE, owner_approval: 2 });
     });
 
@@ -112,7 +112,7 @@ describeDb("expense action counts", () => {
   });
 
   describe("exceptions", () => {
-    beforeEach(() => seedLine("owner_approval", { ownerId: 100, status: "exception_raised" }));
+    beforeEach(() => seedLine("owner_approval", { budgetOwnerId: 100, status: "exception_raised" }));
 
     it("counts an expense with a raised exception for FINANCE, a conflicted holder included: they may move the line", async () => {
       expect(await counts(FINANCE)).toEqual({ ...NONE, owner_exception: 1 });
@@ -127,8 +127,8 @@ describeDb("expense action counts", () => {
 
   describe("capital review and depreciation", () => {
     beforeEach(async () => {
-      await seedLine("capital_review", { ownerId: 100, status: "approved" });
-      await seedLine("set_depreciation_cycle", { ownerId: 100, status: "approved" });
+      await seedLine("capital_review", { budgetOwnerId: 100, status: "approved" });
+      await seedLine("set_depreciation_cycle", { budgetOwnerId: 100, status: "approved" });
     });
 
     it("counts each for every FINANCE holder, conflicted or not: classifying is bookkeeping", async () => {
@@ -145,14 +145,14 @@ describeDb("expense action counts", () => {
 
   describe("QB pending", () => {
     it("counts a reimbursement with no reimbursee for FINANCE only, and not when it is conflicted", async () => {
-      await seedLine("qb_pending", { ownerId: 100, status: "approved" }, { needsReimbursement: true });
+      await seedLine("qb_pending", { budgetOwnerId: 100, status: "approved" }, { needsReimbursement: true });
       expect(await counts(FINANCE)).toEqual({ ...NONE, qb_pending: 1 });
       expect(await counts(CONFLICTED_FINANCE)).toEqual(NONE);
       expect(await counts(BOARD)).toEqual(NONE);
     });
 
     it("leaves an open Treasurer seat to the finance queue's To sign count", async () => {
-      const { id, li } = await seedLine("qb_pending", { ownerId: 100, status: "approved" });
+      const { id, li } = await seedLine("qb_pending", { budgetOwnerId: 100, status: "approved" });
       await sign(id, li, { SUBMITTER: 1 });
       expect(await counts(FINANCE)).toEqual(NONE);
       expect((await financeQueueCounts(FINANCE)).toSign).toMatchObject({ actionable: 1 });
@@ -161,7 +161,7 @@ describeDb("expense action counts", () => {
     });
 
     it("freezes no Everyday check while counting", async () => {
-      const { id, li } = await seedLine("qb_pending", { ownerId: 100, status: "approved" });
+      const { id, li } = await seedLine("qb_pending", { budgetOwnerId: 100, status: "approved" });
       await sign(id, li, { SUBMITTER: 1 });
       await counts(FINANCE);
       await counts(BOARD);
@@ -169,16 +169,16 @@ describeDb("expense action counts", () => {
     });
 
     it("leaves out a fully signed expense and one where only the submitter seat is open", async () => {
-      const signed = await seedLine("qb_pending", { ownerId: 100, status: "approved" });
+      const signed = await seedLine("qb_pending", { budgetOwnerId: 100, status: "approved" });
       await sign(signed.id, signed.li, { SUBMITTER: 1, TREASURER: 3 });
-      const submitterOpen = await seedLine("qb_pending", { ownerId: 100, status: "approved" });
+      const submitterOpen = await seedLine("qb_pending", { budgetOwnerId: 100, status: "approved" });
       await sign(submitterOpen.id, submitterOpen.li, { TREASURER: 3 });
       expect(await counts(FINANCE)).toEqual(NONE);
     });
 
     it("leaves a Board seat on an org-level card charge to the finance queue's Board count, once the Treasurer has signed", async () => {
       bindPorts({ signoff: directory({ orgLevel: [7], finance: [3, 4], board: [5], households: [[1, 8, 9]] }) });
-      const { id, li } = await seedLine("qb_pending", { ownerId: 7, status: "approved" }, { receiptTotalCents: 100_000 });
+      const { id, li } = await seedLine("qb_pending", { budgetOwnerId: 7, status: "approved" }, { receiptTotalCents: 100_000 });
       // The Board signs after the Treasurer, so the seat is not the Board's to give yet.
       expect((await financeQueueCounts(BOARD)).board.byReason.BOARD_SIGNATURE ?? 0).toBe(0);
 
@@ -189,14 +189,14 @@ describeDb("expense action counts", () => {
 
     it("gives the Board the Board authorization once the only FINANCE holder has signed the Treasurer seat", async () => {
       bindPorts({ signoff: directory({ orgLevel: [7], finance: [3], board: [5], households: [[1, 8, 9]] }) });
-      const { id, li } = await seedLine("qb_pending", { ownerId: 7, status: "approved" }, { receiptTotalCents: 100_000 });
+      const { id, li } = await seedLine("qb_pending", { budgetOwnerId: 7, status: "approved" }, { receiptTotalCents: 100_000 });
       await sign(id, li, { TREASURER: 3 });
       expect((await counts(BOARD)).qb_pending).toBe(1);
     });
 
     it("gives a FINANCE holder who approves the bucket no count once another Treasurer has signed", async () => {
       bindPorts({ signoff: directory({ approvers: { 100: [3] }, finance: [3, 4], board: [5] }) });
-      const { id, li } = await seedLine("qb_pending", { ownerId: 100, status: "approved" });
+      const { id, li } = await seedLine("qb_pending", { budgetOwnerId: 100, status: "approved" });
       await sign(id, li, { SUBMITTER: 1, TREASURER: 4 });
       expect(await counts(FINANCE)).toEqual(NONE);
     });
@@ -211,11 +211,11 @@ describeDb("expense action counts", () => {
           boardMembers: () => (reads.board++, dir.boardMembers()),
         },
       });
-      await seedLine("qb_pending", { ownerId: 7, status: "approved" }, { needsReimbursement: true });
-      const authorizable = await seedLine("qb_pending", { ownerId: 7, status: "approved" }, { receiptTotalCents: 100_000 });
+      await seedLine("qb_pending", { budgetOwnerId: 7, status: "approved" }, { needsReimbursement: true });
+      const authorizable = await seedLine("qb_pending", { budgetOwnerId: 7, status: "approved" }, { receiptTotalCents: 100_000 });
       await sign(authorizable.id, authorizable.li, { TREASURER: 3 });
-      await seedLine("qb_pending", { ownerId: 7, status: "approved" }, { receiptTotalCents: 100_000 });
-      const signed = await seedLine("qb_pending", { ownerId: 7, status: "approved" });
+      await seedLine("qb_pending", { budgetOwnerId: 7, status: "approved" }, { receiptTotalCents: 100_000 });
+      const signed = await seedLine("qb_pending", { budgetOwnerId: 7, status: "approved" });
       await sign(signed.id, signed.li, { SUBMITTER: 1, TREASURER: 3 });
 
       expect(await qbPendingActionCount(BOARD)).toBe(1);
@@ -237,7 +237,7 @@ describeDb("expense action counts", () => {
         },
       });
       for (const submitterId of [1, 1, 1, 4, 4, 20]) {
-        await seedLine("qb_pending", { ownerId: 100, status: "approved" }, { submitterId, needsReimbursement: true });
+        await seedLine("qb_pending", { budgetOwnerId: 100, status: "approved" }, { submitterId, needsReimbursement: true });
       }
 
       expect(await qbPendingActionCount(FINANCE)).toBe(3);
@@ -247,7 +247,7 @@ describeDb("expense action counts", () => {
     });
 
     it("gives an approver who holds no role no QB pending count", async () => {
-      const { id, li } = await seedLine("qb_pending", { ownerId: 100, status: "approved" });
+      const { id, li } = await seedLine("qb_pending", { budgetOwnerId: 100, status: "approved" });
       await sign(id, li, { SUBMITTER: 1 });
       expect(await counts(APPROVER)).toEqual(NONE);
     });

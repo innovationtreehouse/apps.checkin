@@ -13,7 +13,7 @@ import { signIn } from "./support/session";
 
 const stamp = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-interface Approval { id: number; ownerId: number | null; status: string }
+interface Approval { id: number; budgetOwnerId: number | null; status: string }
 
 const undo: Undo[] = [];
 let bucketId: number;
@@ -38,7 +38,7 @@ async function expenseInBucket(retailer: string, line: string): Promise<string> 
   const finance = await loginAs(FINANCE);
   const approvals = await send(finance, "GET", `/api/expense/expenses/${encodeURIComponent(id)}/line-item-approvals`);
   const [approval] = (approvals.json as { LineItemOwnerApproval: Approval[] }).LineItemOwnerApproval;
-  const assigned = await send(finance, "POST", `/api/expense/expenses/${encodeURIComponent(id)}/line-item-approvals/${approval.id}/assign-owner`, { ownerId: bucketId });
+  const assigned = await send(finance, "POST", `/api/expense/expenses/${encodeURIComponent(id)}/line-item-approvals/${approval.id}/assign-owner`, { budgetOwnerId: bucketId });
   expect(assigned.status).toBe(200);
   return id;
 }

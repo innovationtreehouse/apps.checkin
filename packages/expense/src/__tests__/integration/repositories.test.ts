@@ -103,9 +103,9 @@ describeDb("expenseRepository approvals", () => {
   it("insertApproval and findApprovalById round-trip", async () => {
     const id = await seedExpense({ state: "owner_approval" });
     const li = await seedLineItem(id);
-    const approvalId = await seedApproval(id, li, { ownerId: 7, status: "pending" });
+    const approvalId = await seedApproval(id, li, { budgetOwnerId: 7, status: "pending" });
     const found = await expenseRepo.findApprovalById(approvalId, id);
-    expect(found?.ownerId).toBe(7);
+    expect(found?.budgetOwnerId).toBe(7);
     expect(found?.status).toBe("pending");
   });
 
@@ -128,14 +128,14 @@ describeDb("expenseRepository approvals", () => {
     expect(updated?.status).toBe("approved");
   });
 
-  it("listUnassignedApprovalExpenseIds returns ids with null ownerId", async () => {
+  it("listUnassignedApprovalExpenseIds returns ids with null budgetOwnerId", async () => {
     const id1 = await seedExpense({ state: "owner_approval" });
     const li1 = await seedLineItem(id1);
-    await seedApproval(id1, li1, { ownerId: null });
+    await seedApproval(id1, li1, { budgetOwnerId: null });
 
     const id2 = await seedExpense({ state: "owner_approval" });
     const li2 = await seedLineItem(id2);
-    await seedApproval(id2, li2, { ownerId: 5 });
+    await seedApproval(id2, li2, { budgetOwnerId: 5 });
 
     const results = await expenseRepo.listUnassignedApprovalExpenseIds([id1, id2]);
     const ids = results.map((r) => r.expenseId);
@@ -149,11 +149,11 @@ describeDb("expenseRepository.listSiblingApprovals", () => {
     const gtin = "0000000000017";
     const e1 = await seedExpense({ state: "owner_approval" });
     const li1 = await seedLineItem(e1, { gtin13: gtin });
-    await seedApproval(e1, li1, { ownerId: null });
+    await seedApproval(e1, li1, { budgetOwnerId: null });
 
     const e2 = await seedExpense({ state: "owner_approval" });
     const li2 = await seedLineItem(e2, { gtin13: gtin });
-    await seedApproval(e2, li2, { ownerId: null });
+    await seedApproval(e2, li2, { budgetOwnerId: null });
 
     const siblings = await expenseRepo.listSiblingApprovals(ORG, gtin, e1);
     expect(siblings.some((s) => s.expenseId === e2)).toBe(true);

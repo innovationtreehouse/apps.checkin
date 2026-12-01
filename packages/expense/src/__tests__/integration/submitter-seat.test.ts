@@ -85,7 +85,7 @@ describeDb("the sign-off route", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3], board: [5] }) });
     const id = await seedExpense({ state: "owner_approval", needsReimbursement: true, reimburseePersonId: 1 });
     const li = await seedLineItem(id);
-    await seedApproval(id, li, { ownerId: 100 });
+    await seedApproval(id, li, { budgetOwnerId: 100 });
     for (const who of [principal(1), principal(2), principal(3, { isFinance: true }), principal(5, { isBoard: true })]) {
       await expect(signLine(who, li, "SUBMITTER")).rejects.toMatchObject({ status: 403, message: "Confirm the receipt to sign this seat" });
     }
@@ -99,7 +99,7 @@ describeDb("confirming again through the receipt", () => {
     const id = await seedExpense({ state: "owner_approval", needsReimbursement: true, reimburseePersonId: 1 });
     const lines = [await seedLineItem(id), await seedLineItem(id)];
     const approvals = [];
-    for (const li of lines) approvals.push(await seedApproval(id, li, { ownerId: 100 }));
+    for (const li of lines) approvals.push(await seedApproval(id, li, { budgetOwnerId: 100 }));
     return { id, lines, approvals };
   }
 
@@ -160,7 +160,7 @@ describeDb("confirming again through the receipt", () => {
   it("is offered only to whom it would sign: not the Board member who recorded the Board authorization", async () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3], board: [5, 6] }) });
     const id = await seedExpense({ state: "owner_approval", needsReimbursement: true, reimburseePersonId: 1 });
-    await seedApproval(id, await seedLineItem(id), { ownerId: 100 });
+    await seedApproval(id, await seedLineItem(id), { budgetOwnerId: 100 });
     await db.expense.update({ where: { id }, data: { boardAuthorization: "Board minutes, item 4", boardAuthorizedByUserId: 5 } });
     expect(await submitterConfirmations.confirmable([id], 5)).toEqual([]);
     expect(await submitterConfirmations.confirmable([id], 6)).toEqual([id]);
