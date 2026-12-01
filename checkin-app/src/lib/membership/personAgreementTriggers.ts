@@ -6,7 +6,7 @@ import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { personOrSystemActor, systemActor } from "@/lib/auditActor";
 import { isAdultAsOf, isMinorAsOf } from "@/lib/household/secondLead";
 import { fromWhere } from "@/lib/membership/lifecycle";
-import { agreementMinimum } from "@/lib/membership/agreementVersions";
+import { membershipResignNowFloor } from "@/lib/membership/agreementVersions";
 import type { TxClient } from "@/lib/db-client";
 
 /**
@@ -57,22 +57,22 @@ export const AGREEMENT_OWED_WHERE = {
 
 /**
  * Already handled: an obligation still in flight (from any year, since an unsigned one is
- * no reason to open a second), or one settled since `since`. With a membership `minimum`,
- * a signature below it is not handled, and neither is an agreement closed with a request
- * below it; one closed without a request records no version and still counts.
+ * no reason to open a second), or one settled since `since`. With a re-sign-now `floor`,
+ * a signature below it is not handled. An archived agreement always counts: a raise
+ * keeps a person's agreement open, so an archive is a deliberate close.
  */
-export function agreementHandledSinceWhere(personId: number, since: Date, minimum: number | null = null): Prisma.OrgMembershipProcessWhereInput {
+export function agreementHandledSinceWhere(personId: number, since: Date, floor: number | null = null): Prisma.OrgMembershipProcessWhereInput {
     const settled = { stageEnteredAt: { gte: since } };
     return {
         kind: "PERSON_AGREEMENT",
         subjectPersonId: personId,
         OR: [
             { status: "PENDING_EXTERNAL_ACTION" },
-            ...(minimum === null
+            ...(floor === null
                 ? [{ status: { in: ["ACTIVE" as const, "ARCHIVED" as const] }, ...settled }]
                 : [
-                      { status: "ACTIVE" as const, agreementVersion: { gte: minimum }, ...settled },
-                      { status: "ARCHIVED" as const, OR: [{ agreementVersion: null }, { agreementVersion: { gte: minimum } }], ...settled },
+                      { status: "ACTIVE" as const, agreementVersion: { gte: floor }, ...settled },
+                      { status: "ARCHIVED" as const, ...settled },
                   ]),
         ],
     };
@@ -118,7 +118,7 @@ export async function openPersonAgreement(
         if (manual ? isMinorAsOf(person, today) : !(isAdultAsOf(person, today) && person.household.orgMembership?.status === "ACTIVE")) return null;
 
         const handled = await tx.orgMembershipProcess.findFirst({
-            where: agreementHandledSinceWhere(personId, since, await agreementMinimum(tx, "MEMBERSHIP")),
+            where: agreementHandledSinceWhere(personId, since, await membershipResignNowFloor(tx)),
             select: { id: true },
         });
         if (handled) return null;

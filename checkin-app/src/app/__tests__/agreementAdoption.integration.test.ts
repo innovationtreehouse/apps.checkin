@@ -16,6 +16,8 @@ import { agreementMinimum } from '@/lib/membership/agreementVersions';
 import { listAgreementResign } from '@/lib/membership/agreementResign';
 import { markContractSigned } from '@/lib/membership/external';
 import { getIntakeState } from '@/lib/membership/intake';
+import { kvaMinimumVersion } from '@/lib/membership/keyVolunteerProcess';
+import { openPersonAgreement } from '@/lib/membership/personAgreementTriggers';
 import { readAgreementFile, readAgreementObject } from '@/lib/membership/contract/agreementVersionFile';
 import { agreementVersionChecks, checkAgreementFiles, currentAgreementFileFailures, AGREEMENT_FILE_SOURCE } from '@/lib/membership/agreementFileCheck';
 import { Client } from 'pg';
@@ -240,6 +242,8 @@ describe('adopting an agreement version', () => {
 
         const raised = await changeAgreementMinimum(boardId, { document: 'KEY_VOLUNTEER', minimumVersion: 3, note: 'stragglers' });
         expect(raised).toMatchObject({ previousMinimumVersion: 2, requestsCancelled: 1, agreementsOpened: 1, change: { minimumVersion: 3, resignTiming: null } });
+        // A Key Volunteer's signature is judged against the raised minimum, not the adopted version's.
+        expect(await kvaMinimumVersion(prisma)).toBe(3);
         expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: unstamped.id } })).toMatchObject({ status: 'ARCHIVED' });
         expect(await prisma.orgMembershipProcess.count({
             where: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvaUnstampedId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 4 },
@@ -325,6 +329,23 @@ describe('adopting an agreement version', () => {
             await holder.end();
         }
         expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: renewalBId } })).toMatchObject({ zohoEnvelopeId: null, agreementVersion: null });
+    });
+
+    it('a raise for the next renewal leaves an adult who signed this year at the re-sign-now floor alone', async () => {
+        const lead = await prisma.person.findUniqueOrThrow({ where: { id: leadAId }, select: { householdId: true } });
+        const adultId = (await prisma.person.create({
+            data: { email: `adult-d-${TAG}@example.com`, name: 'adult-d', householdId: lead.householdId, isDeclaredAdult: true },
+        })).id;
+        await prisma.orgMembershipProcess.create({
+            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, status: 'ACTIVE', agreementVersion: 10, contractSignedAt: new Date(), stageEnteredAt: new Date() },
+        });
+        readFile.mockResolvedValue(fileWith('m11'));
+        await adoptAgreementVersion(boardId, { document: 'MEMBERSHIP', minimumVersion: 11, resignTiming: 'NEXT_RENEWAL', sha256: 'm11' });
+        expect(await agreementMinimum(prisma, 'MEMBERSHIP')).toBe(11);
+
+        // The nightly trigger asks again only below the highest "re-sign now" minimum (10), so this year's signature at 10 stands.
+        expect(await openPersonAgreement(adultId, new Date(), new Date(0))).toBeNull();
+        expect(await prisma.orgMembershipProcess.count({ where: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, status: 'PENDING_EXTERNAL_ACTION' } })).toBe(0);
     });
 });
 

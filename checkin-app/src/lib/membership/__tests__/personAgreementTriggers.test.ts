@@ -93,14 +93,14 @@ describe("agreementHandledSinceWhere — what the guard counts as handled this y
         });
     });
 
-    it("with a minimum, counts a signature only at or above it, and an archive unless it was cancelled below it", () => {
+    it("with a re-sign-now floor, counts a signature only at or above it, and any archive", () => {
         expect(agreementHandledSinceWhere(5, SINCE, 8)).toEqual({
             kind: "PERSON_AGREEMENT",
             subjectPersonId: 5,
             OR: [
                 { status: "PENDING_EXTERNAL_ACTION" },
                 { status: "ACTIVE", agreementVersion: { gte: 8 }, stageEnteredAt: { gte: SINCE } },
-                { status: "ARCHIVED", OR: [{ agreementVersion: null }, { agreementVersion: { gte: 8 } }], stageEnteredAt: { gte: SINCE } },
+                { status: "ARCHIVED", stageEnteredAt: { gte: SINCE } },
             ],
         });
     });

@@ -304,10 +304,13 @@ the private `handledThisCycleWhere(personId, floor)` in
 `openPersonAgreement`. The exported predicate of the same name in
 `lifecycle.ts` is the household renewal sweep's and is not changed. Left as it
 is, the `PERSON_AGREEMENT` guard would skip an adult who signed this cycle at a
-version below the new minimum. It therefore counts a settled agreement as
-handled only when its `agreementVersion` is at or above the membership minimum.
-An open one still counts: if its request is below the minimum, the raise has
-already cancelled it. The "now" fan-out opens each adult's agreement through
+version below a "re-sign now" minimum. It therefore counts a signed agreement as
+handled only when its `agreementVersion` is at or above the re-sign-now floor
+(the needs-to-re-sign list's floor), not the minimum: a raise for the next
+renewal asks nobody mid-year, and the next year's start asks everyone again. An
+open one still counts: if its request is below the minimum, the raise has
+already cleared it. An archived one always counts, since a raise keeps a
+person's agreement open and only a deliberate close archives it. The "now" fan-out opens each adult's agreement through
 `openPersonAgreement`, as the nightly trigger does, so both read the same guard
 under the same `Person` row lock: the two can't open a second agreement for one
 person, and the nightly trigger catches anyone the fan-out missed.

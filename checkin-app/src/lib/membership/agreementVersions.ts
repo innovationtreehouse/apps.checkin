@@ -63,13 +63,14 @@ export function requestBelowWhere(minimum: number, baseline: number | null) {
  * range. Null when nothing asked for a re-sign now.
  */
 export async function membershipResignNowFloor(db: DbClient): Promise<number | null> {
+    const minimum = await agreementMinimum(db, "MEMBERSHIP");
+    if (minimum === null) return null;
     const where = { document: "MEMBERSHIP" as const, resignTiming: "NOW" as const };
-    const [minimum, adopted, changed] = await Promise.all([
-        agreementMinimum(db, "MEMBERSHIP"),
+    const [adopted, changed] = await Promise.all([
         db.agreementDocumentVersion.aggregate({ where, _max: { minimumVersion: true } }),
         db.agreementMinimumChange.aggregate({ where, _max: { minimumVersion: true } }),
     ]);
     const nowMinimums = [adopted._max.minimumVersion, changed._max.minimumVersion].filter((v): v is number => v !== null);
-    if (minimum === null || nowMinimums.length === 0) return null;
+    if (nowMinimums.length === 0) return null;
     return Math.min(minimum, Math.max(...nowMinimums));
 }
