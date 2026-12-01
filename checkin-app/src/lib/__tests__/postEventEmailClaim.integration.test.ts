@@ -72,16 +72,19 @@ describe("processPostEventEmails claims each event before sending", () => {
         const staleClaim = new Date(Date.now() - 60 * 60 * 1000);
         const event = await createEndedEvent({ postEventEmailClaimedAt: new Date(Date.now() - 60_000), postEventEmailAttempts: 1 });
 
+        let staleWarnings: unknown[][] = [];
         try {
             await processPostEventEmails({ forceImmediate: true });
             await prisma.event.update({ where: { id: event.id }, data: { postEventEmailClaimedAt: staleClaim } });
             await processPostEventEmails({ forceImmediate: true });
+            // mockRestore clears the recorded calls, so read them first.
+            staleWarnings = warn.mock.calls.filter(([message]) => String(message).includes(`event ${event.id} `));
         } finally {
             warn.mockRestore();
         }
 
         expect(sendsToLead()).toBe(0);
-        expect(warn).toHaveBeenCalledTimes(1);
+        expect(staleWarnings).toHaveLength(1);
         const row = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
         expect(row.postEventEmailSent).toBe(false);
         expect(row.postEventEmailClaimedAt).toEqual(staleClaim);
