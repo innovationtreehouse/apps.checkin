@@ -41,15 +41,15 @@ type FormValues = {
   minAge: string;
   maxAge: string;
   isFree: boolean;
-  memberPrice: string;
-  nonMemberPrice: string;
+  orgMemberPrice: string;
+  nonOrgMemberPrice: string;
   maxParticipants: string;
   orgMemberOnly: boolean;
   publiclyVisible: boolean;
   leadMentorId: string;
 };
 
-const BLANK: FormValues = { name: "", startAt: "", endAt: "", minAge: "", maxAge: "", isFree: true, memberPrice: "", nonMemberPrice: "", maxParticipants: "50", orgMemberOnly: false, publiclyVisible: false, leadMentorId: "" };
+const BLANK: FormValues = { name: "", startAt: "", endAt: "", minAge: "", maxAge: "", isFree: true, orgMemberPrice: "", nonOrgMemberPrice: "", maxParticipants: "50", orgMemberOnly: false, publiclyVisible: false, leadMentorId: "" };
 
 // A copy starts with Free unticked and no prices, so the Board states the new price or ticks Free.
 function copyValues(source: CopySourceProgram): FormValues {
@@ -98,8 +98,8 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
   const [minAge, setMinAge] = useState(initial.minAge);
   const [maxAge, setMaxAge] = useState(initial.maxAge);
   const [isFree, setIsFree] = useState(initial.isFree);
-  const [memberPrice, setMemberPrice] = useState(initial.memberPrice);
-  const [nonMemberPrice, setNonMemberPrice] = useState(initial.nonMemberPrice);
+  const [orgMemberPrice, setOrgMemberPrice] = useState(initial.orgMemberPrice);
+  const [nonOrgMemberPrice, setNonOrgMemberPrice] = useState(initial.nonOrgMemberPrice);
   const [maxParticipants, setMaxParticipants] = useState(initial.maxParticipants);
   const [orgMemberOnly, setMemberOnly] = useState(initial.orgMemberOnly);
   const [publiclyVisible, setPubliclyVisible] = useState(initial.publiclyVisible);
@@ -120,7 +120,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
   const crossing = years.length > 1;
   const yearMissing = crossing && (!isBoardMember || appliesToYear == null || !years.includes(appliesToYear));
   // A copy with both prices null would read as free, so it needs Free ticked or every price its audience pays.
-  const priceMissing = !!source && !isFree && (!memberPrice || (!orgMemberOnly && !nonMemberPrice));
+  const priceMissing = !!source && !isFree && (!orgMemberPrice || (!orgMemberOnly && !nonOrgMemberPrice));
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,8 +141,8 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
           publiclyVisible: orgMemberOnly && publiclyVisible,
           minAge: minAge ? parseInt(minAge) : null,
           maxAge: maxAge ? parseInt(maxAge) : null,
-          memberPrice: (!isFree && memberPrice) ? memberPrice : null,
-          nonMemberPrice: (!isFree && !orgMemberOnly && nonMemberPrice) ? nonMemberPrice : null,
+          orgMemberPrice: (!isFree && orgMemberPrice) ? orgMemberPrice : null,
+          nonOrgMemberPrice: (!isFree && !orgMemberOnly && nonOrgMemberPrice) ? nonOrgMemberPrice : null,
           maxParticipants: parseInt(maxParticipants),
           leadMentorId: leadMentorId ? parseInt(leadMentorId) : null
         })
@@ -165,7 +165,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
     !submitted &&
     !shallowEqual(
       initial,
-      { name, startAt, endAt, minAge, maxAge, isFree, memberPrice, nonMemberPrice, maxParticipants, orgMemberOnly, publiclyVisible, leadMentorId },
+      { name, startAt, endAt, minAge, maxAge, isFree, orgMemberPrice, nonOrgMemberPrice, maxParticipants, orgMemberOnly, publiclyVisible, leadMentorId },
     );
   useUnsavedGuard(isDirty);
 
@@ -247,8 +247,8 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
                 onChange={(e) => {
                   setIsFree(e.currentTarget.checked);
                   if (e.currentTarget.checked) {
-                    setMemberPrice("");
-                    setNonMemberPrice("");
+                    setOrgMemberPrice("");
+                    setNonOrgMemberPrice("");
                   }
                 }}
                 label="This is a free program"
@@ -258,16 +258,16 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
             {!isFree && (
               <>
                 <SimpleGrid cols={{ base: 1, sm: orgMemberOnly ? 1 : 2 }}>
-                  <NumberInput label="Treehouse Member Price ($)" value={memberPrice} onChange={(v) => setMemberPrice(String(v))} min={0} placeholder="0" />
+                  <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={(v) => setOrgMemberPrice(String(v))} min={0} placeholder="0" />
                   {!orgMemberOnly && (
-                    <NumberInput label="Non-Member Price ($)" value={nonMemberPrice} onChange={(v) => setNonMemberPrice(String(v))} min={0} placeholder="0" />
+                    <NumberInput label="Non-Member Price ($)" value={nonOrgMemberPrice} onChange={(v) => setNonOrgMemberPrice(String(v))} min={0} placeholder="0" />
                   )}
                 </SimpleGrid>
                 <Text size="xs" c="dimmed">Setting a price automatically creates a checkout flow on Shopify.</Text>
                 {priceMissing && (
                   <Text size="sm" c="red">Set the member{orgMemberOnly ? '' : ' and non-member'} price, or mark the program free.</Text>
                 )}
-                {!orgMemberOnly && Number(memberPrice) > Number(nonMemberPrice) && (
+                {!orgMemberOnly && Number(orgMemberPrice) > Number(nonOrgMemberPrice) && (
                   <Alert color="yellow" variant="light">⚠️ Member price is higher than non-member price.</Alert>
                 )}
               </>

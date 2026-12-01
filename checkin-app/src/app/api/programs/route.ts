@@ -198,6 +198,8 @@ function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], '
     return { ...prg, enrollmentClosedBy: enrollmentClosedBy({ ...prg, saleEndedAt: null }, prg._count?.participants, today) };
 }
 
+const STALE_PRICE_KEYS_MESSAGE = 'This page is out of date. Reload it and enter the prices again.';
+
 // Creating a program names its lead, and only the Board assigns one. With
 // `copyFromProgramId` it copies that program's announce opt-in and volunteers too.
 export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => {
@@ -207,7 +209,12 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
 
     try {
         const body = await req.json();
-        const { leadMentorId, startAt, endAt, appliesToYear, orgMemberOnly, publiclyVisible, minAge, maxAge, memberPrice, nonMemberPrice, maxParticipants } = body;
+        // A create page from an older build sends bare memberPrice/nonMemberPrice; reading
+        // neither would save a paid program as free, so ask that page to reload.
+        if ('memberPrice' in body || 'nonMemberPrice' in body) {
+            return apiError(STALE_PRICE_KEYS_MESSAGE, 400);
+        }
+        const { leadMentorId, startAt, endAt, appliesToYear, orgMemberOnly, publiclyVisible, minAge, maxAge, orgMemberPrice, nonOrgMemberPrice, maxParticipants } = body;
 
         const parsedName = parseProgramName(body.name ?? "");
         if (!parsedName.ok) return apiError(parsedName.message, 400);
@@ -288,10 +295,10 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         }
 
         // Client sends a raw dollar string; tolerate a number too. Convert to cents here.
-        const mPrice = dollarsToCentsOrNull(memberPrice != null ? String(memberPrice) : undefined);
-        const nmPrice = dollarsToCentsOrNull(nonMemberPrice != null ? String(nonMemberPrice) : undefined);
+        const orgMemberCents = dollarsToCentsOrNull(orgMemberPrice != null ? String(orgMemberPrice) : undefined);
+        const nonOrgMemberCents = dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined);
         if (copySource) {
-            const priceRefusal = copyPriceRefusal({ free: body.free, memberCents: mPrice, nonMemberCents: nmPrice, orgMemberOnly: orgMemberOnly === true });
+            const priceRefusal = copyPriceRefusal({ free: body.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: orgMemberOnly === true });
             if (priceRefusal) return apiError(priceRefusal, 400);
             if (await refuseCopiedVolunteers(auth.user.id, copySource)) return apiError(SELF_GRANT_REFUSAL_MESSAGE, 403);
             const lapsed = await countLapsedChecks(copySource.volunteers, today);
@@ -305,7 +312,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         // rate; member pricing is a checkout-time discount code, not a second
         // variant. The member price is never sent to the store: with no full
         // price there is no store product (sync-shopify mints it once one is set).
-        const basePriceCents = nmPrice;
+        const basePriceCents = nonOrgMemberCents;
 
         // The row commits before any store product exists, so a create refused as a duplicate name leaves nothing in Shopify.
         const { created: createdProgram, ackIds: copyAckIds } = await prisma.$transaction(async (tx) => {
@@ -324,8 +331,8 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
                     publiclyVisible: (orgMemberOnly || false) && (publiclyVisible || false),
                     minAge: minAge ?? null,
                     maxAge: maxAge ?? null,
-                    orgMemberPriceCents: mPrice,
-                    nonOrgMemberPriceCents: nmPrice,
+                    orgMemberPriceCents: orgMemberCents,
+                    nonOrgMemberPriceCents: nonOrgMemberCents,
                     maxParticipants: maxPart,
                     announceOnOpen: copySource?.announceOnOpen ?? false,
                 }
@@ -373,7 +380,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         const stockOk = !shopifyData || await adjustProgramInventory(newProgram, maxPart, "initial-stock", { inRequest: true });
 
         const responseObj: Record<string, unknown> = { success: true, program: newProgram };
-        if (((mPrice && mPrice > 0) || (nmPrice && nmPrice > 0)) && !shopifyData) {
+        if (((orgMemberCents && orgMemberCents > 0) || (nonOrgMemberCents && nonOrgMemberCents > 0)) && !shopifyData) {
             responseObj.warning = "Program created, but Shopify integration failed or is not configured. Payment links will not work.";
         } else if (shopifyData && !claimantData) {
             responseObj.warning = "Program created, but its Shopify reserved-seat product failed, so payment links will not work. Run Sync to Shopify to retry.";

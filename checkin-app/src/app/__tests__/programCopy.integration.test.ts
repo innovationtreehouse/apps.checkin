@@ -128,7 +128,7 @@ describe('copying a program', () => {
     });
 
     it('copies the form, the announce opt-in and the volunteers, and nothing of the old run', async () => {
-        const res = await copy({ memberPrice: '175', acknowledgeCheck: true });
+        const res = await copy({ orgMemberPrice: '175', acknowledgeCheck: true });
         expect(res.status).toBe(200);
         const { program, copyNotice } = await res.json();
         expect(copyNotice).toMatch(/1 core volunteer was copied as a plain volunteer/);
