@@ -123,19 +123,26 @@ export function countOpenApplications(tx: TxClient, orgMembershipId: number) {
     return tx.orgMembershipProcess.count({ where: { orgMembershipId, kind: { in: [...HOUSEHOLD_KINDS] }, ...openProcess.where } });
 }
 
+/** The reason on the audit row of each application a household close closes. */
+const HOUSEHOLD_CLOSE_REASON = {
+    deny: DENY_CLOSE_REASON,
+    archive: "household archived",
+    nextYearOpened: "next year's renewals opened",
+} as const;
+
 /**
- * Closes the open applications of a household the board is denying or archiving, so
- * nothing decided before carries across. A deny never refuses: it closes every unpaid
- * application and leaves a paid one open, to carry the refund owed; that one closes
- * once its refund is recorded. An archive refuses, rolling back the caller's
- * transaction, while one still has a payment recorded or sits at a step
- * `HOUSEHOLD_CLOSABLE_STATUSES` leaves out.
+ * Closes open applications of a household: every one when the board denies or archives
+ * it, so nothing decided before carries across, or an earlier year's renewals when the
+ * next year's renewals open. Only an unpaid application closes. A deny never refuses:
+ * it leaves a paid one open, to carry the refund owed; that one closes once its refund
+ * is recorded. An archive refuses, rolling back the caller's transaction, while one
+ * still has a payment recorded or sits at a step `HOUSEHOLD_CLOSABLE_STATUSES` leaves out.
  */
 export async function closeHouseholdApplications(
     tx: TxClient,
     open: Awaited<ReturnType<typeof lockOpenApplications>>,
     actor: AuditActor,
-    action: "deny" | "archive",
+    action: keyof typeof HOUSEHOLD_CLOSE_REASON,
 ) {
     if (action === "archive" && open.some((p) => p.paidAt)) {
         throw new ReviewError("wrong_phase", "This household has an application with a payment recorded. Refund it in Shopify and record the refund first, then archive the household.");
@@ -157,7 +164,7 @@ export async function closeHouseholdApplications(
                 tableName: "OrgMembershipProcess",
                 affectedEntityId: p.id,
                 oldData: { status: p.status },
-                newData: { status: "ARCHIVED", reason: action === "deny" ? DENY_CLOSE_REASON : "household archived" },
+                newData: { status: "ARCHIVED", reason: HOUSEHOLD_CLOSE_REASON[action] },
             },
         });
     }
