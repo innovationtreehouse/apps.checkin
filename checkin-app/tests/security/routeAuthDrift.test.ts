@@ -480,7 +480,7 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
         'in-building display — withAuth roles [sysadmin, board, keyholder] + signed kiosk; Visit limits the grid to who is present. ' +
         'Presence and tool levels are posted in the building by design (attendance-checkin.md "The kiosk": the kiosk shows ' +
         'everyone inside, kiosk labels only; tools-certification.md: levels displayed in the shop area, matrix readable by keyholders)',
-    'membership-audit/compliance': 'admin-role-gated — withAuth roles [sysadmin, board]; reads ProgramParticipant/Volunteer to flag people needing a background check',
+    'membership-audit/compliance': 'admin-role-gated — sysadmin/board; reads ProgramParticipant/Volunteer to flag people needing a background check',
     'membership-audit/turning-18': 'admin-role-gated — registry authorize anyRole [sysadmin, board]; reads ProgramParticipant to mark which 18-year-olds are enrolled in a program',
     'membership-ops/households': 'admin-role-gated — sysadmin/board; ?id= branch includes each member ProgramParticipant for the household detail view',
     'membership-ops/participants/merge/analyze': 'admin-role-gated — sysadmin/board',
