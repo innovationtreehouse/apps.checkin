@@ -148,9 +148,10 @@ describe('background check is non-blocking', () => {
         restoreBoardSettings = await snapshotBoardSettings();
         // A recheck policy, so a lead the review clears qualifies the household.
         await setBgPolicy();
+        await prisma.boardSettings.update({ where: { id: 1 }, data: { boardEmailAddress: `board-list-${TAG}@example.com` } });
         revA = await makeReviewer('RevA');
         revB = await makeReviewer('RevB');
-        board = await makeBoardMember(); // certifies payments (Board only) and receives the paid-reject refund alert
+        board = await makeBoardMember(); // certifies payments (Board only)
     });
     afterAll(async () => {
         await wipe();

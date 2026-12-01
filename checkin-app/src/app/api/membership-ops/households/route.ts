@@ -6,7 +6,7 @@ import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { membershipYearCycle, coveredThrough, bgValidUntilBoundary, grantableYears } from "@/lib/membership/renewal";
+import { membershipYearCycle, bgValidUntilBoundary, grantableYears, lastSettledYears, validThroughShown } from "@/lib/membership/renewal";
 import { applicationYear } from "@/lib/programYear";
 import { grantableApplicationWhere, settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import { yearVariantId, PaymentError } from "@/lib/membership/payment";
@@ -15,7 +15,7 @@ import { liveMembershipYear, membershipYearLabel } from "@/lib/programYear";
 import { ensureHouseholdMembership, setHouseholdStatus } from "@/lib/membership/householdStatus";
 import { notifyBoardOfDenial } from "@/lib/membership/denial";
 import { personActor } from "@/lib/auditActor";
-import { closeForRestore, lockOpenApplications } from "@/lib/membership/archive";
+import { closeHouseholdApplications, lockOpenApplications } from "@/lib/membership/archive";
 import { ReviewError } from "@/lib/membership/review";
 import { lockBoardRoles } from "@/lib/roles";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
@@ -25,6 +25,7 @@ import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
 import { householdCheckStandings } from "@/lib/membership/checkStanding";
 import { noteStands } from "@/lib/membership/notRenewing";
 import { orgToday } from "@/lib/appSettings";
+import { handler, ApiResponseError } from "@/security/handler";
 
 export const dynamic = 'force-dynamic';
 
@@ -32,19 +33,19 @@ export const dynamic = 'force-dynamic';
 // terms of a single primary contact, so map the household's primary valid contact
 // back onto the flat emergencyContactName/Phone shape the client expects.
 
-// "Valid until" is DERIVED, never stored: coveredThrough over the live membership
-// year — the boundary closing it when the household settled for it, else the one
-// that opened it. Deriving keeps it consistent with everything else the boundary
-// drives (renewal sweep, badge years, pricing) with nothing to hand-update.
+// "Valid until" is DERIVED, never stored: validThroughShown — the boundary closing the
+// live membership year when the household settled for it, else the one closing the
+// latest year it settled. Deriving keeps it consistent with everything else the
+// boundary drives (renewal sweep, badge years, pricing) with nothing to hand-update.
 function withFlatContact<T extends { emergencyContacts: { name: string; phone: string }[] }>(h: T) {
     const primary = h.emergencyContacts[0] ?? null;
     const { emergencyContacts: _drop, ...rest } = h;
     return { ...rest, emergencyContactName: primary?.name ?? null, emergencyContactPhone: primary?.phone ?? null };
 }
 
-export const GET = withAuth(
-    { roles: ['isSysadmin', 'isBoardMember'] },
-    async (req) => {
+export const GET = handler(
+    'GET /api/membership-ops/households',
+    async ({ req }) => {
         try {
             const url = new URL(req.url);
             const id = url.searchParams.get('id');
@@ -82,7 +83,7 @@ export const GET = withAuth(
                         },
                     }
                 }));
-                if (!household) return NextResponse.json({ household: null });
+                if (!household) return { OpsHouseholdsPage: { household: null } };
                 const householdLeads = household.householdMembers.filter(p => p.isHouseholdLead).map(p => ({ personId: p.id }));
 
                 // ONE settings read serves the derived valid-until and the BG "valid until" calc below.
@@ -145,7 +146,16 @@ export const GET = withAuth(
                     signerName: signer?.name?.trim() || signer?.email || null,
                 };
 
-                return NextResponse.json({
+                const membership = household.orgMembership;
+                const validUntil = membership?.status === "ACTIVE" && detailCycle && settings?.orgMembershipYearBoundary
+                    ? validThroughShown(
+                          settings.orgMembershipYearBoundary,
+                          detailCycle,
+                          detailSettled ? detailCycle.cycleStart.getUTCFullYear() : (await lastSettledYears([membership.id])).get(membership.id) ?? null,
+                      )
+                    : null;
+
+                return { OpsHouseholdsPage: {
                     signing,
                     household: {
                         ...withFlatContact(household),
@@ -153,8 +163,8 @@ export const GET = withAuth(
                         householdLeads,
                         bgValidUntil: householdBgValidUntil,
                     },
-                    validUntil: household.orgMembership?.status === "ACTIVE" && detailCycle ? coveredThrough(detailCycle, detailSettled) : null,
-                });
+                    validUntil,
+                } };
             }
 
             // A bare number searches ids too — the household's own, and any member's,
@@ -228,6 +238,10 @@ export const GET = withAuth(
                 return m && noteStands(m.notRenewingYear, settings?.orgMembershipYearBoundary, today) ? [{ id: m.id, year: m.notRenewingYear }] : [];
             }));
 
+            // The latest settled year of each ACTIVE household not settled for the live year, for its valid-until.
+            const lapsedYears = await lastSettledYears(households.flatMap((h) =>
+                h.orgMembership?.status === "ACTIVE" && !h.orgMembership.processes.some((p) => p.status !== "PENDING_PAYMENT") ? [h.orgMembership.id] : []));
+
             const withGrantable = households.map((h) => {
                 // Split the single OR probe by status: PENDING_PAYMENT awaits a grant;
                 // any other row is a fee-paid process, so the live year is settled.
@@ -252,7 +266,13 @@ export const GET = withAuth(
                     settledForComingYear,
                     bgValidUntil,
                     notRenewing: notRenewingYear != null && notRenewingAt ? { year: notRenewingYear, since: notRenewingAt } : null,
-                    validUntil: h.orgMembership?.status === "ACTIVE" && cycle ? coveredThrough(cycle, settledForComingYear) : null,
+                    validUntil: h.orgMembership?.status === "ACTIVE" && cycle && settings?.orgMembershipYearBoundary
+                        ? validThroughShown(
+                              settings.orgMembershipYearBoundary,
+                              cycle,
+                              settledForComingYear ? cycle.cycleStart.getUTCFullYear() : lapsedYears.get(h.orgMembership.id) ?? null,
+                          )
+                        : null,
                 };
             });
 
@@ -261,14 +281,14 @@ export const GET = withAuth(
                 ? membershipYearLabel(liveYear)
                 : null;
 
-            return NextResponse.json({
+            return { OpsHouseholdsPage: {
                 households: withGrantable,
                 grantYears: grantableYears(settings?.orgMembershipYearBoundary, today),
                 renewalProductMissing,
-            });
+            } };
         } catch (error) {
             logger.error("Failed to fetch households:", error);
-            return apiError("Failed to fetch households", 500);
+            throw new ApiResponseError(500, "Failed to fetch households");
         }
     }
 );
@@ -308,7 +328,6 @@ export const POST = withAuth(
     { roles: ['isSysadmin', 'isBoardMember'] },
     async (req, auth) => {
         try {
-            if (auth.type !== "session") return apiError("Unauthorized", 401);
             const body = await req.json();
             const { householdId, active, deny, year, reason, acknowledgeYearMismatch } = body;
 
@@ -325,9 +344,10 @@ export const POST = withAuth(
             const trimmedReason = typeof reason === "string" ? reason.trim() : "";
 
             // Deny / restore — a separate legal act from grant/revoke. Denying blocks login for
-            // every member of the household (enforced in the auth layer). Restore is "undeny":
-            // DENIED → NONE only, closing the household's open applications.
+            // every member of the household (enforced in the auth layer) and closes its unpaid
+            // applications. Restore is "undeny": DENIED → NONE only, refused while a refund is owed.
             if (typeof deny === "boolean") {
+                if (!trimmedReason) return apiError(deny ? "A reason is required to deny a household's membership." : "A reason is required to restore a denied household.", 400);
                 const outcome = await prisma.$transaction(async (tx) => {
                     if (deny) {
                         // Two separate legal actions → two separate software actions: a household
@@ -342,19 +362,23 @@ export const POST = withAuth(
                         });
                         if (boardMemberInHousehold) return "boardMember" as const;
                     }
+                    // Membership, household, then applications: the order lib/lockOrder.ts states.
                     if (deny) {
                         const membership = await ensureHouseholdMembership(tx, householdId);
-                        const applied = await setHouseholdStatus(tx, membership.id, { from: ["NONE", "ACTIVE", "REVOKED"], to: "DENIED", actor, reason: trimmedReason || "board deny" });
-                        return applied ? membership.id : "notApplied" as const;
+                        const openApplications = await lockOpenApplications(tx, membership.id);
+                        const applied = await setHouseholdStatus(tx, membership.id, { from: ["NONE", "ACTIVE", "REVOKED"], to: "DENIED", actor, reason: trimmedReason });
+                        if (!applied) return "notApplied" as const;
+                        await closeHouseholdApplications(tx, openApplications, actor, "deny");
+                        return membership.id;
                     }
-                    // Membership, household, then applications: the order lib/lockOrder.ts states.
-                    const membership = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true } });
-                    if (!membership) return "notApplied" as const;
-                    const openApplications = await lockOpenApplications(tx, membership.id);
-                    const applied = await setHouseholdStatus(tx, membership.id, { from: ["DENIED"], to: "NONE", actor, reason: trimmedReason || "board restore" });
-                    if (!applied) return "notApplied" as const;
-                    await closeForRestore(tx, openApplications, actor);
-                    return membership.id;
+                    const found = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true } });
+                    if (!found) return "notApplied" as const;
+                    const openApplications = await lockOpenApplications(tx, found.id);
+                    const membership = await tx.orgMembership.findUniqueOrThrow({ where: { id: found.id }, select: { id: true, status: true } });
+                    if (membership.status !== "DENIED") return "notApplied" as const;
+                    if (openApplications.some((p) => p.paidAt)) return "refundOwed" as const;
+                    const applied = await setHouseholdStatus(tx, membership.id, { from: ["DENIED"], to: "NONE", actor, reason: trimmedReason });
+                    return applied ? membership.id : "notApplied" as const;
                 }).catch((e: unknown) => {
                     if (e instanceof ReviewError) return e;
                     throw e;
@@ -362,6 +386,9 @@ export const POST = withAuth(
                 if (outcome instanceof ReviewError) return apiError(outcome.message, 409);
                 if (outcome === "boardMember") {
                     return apiError("This household includes a board member. Remove the board role before denying membership.", 409);
+                }
+                if (outcome === "refundOwed") {
+                    return apiError("This household has an application with a payment recorded. Refund it in Shopify and record the refund first, then restore the household.", 409);
                 }
                 if (outcome === "notApplied") {
                     return apiError(deny ? "This household is already denied." : "Only a denied household can be restored.", 409);
@@ -395,9 +422,11 @@ export const POST = withAuth(
             // Revoke is asked for by name, so a grant from a page without a year never lands here.
             if (active !== false) return apiError("Reload the page and try again.", 400);
 
+            if (!trimmedReason) return apiError("A reason is required to revoke a household's membership.", 400);
+
             // Revoke: only a household that is still ACTIVE at write time.
             const existingMembership = await prisma.orgMembership.findUnique({ where: { householdId } });
-            if (existingMembership && await setHouseholdStatus(prisma, existingMembership.id, { from: ["ACTIVE"], to: "REVOKED", actor, reason: trimmedReason || "board revoke" })) {
+            if (existingMembership && await setHouseholdStatus(prisma, existingMembership.id, { from: ["ACTIVE"], to: "REVOKED", actor, reason: trimmedReason })) {
                 return NextResponse.json({ success: true, message: "Membership deactivated" });
             }
 

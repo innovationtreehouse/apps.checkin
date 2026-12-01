@@ -31,6 +31,8 @@ const LED_ONLY: CtxNeeds = {
     ledHouseholdMembers: true,
     householdMembers: false,
     enrolledPrograms: false,
+    administeredPrograms: false,
+    administeredHouseholds: false,
 };
 
 // The view the registry grants both /api/attendance/manual/[id] verbs.

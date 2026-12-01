@@ -59,7 +59,7 @@ describe('Membership Intake API', () => {
         });
         leadId = lead.id;
         leadHouseholdId = lead.householdId!;
-        await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
+        await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true, isDeclaredAdult: true } });
 
         const nonLead = await prisma.person.create({
             data: { email: `nonlead-${TAG}@example.com`, name: 'Non Lead', isDeclaredAdult: true, householdId: leadHouseholdId },
@@ -138,11 +138,11 @@ describe('Membership Intake API', () => {
         expect(res.status).toBe(200);
 
         const state = await (await GET(req() as never)).json();
-        expect(state.prefill.household.line1).toBe('1 Treehouse Way');
-        expect(state.prefill.primaryParent.allergies).toBe('peanuts');
+        expect(state.household.line1).toBe('1 Treehouse Way');
+        expect(state.primaryParent.allergies).toBe('peanuts');
         // Children are non-lead members; the household already has the non-lead
         // fixture, so assert Kid One is among them rather than an exact count.
-        expect(state.prefill.children.some((c: { name: string }) => c.name === 'Kid One')).toBe(true);
+        expect(state.children.some((c: { name: string }) => c.name === 'Kid One')).toBe(true);
 
         // Kid One was created as a non-lead (child).
         const kid = await prisma.person.findFirst({ where: { householdId: leadHouseholdId, name: 'Kid One' } });

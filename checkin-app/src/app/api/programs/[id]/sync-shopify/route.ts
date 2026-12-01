@@ -22,7 +22,6 @@ const SYNC_CLAIM_STALE_MS = 10 * 60_000;
 // before it existed). Idempotent: a fully configured or free program is a 400.
 // Mirrors the creation calls so the local mock branch (config.shopifyMockActive) works too.
 export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (_req, auth, ctx: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await ctx.params;
     let programId: number;
     try {

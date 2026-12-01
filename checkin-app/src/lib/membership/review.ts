@@ -2,8 +2,7 @@ import { Prisma, type OrgMembershipProcess, type OrgMembershipProcessStatus } fr
 import prisma from "@/lib/prisma";
 import { ServiceError } from "@checkin/component-kit";
 import { REVIEW_ERROR_STATUS } from "@/lib/domainErrorResponse";
-import { sendTemplated } from "@/lib/email-templates/send";
-import { emailHouseholdLeads } from "@/lib/emailRecipients";
+import { emailHouseholdLeads, emailList } from "@/lib/emailRecipients";
 import { logBackendError, logger } from "@/lib/logger";
 import { sendCongrats } from "@/lib/membership/payment";
 import { notifyBoardCheckRejected } from "@/lib/membership/boardAlerts";
@@ -45,8 +44,8 @@ const REQUIRED_APPROVALS = 2;
 
 /**
  * Board members are implicit background-check reviewers (small-org policy):
- * anywhere an explicit reviewer is required — the queue, PII visibility, the
- * attestation, and the reviewer notification — a board member qualifies too.
+ * anywhere an explicit reviewer is required — the queue, PII visibility and the
+ * attestation — a board member qualifies too.
  * Single source of truth so the API gate, the service, and the UI can't drift.
  */
 export function canReviewBackgroundChecks(u: {
@@ -93,26 +92,9 @@ export async function reviewTransaction<T>(fn: (tx: TxClient) => Promise<T>): Pr
     }
 }
 
-/** Email every background-check reviewer that an application awaits review. */
+/** Email the background-check reviewer list that an application awaits review. */
 export async function notifyReviewers(): Promise<void> {
-    try {
-        const reviewers = await prisma.person.findMany({
-            where: { email: { not: null }, OR: [{ isBackgroundCheckReviewer: true }, { isBoardMember: true }] },
-            select: { email: true },
-        });
-        const actionLink = `${config.baseUrl()}/membership-ops/review`;
-        await Promise.all(
-            reviewers.map((r) =>
-                r.email
-                    // sendTemplated never rejects (resolves false + logs via logIntegrationError
-                    // on failure) — nothing here for a .catch to ever reach.
-                    ? sendTemplated("membership.reviewNeeded", r.email, { actionLink })
-                    : Promise.resolve(),
-            ),
-        );
-    } catch (e) {
-        logger.error("notifyReviewers failed:", e);
-    }
+    await emailList("bgReviewer", "membership.reviewNeeded", { actionLink: `${config.baseUrl()}/membership-ops/review` });
 }
 
 async function loadReviewer(reviewerId: number) {

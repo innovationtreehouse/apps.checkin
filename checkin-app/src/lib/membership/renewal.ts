@@ -4,13 +4,14 @@ import { ServiceError } from "@checkin/component-kit";
 import { RENEWAL_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { logger } from "@/lib/logger";
-import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, asHouseholdProcess, handledThisCycleWhere, fromWhere } from "@/lib/membership/lifecycle";
+import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, asHouseholdProcess, handledThisCycleWhere, fromWhere, feeSettledWhere } from "@/lib/membership/lifecycle";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { personActor, systemActor } from "@/lib/auditActor";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { membershipYearLabel, membershipYearStart, nextBoundary, upcomingBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear, grantableYears, RENEWAL_LEAD_MONTHS } from "@/lib/programYear";
-import { orgToday } from "@/lib/appSettings";
+import { resolveDisplayTimezone } from "@/lib/appSettings";
+import { calendarDayIn, dayStartIn } from "@/lib/time";
 import { lockProcessRows } from "@/lib/lockOrder";
 
 export { nextBoundary, upcomingBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear, grantableYears };
@@ -101,6 +102,37 @@ export function coveredThrough(cycle: { cycleStart: Date; cycleEnd: Date }, sett
 }
 
 /**
+ * The "Valid through" date a household is shown: the boundary closing the latest
+ * membership year it settled, and the live year's closing boundary once it settled
+ * that year. With no settled year on record it falls back to {@link coveredThrough}'s
+ * unsettled answer, the boundary that opened the live year.
+ */
+export function validThroughShown(
+    configuredBoundary: Date,
+    cycle: { cycleStart: Date; cycleEnd: Date },
+    lastSettledYear: number | null,
+): Date {
+    if (lastSettledYear === null) return cycle.cycleStart;
+    if (lastSettledYear >= cycle.cycleStart.getUTCFullYear()) return cycle.cycleEnd;
+    return membershipYearStart(configuredBoundary, lastSettledYear + 1);
+}
+
+/** Each membership's latest settled year ({@link feeSettledWhere}), keyed by membership id; a membership with none is absent. */
+export async function lastSettledYears(orgMembershipIds: number[]): Promise<Map<number, number>> {
+    if (orgMembershipIds.length === 0) return new Map();
+    const rows = await prisma.orgMembershipProcess.groupBy({
+        by: ["orgMembershipId"],
+        where: { orgMembershipId: { in: orgMembershipIds }, ...feeSettledWhere, appliesToYear: { not: null } },
+        _max: { appliesToYear: true },
+    });
+    const years = new Map<number, number>();
+    for (const { orgMembershipId, _max } of rows) {
+        if (orgMembershipId !== null && _max.appliesToYear !== null) years.set(orgMembershipId, _max.appliesToYear);
+    }
+    return years;
+}
+
+/**
  * Compute the settled-since window for a specific year label (e.g. "2025-2026").
  * Returns settledSince as membershipYearCycle does, for an arbitrary cycle, plus an
  * upper bound so historical queries don't leak into later cycles.
@@ -125,7 +157,8 @@ export function membershipYearCycleForLabel(
  * Open renewal processes for every ACTIVE membership, inside the lead window only
  * and only while the coming year has a product to pay through, unless the
  * household was already handled this cycle. Backs the board's
- * "Open renewals" button, the only way renewals start. Returns a summary.
+ * "Open renewals" button; a household lead can also open their own household's
+ * renewal (openRenewalForUser). Returns a summary.
  */
 export async function runRenewalSweep(now: Date) {
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
@@ -133,7 +166,8 @@ export async function runRenewalSweep(now: Date) {
         return { opened: 0, skipped: 0, reason: "no membership-year boundary configured" };
     }
 
-    const today = await orgToday(now);
+    const timeZone = await resolveDisplayTimezone();
+    const today = calendarDayIn(now, timeZone);
     const { boundary, windowStart, inSeason } = renewalWindow(settings.orgMembershipYearBoundary, today);
     if (!inSeason) {
         return { opened: 0, skipped: 0, reason: "not yet within renewal window" };
@@ -160,7 +194,7 @@ export async function runRenewalSweep(now: Date) {
                 where: {
                     OR: [
                         { kind: "RENEWAL", status: { in: [...IN_FLIGHT_RENEWAL] } },
-                        handledThisCycleWhere(comingYear, windowStart),
+                        handledThisCycleWhere(comingYear, dayStartIn(windowStart, timeZone)),
                     ],
                 },
                 select: { id: true },
@@ -223,7 +257,7 @@ export async function beginRenewal(processId: number, actorId: number) {
                 data: { ...personActor(actorId), action: "EDIT", tableName: "OrgMembershipProcess", affectedEntityId: processId, oldData: { status: "PENDING_RENEWAL" }, newData: { status: "PENDING_EXTERNAL_ACTION" } },
             });
             // Confirming the renewal takes back a "won't renew" note.
-            await clearNotRenewingInTx(tx, orgMembershipId, actorId);
+            await clearNotRenewingInTx(tx, orgMembershipId, personActor(actorId));
         }
         return count === 1 ? ("moved" as const) : null;
     });

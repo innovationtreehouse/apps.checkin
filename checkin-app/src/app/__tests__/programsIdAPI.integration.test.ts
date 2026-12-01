@@ -8,7 +8,7 @@
 
 import { GET, PATCH } from '@/app/api/programs/[id]/route';
 import { GET as getMine } from '@/app/api/programs/mine/route';
-import { emailBoardMembers } from '@/lib/emailRecipients';
+import { emailList } from '@/lib/emailRecipients';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings, setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
@@ -22,7 +22,7 @@ jest.mock('next-auth/next', () => ({
 }));
 jest.mock('@/lib/emailRecipients', () => ({
     ...jest.requireActual('@/lib/emailRecipients'),
-    emailBoardMembers: jest.fn().mockResolvedValue(undefined),
+    emailList: jest.fn().mockResolvedValue(true),
 }));
 describe('Individual Program API Integration Tests', () => {
     let adminId: number;
@@ -1515,8 +1515,8 @@ describe('Individual Program API Integration Tests', () => {
 
     // ── Variant⟺price invariant ───────────────────────────────────────────
     // The capacity/oversell math assumes a program has a Shopify variant iff it
-    // has a price on some tier. PATCH accepts raw shopifyVariantId/memberPrice/
-    // nonMemberPrice with no cross-check — these pin the guard that rejects both
+    // has a price on some tier. PATCH accepts raw shopifyVariantId/orgMemberPrice/
+    // nonOrgMemberPrice with no cross-check — these pin the guard that rejects both
     // illegal EFFECTIVE (post-patch) states, in either direction.
     describe('PATCH /api/programs/[id] — variant<->price invariant guard', () => {
         let freeProgramId: number; // no price, no variant
@@ -1575,7 +1575,7 @@ describe('Individual Program API Integration Tests', () => {
 
             const req = new Request(`http://localhost:4000/api/programs/${pricedNoVariantProgramId}`, {
                 method: 'PATCH',
-                body: JSON.stringify({ shopifyVariantId: 'shopify-raw-variant-def', memberPrice: '' }),
+                body: JSON.stringify({ shopifyVariantId: 'shopify-raw-variant-def', orgMemberPrice: '' }),
             });
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedNoVariantProgramId) as unknown as never);
             expect(res.status).toBe(400);
@@ -1589,7 +1589,7 @@ describe('Individual Program API Integration Tests', () => {
 
             const req = new Request(`http://localhost:4000/api/programs/${pricedWithVariantProgramId}`, {
                 method: 'PATCH',
-                body: JSON.stringify({ memberPrice: '', nonMemberPrice: '' }),
+                body: JSON.stringify({ orgMemberPrice: '', nonOrgMemberPrice: '' }),
             });
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedWithVariantProgramId) as unknown as never);
             expect(res.status).toBe(400);
@@ -1610,7 +1610,7 @@ describe('Individual Program API Integration Tests', () => {
 
             const req = new Request(`http://localhost:4000/api/programs/${pricedWithVariantProgramId}`, {
                 method: 'PATCH',
-                body: JSON.stringify({ memberPrice: '' }),
+                body: JSON.stringify({ orgMemberPrice: '' }),
             });
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedWithVariantProgramId) as unknown as never);
             expect(res.status).toBe(400);
@@ -1625,7 +1625,7 @@ describe('Individual Program API Integration Tests', () => {
 
             const req = new Request(`http://localhost:4000/api/programs/${freeProgramId}`, {
                 method: 'PATCH',
-                body: JSON.stringify({ memberPrice: '10', shopifyVariantId: 'shopify-raw-variant-ghi' }),
+                body: JSON.stringify({ orgMemberPrice: '10', shopifyVariantId: 'shopify-raw-variant-ghi' }),
             });
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
             expect(res.status).toBe(200);
@@ -1640,7 +1640,7 @@ describe('Individual Program API Integration Tests', () => {
 
             const req = new Request(`http://localhost:4000/api/programs/${freeProgramId}`, {
                 method: 'PATCH',
-                body: JSON.stringify({ memberPrice: '', shopifyVariantId: '' }),
+                body: JSON.stringify({ orgMemberPrice: '', shopifyVariantId: '' }),
             });
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
             expect(res.status).toBe(200);
@@ -1655,7 +1655,7 @@ describe('Individual Program API Integration Tests', () => {
 
             const req = new Request(`http://localhost:4000/api/programs/${pricedWithVariantProgramId}`, {
                 method: 'PATCH',
-                body: JSON.stringify({ nonMemberPrice: '' }),
+                body: JSON.stringify({ nonOrgMemberPrice: '' }),
             });
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedWithVariantProgramId) as unknown as never);
             expect(res.status).toBe(200);
@@ -1674,7 +1674,7 @@ describe('Individual Program API Integration Tests', () => {
 
             const req = new Request(`http://localhost:4000/api/programs/${pricedWithVariantProgramId}`, {
                 method: 'PATCH',
-                body: JSON.stringify({ memberPrice: '0', nonMemberPrice: '0' }),
+                body: JSON.stringify({ orgMemberPrice: '0', nonOrgMemberPrice: '0' }),
             });
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedWithVariantProgramId) as unknown as never);
             expect(res.status).toBe(403);
@@ -1690,7 +1690,7 @@ describe('Individual Program API Integration Tests', () => {
 
             const req = new Request(`http://localhost:4000/api/programs/${pricedWithVariantProgramId}`, {
                 method: 'PATCH',
-                body: JSON.stringify({ memberPrice: '25', nonMemberPrice: '35', name: 'Priced With Variant Prog ID API Test' }),
+                body: JSON.stringify({ orgMemberPrice: '25', nonOrgMemberPrice: '35', name: 'Priced With Variant Prog ID API Test' }),
             });
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedWithVariantProgramId) as unknown as never);
             expect(res.status).toBe(200);
@@ -1701,7 +1701,7 @@ describe('Individual Program API Integration Tests', () => {
 
             const req = new Request(`http://localhost:4000/api/programs/${pricedWithVariantProgramId}`, {
                 method: 'PATCH',
-                body: JSON.stringify({ memberPrice: '20' }),
+                body: JSON.stringify({ orgMemberPrice: '20' }),
             });
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedWithVariantProgramId) as unknown as never);
             expect(res.status).toBe(200);
@@ -1910,7 +1910,7 @@ describe('Individual Program API Integration Tests', () => {
     describe('PATCH /api/programs/[id] — age re-check on date/age edits', () => {
         let programId: number;
         let kid10Id: number, kid15Id: number, hhId: number;
-        const emailSpy = emailBoardMembers as jest.Mock;
+        const emailSpy = emailList as jest.Mock;
 
         const patch = async (body: Record<string, unknown>) => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
@@ -1918,7 +1918,7 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(programId) as unknown as never);
             expect(res.status).toBe(200);
         };
-        const flaggedHtml = () => emailSpy.mock.calls.map(c => String(c[1].people)).join('\n');
+        const flaggedHtml = () => emailSpy.mock.calls.map(c => String(c[2].people)).join('\n');
 
         beforeAll(async () => {
             hhId = (await prisma.household.create({ data: { name: 'Age HH' } })).id;

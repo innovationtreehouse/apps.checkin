@@ -21,7 +21,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
 const MIGRATION_SQL = path.join(
     __dirname,
-    '../../../prisma/migrations/20261125120000_membership_process_year/migration.sql',
+    '../../../prisma/migrations/20261201120000_membership_process_year/migration.sql',
 );
 
 function fillStatements(): string[] {

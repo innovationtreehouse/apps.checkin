@@ -490,3 +490,118 @@ describe("finance-ops/payments — payment check after a sync", () => {
         expect(lastShown()).toMatchObject({ color: "red", autoClose: false });
     });
 });
+
+describe("finance-ops/payments — load failure", () => {
+    const LOAD_FAILED = "payment-problems-load-failed";
+    const problem = (id: number, familyName: string) => ({
+        id, kind: "MISSING_PAYMENT", severity: "WARN", status: "OPEN", shopifyOrderId: null, processId: null,
+        programId: null, personId: null, detectedAt: OLD_START, familyName, familyEmail: null, programName: null,
+        detail: null, live: null,
+    });
+
+    /** Each GET of the problem rows replies per `loads`, last repeating; every PATCH succeeds. */
+    function mockLoads(loads: GetReply[]) {
+        let i = 0;
+        global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = typeof input === "string" ? input : input.toString();
+            const reply = (status: number, body: unknown) =>
+                ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) }) as Response;
+            if (url.includes("/api/finance-ops/s-read/sync")) return reply(503, {});
+            if (url.match(/\/api\/finance-ops\/payments\/\d+$/) && init?.method === "PATCH") return reply(200, { success: true });
+            if (url.endsWith("/api/finance-ops/payments")) {
+                const l = loads[Math.min(i++, loads.length - 1)];
+                return reply(l.status, l.body ?? {});
+            }
+            return reply(404, {});
+        }) as unknown as typeof fetch;
+    }
+
+    beforeEach(() => (notifications.hide as jest.Mock).mockClear());
+
+    const loadFailedChips = () => shown.mock.calls.filter(([c]) => c.id === LOAD_FAILED).map(([c]) => c);
+
+    it("shows a red chip that stays when the rows fail to load", async () => {
+        mockLoads([{ status: 403, body: { error: "Forbidden" } }]);
+        renderWithProviders(<PaymentProblemsPage />);
+
+        await waitFor(() => expect(loadFailedChips()).toHaveLength(1));
+        expect(loadFailedChips()[0]).toMatchObject({
+            color: "red",
+            autoClose: false,
+            message: "Failed to load payment problems. You may not have access.",
+        });
+        expect(notifications.hide).not.toHaveBeenCalledWith(LOAD_FAILED);
+    });
+
+    it("shows LoadError, not the empty-state text, when the first load fails", async () => {
+        mockLoads([{ status: 403, body: { error: "Forbidden" } }]);
+        renderWithProviders(<PaymentProblemsPage />);
+
+        expect(await screen.findByText("Couldn't load the payment problems")).toBeInTheDocument();
+        expect(screen.getByText("Failed to load payment problems. You may not have access.")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+        expect(screen.queryByText("No open payment problems.")).not.toBeInTheDocument();
+    });
+
+    it("shows LoadError when the load cannot reach the server", async () => {
+        global.fetch = jest.fn(async () => {
+            throw new TypeError("Failed to fetch");
+        }) as unknown as typeof fetch;
+        renderWithProviders(<PaymentProblemsPage />);
+
+        expect(await screen.findByText("Couldn't load the payment problems")).toBeInTheDocument();
+        expect(screen.getByText("Network error loading payment problems.")).toBeInTheDocument();
+        expect(screen.queryByText("No open payment problems.")).not.toBeInTheDocument();
+    });
+
+    it("shows the rows after a failed first load once Retry loads them", async () => {
+        mockLoads([
+            { status: 403, body: { error: "Forbidden" } },
+            { status: 200, body: [problem(1, "Rivera")] },
+        ]);
+        renderWithProviders(<PaymentProblemsPage />);
+
+        const retry = await screen.findByRole("button", { name: "Retry" });
+        await act(async () => {
+            fireEvent.click(retry);
+        });
+
+        expect(await screen.findByText("Rivera")).toBeInTheDocument();
+        expect(screen.queryByText("Couldn't load the payment problems")).not.toBeInTheDocument();
+        expect(notifications.hide).toHaveBeenCalledWith(LOAD_FAILED);
+    });
+
+    it("still says there are no open problems when a good load is empty", async () => {
+        mockLoads([{ status: 200, body: [] }]);
+        renderWithProviders(<PaymentProblemsPage />);
+
+        expect(await screen.findByText("No open payment problems.")).toBeInTheDocument();
+        expect(screen.queryByText("Couldn't load the payment problems")).not.toBeInTheDocument();
+    });
+
+    it("replaces the rows with LoadError when a reload fails, and clears the chip once Retry works", async () => {
+        mockLoads([
+            { status: 200, body: [problem(1, "Rivera")] },
+            { status: 403, body: { error: "Forbidden" } },
+            { status: 200, body: [problem(2, "Okafor")] },
+        ]);
+        renderWithProviders(<PaymentProblemsPage />);
+
+        const acknowledge = await screen.findByRole("button", { name: "Acknowledge" });
+        await act(async () => {
+            fireEvent.click(acknowledge);
+        });
+        await waitFor(() => expect(loadFailedChips()).toHaveLength(1));
+        expect(screen.getByText("Couldn't load the payment problems")).toBeInTheDocument();
+        expect(screen.queryByText("Rivera")).not.toBeInTheDocument();
+        (notifications.hide as jest.Mock).mockClear();
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        });
+
+        expect(await screen.findByText("Okafor")).toBeInTheDocument();
+        expect(notifications.hide).toHaveBeenCalledWith(LOAD_FAILED);
+        expect(loadFailedChips()).toHaveLength(1);
+    });
+});

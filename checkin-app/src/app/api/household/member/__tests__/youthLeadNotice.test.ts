@@ -8,13 +8,13 @@
 import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
-import { emailBoardMembers } from "@/lib/emailRecipients";
+import { emailList } from "@/lib/emailRecipients";
 import { PATCH } from "@/app/api/household/member/route";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() }, logBackendError: jest.fn() }));
-jest.mock("@/lib/emailRecipients", () => ({ emailBoardMembers: jest.fn().mockResolvedValue(1) }));
+jest.mock("@/lib/emailRecipients", () => ({ emailList: jest.fn().mockResolvedValue(true) }));
 jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
 // The archived-household guard has its own tests; here every household is live.
 jest.mock("@/lib/household/archiveGuard", () => ({
@@ -42,7 +42,7 @@ jest.mock("@/lib/prisma", () => ({
 
 const { householdLeadship } = jest.requireMock("@/lib/household/leads") as { householdLeadship: jest.Mock };
 const findMany = prisma.person.findMany as jest.Mock;
-const email = jest.mocked(emailBoardMembers);
+const email = jest.mocked(emailList);
 
 const ME = 1;
 const CO_LEAD = 3;
@@ -72,7 +72,7 @@ function saveDob(onFile: Date | null) {
     (prisma.person.findUnique as jest.Mock).mockResolvedValue(coLead(onFile));
     return PATCH(new Request("http://localhost/api/household/member", {
         method: "PATCH",
-        body: JSON.stringify({ participantId: CO_LEAD, dob: UNDER_18.toISOString().slice(0, 10) }),
+        body: JSON.stringify({ personId: CO_LEAD, dob: UNDER_18.toISOString().slice(0, 10) }),
     }) as unknown as NextRequest);
 }
 
@@ -91,7 +91,7 @@ describe("PATCH /api/household/member — a lead given an under-18 date", () => 
         expect(res.status).toBe(200);
         expect(tx.person.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ dateOfBirth: UNDER_18 }) }));
         expect(email).toHaveBeenCalledTimes(1);
-        expect(email).toHaveBeenCalledWith("board.youthHouseholdLead", expect.objectContaining({ personName: "Sam Lee", householdName: "Lee" }), expect.any(String));
+        expect(email).toHaveBeenCalledWith("board", "board.youthHouseholdLead", expect.objectContaining({ personName: "Sam Lee", householdName: "Lee" }));
     });
 
     it("sends nothing when the same under-18 date is saved again", async () => {

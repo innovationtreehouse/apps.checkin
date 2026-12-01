@@ -3,7 +3,7 @@ import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { ReviewError, applicantHousehold, reviewHouseholds, wrongPersonClosedAt } from "@/lib/membership/review";
 import { reviewHoldsRejection } from "@/lib/membership/checkStanding";
-import { CLOSABLE_STATUSES, RESTORABLE_STATUSES, RESTORE_CLOSABLE_STATUSES, fromWhere, openProcess } from "@/lib/membership/lifecycle";
+import { CLOSABLE_STATUSES, DENY_CLOSE_REASON, HOUSEHOLD_CLOSABLE_STATUSES, RESTORABLE_STATUSES, fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { advanceExternalIfComplete, pickUpMissedSignature } from "@/lib/membership/external";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { personActor, type AuditActor } from "@/lib/auditActor";
@@ -18,9 +18,13 @@ const settleModule = () => import("@/lib/membership/settleHouseholdBg");
 // Code says "archive"; the board sees "Close application" / "Reopen". "Archive" is
 // reserved for archiving a household.
 
+/** Refuses an actor in any household the process touches: its applicant's and, for a check review, the one it was requested for. */
 async function assertNoConflict(process: OrgMembershipProcess, actorId: number, verb: "close" | "reopen") {
-    if (await hasHouseholdConflict(prisma, actorId, await applicantHousehold(prisma, process))) {
-        throw new ReviewError("same_household_applicant", `You cannot ${verb} your own household's application — someone outside your household must.`);
+    for (const householdId of await reviewHouseholds(prisma, process)) {
+        if (await hasHouseholdConflict(prisma, actorId, householdId)) {
+            const what = process.kind === "PERSON_BG" ? "the check review of someone in your own household" : "your own household's application";
+            throw new ReviewError("same_household_applicant", `You cannot ${verb} ${what} — someone outside your household must.`);
+        }
     }
 }
 
@@ -37,7 +41,8 @@ function closeRefusal(process: OrgMembershipProcess): string | null {
  * Board "Close application": moves a long-idle, unpaid application to ARCHIVED so it
  * drops off every live list. The step it was closed from is captured on the row
  * (`archivedFromStatus`) in the same write; who/when go to AuditLog. Closing an
- * already-closed application is a no-op.
+ * already-closed application is a no-op. The households it touches are then settled,
+ * as after a Dismiss or a Reopen.
  *
  * The Zoho signing request stays live on purpose: Zoho charges per request, so
  * close/reopen never recall or recreate one. The webhook ignores a closed application,
@@ -56,7 +61,7 @@ export async function archiveApplication(processId: number, actorId: number) {
         throw new ReviewError("wrong_phase", "This check review still carries a rejection, so it cannot be closed. It needs a decision from two new reviewers.");
     }
 
-    await prisma.$transaction(async (tx) => {
+    const closed = await prisma.$transaction(async (tx) => {
         // CAS on the status just read, still unpaid: a payment or reject landing in
         // between makes this a no-op instead of closing a paid or blocked row.
         const { count } = await tx.orgMembershipProcess.updateMany({
@@ -64,9 +69,9 @@ export async function archiveApplication(processId: number, actorId: number) {
             data: { status: "ARCHIVED", archivedFromStatus: process.status, stageEnteredAt: new Date(), isPaymentPlanRequested: false },
         });
         if (count !== 1) {
-            // A concurrent close of this application won; it wrote the audit row.
+            // A concurrent close of this application won; it wrote the audit row and settles.
             const now = await tx.orgMembershipProcess.findUnique({ where: { id: processId }, select: { status: true } });
-            if (now?.status === "ARCHIVED") return;
+            if (now?.status === "ARCHIVED") return false;
             throw new ReviewError("wrong_phase", "This application changed while you were looking at it. Reload and try again.");
         }
         await tx.auditLog.create({
@@ -79,18 +84,30 @@ export async function archiveApplication(processId: number, actorId: number) {
                 newData: { status: "ARCHIVED" },
             },
         });
+        return true;
     });
+    if (closed) {
+        const { settleAfterEvent } = await settleModule();
+        for (const id of await reviewHouseholds(prisma, process)) {
+            await settleAfterEvent(id, "close", {}, { processId });
+        }
+    }
     return { status: "ARCHIVED" as const };
 }
 
 const HOUSEHOLD_KINDS = ["INITIAL", "RENEWAL"] as const;
 
-const RESTORE_CLOSE_REASON = "household restored";
+/** What a close's audit row carries when the household was denied at the close: a denial's close, a refund's, or a restore's. */
+const DENIAL_CLOSE_MARKS: readonly (readonly ["reason" | "closeReason", string])[] = [
+    ["reason", DENY_CLOSE_REASON],
+    ["closeReason", DENY_CLOSE_REASON],
+    ["reason", "household restored"],
+];
 
 /**
  * Locks a household's membership, household and applications FOR UPDATE, in the
- * order lib/lockOrder.ts states, and returns the open applications, for a restore
- * or an archive to close.
+ * order lib/lockOrder.ts states, and returns the open applications, for a deny, a
+ * restore or an archive to act on.
  */
 export async function lockOpenApplications(tx: TxClient, orgMembershipId: number) {
     const [membership] = await tx.$queryRaw<{ householdId: number }[]>`SELECT "householdId" FROM "OrgMembership" WHERE id = ${orgMembershipId} FOR UPDATE`;
@@ -108,24 +125,27 @@ export function countOpenApplications(tx: TxClient, orgMembershipId: number) {
 }
 
 /**
- * Closes the open applications of a household the board is restoring from DENIED or
- * archiving, so nothing decided before carries across. Refuses, rolling back the
- * caller's transaction, while one still has a payment recorded or sits at a step
- * this cannot close.
+ * Closes the open applications of a household the board is denying or archiving, so
+ * nothing decided before carries across. A deny never refuses: it closes every unpaid
+ * application and leaves a paid one open, to carry the refund owed; that one closes
+ * once its refund is recorded. An archive refuses, rolling back the caller's
+ * transaction, while one still has a payment recorded or sits at a step
+ * `HOUSEHOLD_CLOSABLE_STATUSES` leaves out.
  */
-export async function closeForRestore(
+export async function closeHouseholdApplications(
     tx: TxClient,
     open: Awaited<ReturnType<typeof lockOpenApplications>>,
     actor: AuditActor,
-    action: "restore" | "archive" = "restore",
+    action: "deny" | "archive",
 ) {
-    if (open.some((p) => p.paidAt)) {
-        throw new ReviewError("wrong_phase", `This household has an application with a payment recorded. Refund it in Shopify and record the refund first, then ${action} the household.`);
+    if (action === "archive" && open.some((p) => p.paidAt)) {
+        throw new ReviewError("wrong_phase", "This household has an application with a payment recorded. Refund it in Shopify and record the refund first, then archive the household.");
     }
-    if (open.some((p) => !(RESTORE_CLOSABLE_STATUSES as readonly string[]).includes(p.status))) {
-        throw new ReviewError("wrong_phase", `This household has an application at a step a ${action} cannot close. Resolve that application first, then ${action} the household.`);
+    const closing = open.filter((p) => !p.paidAt);
+    if (action === "archive" && closing.some((p) => !(HOUSEHOLD_CLOSABLE_STATUSES as readonly string[]).includes(p.status))) {
+        throw new ReviewError("wrong_phase", "This household has an application at a step an archive cannot close. Resolve that application first, then archive the household.");
     }
-    for (const p of open) {
+    for (const p of closing) {
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: p.id, ...fromWhere(p.status), paidAt: null },
             data: { status: "ARCHIVED", archivedFromStatus: p.status, stageEnteredAt: new Date(), isPaymentPlanRequested: false },
@@ -138,7 +158,7 @@ export async function closeForRestore(
                 tableName: "OrgMembershipProcess",
                 affectedEntityId: p.id,
                 oldData: { status: p.status },
-                newData: { status: "ARCHIVED", reason: action === "restore" ? RESTORE_CLOSE_REASON : "household archived" },
+                newData: { status: "ARCHIVED", reason: action === "deny" ? DENY_CLOSE_REASON : "household archived" },
             },
         });
     }
@@ -184,9 +204,9 @@ function agreementYearRefusal(year: number | null, boundary: Date | null | undef
 }
 
 /**
- * Whether the household was denied at any point after this application closed, or the
- * close was the restore's own. Zoho gives no signing time, so a signature found at
- * Reopen may have been made during that denial.
+ * Whether the household was denied when this application closed or at any point
+ * since. Zoho gives no signing time, so a signature found at Reopen may have been
+ * made during that denial.
  */
 async function deniedSinceClose(tx: Prisma.TransactionClient, processId: number, householdId: number): Promise<boolean> {
     const close = await tx.auditLog.findFirst({
@@ -198,7 +218,7 @@ async function deniedSinceClose(tx: Prisma.TransactionClient, processId: number,
     const evidence = await tx.auditLog.findFirst({
         where: {
             OR: [
-                { id: close.id, newData: { path: ["reason"], equals: RESTORE_CLOSE_REASON } },
+                { id: close.id, OR: DENIAL_CLOSE_MARKS.map(([path, equals]) => ({ newData: { path: [path], equals } })) },
                 {
                     tableName: "OrgMembership",
                     secondaryAffectedEntity: householdId,

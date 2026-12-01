@@ -57,14 +57,14 @@ describe('key volunteer synthetic views', () => {
     });
 
     it("the caller's own status and sign URL reach them whole", () => {
-        const status = { personId: 1, owesSignature: true, agreementVersion: 2, requestStarted: false, documentConfigured: true };
+        const status = { personId: 1, owesSignature: true, agreementVersion: 3, minimumVersion: 3, signedVersion: 2, requestStarted: false, documentConfigured: true };
         expect(strip('KeyVolunteerSelfStatus', status, SELF_VIEW)).toEqual(status);
         const signing = { personId: 1, signUrl: 'https://sign.example/abc' };
         expect(strip('KeyVolunteerSigning', signing, SELF_VIEW)).toEqual(signing);
     });
 
     it("another person's status or sign URL keeps only its personId", () => {
-        const status = { personId: 2, owesSignature: true, agreementVersion: 2, requestStarted: true, documentConfigured: true };
+        const status = { personId: 2, owesSignature: true, agreementVersion: 3, minimumVersion: 3, signedVersion: 2, requestStarted: true, documentConfigured: true };
         expect(strip('KeyVolunteerSelfStatus', status, SELF_VIEW)).toEqual({ personId: 2 });
         expect(strip('KeyVolunteerSigning', { personId: 2, signUrl: 'https://sign.example/abc' }, SELF_VIEW)).toEqual({ personId: 2 });
     });

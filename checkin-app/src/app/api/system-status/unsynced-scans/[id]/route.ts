@@ -7,6 +7,7 @@ import { lockFacility } from "@/lib/facilityLock";
 import { resolveMergedPerson } from "@/lib/person/mergeChain";
 import { LIVE_VISIT } from "@/lib/visit/filters";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
+import { createSignificance } from "@/lib/visit/significance";
 
 // Registry-governed (POST /api/system-status/unsynced-scans/[id]): admission
 // anyRole sysadmin/board/keyholder (operations stay out);
@@ -180,6 +181,8 @@ export const POST = handler<{ id: string }>(
                         departedAt: parsedDeparted.toISOString(),
                         type: "parked_scan_resolution",
                         rawBadgeLogId: row.id,
+                        // Any overlapping visit refuses above, so there is never a closed overlap to flag.
+                        significance: createSignificance(),
                     },
                 },
             });

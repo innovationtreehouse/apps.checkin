@@ -61,7 +61,7 @@ describe('intake start concurrency', () => {
         householdId = hh.id;
         const lead = await prisma.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
         leadId = lead.id;
-        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
+        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true, isDeclaredAdult: true } });
     });
 
     afterAll(wipe);

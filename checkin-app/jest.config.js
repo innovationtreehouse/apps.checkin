@@ -69,7 +69,8 @@ const customJestConfig = {
     // worker so parallel workers can't corrupt each other. No-op for `test:ci`.
     globalSetup: '<rootDir>/test/integrationGlobalSetup.js',
     globalTeardown: '<rootDir>/test/integrationGlobalTeardown.js',
-    testEnvironment: 'jest-environment-jsdom',
+    // jsdom, plus the host-timezone setter that pinTimezone needs.
+    testEnvironment: '<rootDir>/test/tzJsdomEnvironment.mjs',
     moduleNameMapper: {
         '^@/(.*)$': '<rootDir>/src/$1',
         // jest's resolver doesn't honor a package's `exports`, whose entries declare only

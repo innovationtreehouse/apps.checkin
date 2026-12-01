@@ -470,19 +470,19 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
     'cron/reconcile-shopify': 'cron-gated — withCron (shared CRON_SECRET); response is per-sweep summary counts/status, no rows or person ids',
     'events/[id]': 'admission-gated — handler GET throws notFound() unless staff (sysadmin/board/leadMentor/coreVol)',
     'events/mine': 'query-shaped — self + own household only (activityMembers → where participantId in memberIds)',
-    'facility/trends': 'admin-role-gated — sysadmin/board',
+    'facility/trends': 'admin-role-gated — sysadmin/board/operations',
     'facility/visits': 'admin-role-gated — sysadmin/board',
     'finance-ops/payment-plans': 'admin-role-gated — registry authorize finance-or-board',
     'finance-ops/payment-plans/past': 'admin-role-gated — registry authorize finance-or-board',
     'finance-ops/s-read/match-audit': 'admin-role-gated — registry authorize BOARD; Board ops screen, Board may see enrollment match rows',
-    'household/visits': "query-shaped — own household only (where householdId = caller's)",
+    'household/visits': "query-shaped — own household only (where householdId = caller's); a sibling's times reach only a lead (registry view)",
     'kioskdisplay/certifications':
         'in-building display — withAuth roles [sysadmin, board, keyholder] + signed kiosk; Visit limits the grid to who is present. ' +
         'Presence and tool levels are posted in the building by design (attendance-checkin.md "The kiosk": the kiosk shows ' +
         'everyone inside, kiosk labels only; tools-certification.md: levels displayed in the shop area, matrix readable by keyholders)',
-    'membership-audit/compliance': 'admin-role-gated — withAuth roles [sysadmin, board]; reads ProgramParticipant/Volunteer to flag people needing a background check',
+    'membership-audit/compliance': 'admin-role-gated — sysadmin/board; reads ProgramParticipant/Volunteer to flag people needing a background check',
     'membership-audit/turning-18': 'admin-role-gated — registry authorize anyRole [sysadmin, board]; reads ProgramParticipant to mark which 18-year-olds are enrolled in a program',
-    'membership-ops/households': 'admin-role-gated — withAuth roles [sysadmin, board]; ?id= branch includes each member ProgramParticipant for the household detail view',
+    'membership-ops/households': 'admin-role-gated — sysadmin/board; ?id= branch includes each member ProgramParticipant for the household detail view',
     'membership-ops/participants/merge/analyze': 'admin-role-gated — sysadmin/board',
     'my-programs/conflicts': "query-shaped — any session, but getLeadConflicts reads only visits anchored to events in programs the caller leads (program.leadMentorId); a non-leader gets []",
     'nav/todo-counts': 'query-shaped — counts scoped to caller (own household + programs the caller leads)',

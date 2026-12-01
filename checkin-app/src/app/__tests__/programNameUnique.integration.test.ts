@@ -40,7 +40,7 @@ describe('program name is unique per membership year', () => {
     const create = (name: string, startAt = '2026-10-01', endAt = '2026-12-15') => POST(new Request('http://localhost/api/programs', {
         method: 'POST',
         headers: { cookie: 'session=test' },
-        body: JSON.stringify({ name, leadMentorId: leadId, startAt, endAt, maxParticipants: 10, nonMemberPrice: '50' }),
+        body: JSON.stringify({ name, leadMentorId: leadId, startAt, endAt, maxParticipants: 10, nonOrgMemberPrice: '50' }),
     }) as unknown as NextRequest);
 
     const rename = (id: number, name: string) => PATCH(

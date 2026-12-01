@@ -25,7 +25,7 @@ export const dynamic = "force-dynamic";
  *
  * Two payload shapes, discriminated by body:
  *   { processId }                     → membership activation
- *   { programId, participantIds[] }   → program-enrollment activation
+ *   { programId, personIds[] }   → program-enrollment activation
  *
  * ENV GATE: LOCAL ONLY. shopifyMockActive() is true iff CHECKIN_ENV=local, so this
  * route 404s on BOTH dev and prod — dev and prod pay through their real Shopify
@@ -34,9 +34,8 @@ export const dynamic = "force-dynamic";
  * PENDING_PAYMENT / participants not PENDING): the dev UI only ever lists
  * awaiting-payment rows, so the API refuses to fire a webhook for anything else.
  */
-export const POST = withAuth({}, async (req, auth) => {
+export const POST = withAuth({}, async (req) => {
     if (!config.shopifyMockActive()) return apiError("Not available", 404); // local only; 404 on dev + prod
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
 
     if (!config.shopifyWebhookSecret()) return apiError("No webhook secret", 500);
 
@@ -44,7 +43,7 @@ export const POST = withAuth({}, async (req, auth) => {
     const body = await req.json().catch(() => null);
 
     if (typeof body?.programId === "number") {
-        return fireProgram(body.programId, body.participantIds);
+        return fireProgram(body.programId, body.personIds);
     }
     if (typeof body?.processId === "number") {
         return fireMembership(body.processId, body.refundedInShopify === true);
@@ -112,19 +111,19 @@ async function fireMembership(processId: number, refundedInShopify: boolean): Pr
     return NextResponse.json({ ok: true, status: proc?.status ?? null });
 }
 
-async function fireProgram(programId: number, rawParticipantIds: unknown): Promise<NextResponse> {
-    const participantIds = Array.isArray(rawParticipantIds)
-        ? rawParticipantIds.filter((n): n is number => typeof n === "number" && Number.isInteger(n))
+async function fireProgram(programId: number, rawPersonIds: unknown): Promise<NextResponse> {
+    const personIds = Array.isArray(rawPersonIds)
+        ? rawPersonIds.filter((n): n is number => typeof n === "number" && Number.isInteger(n))
         : [];
-    if (!Number.isInteger(programId) || participantIds.length === 0) {
-        return apiError("Missing or invalid programId / participantIds", 400);
+    if (!Number.isInteger(programId) || personIds.length === 0) {
+        return apiError("Missing or invalid programId / personIds", 400);
     }
 
     // Fail closed like the membership path: only fire for participants actually
     // awaiting payment. The dev UI only lists PENDING rows, so anything else is a
     // stale/forged request, not a real checkout.
     const pending = await prisma.programParticipant.findMany({
-        where: { programId, personId: { in: participantIds }, status: "PENDING" },
+        where: { programId, personId: { in: personIds }, status: "PENDING" },
         select: { personId: true, pendingSince: true, person: { select: { householdId: true } } },
     });
     if (pending.length === 0) {

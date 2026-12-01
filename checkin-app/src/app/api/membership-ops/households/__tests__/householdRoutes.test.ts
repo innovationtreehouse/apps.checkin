@@ -50,7 +50,7 @@ jest.mock("@/lib/prisma", () => {
     const household = { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() };
     const tx = {
         household,
-        person: { update: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), count: jest.fn() },
+        person: { update: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), findMany: jest.fn().mockResolvedValue([]), count: jest.fn() },
         auditLog: { create: jest.fn() },
         account: { deleteMany: jest.fn() },
         $executeRaw: jest.fn(),
@@ -61,7 +61,7 @@ jest.mock("@/lib/prisma", () => {
         default: {
             household,
             boardSettings: { findUnique: jest.fn().mockResolvedValue(null) },
-            orgMembershipProcess: { findMany: jest.fn().mockResolvedValue([]) },
+            orgMembershipProcess: { findMany: jest.fn().mockResolvedValue([]), groupBy: jest.fn().mockResolvedValue([]) },
             person: { findUnique: jest.fn() },
             auditLog: { create: jest.fn(), findMany: jest.fn() },
             $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
@@ -77,7 +77,7 @@ const db = prisma as unknown as {
     household: { findUnique: jest.Mock; findMany: jest.Mock; update: jest.Mock };
     person: { findUnique: jest.Mock };
     boardSettings: { findUnique: jest.Mock };
-    orgMembershipProcess: { findMany: jest.Mock };
+    orgMembershipProcess: { findMany: jest.Mock; groupBy: jest.Mock };
     auditLog: { findMany: jest.Mock };
     tx: { person: { update: jest.Mock; updateMany: jest.Mock; findUnique: jest.Mock; findUniqueOrThrow: jest.Mock; count: jest.Mock } };
 };
@@ -196,6 +196,48 @@ describe("GET /api/membership-ops/households", () => {
         } finally {
             jest.useRealTimers();
         }
+    });
+
+    it("shows a lapsed household valid until the end of the last year it paid for, and a paid-up one through the live year", async () => {
+        signIn({ isBoardMember: true });
+        jest.useFakeTimers({ now: new Date(Date.UTC(2026, 10, 30)), doNotFake: ["nextTick", "setImmediate"] });
+        try {
+            db.boardSettings.findUnique.mockResolvedValueOnce({ orgMembershipYearBoundary: new Date(Date.UTC(2020, 8, 1)), bgRecheckMonths: 0 });
+            db.household.findMany.mockResolvedValue([
+                { id: 10, name: "Lapsed two years", householdMembers: [], orgMembership: { id: 1, status: "ACTIVE", memberSince: null, notRenewingYear: null, processes: [] } },
+                { id: 11, name: "Lapsed this year", householdMembers: [], orgMembership: { id: 2, status: "ACTIVE", memberSince: null, notRenewingYear: null, processes: [] } },
+                { id: 12, name: "Paid up", householdMembers: [], orgMembership: { id: 3, status: "ACTIVE", memberSince: null, notRenewingYear: null, processes: [{ id: 31, status: "ACTIVE" }] } },
+            ]);
+            db.orgMembershipProcess.groupBy.mockResolvedValueOnce([
+                { orgMembershipId: 1, _max: { appliesToYear: 2024 } },
+                { orgMembershipId: 2, _max: { appliesToYear: 2025 } },
+            ]);
+            const body = await (await GET(request("http://localhost/api/membership-ops/households"))).json();
+            expect(body.households.map((h: { name: string; validUntil: string }) => [h.name, h.validUntil])).toEqual([
+                ["Lapsed two years", "2025-09-01T00:00:00.000Z"],
+                ["Lapsed this year", "2026-09-01T00:00:00.000Z"],
+                ["Paid up", "2027-09-01T00:00:00.000Z"],
+            ]);
+            expect(db.orgMembershipProcess.groupBy.mock.calls[0][0].where.orgMembershipId).toEqual({ in: [1, 2] });
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+});
+
+describe("GET /api/membership-ops/households gate", () => {
+    it("refuses an anonymous caller with 401", async () => {
+        mockSession.mockResolvedValue(null);
+        const res = await GET(request("http://localhost/api/membership-ops/households"));
+        expect(res.status).toBe(401);
+        expect(db.household.findMany).not.toHaveBeenCalled();
+    });
+
+    it("refuses a caller who is neither sysadmin nor board with 403", async () => {
+        signIn({ isKeyholder: true, isOperations: true });
+        const res = await GET(request("http://localhost/api/membership-ops/households?id=10"));
+        expect(res.status).toBe(403);
+        expect(db.household.findUnique).not.toHaveBeenCalled();
     });
 });
 

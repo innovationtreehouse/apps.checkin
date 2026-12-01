@@ -4,7 +4,7 @@
  * Pagination meta (total/pages) is not carried in the model bag; the list UI
  * reads the total from `count` below.
  */
-import { httpError, mapServiceErrors, parseBody, query } from "@checkin/component-kit";
+import { httpError, mapServiceErrors, pageParams, parseBody, query } from "@checkin/component-kit";
 import { z } from "zod";
 import type { Prisma } from "../generated/prisma/client";
 import { createCatalogRepository, itemSearch } from "../repositories/catalog";
@@ -40,8 +40,7 @@ function itemWhere(sp: URLSearchParams): Prisma.ItemWhereInput {
 
 export const list: CatalogRouteHandler = async ({ req }) => {
   const sp = query(req);
-  const page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
-  const limit = Math.min(200, Math.max(1, Number.parseInt(sp.get("limit") ?? "50", 10) || 50));
+  const { page, limit } = pageParams(sp);
   const sortByParam = sp.get("sortBy");
   const sortBy = sortByParam === "id" || sortByParam === "category" ? sortByParam : "name";
   const sortDir: Prisma.SortOrder = sp.get("sortDir") === "desc" ? "desc" : "asc";

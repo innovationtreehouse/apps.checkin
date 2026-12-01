@@ -52,11 +52,23 @@ describe('membership year on the org calendar day', () => {
         expect(membershipYearOf(boundary, chicago(instant))).toBe(2025);
     });
 
+    it('landsNextYear, memberYearStarts and variantSlotYears turn at the org\'s midnight', () => {
+        const instant = '2026-09-01T01:00:00Z';
+        expect(landsNextYear('2026-09-15T00:00:00Z', SEPT1, chicago(instant))).toBe(true);
+        expect(landsNextYear('2026-09-15T00:00:00Z', SEPT1, utc(instant))).toBe(false);
+        expect(memberYearStarts(boundary, chicago(instant)).next).toEqual(new Date('2026-09-01T00:00:00Z'));
+        expect(memberYearStarts(boundary, utc(instant)).next).toEqual(new Date('2027-09-01T00:00:00Z'));
+        expect(variantSlotYears(boundary, chicago(instant))).toEqual([2025, 2026]);
+        expect(variantSlotYears(boundary, utc(instant))).toEqual([2026, 2027]);
+    });
+
     it('on the boundary day itself the season is closed and the new year has begun', () => {
         const day = new Date('2026-09-01T00:00:00Z');
         expect(renewalWindow(boundary, day).inSeason).toBe(false);
         expect(membershipYearOf(boundary, day)).toBe(2026);
         expect(membershipYearCycle(boundary, day).label).toBe('2026-2027');
+        expect(memberYearStarts(boundary, day)).toEqual({ current: day, next: new Date('2027-09-01T00:00:00Z') });
+        expect(landsNextYear('2026-09-01T00:00:00Z', SEPT1, day)).toBe(false);
     });
 });
 

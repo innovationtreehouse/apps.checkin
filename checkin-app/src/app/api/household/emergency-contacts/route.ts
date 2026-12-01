@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { createContact, listContacts, present, EmergencyContactError } from "@/lib/emergencyContacts/service";
@@ -9,17 +9,23 @@ import { apiError } from "@/lib/api-response";
 import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
+import { handler, ApiResponseError, unauthorized } from "@/security/handler";
 
-export const GET = withAuth({}, async (_req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
-    const hh = await leadHousehold(auth.user.id);
-    if (typeof hh !== "number") return apiError(hh.error, hh.status);
-    const contacts = await listContacts(prisma, hh);
-    return NextResponse.json({ contacts: contacts.map(present) });
+export const GET = handler('GET /api/household/emergency-contacts', async ({ auth }) => {
+    if (auth.type !== "session") throw unauthorized();
+    try {
+        const hh = await leadHousehold(auth.user.id);
+        if (typeof hh !== "number") throw new ApiResponseError(hh.status, hh.error);
+        const contacts = await listContacts(prisma, hh);
+        return { LeadEmergencyContact: contacts.map((c) => ({ ...present(c), householdId: hh })) };
+    } catch (error) {
+        if (error instanceof ApiResponseError) throw error;
+        await logBackendError(error, "GET /api/household/emergency-contacts");
+        throw new ApiResponseError(500, "Internal Server Error");
+    }
 });
 
 export const POST = withAuth({}, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     const hh = await leadHousehold(auth.user.id);
     if (typeof hh !== "number") return apiError(hh.error, hh.status);
 

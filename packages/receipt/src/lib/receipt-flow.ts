@@ -12,7 +12,7 @@ import { resolveNextState } from "../workflows/receipt.invariants";
 import { NEUTRAL_CONTEXT, type ReceiptMachineContext } from "../workflows/receipt.guards";
 import { disagreementText, receiptMath, type StoredLine } from "./lineMath";
 import { missingDetails, missingDetailsNote } from "./missingDetails";
-import { describeCorrection, editsSinceReading, READING_APPLIED, submitterCorrections } from "./submitterCorrections";
+import { describeCorrection, submitterCorrections } from "./submitterCorrections";
 
 export function validateLineItemMath(
   lineItems: StoredLine[],
@@ -45,21 +45,19 @@ export const SUBMITTER_CORRECTION_FIELDS: readonly string[] = ["taxCents", "rece
 /**
  * The review flags for a receipt. Tax and age also check the values its submitter corrected away,
  * read from the audited field edits, so a correction never drops a reason the original raised.
- * Only edits since the latest reading count, because that reading replaced the values before it.
+ * A reading never overwrites an edited field, so every edit still describes the receipt.
  */
 async function reviewFlags(row: ReceiptRow, settings: ReceiptOrgSettings) {
-  const rows = await db.receiptAuditLog.findMany({
+  const edits = await db.receiptAuditLog.findMany({
     where: {
       receiptId: row.id,
-      OR: [
-        { action: READING_APPLIED },
-        { action: "field_edit", userId: { in: await ports().personIds.storedIdsOf(row.uploadedByUserId) }, fieldChanged: { in: [...SUBMITTER_CORRECTION_FIELDS] } },
-      ],
+      action: "field_edit",
+      userId: { in: await ports().personIds.storedIdsOf(row.uploadedByUserId) },
+      fieldChanged: { in: [...SUBMITTER_CORRECTION_FIELDS] },
     },
-    select: { id: true, action: true, fieldChanged: true, valueBefore: true },
+    select: { fieldChanged: true, valueBefore: true },
     orderBy: [{ changedAt: "asc" }, { id: "asc" }],
   });
-  const edits = editsSinceReading(rows);
   const before = (field: string) =>
     edits.flatMap((e) => (e.fieldChanged === field && e.valueBefore !== null ? [e.valueBefore] : []));
   const date = row.receiptDate ?? "";

@@ -76,6 +76,7 @@ const membershipStatus = async (id: number) => (await prisma.orgMembership.findU
 
 async function wipe() {
     await prisma.auditLog.deleteMany({ where: { tableName: 'ShopifyOrderReversal', newData: { path: ['shopifyOrderId'], string_starts_with: `${TAG}-` } } });
+    await prisma.orderReversal.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     const exceptions = await prisma.paymentException.findMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } }, select: { id: true } });
     await prisma.auditLog.deleteMany({ where: { tableName: 'PaymentException', affectedEntityId: { in: exceptions.map((e) => e.id) } } });
     await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });

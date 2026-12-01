@@ -438,6 +438,14 @@ jobs:
           KIOSK_IMAGE_REF: ${{ env.KIOSK_IMAGE }}@${{ steps.build.outputs.digest }}
         run: deploy/kiosk-flow.sh e2e
 
+      # The OIDC session lasts an hour and the job can outlast it; the ECR Public
+      # login from the start of the job lasts twelve.
+      - name: Refresh AWS credentials for the tag move
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::639595353568:role/kiosk-publish
+          aws-region: us-east-1
+
       - name: Tag the image
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -445,7 +453,10 @@ jobs:
           set -euo pipefail
           docker buildx imagetools create \
             --tag "$KIOSK_IMAGE:$TAG" --tag "$KIOSK_IMAGE:$KIOSK_RELEASE_TAG" "$KIOSK_IMAGE@$DIGEST"
-          MOVED=$(docker buildx imagetools inspect "$KIOSK_IMAGE:$KIOSK_RELEASE_TAG" --format '{{.Manifest.Digest}}')
+          # The registry API, not public.ecr.aws: its CDN can serve the tag's old digest.
+          MOVED=$(aws ecr-public describe-images --region us-east-1 \
+            --repository-name "${KIOSK_IMAGE##*/}" --image-ids "imageTag=$KIOSK_RELEASE_TAG" \
+            --query 'imageDetails[0].imageDigest' --output text)
           if [ "$MOVED" != "$DIGEST" ]; then
             echo "::error::$KIOSK_RELEASE_TAG is at $MOVED, expected $DIGEST"
             exit 1

@@ -72,8 +72,9 @@ describe('Household Lead API Integration Tests', () => {
         });
         testAdultId = adultUser.id;
 
+        // A known adult, so promoting them as a third lead reaches the lead-count limit.
         const childUser = await prisma.person.create({
-            data: { email: 'child-lead-api-test@example.com', name: 'Child User', householdId: household.id }
+            data: { email: 'child-lead-api-test@example.com', name: 'Child User', isDeclaredAdult: true, householdId: household.id }
         });
         testChildId = childUser.id;
 
@@ -131,7 +132,7 @@ describe('Household Lead API Integration Tests', () => {
 
              const req = new Request('http://localhost:4000/api/household/lead', {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: testAdultId })
+                 body: JSON.stringify({ personId: testAdultId })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest);
              expect(res.status).toBe(401);
@@ -142,7 +143,7 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'POST',
-                body: JSON.stringify({ participantId: testChildId })
+                body: JSON.stringify({ personId: testChildId })
             });
 
             const res = await POST(req as unknown as import("next/server").NextRequest);
@@ -156,7 +157,7 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'POST',
-                body: JSON.stringify({ participantId: testOtherMemberId })
+                body: JSON.stringify({ personId: testOtherMemberId })
             });
 
             const res = await POST(req as unknown as import("next/server").NextRequest);
@@ -170,7 +171,7 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'POST',
-                body: JSON.stringify({ participantId: testYouthId })
+                body: JSON.stringify({ personId: testYouthId })
             });
 
             const res = await POST(req as unknown as import("next/server").NextRequest);
@@ -191,7 +192,7 @@ describe('Household Lead API Integration Tests', () => {
              
              const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'POST',
-                body: JSON.stringify({ participantId: testLeadId })
+                body: JSON.stringify({ personId: testLeadId })
             });
             const res = await POST(req as unknown as import("next/server").NextRequest);
             expect(res.status).toBe(200);
@@ -204,7 +205,7 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'POST',
-                body: JSON.stringify({ participantId: testAdultId })
+                body: JSON.stringify({ personId: testAdultId })
             });
 
             const res = await POST(req as unknown as import("next/server").NextRequest);
@@ -235,7 +236,7 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'POST',
-                body: JSON.stringify({ participantId: testChildId })
+                body: JSON.stringify({ personId: testChildId })
             });
 
             const res = await POST(req as unknown as import("next/server").NextRequest);
@@ -258,7 +259,7 @@ describe('Household Lead API Integration Tests', () => {
 
              const req = new Request('http://localhost:4000/api/household/lead', {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: testAdultId })
+                 body: JSON.stringify({ personId: testAdultId })
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest);
              expect(res.status).toBe(401);
@@ -269,7 +270,7 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'DELETE',
-                body: JSON.stringify({ participantId: testAdultId })
+                body: JSON.stringify({ personId: testAdultId })
             });
 
             const res = await DELETE(req as unknown as import("next/server").NextRequest);
@@ -284,7 +285,7 @@ describe('Household Lead API Integration Tests', () => {
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testOtherLeadId } });
              const req = new Request('http://localhost:4000/api/household/lead', {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: testOtherLeadId })
+                 body: JSON.stringify({ personId: testOtherLeadId })
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest);
              expect(res.status).toBe(400);
@@ -298,7 +299,7 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'DELETE',
-                body: JSON.stringify({ participantId: testAdultId })
+                body: JSON.stringify({ personId: testAdultId })
             });
 
             const res = await DELETE(req as unknown as import("next/server").NextRequest);
@@ -331,7 +332,7 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'DELETE',
-                body: JSON.stringify({ participantId: testOtherLeadId })
+                body: JSON.stringify({ personId: testOtherLeadId })
             });
             const res = await DELETE(req as unknown as import("next/server").NextRequest);
             expect(res.status).toBe(200);

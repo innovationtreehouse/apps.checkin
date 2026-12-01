@@ -45,6 +45,8 @@ export type ProgramDetail = {
   // for member pricing even though viewerIsMember is true.
   viewerIsMember?: boolean;
   viewerMemberPricingEligible?: boolean;
+  // False while no lead of the viewer's household is a known adult: nobody in it enrolls.
+  viewerHasAdultLead?: boolean;
 };
 
 type HouseholdMember = { id: number; name: string | null; dateOfBirth: string | null; isDeclaredAdult?: boolean };
@@ -110,6 +112,8 @@ export function useProgramEnrollment(id: string) {
     // idempotent path as a double-click). Anything else is locked: ACTIVE, or no
     // status at all because this viewer may not see payment status.
     if (enrolledRow) {
+        // A reservation is confirmed or declined, never enrolled over.
+        if (enrolledRow.status === 'RESERVED') return { reason: 'enrolled', label: 'Reserved' };
         if (enrolledRow.status !== 'PENDING') return { reason: 'enrolled', label: 'Enrolled' };
         if (selfBlocked) return { reason: 'dob', label: 'DOB missing' };
         return { reason: 'pending', label: 'Not paid yet — select to pay now' };
@@ -188,10 +192,10 @@ export function useProgramEnrollment(id: string) {
     let anyRequested = false;
 
     try {
-      for (const participantId of selectedParticipantIds) {
+      for (const personId of selectedParticipantIds) {
         const enrollRes = await attempt(api(`/api/programs/${id}/participants`, {
           method: 'POST',
-          body: JSON.stringify({ participantId }),
+          body: JSON.stringify({ personId }),
           invalidate: false,
         }));
 
@@ -205,7 +209,7 @@ export function useProgramEnrollment(id: string) {
           method: 'POST',
           // One choice covers the whole selected batch: the ask is the household's
           // situation, not the individual participant's.
-          body: JSON.stringify({ participantId, kind: planKind }),
+          body: JSON.stringify({ personId, kind: planKind }),
           invalidate: false,
         }));
 
@@ -214,7 +218,7 @@ export function useProgramEnrollment(id: string) {
         } else if (enrollRes.status === 200 && res.status >= 500) {
           errors.push("Enrolled as pending, but failed to alert the Scholarship Review Team for one member. Please email them directly.");
         } else {
-          const name = householdMembers.find((m) => m.id === participantId)?.name ?? "One member";
+          const name = householdMembers.find((m) => m.id === personId)?.name ?? "One member";
           errors.push(res.status < 500
             ? `${name}: ${res.error ?? "This request can't go ahead."}`
             : `${name}: We couldn't send your request to the Scholarship Review Team. Please email them directly.`);
@@ -248,7 +252,7 @@ export function useProgramEnrollment(id: string) {
     try {
       const data = await api<{ code?: string | null; signature?: string | null }>(`/api/programs/${id}/discount-code`, {
         method: 'POST',
-        body: JSON.stringify({ participantIds: enrolledIds }),
+        body: JSON.stringify({ personIds: enrolledIds }),
         invalidate: false,
       });
       discountCode = pricingEligible ? data.code ?? null : null;
@@ -266,7 +270,7 @@ export function useProgramEnrollment(id: string) {
       try {
         await api('/api/dev/shopify/orders-paid', {
           method: 'POST',
-          body: JSON.stringify({ programId: Number(id), participantIds: enrolledIds }),
+          body: JSON.stringify({ programId: Number(id), personIds: enrolledIds }),
           invalidate: false,
         });
         showSuccess("Payment mocked (local) — enrollment activated.");
@@ -352,18 +356,18 @@ export function useProgramEnrollment(id: string) {
 
       const outcomes: EnrollOutcome[] = [];
       wrote = true;
-      for (const participantId of selectedParticipantIds) {
+      for (const personId of selectedParticipantIds) {
         const res = await attempt(api(`/api/programs/${id}/participants`, {
           method: 'POST',
-          body: JSON.stringify({ participantId }),
+          body: JSON.stringify({ personId }),
           invalidate: false,
         }));
         // ok and 409 (already enrolled) are both treated as enrolled downstream.
-        outcomes.push({ participantId, ok: res.status === 200, status: res.status, error: res.error });
+        outcomes.push({ personId, ok: res.status === 200, status: res.status, error: res.error });
       }
 
       const { enrolledIds, refused } = aggregateEnrollOutcomes(outcomes);
-      const named = refused.map((r) => ({ name: memberName(r.participantId), reason: r.error }));
+      const named = refused.map((r) => ({ name: memberName(r.personId), reason: r.error }));
 
       if (enrolledIds.length > 0) notifyNavRefresh();
 

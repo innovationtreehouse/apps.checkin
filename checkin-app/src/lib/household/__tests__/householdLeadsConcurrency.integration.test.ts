@@ -60,7 +60,7 @@ async function makeHousehold(label: string, existingLeads: number, spares: numbe
     const spareIds: number[] = [];
     for (let i = 0; i < spares; i++) {
         const p = await prisma.person.create({
-            data: { email: `spare-${i}-${label}-${TAG}@example.com`, name: `Spare ${i}`, householdId: household.id },
+            data: { email: `spare-${i}-${label}-${TAG}@example.com`, name: `Spare ${i}`, isDeclaredAdult: true, householdId: household.id },
         });
         spareIds.push(p.id);
     }

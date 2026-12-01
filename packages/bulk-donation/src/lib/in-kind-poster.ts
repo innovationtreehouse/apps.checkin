@@ -18,6 +18,7 @@ import {
   shiftDate,
   type BooksMapRole,
   type CloseRead,
+  type FaultText,
   type FindOrCreateResult,
   type InKindJournalLine,
   type PostingTurn,
@@ -54,8 +55,9 @@ export function inKindAccountsReady(accounts: Accounts): boolean {
   return IN_KIND_ROLES.every((r) => !!accounts[r]) && LANE_ACCOUNT_ROLES.every((r) => accounts[r] !== clearing);
 }
 
-export function inKindKey(orgId: string, source: string, giftId: number): string {
-  return qbKey(KEY_LANE, `${orgId}:${source}:${giftId}`);
+/** The gift's idempotency key: gift ids are unique per source table, so source and id alone identify it. */
+export function inKindKey(source: string, giftId: number): string {
+  return qbKey(KEY_LANE, `${source}:${giftId}`);
 }
 
 export async function inKindPostingOnAt(orgId: string): Promise<Date | null> {
@@ -97,6 +99,8 @@ export interface Settlement {
   failure?: FailureKind;
   /** QuickBooks' fault codes on a refused create. */
   codes?: readonly string[];
+  /** The refusal's own words, for the posting's finance-only column. */
+  faultText?: FaultText;
   /** Held for finance without calling QuickBooks, so it says nothing about whether QuickBooks is up. */
   noCall?: boolean;
   /** QuickBooks throttled the post: settle only releases the claim, back to the state before it. */
@@ -200,7 +204,7 @@ export async function lookupOwnJournal(run: Pick<Run, "orgId" | "client">, gift:
     return { ...needsFinance(`The app may already have booked this gift: the QuickBooks read failed (${message(err).slice(0, 200)})`), failure: readKind(kindOf(err)) };
   }
   if (read.full) return needsFinance("The app may already have booked this gift: the read of JournalEntries created since its first attempt filled a page");
-  const key = inKindKey(run.orgId, gift.source, gift.id);
+  const key = inKindKey(gift.source, gift.id);
   const keyed = read.entries.filter((j) => j.TotalAmt !== 0 && appKeyOf(j)?.split(" ").includes(key));
   if (keyed.length === 0) return null;
   if (keyed.length > 1 || appKeyOf(keyed[0]) !== key) return needsFinance(`The app may already have booked this gift: JournalEntries ${keyed.map((j) => j.Id).join(", ")} carry its key`);
@@ -288,8 +292,8 @@ async function journalLines(run: Run, gift: GiftToBook): Promise<InKindJournalLi
 }
 
 /** A failed post: the gift is stuck for finance with the error; a refusal says QuickBooks refused it. */
-function failedPost(failure: FailureKind, error: string, codes?: readonly string[]): Settlement {
-  return { ...needsFinance((failure === "data" ? `QuickBooks refused this gift: ${error}` : error).slice(0, 500)), failure, codes };
+function failedPost(failure: FailureKind, error: string, codes?: readonly string[], faultText?: FaultText): Settlement {
+  return { ...needsFinance((failure === "data" ? `QuickBooks refused this gift: ${error}` : error).slice(0, 500)), failure, codes, ...(faultText && { faultText }) };
 }
 
 function fromJournal(r: FindOrCreateResult, gift: GiftToBook, txnDate: string): Settlement {
@@ -307,7 +311,7 @@ function fromJournal(r: FindOrCreateResult, gift: GiftToBook, txnDate: string): 
       return { state: QB_MATCH_STATE.UNBOOKED, note: null, entries: [] };
     case "failed":
       if (r.throttled) return THROTTLED;
-      return failedPost(r.onCreate ? r.failure : readKind(r.failure), r.error, r.codes);
+      return failedPost(r.onCreate ? r.failure : readKind(r.failure), r.error, r.codes, r.faultText);
   }
 }
 
@@ -330,7 +334,7 @@ async function call(run: Run, gift: GiftToBook, txnDate: string, gate: { closedT
       txnDate,
       lines,
       memo: `In-kind gift ${gift.source} ${gift.id}`,
-      key: inKindKey(run.orgId, gift.source, gift.id),
+      key: inKindKey(gift.source, gift.id),
       window: windowOf(txnDate, run.settings.qbMatchWindowDays),
       claimedIds: await heldIds(run.orgId, "JournalEntry"),
       closedThrough: gate.closedThrough,
@@ -344,7 +348,7 @@ async function call(run: Run, gift: GiftToBook, txnDate: string, gate: { closedT
     return fromJournal(result, gift, txnDate);
   } catch (err) {
     if (isThrottled(err)) return THROTTLED;
-    return failedPost(readKind(kindOf(err)), message(err));
+    return failedPost(readKind(kindOf(err)), message(err), undefined, postFailure(err).faultText);
   }
 }
 
@@ -391,8 +395,8 @@ export async function writeSettlement(
     await tx.inKindBooking.create({ data: { orgId, source: gift.source, giftId: gift.id, side: e.side, matchState: s.state, qbEntity: e.entity, qbTxnId: e.id, bookedTxnDate: e.txnDate } });
   }
   const stuck = s.failure
-    ? { qbFirstFailedAt: posting.qbFirstFailedAt ?? new Date(), qbLastError: s.note }
-    : s.state === QB_MATCH_STATE.POST_FAILED ? {} : { qbFirstFailedAt: null, qbLastError: null };
+    ? { qbFirstFailedAt: posting.qbFirstFailedAt ?? new Date(), qbLastError: s.note, qbFaultText: s.faultText?.reveal() ?? null }
+    : s.state === QB_MATCH_STATE.POST_FAILED ? {} : { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null };
   await tx.inKindPosting.update({
     where: { id: posting.id },
     data: { matchState: s.state, claimedAt: null, qbNote: s.note, bookedTotalCents: s.booked?.totalCents ?? null, bookedTxnDate: s.booked?.txnDate ?? null, ...stuck },
@@ -421,7 +425,7 @@ export async function postGift(run: Run, source: GiftToBook["source"], id: numbe
     // The failing transaction rolled back, so the failure is recorded in a fresh one. The attempt stamp stays, so a retry looks for the entry by key first.
     console.warn(`[bulk-donation] in-kind post threw for ${giftDetail(source, id)}`, err);
     const f = postFailure(err);
-    saved = await settle(run, claimed.gift, now, f.throttled ? THROTTLED : failedPost(f.failure, f.error, f.codes), claimed.prior);
+    saved = await settle(run, claimed.gift, now, f.throttled ? THROTTLED : failedPost(f.failure, f.error, f.codes, f.faultText), claimed.prior);
   }
   if (!saved) return "waiting";
   if (saved.failure) {
@@ -532,7 +536,7 @@ export async function sweepInKindQbStrays(
     }
   }
   const attempted = await db.inKindPosting.findMany({ where: { orgId, qbCreateAttemptedAt: { not: null } }, select: { source: true, giftId: true } });
-  const byKey = new Map(attempted.map((p) => [inKindKey(orgId, p.source, p.giftId), p]));
+  const byKey = new Map(attempted.map((p) => [inKindKey(p.source, p.giftId), p]));
   let flagged = 0;
   for (const entry of read.entries) {
     // A voided entry keeps its memo at a zero total.

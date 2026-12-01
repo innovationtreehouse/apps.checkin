@@ -2,48 +2,23 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
-import { Alert, Box, Button, Card, Group, Modal, Paper, Stack, Switch, Table, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
+import { Box, Button, Card, Group, Stack, Text, TextInput } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { clearError, errorMessage, HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
-import { IconChevronDown, IconChevronUp, IconSelector } from "@tabler/icons-react";
-import { EntityPicker } from "@/components/admin/EntityPicker";
 import { AdminEditHouseholdModal } from "@/components/admin/AdminEditHouseholdModal";
-import { RoleBadge } from "@/components/ui/RoleBadge";
-import { ROLE_FLAGS } from "@/lib/roles";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { api, useLoad } from "@/lib/api";
 import { MEMBERSHIP_PARTICIPANTS_ROLES } from "@/lib/nav/sections/membershipOps";
+import { AddContactModal } from "./AddContactModal";
+import { AssignHouseholdModal } from "./AssignHouseholdModal";
+import { EditPersonModal } from "./EditPersonModal";
+import { PeopleTable } from "./PeopleTable";
 import { AgreementYearModal } from "@/components/membership/AgreementYearModal";
-
-type HouseholdRef = {
-  id: number;
-  name: string | null;
-  householdMembers: { id: number; name: string | null; email: string | null }[];
-};
-
-type PersonRow = {
-  id: number;
-  name: string | null;
-  email: string | null;
-  phone: string | null;
-  dateOfBirth?: string | null;
-  isDeclaredAdult?: boolean;
-  lastBackgroundCheck?: string | null;
-  household?: HouseholdRef | null;
-  isSysadmin?: boolean;
-  isBoardMember?: boolean;
-  isKeyholder?: boolean;
-  isBackgroundCheckReviewer?: boolean;
-  isOperations?: boolean;
-  isInventoryManager?: boolean;
-  isFinance?: boolean;
-  isKeyVolunteer?: boolean;
-};
+import type { EditForm, PersonRow, SortColumn } from "./participants";
 
 export default function AdminParticipantsIndex() {
   const [searchQuery, setSearchQuery] = useState("");
-  const [sortBy, setSortBy] = useState<"id" | "name" | "email" | "household">("id");
+  const [sortBy, setSortBy] = useState<SortColumn>("id");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const router = useRouter();
   // Client-side mirror of the write-verb matrix (UX only — the endpoints are the
@@ -70,7 +45,7 @@ export default function AdminParticipantsIndex() {
     ...found.filter((p) => !added.some((a) => a.id === p.id)),
   ];
 
-  const toggleSort = (col: "id" | "name" | "email" | "household") => {
+  const toggleSort = (col: SortColumn) => {
     if (sortBy === col) {
       setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     } else {
@@ -78,24 +53,6 @@ export default function AdminParticipantsIndex() {
       setSortDir("asc");
     }
   };
-
-  const sortedResults = [...results].sort((a, b) => {
-    let av: string | number;
-    let bv: string | number;
-    if (sortBy === "id") {
-      av = a.id;
-      bv = b.id;
-    } else if (sortBy === "household") {
-      av = (a.household?.name || "").toLowerCase();
-      bv = (b.household?.name || "").toLowerCase();
-    } else {
-      av = (a[sortBy] || "").toLowerCase();
-      bv = (b[sortBy] || "").toLowerCase();
-    }
-    if (av < bv) return sortDir === "asc" ? -1 : 1;
-    if (av > bv) return sortDir === "asc" ? 1 : -1;
-    return 0;
-  });
 
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [selectedParticipant, setSelectedParticipant] = useState<PersonRow | null>(null);
@@ -107,7 +64,7 @@ export default function AdminParticipantsIndex() {
   // Edit Participant State
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editingParticipant, setEditingParticipant] = useState<PersonRow | null>(null);
-  const [editForm, setEditForm] = useState({ name: "", email: "", phone: "", isDeclaredAdult: false, emailChangeReason: "" });
+  const [editForm, setEditForm] = useState<EditForm>({ name: "", email: "", phone: "", isDeclaredAdult: false, emailChangeReason: "" });
   const [openingAgreement, setOpeningAgreement] = useState(false);
   const [savingDetails, setSavingDetails] = useState(false);
 
@@ -158,8 +115,10 @@ export default function AdminParticipantsIndex() {
     }
   };
 
-  const emailChanged = !!editingParticipant
-    && editForm.email.trim().toLowerCase() !== (editingParticipant.email ?? "").trim().toLowerCase();
+  const closeEdit = () => {
+    setEditModalOpen(false);
+    setEditingParticipant(null);
+  };
 
   const handleEditParticipant = (e: React.FormEvent) => {
     e.preventDefault();
@@ -229,9 +188,6 @@ export default function AdminParticipantsIndex() {
     }
   };
 
-  const canSubmitAssign = !selectedParticipant?.household || (selectedParticipant.household.householdMembers.length > 1);
-  const canChangeHousehold = selectedParticipant?.household && selectedParticipant.household.householdMembers.length === 1 && householdId;
-
   if (!ready) return null;
 
   return (
@@ -257,79 +213,20 @@ export default function AdminParticipantsIndex() {
           {search.error ? (
             <LoadError what="people" message={search.error} onRetry={search.reload} />
           ) : results.length > 0 ? (
-            <Table.ScrollContainer minWidth={700}>
-              <Table striped highlightOnHover withTableBorder verticalSpacing="xs">
-                <Table.Thead>
-                  <Table.Tr>
-                    {([
-                      { key: "id", label: "ID" },
-                      { key: "name", label: "Name" },
-                      { key: "email", label: "Email" },
-                      { key: "household", label: "Household" },
-                    ] as const).map((c) => {
-                      const active = sortBy === c.key;
-                      const Icon = !active ? IconSelector : sortDir === "asc" ? IconChevronUp : IconChevronDown;
-                      return (
-                        <Table.Th key={c.key}>
-                          <UnstyledButton onClick={() => toggleSort(c.key)} style={{ fontWeight: 600, fontSize: "inherit" }}>
-                            <Group gap={4} wrap="nowrap">
-                              {c.label}
-                              <Icon size={14} stroke={1.5} />
-                            </Group>
-                          </UnstyledButton>
-                        </Table.Th>
-                      );
-                    })}
-                    <Table.Th>
-                      <Group gap={4} wrap="nowrap">
-                        Roles
-                        {isStaff && <Text component={Link} href="/membership-ops/roles" size="xs" c="blue">Manage</Text>}
-                      </Group>
-                    </Table.Th>
-                    {isStaff && <Table.Th>Actions</Table.Th>}
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
-                  {sortedResults.map((p) => (
-                    <Table.Tr key={p.id}>
-                      <Table.Td c="dimmed">{p.id}</Table.Td>
-                      <Table.Td fw={600}>{p.name}</Table.Td>
-                      <Table.Td>{p.email || <Text span c="dimmed">No email</Text>}</Table.Td>
-                      <Table.Td>{p.household?.name || <Text span c="dimmed">No household</Text>}</Table.Td>
-                      <Table.Td>
-                        <Group gap={4} wrap="wrap">
-                          {ROLE_FLAGS.filter((f) => p[f]).map((f) => (
-                            <RoleBadge key={f} role={f} size="sm" />
-                          ))}
-                        </Group>
-                      </Table.Td>
-                      {isStaff && (
-                        <Table.Td>
-                          <Group gap="xs" wrap="nowrap">
-                            {p.household ? (
-                              <Button size="xs" fz={15} variant="light" onClick={() => setEditHouseholdId(p.household!.id)}>
-                                Household
-                              </Button>
-                            ) : (
-                              <Button size="xs" fz={15} variant="light" onClick={() => { setSelectedParticipant(p); setAssignModalOpen(true); }}>
-                                Assign
-                              </Button>
-                            )}
-                            <Button size="xs" fz={15} variant="default" onClick={() => {
-                              setEditingParticipant(p);
-                              setEditForm({ name: p.name || "", email: p.email || "", phone: p.phone || "", isDeclaredAdult: !!p.isDeclaredAdult, emailChangeReason: "" });
-                              setEditModalOpen(true);
-                            }}>
-                              Details
-                            </Button>
-                          </Group>
-                        </Table.Td>
-                      )}
-                    </Table.Tr>
-                  ))}
-                </Table.Tbody>
-              </Table>
-            </Table.ScrollContainer>
+            <PeopleTable
+              results={results}
+              sortBy={sortBy}
+              sortDir={sortDir}
+              onToggleSort={toggleSort}
+              isStaff={isStaff}
+              onEditHousehold={setEditHouseholdId}
+              onAssign={(p) => { setSelectedParticipant(p); setAssignModalOpen(true); }}
+              onDetails={(p) => {
+                setEditingParticipant(p);
+                setEditForm({ name: p.name || "", email: p.email || "", phone: p.phone || "", isDeclaredAdult: !!p.isDeclaredAdult, emailChangeReason: "" });
+                setEditModalOpen(true);
+              }}
+            />
           ) : searchQuery && search.data && !search.loading ? (
             <Text ta="center" c="dimmed">No people found.</Text>
           ) : null}
@@ -337,159 +234,60 @@ export default function AdminParticipantsIndex() {
       </Card>
 
       {/* Add contact modal (board + operations) — email-only create, POST /api/membership-ops/contacts */}
-      <Modal opened={addContactOpen} onClose={closeAddContact} title={<Text span fw={700} fz="lg">Add Contact</Text>}>
-        <form onSubmit={handleAddContact}>
-          <Stack>
-            <TextInput
-              label="Name"
-              description="Printed on name badges exactly as typed — please double-check the spelling."
-              required
-              value={addContactName}
-              onChange={(e) => { const value = e.currentTarget.value; setAddContactName(value); }}
-            />
-            <TextInput
-              type="email"
-              label="Email"
-              required
-              value={addContactEmail}
-              error={addContactFieldErrors.email}
-              onChange={(e) => { const value = e.currentTarget.value; setAddContactEmail(value); setAddContactFieldErrors({}); }}
-            />
-          </Stack>
-          <Group justify="flex-end" mt="lg">
-            <Button type="button" variant="default" onClick={closeAddContact} disabled={addContactSaving}>Cancel</Button>
-            <Button type="submit" disabled={addContactSaving} loading={addContactSaving}>Add</Button>
-          </Group>
-        </form>
-      </Modal>
+      <AddContactModal
+        opened={addContactOpen}
+        onClose={closeAddContact}
+        onSubmit={handleAddContact}
+        name={addContactName}
+        setName={setAddContactName}
+        email={addContactEmail}
+        setEmail={setAddContactEmail}
+        fieldErrors={addContactFieldErrors}
+        setFieldErrors={setAddContactFieldErrors}
+        saving={addContactSaving}
+      />
 
       {/* Assign household modal */}
-      <Modal opened={assignModalOpen} onClose={closeAssign} title={<Text span fw={700} fz="lg">Assign Household to {selectedParticipant?.name}</Text>} size="lg">
-        {selectedParticipant?.household && (
-          <Paper withBorder radius="md" p="md" mb="md">
-            <Text size="sm" fw={600} c="dimmed" mb="xs">Current Household: {selectedParticipant.household.name}</Text>
-            <Text size="sm">
-              Members: {selectedParticipant.household.householdMembers
-                .filter((p) => p.id !== selectedParticipant.id)
-                .map((p) => p.name || p.email)
-                .join(', ') || 'No other members'}
-            </Text>
-          </Paper>
-        )}
-
-        {showingNewHouseholdConfirm ? (
-          <Alert color="red" title="Are you sure?">
-            <Text size="sm" mb="md">
-              This will remove <strong>{selectedParticipant?.name}</strong> from their current family
-              household and start a brand new household for them alone.
-            </Text>
-            <Group justify="flex-end">
-              <Button variant="default" onClick={() => setShowingNewHouseholdConfirm(false)}>Go Back</Button>
-              <Button color="red" onClick={handleAssignHousehold} loading={assigning}>Yes, Proceed</Button>
-            </Group>
-          </Alert>
-        ) : (
-          <form onSubmit={handleAssignHousehold}>
-            <EntityPicker<HouseholdRef>
-              label="Search for Existing Household"
-              description="If left blank, a new household will be created."
-              placeholder="Search households..."
-              selectedId={householdId || null}
-              selectedLabel={householdSearch}
-              search={(q) => api<{ households?: HouseholdRef[] }>(`/api/membership-ops/households?q=${encodeURIComponent(q)}`)
-                .then((data) => data.households ?? [], () => [])}
-              getOptionLabel={(h) => h.name || `Household #${h.id}`}
-              getOptionDescription={(h) => h.householdMembers.map((p) => p.name || p.email || 'Unnamed').join(', ') || 'Empty'}
-              onSelect={(h) => { setHouseholdId(h.id.toString()); setHouseholdSearch(h.name || `Household #${h.id}`); }}
-              onClear={() => { setHouseholdId(""); setHouseholdSearch(""); }}
-            />
-            <Group justify="flex-end" mt="lg">
-              <Button type="button" variant="default" onClick={closeAssign} disabled={assigning}>Cancel</Button>
-              {canSubmitAssign && (
-                <Button type="submit" disabled={assigning} loading={assigning}>
-                  {householdId ? "Add to Household" : (selectedParticipant?.household ? "Pull from household and start a new one" : "Create New Household")}
-                </Button>
-              )}
-              {canChangeHousehold && (
-                <Button type="submit" disabled={assigning} loading={assigning}>Change Household</Button>
-              )}
-            </Group>
-          </form>
-        )}
-      </Modal>
+      <AssignHouseholdModal
+        opened={assignModalOpen}
+        onClose={closeAssign}
+        participant={selectedParticipant}
+        householdId={householdId}
+        setHouseholdId={setHouseholdId}
+        householdSearch={householdSearch}
+        setHouseholdSearch={setHouseholdSearch}
+        showingConfirm={showingNewHouseholdConfirm}
+        setShowingConfirm={setShowingNewHouseholdConfirm}
+        assigning={assigning}
+        onSubmit={handleAssignHousehold}
+      />
 
       {/* Edit participant modal */}
-      <Modal opened={editModalOpen} onClose={() => { setEditModalOpen(false); setEditingParticipant(null); }} title={<Text span fw={700} fz="lg">Edit Person</Text>} size="lg">
-        <form onSubmit={handleEditParticipant}>
-          <Stack>
-            {/* Read e.currentTarget.value synchronously into a local before the setState
-                updater -- React nulls a synthetic event's currentTarget once its dispatch
-                cycle ends, and the updater callback runs later (next render phase), not at
-                call time. Reading it lazily inside the updater intermittently crashed with
-                "Cannot read properties of null (reading 'value')". */}
-            <TextInput label="Name" description="Printed on name badges exactly as typed — please double-check the spelling." required value={editForm.name} onChange={(e) => { const value = e.currentTarget.value; setEditForm(f => ({ ...f, name: value })); }} />
-            <TextInput type="email" label="Email Address" disabled={!canEditEmail} description={canEditEmail ? undefined : "Only a board member can change a person's email."} value={editForm.email} onChange={(e) => { const value = e.currentTarget.value; setEditForm(f => ({ ...f, email: value })); }} />
-            {emailChanged && (
-              <Textarea
-                label="Reason for the email change"
-                description="Recorded in the audit log. Changing the email signs this person out of Google; only the new address can sign in as them."
-                required
-                autosize
-                minRows={2}
-                value={editForm.emailChangeReason}
-                onChange={(e) => { const value = e.currentTarget.value; setEditForm(f => ({ ...f, emailChangeReason: value })); }}
-              />
-            )}
-            <TextInput type="tel" label="Phone Number" value={editForm.phone} onChange={(e) => { const value = e.currentTarget.value; setEditForm(f => ({ ...f, phone: value })); }} placeholder="(555) 123-4567" />
-            {editingParticipant?.dateOfBirth ? (
-              <Text size="sm" c="dimmed">Age is derived from date of birth on file; the adult declaration doesn&apos;t apply.</Text>
-            ) : (
-              <Switch
-                label="Adult (25 or older)"
-                description="Set this when there's no date of birth on file so the person shows as 'Adult' instead of 'Age Unavailable'."
-                checked={editForm.isDeclaredAdult}
-                onChange={(e) => { const checked = e.currentTarget.checked; setEditForm(f => ({ ...f, isDeclaredAdult: checked })); }}
-              />
-            )}
-            {isStaff && (
-              <Group>
-                <Button type="button" size="xs" variant="light" loading={openingAgreement} disabled={openingAgreement} onClick={() => setAgreementYearOpened(true)}>
-                  Open individual agreement
-                </Button>
-                <AgreementYearModal opened={agreementYearOpened} onClose={() => setAgreementYearOpened(false)} onConfirm={openAgreement} />
-              </Group>
-            )}
-            {editingParticipant?.household && (
-              <div>
-                <Text fw={500} size="sm" mb={4}>Household</Text>
-                <Paper withBorder radius="md" p="sm">
-                  <Group justify="space-between" wrap="wrap">
-                    <Text size="sm">{editingParticipant.household.name}</Text>
-                    <Group gap="xs">
-                      <Button size="xs" fz={15} variant="light" onClick={() => {
-                        const hid = editingParticipant.household!.id;
-                        setEditModalOpen(false);
-                        setEditingParticipant(null);
-                        setEditHouseholdId(hid);
-                      }}>Edit Household Info</Button>
-                      <Button size="xs" fz={15} variant="default" onClick={() => {
-                        setEditModalOpen(false);
-                        setSelectedParticipant(editingParticipant);
-                        setEditingParticipant(null);
-                        setAssignModalOpen(true);
-                      }}>Move to Another Household</Button>
-                    </Group>
-                  </Group>
-                </Paper>
-              </div>
-            )}
-          </Stack>
-          <Group justify="flex-end" mt="xl">
-            <Button type="button" variant="default" onClick={() => { setEditModalOpen(false); setEditingParticipant(null); }} disabled={savingDetails}>Cancel</Button>
-            <Button type="submit" disabled={savingDetails} loading={savingDetails}>Save Details</Button>
-          </Group>
-        </form>
-      </Modal>
+      <AgreementYearModal opened={agreementYearOpened} onClose={() => setAgreementYearOpened(false)} onConfirm={openAgreement} />
+      <EditPersonModal
+        opened={editModalOpen}
+        onClose={closeEdit}
+        person={editingParticipant}
+        form={editForm}
+        setForm={setEditForm}
+        canEditEmail={canEditEmail}
+        isStaff={isStaff}
+        saving={savingDetails}
+        onSubmit={handleEditParticipant}
+        openingAgreement={openingAgreement}
+        onOpenAgreement={() => setAgreementYearOpened(true)}
+        onEditHousehold={(hid) => {
+          setEditModalOpen(false);
+          setEditingParticipant(null);
+          setEditHouseholdId(hid);
+        }}
+        onMoveHousehold={() => {
+          setEditModalOpen(false);
+          setSelectedParticipant(editingParticipant);
+          setEditingParticipant(null);
+          setAssignModalOpen(true);
+        }}
+      />
 
       {/* Admin edit of household's own info */}
       <AdminEditHouseholdModal

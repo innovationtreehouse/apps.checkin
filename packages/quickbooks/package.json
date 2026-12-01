@@ -21,6 +21,7 @@
   },
   "scripts": {
     "test": "vitest run",
+    "test:ci": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "consent": "tsx scripts/consent.ts",
     "consent:manual": "tsx scripts/consent-manual.ts",
@@ -32,6 +33,7 @@
     "@checkin/money": "*"
   },
   "devDependencies": {
+    "@vitest/coverage-v8": "^4.1.8",
     "tsx": "^4.19.2",
     "typescript": "^6.0.3",
     "vitest": "^4.1.8"

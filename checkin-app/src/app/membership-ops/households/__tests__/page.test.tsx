@@ -128,13 +128,18 @@ describe("membership-ops/households page", () => {
     await screen.findByText("The Smiths");
 
     fireEvent.click(screen.getByRole("button", { name: "Revoke Membership" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText(/^Reason/)).toHaveValue("");
+    expect(within(dialog).getByRole("button", { name: "Revoke Membership" })).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText(/^Reason/), { target: { value: "  Moved away  " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke Membership" }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/membership-ops/households",
         expect.objectContaining({
           method: "POST",
-          body: JSON.stringify({ householdId: 1, active: false }),
+          body: JSON.stringify({ householdId: 1, active: false, reason: "Moved away" }),
         }),
       ),
     );
@@ -156,16 +161,110 @@ describe("membership-ops/households page", () => {
     renderWithProviders(<AdminHouseholdsPage />);
     await screen.findByText("The Smiths");
 
-    fireEvent.click(screen.getByRole("button", { name: "Revoke Membership" }));
+    const revoke = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Revoke Membership" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.change(within(dialog).getByLabelText(/^Reason/), { target: { value: "Moved away" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Revoke Membership" }));
+    };
+    await revoke();
     await waitFor(() =>
-      expect(notificationsStore.getState().notifications[0]).toMatchObject({ message: "That household has an open review.", color: "red" }),
+      expect(notificationsStore.getState().notifications[0]).toMatchObject({ message: "That household has an open review.", color: "red", autoClose: false }),
     );
 
     refuse = false;
     const reads = () => fetchMock.mock.calls.filter(([, init]) => init?.method === undefined).length;
     const before = reads();
-    fireEvent.click(screen.getByRole("button", { name: "Revoke Membership" }));
+    await revoke();
     await waitFor(() => expect(reads()).toBe(before + 1));
+  });
+
+  it("starts a lapsed household's revoke reason at \"payment lapsed\", which the Board can edit", async () => {
+    setSession({ id: 1, isBoardMember: true, householdId: 500 });
+    const fetchMock = mockFetchJson({
+      "/api/membership-ops/households": {
+        ...households,
+        households: [{ ...households.households[0], validUntil: "2026-08-01T00:00:00.000Z" }],
+      },
+    });
+    renderWithProviders(<AdminHouseholdsPage />);
+    await screen.findByText("Lapsed");
+
+    fireEvent.click(screen.getByRole("button", { name: "Revoke Membership" }));
+    const dialog = await screen.findByRole("dialog");
+    const reason = within(dialog).getByLabelText(/^Reason/);
+    expect(reason).toHaveValue("payment lapsed");
+    expect(within(dialog).getByRole("button", { name: "Revoke Membership" })).toBeEnabled();
+
+    fireEvent.change(reason, { target: { value: "payment lapsed; no reply to two emails" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke Membership" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/membership-ops/households",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ householdId: 1, active: false, reason: "payment lapsed; no reply to two emails" }),
+        }),
+      ),
+    );
+  });
+
+  it("denies with a required reason", async () => {
+    setSession({ id: 1, isBoardMember: true, householdId: 500 });
+    const fetchMock = mockFetchJson({ "/api/membership-ops/households": households });
+    renderWithProviders(<AdminHouseholdsPage />);
+    await screen.findByText("The Joneses");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Deny Membership" })[1]);
+    const dialog = await screen.findByRole("dialog");
+    const confirm = within(dialog).getByRole("button", { name: "Deny Membership" });
+    expect(within(dialog).getByLabelText(/^Reason/)).toHaveValue("");
+    expect(confirm).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText(/^Reason/), { target: { value: "   " } });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText(/^Reason/), { target: { value: "Safeguarding concern" } });
+    fireEvent.click(confirm);
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/membership-ops/households",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ householdId: 2, deny: true, reason: "Safeguarding concern" }),
+        }),
+      ),
+    );
+  });
+
+  it("restores with a required reason, and shows a refusal as a red chip that stays", async () => {
+    setSession({ id: 1, isBoardMember: true, householdId: 500 });
+    const fetchMock = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "POST"
+        ? new Response(JSON.stringify({ error: "Refund the recorded payment first." }), { status: 409 })
+        : new Response(JSON.stringify({
+          households: [{ ...households.households[1], orgMembership: { status: "DENIED" } }],
+          grantYears: households.grantYears,
+        })),
+    );
+    global.fetch = fetchMock as unknown as typeof fetch;
+    renderWithProviders(<AdminHouseholdsPage />);
+    await screen.findByText("Denied");
+
+    fireEvent.click(screen.getByRole("button", { name: "Restore Access" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Restore Access" })).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText(/^Reason/), { target: { value: "Appeal upheld" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Restore Access" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/membership-ops/households",
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ householdId: 2, deny: false, reason: "Appeal upheld" }) }),
+      ),
+    );
+    await waitFor(() =>
+      expect(notificationsStore.getState().notifications[0]).toMatchObject({ message: "Refund the recorded payment first.", color: "red", autoClose: false }),
+    );
   });
 
   it("posts the year on the button pressed, with a required reason", async () => {

@@ -22,7 +22,7 @@ import { OCR_OFF_NOTE } from "../lib/ocrOff";
 import { DAILY_LIMIT_REACHED } from "../lib/ocrAllowance";
 import AllowanceReset from "../components/AllowanceReset";
 import ReadingNotice, { READING_STATES } from "../components/ReadingNotice";
-import { describeCorrection, editsSinceReading, submitterCorrections, type SubmitterCorrection } from "../lib/submitterCorrections";
+import { describeCorrection, submitterCorrections, type SubmitterCorrection } from "../lib/submitterCorrections";
 
 const REVIEW_REASON_LABELS: Record<string, string> = {
   tax: "tax was charged",
@@ -217,7 +217,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   // Finance and the Board read the audit log, so they see whether each correction entered a value or changed one.
   const corrections = audit.data
     ? submitterCorrections(
-        editsSinceReading(audit.data).filter((a) => a.userId === r.uploadedByUserId),
+        audit.data.filter((a) => a.action === "field_edit" && a.userId === r.uploadedByUserId),
         { taxCents: r.taxCents, receiptDate: r.receiptDate },
       )
     : [];

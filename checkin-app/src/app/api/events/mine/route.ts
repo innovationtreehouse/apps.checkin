@@ -1,14 +1,12 @@
-import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import type { Session } from "next-auth";
-import { withAuth } from "@/lib/auth";
+import { handler, unauthorized, ApiResponseError } from "@/security/handler";
 import prisma from "@/lib/prisma";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { activityMembers } from "@/lib/household/activityMembers";
-import { apiError } from "@/lib/api-response";
 
-export const GET = withAuth({}, async (_req, auth) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
+export const GET = handler('GET /api/events/mine', async ({ auth }) => {
+    if (auth.type !== 'session') throw unauthorized();
     // activityMembers only reads session.user; reconstruct the minimal shape from auth.user.
     const session = { user: auth.user } as unknown as Session;
 
@@ -78,13 +76,13 @@ export const GET = withAuth({}, async (_req, auth) => {
                     participant: householdMemberById.get(pid),
                     rsvp: ev.rsvps.find((r: typeof ev.rsvps[number]) => r.personId === pid)?.status ?? null,
                     isVolunteer: volunteerKeys.has(`${pid}:${ev.programId}`),
-                    isLead: leadKeys.has(`${pid}:${ev.programId}`)
+                    isProgramLeader: leadKeys.has(`${pid}:${ev.programId}`)
                 }));
         });
 
-        return NextResponse.json(rows);
+        return { MyEventRow: rows };
     } catch (error) {
         logger.error("Failed to fetch user events:", error);
-        return apiError("Failed to fetch events", 500);
+        throw new ApiResponseError(500, "Failed to fetch events");
     }
 });

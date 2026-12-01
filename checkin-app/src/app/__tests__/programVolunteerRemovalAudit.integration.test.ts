@@ -19,7 +19,7 @@ const remove = (programId: number, participantId: number) =>
     DELETE(
         new Request(`http://localhost:4000/api/programs/${programId}/volunteers`, {
             method: 'DELETE',
-            body: JSON.stringify({ participantId }),
+            body: JSON.stringify({ personId: participantId }),
         }) as unknown as NextRequest,
         { params: Promise.resolve({ id: String(programId) }) } as unknown as never,
     );

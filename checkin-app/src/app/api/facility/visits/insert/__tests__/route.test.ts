@@ -64,3 +64,22 @@ it('writes an IN and an OUT presence event for the inserted visit', async () => 
         data: expect.objectContaining({ action: 'CREATE', affectedEntityId: 31, secondaryAffectedEntity: 2 }),
     });
 });
+
+it('scores an insert that overlaps nothing closed as 0, not flagged', async () => {
+    await POST(req({ personId: 2, arrivedAt: ARRIVED.toISOString(), departedAt: DEPARTED.toISOString() }));
+
+    expect(tx.auditLog.create.mock.calls[0][0].data.newData).toMatchObject({
+        type: 'staff_entry', significance: { score: 0, flagged: false },
+    });
+    expect(tx.auditLog.create.mock.calls[0][0].data.newData).not.toHaveProperty('overlapsVisitIds');
+});
+
+it('flags an insert that overlaps a closed visit for the corrections review', async () => {
+    tx.visit.findMany.mockResolvedValue([{ id: 13, arrivedAt: new Date('2026-11-01T15:00:00Z'), departedAt: new Date('2026-11-01T17:00:00Z') }]);
+
+    await POST(req({ personId: 2, arrivedAt: ARRIVED.toISOString(), departedAt: DEPARTED.toISOString() }));
+
+    expect(tx.auditLog.create.mock.calls[0][0].data.newData).toMatchObject({
+        type: 'staff_entry', significance: { score: 0, flagged: true }, overlapsVisitIds: [13],
+    });
+});

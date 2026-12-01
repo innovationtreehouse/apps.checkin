@@ -32,7 +32,7 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
   // the red ring never appears mid-typing.
   const [editErrors, setEditErrors] = useState<MemberFieldErrors>({});
 
-  const handleEditHouseholdMember = async (e: React.FormEvent, participantId: number, emailLocked: boolean) => {
+  const handleEditHouseholdMember = async (e: React.FormEvent, personId: number, emailLocked: boolean) => {
     e.preventDefault();
     onClearMessage();
     const errs = validateHouseholdMemberFields(editForm);
@@ -41,7 +41,7 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
     try {
       const data = await api<MemberAnswer>('/api/household/member', {
         method: 'PATCH',
-        body: JSON.stringify({ participantId, name: editForm.name, nickname: editForm.nickname, email: emailLocked ? undefined : editForm.email, dob: editForm.over25 ? "" : editForm.dob, phone: editForm.phone, isLead: editForm.isLead, over25: editForm.over25, allergies: editForm.allergies })
+        body: JSON.stringify({ personId, name: editForm.name, nickname: editForm.nickname, email: emailLocked ? undefined : editForm.email, dob: editForm.over25 ? "" : editForm.dob, phone: editForm.phone, isLead: editForm.isLead, over25: editForm.over25, allergies: editForm.allergies })
       });
       setEditErrors({});
       setEditingHouseholdMemberId(null);
@@ -59,10 +59,10 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
     }
   };
 
-  const handleMakeLead = async (participantId: number) => {
+  const handleMakeLead = async (personId: number) => {
     onClearMessage();
     try {
-      await api('/api/household/lead', { method: 'POST', body: JSON.stringify({ participantId }) });
+      await api('/api/household/lead', { method: 'POST', body: JSON.stringify({ personId }) });
       showSuccess("Household member promoted to lead successfully!");
     } catch (e) {
       showError(errorMessage(e));

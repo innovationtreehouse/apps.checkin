@@ -13,12 +13,19 @@ import { snapshotBoardSettings } from "@/test-helpers/boardSettings";
 import { runReconcile } from "@/lib/finance/reconcile";
 import { raiseReversalByOrderId, returnTestOrderStock } from "@/lib/finance/reconcile/reversals";
 import { recordPaymentException } from "@/lib/finance/reconcile/exceptions";
+import { notifyBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { refundableApplication } from "@/lib/membership/lifecycle";
 import { orderEntitlesEnrollment, type EntitlementOrder } from "@/lib/finance/reconcile/program";
 import { activateProgramEnrollment } from "@/lib/programs/activateEnrollment";
 import { systemActor } from "@/lib/auditActor";
 import { signCheckout } from "@/lib/programs/checkoutSignature";
 import type { IncomeMirrorLineRow, MirrorOrder } from "@/lib/shopifyRead/client";
+
+jest.mock("@/lib/membership/boardAlerts", () => {
+    const actual = jest.requireActual("@/lib/membership/boardAlerts");
+    return { ...actual, notifyBoardPaymentException: jest.fn(actual.notifyBoardPaymentException) };
+});
+const notifyBoard = notifyBoardPaymentException as jest.Mock;
 
 jest.mock("@/lib/email", () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -207,6 +214,8 @@ afterAll(async () => {
     if (programIds.length) {
         await prisma.paymentException.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.auditLog.deleteMany({ where: { actorSystem: { in: ["webhook:shopify-refund", "webhook:shopify-order"] }, secondaryAffectedEntity: { in: programIds } } });
+        await prisma.refundRestockSettlement.deleteMany({ where: { programId: { in: programIds } } });
+        await prisma.testOrderStockReturn.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.program.deleteMany({ where: { id: { in: programIds } } });
     }
@@ -217,6 +226,8 @@ afterAll(async () => {
     }
     await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     await prisma.auditLog.deleteMany({ where: { tableName: "ShopifyOrderReversal", newData: { path: ["shopifyOrderId"], string_starts_with: `${TAG}-` } } });
+    await prisma.orderReversal.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
+    await prisma.refundRestock.deleteMany({ where: { orderLegacyId: { startsWith: `${TAG}-` } } });
     await restoreBoardSettings();
     await prisma.membershipYearVariant.deleteMany({ where: { membershipYear: MEMBERSHIP_YEAR } });
 });
@@ -297,6 +308,38 @@ describe("forward recovery", () => {
         expect(await prisma.paymentException.count({ where: { processId } })).toBe(1);
     });
 
+    it("keeps a resolved DENIED activity row resolved when the same order is scanned again", async () => {
+        const oid = `${TAG}-denied-resolved`;
+        const { processId } = await makeApplicant({ email: `denied-resolved-${TAG}@ex.com`, status: "ACTIVE", household: "DENIED", paid: true, shopifyOrderId: `${TAG}-denied-resolved-first` });
+        orderLineVariantIds.mockResolvedValue([MEMBERSHIP_VARIANT]);
+        const scanned = order({ legacyId: oid, noteAttributes: attrs({ Membership_Process_ID: String(processId) }) });
+        ordersSyncedAfter.mockResolvedValue([scanned]);
+        await runReconcile();
+        const raised = await prisma.paymentException.findFirstOrThrow({ where: { kind: "DENIED_HOUSEHOLD_ACTIVITY", processId } });
+        expect(raised.shopifyOrderId).toBe(oid);
+        await prisma.paymentException.update({ where: { id: raised.id }, data: { status: "RESOLVED", resolvedAt: new Date(), resolutionNote: "Board: refunded by hand" } });
+
+        notifyBoard.mockClear();
+        ordersSyncedAfter.mockResolvedValue([{ ...scanned, updatedAt: new Date(), lastSyncedAt: new Date() }]);
+        await runReconcile();
+        expect(notifyBoard).not.toHaveBeenCalledWith("DENIED_HOUSEHOLD_ACTIVITY", expect.anything(), raised.id);
+        const after = await prisma.paymentException.findUniqueOrThrow({ where: { id: raised.id } });
+        expect(after.status).toBe("RESOLVED");
+        expect(after.resolutionNote).toBe("Board: refunded by hand");
+        expect(await prisma.paymentException.count({ where: { kind: "DENIED_HOUSEHOLD_ACTIVITY", processId } })).toBe(1);
+    });
+
+    it("raises one DENIED activity row per order on the same application", async () => {
+        const { processId } = await makeApplicant({ email: `denied-two-${TAG}@ex.com`, status: "ACTIVE", household: "DENIED", paid: true, shopifyOrderId: `${TAG}-denied-two-first` });
+        orderLineVariantIds.mockResolvedValue([MEMBERSHIP_VARIANT]);
+        const ids = [`${TAG}-denied-two-a`, `${TAG}-denied-two-b`];
+        ordersSyncedAfter.mockResolvedValue(ids.map((legacyId) => order({ legacyId, noteAttributes: attrs({ Membership_Process_ID: String(processId) }) })));
+
+        await runReconcile();
+        const rows = await prisma.paymentException.findMany({ where: { kind: "DENIED_HOUSEHOLD_ACTIVITY", processId }, select: { shopifyOrderId: true } });
+        expect(rows.map((r) => r.shopifyOrderId).sort()).toEqual([...ids].sort());
+    });
+
     it("finds the Board's recorded refund of an order by its JSON audit row on this process only", async () => {
         const oid = `${TAG}-refund-recorded`;
         const refundedOrder = { legacyId: oid, financialStatus: "REFUNDED", totalRefundedCents: 5000 };
@@ -327,8 +370,8 @@ describe("forward recovery", () => {
         expect(await prisma.paymentException.count({ where: { kind: "REVERSED_BEFORE_ACTIVATION", processId: other.processId } })).toBe(1);
     });
 
-    // An order whose pass throws is isolated (the sweep goes on) but counted: the
-    // cron ledger reads `failed`, so a pass that recovered nothing is not a green run.
+    // An order whose pass throws becomes a CHECK_FAILED exception (the sweep goes on) and is
+    // counted: the cron ledger reads `failed`, so a pass that recovered nothing is not a green run.
     it("counts an order whose forward pass throws", async () => {
         const email = `boom-${TAG}@ex.com`;
         await makeApplicant({ email, status: "PENDING_PAYMENT", bgCleared: true });
@@ -341,8 +384,10 @@ describe("forward recovery", () => {
             expect(r.ordersScanned).toBe(1);
             expect(r.failed).toBe(1);
             expect(logged).toHaveBeenCalled();
+            expect(await prisma.paymentException.count({ where: { kind: "CHECK_FAILED", shopifyOrderId: `${TAG}-boom` } })).toBe(1);
         } finally {
             logged.mockRestore();
+            await prisma.paymentException.deleteMany({ where: { kind: "CHECK_FAILED", shopifyOrderId: `${TAG}-boom` } });
         }
     });
 
@@ -1274,6 +1319,7 @@ describe("fast-path reversal webhook helper", () => {
         await returnTestOrderStock(oid, [{ variantId: e.variantId, quantity: 2 }]);
         expect(adjustInventory.mock.calls.map(([, delta, , opts]) => [delta, opts])).toEqual([[2, { deferred: true }]]);
         expect(await prisma.auditLog.count({ where: { tableName: "ShopifyTestOrderStock", secondaryAffectedEntity: e.programId } })).toBe(1);
+        expect(await prisma.testOrderStockReturn.findMany({ where: { programId: e.programId }, select: { orderLegacyId: true } })).toEqual([{ orderLegacyId: oid }]);
         await refund(oid, [{ variantId: e.variantId, quantity: 2, lineQuantity: 2 }]);
         await refund(oid, [{ variantId: e.variantId, quantity: 2, lineQuantity: 2 }]);
         expect(takenBack()).toEqual([2, -2]);
@@ -1688,7 +1734,9 @@ describe("a resolved exception and the next day's pass", () => {
 });
 
 describe("a full store refund on a denied household's paid application records itself", () => {
-    const proc = (id: number) => prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id }, select: { status: true, paidAt: true } });
+    const proc = (id: number) => prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id }, select: { status: true, paidAt: true, archivedFromStatus: true } });
+    /** A recorded refund closes a denied household's application, to reopen at the step the refund leaves it in. */
+    const closedAt = (landsIn: string) => ({ status: "ARCHIVED", paidAt: null, archivedFromStatus: landsIn });
     /** The red refund-owed count's predicate, for this one application. */
     const owed = (id: number) => prisma.orgMembershipProcess.count({ where: { AND: [refundableApplication.where, { id, orgMembership: { status: "DENIED" } }] } });
     const problems = (processId: number) =>
@@ -1701,14 +1749,14 @@ describe("a full store refund on a denied household's paid application records i
     const deniedPaid = (n: string, status: "PENDING_BG_CLEARANCE" | "PENDING_BG_REVIEW" | "BLOCKED" = "PENDING_BG_CLEARANCE") =>
         makeApplicant({ email: `dr${n}-${TAG}@ex.com`, status, household: "DENIED", paid: true, shopifyOrderId: `${TAG}-${n}` });
 
-    it("the refunds webhook clears the payment on a full refund and leaves nothing for the Board", async () => {
+    it("the refunds webhook clears the payment on a full refund, closes the application and leaves nothing for the Board", async () => {
         const oid = `${TAG}-900`;
         const { processId } = await deniedPaid("900");
         expect(await owed(processId)).toBe(1);
         ordersByLegacyIds.mockResolvedValue([order({ legacyId: oid, ...FULL })]);
 
         expect(await raiseReversalByOrderId(oid, "REFUND", [], `${oid}-r1`)).toBe(true);
-        expect(await proc(processId)).toEqual({ status: "PENDING_PAYMENT", paidAt: null });
+        expect(await proc(processId)).toEqual(closedAt("PENDING_PAYMENT"));
         expect(await owed(processId)).toBe(0);
         expect(await problems(processId)).toEqual(settled);
         expect(await refundAudits(processId)).toBe(1);
@@ -1742,7 +1790,7 @@ describe("a full store refund on a denied household's paid application records i
 
         ordersByLegacyIds.mockResolvedValue([order({ legacyId: oid, ...FULL })]);
         await runReconcile();
-        expect(await proc(processId)).toEqual({ status: "PENDING_PAYMENT", paidAt: null });
+        expect(await proc(processId)).toEqual(closedAt("PENDING_PAYMENT"));
         expect(await problems(processId)).toEqual(settled);
     });
 
@@ -1755,7 +1803,7 @@ describe("a full store refund on a denied household's paid application records i
         ordersByLegacyIds.mockResolvedValue([order({ legacyId: `${TAG}-${n}`, ...FULL })]);
 
         await runReconcile();
-        expect(await proc(processId)).toEqual({ status: landsIn, paidAt: null });
+        expect(await proc(processId)).toEqual(closedAt(landsIn));
         expect(await owed(processId)).toBe(0);
         expect(await problems(processId)).toEqual(settled);
 

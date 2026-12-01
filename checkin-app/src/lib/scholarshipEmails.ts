@@ -1,10 +1,7 @@
-import { emailBoardMembers } from "@/lib/emailRecipients";
+import { emailList } from "@/lib/emailRecipients";
 import type { HouseholdRecipient as ScholarshipRecipient } from "@/lib/emailRecipients";
-import { parseEmailHeaderList } from "@/lib/emailHeader";
 import { sendTemplated } from "@/lib/email-templates/send";
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
-import { logger } from "@/lib/logger";
-import prisma from "@/lib/prisma";
 
 /**
  * Scholarship / payment-plan notification helpers. Callers name a template and
@@ -21,19 +18,9 @@ import prisma from "@/lib/prisma";
 export type { HouseholdRecipient as ScholarshipRecipient } from "@/lib/emailRecipients";
 export { resolveHouseholdRecipients as resolveScholarshipRecipients } from "@/lib/emailRecipients";
 
-/** Announce a request to the Scholarship Review Team: configured address list, else all board members. */
-export async function notifyReviewTeam<K extends TemplateKey>(key: K, ctx: TemplateCtx<K>, errorLabel: string): Promise<void> {
-    try {
-        const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { scholarshipNotifyEmail: true } });
-        const list = settings?.scholarshipNotifyEmail ? parseEmailHeaderList(settings.scholarshipNotifyEmail) : null;
-        if (list && list.length) {
-            await Promise.all(list.map((to) => sendTemplated(key, to, ctx)));
-            return;
-        }
-        await emailBoardMembers(key, ctx, errorLabel); // UNSET (or unparseable) → board is the review team
-    } catch (e) {
-        logger.error(errorLabel, e);
-    }
+/** Announce a request to the Scholarship Review Team, which is the finance list. */
+export async function notifyReviewTeam<K extends TemplateKey>(key: K, ctx: TemplateCtx<K>): Promise<void> {
+    await emailList("finance", key, ctx);
 }
 
 /** ACK — transactional, UNGATED: every resolved recipient. The applicant's only automatic email. */

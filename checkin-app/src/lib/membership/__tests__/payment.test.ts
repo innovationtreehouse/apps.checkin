@@ -22,9 +22,11 @@ import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
 jest.mock('@/lib/prisma', () => {
     const mock = {
         orgMembershipProcess: { findUnique: jest.fn(), updateMany: jest.fn() },
+        orgMembership: { updateMany: jest.fn() },
         boardSettings: { findUnique: jest.fn() },
         auditLog: { create: jest.fn(), findFirst: jest.fn().mockResolvedValue(null) },
         paymentException: { findFirst: jest.fn().mockResolvedValue(null) },
+        orderReversal: { findUnique: jest.fn().mockResolvedValue(null) },
         clearanceStepFailure: { upsert: jest.fn().mockResolvedValue({}) },
         person: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn() },
         $queryRaw: jest.fn(),
@@ -71,6 +73,7 @@ beforeEach(() => {
     prisma.$queryRaw.mockImplementation((sql: TemplateStringsArray) =>
         Promise.resolve(sql.join('?').includes('FROM "OrgMembership"') ? [household] : []));
     prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+    prisma.orgMembership.updateMany.mockResolvedValue({ count: 0 });
     setHouseholdStatus.mockResolvedValue(true);
     hasHouseholdConflict.mockResolvedValue(false);
     jest.mocked(householdHasDisputedCheck).mockResolvedValue(false);
@@ -185,6 +188,57 @@ it('thanks a RENEWAL household for renewing instead of welcoming it', async () =
     expect(emailHouseholdLeads.mock.calls[0][1]).toBe('membership.renewed');
 });
 
+describe("a won't-renew note on activation", () => {
+    const paidApplication = (kind: string, extra: Record<string, unknown> = {}) =>
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({
+            id: PROCESS_ID, kind, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), bgClearedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, ...extra,
+        });
+    const noteAudit = () => prisma.auditLog.create.mock.calls.filter(([arg]: [{ data: { tableName: string } }]) => arg.data.tableName === 'OrgMembership');
+
+    it("a joining application's activation clears the note in the same transaction, with its cause on the audit row", async () => {
+        household.status = 'REVOKED';
+        paidApplication('INITIAL');
+        prisma.orgMembership.updateMany.mockResolvedValue({ count: 1 });
+
+        await activateByProcessId(PROCESS_ID, 'order-rejoin', { appliesToYear: 2026 });
+
+        expect(prisma.orgMembership.updateMany).toHaveBeenCalledWith({
+            where: { id: MEMBERSHIP_ID, notRenewingYear: { not: null } },
+            data: { notRenewingYear: null },
+        });
+        expect(noteAudit()).toEqual([[{
+            data: expect.objectContaining({ actorSystem: 'webhook:shopify-order', affectedEntityId: MEMBERSHIP_ID, newData: { notRenewingYear: null, reason: `joining application #${PROCESS_ID} activated` } }),
+        }]]);
+    });
+
+    it('a joining application with no note activates with no note audit row', async () => {
+        paidApplication('INITIAL');
+
+        const { outcome } = await activateByProcessId(PROCESS_ID, 'order-no-note', { appliesToYear: 2026 });
+
+        expect(outcome).toBe('active');
+        expect(noteAudit()).toEqual([]);
+    });
+
+    it("a renewal's activation leaves the note alone", async () => {
+        paidApplication('RENEWAL');
+
+        const { outcome } = await activateByProcessId(PROCESS_ID, 'order-renewal', { appliesToYear: 2026 });
+
+        expect(outcome).toBe('active');
+        expect(prisma.orgMembership.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('a held joining application leaves the note alone', async () => {
+        paidApplication('INITIAL', { contractSignedAt: null });
+
+        const { outcome } = await activateByProcessId(PROCESS_ID, 'order-held', { appliesToYear: 2026 });
+
+        expect(outcome).toBe('held');
+        expect(prisma.orgMembership.updateMany).not.toHaveBeenCalled();
+    });
+});
+
 describe('work after the payment commits', () => {
     const openBg = openPersonBgForNewMember as jest.Mock;
     const openAgreement = openPersonAgreementForNewMember as jest.Mock;
@@ -277,7 +331,7 @@ describe('payments that land on nothing awaiting them', () => {
         household.status = 'DENIED';
         expect((await activateByProcessId(PROCESS_ID, 'order-2', { appliesToYear: 2026 })).outcome).toBe('denied');
         expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
-        expect(raiseDeniedHouseholdActivity).toHaveBeenCalledWith(expect.objectContaining({ householdId: 3, processId: PROCESS_ID }));
+        expect(raiseDeniedHouseholdActivity).toHaveBeenCalledWith(expect.objectContaining({ householdId: 3, processId: PROCESS_ID, shopifyOrderId: 'order-2' }));
         expect(emailHouseholdLeads).not.toHaveBeenCalled();
     });
 
@@ -286,7 +340,7 @@ describe('payments that land on nothing awaiting them', () => {
         household.status = 'DENIED';
         expect((await activateByProcessId(PROCESS_ID, 'order-2', { appliesToYear: 2026 })).outcome).toBe('denied');
         expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
-        expect(raiseDeniedHouseholdActivity).toHaveBeenCalledWith(expect.objectContaining({ householdId: 3, processId: PROCESS_ID }));
+        expect(raiseDeniedHouseholdActivity).toHaveBeenCalledWith(expect.objectContaining({ householdId: 3, processId: PROCESS_ID, shopifyOrderId: 'order-2' }));
     });
 
     it('a redelivery of the recorded order on a DENIED household stays a noop', async () => {

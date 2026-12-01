@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { leadMembersWhere } from "@/lib/household/leads";
+import { leadMembersWhere, personHouseholdHasAdultLead } from "@/lib/household/leads";
 import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
 import { logger } from "@/lib/logger";
 import { withAuth, authenticateRequest } from "@/lib/auth";
@@ -26,7 +26,7 @@ import { calculateAge } from "@/lib/time";
 // generated from /// @sensitivity comments) — it has no channel for a
 // viewer-computed scalar that isn't a real Program column, and adding one
 // would mean a schema change this feature doesn't get. So viewerIsMember /
-// viewerMemberPricingEligible are computed AFTER the registry response comes
+// viewerMemberPricingEligible / viewerHasAdultLead are computed AFTER the registry response comes
 // back and merged on top, session callers only, as is enrollmentClosedBy for
 // every caller — the registry envelope above
 // (roster shaping, per-tier stripping) runs completely untouched first.
@@ -38,7 +38,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     if (res.status !== 200) return res;
 
     const body = withRosterAges((await res.json()) as ProgramBag);
-    const closure = { enrollmentClosedBy: closedBy(body, await orgToday()) };
+    const today = await orgToday();
+    const closure = { enrollmentClosedBy: closedBy(body, today) };
 
     const auth = await authenticateRequest(req);
     if (auth.type !== 'session') return NextResponse.json({ ...body, ...closure });
@@ -49,12 +50,14 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     });
     // viewerIsMember answers "is this household a Treehouse Member" (ACTIVE only);
     // viewerMemberPricingEligible answers the pricing question, which also covers a
-    // paid household still awaiting background clearance.
-    const [viewerIsMember, viewerMemberPricingEligible] = await Promise.all([
+    // paid household still awaiting background clearance. viewerHasAdultLead is false
+    // while no lead of the viewer's household is a known adult, so nobody in it enrolls.
+    const [viewerIsMember, viewerMemberPricingEligible, viewerHasAdultLead] = await Promise.all([
         isActiveOrgMember(auth.user.id),
         isMembershipFeeSettledThrough(auth.user.id, coverageDate),
+        personHouseholdHasAdultLead(prisma, auth.user.id, today),
     ]);
-    return NextResponse.json({ ...body, ...closure, viewerIsMember, viewerMemberPricingEligible });
+    return NextResponse.json({ ...body, ...closure, viewerIsMember, viewerMemberPricingEligible, viewerHasAdultLead });
 }
 
 type ProgramBody = {
@@ -256,9 +259,17 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
         p.personId === sessionUser?.id ||
         p.person?.householdId === viewer.householdId
     );
-    const participants = roster.map(({ status, pendingSince, ...row }) =>
-        seesPayment(row) ? { ...row, status, pendingSince } : row
-    );
+    // A reservation owes nothing, so its status says nothing about payment: everyone
+    // in the household sees it.
+    const ownHouseholdId = viewer?.householdId ?? (sessionUser
+        ? (await prisma.person.findUnique({ where: { id: sessionUser.id }, select: { householdId: true } }))?.householdId
+        : undefined);
+    const inHousehold = (p: { personId: number; person: { householdId: number } | null }) =>
+        p.personId === sessionUser?.id || (ownHouseholdId !== undefined && p.person?.householdId === ownHouseholdId);
+    const participants = roster.map(({ status, pendingSince, ...row }) => {
+        if (seesPayment(row)) return { ...row, status, pendingSince };
+        return status === 'RESERVED' && inHousehold(row) ? { ...row, status } : row;
+    });
     return { Program: { ...program, volunteers: rosterBag.volunteers, participants }, ProgramRosterAge: ages };
 });
 
@@ -266,7 +277,6 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
 // withAuth rejects unauthenticated AND denied households at admission, so a
 // denied lead mentor cannot edit their program.
 export const PATCH = withAuth({}, async (req, auth, ctx: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await ctx.params;
 
     try {

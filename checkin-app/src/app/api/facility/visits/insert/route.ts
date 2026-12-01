@@ -5,6 +5,7 @@ import { parseVisitTime, departureAfterArrival, withinMaxDuration } from "@/lib/
 import { findAssociatedEventAt } from "@/lib/attendanceTransitions";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
+import { createSignificance } from "@/lib/visit/significance";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
 import { appendPresenceEvent, PresenceClass } from "@/lib/presence/events";
@@ -93,7 +94,7 @@ export const POST = handler('POST /api/facility/visits/insert', async ({ req, au
                 tableName: "Visit",
                 affectedEntityId: visit.id,
                 secondaryAffectedEntity: subjectId,
-                newData: { arrivedAt: ar.value, departedAt: dr.value, type: "staff_entry", ...overlapFlag(overlaps.closedIds) },
+                newData: { arrivedAt: ar.value, departedAt: dr.value, type: "staff_entry", ...overlapFlag(overlaps.closedIds, createSignificance()) },
             },
         });
         return { visit };

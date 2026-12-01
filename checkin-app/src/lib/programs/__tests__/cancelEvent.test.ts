@@ -49,8 +49,8 @@ const visitFor = (id: number, personId: number, eventId: number) => ({
 const ctxFor = (event: ReturnType<typeof sessionAt>) => ({
     event,
     actorId: ACTOR,
-    isSysAdminOrBoard: false,
-    isLeadMentor: true,
+    isSysAdminOrBoard: true,
+    isLeadMentor: false,
     isCoreVolunteer: false,
 }) as unknown as EventEditContext;
 
@@ -75,7 +75,7 @@ it('cancelling one session detaches its visits and audits each detach and the de
         expect.objectContaining({
             actorId: ACTOR, action: 'EDIT', tableName: 'Visit', affectedEntityId: 11, secondaryAffectedEntity: 2,
             oldData: expect.objectContaining({ associatedEventId: 5 }),
-            newData: { associatedEventId: null, type: 'event_cancelled' },
+            newData: { associatedEventId: null, type: 'event_cancelled', significance: { score: 0, flagged: false } },
         }),
         expect.objectContaining({ affectedEntityId: 12, secondaryAffectedEntity: 4, oldData: expect.objectContaining({ associatedEventId: 5 }) }),
     ]);

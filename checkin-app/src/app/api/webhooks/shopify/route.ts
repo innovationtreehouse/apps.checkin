@@ -13,6 +13,7 @@ import { isPaid } from "@/lib/finance/reconcile/orderStatus";
 import { orderEntitlesEnrollment, type EntitlementOrder } from "@/lib/finance/reconcile/program";
 import { returnTestOrderStock } from "@/lib/finance/reconcile/reversals";
 import { isShopifyTestNotification, logRejectedShopifyWebhook, recordShopifyWebhookReceipt } from "@/lib/shopifyWebhookReceipt";
+import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
 
 interface ShopifyOrder {
     id?: number | string;
@@ -120,16 +121,16 @@ export const POST = withWebhook({ provider: "shopify", verify: (req, rawBody) =>
             outcome = `test order for program ${programIdStr} — ignored`;
             logger.info(`[SHOPIFY WEBHOOK] Test order ${order.id ?? "?"} for program ${programIdStr} — ignored`);
         } else if (accountIdStr && programIdStr) {
-            const participantIds = accountIdStr.split(',').map((id: string) => parseInt(id.trim(), 10)).filter((id: number) => !isNaN(id));
+            const personIds = parseCheckinAccountIds(accountIdStr);
             const programId = parseInt(programIdStr, 10);
             outcome = "invalid CheckMeIn_Account_ID or Program_ID — ignored";
 
-            if (participantIds.length > 0 && !isNaN(programId)) {
+            if (personIds.length > 0 && !isNaN(programId)) {
                 // note_attributes are customer-controlled (set from the public cart
                 // permalink), so the order itself must prove it pays for THIS program
                 // and for every person it names — the same check the reconciler makes.
                 const orderId = order.id ? String(order.id) : null;
-                const entitlement = await orderEntitlesEnrollment(facts, programId, participantIds);
+                const entitlement = await orderEntitlesEnrollment(facts, programId, personIds);
 
                 // Member-code entitlement, judged HERE because this is the money event:
                 // the order check proves the order pays for these seats, this proves the
@@ -138,23 +139,23 @@ export const POST = withWebhook({ provider: "shopify", verify: (req, rawBody) =>
                 // Seats this order paid for beyond the pending enrollments go to the board,
                 // whatever happens to the rest of the order.
                 if (entitlement.ok && entitlement.surplus) {
-                    await raisePaymentException(entitlement.surplus.kind, { shopifyOrderId: orderId, programId, personId: entitlement.surplus.personId ?? participantIds[0] ?? null });
+                    await raisePaymentException(entitlement.surplus.kind, { shopifyOrderId: orderId, programId, personId: entitlement.surplus.personId ?? personIds[0] ?? null });
                 }
                 if (!entitlement.ok && entitlement.kind === "REVERSED_BEFORE_ACTIVATION" && orderId) {
-                    await refuseReversedActivation(programId, participantIds, orderId);
+                    await refuseReversedActivation(programId, personIds, orderId);
                     outcome = `program ${programId}: order reversed before activation — raised, not activated`;
                 } else if (!entitlement.ok && entitlement.spent) {
                     logger.info(`[SHOPIFY WEBHOOK] order ${orderId ?? "?"} already spent on earlier enrollments in program ${programId} — NOT activated`);
                     outcome = `program ${programId}: order already spent on earlier enrollments — not activated`;
                 } else if (!entitlement.ok) {
                     logger.warn(`[SHOPIFY WEBHOOK] order ${orderId ?? "?"} does not entitle program ${programId} (${entitlement.kind}) — NOT activated`);
-                    if (entitlement.kind) await raisePaymentException(entitlement.kind, { shopifyOrderId: orderId, programId, personId: entitlement.personId ?? participantIds[0] ?? null });
+                    if (entitlement.kind) await raisePaymentException(entitlement.kind, { shopifyOrderId: orderId, programId, personId: entitlement.personId ?? personIds[0] ?? null });
                     outcome = entitlement.kind
                         ? `program ${programId}: ${entitlement.kind} — flagged, not activated`
                         : `program ${programId}: ${"nothingAwaiting" in entitlement ? "nothing awaiting payment" : "not paid"} — not activated`;
-                } else if (await unentitledMemberCodeUse(programId, participantIds, codes, orderId)) {
+                } else if (await unentitledMemberCodeUse(programId, personIds, codes, orderId)) {
                     logger.warn(`[SHOPIFY WEBHOOK] Program member discount code on a non-member order ${orderId ?? "?"} (program ${programId}) — flagged, NOT activated`);
-                    await raisePaymentException("DISCOUNT_UNAUTHORIZED", { shopifyOrderId: orderId, programId, personId: participantIds[0] ?? null });
+                    await raisePaymentException("DISCOUNT_UNAUTHORIZED", { shopifyOrderId: orderId, programId, personId: personIds[0] ?? null });
                     outcome = `program ${programId}: unentitled member discount code — flagged, not activated`;
                 } else {
                     // Shared choke point — same path the reconciler uses to recover a
@@ -162,14 +163,14 @@ export const POST = withWebhook({ provider: "shopify", verify: (req, rawBody) =>
                     // inventory side effects are non-fatal (Shopify retries on a non-2xx).
                     const { activatedCount, reversed } = await activateProgramEnrollment({
                         programId,
-                        personIds: participantIds,
+                        personIds,
                         shopifyOrderId: orderId ?? "",
                         lines: facts.lines,
                     });
 
                     outcome = reversed
                         ? `program ${programId}: order reversed before activation — raised, not activated`
-                        : `program ${programId}: activated ${activatedCount} of ${participantIds.length} participant(s)${entitlement.surplus ? `; ${entitlement.surplus.kind} flagged` : ""}`;
+                        : `program ${programId}: activated ${activatedCount} of ${personIds.length} participant(s)${entitlement.surplus ? `; ${entitlement.surplus.kind} flagged` : ""}`;
                 }
             }
         } else {

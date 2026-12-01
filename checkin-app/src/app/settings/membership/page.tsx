@@ -15,7 +15,8 @@ import { useSession } from "next-auth/react";
 import { LibraryReleaseCard } from "@/components/admin/LibraryReleaseCard";
 import { KeyVolunteerAgreementCard } from "@/components/admin/KeyVolunteerAgreementCard";
 import { ProgramStoreCard } from "@/components/admin/ProgramStoreCard";
-import { liveMembershipYear, membershipYearLabel, variantSlotYears } from "@/lib/programYear";
+import { liveMembershipYear, membershipYearLabel, upcomingBoundary, variantSlotYears } from "@/lib/programYear";
+import { useOrgTime } from "@/components/TimezoneProvider";
 import { VariantPicker } from "./VariantPicker";
 import { MembershipProductChips } from "@/components/membership/MembershipProductChips";
 
@@ -47,16 +48,9 @@ interface YearSlot {
 // A task on the previous release returns the settings row directly.
 type SettingsBody = { BoardSettings: Settings; MembershipYearVariant: YearVariant[] } | Settings;
 
-// Next occurrence (>= now) of the stored boundary's month/day, as a label.
-// ponytail: mirrors nextBoundary() in lib/membership/renewal.ts — can't import, it pulls in prisma.
-const currentBoundaryLabel = (iso: string) => {
-  const [, m, d] = iso.split("-").map(Number);
-  if (!m || !d) return null;
-  const now = new Date();
-  let b = Date.UTC(now.getUTCFullYear(), m - 1, d);
-  if (b < now.getTime()) b = Date.UTC(now.getUTCFullYear() + 1, m - 1, d);
-  return new Date(b).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
-};
+/** The stored boundary's next occurrence after `today`, an org calendar day, as a label. */
+const upcomingBoundaryLabel = (iso: string, today: Date) =>
+  upcomingBoundary(new Date(iso), today).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
 
 // Plain digits with an optional decimal point; Number() would also take "0x10" and "1e3".
 const PLAIN_DOLLARS = /^\s*\d*(\.\d*)?\s*$/;
@@ -93,6 +87,8 @@ export default function MembershipSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<{ standardFee?: string; volunteerFee?: string }>({});
   const isBoardMember = !!useSession().data?.user?.isBoardMember;
+  const { today: orgToday } = useOrgTime();
+  const today = orgToday();
 
   const { data, error, reload } = useLoad<{ settings: SettingsBody }>("/api/settings/membership");
   const body = data?.settings;
@@ -105,7 +101,7 @@ export default function MembershipSettingsPage() {
   // Confirm-checkbox gate only matters when a boundary already exists — changing
   // it shifts every household's cycle. First-time set has nothing to shift.
   const boundaryWasSet = !!initial?.boundary;
-  const liveYear = liveMembershipYear(initial?.boundary ? new Date(initial.boundary) : null, new Date());
+  const liveYear = liveMembershipYear(initial?.boundary ? new Date(initial.boundary) : null, today);
 
   const saveSettings = async () => {
     setFieldErrors({});
@@ -179,7 +175,7 @@ export default function MembershipSettingsPage() {
     const settings = "BoardSettings" in answer ? answer.BoardSettings : answer;
     const rows = "BoardSettings" in answer ? answer.MembershipYearVariant : [];
     const loadedSlots: YearSlot[] = settings.orgMembershipYearBoundary
-      ? variantSlotYears(new Date(settings.orgMembershipYearBoundary), new Date()).map((year) => {
+      ? variantSlotYears(new Date(settings.orgMembershipYearBoundary), today).map((year) => {
           const row = rows.find((r) => r.membershipYear === year);
           return { year, variantId: row?.shopifyVariantId ?? "", productUrl: row?.productUrl ?? "" };
         })
@@ -311,7 +307,7 @@ export default function MembershipSettingsPage() {
               )}
               <Text size="sm" mb="sm">
                 Current boundary:{" "}
-                <strong>{initial?.boundary ? (currentBoundaryLabel(initial.boundary) ?? "—") : "not set"}</strong>
+                <strong>{initial?.boundary ? upcomingBoundaryLabel(initial.boundary, today) : "not set"}</strong>
               </Text>
               {boundaryWasSet && (
                 <Checkbox

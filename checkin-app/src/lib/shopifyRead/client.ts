@@ -83,6 +83,15 @@ async function getClient(): Promise<PrismaClient | null> {
     return client;
 }
 
+/** Closes the cached mirror client and its pool; the next read opens fresh ones. */
+export async function disconnectMirror(): Promise<void> {
+    const [openClient, openPool] = [client, pool];
+    client = null;
+    pool = null;
+    await openClient?.$disconnect();
+    await openPool?.end();
+}
+
 export function isConfigured(): boolean {
     return !!config.shopifyReadDatabaseUrl();
 }

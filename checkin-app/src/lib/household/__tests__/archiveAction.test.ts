@@ -1,10 +1,12 @@
 import { archiveHousehold, unarchiveOnSignIn } from "@/lib/household/archiveAction";
 import { withArchivedHouseholds } from "@/lib/household/archived";
+import { orgToday } from "@/lib/appSettings";
 
 jest.mock("@/lib/household/archived", () => ({ withArchivedHouseholds: jest.fn() }));
+jest.mock("@/lib/appSettings", () => ({ orgToday: jest.fn() }));
 jest.mock("@/lib/email", () => ({ sendEmail: jest.fn() }));
 jest.mock("@/lib/membership/archive", () => ({
-    closeForRestore: jest.fn(),
+    closeHouseholdApplications: jest.fn(),
     countOpenApplications: jest.fn().mockResolvedValue(0),
     lockOpenApplications: jest.fn().mockResolvedValue([]),
 }));
@@ -24,6 +26,8 @@ function fakeTx() {
         programVolunteer: { findFirst: none() },
         program: { findFirst: none() },
         programInstance: { findFirst: none() },
+        programAdministrator: { findFirst: none() },
+        boardSettings: { findUnique: jest.fn().mockResolvedValue({ orgMembershipYearBoundary: new Date("2000-09-01T00:00:00Z") }) },
         budgetOwner: { findFirst: none() },
         budgetOwnerTreasurer: { findFirst: none() },
         trustedAdultReview: { findFirst: none() },
@@ -37,6 +41,43 @@ let tx: ReturnType<typeof fakeTx>;
 beforeEach(() => {
     tx = fakeTx();
     (withArchivedHouseholds as jest.Mock).mockImplementation((fn: (t: typeof tx) => unknown) => fn(tx));
+    (orgToday as jest.Mock).mockResolvedValue(new Date("2026-08-31T00:00:00Z"));
+});
+
+describe("archiveHousehold program administrator refusal", () => {
+    it("refuses while a member administers a program in the current or a future membership year, and archives nothing", async () => {
+        tx.programAdministrator.findFirst.mockResolvedValue({ personId: 5 });
+        await expect(archiveHousehold(7, 1)).rejects.toMatchObject({
+            status: 409,
+            message:
+                "Someone in this household is an administrator of a program in the current or a future membership year. Remove them as administrator before archiving the household.",
+        });
+        expect(tx.household.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("looks only at programs from the membership year in progress on", async () => {
+        await expect(archiveHousehold(7, 1)).resolves.toEqual({ id: 7 });
+        expect(tx.programAdministrator.findFirst).toHaveBeenCalledWith({
+            where: { person: { householdId: 7 }, program: { appliesToYear: { gte: 2025 } } },
+            select: { personId: true },
+        });
+    });
+
+    it("takes the new membership year from its boundary day", async () => {
+        (orgToday as jest.Mock).mockResolvedValue(new Date("2026-09-01T00:00:00Z"));
+        await archiveHousehold(7, 1);
+        expect(tx.programAdministrator.findFirst).toHaveBeenCalledWith(
+            expect.objectContaining({ where: { person: { householdId: 7 }, program: { appliesToYear: { gte: 2026 } } } }),
+        );
+    });
+
+    it("looks at unfinished programs, as for volunteers and leaders, when no membership-year boundary is set", async () => {
+        tx.boardSettings.findUnique.mockResolvedValue(null);
+        await archiveHousehold(7, 1);
+        expect(tx.programAdministrator.findFirst).toHaveBeenCalledWith(
+            expect.objectContaining({ where: { person: { householdId: 7 }, program: { phase: { not: "FINISHED" } } } }),
+        );
+    });
 });
 
 describe("archiveHousehold bucket refusals", () => {

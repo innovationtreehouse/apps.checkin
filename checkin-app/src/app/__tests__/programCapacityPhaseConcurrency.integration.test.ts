@@ -68,7 +68,7 @@ describe('capacity and phase are judged under the Program lock', () => {
     afterAll(cleanup);
 
     const claim = () => POST(
-        new Request(`http://localhost:4000/api/programs/${programId}/participants`, { method: 'POST', body: JSON.stringify({ participantId: claimantId }) }) as unknown as import('next/server').NextRequest,
+        new Request(`http://localhost:4000/api/programs/${programId}/participants`, { method: 'POST', body: JSON.stringify({ personId: claimantId }) }) as unknown as import('next/server').NextRequest,
         { params: Promise.resolve({ id: String(programId) }) } as unknown as never,
     );
 

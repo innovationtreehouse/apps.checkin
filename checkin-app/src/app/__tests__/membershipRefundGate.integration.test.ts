@@ -67,6 +67,7 @@ const emailed = (text: string) =>
 async function wipe() {
     await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     await prisma.auditLog.deleteMany({ where: { tableName: 'ShopifyOrderReversal', newData: { path: ['shopifyOrderId'], string_starts_with: `${TAG}-` } } });
+    await prisma.orderReversal.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
     const ids = hhs.map((h) => h.id);
     if (ids.length) {
@@ -86,6 +87,7 @@ describe('a refunded order never activates', () => {
     beforeAll(async () => {
         await wipe();
         restorePolicy = await setBgRecheckPolicy();
+        await prisma.boardSettings.update({ where: { id: 1 }, data: { boardEmailAddress: `board-list-${TAG}@example.com` } });
         revA = await makePerson('RevA', { isBackgroundCheckReviewer: true });
         revB = await makePerson('RevB', { isBackgroundCheckReviewer: true });
         board = await makePerson('Board', { isBoardMember: true });
@@ -409,6 +411,9 @@ describe('a refunded order never activates', () => {
         }
         const rows = await prisma.auditLog.findMany({ where: { tableName: 'ShopifyOrderReversal', newData: { path: ['shopifyOrderId'], equals: oid } } });
         expect(rows).toHaveLength(1);
+        const ledger = await prisma.orderReversal.findMany({ where: { shopifyOrderId: oid } });
+        expect(ledger).toHaveLength(1);
+        expect(rows[0].newData).toMatchObject({ kind: ledger[0].kind });
     });
 
     it('an unrefunded order still activates, on either path', async () => {

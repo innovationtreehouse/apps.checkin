@@ -18,7 +18,6 @@ export const dynamic = "force-dynamic";
  * other than the application's own needs `acknowledgeYearMismatch: true`.
  */
 export const POST = withAuth({ roles: ["isBoardMember"] }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     let body: { processId?: number; reason?: string; year?: unknown; acknowledgeYearMismatch?: unknown };
     try {
         body = await req.json();

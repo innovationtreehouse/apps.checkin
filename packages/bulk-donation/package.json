@@ -25,6 +25,7 @@
     "db:generate": "prisma generate",
     "db:deploy": "node --env-file=.env node_modules/.bin/prisma migrate deploy",
     "test": "vitest run",
+    "test:ci": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "db:seed": "tsx prisma/seed.ts"
   },
@@ -50,6 +51,7 @@
     "@checkin/receipt-contract-fixtures": "*",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.0.0",
+    "@vitest/coverage-v8": "^4.1.8",
     "dotenv": "^17.0.0",
     "prisma": "^7.8.0",
     "typescript": "^6.0.3",

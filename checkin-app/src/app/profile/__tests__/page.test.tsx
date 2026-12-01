@@ -5,6 +5,7 @@ jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn() } }));
 import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
 import { notifications } from "@mantine/notifications";
+import { AGE_LEAD_ONLY_REFUSAL } from "@/lib/person/adultDob";
 import ProfilePage from "../page";
 
 beforeEach(() => { resetRtl(); (notifications.show as jest.Mock).mockClear(); });
@@ -54,11 +55,13 @@ describe("ProfilePage", () => {
         setSession({ id: 3 });
         const fetchMock = mockFetchJson({
             "/api/profile": { profile: { name: "Pat Declared", email: "pat@example.com", phone: "555-3333", dateOfBirth: null, isDeclaredAdult: true } },
+            "/api/household": { household: null },
         });
         renderWithProviders(<ProfilePage />);
 
         const over25 = await screen.findByLabelText("I am over 25");
         expect(over25).toBeChecked();
+        await waitFor(() => expect(over25).toBeEnabled());
         // With the attestation on, the DoB field is hidden entirely.
         expect(screen.queryByLabelText("Date of Birth")).not.toBeInTheDocument();
 
@@ -73,10 +76,12 @@ describe("ProfilePage", () => {
         setSession({ id: 4 });
         const fetchMock = mockFetchJson({
             "/api/profile": { profile: { name: "Sam Adult", email: "sam@example.com", phone: "555-4444", dateOfBirth: "1990-01-01" } },
+            "/api/household": { household: null },
         });
         renderWithProviders(<ProfilePage />);
 
         expect(await screen.findByLabelText("Date of Birth")).toHaveValue("1990-01-01");
+        await waitFor(() => expect(screen.getByLabelText("I am over 25")).toBeEnabled());
         fireEvent.click(screen.getByLabelText("I am over 25"));
         expect(screen.queryByLabelText("Date of Birth")).not.toBeInTheDocument();
 
@@ -95,6 +100,54 @@ describe("ProfilePage", () => {
         expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
         expect(screen.queryByRole("button", { name: "Save Profile" })).not.toBeInTheDocument();
         expect(screen.queryByLabelText(/Full Name/)).not.toBeInTheDocument();
+    });
+
+    it("shows the household load failure with a retry and keeps the age fields locked", async () => {
+        setSession({ id: 1 });
+        const fetchMock = mockFetchJson({
+            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-1111", dateOfBirth: "1990-01-01" } },
+        });
+        renderWithProviders(<ProfilePage />);
+
+        expect(await screen.findByText("Couldn't load your household details")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
+        expect(screen.getByLabelText("I am over 25")).toBeDisabled();
+        expect(screen.getByLabelText("Date of Birth")).toBeDisabled();
+        expect(screen.queryByText(AGE_LEAD_ONLY_REFUSAL)).not.toBeInTheDocument();
+        expect(screen.getByLabelText(/Full Name/)).toBeEnabled();
+
+        fireEvent.click(screen.getByRole("button", { name: "Save Profile" }));
+        await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(true));
+        const [, patchOpts] = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH")!;
+        const body = JSON.parse(patchOpts!.body as string);
+        expect(body).not.toHaveProperty("dob");
+        expect(body).not.toHaveProperty("over25");
+    });
+
+    it("unlocks the age fields for a household lead", async () => {
+        setSession({ id: 1 });
+        mockFetchJson({
+            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-1111", dateOfBirth: "1990-01-01" } },
+            "/api/household": { household: { householdMembers: [{ id: 1, isHouseholdLead: true }, { id: 2, isHouseholdLead: false }] } },
+        });
+        renderWithProviders(<ProfilePage />);
+
+        await waitFor(() => expect(screen.getByLabelText("I am over 25")).toBeEnabled());
+        expect(screen.getByLabelText("Date of Birth")).toBeEnabled();
+        expect(screen.queryByText(AGE_LEAD_ONLY_REFUSAL)).not.toBeInTheDocument();
+    });
+
+    it("locks the age fields with the lead-only refusal for a non-lead", async () => {
+        setSession({ id: 2 });
+        mockFetchJson({
+            "/api/profile": { profile: { name: "Alex Member", email: "alex@example.com", phone: "555-5555", dateOfBirth: "1990-01-01" } },
+            "/api/household": { household: { householdMembers: [{ id: 1, isHouseholdLead: true }, { id: 2, isHouseholdLead: false }] } },
+        });
+        renderWithProviders(<ProfilePage />);
+
+        expect(await screen.findByText(AGE_LEAD_ONLY_REFUSAL)).toBeInTheDocument();
+        expect(screen.getByLabelText("I am over 25")).toBeDisabled();
+        expect(screen.getByLabelText("Date of Birth")).toBeDisabled();
     });
 
     it("keeps what the person typed when the save's refetch brings other values", async () => {

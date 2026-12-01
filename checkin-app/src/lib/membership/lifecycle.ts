@@ -45,7 +45,7 @@ export type ProcessStatus =
     | "RENEWAL_PENDING_BG"
     | "ARCHIVED";
 
-export type ProcessKind = "INITIAL" | "RENEWAL" | "PERSON_BG" | "PERSON_AGREEMENT" | "KEY_VOLUNTEER_AGREEMENT";
+export type ProcessKind = "INITIAL" | "RENEWAL" | "PERSON_BG" | "PERSON_AGREEMENT" | "KEY_VOLUNTEER_AGREEMENT" | "MEMBERSHIP_RESIGN";
 
 /**
  * Narrows a household process (INITIAL/RENEWAL) to one whose orgMembershipId is set.
@@ -218,23 +218,27 @@ export const grantableApplicationWhere: Where = {
 /** A filter on the recorded year. `appliesToYear: null` would match every row with no year. */
 const recordedYear = (year: number | null) => year ?? { in: [] as number[] };
 
+/** A process whose membership fee is paid, for any year it recorded: {@link settledThisCycleWhere} with no year filter. */
+export const feeSettledWhere: Where = { OR: [{ status: "ACTIVE" }, membershipFeeSettledAwaitingBg.where] };
+
 /**
  * "Settled for the live membership year" — the MONEY question: a process whose
  * membership fee is paid: terminal ACTIVE, or paid and only waiting on background
  * clearance ({@link membershipFeeSettledAwaitingBg}) — that records the live year,
  * INITIAL and RENEWAL alike. ARCHIVED (a closed
  * application) is deliberately absent: only unpaid applications can be closed, so
- * it must not extend a horizon. Read by the households valid-until,
- * membershipValidThrough and the outreach audiences. No live year matches nothing.
+ * it must not extend a horizon. Read by the valid-through date, the member-pricing
+ * horizon and the outreach audiences. No live year matches nothing.
  */
 export const settledThisCycleWhere = (liveYear: number | null): Where => ({
-    OR: [{ status: "ACTIVE" }, membershipFeeSettledAwaitingBg.where],
+    ...feeSettledWhere,
     appliesToYear: recordedYear(liveYear),
 });
 
 /**
  * "Nothing more to open this cycle" — the SWEEP question: ACTIVE for the live year,
- * OR ARCHIVED in-window — the board already closed this cycle's application, and
+ * OR ARCHIVED at or after `windowStart`, the instant the renewal window opened at the
+ * org's midnight — the board already closed this cycle's application, and
  * opening another would pester a family it just closed out. An archive buys nothing
  * and has no year, so that arm keeps its date. Only runRenewalSweep's skip-test
  * reads this wider set; money horizons never do.
@@ -337,8 +341,8 @@ type TState = ProcessStatus | OriginState;
  * The steps "Close application" (archiveApplication) takes and "Reopen" returns to;
  * `CLOSABLE_STATUSES` adds the legacy one. Close also requires `paidAt` null.
  * BLOCKED, PENDING_BG_CLEARANCE and ACTIVE are not closable here — closing would
- * erase a rejection or hide money. Only a board restore closes a BLOCKED one
- * (`RESTORE_CLOSABLE_STATUSES`).
+ * erase a rejection or hide money. Only a household denial or archive closes a
+ * BLOCKED one (`HOUSEHOLD_CLOSABLE_STATUSES`).
  */
 export const ARCHIVABLE_STATUSES = [
     "INTAKE",
@@ -356,10 +360,13 @@ export const ARCHIVABLE_STATUSES = [
 export const CLOSABLE_STATUSES = [...ARCHIVABLE_STATUSES, "RENEWAL_PENDING_BG"] as const satisfies readonly ProcessStatus[];
 
 /**
- * What a board restore of a DENIED household, or a household archive, closes, unpaid
- * only: a BLOCKED application closes too (its rejection stays in the audit row).
+ * What a household archive closes, unpaid only: a BLOCKED application closes too (its
+ * rejection stays in the audit row). A denial closes these and an unpaid clearance wait.
  */
-export const RESTORE_CLOSABLE_STATUSES = [...CLOSABLE_STATUSES, "BLOCKED"] as const satisfies readonly ProcessStatus[];
+export const HOUSEHOLD_CLOSABLE_STATUSES = [...CLOSABLE_STATUSES, "BLOCKED"] as const satisfies readonly ProcessStatus[];
+
+/** The reason on the audit row of each application a household denial closes, or a refund closes on a denied household. */
+export const DENY_CLOSE_REASON = "household denied";
 
 /**
  * "Record refund": the step each paid, open application lands in once its refund is
@@ -394,7 +401,7 @@ export const refundableApplication = defineStateSet<Where>()({
 /**
  * Steps a row closed before the unpaid-only rule may still hold in
  * `archivedFromStatus`. Reopening restores them (a BLOCKED row comes back blocked);
- * of these, only a board restore still closes a BLOCKED row.
+ * of these, only a household denial or archive still closes a BLOCKED row.
  */
 export const LEGACY_REOPEN_STATUSES = ["PENDING_BG_CLEARANCE", "BLOCKED"] as const satisfies readonly ProcessStatus[];
 
@@ -469,13 +476,23 @@ export const TRANSITIONS: readonly Transition<TState, string, ProcessKind>[] = [
     { from: "BLOCKED", to: "PENDING_BG_CLEARANCE", event: "boardResetReview", actor: "board", guardSite: "review.ts boardResetReview: process FOR UPDATE + COI (legacy household row, paid and signed)", legacy: true },
     { from: "BLOCKED", to: "PENDING_EXTERNAL_ACTION", event: "boardResetReview", actor: "board", guardSite: "review.ts boardResetReview: process FOR UPDATE + COI (legacy household row, unsigned, or unpaid with its check not started)", legacy: true },
     // Refund recorded by the board, or by a denied household's store refund: money undone, background check untouched. Every
-    // other step only loses paidAt (flag-only, no status edge).
+    // other step only loses paidAt (flag-only, no status edge). On a DENIED household the application closes instead.
     ...ALL_STATUSES.flatMap((from): Transition<TState, string, ProcessKind>[] => {
         const to = refundLandsIn(from);
         return to && to !== from
-            ? [{ from, to, event: "recordRefund", actor: "board/sysadmin, or a store refund on a DENIED household", guardSite: "refund.ts updateMany CAS (paidAt set) + COI for a person" }]
+            ? [{ from, to, event: "recordRefund", actor: "board/sysadmin", guardSite: "refund.ts OrgMembership FOR UPDATE (not DENIED) + updateMany CAS (paidAt set) + COI for a person" }]
             : [];
     }),
+    ...(Object.keys(REFUND_LANDS_IN) as ProcessStatus[]).map(
+        (from): Transition<TState, string, ProcessKind> => ({
+            from,
+            to: "ARCHIVED",
+            event: "recordRefund",
+            actor: "board/sysadmin, or a store refund on a DENIED household",
+            guardSite: "refund.ts OrgMembership FOR UPDATE (DENIED) + updateMany CAS (paidAt set) + COI for a person",
+            ...(from === "RENEWAL_PENDING_BG" ? { legacy: true } : {}),
+        }),
+    ),
     // Close application — unpaid steps only
     { from: "RENEWAL_PENDING_BG", to: "ARCHIVED", event: "archiveApplication", actor: "board", guardSite: "archive.ts updateMany CAS (status read, paidAt null) + COI", legacy: true },
     ...ARCHIVABLE_STATUSES.map(
@@ -487,8 +504,19 @@ export const TRANSITIONS: readonly Transition<TState, string, ProcessKind>[] = [
             guardSite: "archive.ts updateMany CAS (status read, paidAt null) + COI",
         }),
     ),
-    // A board restore closes the denied household's unpaid applications, BLOCKED included.
-    { from: "BLOCKED", to: "ARCHIVED", event: "closeForRestore", actor: "board", guardSite: "archive.ts closeForRestore: updateMany CAS (status read, paidAt null), in the household restore or archive transaction" },
+    // A household denial or archive closes its unpaid applications, BLOCKED included.
+    ...HOUSEHOLD_CLOSABLE_STATUSES.map(
+        (from): Transition<TState, string, ProcessKind> => ({
+            from,
+            to: "ARCHIVED",
+            event: "closeHouseholdApplications",
+            actor: "board",
+            guardSite: "archive.ts closeHouseholdApplications: updateMany CAS (status read, paidAt null), in the household deny or archive transaction",
+            ...(from === "RENEWAL_PENDING_BG" ? { legacy: true } : {}),
+        }),
+    ),
+    // A denial closes an unpaid clearance wait too; an archive refuses it.
+    { from: "PENDING_BG_CLEARANCE", to: "ARCHIVED", event: "closeHouseholdApplications", actor: "board", guardSite: "archive.ts closeHouseholdApplications: updateMany CAS (status read, paidAt null), in the household deny transaction only" },
     // Reopen — back to the step the close captured. ARCHIVED rests but is not sealed.
     ...ARCHIVABLE_STATUSES.map(
         (to): Transition<TState, string, ProcessKind> => ({
@@ -520,7 +548,7 @@ export function isLegalTransition(from: ProcessStatus, to: ProcessStatus, kind?:
 export const INITIAL_STATES: readonly ProcessStatus[] = ["INTAKE", "PENDING_RENEWAL", "PENDING_BG_REVIEW"];
 
 /** Every declared kind — the second axis of the exhaustive state-space test. */
-export const ALL_KINDS: readonly ProcessKind[] = ["INITIAL", "RENEWAL", "PERSON_BG", "PERSON_AGREEMENT", "KEY_VOLUNTEER_AGREEMENT"];
+export const ALL_KINDS: readonly ProcessKind[] = ["INITIAL", "RENEWAL", "PERSON_BG", "PERSON_AGREEMENT", "KEY_VOLUNTEER_AGREEMENT", "MEMBERSHIP_RESIGN"];
 
 /**
  * Every step `unarchiveApplication` restores to: what close accepts today, plus what

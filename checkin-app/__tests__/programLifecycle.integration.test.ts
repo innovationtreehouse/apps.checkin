@@ -68,6 +68,7 @@ describe('Program Lifecycle Integration Tests', () => {
                 email: "participant@test.com",
                 googleId: "test-auth-std",
                 dateOfBirth: new Date('2000-01-01'),
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } }
             }
         });
@@ -114,7 +115,7 @@ describe('Program Lifecycle Integration Tests', () => {
 
         const req = new Request(`http://localhost/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: testParticipantId })
+            body: JSON.stringify({ personId: testParticipantId })
         });
 
         const res = await ParticipantPost(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(testProgramId) }) });
@@ -138,7 +139,7 @@ describe('Program Lifecycle Integration Tests', () => {
 
         const req = new Request(`http://localhost/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: testParticipantId }) // Adding someone else
+            body: JSON.stringify({ personId: testParticipantId }) // Adding someone else
         });
 
         const res = await ParticipantPost(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(testProgramId) }) });
@@ -152,7 +153,7 @@ describe('Program Lifecycle Integration Tests', () => {
 
         const req = new Request(`http://localhost/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: testParticipantId }) // No basis
+            body: JSON.stringify({ personId: testParticipantId }) // No basis
         });
 
         const res = await ParticipantPost(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(testProgramId) }) });
@@ -168,7 +169,7 @@ describe('Program Lifecycle Integration Tests', () => {
 
         const req = new Request(`http://localhost/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: testParticipantId, basis: 'COMP' })
+            body: JSON.stringify({ personId: testParticipantId, basis: 'COMP' })
         });
 
         const res = await ParticipantPost(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(testProgramId) }) });

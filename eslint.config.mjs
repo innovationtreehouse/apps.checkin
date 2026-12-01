@@ -66,12 +66,6 @@ const rawNotificationImport = [
   },
 ];
 
-// Files still on raw notifications: background-check pages wait for that process's redesign.
-const rawNotificationExemptions = [
-  "checkin-app/src/app/membership-ops/review/page.tsx",
-  "checkin-app/src/app/membership/BackgroundChecksPanel.tsx",
-];
-
 // Client code reads through useLoad and writes through api() from @/lib/api, so a
 // write re-reads every load on screen and a failure arrives as the route's words.
 const rawFetchGlobal = [
@@ -101,10 +95,6 @@ const rawFetchExemptions = [
   "checkin-app/src/app/membership/KeyVolunteerAgreementPanel.tsx",
   // A 409 refusal carries the matching people, which HttpError cannot hold.
   "checkin-app/src/app/membership-ops/volunteer-memberships/page.tsx",
-  // Background-check pages wait for that process's redesign.
-  "checkin-app/src/app/membership-ops/review/page.tsx",
-  "checkin-app/src/app/membership/BackgroundChecksPanel.tsx",
-  "checkin-app/src/app/dev/bg-consent/DevBgConsentClient.tsx",
 ];
 
 const eslintConfig = defineConfig([
@@ -149,7 +139,6 @@ const eslintConfig = defineConfig([
       "checkin-app/src/app/layout.tsx",
       "**/__tests__/**",
       "**/*.test.{ts,tsx}",
-      ...rawNotificationExemptions,
     ],
     rules: {
       "no-restricted-imports": ["error", { paths: rawNotificationImport }],

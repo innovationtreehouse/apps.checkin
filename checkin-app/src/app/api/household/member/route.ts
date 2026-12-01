@@ -3,7 +3,7 @@ import { orgToday } from "@/lib/appSettings";
 import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
-import { addHouseholdLead, removeHouseholdLead, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError } from "@/lib/household/leads";
+import { addHouseholdLead, removeHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError } from "@/lib/household/leads";
 import { reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { HOUSEHOLD_PEER_SELECT } from "@/lib/household/participantProjection";
@@ -27,6 +27,7 @@ import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 
 class BecameTrustedError extends Error {}
@@ -36,14 +37,13 @@ export const PATCH = withAuth(
     async (req, auth) => {
         let requestedEmail: unknown;
         try {
-            if (auth.type !== 'session') return apiError("Unauthorized", 401);
             const userId = auth.user.id;
 
             const body = await req.json();
-            const { participantId, name, nickname, email, dob, phone, isLead, over25, allergies } = body;
+            const { personId, name, nickname, email, dob, phone, isLead, over25, allergies } = body;
             requestedEmail = email;
 
-            if (!participantId) {
+            if (!personId) {
                 return apiError("Participant ID is required", 400);
             }
 
@@ -69,12 +69,12 @@ export const PATCH = withAuth(
             const householdId = hh.householdId;
 
             // Leads/sysadmins edit anyone; anyone may edit their own record.
-            if (!hh.canManage && participantId !== userId) {
+            if (!hh.canManage && personId !== userId) {
                 return apiError("Only household leads can edit household members", 403);
             }
 
             const targetHouseholdMember = await prisma.person.findUnique({
-                where: { id: participantId },
+                where: { id: personId },
                 include: EMAIL_LOCK_RELATIONS,
             });
             if (!targetHouseholdMember || targetHouseholdMember.householdId !== householdId) {
@@ -82,7 +82,7 @@ export const PATCH = withAuth(
             }
 
             const today = await orgToday();
-            if (participantId === userId && isYouth(targetHouseholdMember.dateOfBirth, today)) {
+            if (personId === userId && isYouth(targetHouseholdMember.dateOfBirth, today)) {
                 return apiError("Youth profiles are read-only.", 403);
             }
 
@@ -100,9 +100,9 @@ export const PATCH = withAuth(
 
             // A sysadmin manages their own household without leading it, so making
             // someone its lead that way is a grant to their own household.
-            if (isLead === true && participantId !== userId && !targetHouseholdMember.isHouseholdLead) {
+            if (isLead === true && personId !== userId && !targetHouseholdMember.isHouseholdLead) {
                 const actor = await prisma.person.findUnique({ where: { id: userId }, select: { isHouseholdLead: true } });
-                if (!actor?.isHouseholdLead && await refuseSelfGrant(prisma, userId, { personId: participantId, householdId }, {
+                if (!actor?.isHouseholdLead && await refuseSelfGrant(prisma, userId, { personId, householdId }, {
                     table: "Person",
                     attempted: { isHouseholdLead: true },
                 })) {
@@ -137,11 +137,12 @@ export const PATCH = withAuth(
 
             const { updatedHouseholdMember, leadRejection, deniedLead, warning, promoted } = await prisma.$transaction(async (tx) => {
                 await lockLiveHouseholds(tx, [householdId]);
+                if (emailChanged && await refusesTreehouseSignIn(tx, { id: personId, householdId }, email)) throw new TreehouseSignInError();
                 if (email && !holdsGrant && email.toLowerCase() !== targetHouseholdMember.email?.toLowerCase()) {
                     await removeAliasesForSignInEmail(tx, email, personActor(userId), "household_card_edit");
                 }
                 const updatedHouseholdMember = await tx.person.update({
-                    where: { id: participantId },
+                    where: { id: personId },
                     data: {
                         name: nameWrite(name),
                         nickname: nicknameWrite(nickname),
@@ -155,39 +156,39 @@ export const PATCH = withAuth(
 
                 // Read after the write and roll back: a grant this misses commits after
                 // the edit, so it lands on the new address rather than being changed under.
-                if (email !== undefined && !holdsGrant && (await trustStatus(tx, participantId)).isTrusted) {
+                if (email !== undefined && !holdsGrant && (await trustStatus(tx, personId)).isTrusted) {
                     throw new BecameTrustedError();
                 }
 
                 // Set when the field edits saved but the requested promotion to lead
-                // was refused (lead cap, youth, or denied household). Reported back
+                // was refused (lead cap, youth, no age, or denied household). Reported back
                 // rather than failing the whole edit, so the form can say the household
                 // member's details were saved even though they weren't made a lead.
                 let leadRejection: string | null = null;
                 let deniedLead: HouseholdLeadDeniedError | null = null;
                 let promoted = false;
 
-                if (isLead !== undefined && participantId !== userId) {
+                if (isLead !== undefined && personId !== userId) {
                     const currentTarget = await tx.person.findUnique({
-                        where: { id: participantId },
+                        where: { id: personId },
                         select: { isHouseholdLead: true }
                     });
                     const currentLead = !!currentTarget?.isHouseholdLead;
 
                     if (isLead && !currentLead) {
                         try {
-                            promoted = (await addHouseholdLead(tx, householdId, participantId)).created;
+                            promoted = (await addHouseholdLead(tx, householdId, personId)).created;
                             await tx.auditLog.create({
                                 data: {
                                     actorId: userId,
                                     action: "CREATE",
                                     tableName: "Person",
-                                    affectedEntityId: participantId,
+                                    affectedEntityId: personId,
                                     secondaryAffectedEntity: householdId
                                 }
                             });
                         } catch (e) {
-                            if (e instanceof HouseholdLeadLimitError || e instanceof HouseholdLeadYouthError) {
+                            if (e instanceof HouseholdLeadLimitError || e instanceof HouseholdLeadYouthError || e instanceof HouseholdLeadAgeUnknownError) {
                                 leadRejection = e.message;
                             } else if (e instanceof HouseholdLeadDeniedError) {
                                 leadRejection = e.message;
@@ -200,14 +201,14 @@ export const PATCH = withAuth(
                         // Locked demote (shared with the lead route). Silently a
                         // no-op if this is the household's last lead — the member
                         // edit still saves; leadership just isn't dropped.
-                        const result = await removeHouseholdLead(tx, householdId, participantId);
+                        const result = await removeHouseholdLead(tx, householdId, personId);
                         if (result.removed) {
                             await tx.auditLog.create({
                                 data: {
                                     actorId: userId,
                                     action: "DELETE",
                                     tableName: "Person",
-                                    affectedEntityId: participantId,
+                                    affectedEntityId: personId,
                                     secondaryAffectedEntity: householdId
                                 }
                             });
@@ -234,7 +235,7 @@ export const PATCH = withAuth(
             invalidateAttendanceCache();
             if (dob !== undefined) await notifyBoardOfYouthLeads([targetHouseholdMember]);
             // A lead who already holds a current check can qualify the household's waiting application.
-            if (promoted) await settleAfterEvent(householdId, "lead promotion", {}, { personId: participantId });
+            if (promoted) await settleAfterEvent(householdId, "lead promotion", {}, { personId });
             if (deniedLead) {
                 const ref = { householdId: deniedLead.householdId, personId: deniedLead.personId };
                 try {
@@ -254,7 +255,7 @@ export const PATCH = withAuth(
             }, { status: 200 });
 
         } catch (error: unknown) {
-            if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
+            if (error instanceof ArchivedHouseholdError || error instanceof TreehouseSignInError) return apiError(error.message, error.status);
             if (error instanceof HouseholdLeadLimitError) {
                 return apiError(error.message, 400);
             }

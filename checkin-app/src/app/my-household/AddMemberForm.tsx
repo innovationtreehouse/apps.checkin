@@ -22,7 +22,7 @@ export default function AddMemberForm({ members, onClearMessage, onContactWarnin
     if (!askAbout || answering) return;
     setAnswering(true);
     try {
-      await api('/api/household/lead', { method: 'POST', body: JSON.stringify({ participantId: askAbout.id }) });
+      await api('/api/household/lead', { method: 'POST', body: JSON.stringify({ personId: askAbout.id }) });
       setAskAbout(null);
       showSuccess(`${askAbout.name} is now a household lead.`);
     } catch (e) {

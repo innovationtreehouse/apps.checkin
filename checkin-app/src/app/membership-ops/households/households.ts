@@ -1,0 +1,32 @@
+export type GrantYear = { year: number; label: string };
+
+// What a click on the year's control does: map a payment to the application
+// awaiting it, or open a renewal or joining application for the family to complete.
+export type GrantEffect = "grant" | "openRenewal" | "openApplication";
+// `appliedFor` is the year the application a grant pays was opened for.
+export type PendingGrant = { effect: GrantEffect; year: GrantYear; appliedFor?: number | null };
+
+export const EFFECT_VERB: Record<GrantEffect, string> = {
+  grant: "Grant",
+  openRenewal: "Open renewal",
+  openApplication: "Open application",
+};
+
+export type Household = {
+  id: number;
+  name?: string | null;
+  orgMembership?: { status: string; memberSince?: string | null } | null;
+  // The live year is already settled: the member paid, or the Board granted it.
+  settledForComingYear?: boolean;
+  validUntil?: string | null;
+  householdMembers?: { id: number; name?: string | null; email?: string | null; isBoardMember?: boolean; emailUndeliverableAt?: string | null }[] | null;
+  // An application (joining or renewing) is at PENDING_PAYMENT: granting certifies it.
+  awaitingPayment?: boolean;
+  // The year the application awaiting payment was opened for.
+  awaitingPaymentYear?: number | null;
+  // The step of an application still before payment, which no grant can pay yet.
+  applicationStep?: string | null;
+  bgValidUntil?: string | null;
+  // The household has said it won't renew into `year`, on `since`.
+  notRenewing?: { year: number; since: string } | null;
+};

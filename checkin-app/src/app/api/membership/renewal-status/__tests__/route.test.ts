@@ -5,13 +5,11 @@
  * says it was due once that date is past.
  */
 import type { NextRequest } from "next/server";
+import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { GET } from "../route";
 
-jest.mock("@/lib/auth", () => ({
-    withAuth: (_o: unknown, h: (req: unknown, auth: unknown) => unknown) =>
-        (req: unknown) => h(req, { type: "session", user: { id: 2 } }),
-}));
+jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
@@ -25,6 +23,7 @@ const get = async () => (await (GET as unknown as (req: NextRequest) => Promise<
 const at = (date: Date) => jest.useFakeTimers({ now: date, doNotFake: ["nextTick", "queueMicrotask", "setImmediate", "setTimeout"] });
 
 beforeEach(() => {
+    jest.mocked(getServerSession).mockResolvedValue({ user: { id: 2, householdId: 5, householdLead: true, isSysadmin: false, isBoardMember: false } } as never);
     jest.mocked(prisma.person.findUnique).mockResolvedValue({ householdId: 5, isHouseholdLead: true } as never);
     jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue({ orgMembershipYearBoundary: new Date(Date.UTC(2000, 8, 1)) } as never);
 });

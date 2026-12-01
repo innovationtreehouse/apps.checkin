@@ -94,7 +94,7 @@ describe('scholarship decisions and their audit rows', () => {
             await request(inventoryHeldAt);
             signInAs(refusedActorId);
 
-            const res = await route(post({ programId, participantId: applicantId }));
+            const res = await route(post({ programId, personId: applicantId }));
 
             expect(res.status).toBe(500);
             const row = await prisma.programParticipant.findUniqueOrThrow({ where: key() });
@@ -113,7 +113,7 @@ describe('scholarship decisions and their audit rows', () => {
             await request(new Date());
             signInAs(actorId);
 
-            const res = await approve(post({ programId, participantId: applicantId }));
+            const res = await approve(post({ programId, personId: applicantId }));
 
             expect(res.status).toBe(200);
             const row = await prisma.programParticipant.findUniqueOrThrow({ where: key() });
@@ -128,7 +128,7 @@ describe('scholarship decisions and their audit rows', () => {
             await request(null);
             signInAs(actorId);
 
-            const res = await approve(post({ programId, participantId: applicantId }));
+            const res = await approve(post({ programId, personId: applicantId }));
 
             expect(res.status).toBe(200);
             const row = await prisma.programParticipant.findUniqueOrThrow({ where: key() });
