@@ -46,6 +46,13 @@ A generated client is version-locked to its `@prisma/client` runtime. The pins i
 version used by `prisma generate` in `packages/s-ingest-core` and
 `packages/monitoring-db` (currently `7.8.0`). Bump all of them together.
 
+`pg`, and through `overrides` its sub-dependencies `pg-pool`, `pg-protocol`,
+`pg-connection-string` and `pg-cloudflare`, are pinned to the exact versions the root
+`package-lock.json` resolves, because the functions' tests load them from the root tree
+while Lambda loads them from this layer.
+`npm run check:prisma-layer-versions` fails when the layer and root lockfiles resolve
+any of these packages to different versions; CI runs it.
+
 ## Build
 
 ```sh

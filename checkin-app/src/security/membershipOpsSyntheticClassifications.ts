@@ -5,7 +5,8 @@
  * shape and list only the fields that leave. A field computed from several
  * columns takes the strictest of their tiers.
  *
- * CompliancePage — GET /api/membership-audit/compliance: its nine lists.
+ * CompliancePage — GET /api/membership-audit/compliance: its nine lists and
+ * the upcoming-lapses answer.
  *
  * ComplianceHousehold — a household out of compliance: Household's id and
  * name; `reasons`, read from OrgMembership.status and the household's process
@@ -25,6 +26,15 @@
  * budget owners and role kinds, `internal` like BudgetOwner.name and
  * PersonRole.role; `year`, Program.appliesToYear's `public`; and
  * `lastBackgroundCheck` and the `standing` computed from it, `internal`.
+ *
+ * ComplianceUpcomingLapses — the upcoming-lapses answer
+ * (lib/membership/upcomingCheckLapses.ts): `policySet`, read from BoardSettings'
+ * `public` bgRecheckMonths and orgMembershipYearBoundary, and `boundary`, the
+ * next membership year's start computed from that boundary, both `public`. Its
+ * `people` are ComplianceUpcomingLapse rows: Person's id, name and household id,
+ * `public`; `lastBackgroundCheck` and the `lapsesOn` day computed from it,
+ * `internal`. A row's person is an adult today, so `lapsesOn` turns on the
+ * check date alone.
  *
  * ComplianceBlanketStamp — a household clearance that stamped every lead: the
  * process and household ids and the household's name, `public`; `bgClearedAt`
@@ -118,6 +128,17 @@ export const classifications = {
     year: "public",
     lastBackgroundCheck: "internal",
     standing: "internal",
+  },
+  ComplianceUpcomingLapses: {
+    policySet: "public",
+    boundary: "public",
+  },
+  ComplianceUpcomingLapse: {
+    personId: "public",
+    name: "public",
+    householdId: "public",
+    lastBackgroundCheck: "internal",
+    lapsesOn: "internal",
   },
   ComplianceBlanketStamp: {
     processId: "public",
@@ -235,6 +256,7 @@ export const relations = {
     peopleMissingDob: { model: "CompliancePerson", isList: true },
     peopleWithDisputedCheck: { model: "CompliancePerson", isList: true },
     positionHolders: { model: "CompliancePositionHolder", isList: true },
+    upcomingLapses: { model: "ComplianceUpcomingLapses", isList: false },
     blanketStamped: { model: "ComplianceBlanketStamp", isList: true },
     mergeInheritedBgChecks: { model: "ComplianceMergeInherited", isList: true },
     peopleAwaitingAgreement: { model: "CompliancePerson", isList: true },
@@ -242,6 +264,9 @@ export const relations = {
   },
   ComplianceHousehold: {
     leads: { model: "ComplianceLead", isList: true },
+  },
+  ComplianceUpcomingLapses: {
+    people: { model: "ComplianceUpcomingLapse", isList: true },
   },
   ComplianceBlanketStamp: {
     leads: { model: "ComplianceStampedLead", isList: true },

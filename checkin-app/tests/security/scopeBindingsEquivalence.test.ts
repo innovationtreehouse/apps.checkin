@@ -353,6 +353,7 @@ const OWNER_KEYS: Record<string, string> = {
     FinanceViewLog: 'actorId',
     CompliancePerson: 'personId',
     CompliancePositionHolder: 'personId',
+    ComplianceUpcomingLapse: 'personId',
     ComplianceStampedLead: 'personId',
     ComplianceMergeInherited: 'personId',
 };

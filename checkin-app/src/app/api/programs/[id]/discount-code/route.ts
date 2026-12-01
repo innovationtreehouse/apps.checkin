@@ -25,7 +25,6 @@ import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergenc
 // carry, and { code: null } when a discount doesn't apply (not a member / legacy
 // program / no unpaid claim / mint failure) — an undiscounted checkout link.
 export const POST = withAuth({}, async (req, auth, { params }: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await params;
     let programId: number;
     try {

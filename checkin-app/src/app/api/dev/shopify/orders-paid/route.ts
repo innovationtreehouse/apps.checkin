@@ -34,9 +34,8 @@ export const dynamic = "force-dynamic";
  * PENDING_PAYMENT / participants not PENDING): the dev UI only ever lists
  * awaiting-payment rows, so the API refuses to fire a webhook for anything else.
  */
-export const POST = withAuth({}, async (req, auth) => {
+export const POST = withAuth({}, async (req) => {
     if (!config.shopifyMockActive()) return apiError("Not available", 404); // local only; 404 on dev + prod
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
 
     if (!config.shopifyWebhookSecret()) return apiError("No webhook secret", 500);
 

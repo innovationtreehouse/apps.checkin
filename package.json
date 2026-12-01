@@ -19,6 +19,7 @@
     "db:generate:test": "npm run db:generate -ws --if-present",
     "pretest:packages": "npm run db:generate:test",
     "check:library-boundaries": "node scripts/check-library-boundaries.mjs",
+    "check:prisma-layer-versions": "node scripts/check-prisma-layer-versions.mjs",
     "test:packages": "npm run test -w ./packages --if-present",
     "pretest:functions": "npm run db:generate:test",
     "test:functions": "npm run test $(printf ' -w %s' *-function) --if-present",

@@ -186,6 +186,7 @@ export const SCOPE_BINDINGS = {
     // everyones grants, so these bindings resolve but no view grants their token.
     CompliancePerson: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     CompliancePositionHolder: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    ComplianceUpcomingLapse: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     ComplianceStampedLead: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     ComplianceMergeInherited: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     ComplianceBlanketStamp: { their_households: { field: 'householdId', eqCtx: 'householdId' } },

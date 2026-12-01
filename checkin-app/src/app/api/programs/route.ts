@@ -201,8 +201,6 @@ function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], '
 // Creating a program names its lead, and only the Board assigns one. With
 // `copyFromProgramId` it copies that program's announce opt-in and volunteers too.
 export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
-
     // Hoisted so the catch can name an orphaned Shopify product (created, but its ids not saved) for manual cleanup.
     let shopifyData: { shopifyProductId: string, shopifyVariantId: string } | null = null;
     let claimantData: { claimantShopifyProductId: string, claimantShopifyVariantId: string } | null = null;

@@ -475,7 +475,7 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
     'finance-ops/payment-plans': 'admin-role-gated — registry authorize finance-or-board',
     'finance-ops/payment-plans/past': 'admin-role-gated — registry authorize finance-or-board',
     'finance-ops/s-read/match-audit': 'admin-role-gated — registry authorize BOARD; Board ops screen, Board may see enrollment match rows',
-    'household/visits': "query-shaped — own household only (where householdId = caller's)",
+    'household/visits': "query-shaped — own household only (where householdId = caller's); a sibling's times reach only a lead (registry view)",
     'kioskdisplay/certifications':
         'in-building display — withAuth roles [sysadmin, board, keyholder] + signed kiosk; Visit limits the grid to who is present. ' +
         'Presence and tool levels are posted in the building by design (attendance-checkin.md "The kiosk": the kiosk shows ' +

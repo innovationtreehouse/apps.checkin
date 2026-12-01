@@ -65,7 +65,6 @@ function parseYearVariants(raw: unknown, boundary: Date | null | undefined, toda
  * rejected, so it can't 400 the whole batch. Only genuinely malformed user values fail the save.
  */
 export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     let body: {
         standardMembershipFeeCents?: number;
         volunteerMembershipFeeCents?: number;

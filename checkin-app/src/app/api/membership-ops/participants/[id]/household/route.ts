@@ -4,7 +4,7 @@ import { withAuth } from "@/lib/auth";
 import { logBackendError, logger } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
-import { addHouseholdLead, HouseholdLeadLimitError, HouseholdLeadMismatchError, HouseholdLeadYouthError, removeHouseholdLead } from "@/lib/household/leads";
+import { addHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadMismatchError, HouseholdLeadYouthError, removeHouseholdLead } from "@/lib/household/leads";
 import type { DbClient } from "@/lib/db-client";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { lockBoardRoles } from "@/lib/roles";
@@ -59,9 +59,6 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
     async (req: NextRequest, auth, { params }) => {
     try {
         const { id } = await params;
-        if (auth.type !== 'session') {
-            return apiError("Unauthorized", 401);
-        }
 
         const participantId = parseInt(id);
         if (isNaN(participantId)) {
@@ -204,6 +201,9 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
         }
         if (error instanceof HouseholdLeadYouthError) {
             return apiError("A youth cannot lead a household, so they cannot be given one of their own. Assign them to an existing household instead.", 400);
+        }
+        if (error instanceof HouseholdLeadAgeUnknownError) {
+            return apiError("Add this person's date of birth, or confirm they are over 25, before giving them a household of their own.", 400);
         }
         if (error instanceof HouseholdLeadLimitError) {
             return apiError(error.message, 400);

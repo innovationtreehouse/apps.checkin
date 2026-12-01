@@ -22,7 +22,6 @@ function isScholarshipRequestKind(value: unknown): value is ScholarshipRequestKi
 }
 
 export const POST = withAuth({}, async (req, auth, { params }: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     const { id } = await params;
 
     try {

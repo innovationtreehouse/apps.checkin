@@ -21,10 +21,6 @@ import { leaderEmailClearRefusal } from "@/lib/programs/leaderEligibility";
 export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
     { roles: ['isSysadmin', 'isBoardMember'] },
     async (request: NextRequest, auth, { params }) => {
-    if (auth.type !== 'session') {
-        return apiError("Unauthorized", 401);
-    }
-
     let requestedEmail: unknown;
     try {
         const resolvedParams = await params;

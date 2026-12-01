@@ -25,7 +25,6 @@ export const dynamic = "force-dynamic";
  * or a sysadmin's while no board member exists (mayManageKeyVolunteers).
  */
 export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     const actorId = auth.user.id;
 
     let body: { processId?: number; action?: string; envelopeId?: string; reason?: string };

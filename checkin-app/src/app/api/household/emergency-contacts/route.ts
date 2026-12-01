@@ -11,7 +11,6 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 
 export const GET = withAuth({}, async (_req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     const hh = await leadHousehold(auth.user.id);
     if (typeof hh !== "number") return apiError(hh.error, hh.status);
     const contacts = await listContacts(prisma, hh);
@@ -19,7 +18,6 @@ export const GET = withAuth({}, async (_req, auth) => {
 });
 
 export const POST = withAuth({}, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     const hh = await leadHousehold(auth.user.id);
     if (typeof hh !== "number") return apiError(hh.error, hh.status);
 

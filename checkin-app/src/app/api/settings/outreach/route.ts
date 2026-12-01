@@ -51,7 +51,6 @@ export const GET = withAuth({ roles: ROLES }, async () => {
  * settings/email's header validation.
  */
 export const PUT = withAuth({ roles: EDIT_ROLES }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     let body: Partial<Record<Field, string | null>>;
     try {
         body = await req.json();
