@@ -56,13 +56,13 @@ function jsonReq(body: unknown): NextRequest {
 describe("GET /api/household/intake", () => {
     it("returns the caller's own intake state, process-free", async () => {
         mockSession.mockResolvedValue({ user: { id: 7 } });
-        (intake.getIntakeState as jest.Mock).mockResolvedValue({ hasHousehold: true, prefill: { children: [] } });
+        (intake.getIntakeState as jest.Mock).mockResolvedValue({ hasHousehold: true, children: [] });
 
         const req = new Request("http://localhost/api/household/intake") as unknown as NextRequest;
         const res = await GET(req);
 
         expect(res.status).toBe(200);
-        expect(await res.json()).toEqual({ hasHousehold: true, prefill: { children: [] } });
+        expect(await res.json()).toEqual({ hasHousehold: true, children: [] });
         // Scoped to the session user — never a client-supplied id.
         expect(intake.getIntakeState).toHaveBeenCalledWith(7);
         expect(intake.startIntake).not.toHaveBeenCalled();

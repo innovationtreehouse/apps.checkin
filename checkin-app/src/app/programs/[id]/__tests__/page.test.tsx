@@ -227,12 +227,10 @@ describe("ProgramEnrollmentPage", () => {
         // contact now saved) so the subsequent EC probe reads them back.
         const intakeState = {
             hasEmergencyContact: false,
-            prefill: {
-                household: { emergencyContactName: null, emergencyContactPhone: null, emergencyContactEmail: null, line1: null },
-                primaryParent: { id: 500, name: "New Parent", email: null, dob: null, over25: false, allergies: null },
-                secondaryParent: null,
-                children: [] as unknown[],
-            },
+            household: { emergencyContactName: null, emergencyContactPhone: null, emergencyContactEmail: null, line1: null },
+            primaryParent: { id: 500, name: "New Parent", email: null, dob: null, over25: false, allergies: null },
+            secondaryParent: null,
+            children: [] as unknown[],
         };
         const json = (b: unknown) => res(b, 200);
         global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -243,8 +241,8 @@ describe("ProgramEnrollmentPage", () => {
                     childAdded = true;
                     // The save re-stamps the session with the band the new age gives.
                     setSession({ id: 500, ageBand: 'adult' });
-                    intakeState.prefill.household.emergencyContactName = "Aunt May" as unknown as null;
-                    intakeState.prefill.household.emergencyContactPhone = "5125550000" as unknown as null;
+                    intakeState.household.emergencyContactName = "Aunt May" as unknown as null;
+                    intakeState.household.emergencyContactPhone = "5125550000" as unknown as null;
                     intakeState.hasEmergencyContact = true;
                     return json({ state: intakeState, rejections: [] });
                 }
@@ -1267,11 +1265,11 @@ describe("ProgramEnrollmentPage", () => {
 
     it("highlights the emergency contact the intake save refused and keeps the form filled in", async () => {
         setSession({ id: 300, ageBand: 'unknown' });
-        const intakeState = { prefill: {
+        const intakeState = {
             household: { emergencyContactName: null, emergencyContactPhone: null, emergencyContactEmail: null },
             primaryParent: { id: 300, name: "New Adult", email: null, dob: null, over25: false, allergies: null },
             secondaryParent: null, children: [],
-        } };
+        };
         global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = String(input);
             if (url.includes("/api/household/intake")) {
