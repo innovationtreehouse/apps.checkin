@@ -21,7 +21,7 @@ import { hasKnownAge } from "@/lib/programAge";
 import { upsertPrimaryContact, reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/lib/address";
 import { INTAKE_PROFILES, missingRequiredFields } from "@/lib/intake/profiles";
-import { normalizeAdultDob, replacesUnder18Date, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
+import { AGE_LEAD_ONLY_REFUSAL, changesAge, mayDeclareAges, normalizeAdultDob, replacesUnder18Date, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
 import { isYouth } from "@/lib/time";
 import { mintPersonId } from "@/lib/person/mintId";
 import { nameWrite } from "@/lib/person/name";
@@ -30,6 +30,7 @@ import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
+import { findSelfGrantRefusal, recordSelfGrantRefusal, type GrantSubject, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
 
 /**
@@ -51,7 +52,7 @@ export class IntakeError extends Error {
      *                "primaryName".
      */
     constructor(
-        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "treehouse_account" | "no_adult_lead" | "own_age_unknown",
+        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "age_lead_only" | "treehouse_account" | "no_adult_lead" | "own_age_unknown",
         message: string,
         public readonly fields?: string[],
     ) {
@@ -67,7 +68,7 @@ export class IntakeError extends Error {
  */
 export type IntakeRejection = {
     section: "primaryParent" | "secondaryParent";
-    code: "lead_limit" | "name_required" | "household_denied" | "youth" | "age_unknown";
+    code: "lead_limit" | "name_required" | "household_denied" | "not_lead" | "youth" | "age_unknown";
     message: string;
 };
 
@@ -97,7 +98,7 @@ async function loadUserWithHousehold(userId: number) {
 }
 
 function assertLead(user: NonNullable<Awaited<ReturnType<typeof loadUserWithHousehold>>>) {
-    if (!user.isHouseholdLead) throw new IntakeError("not_lead", "Only a household lead can manage the membership application.");
+    if (!user.isHouseholdLead && !user.isSysadmin) throw new IntakeError("not_lead", "Only a household lead can manage the membership application.");
 }
 
 /** Read the caller's current membership/application state, prefilled for the form. */
@@ -126,7 +127,7 @@ export async function getIntakeState(userId: number) {
 
     // Someone who may edit the household gets every detail back; another member gets
     // names and the address, but no ages, allergies, emails or emergency contact.
-    const mayEdit = leadIds.has(userId);
+    const mayEdit = leadIds.has(userId) || user.isSysadmin;
     const contact = household?.emergencyContacts[0];
 
     const shape = (p: { id: number; name: string | null; email: string | null; dateOfBirth: Date | null; isDeclaredAdult: boolean; allergies: string | null }) => ({
@@ -304,6 +305,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
     // what happened, instead of failing the whole save with a single error.
     const today = await orgToday();
     const rejections: IntakeRejection[] = [];
+    const refusals: SelfGrantRefusal[] = [];
     const deniedPromotions: HouseholdLeadDeniedError[] = [];
     // A youth's own record is read-only, under whichever section of the form names it.
     // The form resends it on every save, so only a changed value is reported, and once.
@@ -326,7 +328,29 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
         }
         return true;
     };
-    const addLead = async (tx: TxClient, personId: number) => {
+    const leadIds = (user.household?.householdMembers ?? []).filter((p) => p.isHouseholdLead).map((p) => p.id);
+    const declaresAges = user.isHouseholdLead || mayDeclareAges(userId, leadIds);
+    const ageWrite = (age: ReturnType<typeof normalizeAdultDob>, onFile: Parameters<typeof changesAge>[1], field: string) => {
+        if (!declaresAges && changesAge(age, onFile)) throw new IntakeError("age_lead_only", AGE_LEAD_ONLY_REFUSAL, [field]);
+        return age;
+    };
+    const addLeadOrRecord = async (tx: TxClient, personId: number, refusalSubject: GrantSubject) => {
+        // A sysadmin manages their household's intake without leading it, so making
+        // someone its lead that way is a grant to their own household.
+        const alreadyLead = (user.household?.householdMembers ?? []).some((p) => p.id === personId && p.isHouseholdLead);
+        const refusal = !user.isHouseholdLead && !alreadyLead ? await findSelfGrantRefusal(tx, userId, refusalSubject, {
+            table: "Person",
+            attempted: { isHouseholdLead: true },
+        }) : null;
+        if (refusal) {
+            refusals.push(refusal);
+            rejections.push({
+                section: "secondaryParent",
+                code: "not_lead",
+                message: "We saved this person's details, but only a lead of this household can add them as a parent/guardian.",
+            });
+            return;
+        }
         try {
             await addHouseholdLead(tx, householdId, personId);
         } catch (e) {
@@ -406,7 +430,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     where: { id: userId },
                     data: {
                         ...(input.primaryParent.name !== undefined && { name: nameWrite(input.primaryParent.name) }),
-                        ...normalizeAdultDob(input.primaryParent.dob, today, input.primaryParent.over25, user.dateOfBirth),
+                        ...ageWrite(normalizeAdultDob(input.primaryParent.dob, today, input.primaryParent.over25, user.dateOfBirth), user, "primaryParent"),
                         ...(input.primaryParent.allergies !== undefined && { allergies: input.primaryParent.allergies }),
                     },
                 });
@@ -432,12 +456,12 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                         where: { id: sp.id },
                         data: {
                             ...(sp.name !== undefined && sp.name !== null && { name: nameWrite(sp.name) }),
-                            ...normalizeAdultDob(sp.dob, today, sp.over25, spDobOnFile),
+                            ...ageWrite(normalizeAdultDob(sp.dob, today, sp.over25, spDobOnFile), spOnFile, "secondaryParent"),
                             ...(sp.allergies !== undefined && { allergies: sp.allergies }),
                         },
                     });
                     // A second guardian is a household lead (parent).
-                    await addLead(tx, sp.id);
+                    await addLeadOrRecord(tx, sp.id, { personId: sp.id, householdId });
                 } else if ((spName = nameWrite(sp.name)) !== undefined) {
                     const newSpName: string = spName;
                     await refuseTreehouseAdd();
@@ -449,11 +473,12 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                             householdId,
                             name: newSpName,
                             ...(sp.email && { email: sp.email.toLowerCase() }),
-                            ...normalizeAdultDob(sp.dob, today, sp.over25),
+                            ...ageWrite(normalizeAdultDob(sp.dob, today, sp.over25), null, "secondaryParent"),
                             allergies: sp.allergies ?? null,
                         },
                     });
-                    await addLead(tx, created.id);
+                    // A rollback returns this id for reuse, so the refusal row names the household.
+                    await addLeadOrRecord(tx, created.id, { householdId });
                 } else if (sp.email) {
                     rejections.push({
                         section: "secondaryParent",
@@ -478,7 +503,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                         where: { id: child.id },
                         data: {
                             ...(child.name !== undefined && { name: nameWrite(child.name) }),
-                            ...normalizeAdultDob(child.dob, today),
+                            ...ageWrite(normalizeAdultDob(child.dob, today), user.household?.householdMembers.find((p) => p.id === child.id), "children"),
                             ...(child.allergies !== undefined && { allergies: child.allergies }),
                         },
                     });
@@ -493,7 +518,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                             householdId,
                             name: newChildName,
                             ...(child.email && { email: child.email.toLowerCase() }),
-                            ...normalizeAdultDob(child.dob, today),
+                            ...ageWrite(normalizeAdultDob(child.dob, today), null, "children"),
                             allergies: child.allergies ?? null,
                         },
                     });
@@ -511,6 +536,9 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             throw new IntakeError("email_in_use", EMAIL_IN_USE_REFUSAL, fields);
         }
         throw e;
+    } finally {
+        // A refused attempt stays on record even when the save rolls back.
+        for (const refusal of refusals) await afterSaveSettled("self-grant refusal", refusal, () => recordSelfGrantRefusal(prisma, refusal));
     }
 
     invalidateAttendanceCache();

@@ -22,14 +22,14 @@ export const PATCH = withAuth(
             if (Object.keys(addressData).length > 0) assertValidAddress(addressData);
             const user = await prisma.person.findUnique({
                 where: { id: userId },
-                select: { householdId: true, isHouseholdLead: true }
+                select: { householdId: true, isHouseholdLead: true, isSysadmin: true }
             });
 
             if (!user || !user.householdId) {
                 return apiError("Household not found", 404);
             }
 
-            if (!user.isHouseholdLead) {
+            if (!user.isHouseholdLead && !user.isSysadmin) {
                 return apiError("Only household leads can edit household settings", 403);
             }
 
