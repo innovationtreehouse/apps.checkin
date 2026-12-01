@@ -92,7 +92,7 @@ beforeEach(() => {
 describe("PATCH /api/household/member — sign-in email lock", () => {
     it("refuses a signed-in member editing their own email, with how to change it", async () => {
         findPerson.mockResolvedValue(target(LEAD, 1));
-        const res = await patch({ participantId: LEAD, email: "new@example.com" });
+        const res = await patch({ personId: LEAD, email: "new@example.com" });
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe(
             "To change this email, contact the Board at board@example.org.",
@@ -102,21 +102,21 @@ describe("PATCH /api/household/member — sign-in email lock", () => {
 
     it("refuses a bucket treasurer's email change when they have no sign-in and no other grant", async () => {
         findPerson.mockResolvedValue({ ...target(CO_LEAD, 0), budgetOwnerTreasurerships: [{ budgetOwnerId: 5 }] });
-        const res = await patch({ participantId: CO_LEAD, email: "new@example.com" });
+        const res = await patch({ personId: CO_LEAD, email: "new@example.com" });
         expect(res.status).toBe(400);
         expect(tx.person.update).not.toHaveBeenCalled();
     });
 
     it("refuses a bucket owner's email change when they have no sign-in and no other grant", async () => {
         findPerson.mockResolvedValue({ ...target(CO_LEAD, 0), budgetOwnersOwned: [{ id: 5 }] });
-        const res = await patch({ participantId: CO_LEAD, email: "new@example.com" });
+        const res = await patch({ personId: CO_LEAD, email: "new@example.com" });
         expect(res.status).toBe(400);
         expect(tx.person.update).not.toHaveBeenCalled();
     });
 
     it("refuses a trusted member with no sign-in editing their own email", async () => {
         findPerson.mockResolvedValue({ ...target(LEAD, 0), budgetOwnerTreasurerships: [{ budgetOwnerId: 5 }] });
-        const res = await patch({ participantId: LEAD, email: "new@example.com" });
+        const res = await patch({ personId: LEAD, email: "new@example.com" });
         expect(res.status).toBe(400);
         expect(tx.person.update).not.toHaveBeenCalled();
     });
@@ -124,21 +124,21 @@ describe("PATCH /api/household/member — sign-in email lock", () => {
     it("rolls back when the member becomes trusted between the check and the write", async () => {
         findPerson.mockResolvedValue(target(CO_LEAD, 0));
         tx.person.findUnique.mockResolvedValueOnce({ ...target(CO_LEAD, 0), roles: [{ role: "KEYHOLDER" }] });
-        const res = await patch({ participantId: CO_LEAD, email: "new@example.com" });
+        const res = await patch({ personId: CO_LEAD, email: "new@example.com" });
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe("To change this email, contact the Board at board@example.org.");
     });
 
     it("refuses a lead editing a signed-in co-lead's email", async () => {
         findPerson.mockResolvedValue(target(CO_LEAD, 1));
-        const res = await patch({ participantId: CO_LEAD, email: "new@example.com" });
+        const res = await patch({ personId: CO_LEAD, email: "new@example.com" });
         expect(res.status).toBe(400);
         expect(tx.person.update).not.toHaveBeenCalled();
     });
 
     it("refuses an unchanged email field on a signed-in record", async () => {
         findPerson.mockResolvedValue(target(CO_LEAD, 1));
-        const res = await patch({ participantId: CO_LEAD, name: "Co Lead", email: `p${CO_LEAD}@example.com` });
+        const res = await patch({ personId: CO_LEAD, name: "Co Lead", email: `p${CO_LEAD}@example.com` });
         expect(res.status).toBe(400);
         expect(tx.person.update).not.toHaveBeenCalled();
     });
@@ -146,21 +146,21 @@ describe("PATCH /api/household/member — sign-in email lock", () => {
     it("says to contact the Board when no reply-to address is set", async () => {
         findSettings.mockResolvedValue({ emailFromAddress: null, emailReplyToAddress: null });
         findPerson.mockResolvedValue(target(LEAD, 1));
-        const res = await patch({ participantId: LEAD, email: "new@example.com" });
+        const res = await patch({ personId: LEAD, email: "new@example.com" });
         expect((await res.json()).error).toBe(lockedEmailHelp(null));
         expect(lockedEmailHelp(null)).toBe("To change this email, contact the Board.");
     });
 
     it("saves a signed-in member's other fields when email is left out", async () => {
         findPerson.mockResolvedValue(target(CO_LEAD, 1));
-        const res = await patch({ participantId: CO_LEAD, name: "Co Lead" });
+        const res = await patch({ personId: CO_LEAD, name: "Co Lead" });
         expect(res.status).toBe(200);
         expect(tx.person.update.mock.calls[0][0].data.email).toBeUndefined();
     });
 
     it("still edits the email of a member without a sign-in", async () => {
         findPerson.mockResolvedValue(target(KID, 0));
-        const res = await patch({ participantId: KID, email: "Kid@Example.com" });
+        const res = await patch({ personId: KID, email: "Kid@Example.com" });
         expect(res.status).toBe(200);
         expect(tx.person.update.mock.calls[0][0].data.email).toBe("kid@example.com");
     });
@@ -178,7 +178,7 @@ describe("PATCH /api/household/member — granted-authority email lock", () => {
         ["a tool certification level", { toolStatuses: 1 }],
     ])("refuses a lead changing the email of a member without a sign-in who holds %s", async (_label, grants) => {
         findPerson.mockResolvedValue(target(KID, 0, grants));
-        const res = await patch({ participantId: KID, email: "other@example.com" });
+        const res = await patch({ personId: KID, email: "other@example.com" });
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe(GRANT_HELP);
         expect(tx.person.update).not.toHaveBeenCalled();
@@ -186,14 +186,14 @@ describe("PATCH /api/household/member — granted-authority email lock", () => {
 
     it("refuses the change for a member with a recorded background check", async () => {
         findPerson.mockResolvedValue(target(KID, 0, {}, new Date("2026-01-01")));
-        const res = await patch({ participantId: KID, email: "other@example.com" });
+        const res = await patch({ personId: KID, email: "other@example.com" });
         expect(res.status).toBe(400);
         expect(tx.person.update).not.toHaveBeenCalled();
     });
 
     it("refuses the change for a member admitted to staging", async () => {
         findPerson.mockResolvedValue({ ...target(KID, 0), canAccessStaging: true });
-        const res = await patch({ participantId: KID, email: "other@example.com" });
+        const res = await patch({ personId: KID, email: "other@example.com" });
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe(GRANT_HELP);
         expect(tx.person.update).not.toHaveBeenCalled();
@@ -201,7 +201,7 @@ describe("PATCH /api/household/member — granted-authority email lock", () => {
 
     it("refuses the change for a member of a Volunteer Family household", async () => {
         findPerson.mockResolvedValue({ ...target(KID, 0), household: { orgMembership: { isVolunteerFamily: true } } });
-        const res = await patch({ participantId: KID, email: "other@example.com" });
+        const res = await patch({ personId: KID, email: "other@example.com" });
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe(GRANT_HELP);
         expect(tx.person.update).not.toHaveBeenCalled();
@@ -209,42 +209,42 @@ describe("PATCH /api/household/member — granted-authority email lock", () => {
 
     it("still lets a lead change the email of a member whose household has no membership row", async () => {
         findPerson.mockResolvedValue({ ...target(KID, 0), household: { orgMembership: null } });
-        const res = await patch({ participantId: KID, email: "teen@example.com" });
+        const res = await patch({ personId: KID, email: "teen@example.com" });
         expect(res.status).toBe(200);
         expect(tx.person.update.mock.calls[0][0].data.email).toBe("teen@example.com");
     });
 
     it("refuses clearing the email of a member holding a grant", async () => {
         findPerson.mockResolvedValue(target(KID, 0, { roles: 1 }));
-        const res = await patch({ participantId: KID, email: "" });
+        const res = await patch({ personId: KID, email: "" });
         expect(res.status).toBe(400);
         expect(tx.person.update).not.toHaveBeenCalled();
     });
 
     it("saves a granted member's other fields when the email is resent unchanged", async () => {
         findPerson.mockResolvedValue(target(KID, 0, { roles: 1 }));
-        const res = await patch({ participantId: KID, name: "Kid", email: `P${KID}@example.com` });
+        const res = await patch({ personId: KID, name: "Kid", email: `P${KID}@example.com` });
         expect(res.status).toBe(200);
         expect(tx.person.update).toHaveBeenCalled();
     });
 
     it("saves a granted member whose stored email is mixed-case when the email is resent unchanged", async () => {
         findPerson.mockResolvedValue({ ...target(KID, 0, { roles: 1 }), email: "Kid.Name@Example.com " });
-        const res = await patch({ participantId: KID, name: "Kid", email: "Kid.Name@Example.com " });
+        const res = await patch({ personId: KID, name: "Kid", email: "Kid.Name@Example.com " });
         expect(res.status).toBe(200);
         expect(tx.person.update.mock.calls[0][0].data.email).toBeUndefined();
     });
 
     it("never writes an equivalent address over a granted member's stored email", async () => {
         findPerson.mockResolvedValue(target(KID, 0, { roles: 1 }));
-        const res = await patch({ participantId: KID, email: `p${KID}+tag@example.com` });
+        const res = await patch({ personId: KID, email: `p${KID}+tag@example.com` });
         expect(res.status).toBe(200);
         expect(tx.person.update.mock.calls[0][0].data.email).toBeUndefined();
     });
 
     it("still lets a lead change the email of a member without a sign-in or any grant", async () => {
         findPerson.mockResolvedValue(target(KID, 0));
-        const res = await patch({ participantId: KID, email: "teen@example.com" });
+        const res = await patch({ personId: KID, email: "teen@example.com" });
         expect(res.status).toBe(200);
         expect(tx.person.update.mock.calls[0][0].data.email).toBe("teen@example.com");
     });

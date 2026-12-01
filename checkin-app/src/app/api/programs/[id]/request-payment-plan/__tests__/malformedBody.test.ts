@@ -23,7 +23,7 @@ beforeEach(() => jest.clearAllMocks());
 
 describe("POST /api/programs/[id]/request-payment-plan malformed bodies", () => {
     it.each([
-        ["not JSON", "{participantId: 3"],
+        ["not JSON", "{personId: 3"],
         ["JSON null", "null"],
         ["a JSON array", "[3]"],
         ["a JSON number", "3"],
@@ -41,20 +41,20 @@ describe("POST /api/programs/[id]/request-payment-plan malformed bodies", () => 
         ["a negative number", -3],
         ["a value over the int4 maximum", 2147483648],
     ])("refuses participantId as %s with a 400 before reading anything", async (_label, participantId) => {
-        const res = await send(JSON.stringify({ participantId, kind: "SCHOLARSHIP" }));
+        const res = await send(JSON.stringify({ personId: participantId, kind: "SCHOLARSHIP" }));
         expect(res.status).toBe(400);
-        expect(await res.json()).toEqual(expect.objectContaining({ error: "Invalid participantId" }));
+        expect(await res.json()).toEqual(expect.objectContaining({ error: "Invalid personId" }));
         expect(prisma.programParticipant.findUnique).not.toHaveBeenCalled();
     });
 
     it("refuses a missing participantId with its existing message", async () => {
         const res = await send(JSON.stringify({ kind: "SCHOLARSHIP" }));
         expect(res.status).toBe(400);
-        expect(await res.json()).toEqual(expect.objectContaining({ error: "participantId is required" }));
+        expect(await res.json()).toEqual(expect.objectContaining({ error: "personId is required" }));
     });
 
     it("refuses an unknown kind with its existing message", async () => {
-        const res = await send(JSON.stringify({ participantId: 3, kind: "GRANT" }));
+        const res = await send(JSON.stringify({ personId: 3, kind: "GRANT" }));
         expect(res.status).toBe(400);
         expect(await res.json()).toEqual(expect.objectContaining({ error: "kind must be SCHOLARSHIP, PAYMENT_PLAN or UNSURE" }));
         expect(prisma.programParticipant.findUnique).not.toHaveBeenCalled();

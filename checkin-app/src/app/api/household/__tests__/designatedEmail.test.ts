@@ -79,26 +79,26 @@ describe("PATCH /api/household/member — designated address", () => {
 
     it("saves other edits when the stored designated email is resent unchanged", async () => {
         findPerson.mockResolvedValue({ id: KID, householdId: 10, email: "volunteer@gmail.com", household: { orgMembership: null }, _count: { accounts: 0 }, ...NOT_TRUSTED });
-        const res = await call(memberPATCH, "/api/household/member", { participantId: KID, email: "Volunteer@gmail.com", phone: "5555550123" });
+        const res = await call(memberPATCH, "/api/household/member", { personId: KID, email: "Volunteer@gmail.com", phone: "5555550123" });
         expect(res.status).toBe(200);
         expect(tx.person.update).toHaveBeenCalled();
     });
 
     it("refuses an address that canonically matches a designation", async () => {
-        const res = await call(memberPATCH, "/api/household/member", { participantId: KID, email: "Volun.teer+x@googlemail.com" });
+        const res = await call(memberPATCH, "/api/household/member", { personId: KID, email: "Volun.teer+x@googlemail.com" });
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe(REFUSAL);
         expect(tx.person.update).not.toHaveBeenCalled();
     });
 
     it("still saves an undesignated address", async () => {
-        const res = await call(memberPATCH, "/api/household/member", { participantId: KID, email: "kid@example.com" });
+        const res = await call(memberPATCH, "/api/household/member", { personId: KID, email: "kid@example.com" });
         expect(res.status).toBe(200);
         expect(tx.person.update).toHaveBeenCalled();
     });
 
     it("still clears an email", async () => {
-        const res = await call(memberPATCH, "/api/household/member", { participantId: KID, email: "" });
+        const res = await call(memberPATCH, "/api/household/member", { personId: KID, email: "" });
         expect(res.status).toBe(200);
     });
 });
@@ -145,7 +145,7 @@ describe("an archived household", () => {
 
     it("edits no member", async () => {
         findPerson.mockResolvedValue({ id: KID, householdId: 10, email: "kid@example.com", household: { orgMembership: null }, _count: { accounts: 0 }, ...NOT_TRUSTED });
-        const res = await call(memberPATCH, "/api/household/member", { participantId: KID, phone: "5555550123" });
+        const res = await call(memberPATCH, "/api/household/member", { personId: KID, phone: "5555550123" });
         expect(res.status).toBe(409);
         expect(tx.person.update).not.toHaveBeenCalled();
     });

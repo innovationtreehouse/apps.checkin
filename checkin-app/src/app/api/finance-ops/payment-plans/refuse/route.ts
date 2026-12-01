@@ -24,16 +24,16 @@ export const POST = withAuth(
         try {
             const body = await req.json();
             const programId = parseInt(body.programId, 10);
-            const participantId = parseInt(body.participantId, 10);
+            const personId = parseInt(body.personId, 10);
 
-            if (Number.isNaN(programId) || Number.isNaN(participantId)) {
-                return apiError("programId and participantId are required", 400);
+            if (Number.isNaN(programId) || Number.isNaN(personId)) {
+                return apiError("programId and personId are required", 400);
             }
 
 
             // Conflict of interest: mirrors approve — no actor may refuse their OWN
             // household's request either. No role bypasses this.
-            const target = await prisma.person.findUnique({ where: { id: participantId }, select: { householdId: true } });
+            const target = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } });
             if (await hasHouseholdConflict(prisma, auth.user.id, target?.householdId)) {
                 return apiError("You cannot refuse your own household's payment plan — someone outside your household must.", 403);
             }
@@ -46,14 +46,14 @@ export const POST = withAuth(
             // re-stamping paymentPlanDeniedAt.
             const denied = await prisma.$transaction(async (tx) => {
                 const held = await tx.programParticipant.updateMany({
-                    where: { programId, personId: participantId, ...ENROLLMENT_WRITES.denyHeld.where },
+                    where: { programId, personId, ...ENROLLMENT_WRITES.denyHeld.where },
                     data: ENROLLMENT_WRITES.denyHeld.data(deniedAt),
                 });
 
                 let auditData: Prisma.InputJsonObject = ENROLLMENT_WRITES.denyHeld.data(deniedAt);
                 if (held.count === 0) {
                     const noHold = await tx.programParticipant.updateMany({
-                        where: { programId, personId: participantId, ...ENROLLMENT_WRITES.denyUnheld.where },
+                        where: { programId, personId, ...ENROLLMENT_WRITES.denyUnheld.where },
                         data: ENROLLMENT_WRITES.denyUnheld.data(),
                     });
                     if (noHold.count === 0) return false;
@@ -65,7 +65,7 @@ export const POST = withAuth(
                         actorId: auth.user.id,
                         action: "EDIT",
                         tableName: "ProgramParticipant",
-                        affectedEntityId: participantId,
+                        affectedEntityId: personId,
                         secondaryAffectedEntity: programId,
                         newData: auditData,
                     },

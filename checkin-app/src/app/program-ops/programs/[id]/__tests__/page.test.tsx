@@ -167,7 +167,7 @@ describe("ProgramDetailsPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/programs/1/volunteers",
-        expect.objectContaining({ method: "POST", body: JSON.stringify({ participantId: 555 }) }),
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ personId: 555 }) }),
       ),
     );
   });
@@ -358,7 +358,7 @@ describe("ProgramDetailsPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/programs/1/volunteers",
-        expect.objectContaining({ method: "PATCH", body: JSON.stringify({ participantId: 201, isCore: false }) }),
+        expect.objectContaining({ method: "PATCH", body: JSON.stringify({ personId: 201, isCore: false }) }),
       ),
     );
   });
@@ -385,7 +385,7 @@ describe("ProgramDetailsPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/programs/1/volunteers",
-        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ participantId: 201 }) }),
+        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ personId: 201 }) }),
       ),
     );
   });
@@ -431,7 +431,7 @@ describe("ProgramDetailsPage", () => {
 
       await act(async () => { await ack.onConfirm?.(); });
 
-      expect(bodiesSent(fetchMock, "POST")).toEqual([{ participantId: 555 }, { participantId: 555, acknowledgeCheck: true }]);
+      expect(bodiesSent(fetchMock, "POST")).toEqual([{ personId: 555 }, { personId: 555, acknowledgeCheck: true }]);
       expect(screen.queryByDisplayValue("Wendy West")).not.toBeInTheDocument();
       expect(notifications.show).not.toHaveBeenCalled();
     });
@@ -454,7 +454,7 @@ describe("ProgramDetailsPage", () => {
 
       await act(async () => { await ack.onConfirm?.(); });
 
-      expect(bodiesSent(fetchMock, "PATCH")).toEqual([{ participantId: 201, isCore: true }, { participantId: 201, isCore: true, acknowledgeCheck: true }]);
+      expect(bodiesSent(fetchMock, "PATCH")).toEqual([{ personId: 201, isCore: true }, { personId: 201, isCore: true, acknowledgeCheck: true }]);
       expect(notifications.show).not.toHaveBeenCalled();
     });
   });
@@ -545,7 +545,7 @@ describe("ProgramDetailsPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/programs/1/participants",
-        expect.objectContaining({ method: "POST", body: JSON.stringify({ participantId: 777, basis: "COMP", override: true }) }),
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ personId: 777, basis: "COMP", override: true }) }),
       ),
     );
   });
@@ -614,7 +614,7 @@ describe("ProgramDetailsPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/programs/1/participants",
-        expect.objectContaining({ method: "POST", body: JSON.stringify({ participantId: 102, basis: "OUTSIDE_PAYMENT", note: "check 7" }) }),
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ personId: 102, basis: "OUTSIDE_PAYMENT", note: "check 7" }) }),
       ),
     );
   });
@@ -637,7 +637,7 @@ describe("ProgramDetailsPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/programs/1/participants",
-        expect.objectContaining({ method: "POST", body: JSON.stringify({ participantId: 777, override: true }) }),
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ personId: 777, override: true }) }),
       ),
     );
     expect(screen.queryByRole("dialog", { name: "Enroll Gerry Grownup" })).not.toBeInTheDocument();
@@ -735,7 +735,7 @@ describe("ProgramDetailsPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/programs/1/participants",
-        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ participantId: 401, mode: "withdraw" }) }),
+        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ personId: 401, mode: "withdraw" }) }),
       ),
     );
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Remove Participant" })).not.toBeInTheDocument());
@@ -747,7 +747,7 @@ describe("ProgramDetailsPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/programs/1/participants",
-        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ participantId: 403, mode: "remove" }) }),
+        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ personId: 403, mode: "remove" }) }),
       ),
     );
   });
@@ -835,7 +835,7 @@ describe("ProgramDetailsPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/programs/1/participants",
-        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ participantId: 101, mode: "withdraw", reason: "Family moved away" }) }),
+        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ personId: 101, mode: "withdraw", reason: "Family moved away" }) }),
       ),
     );
   });
@@ -858,7 +858,7 @@ describe("ProgramDetailsPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/programs/1/participants",
-        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ participantId: 101, mode: "remove", reason: "Paid before the price was zeroed" }) }),
+        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ personId: 101, mode: "remove", reason: "Paid before the price was zeroed" }) }),
       ),
     );
   });
@@ -884,7 +884,7 @@ describe("ProgramDetailsPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/programs/1/participants",
-        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ participantId: 102, mode: "remove" }) }),
+        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ personId: 102, mode: "remove" }) }),
       ),
     );
     await waitFor(() =>

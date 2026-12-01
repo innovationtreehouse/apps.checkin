@@ -334,10 +334,10 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
         if (!declaresAges && changesAge(age, onFile)) throw new IntakeError("age_lead_only", AGE_LEAD_ONLY_REFUSAL, [field]);
         return age;
     };
-    const addLeadOrRecord = async (tx: TxClient, participantId: number, refusalSubject: GrantSubject) => {
+    const addLeadOrRecord = async (tx: TxClient, personId: number, refusalSubject: GrantSubject) => {
         // A sysadmin manages their household's intake without leading it, so making
         // someone its lead that way is a grant to their own household.
-        const alreadyLead = (user.household?.householdMembers ?? []).some((p) => p.id === participantId && p.isHouseholdLead);
+        const alreadyLead = (user.household?.householdMembers ?? []).some((p) => p.id === personId && p.isHouseholdLead);
         const refusal = !user.isHouseholdLead && !alreadyLead ? await findSelfGrantRefusal(tx, userId, refusalSubject, {
             table: "Person",
             attempted: { isHouseholdLead: true },
@@ -352,7 +352,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             return;
         }
         try {
-            await addHouseholdLead(tx, householdId, participantId);
+            await addHouseholdLead(tx, householdId, personId);
         } catch (e) {
             if (e instanceof HouseholdLeadLimitError) {
                 rejections.push({

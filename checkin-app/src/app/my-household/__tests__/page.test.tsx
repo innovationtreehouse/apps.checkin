@@ -135,7 +135,7 @@ describe("HouseholdPage add member submit", () => {
 
       await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/household/lead", expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ participantId: 12 }),
+        body: JSON.stringify({ personId: 12 }),
       })));
     });
 
@@ -534,7 +534,7 @@ describe("HouseholdPage", () => {
         "/api/household/member",
         expect.objectContaining({
           method: "PATCH",
-          body: JSON.stringify({ participantId: 12, name: "Casey Smith", nickname: "", email: "", dob: "", phone: "5125559999", isLead: true, over25: true, allergies: "" }),
+          body: JSON.stringify({ personId: 12, name: "Casey Smith", nickname: "", email: "", dob: "", phone: "5125559999", isLead: true, over25: true, allergies: "" }),
         }),
       ),
     );
@@ -630,7 +630,7 @@ describe("HouseholdPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/household/lead",
-        expect.objectContaining({ method: "POST", body: JSON.stringify({ participantId: 12 }) }),
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ personId: 12 }) }),
       ),
     );
     await waitFor(() => expectToast("Household member promoted to lead successfully!"));

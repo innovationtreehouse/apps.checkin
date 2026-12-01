@@ -128,11 +128,11 @@ function seed() {
 }
 
 const requestHold = () => RequestPost(
-    new Request("http://x/api/programs/1/request-payment-plan", { method: "POST", body: JSON.stringify({ participantId: KID, kind: "SCHOLARSHIP" }) }),
+    new Request("http://x/api/programs/1/request-payment-plan", { method: "POST", body: JSON.stringify({ personId: KID, kind: "SCHOLARSHIP" }) }),
     { params: Promise.resolve({ id: String(PROGRAM) }) },
 );
 const approve = () => ApprovePost(
-    new Request("http://x/api/finance-ops/payment-plans", { method: "POST", body: JSON.stringify({ programId: PROGRAM, participantId: KID }) }),
+    new Request("http://x/api/finance-ops/payment-plans", { method: "POST", body: JSON.stringify({ programId: PROGRAM, personId: KID }) }),
 );
 
 /** Seats the store must not sell: ACTIVE, or PENDING with a hold. */

@@ -113,7 +113,7 @@ it('refuses promoting a lead in a household the actor joined while the promotion
 
     const res = await joinWhileWaiting(f.homeId, actor, () => promoteLead(new Request('http://localhost:4000/api/household/lead', {
         method: 'POST',
-        body: JSON.stringify({ participantId: f.adultId }),
+        body: JSON.stringify({ personId: f.adultId }),
     }) as unknown as Parameters<typeof promoteLead>[0]));
 
     expect(res.status).toBe(403);

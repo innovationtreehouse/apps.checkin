@@ -228,7 +228,7 @@ describe("AdminEditHouseholdModal", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/household/lead",
-        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ participantId: 1 }) }),
+        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ personId: 1 }) }),
       ),
     );
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Lead removed." })));
@@ -275,7 +275,7 @@ describe("AdminEditHouseholdModal", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/household/lead",
-        expect.objectContaining({ method: "POST", body: JSON.stringify({ participantId: 2 }) }),
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ personId: 2 }) }),
       ),
     );
     await waitFor(() => expect(screen.queryByRole("button", { name: "Make lead" })).not.toBeInTheDocument());

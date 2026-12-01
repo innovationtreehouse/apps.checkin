@@ -219,7 +219,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
         expect(proc?.appliesToYear).toBe(liveYear);
     });
 
-    // fireProgram — the { programId, participantIds } branch at the route level.
+    // fireProgram — the { programId, personIds } branch at the route level.
     // Mirrors the fireMembership suite's structure: same global.fetch stand-in
     // and CHECKIN_ENV/creds wiring from the outer beforeAll, own Program/Person
     // fixtures, self-cleaning in this block's own afterAll.
@@ -252,14 +252,14 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
 
         it('400s when participantIds is empty', async () => {
             asSession();
-            const res = await POST(jsonReq({ programId, participantIds: [] }));
+            const res = await POST(jsonReq({ programId, personIds: [] }));
             expect(res.status).toBe(400);
         });
 
         it('404s when no PENDING participants match', async () => {
             asSession();
             // No ProgramParticipant row exists for personId yet -> nothing PENDING.
-            const res = await POST(jsonReq({ programId, participantIds: [personId] }));
+            const res = await POST(jsonReq({ programId, personIds: [personId] }));
             expect(res.status).toBe(404);
         });
 
@@ -269,7 +269,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
                 data: { programId, personId, status: 'PENDING', pendingSince: new Date() },
             });
 
-            const res = await POST(jsonReq({ programId, participantIds: [personId] }));
+            const res = await POST(jsonReq({ programId, personIds: [personId] }));
             expect(res.status).toBe(409);
 
             // Gate held: participant left PENDING, no webhook fired.
@@ -289,7 +289,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
                 data: { programId, personId, status: 'PENDING', pendingSince: new Date() },
             });
 
-            const res = await POST(jsonReq({ programId, participantIds: [personId] }));
+            const res = await POST(jsonReq({ programId, personIds: [personId] }));
             expect(res.status).toBe(200);
             const body = await res.json();
             expect(body).toEqual({ ok: true, participants: [{ personId, status: 'ACTIVE' }] });
@@ -312,8 +312,8 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
                 data: [personId, other.id].map((id) => ({ programId, personId: id, status: 'PENDING' as const, pendingSince: new Date() })),
             });
 
-            expect((await POST(jsonReq({ programId, participantIds: [personId] }))).status).toBe(200);
-            const res = await POST(jsonReq({ programId, participantIds: [other.id] }));
+            expect((await POST(jsonReq({ programId, personIds: [personId] }))).status).toBe(200);
+            const res = await POST(jsonReq({ programId, personIds: [other.id] }));
             expect(res.status).toBe(200);
             expect(await res.json()).toEqual({ ok: true, participants: [{ personId: other.id, status: 'ACTIVE' }] });
         });

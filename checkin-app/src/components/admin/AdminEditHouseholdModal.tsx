@@ -109,11 +109,11 @@ export function AdminEditHouseholdModal({
     setInitial(loaded);
   }
 
-  const handleRemoveLead = async (participantId: number) => {
+  const handleRemoveLead = async (personId: number) => {
     if (leadIds.length <= 1) return; // last-lead guard also enforced server-side
-    setRemovingLead(participantId);
+    setRemovingLead(personId);
     try {
-      await api(`/api/household/lead`, { method: "DELETE", body: JSON.stringify({ participantId }) });
+      await api(`/api/household/lead`, { method: "DELETE", body: JSON.stringify({ personId }) });
       showSuccess("Lead removed.");
       await reload();
     } catch (e) {
@@ -123,11 +123,11 @@ export function AdminEditHouseholdModal({
     }
   };
 
-  const handleMakeLead = async (participantId: number) => {
+  const handleMakeLead = async (personId: number) => {
     if (leadIds.length >= MAX_HOUSEHOLD_LEADS) return; // cap also enforced server-side
-    setPromotingLead(participantId);
+    setPromotingLead(personId);
     try {
-      await api(`/api/household/lead`, { method: "POST", body: JSON.stringify({ participantId }) });
+      await api(`/api/household/lead`, { method: "POST", body: JSON.stringify({ personId }) });
       showSuccess("Lead added.");
       await reload();
     } catch (e) {

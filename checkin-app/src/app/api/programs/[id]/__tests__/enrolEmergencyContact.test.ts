@@ -107,7 +107,7 @@ beforeEach(() => {
 describe("POST /api/programs/[id]/participants", () => {
     it("refuses a family with no valid emergency contact and claims nothing", async () => {
         db.emergencyContact.count.mockResolvedValue(0);
-        const res = await enrol(post({ participantId: CHILD }), params);
+        const res = await enrol(post({ personId: CHILD }), params);
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe(NO_EMERGENCY_CONTACT_TO_ENROL);
         expect(db.emergencyContact.count).toHaveBeenCalledWith({ where: expect.objectContaining({ householdId: HOUSEHOLD }) });
@@ -118,7 +118,7 @@ describe("POST /api/programs/[id]/participants", () => {
 
     it("enrols a family with a valid emergency contact", async () => {
         db.emergencyContact.count.mockResolvedValue(1);
-        const res = await enrol(post({ participantId: CHILD }), params);
+        const res = await enrol(post({ personId: CHILD }), params);
         expect(res.status).toBe(200);
         expect(db.programParticipant.create).toHaveBeenCalledTimes(1);
     });
@@ -126,7 +126,7 @@ describe("POST /api/programs/[id]/participants", () => {
     it("lets staff add a participant from the roster with no emergency contact", async () => {
         mockSession.user = BOARD;
         db.emergencyContact.count.mockResolvedValue(0);
-        const res = await enrol(post({ participantId: CHILD, override: true }), params);
+        const res = await enrol(post({ personId: CHILD, override: true }), params);
         expect(res.status).toBe(200);
         expect(db.programParticipant.create).toHaveBeenCalledTimes(1);
         expect(db.emergencyContact.count).not.toHaveBeenCalled();
@@ -143,7 +143,7 @@ describe("POST /api/programs/[id]/request-payment-plan", () => {
 
     it("refuses a family with no valid emergency contact and holds no seat", async () => {
         db.emergencyContact.count.mockResolvedValue(0);
-        const res = await requestPlan(post({ participantId: CHILD, kind: "SCHOLARSHIP" }), params);
+        const res = await requestPlan(post({ personId: CHILD, kind: "SCHOLARSHIP" }), params);
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe(NO_EMERGENCY_CONTACT_TO_ENROL);
         expect(db.programParticipant.updateMany).not.toHaveBeenCalled();
@@ -152,7 +152,7 @@ describe("POST /api/programs/[id]/request-payment-plan", () => {
 
     it("takes the request for a family with a valid emergency contact", async () => {
         db.emergencyContact.count.mockResolvedValue(1);
-        const res = await requestPlan(post({ participantId: CHILD, kind: "SCHOLARSHIP" }), params);
+        const res = await requestPlan(post({ personId: CHILD, kind: "SCHOLARSHIP" }), params);
         expect(res.status).toBe(200);
         expect(db.programParticipant.updateMany).toHaveBeenCalled();
     });
@@ -160,7 +160,7 @@ describe("POST /api/programs/[id]/request-payment-plan", () => {
     it("lets staff outside the household request one with no emergency contact", async () => {
         mockSession.user = BOARD;
         db.emergencyContact.count.mockResolvedValue(0);
-        const res = await requestPlan(post({ participantId: CHILD, kind: "SCHOLARSHIP" }), params);
+        const res = await requestPlan(post({ personId: CHILD, kind: "SCHOLARSHIP" }), params);
         expect(res.status).toBe(200);
         expect(db.programParticipant.updateMany).toHaveBeenCalled();
         expect(db.emergencyContact.count).not.toHaveBeenCalled();
@@ -170,7 +170,7 @@ describe("POST /api/programs/[id]/request-payment-plan", () => {
         mockSession.user = BOARD;
         (hasHouseholdConflict as jest.Mock).mockResolvedValueOnce(true);
         db.emergencyContact.count.mockResolvedValue(0);
-        const res = await requestPlan(post({ participantId: CHILD, kind: "SCHOLARSHIP" }), params);
+        const res = await requestPlan(post({ personId: CHILD, kind: "SCHOLARSHIP" }), params);
         expect(res.status).toBe(400);
         expect(db.programParticipant.updateMany).not.toHaveBeenCalled();
     });
@@ -179,7 +179,7 @@ describe("POST /api/programs/[id]/request-payment-plan", () => {
 describe("POST /api/programs/[id]/discount-code", () => {
     it("refuses a family with no valid emergency contact and signs no checkout", async () => {
         db.emergencyContact.count.mockResolvedValue(0);
-        const res = await discountCode(post({ participantIds: [CHILD] }), params);
+        const res = await discountCode(post({ personIds: [CHILD] }), params);
         expect(res.status).toBe(400);
         const body = await res.json();
         expect(body.error).toBe(NO_EMERGENCY_CONTACT_TO_ENROL);
@@ -188,7 +188,7 @@ describe("POST /api/programs/[id]/discount-code", () => {
 
     it("signs the checkout for a family with a valid emergency contact", async () => {
         db.emergencyContact.count.mockResolvedValue(1);
-        const res = await discountCode(post({ participantIds: [CHILD] }), params);
+        const res = await discountCode(post({ personIds: [CHILD] }), params);
         expect(res.status).toBe(200);
         expect((await res.json()).signature).toEqual(expect.any(String));
     });
@@ -210,7 +210,7 @@ describe("a household lead who isn't a known adult", () => {
     ])("refuses to enroll a child for a lead of %s", async (_label, lead, message) => {
         db.programParticipant.findUnique.mockResolvedValue(null);
         db.person.findFirst.mockResolvedValue(lead);
-        const res = await enrol(post({ participantId: CHILD }), params);
+        const res = await enrol(post({ personId: CHILD }), params);
         expect(res.status).toBe(403);
         expect((await res.json()).error).toMatch(message);
         expect(db.programParticipant.create).not.toHaveBeenCalled();
@@ -221,7 +221,7 @@ describe("a household lead who isn't a known adult", () => {
         ["a youth", { dateOfBirth: new Date("2012-01-01"), isDeclaredAdult: false }, /under 18/],
     ])("refuses a payment-plan request from a lead of %s", async (_label, lead, message) => {
         db.person.findFirst.mockResolvedValue(lead);
-        const res = await requestPlan(post({ participantId: CHILD, kind: "SCHOLARSHIP" }), params);
+        const res = await requestPlan(post({ personId: CHILD, kind: "SCHOLARSHIP" }), params);
         expect(res.status).toBe(403);
         expect((await res.json()).error).toMatch(message);
         expect(db.programParticipant.updateMany).not.toHaveBeenCalled();
@@ -239,7 +239,7 @@ describe("a household with no adult lead", () => {
 
     it("refuses its youth lead enrolling a child", async () => {
         db.person.findFirst.mockResolvedValue(YOUTH_LEAD);
-        const res = await enrol(post({ participantId: CHILD }), params);
+        const res = await enrol(post({ personId: CHILD }), params);
         expect(res.status).toBe(403);
         expect((await res.json()).error).toBe(NO_ADULT_LEAD_REFUSAL);
         expect(db.programParticipant.create).not.toHaveBeenCalled();
@@ -248,7 +248,7 @@ describe("a household with no adult lead", () => {
     it("refuses a member enrolling themselves", async () => {
         db.person.findUnique.mockResolvedValue({ dateOfBirth: new Date("1990-01-01"), isDeclaredAdult: false, householdId: HOUSEHOLD });
         db.person.findFirst.mockResolvedValue(null);
-        const res = await enrol(post({ participantId: LEAD.id }), params);
+        const res = await enrol(post({ personId: LEAD.id }), params);
         expect(res.status).toBe(403);
         expect((await res.json()).error).toBe(NO_ADULT_LEAD_REFUSAL);
         expect(db.programParticipant.create).not.toHaveBeenCalled();
@@ -257,7 +257,7 @@ describe("a household with no adult lead", () => {
     it("asks a lead with no age on file for theirs", async () => {
         db.person.findMany.mockResolvedValue([{ householdId: HOUSEHOLD, dateOfBirth: null, isDeclaredAdult: false }]);
         db.person.findFirst.mockResolvedValue({ id: LEAD.id, dateOfBirth: null, isDeclaredAdult: false });
-        const res = await enrol(post({ participantId: CHILD }), params);
+        const res = await enrol(post({ personId: CHILD }), params);
         expect(res.status).toBe(403);
         expect((await res.json()).error).toMatch(/Add your date of birth/);
         expect(db.programParticipant.create).not.toHaveBeenCalled();
@@ -266,7 +266,7 @@ describe("a household with no adult lead", () => {
     it("asks a member with no age on file enrolling themselves for theirs", async () => {
         db.person.findUnique.mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: false, householdId: HOUSEHOLD });
         db.person.findFirst.mockResolvedValue(null);
-        const res = await enrol(post({ participantId: LEAD.id }), params);
+        const res = await enrol(post({ personId: LEAD.id }), params);
         expect(res.status).toBe(403);
         expect((await res.json()).error).toMatch(/Add your date of birth/);
         expect(db.programParticipant.create).not.toHaveBeenCalled();
@@ -275,7 +275,7 @@ describe("a household with no adult lead", () => {
     it("leaves the Board's enrollment from outside the household unchanged", async () => {
         mockSession.user = BOARD;
         db.person.findFirst.mockResolvedValue(null);
-        const res = await enrol(post({ participantId: CHILD }), params);
+        const res = await enrol(post({ personId: CHILD }), params);
         expect(res.status).toBe(200);
         expect(db.programParticipant.create).toHaveBeenCalledTimes(1);
     });
@@ -290,7 +290,7 @@ describe("a household with an adult lead", () => {
     ])("enrolls a child when its lead is %s", async (_label, age) => {
         db.person.findMany.mockResolvedValue([{ householdId: HOUSEHOLD, ...age }]);
         db.person.findFirst.mockResolvedValue({ id: LEAD.id, ...age });
-        const res = await enrol(post({ participantId: CHILD }), params);
+        const res = await enrol(post({ personId: CHILD }), params);
         expect(res.status).toBe(200);
         expect(db.programParticipant.create).toHaveBeenCalledTimes(1);
     });

@@ -270,7 +270,7 @@ def load_enrollments(api, doc, actor):
         for ref in e["attendees"]:
             part_id = ref if isinstance(ref, int) else _participant_id_by_ref(api, ref)
             r = api.post_json(f"/api/programs/{pid}/participants",
-                              {"participantId": part_id, "override": True}, soft=True)
+                              {"personId": part_id, "override": True}, soft=True)
             if r.get("error") and "already enrolled" not in r["error"]:
                 print(f"    {ref}: {r['error']}")
             else:
