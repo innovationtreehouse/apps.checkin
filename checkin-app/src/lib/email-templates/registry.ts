@@ -63,6 +63,15 @@ export const REGISTRY = {
             + "Thank you again for your commitment to teaching and fostering community with this upcoming program,\n\n"
             + "Sincerely,\nInnovation Treehouse",
     },
+    "program.leaderRemoved": {
+        allowedTokens: { name: text, programName: text },
+        sampleCtx: { name: "Alex Rivera", programName: "Robotics Club" },
+        defaultSubject: "You no longer lead {{programName}}",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are no longer the leader of the Innovation Treehouse program {{programName}}.\n\n"
+            + "Thank you for your commitment to teaching and fostering community with this program,\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
     "program.announced": {
         allowedTokens: { name: text, programName: text },
         sampleCtx: { name: "Alex Rivera", programName: "Robotics Club" },

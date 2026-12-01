@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth, getOptionalSessionUser } from "@/lib/auth";
 import prisma from "@/lib/prisma";
-import { sendNotification } from "@/lib/notifications";
+import { notifyLeaderChange } from "@/lib/notifications";
 import { createClaimantProduct, createShopifySingleVariantProgram, programProductHandle } from "@/lib/shopify/products";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { adjustProgramInventory } from "@/lib/shopify/stock";
@@ -372,9 +372,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
             }
         }
 
-        if (newProgram.leadMentorId) {
-            await sendNotification(newProgram.leadMentorId, 'PROGRAM_ASSIGNMENT', { programName: newProgram.name, programId: newProgram.id });
-        }
+        await notifyLeaderChange(newProgram, null, newProgram.leadMentorId);
 
         // A new capped variant starts sold out (0 available); lift it to capacity.
         const stockOk = !shopifyData || await adjustProgramInventory(newProgram, maxPart, "initial-stock", { inRequest: true });

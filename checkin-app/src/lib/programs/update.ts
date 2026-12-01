@@ -1,6 +1,7 @@
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { maybeAnnounceOnOpen } from "@/lib/programAnnounce";
+import { notifyLeaderChange } from "@/lib/notifications";
 import { adjustProgramInventory, setProgramInventory, STOCK_BOOKKEEPING_RESET, syncProgramPrice } from "@/lib/shopify/stock";
 import { dollarsToCentsOrNull } from "@checkin/money";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
@@ -515,6 +516,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         ? "Sale reopened. The public store product stays hidden: re-list it in Shopify by hand if it should sell again."
         : undefined;
     if (newLeader !== null) await openPersonAgreementOnEngage(newLeader);
+    await notifyLeaderChange(updatedProgram, before.leadMentorId, updatedProgram.leadMentorId);
     return { ok: true, program: updatedProgram, warning, notice };
 }
 

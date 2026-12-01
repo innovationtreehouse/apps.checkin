@@ -18,7 +18,8 @@ import {
 
 export type NotificationEvent =
     | 'PROGRAM_ENROLLMENT'
-    | 'PROGRAM_ASSIGNMENT';
+    | 'PROGRAM_ASSIGNMENT'
+    | 'PROGRAM_LEADER_REMOVED';
 
 /**
  * @returns true if delivery succeeded or there was nothing to send (don't retry),
@@ -47,6 +48,12 @@ export async function sendNotification(userId: number, eventType: NotificationEv
                 programName: String(payload.programName),
             });
         }
+        if (eventType === 'PROGRAM_LEADER_REMOVED') {
+            return await sendTemplated('program.leaderRemoved', user.email, {
+                name: user.name ?? '',
+                programName: String(payload.programName ?? 'your program'),
+            });
+        }
         return await sendTemplated('program.assignment', user.email, {
             programName: String(payload.programName ?? 'your program'),
             actionLink: `${config.baseUrl()}/program-ops/programs/${payload.programId}`,
@@ -56,6 +63,20 @@ export async function sendNotification(userId: number, eventType: NotificationEv
         console.error("Failed to sequence notification:", error);
         return false;
     }
+}
+
+/** Tells a program's new leader they lead it, with its link, and its previous leader that they no longer do. */
+export async function notifyLeaderChange(
+    program: { id: number; name: string },
+    previousLeaderId: number | null,
+    newLeaderId: number | null,
+): Promise<void> {
+    if (previousLeaderId === newLeaderId) return;
+    const payload = { programName: program.name, programId: program.id };
+    await Promise.all([
+        newLeaderId !== null && sendNotification(newLeaderId, 'PROGRAM_ASSIGNMENT', payload),
+        previousLeaderId !== null && sendNotification(previousLeaderId, 'PROGRAM_LEADER_REMOVED', payload),
+    ]);
 }
 
 /**

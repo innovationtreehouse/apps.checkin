@@ -15,7 +15,7 @@ import { updateProgram } from '@/lib/programs/update';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn().mockResolvedValue(true) }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn().mockResolvedValue(true), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
 
 const TAG = 'cap-phase-lock-test';
 const board = { id: 0, isSysadmin: false, isBoardMember: true };
