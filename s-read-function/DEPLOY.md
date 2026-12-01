@@ -95,6 +95,12 @@ records by it. Unset means 6 (June 30, so a November 15 deadline), which is the
 org's year end today, so neither task needs it set now. A value outside 1–12
 stops the task at startup.
 
+Do not change it for a fiscal year change on its own. Both tasks date every
+record, past ones included, by the month set now, so a new month moves every
+existing deadline: under June a receipt dated 2019-07-10 is deleted on
+2027-11-16, under July on 2026-12-16, eleven months sooner. A year-end change
+first needs a code change that dates records from before it by the old month.
+
 ## 5. First deploy (workflow, `migrate-and-code`)
 
 One-time prep: set the repo variable `S_READ_NETWORK_CONFIG` (Settings →
