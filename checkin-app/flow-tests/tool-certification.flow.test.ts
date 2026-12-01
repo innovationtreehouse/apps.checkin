@@ -71,7 +71,7 @@ describe("flow: certify a member on a tool", () => {
         // A target outside any active member household is refused, and keeps their level.
         const outsider = await certify(certifier, nonCertifier.personaId, tableSaw, "BASIC");
         expect(outsider.status).toBe(403);
-        expect(outsider.json.error).toMatch(/target must belong to an active member family/);
+        expect(outsider.json.error).toMatch(/target must belong to an active Treehouse Member household/);
         expect(await levelOn(nonCertifier, tableSaw)).toBe("CERTIFIED");
 
         // The refusals left the member uncertified.

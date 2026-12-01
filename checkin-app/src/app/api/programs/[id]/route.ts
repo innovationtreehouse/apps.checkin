@@ -226,7 +226,7 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
     if (program.orgMemberOnly && !program.publiclyVisible && !isPrivileged) {
         if (!sessionUser) throw notFound('Program not found');
         const membershipFeeSettled = await isMembershipFeeSettled(sessionUser.id);
-        if (!membershipFeeSettled) throw forbidden('Forbidden: Member-Only Program');
+        if (!membershipFeeSettled) throw forbidden('Forbidden: Treehouse Members-only program');
     }
 
     // Anonymous and non-enrolled callers get the catalog fields and counts only.

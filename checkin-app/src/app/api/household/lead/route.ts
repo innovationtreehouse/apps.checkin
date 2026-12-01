@@ -51,7 +51,7 @@ export const POST = withAuth(
             const isPrivileged = !!user?.isSysadmin || !!user?.isBoardMember;
             const isLeadOfTarget = !!user?.isHouseholdLead && user.householdId === targetHouseholdId;
             if (!isPrivileged && !isLeadOfTarget) {
-                return apiError("Only household leads, board members, or sysadmins can promote members", 403);
+                return apiError("Only household leads, board members, or sysadmins can promote household members", 403);
             }
 
             // A lead promotes within their own household; the board and sysadmin path
@@ -85,12 +85,12 @@ export const POST = withAuth(
             });
 
             if (!created) {
-                return NextResponse.json({ message: "Member is already a lead" }, { status: 200 });
+                return NextResponse.json({ message: "This household member is already a lead" }, { status: 200 });
             }
             // A lead who already holds a current check can qualify the household's waiting application.
             await settleAfterEvent(targetHouseholdId, "lead promotion", {}, { personId });
 
-            return NextResponse.json({ lead: newLead, message: "Member promoted to lead successfully." }, { status: 200 });
+            return NextResponse.json({ lead: newLead, message: "Household member promoted to lead successfully." }, { status: 200 });
 
         } catch (error: unknown) {
             if (error instanceof SelfGrantLeadError) {
@@ -141,7 +141,7 @@ export const DELETE = withAuth(
             }
             const targetHouseholdId = targetMember.householdId;
             if (!targetHouseholdId) {
-                return apiError("Member has no household", 400);
+                return apiError("This person has no household", 400);
             }
 
             // Board members and sysadmins can remove a lead from ANY household — the
@@ -173,7 +173,7 @@ export const DELETE = withAuth(
                 if (result.reason === "last_lead") {
                     return apiError("Cannot remove the last lead of a household.", 400);
                 }
-                return apiError("Member is not a lead", 400);
+                return apiError("This household member is not a lead", 400);
             }
 
             return NextResponse.json({ message: "Lead removed successfully." }, { status: 200 });

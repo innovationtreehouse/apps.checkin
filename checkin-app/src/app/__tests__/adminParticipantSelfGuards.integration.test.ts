@@ -201,7 +201,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
             actAs(sysadminId, { isSysadmin: true });
             const res = await LEAD_POST(jsonReq('POST', { personId: lead.id }));
             expect(res.status).toBe(200);
-            expect((await res.json()).message).toBe('Member is already a lead');
+            expect((await res.json()).message).toBe('This household member is already a lead');
             expect(await prisma.paymentException.count({ where: { kind: 'DENIED_HOUSEHOLD_ACTIVITY', personId: lead.id } })).toBe(alertsBefore);
         });
 

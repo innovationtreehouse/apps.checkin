@@ -169,7 +169,7 @@ describe("HouseholdPage", () => {
     mockRoutes();
     renderWithProviders(<HouseholdPage />);
 
-    expect(await screen.findByText("✓ Member since 2024")).toBeInTheDocument();
+    expect(await screen.findByText("✓ Treehouse Member since 2024")).toBeInTheDocument();
   });
 
   it("loads and renders household members", async () => {
@@ -291,7 +291,7 @@ describe("HouseholdPage", () => {
     renderWithProviders(<HouseholdPage />);
     await screen.findByRole("heading", { name: "Smith Household", level: 1 });
 
-    expect(screen.getByText("Your household isn't a member yet.")).toBeInTheDocument();
+    expect(screen.getByText("Your household isn't a Treehouse Member yet.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Join the Treehouse!" }));
     expect(router.push).toHaveBeenCalledWith("/membership");
   });
@@ -302,7 +302,7 @@ describe("HouseholdPage", () => {
     renderWithProviders(<HouseholdPage />);
     await screen.findByRole("heading", { name: "Smith Household", level: 1 });
 
-    expect(screen.getByText("Your household isn't a member.")).toBeInTheDocument();
+    expect(screen.getByText("Your household isn't a Treehouse Member.")).toBeInTheDocument();
     expect(screen.queryByText("Renew your membership now!")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Join the Treehouse!" }));
     expect(router.push).toHaveBeenCalledWith("/membership");
@@ -318,7 +318,7 @@ describe("HouseholdPage", () => {
     await screen.findByRole("heading", { name: "Smith Household", level: 1 });
 
     expect(await screen.findByText("Renew your membership now!")).toBeInTheDocument();
-    expect(screen.queryByText("Your household isn't a member.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Your household isn't a Treehouse Member.")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Renew!" }));
     expect(router.push).toHaveBeenCalledWith("/membership");
   });

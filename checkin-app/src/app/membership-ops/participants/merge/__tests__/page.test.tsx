@@ -95,14 +95,14 @@ describe("membership-ops/participants/merge page", () => {
     fireEvent.change(screen.getAllByPlaceholderText("Search by name, email, or ID...")[0], { target: { value: "Alice" } });
 
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "merge-search-Participant 1", color: "red", autoClose: false }),
+      expect.objectContaining({ id: "merge-search-Person 1", color: "red", autoClose: false }),
     ));
     expect(screen.queryByText("Alice Adams", { exact: false })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Retry search" }));
 
     expect(await screen.findByText("Alice Adams", { exact: false })).toBeInTheDocument();
-    await waitFor(() => expect(notifications.hide).toHaveBeenCalledWith("merge-search-Participant 1"));
+    await waitFor(() => expect(notifications.hide).toHaveBeenCalledWith("merge-search-Person 1"));
     expect(screen.queryByRole("button", { name: "Retry search" })).not.toBeInTheDocument();
   });
 
@@ -177,7 +177,7 @@ describe("membership-ops/participants/merge page", () => {
     );
     expect(await screen.findByText("Merge Successful!")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Back to Participants" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to People" }));
     expect(router.push).toHaveBeenCalledWith("/membership-ops/participants");
   });
 
@@ -242,9 +242,9 @@ describe("membership-ops/participants/merge page", () => {
       renderWithProviders(<MergeParticipants />);
 
       await selectBoth();
-      expect(screen.getByText("Analyzing participants...")).toBeInTheDocument();
+      expect(screen.getByText("Analyzing people...")).toBeInTheDocument();
       changeSecondPerson();
-      expect(screen.queryByText("Analyzing participants...")).not.toBeInTheDocument();
+      expect(screen.queryByText("Analyzing people...")).not.toBeInTheDocument();
 
       await act(async () => { release(); });
 

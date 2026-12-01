@@ -147,7 +147,7 @@ export default function ParticipantEventsDashboard() {
                     {rows.map((member) => (
                       <div key={member.participant.id}>
                         {labelMembers ? (
-                          <Badge variant="light" mb={4}>{member.participant.name ?? 'Member'}</Badge>
+                          <Badge variant="light" mb={4}>{member.participant.name ?? 'Household member'}</Badge>
                         ) : (
                           <Text size="sm" c="dimmed" mb={4}>RSVP Status:</Text>
                         )}

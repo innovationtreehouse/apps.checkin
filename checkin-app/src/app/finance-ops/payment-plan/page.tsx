@@ -205,7 +205,7 @@ export default function PendingParticipantsPage() {
     {
       header: 'Membership',
       render: (req) => (
-        <Text size="sm">{req.person.household?.orgMembership?.status === 'ACTIVE' ? 'Member' : 'Non-member'}</Text>
+        <Text size="sm">{req.person.household?.orgMembership?.status === 'ACTIVE' ? 'Treehouse Member' : 'Not a Treehouse Member'}</Text>
       ),
     },
     {

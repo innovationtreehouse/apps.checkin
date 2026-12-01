@@ -49,7 +49,7 @@ describe("membership page", () => {
     mockFetchJson({ "/api/membership": state({ membershipStatus: "ACTIVE" }) });
     renderWithProviders(<MembershipPage />);
 
-    expect(await screen.findByText("You're a member 🎉", { exact: false })).toBeInTheDocument();
+    expect(await screen.findByText("You're a Treehouse Member 🎉", { exact: false })).toBeInTheDocument();
   });
 
   it("starts an application from the become-a-member card", async () => {
@@ -334,7 +334,7 @@ describe("membership page", () => {
     });
     renderWithProviders(<MembershipPage />);
     await screen.findByText("Renew your membership");
-    expect(screen.queryByText("You're a member 🎉", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByText("You're a Treehouse Member 🎉", { exact: false })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Renew" }));
 
@@ -569,7 +569,7 @@ describe("membership page", () => {
     renderWithProviders(<MembershipPage />);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(screen.queryByText("Become a member")).not.toBeInTheDocument();
+    expect(screen.queryByText("Become a Treehouse Member")).not.toBeInTheDocument();
   });
 
   // ── Return from Zoho signing (?signed=1 / ?declined=1) ──────────────────────
@@ -1470,7 +1470,7 @@ describe("Background checks panel", () => {
     mockFetchJson({ "/api/membership/check-started": { rows }, "/api/membership": memberState(null) });
     renderWithProviders(<MembershipPage />);
 
-    await screen.findByText("You're a member 🎉", { exact: false });
+    await screen.findByText("You're a Treehouse Member 🎉", { exact: false });
     expect(screen.queryByRole("heading", { name: "Background checks" })).not.toBeInTheDocument();
   });
 
@@ -1530,11 +1530,11 @@ describe("failed load", () => {
     renderWithProviders(<MembershipPage />);
 
     await settleAfter("/api/membership");
-    expect(screen.queryByText("Become a member")).not.toBeInTheDocument();
+    expect(screen.queryByText("Become a Treehouse Member")).not.toBeInTheDocument();
     expect(await screen.findByText("Couldn't load your membership")).toBeInTheDocument();
 
     mockFetchJson({ "/api/membership": state({ membershipStatus: "ACTIVE" }) });
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("You're a member 🎉", { exact: false })).toBeInTheDocument();
+    expect(await screen.findByText("You're a Treehouse Member 🎉", { exact: false })).toBeInTheDocument();
   });
 });

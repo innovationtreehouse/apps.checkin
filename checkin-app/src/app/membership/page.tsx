@@ -115,12 +115,12 @@ export default function MembershipPage() {
           </Card>
         ) : isActive ? (
           <Card withBorder radius="md" padding="xl">
-            <Title order={2}>You&apos;re a member 🎉</Title>
+            <Title order={2}>You&apos;re a Treehouse Member 🎉</Title>
             <Text c="dimmed" mt="sm">Your household membership is active. Thank you for being part of the Treehouse!</Text>
           </Card>
         ) : (
           <Card withBorder radius="md" padding="xl" maw={640}>
-            <Title order={2}>Become a member</Title>
+            <Title order={2}>Become a Treehouse Member</Title>
             <Text c="dimmed" my="md">
               Membership is for your whole household. We&apos;ll collect some information about your
               family, then walk you through signing a contract, a background check, and payment. You
@@ -152,7 +152,7 @@ export default function MembershipPage() {
             background check is only needed if your previous one has expired.
           </Text>
           <Text c="dimmed" mb="md">
-            Did anything change — new members, address, phone, or email?{" "}
+            Did anything change — new household members, address, phone, or email?{" "}
             <Anchor component={Link} href="/my-household">Update your household details first</Anchor>.
           </Text>
           <Button disabled={saving} loading={saving} onClick={renew}>Renew now</Button>

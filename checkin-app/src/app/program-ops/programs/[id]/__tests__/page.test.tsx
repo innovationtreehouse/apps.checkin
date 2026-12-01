@@ -308,7 +308,7 @@ describe("ProgramDetailsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
     expect(screen.getByRole("button", { name: "Save Settings" })).toBeDisabled();
 
-    const mentorSearchInput = screen.getByPlaceholderText("Search Adult Members...");
+    const mentorSearchInput = screen.getByPlaceholderText("Search adults...");
     fireEvent.change(mentorSearchInput, { target: { value: "Andy" } });
     fireEvent.click(await screen.findByText("Andy Adult"));
     expect(screen.getByRole("button", { name: "Save Settings" })).toBeEnabled();

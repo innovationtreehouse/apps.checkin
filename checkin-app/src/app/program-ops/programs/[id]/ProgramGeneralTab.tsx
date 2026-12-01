@@ -195,7 +195,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
               <Group gap="sm" align="flex-start" wrap="nowrap">
                 <Box style={{ flex: 1 }}>
                   <EntityPicker<ParticipantOption>
-                    placeholder="Search Adult Members..."
+                    placeholder="Search adults..."
                     selectedId={leadMentorIdInput || null}
                     selectedLabel={mentorSearch}
                     search={searchAdults}
@@ -261,8 +261,8 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
         <Checkbox
           checked={announceOnOpen}
           onChange={e => setAnnounceOnOpen(e.currentTarget.checked)}
-          label="Announce to members when enrollment opens"
-          description="Off by default. When on, reaching Upcoming + Open emails members whose membership covers this program's membership year (once)."
+          label="Announce to Treehouse Members when enrollment opens"
+          description="Off by default. When on, reaching Upcoming + Open emails Treehouse Members whose membership covers this program's membership year (once)."
         />
 
         <SimpleGrid cols={{ base: 1, sm: 2 }}>

@@ -44,7 +44,7 @@ export default function MembershipStatusAlert({ orgMembership, renewalDue, valid
       <Alert mb="lg">
         <Group gap="xs" wrap="wrap">
           {/* memberSince is a calendar date at UTC midnight — getUTCFullYear, or a Jan 1 start reads as the prior year. */}
-          <Text fw={600}>✓ Member{orgMembership.memberSince ? ` since ${new Date(orgMembership.memberSince).getUTCFullYear()}` : ''}</Text>
+          <Text fw={600}>✓ Treehouse Member{orgMembership.memberSince ? ` since ${new Date(orgMembership.memberSince).getUTCFullYear()}` : ''}</Text>
           {validUntil && <Text c="dimmed">Valid through {formatDateOnly(validUntil, DATE_FORMAT)}</Text>}
           {orgMembership.isVolunteerFamily && <Badge variant="light">Volunteer-only family</Badge>}
         </Group>
@@ -55,7 +55,7 @@ export default function MembershipStatusAlert({ orgMembership, renewalDue, valid
   return (
     <Alert color="blue" mb="lg">
       <Group justify="space-between" align="center" wrap="wrap">
-        <Text c="dimmed">{orgMembership?.status === 'REVOKED' ? "Your household isn't a member." : "Your household isn't a member yet."}</Text>
+        <Text c="dimmed">{orgMembership?.status === 'REVOKED' ? "Your household isn't a Treehouse Member." : "Your household isn't a Treehouse Member yet."}</Text>
         {viewerIsLead && <Button size="xs" fz={15} onClick={() => router.push('/membership')}>Join the Treehouse!</Button>}
       </Group>
     </Alert>

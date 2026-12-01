@@ -93,7 +93,7 @@ export default function ManualAttendance() {
         <Text c="dimmed" mb="lg">
           Forgot to scan your badge? You can self-correct your time record here. If you are
           in the building now, badge at the kiosk instead.
-          {members.length > 1 && " As a household lead you can also record a visit for another member of your household."}
+          {members.length > 1 && " As a household lead you can also record a visit for another household member."}
         </Text>
 
         {household.error && <LoadError what="your household" message={household.error} onRetry={household.reload} />}

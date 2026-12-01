@@ -84,12 +84,12 @@ export default function EmergencyContactsPage() {
       <Card withBorder radius="md" padding="lg">
         <Text c="dimmed">
           Directory of primary guardians and emergency contacts across all active accounts.
-          Households with members physically present are pinned to the top.
+          Households with household members physically present are pinned to the top.
         </Text>
         <TextInput
           mt="md"
           size="md"
-          placeholder="Search by Household Name, Parent Name, Member Name, or ID..."
+          placeholder="Search by Household Name, Parent Name, Household Member Name, or ID..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.currentTarget.value)}
         />
@@ -118,7 +118,7 @@ export default function EmergencyContactsPage() {
                   <List size="sm">
                     {h.householdMembers.map((p) => (
                       <List.Item key={p.id}>
-                        {p.name || `Member #${p.id}`}
+                        {p.name || `Person #${p.id}`}
                         {p.isPresent && <Text component="span" c="green" size="sm"> ● (Checked In)</Text>}
                       </List.Item>
                     ))}

@@ -139,10 +139,10 @@ export const POST = withAuth({}, async (req, auth) => {
         // Both actor and target must belong to an active member family.
         // Sysadmin/board are exempt from the actor check (system-level role).
         if (!isSysAdminOrBoard && !(await isActiveOrgMember(currentUserId))) {
-            return apiError("Forbidden: certifier must belong to an active member family", 403);
+            return apiError("Forbidden: certifier must belong to an active Treehouse Member household", 403);
         }
         if (!(await isActiveOrgMember(pId))) {
-            return apiError("Forbidden: target must belong to an active member family", 403);
+            return apiError("Forbidden: target must belong to an active Treehouse Member household", 403);
         }
 
         const outcome = await prisma.$transaction(async (tx): Promise<CertWrite> => {
