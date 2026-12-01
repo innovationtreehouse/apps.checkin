@@ -166,6 +166,13 @@ describe('receipt runtime: mail intake bindings', () => {
         expect(boundConfig().rawMailRetentionDays).toBe(days);
     });
 
+    it('dates record retention by the FISCAL_YEAR_END_MONTH env value, June when unset', () => {
+        delete process.env.FISCAL_YEAR_END_MONTH;
+        expect(boundConfig().fiscalYearEndMonth).toBe(6);
+        process.env.FISCAL_YEAR_END_MONTH = '12';
+        expect(boundConfig().fiscalYearEndMonth).toBe(12);
+    });
+
     it('attributes mail only to the exact sign-in email, never a pattern-like near match', async () => {
         prisma.person.findMany = jest.fn().mockResolvedValue([person({ email: 'pat_x@example.org' })]);
         expect(await boundConfig().people?.submitterByEmail('patax@example.org')).toBeNull();

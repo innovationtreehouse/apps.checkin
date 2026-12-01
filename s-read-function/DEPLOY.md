@@ -87,6 +87,14 @@ container-safe: prisma resolves the URL from `process.env`; a package-local
 
 Set both (they're `TODO` placeholders in `live/mgmt/main.tf`), `terraform apply`.
 
+`FISCAL_YEAR_END_MONTH` (optional) is the month, 1–12, whose last day ends the
+org's fiscal year. Record retention counts from each fiscal year's Form 990
+deadline, the 15th day of the 5th month after the year ends. Set it to the same
+value on the s-read task and on the checkin app's task: each deletes its own
+records by it. Unset means 6 (June 30, so a November 15 deadline), which is the
+org's year end today, so neither task needs it set now. A value outside 1–12
+stops the task at startup.
+
 ## 5. First deploy (workflow, `migrate-and-code`)
 
 One-time prep: set the repo variable `S_READ_NETWORK_CONFIG` (Settings →

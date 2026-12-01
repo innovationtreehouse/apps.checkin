@@ -373,6 +373,8 @@ export interface ReceiptConfig {
   mailbox?: MailboxReader;
   /** Days the store keeps a captured message's raw copy (its `mail-raw/` lifecycle rule), set per environment. */
   rawMailRetentionDays: number;
+  /** The month (1–12) whose last day ends the fiscal year, which dates each record's Form 990 deadline. */
+  fiscalYearEndMonth: number;
   /** Unset means acknowledgements wait unsent. */
   replies?: ReceiptReplies;
   /** Unset means outcome emails wait unsent. */
