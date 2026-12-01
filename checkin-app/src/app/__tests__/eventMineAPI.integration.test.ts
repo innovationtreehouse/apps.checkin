@@ -258,7 +258,7 @@ describe('My Events API Integration Tests', () => {
             const data = await res.json();
             expect(data.length).toBe(1);
             expect(data[0].name).toBe('Mine Test Event Upcoming 3');
-            expect(data[0].isLead).toBe(true);
+            expect(data[0].isProgramLeader).toBe(true);
             expect(data[0].isVolunteer).toBe(false);
         });
 

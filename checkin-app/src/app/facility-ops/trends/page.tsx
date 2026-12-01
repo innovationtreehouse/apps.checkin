@@ -13,9 +13,9 @@ type PeriodType = "week" | "month" | "quarter" | "year";
 interface TrendBucket {
   label: string;
   periodStart: string;
-  uniqueVolunteers: number;
+  uniqueNotEnrolled: number;
   uniqueParticipants: number;
-  totalVolunteerHours: number;
+  totalNotEnrolledHours: number;
   totalParticipantHours: number;
   structuredHours: number;
   unstructuredHours: number;
@@ -29,7 +29,7 @@ interface ProgramOption {
 
 // Hours-only breakdown (see bySource on the route's TrendBucket) — per-source
 // unique-people counts would double-count anyone with more than one source in
-// the same window, so this axis never touches the volunteer/participant stats.
+// the same window, so this axis never touches the not-enrolled/participant stats.
 const SOURCE_LABELS: Record<string, string> = {
   SCANNER: "Scanner",
   WEB: "Web (legacy)",
@@ -68,9 +68,9 @@ export default function ParticipationTrendsPage() {
   };
 
   const stats: { value: string | number; label: string }[] = totals ? [
-    { value: totals.uniqueVolunteers, label: "Unique Volunteers" },
+    { value: totals.uniqueNotEnrolled, label: "Not enrolled" },
     { value: totals.uniqueParticipants, label: "Unique Participants" },
-    { value: fmtHours(totals.totalVolunteerHours), label: "Volunteer Hours" },
+    { value: fmtHours(totals.totalNotEnrolledHours), label: "Not enrolled hours" },
     { value: fmtHours(totals.totalParticipantHours), label: "Participant Hours" },
     { value: fmtHours(totals.structuredHours), label: "Program Hours" },
     { value: fmtHours(totals.unstructuredHours), label: "Unstructured Hours" },
@@ -130,9 +130,9 @@ export default function ParticipationTrendsPage() {
           <Table.Thead>
             <Table.Tr>
               <Table.Th>Period</Table.Th>
-              <Table.Th>Volunteers</Table.Th>
+              <Table.Th>Not enrolled</Table.Th>
               <Table.Th>Participants</Table.Th>
-              <Table.Th>Vol. Hours</Table.Th>
+              <Table.Th>Not enr. Hours</Table.Th>
               <Table.Th>Part. Hours</Table.Th>
               <Table.Th>Program</Table.Th>
               <Table.Th>Unstructured</Table.Th>
@@ -149,9 +149,9 @@ export default function ParticipationTrendsPage() {
               buckets.map((b) => (
                 <Table.Tr key={b.periodStart}>
                   <Table.Td>{b.label}</Table.Td>
-                  <Table.Td>{b.uniqueVolunteers}</Table.Td>
+                  <Table.Td>{b.uniqueNotEnrolled}</Table.Td>
                   <Table.Td>{b.uniqueParticipants}</Table.Td>
-                  <Table.Td>{fmtHours(b.totalVolunteerHours)}</Table.Td>
+                  <Table.Td>{fmtHours(b.totalNotEnrolledHours)}</Table.Td>
                   <Table.Td>{fmtHours(b.totalParticipantHours)}</Table.Td>
                   <Table.Td>{fmtHours(b.structuredHours)}</Table.Td>
                   <Table.Td>{fmtHours(b.unstructuredHours)}</Table.Td>
@@ -163,9 +163,9 @@ export default function ParticipationTrendsPage() {
             <Table.Tfoot>
               <Table.Tr>
                 <Table.Th>Total</Table.Th>
-                <Table.Th>{totals.uniqueVolunteers}</Table.Th>
+                <Table.Th>{totals.uniqueNotEnrolled}</Table.Th>
                 <Table.Th>{totals.uniqueParticipants}</Table.Th>
-                <Table.Th>{fmtHours(totals.totalVolunteerHours)}</Table.Th>
+                <Table.Th>{fmtHours(totals.totalNotEnrolledHours)}</Table.Th>
                 <Table.Th>{fmtHours(totals.totalParticipantHours)}</Table.Th>
                 <Table.Th>{fmtHours(totals.structuredHours)}</Table.Th>
                 <Table.Th>{fmtHours(totals.unstructuredHours)}</Table.Th>
@@ -178,7 +178,7 @@ export default function ParticipationTrendsPage() {
       {showSource && totals && (
         <Table.ScrollContainer minWidth={300}>
           <Table verticalSpacing="sm" highlightOnHover>
-            <Table.Caption>Hours by source, across all periods shown above. Not a breakdown of unique volunteers/participants — one person can appear under more than one source.</Table.Caption>
+            <Table.Caption>Hours by source, across all periods shown above. Not a breakdown of unique people — one person can appear under more than one source.</Table.Caption>
             <Table.Thead>
               <Table.Tr>
                 <Table.Th>Source</Table.Th>
