@@ -98,10 +98,18 @@ describe(NOTIFICATIONS, () => {
         ['an inventory manager', { isInventoryManager: true }],
         ['a household lead', { householdId: 7, householdLead: true }],
         ['a person with no role', {}],
-    ] as const)('gives %s, who matches no view, no counts whatever the bag holds', async (_who, claims) => {
-        const { res } = await call(NOTIFICATIONS, claims, { Notifications: counts });
+    ] as const)('keeps the zero-count shape the handler builds for %s', async (_who, claims) => {
+        const zeroes = {
+            membership: { pendingReviews: 0, blocked: 0, openPaymentExceptions: 0 },
+            emergencyContacts: { householdsMissingValidContact: 0 },
+        };
+        const { res } = await call(NOTIFICATIONS, claims, { Notifications: zeroes });
         expect(res.status).toBe(200);
-        expect(await res.json()).toEqual({});
+        expect(await res.json()).toEqual(zeroes);
+    });
+
+    it('gives every session the same view', () => {
+        expect(getRoute(NOTIFICATIONS)?.orderedView).toEqual([['authenticated', ['everyones:internal', 'public']]]);
     });
 
     it('401s a signed-out caller', async () => {

@@ -1729,9 +1729,9 @@ defineRoute({
     ],
 });
 
-// The in-app red-dot counts. Any session is admitted and the handler zeroes
-// each count the caller's roles don't reach. Only the roles that reach a count
-// have a view; any other session matches none and receives no count.
+// The in-app red-dot counts. Any session is admitted and every session gets
+// every count field, so the response keeps one shape; the handler zeroes each
+// count the caller's roles don't reach and is the only guard on the values.
 const NOTIFICATION_TOKENS = ['everyones:internal', 'public'] as const;
 
 defineRoute({
@@ -1742,10 +1742,7 @@ defineRoute({
     // emergencyContacts (EmergencyContactNotificationCounts).
     returns: ['Notifications', 'MembershipNotificationCounts', 'EmergencyContactNotificationCounts'],
     orderedView: [
-        ['isSysadmin',                NOTIFICATION_TOKENS],
-        ['isBoardMember',             NOTIFICATION_TOKENS],
-        ['isBackgroundCheckReviewer', NOTIFICATION_TOKENS],
-        ['isKeyholder',               NOTIFICATION_TOKENS],
+        ['authenticated', NOTIFICATION_TOKENS],
     ],
 });
 
