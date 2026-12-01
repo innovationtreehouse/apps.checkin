@@ -78,6 +78,7 @@ describe('agreement version synthetic views', () => {
         }
         expect(relations).toEqual({
             AgreementVersionAdoption: { version: { model: 'AgreementVersion', isList: false } },
+            AgreementMinimumRaise: { change: { model: 'AgreementMinimumChangeRow', isList: false } },
         });
     });
 

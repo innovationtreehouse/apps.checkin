@@ -1489,6 +1489,32 @@ defineRoute({
     ],
 });
 
+// The Board's raises of an agreement's minimum version without a new file.
+// The list is the settings card's, sysadmin-or-board as the version list; the
+// raise is the Board's alone, as adoption is. A preview and a confirmed raise
+// share the response. No person leaves.
+defineRoute({
+    endpoint: 'GET /api/settings/membership/agreement-minimum',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'changes',
+    returns: ['AgreementMinimumChangeRow'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:internal', 'public']],
+        ['isBoardMember', ['everyones:internal', 'public']],
+    ],
+});
+
+defineRoute({
+    endpoint: 'POST /api/settings/membership/agreement-minimum',
+    authorize: { anyRole: ['isBoardMember'] },
+    envelope: null,
+    // Bag: { AgreementMinimumRaise } with its change (AgreementMinimumChangeRow).
+    returns: ['AgreementMinimumRaise', 'AgreementMinimumChangeRow'],
+    orderedView: [
+        ['isBoardMember', ['everyones:internal', 'public']],
+    ],
+});
+
 // Email Templates tab: the Board's saved subject/body overrides. The list
 // returns every saved row; a key with no row sends its registry default.
 // Subject, body and the saver's Person id are internal; no person record leaves.
