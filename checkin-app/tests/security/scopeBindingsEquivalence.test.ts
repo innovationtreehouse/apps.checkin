@@ -333,17 +333,31 @@ function eq(a: Set<string>, b: Set<string>): boolean {
  * in programsLed or programsCoreVolIn, and their_administered_participants on
  * programId in programsAdministered.
  *
- * OnboardingStatus: the oracle has no case for the onboarding-status answer. It is
- * row-scoped on personId: a non-object row or a row without a numeric personId
- * holds nothing; otherwise everyones, plus their_own when personId equals
- * ctx.selfId.
+ * OnboardingStatus / IntakeState / IntakePersonAgreement / IntakeOwnBackgroundCheck:
+ * the oracle has no case for the onboarding-status answer or the caller's own
+ * intake state. Each is row-scoped on personId: a non-object row or a row without
+ * a numeric personId holds nothing; otherwise everyones, plus their_own when
+ * personId equals ctx.selfId.
+ *
+ * IntakeHousehold / IntakeProcess / IntakeExternal: the oracle has no case for the
+ * intake state's household and application. Each is row-scoped on one key (id,
+ * householdId, householdId), like the /api/household models above.
+ *
+ * IntakeMember: the oracle has no case for an intake member. It is row-scoped on
+ * id: a non-object row or a row without a numeric id holds nothing; otherwise
+ * everyones, plus led_households when id ∈ ctx.ledHouseholdMemberIds.
  */
 const HOUSEHOLD_ROUTE_KEYS: Record<string, string> = {
     HouseholdPageHousehold: 'id',
     HouseholdPeer: 'householdId',
     EmergencyContactWarning: 'householdId',
     LeadEmergencyContact: 'householdId',
+    IntakeHousehold: 'id',
+    IntakeProcess: 'householdId',
+    IntakeExternal: 'householdId',
 };
+
+const OWN_PERSON_ROW_MODELS = new Set(['OnboardingStatus', 'IntakeState', 'IntakePersonAgreement', 'IntakeOwnBackgroundCheck']);
 
 const OWNER_KEYS: Record<string, string> = {
     BudgetOwnerApprover: 'personId',
@@ -482,11 +496,18 @@ function expectedFromSnapshot(
         if (key === callerCtx.householdId) scopes.add('their_households');
         return scopes;
     }
-    if (model === 'OnboardingStatus') {
+    if (OWN_PERSON_ROW_MODELS.has(model)) {
         const personId = row && typeof row === 'object' ? row.personId : undefined;
         if (typeof personId !== 'number') return new Set<Scope>();
         const scopes = new Set<Scope>(['everyones']);
         if (personId === callerCtx.selfId) scopes.add('their_own');
+        return scopes;
+    }
+    if (model === 'IntakeMember') {
+        const id = row && typeof row === 'object' ? row.id : undefined;
+        if (typeof id !== 'number') return new Set<Scope>();
+        const scopes = new Set<Scope>(['everyones']);
+        if (callerCtx.ledHouseholdMemberIds.has(id)) scopes.add('led_households');
         return scopes;
     }
     return expected;
@@ -515,6 +536,6 @@ describe('scopesHeld ≡ frozen switch + intentional deltas (personas × models 
     it('covers every bound model', () => {
         // Guard against the row set silently not exercising a model.
         expect(MODELS).toEqual(expect.arrayContaining(Object.keys(SCOPE_BINDINGS)));
-        expect(Object.keys(SCOPE_BINDINGS).length).toBe(51);
+        expect(Object.keys(SCOPE_BINDINGS).length).toBe(58);
     });
 });

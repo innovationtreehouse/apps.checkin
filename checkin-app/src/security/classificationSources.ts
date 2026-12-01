@@ -37,6 +37,7 @@ import * as membershipApplicationSynthetic from './membershipApplicationSyntheti
 import * as facilitySafetySynthetic from './facilitySafetySyntheticClassifications';
 import * as membershipAuditSynthetic from './membershipAuditSyntheticClassifications';
 import * as householdPeopleSynthetic from './householdPeopleSyntheticClassifications';
+import * as intakeSynthetic from './intakeSyntheticClassifications';
 import * as membershipPaymentSynthetic from './membershipPaymentSyntheticClassifications';
 import * as myActivitySynthetic from './myActivitySyntheticClassifications';
 import * as notificationsOutreachSynthetic from './notificationsOutreachSyntheticClassifications';
@@ -81,6 +82,7 @@ export const CLASSIFICATION_SOURCES = [
     { source: 'facility-safety-synthetic', classifications: facilitySafetySynthetic.classifications, relations: facilitySafetySynthetic.relations, marks: facilitySafetySynthetic.marks },
     { source: 'membership-audit-synthetic', classifications: membershipAuditSynthetic.classifications, relations: membershipAuditSynthetic.relations, marks: membershipAuditSynthetic.marks },
     { source: 'household-people-synthetic', classifications: householdPeopleSynthetic.classifications, relations: householdPeopleSynthetic.relations, marks: householdPeopleSynthetic.marks },
+    { source: 'intake-synthetic', classifications: intakeSynthetic.classifications, relations: intakeSynthetic.relations, marks: intakeSynthetic.marks },
     { source: 'membership-payment-synthetic', classifications: membershipPaymentSynthetic.classifications, relations: membershipPaymentSynthetic.relations, marks: membershipPaymentSynthetic.marks },
     { source: 'my-activity-synthetic', classifications: myActivitySynthetic.classifications, relations: myActivitySynthetic.relations, marks: myActivitySynthetic.marks },
     { source: 'notifications-outreach-synthetic', classifications: notificationsOutreachSynthetic.classifications, relations: notificationsOutreachSynthetic.relations, marks: notificationsOutreachSynthetic.marks },

@@ -64,6 +64,7 @@ const ORACLES = [
     'household-route-strip.test.ts',
     'impersonatedBy-inertness.test.ts',
     'income-strip.test.ts',
+    'intake-reads.test.ts',
     'inventory-strip.test.ts',
     'key-volunteer-strip.test.ts',
     'kiosk-heartbeat-route.test.ts',
