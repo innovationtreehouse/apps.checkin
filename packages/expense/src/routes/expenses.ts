@@ -19,7 +19,6 @@ import {
   financeAssign,
   raiseException,
   rejectException,
-  resolveUnknown,
 } from "../services/approvalService";
 import { setDepreciationCycle, submitCapitalReview } from "../services/capitalService";
 import { CapitalReviewSchema, SetDepreciationCycleSchema } from "../services/capitalReview";
@@ -62,8 +61,6 @@ function viewWhere(view: StateView, scope: ViewerScope): Prisma.ExpenseWhereInpu
       return {};
     case "assign_ownership":
       return { state: "assign_ownership", approvals: { some: { ownerId: null } } };
-    case "resolve_ownership":
-      return { approvals: { some: { status: "unknown" } } };
     case "owner_approval":
       return scope.all
         ? { state: "owner_approval", approvals: { none: { status: "exception_raised" } } }
@@ -220,7 +217,6 @@ export const assign = approvalAction(
   ownerSchema.extend({ permanent: z.boolean().optional() }),
   (p, e, a, b) => assignOwner(p, e, a, b.ownerId, b.permanent ?? false),
 );
-export const resolve = approvalAction(ownerSchema, (p, e, a, b) => resolveUnknown(p, e, a, b.ownerId));
 
 /** Sign-off status as seat names only: who signed is pii and lives on ExpenseLineSignoff. */
 function seatsOnly<T extends { filled: FilledSeat[] }>(status: T[]) {
