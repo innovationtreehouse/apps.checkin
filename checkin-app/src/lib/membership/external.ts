@@ -667,7 +667,13 @@ async function claimAndCreateRequest(
         stored = await prisma.$transaction(async (tx) => {
             const { count } = await tx.orgMembershipProcess.updateMany({
                 where: ownClaim,
-                data: { zohoEnvelopeId: requestId, zohoActionId: actionId, ...created.sent },
+                data: {
+                    zohoEnvelopeId: requestId,
+                    zohoActionId: actionId,
+                    agreementVersion: created.sent.agreementVersion,
+                    agreementSha256: created.sent.agreementSha256,
+                    signatureSource: created.sent.signatureSource,
+                },
             });
             if (count) {
                 await recordAudit(tx, personActor(userId), {
