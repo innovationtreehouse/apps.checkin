@@ -62,7 +62,6 @@ const ROUTES: Route[] = [
   ["POST", `${E}/line-item-approvals/0/reject`, "finance", {}],
   ["POST", `${E}/line-item-approvals/0/assign-owner`, "finance", {}],
   ["POST", `${E}/line-item-approvals/0/finance-assign`, "finance", {}],
-  ["POST", `${E}/line-item-approvals/0/resolve-unknown`, "finance", {}],
   ["POST", `${E}/capital-review/submit`, "finance", {}],
   ["POST", `${E}/set-depreciation-cycle/submit`, "finance", {}],
   ["PUT", `${E}/reimbursee`, "finance", {}],

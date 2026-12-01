@@ -134,7 +134,12 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
             <Title order={1}>{program.name}</Title>
             {phaseBadge && <Badge color={phaseBadge.color} variant="light" size="lg">{phaseBadge.label}</Badge>}
           </Group>
-          <Button variant="default" onClick={() => router.push('/program-ops/programs')}>← Back to Programs</Button>
+          <Group gap="sm">
+            {user?.isBoardMember && (
+              <Button variant="light" onClick={() => router.push(`/program-ops/new?copyFrom=${program.id}`)}>Copy program</Button>
+            )}
+            <Button variant="default" onClick={() => router.push('/program-ops/programs')}>← Back to Programs</Button>
+          </Group>
         </Group>
 
         {loadError && <LoadError what="the program" message={loadError} onRetry={reload} />}

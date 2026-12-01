@@ -1,7 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { personActor } from "@/lib/auditActor";
 import { withTx, type DbClient } from "@/lib/db-client";
-import { addHouseholdLead } from "@/lib/household/leads";
+import { addFoundingHouseholdLead } from "@/lib/household/leads";
 import { mintPersonId } from "@/lib/person/mintId";
 import { familyName } from "@/lib/person/name";
 
@@ -21,7 +21,7 @@ export async function createInOwnHousehold(db: DbClient, data: OwnHouseholdPerso
         });
         return tx.person.create({ data: { ...data, id: await mintPersonId(tx), householdId: household.id } });
     });
-    await addHouseholdLead(db, person.householdId, person.id);
+    await addFoundingHouseholdLead(db, person.householdId, person.id);
     return person;
 }
 

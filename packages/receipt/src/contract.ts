@@ -5,7 +5,7 @@
  * adapters in runtime.ts.
  */
 import { z } from "zod";
-import type { FailureKind } from "@checkin/component-kit";
+import type { FailureKind, OrgIdentity } from "@checkin/component-kit";
 import { CURRENCY_CODE, MAX_LINE_QUANTITY, type CompletedReceipt, type InKindDonor } from "@checkin/receipt-types";
 import type { ReceiptLimits } from "./lib/limits";
 import { DollarsSchema, LINE_COST_RANGE, lineCostFits } from "./lib/schemas";
@@ -30,10 +30,7 @@ export interface ReceiptAuth {
   getPrincipal(): Promise<ReceiptPrincipal | null>;
 }
 
-export interface OrgIdentity {
-  id: string;
-  name: string;
-}
+export type { OrgIdentity };
 
 // ── X6 / S1: receipt → workflow-mapping ──────────────────────────────────────
 

@@ -13,8 +13,7 @@ export const dynamic = "force-dynamic";
  * coming year is never billed twice. Board members or sysadmins only. Never
  * emails; the settings/outreach page is the only send surface.
  */
-export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (_req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
+export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async () => {
     const result = await runRenewalSweep(new Date());
     if ("reason" in result) return apiError(`Renewals can't be opened: ${result.reason}.`, 409);
     return NextResponse.json({ success: true, opened: result.opened, skipped: result.skipped });

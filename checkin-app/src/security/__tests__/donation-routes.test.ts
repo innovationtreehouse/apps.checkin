@@ -111,8 +111,13 @@ describe('donation registry — shape', () => {
     });
 
     it('registers the fees-only hold release like resubmit: finance only, same models', () => {
-        const { authorize, returns, orderedView } = getRoute('POST /api/donations/disbursement-holds/[disbursementId]/release') ?? {};
-        expect({ authorize, returns, orderedView }).toEqual({
+        const admission = (endpoint: string) => {
+            const { authorize, returns, orderedView } = getRoute(endpoint) ?? {};
+            return { authorize, returns, orderedView };
+        };
+        const release = admission('POST /api/donations/disbursement-holds/[disbursementId]/release');
+        expect(release).toEqual(admission('POST /api/donations/disbursement-holds/[disbursementId]/resubmit'));
+        expect(release).toEqual({
             authorize: 'finance',
             returns: ['DisbursementHold', 'DisbursementEvent'],
             orderedView: [['isFinance', ['everyones:pii', 'everyones:internal', 'public']]],

@@ -3,7 +3,6 @@ import { createShopifySingleVariantProgram, createClaimantProduct } from '../sho
 import { syncProgramPrice, setProgramProductOffSale } from '../shopify/stock';
 import { mintMemberDiscountCode } from '../shopify/discounts';
 import { sendEmail } from '../email';
-import prisma from '../prisma';
 
 jest.mock('../email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true)
@@ -12,8 +11,8 @@ jest.mock('../email', () => ({
 jest.mock('../prisma', () => ({
     __esModule: true,
     default: {
-        person: {
-            findMany: jest.fn()
+        boardSettings: {
+            findUnique: jest.fn().mockResolvedValue({ sysadminEmailAddress: 'admin@test.com' })
         }
     }
 }));
@@ -52,7 +51,6 @@ describe('setProgramProductOffSale', () => {
         delete process.env.SHOPIFY_STORE_DOMAIN;
         delete process.env.SHOPIFY_CLIENT_ID;
         delete process.env.SHOPIFY_CLIENT_SECRET;
-        (prisma.person.findMany as jest.Mock).mockResolvedValueOnce([{ email: 'admin@test.com' }]);
 
         const result = await setProgramProductOffSale({ shopifyProductId: '4242' });
 
@@ -109,7 +107,6 @@ describe('createShopifySingleVariantProgram', () => {
         // In prod, unconfigured Shopify fails closed to null (no mock stand-in).
         process.env.CHECKIN_ENV = 'prod';
         delete process.env.SHOPIFY_STORE_DOMAIN;
-        (prisma.person.findMany as jest.Mock).mockResolvedValueOnce([{ email: 'admin@test.com' }]);
 
         const result = await createShopifySingleVariantProgram('Test Program', 3500);
 
@@ -124,7 +121,6 @@ describe('createShopifySingleVariantProgram', () => {
 
     it('returns null and emails admins when the token request fails', async () => {
         fetchMock.mockResolvedValueOnce({ ok: false, status: 401, text: async () => '{"error":"invalid_client"}' });
-        (prisma.person.findMany as jest.Mock).mockResolvedValueOnce([{ email: 'admin@test.com' }]);
 
         const result = await createShopifySingleVariantProgram('Test Program', 3500);
 
@@ -136,7 +132,6 @@ describe('createShopifySingleVariantProgram', () => {
     it('emails admins when the product fetch throws', async () => {
         mockTokenResponse(fetchMock);
         fetchMock.mockRejectedValueOnce(new Error('Network error'));
-        (prisma.person.findMany as jest.Mock).mockResolvedValueOnce([{ email: 'admin@test.com' }]);
 
         const result = await createShopifySingleVariantProgram('Test Network Error', 3500);
 
@@ -162,7 +157,6 @@ describe('createShopifySingleVariantProgram', () => {
                 signal.addEventListener('abort', () => reject(signal.reason));
             }),
         );
-        (prisma.person.findMany as jest.Mock).mockResolvedValueOnce([{ email: 'admin@test.com' }]);
 
         const p = createShopifySingleVariantProgram('Test Hang', 3500);
         deadline.abort(new DOMException('The operation timed out', 'TimeoutError'));
@@ -222,7 +216,6 @@ describe('createShopifySingleVariantProgram', () => {
     it('returns null and emails admins when product creation fails', async () => {
         mockTokenResponse(fetchMock);
         fetchMock.mockResolvedValueOnce({ ok: false, status: 422, statusText: 'Unprocessable Entity', text: async () => '{"errors":"bad variant"}' });
-        (prisma.person.findMany as jest.Mock).mockResolvedValueOnce([{ email: 'admin@test.com' }]);
 
         const result = await createShopifySingleVariantProgram('Broken Program', 3500);
 
@@ -237,7 +230,6 @@ describe('createShopifySingleVariantProgram', () => {
     it('returns null and emails admins when the created product comes back without a variant', async () => {
         mockTokenResponse(fetchMock);
         fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ product: { id: 702, variants: [] } }) });
-        (prisma.person.findMany as jest.Mock).mockResolvedValueOnce([{ email: 'admin@test.com' }]);
 
         const result = await createShopifySingleVariantProgram('Variantless Program', 3500);
 
@@ -281,7 +273,6 @@ describe('createShopifySingleVariantProgram', () => {
         it('returns null and reports when the found product has no variant', async () => {
             mockTokenResponse(fetchMock);
             fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ products: [{ id: 703, variants: [] }] }) });
-            (prisma.person.findMany as jest.Mock).mockResolvedValueOnce([]);
 
             expect(await createShopifySingleVariantProgram('Robotics', 3500, 10, handle)).toBeNull();
             expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -291,7 +282,6 @@ describe('createShopifySingleVariantProgram', () => {
         it('returns null and creates nothing when the handle lookup fails', async () => {
             mockTokenResponse(fetchMock);
             fetchMock.mockResolvedValueOnce({ ok: false, status: 500, text: async () => 'boom' });
-            (prisma.person.findMany as jest.Mock).mockResolvedValueOnce([]);
 
             expect(await createShopifySingleVariantProgram('Robotics', 3500, 10, handle)).toBeNull();
             expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -467,7 +457,6 @@ describe('createClaimantProduct', () => {
         mockTokenResponse(fetchMock);
         fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ product: { id: 711, variants: [{ id: 811 }] } }) });
         fetchMock.mockResolvedValueOnce(unlistResponse('ACTIVE'));
-        (prisma.person.findMany as jest.Mock).mockResolvedValueOnce([]);
 
         expect(await createClaimantProduct('Old API', 3500)).toBeNull();
         expect(logIntegrationError).toHaveBeenCalledWith('shopify', expect.any(Error), expect.objectContaining({ operation: 'createClaimantProduct', orphanedProductId: '711' }));
@@ -507,7 +496,6 @@ describe('createClaimantProduct', () => {
             mockTokenResponse(fetchMock);
             fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ products: [{ id: 722, variants: [{ id: 822 }] }] }) });
             fetchMock.mockResolvedValueOnce(unlistResponse('ACTIVE'));
-            (prisma.person.findMany as jest.Mock).mockResolvedValueOnce([]);
 
             expect(await createClaimantProduct('Robotics', 3500, handle)).toBeNull();
             expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -580,7 +568,6 @@ describe('syncProgramPrice', () => {
     });
 
     it.each([0, null])('never pushes a base of %p: alerts admins and returns false', async (base) => {
-        (prisma.person.findMany as jest.Mock).mockResolvedValueOnce([{ email: 'admin@test.com' }]);
 
         const result = await syncProgramPrice(program, base);
 
@@ -594,7 +581,6 @@ describe('syncProgramPrice', () => {
         mockTokenResponse(fetchMock);
         fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({}) });
         fetchMock.mockResolvedValueOnce({ ok: false, status: 404, text: async () => 'Not Found' });
-        (prisma.person.findMany as jest.Mock).mockResolvedValueOnce([{ email: 'admin@test.com' }]);
 
         const result = await syncProgramPrice(program, 12500);
 
@@ -607,7 +593,6 @@ describe('syncProgramPrice', () => {
         delete process.env.SHOPIFY_STORE_DOMAIN;
         delete process.env.SHOPIFY_CLIENT_ID;
         delete process.env.SHOPIFY_CLIENT_SECRET;
-        (prisma.person.findMany as jest.Mock).mockResolvedValueOnce([]);
 
         const result = await syncProgramPrice(program, 12500);
 

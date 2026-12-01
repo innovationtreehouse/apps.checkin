@@ -129,8 +129,8 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
             leadMentorId: leadId,
             startAt: '2026-01-01',
             endAt: '2026-06-30',
-            memberPrice: '25.00',
-            nonMemberPrice: '35.00',
+            orgMemberPrice: '25.00',
+            nonOrgMemberPrice: '35.00',
             maxParticipants: 50,
         }));
         expect(res.status).toBe(200);
@@ -185,8 +185,8 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
                 leadMentorId: leadId,
                 startAt: '2026-01-01',
                 endAt: '2026-06-30',
-                memberPrice: '25.00',
-                nonMemberPrice: '35.00',
+                orgMemberPrice: '25.00',
+                nonOrgMemberPrice: '35.00',
                 maxParticipants: 50,
             }));
             expect(res.status).toBe(200);

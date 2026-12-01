@@ -8,6 +8,7 @@ import { useLoad } from "@/lib/api";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { calculateAge, formatDateOnly } from "@/lib/time";
 import { memberYearStarts } from "@/lib/programYear";
+import { useOrgTime } from "@/components/TimezoneProvider";
 
 type ProgramRef = { id: number; name: string };
 type PersonRow = {
@@ -33,6 +34,7 @@ type Payload = {
 export default function TurningEighteenPage() {
   const { data, error, reload } = useLoad<Payload>("/api/membership-audit/turning-18");
   const [enrolledOnly, setEnrolledOnly] = useState(false);
+  const { today } = useOrgTime();
 
   if (error) return <LoadError what="the roster" message={error} onRetry={reload} />;
   if (!data) return <PageLoader />;
@@ -49,7 +51,7 @@ export default function TurningEighteenPage() {
     );
   }
 
-  const { current, next } = memberYearStarts(new Date(boundary));
+  const { current, next } = memberYearStarts(new Date(boundary), today());
   // A null dateOfBirth here means age unknown, not age 26+ — the endpoint only
   // sends those without the 25+ declaration. They can't be placed in the table.
   const unknownDobCount = (data.Person ?? []).filter((p) => !p.dateOfBirth).length;

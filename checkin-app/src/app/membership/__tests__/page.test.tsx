@@ -29,6 +29,7 @@ function state(overrides: Record<string, unknown>) {
   return {
     hasHousehold: false,
     isLead: true,
+    hasAdultLead: true,
     membershipStatus: null,
     process: null,
     external: null,
@@ -77,6 +78,25 @@ describe("membership page", () => {
 
     expect(await screen.findByText("Only a household lead can start the membership application.", { exact: false })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start application" })).not.toBeInTheDocument();
+  });
+
+  it("tells a household with no adult lead that an adult must sign up, in place of Start", async () => {
+    setSession({ id: 1 });
+    mockFetchJson({ "/api/membership": state({ hasAdultLead: false }) });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText("A parent or other adult needs to sign up and add you before your household can apply.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start application" })).not.toBeInTheDocument();
+  });
+
+  it("lets a lead with no age on file start, since the form asks for it", async () => {
+    setSession({ id: 1 });
+    const primaryParent = { id: 1, name: "P", email: null, dob: null, over25: false, allergies: null };
+    mockFetchJson({ "/api/membership": state({ hasAdultLead: false, prefill: { ...emptyPrefill, primaryParent } }) });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByRole("button", { name: "Start application" })).toBeInTheDocument();
+    expect(screen.queryByText("A parent or other adult needs to sign up and add you before your household can apply.")).not.toBeInTheDocument();
   });
 
   it("fills the intake form and saves progress", async () => {
@@ -303,6 +323,23 @@ describe("membership page", () => {
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith("/api/membership/renew", expect.objectContaining({ method: "POST" })),
+    );
+  });
+
+  it("offers an active household's lead the Renew button when its renewal can open, and opens it", async () => {
+    setSession({ id: 1 });
+    const fetchMock = mockFetchJson({
+      "/api/membership/renew": { process: { id: 5, kind: "RENEWAL", status: "PENDING_RENEWAL" } },
+      "/api/membership": state({ membershipStatus: "ACTIVE", mayOpenRenewal: true }),
+    });
+    renderWithProviders(<MembershipPage />);
+    await screen.findByText("Renew your membership");
+    expect(screen.queryByText("You're a member 🎉", { exact: false })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Renew" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/membership/renew", expect.objectContaining({ method: "POST", body: JSON.stringify({ open: true }) })),
     );
   });
 
@@ -1473,7 +1510,7 @@ describe("Background checks panel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mark check started" }));
 
     await waitFor(() =>
-      expect(notifications.show).toHaveBeenCalledWith({ color: "red", message: "Only a household lead can mark another person's check started.", autoClose: false }),
+      expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Only a household lead can mark another person's check started.", autoClose: false })),
     );
   });
 });

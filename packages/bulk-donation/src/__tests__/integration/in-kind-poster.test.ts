@@ -304,7 +304,7 @@ describeDb("in-kind drain", () => {
 
     expect(qbo.posts).toHaveLength(1);
     const { body, key } = qbo.posts[0];
-    expect(key).toBe(inKindKey(orgId, "receipt", id));
+    expect(key).toBe(inKindKey("sandbox", orgId, "receipt", id));
     expect(appKeyOf(body)).toBe(key);
     expect(body.TxnDate).toBe("2026-10-20");
     expect(body.Line.map((l) => [l.JournalEntryLineDetail.PostingType, l.JournalEntryLineDetail.AccountRef.value, l.Amount, l.JournalEntryLineDetail.ClassRef?.value])).toEqual([
@@ -696,7 +696,7 @@ describeDb("in-kind drain", () => {
     it("leaves no note for an entry it found rather than created", async () => {
       await switchOn();
       const id = await acceptedGift();
-      qbo.journals.push({ Id: "9100", TxnDate: "2026-10-20", TotalAmt: 33, PrivateNote: `[checkin:${inKindKey(orgId, "receipt", id)}]` });
+      qbo.journals.push({ Id: "9100", TxnDate: "2026-10-20", TotalAmt: 33, PrivateNote: `[checkin:${inKindKey("sandbox", orgId, "receipt", id)}]` });
       qbo.afterJournalRead = async () => {
         qbo.afterJournalRead = null;
         await loseClaim(id, new Date(0));
@@ -726,7 +726,7 @@ describeDb("in-kind drain", () => {
     await switchOn();
     const id = await acceptedGift();
     await runInKindQbPosting(orgId);
-    const key = inKindKey(orgId, "receipt", id);
+    const key = inKindKey("sandbox", orgId, "receipt", id);
     qbo.journals.push({ Id: "9100", TxnDate: "2026-10-20", TotalAmt: 33, PrivateNote: `[checkin-test] [checkin:${key}]` });
     qbo.createTimes.set("9100", new Date());
 
@@ -977,7 +977,7 @@ describeDb("finance's QuickBooks actions on an in-kind gift", () => {
     await switchOn();
     const id = await acceptedGift();
     await runInKindQbPosting(orgId);
-    const key = inKindKey(orgId, "receipt", id);
+    const key = inKindKey("sandbox", orgId, "receipt", id);
     qbo.journals.push({ Id: "9100", TxnDate: "2026-10-20", TotalAmt: 33, PrivateNote: `[checkin-test] [checkin:${key}]` });
     qbo.createTimes.set("9100", new Date());
     await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ sweep: { flagged: 1 } });
@@ -1284,7 +1284,7 @@ describeDb("in-kind QuickBooks drift", () => {
   });
 
   const strayEntry = (id: number, entryId: string) => {
-    qbo.journals.push({ Id: entryId, TxnDate: "2026-10-20", TotalAmt: 33, PrivateNote: `[checkin-test] [checkin:${inKindKey(orgId, "receipt", id)}]` });
+    qbo.journals.push({ Id: entryId, TxnDate: "2026-10-20", TotalAmt: 33, PrivateNote: `[checkin-test] [checkin:${inKindKey("sandbox", orgId, "receipt", id)}]` });
     qbo.createTimes.set(entryId, new Date());
   };
 

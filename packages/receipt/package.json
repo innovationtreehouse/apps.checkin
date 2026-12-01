@@ -30,6 +30,7 @@
     "db:deploy": "node --env-file=.env node_modules/.bin/prisma migrate deploy",
     "db:seed": "node -e \"console.log('receipt: no seed rows; it starts empty')\"",
     "test": "vitest run",
+    "test:ci": "vitest run --coverage",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

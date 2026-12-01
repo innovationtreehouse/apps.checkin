@@ -9,7 +9,7 @@ import { join, relative, sep } from 'node:path';
  * filters by nothing but programId/personId counts that row as an enrollment:
  * the person stays on rosters, capacity counts, compliance lists, and their scan
  * still resolves to the program's events. This test finds every ProgramParticipant
- * read in src/app + src/lib and requires each one to either filter on status in
+ * read in src/app, src/lib and src/security and requires each one to either filter on status in
  * its own query (ENROLLED_PARTICIPANT, a status literal, or an enrollmentState
  * STATES/fromWhere definition), or be named in ALLOWLIST with a reviewed reason.
  *
@@ -30,7 +30,7 @@ import { join, relative, sep } from 'node:path';
  */
 
 const SRC = join(__dirname, '..');
-const ROOTS = ['app', 'lib'].map((d) => join(SRC, d));
+const ROOTS = ['app', 'lib', 'security'].map((d) => join(SRC, d));
 
 /**
  * Files whose ProgramParticipant reads deliberately include WITHDRAWN rows.
@@ -94,63 +94,153 @@ function maskComments(s: string): string {
     return out.join('');
 }
 
-/** The object literal at/after `from`, skipping strings so a quoted brace can't unbalance it. */
-function captureObject(s: string, from: number): string | null {
-    let i = s.indexOf('{', from);
-    if (i < 0) return null;
-    const start = i;
+/** Index just past the string literal opening at `i`. */
+function skipString(s: string, i: number): number {
+    const q = s[i];
+    i++;
+    while (i < s.length && s[i] !== q) {
+        if (s[i] === '\\') i++;
+        i++;
+    }
+    return i + 1;
+}
+
+/** The bracketed literal opening at `start` (`{` or `[`), skipping strings so a quoted brace can't unbalance it. */
+function captureAt(s: string, start: number): string | null {
+    const open = s[start];
+    if (open !== '{' && open !== '[') return null;
+    const close = open === '{' ? '}' : ']';
     let depth = 0;
-    for (; i < s.length; i++) {
+    for (let i = start; i < s.length; i++) {
         const c = s[i];
         if (c === "'" || c === '"' || c === '`') {
-            const q = c;
-            i++;
-            while (i < s.length && s[i] !== q) {
-                if (s[i] === '\\') i++;
-                i++;
-            }
+            i = skipString(s, i) - 1;
             continue;
         }
-        if (c === '{') depth++;
-        else if (c === '}') {
-            depth--;
-            if (depth === 0) return s.slice(start, i + 1);
-        }
+        if (c === open) depth++;
+        else if (c === close && --depth === 0) return s.slice(start, i + 1);
     }
     return null;
 }
 
+/** Index of the first non-whitespace character at or after `i`. */
+const skipSpace = (s: string, i: number): number => i + (s.slice(i).match(/^\s*/)?.[0].length ?? 0);
+
+/** The top-level `key: value` pairs of an object literal, nested literals kept whole. */
+function topLevelEntries(obj: string): { key: string; value: string }[] {
+    const parts: string[] = [];
+    let depth = 0;
+    let from = 1;
+    for (let i = 1; i < obj.length - 1; i++) {
+        const c = obj[i];
+        if (c === "'" || c === '"' || c === '`') {
+            i = skipString(obj, i) - 1;
+            continue;
+        }
+        if ('{[('.includes(c)) depth++;
+        else if ('}])'.includes(c)) depth--;
+        else if (c === ',' && depth === 0) {
+            parts.push(obj.slice(from, i));
+            from = i + 1;
+        }
+    }
+    parts.push(obj.slice(from, obj.length - 1));
+    return parts
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .map((p) => {
+            const m = /^([A-Za-z_$][\w$]*)\s*:/.exec(p);
+            return m ? { key: m[1], value: p.slice(m[0].length).trim() } : { key: '', value: p };
+        });
+}
+
+const STATUS_FILTER_RE = /ENROLLED_PARTICIPANT|fromWhere|STATES\b/;
+const COMBINATORS = new Set(['AND', 'OR', 'NOT']);
+
+/**
+ * Whether a where clause filters on the ProgramParticipant's own status: a status
+ * condition, ENROLLED_PARTICIPANT spread, or an enrollmentState STATES/fromWhere
+ * term at its top level, in any term of a top-level AND/NOT, or in every branch
+ * of a top-level OR, since one unfiltered branch lets any status through. A status
+ * key nested under a relation (`program: { status: ... }`) filters the related row, not this one.
+ */
+function filtersOwnStatus(where: string): boolean {
+    if (!where.startsWith('{')) return STATUS_FILTER_RE.test(where);
+    return topLevelEntries(where).some(({ key, value }) => {
+        if (key === 'status') return !/^true\b/.test(value);
+        if (!key) return STATUS_FILTER_RE.test(value);
+        if (COMBINATORS.has(key)) {
+            const terms = value.startsWith('[') ? topLevelEntries(value).map((e) => e.value) : [value];
+            return key === 'OR' ? terms.every(filtersOwnStatus) : terms.some(filtersOwnStatus);
+        }
+        return false;
+    });
+}
+
+/** The value of an object literal's top-level `key`, or null. */
+const valueOf = (obj: string, key: string): string | null => topLevelEntries(obj).find((e) => e.key === key)?.value ?? null;
+
 const CALL_RE = /\b(?:prisma|tx|db)\.programParticipant\.(?:findMany|findFirst|count|aggregate|groupBy)\s*\(/g;
 const RELATION_RE = /\b(?:programParticipants|participants)\s*:\s*(true|\{)/g;
-const RELATION_CONFIG_RE = /\b(?:select|include|where|some|every|none)\s*:/;
-const FILTERED_RE = /ENROLLED_PARTICIPANT|\bstatus\s*:(?!\s*true\b)|fromWhere|STATES\b/;
+const RELATION_CONFIG_KEYS = new Set(['select', 'include', 'where', 'some', 'every', 'none']);
+const QUANTIFIERS = ['some', 'every', 'none'];
+
+/** Whether one source file holds an unfiltered ProgramParticipant read. */
+function hasUnfilteredRead(src: string): boolean {
+    let m: RegExpExecArray | null;
+
+    CALL_RE.lastIndex = 0;
+    while ((m = CALL_RE.exec(src))) {
+        const args = captureAt(src, skipSpace(src, m.index + m[0].length));
+        const where = args && valueOf(args, 'where');
+        if (!where || !filtersOwnStatus(where)) return true;
+    }
+
+    RELATION_RE.lastIndex = 0;
+    while ((m = RELATION_RE.exec(src))) {
+        if (m[1] === 'true') return true;
+        const obj = captureAt(src, m.index + m[0].length - 1);
+        if (!obj) continue;
+        const keys = topLevelEntries(obj).map((e) => e.key);
+        if (!keys.some((k) => RELATION_CONFIG_KEYS.has(k))) continue;
+        const bodies = [valueOf(obj, 'where'), ...QUANTIFIERS.map((q) => valueOf(obj, q))].filter((b): b is string => b !== null);
+        if (!bodies.some(filtersOwnStatus)) return true;
+    }
+    return false;
+}
 
 function scan(): Set<string> {
     const hits = new Set<string>();
     for (const file of ROOTS.flatMap((r) => walk(r))) {
-        const src = maskComments(readFileSync(file, 'utf8'));
-        const rel = relative(SRC, file).split(sep).join('/');
-        let m: RegExpExecArray | null;
-
-        CALL_RE.lastIndex = 0;
-        while ((m = CALL_RE.exec(src))) {
-            const args = captureObject(src, m.index + m[0].length - 1);
-            if (!args || !FILTERED_RE.test(args)) hits.add(rel);
-        }
-
-        RELATION_RE.lastIndex = 0;
-        while ((m = RELATION_RE.exec(src))) {
-            if (m[1] === 'true') {
-                hits.add(rel);
-                continue;
-            }
-            const obj = captureObject(src, m.index);
-            if (!obj || !RELATION_CONFIG_RE.test(obj)) continue;
-            if (!FILTERED_RE.test(obj)) hits.add(rel);
-        }
+        if (hasUnfilteredRead(maskComments(readFileSync(file, 'utf8')))) hits.add(relative(SRC, file).split(sep).join('/'));
     }
     return hits;
 }
+
+describe('drift guard scanner', () => {
+    it.each([
+        ['an ENROLLED_PARTICIPANT spread', 'prisma.programParticipant.findMany({ where: { programId, ...ENROLLED_PARTICIPANT } })'],
+        ['a status literal', 'tx.programParticipant.count({ where: { programId, status: "ACTIVE" } })'],
+        ['a status term in every OR branch', 'db.programParticipant.findFirst({ where: { personId, OR: [fromWhere("ACTIVE"), fromWhere("WITHDRAWN")] } })'],
+        ['a status term in one AND term', 'db.programParticipant.findFirst({ where: { AND: [{ personId }, { status: "ACTIVE" }] } })'],
+        ['a filtered quantifier', 'prisma.person.findMany({ where: { programParticipants: { some: { programId, ...ENROLLED_PARTICIPANT } } } })'],
+        ['a filtered relation select', 'prisma.program.findMany({ select: { participants: { where: ENROLLED_PARTICIPANT, select: { personId: true } } } })'],
+    ])('passes %s', (_, src) => {
+        expect(hasUnfilteredRead(src)).toBe(false);
+    });
+
+    it.each([
+        ['a read with no where', 'prisma.programParticipant.findMany({ select: { personId: true } })'],
+        ['a status key nested under a relation', 'prisma.programParticipant.findMany({ where: { programId, program: { status: "ACTIVE" } } })'],
+        ['a status: true select', 'prisma.programParticipant.findMany({ where: { programId }, select: { status: true } })'],
+        ['a status filter only in a later call', 'prisma.programParticipant.findMany(args); prisma.event.findMany({ where: { status: "ACTIVE" } })'],
+        ['a relation filtered only on the related program', 'prisma.person.findMany({ include: { programParticipants: { where: { program: { status: "ACTIVE" } } } } })'],
+        ['a status term in only one OR branch', 'db.programParticipant.findFirst({ where: { personId, OR: [{ status: "PENDING" }, { shopifyOrderId }] } })'],
+        ['a bare relation include', 'prisma.person.findMany({ include: { programParticipants: true } })'],
+    ])('flags %s', (_, src) => {
+        expect(hasUnfilteredRead(src)).toBe(true);
+    });
+});
 
 describe('ENROLLED_PARTICIPANT drift guard', () => {
     const flagged = [...scan()];

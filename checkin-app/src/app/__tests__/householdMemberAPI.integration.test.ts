@@ -69,7 +69,7 @@ describe('Household Member API Integration Tests', () => {
         testMemberId = memberUser.id;
 
         const nonLeadUser = await prisma.person.create({
-            data: { email: 'nonlead-member-api-test@example.com', name: 'Non-Lead Adult', householdId: household.id }
+            data: { email: 'nonlead-member-api-test@example.com', name: 'Non-Lead Adult', isDeclaredAdult: true, householdId: household.id }
         });
         testNonLeadId = nonLeadUser.id;
 

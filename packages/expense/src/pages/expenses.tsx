@@ -31,11 +31,6 @@ const VIEWS = [
     description: "Expenses with lines that have no owner yet. FINANCE assigns each line an owner.",
   },
   {
-    value: "resolve_ownership",
-    label: "Resolve ownership",
-    description: "Lines the submitter marked as owner unknown. FINANCE picks an owner for each.",
-  },
-  {
     value: "owner_approval",
     label: "Owner approval",
     description: "Lines waiting on their bucket's approval. The bucket owner or a treasurer approves each or raises an exception.",

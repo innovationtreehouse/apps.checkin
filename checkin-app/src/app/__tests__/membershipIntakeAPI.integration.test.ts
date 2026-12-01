@@ -59,7 +59,7 @@ describe('Membership Intake API', () => {
         });
         leadId = lead.id;
         leadHouseholdId = lead.householdId!;
-        await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
+        await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true, isDeclaredAdult: true } });
 
         const nonLead = await prisma.person.create({
             data: { email: `nonlead-${TAG}@example.com`, name: 'Non Lead', isDeclaredAdult: true, householdId: leadHouseholdId },

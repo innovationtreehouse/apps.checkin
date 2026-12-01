@@ -41,8 +41,8 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   const [publiclyVisible, setPubliclyVisible] = useState(false);
   const [announceOnOpen, setAnnounceOnOpen] = useState(false);
   const [leadMentorIdInput, setLeadMentorIdInput] = useState("");
-  const [memberPrice, setMemberPrice] = useState("");
-  const [nonMemberPrice, setNonMemberPrice] = useState("");
+  const [orgMemberPrice, setOrgMemberPrice] = useState("");
+  const [nonOrgMemberPrice, setNonOrgMemberPrice] = useState("");
 
   // EntityPicker owns the transient query/results/loading; we keep only the selected id + its display label.
   const [mentorSearch, setMentorSearch] = useState("");
@@ -84,8 +84,8 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
     setAnnounceOnOpen(form.announceOnOpen);
     setLeadMentorIdInput(form.leadMentorIdInput);
     setSeededGeneral(form);
-    setMemberPrice(data.orgMemberPriceCents !== null ? String(data.orgMemberPriceCents / 100) : "");
-    setNonMemberPrice(data.nonOrgMemberPriceCents !== null ? String(data.nonOrgMemberPriceCents / 100) : "");
+    setOrgMemberPrice(data.orgMemberPriceCents !== null ? String(data.orgMemberPriceCents / 100) : "");
+    setNonOrgMemberPrice(data.nonOrgMemberPriceCents !== null ? String(data.nonOrgMemberPriceCents / 100) : "");
     setMentorSearch(data.leadMentor ? mentorLabel(data.leadMentor.name, data.leadMentor.email) : "");
     setIsEditingMentor(false);
   });
@@ -129,8 +129,8 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
           maxParticipants: maxParticipants ? parseInt(maxParticipants) : null,
           phase, enrollmentStatus, orgMemberOnly, publiclyVisible: orgMemberOnly && publiclyVisible, announceOnOpen,
           leadMentorId: leadMentorIdInput ? parseInt(leadMentorIdInput) : null,
-          memberPrice: memberPrice || null,
-          nonMemberPrice: nonMemberPrice || null,
+          orgMemberPrice: orgMemberPrice || null,
+          nonOrgMemberPrice: nonOrgMemberPrice || null,
         })
       });
       const followUps = [saved?.warning, saved?.notice].filter((m): m is string => !!m);
@@ -232,7 +232,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
 
         <div>
           <NumberInput label="Max Participants (Optional)" value={maxParticipants} onChange={v => setMaxParticipants(String(v))} min={1} placeholder="Leave blank for unlimited" description="Sets the inventory limit on Shopify. Leave blank for unlimited enrollment." />
-          {(memberPrice || nonMemberPrice) && !maxParticipants && (
+          {(orgMemberPrice || nonOrgMemberPrice) && !maxParticipants && (
             <Alert color="yellow" variant="light" mt="xs">⚠️ No max participants set — Shopify will allow unlimited purchases for this program.</Alert>
           )}
         </div>
@@ -241,8 +241,8 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
 
         {!isFree && (
           <SimpleGrid cols={{ base: 1, sm: orgMemberOnly ? 1 : 2 }}>
-            <NumberInput label="Treehouse Member Price ($)" value={memberPrice} disabled />
-            {!orgMemberOnly && <NumberInput label="Non-Member Price ($)" value={nonMemberPrice} disabled />}
+            <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} disabled />
+            {!orgMemberOnly && <NumberInput label="Non-Member Price ($)" value={nonOrgMemberPrice} disabled />}
           </SimpleGrid>
         )}
 

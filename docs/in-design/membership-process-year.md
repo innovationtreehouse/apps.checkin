@@ -570,7 +570,7 @@ year. None calls the boundary math on a row instant afterwards.
 | `checkStanding.ts` `checkValidForApplication` | `appliesToYear`, else the live year at `createdAt` | `appliesToYear`, else `membershipYear`. Takes `{ appliesToYear, membershipYear }`. Its callers `settleHouseholdBg`, `checkStarted` and `openPersonBgForNewMember` select `membershipYear` in place of `createdAt`. `checkStarted`'s fallback, when the household has no open application, passes the live year on the org's day |
 | `notRenewing.ts` `isNotRenewingRenewal` | live year at the RENEWAL's `createdAt` | the RENEWAL's `membershipYear`. Callers: the applications route and the renewal-status route |
 | `programYear.ts` `reopenYearRefusal` | live year at `createdAt` | the row's `membershipYear`. Callers: `archive.ts` reopen, and the applications page, which needs `membershipYear` in the applications route's rows |
-| `archive.ts` reopen year fill | paid row with no `appliesToYear` gets the live year at `paidAt` | Removed. The order fill (§5) fills every such row first, from its store order or a Board pick |
+| `archive.ts` reopen year fill | paid row with no `appliesToYear` gets the live year at `paidAt` | Removed. The Board sets every such row's year first, on the order fill's page (§5) |
 | `renewal-status` route due date | next boundary on or after `createdAt` | the boundary that opens the renewal's `membershipYear` |
 
 <a id="q7"></a>
@@ -663,32 +663,34 @@ What the rules and the owner say about the backfill:
 <a id="paid-rows-with-no-year"></a>
 #### The order fill: paid rows with no year
 
-A migration can't read the store, so a one-off script,
-`checkin-app/scripts/membership-year-order-fill.ts`, fills these rows before
-release 1 ships. Everything it needs lives in the script itself, so it adds no
-helper to the app. Release 2 deletes it ([cleanup](#release-2-cleanup)). It is read-only against Shopify and writes only
-`appliesToYear` on paid INITIAL and RENEWAL rows where it is null.
+A migration can't read the store, and no script can reach the production
+database, so the Board sets these years on a temporary page before release 1
+ships. The page, **Applications with no year**, sits under Membership Ops and
+is Board only. It reads nothing from Shopify and writes only `appliesToYear` on
+paid INITIAL and RENEWAL rows where it is null. Release 2 deletes it
+([cleanup](#release-2-cleanup)).
 
-1. For each such row with a `shopifyOrderId`, the script reads the order through
-   the Shopify Admin API. It looks for line items whose variant is in
-   `MembershipYearVariant`, since each year has its own variant. Exactly one
-   match: it writes that variant's year, with a system audit row naming the
-   order and variant.
-2. Any other row goes on a list for the Board: no `shopifyOrderId` (a payment
-   the Board mapped by hand), an order Shopify can't find, or zero or several
-   membership-year variants on the order. The list shows the household, the
-   application's kind, `paidAt`, the order if any, and the reason it is listed.
-   It shows no suggested year.
-3. The Board picks each listed row's year. The script writes each pick from an
-   input file of process id, year and the picking Board member's person id. The
-   audit row names that Board member as the actor.
+- **The list.** Every paid joining application and renewal with no
+  `appliesToYear`. Each row shows the household, the kind (join or renewal),
+  `paidAt`, and the `shopifyOrderId` if there is one. It suggests no year. A
+  Board member opens the order in Shopify to see which year's variant it holds.
+- **The years offered.** Every ended membership year that has a
+  `MembershipYearVariant` row, plus the years the membership settings screen
+  offers: the year in progress and the next, each where its variant is set. The
+  server refuses any other year with a 400 that names the years it accepts.
+- **Set.** Each row has a year dropdown and a Set button. Set writes
+  `appliesToYear` only while the row is still paid with none. If the row has
+  gained a year, or is no longer a paid joining application or renewal, the
+  server refuses with a 409 and nothing is written. The page shows the refusal
+  as a red error chip that does not close on its own. A successful set writes
+  an audit row naming the Board member, and the row drops off the list.
 
 Example: a renewal paid on July 30, 2025 has no `appliesToYear`. Its order holds
-the 2024-2025 variant, bought from a checkout opened in June. The script writes
-2024. The live year at `paidAt` would have said 2025.
+the 2024-2025 variant, bought from a checkout opened in June. The Board member
+sees the order, picks 2024-2025 and presses Set. The live year at `paidAt` would
+have said 2025.
 
-The script runs against production once the owner gives the go. Release 1's
-step 2 refuses to migrate until no paid row is left without a year.
+Release 1's step 2 refuses to migrate until the page lists no rows.
 
 The live year at an instant, in SQL, matching `membershipYearCycle`: the
 renewal window of year `y` opens at the boundary's month and day in `y`, moved
@@ -771,7 +773,7 @@ Release 2 deletes every transitional and one-time piece release 1 adds:
 
 | Piece | Added in | Deleted in release 2 |
 |---|---|---|
-| The order-fill script, `scripts/membership-year-order-fill.ts`, and its Board-pick input format | Before release 1 | The script, its input-file format, and any test or doc line naming them. If the script registers a system audit actor string in `auditActor.ts`, that entry goes too |
+| The order fill's page, Applications with no year: `membership-ops/applications-with-no-year`, its `GET` and `POST /api/membership-ops/applications-with-no-year` routes, `lib/membership/applicationsWithNoYear.ts`, its nav and page-directory entries, and its tests | Before release 1 | The page, both routes and their registry entries (in their own boundary PR), the library, the nav and page-directory entries, and every test naming them. Its audit rows name the Board member, so it registers no system audit actor and `auditActor.ts` has no entry to delete |
 | The reader fallbacks: each §4 read falls back to today's derivation when `membershipYear` is null | Release 1 | Each read takes `membershipYear` only. The narrowing helper's type becomes `number` with no null branch, and the tests of the fallback go |
 | The checkout's null-year derivation: a null row is sold the year today's derivation gives it | Release 1 | The checkout reads `membershipYear` only |
 | The archive fill: reopen writes the live year at `paidAt` on a paid row with no `appliesToYear` | Before this design; kept through release 1 | `archive.ts`'s fill and its tests |
@@ -784,7 +786,7 @@ because they are history rather than app code:
   them, and release 2's fixed-2026 refill stay in `prisma/migrations/`. Prisma's
   migration history needs them, and no app code calls them. The live-year SQL
   exists only there.
-- **Audit rows** written by the backfill and the order-fill script stay in
+- **Audit rows** written by the backfill and the order fill's page stay in
   the audit log.
 
 ### Rows on a boundary
@@ -912,8 +914,8 @@ ROLLBACK;
 | Release | Contents | Gate |
 |---|---|---|
 | 0 | The org-day boundary change | Separate design |
-| 1 | Column, backfill, writers, readers with fallbacks, checkout by stamped year, and the payment answers from §3 | Release 0 merged. The owner has run the boundary query and settled any unpaid rows it lists. The order fill has run and the Board has picked a year for every row it listed |
-| 2 | Re-fill, check constraint, test fixtures, and the [cleanup](#release-2-cleanup): order-fill script, reader fallbacks, checkout null-year derivation and archive fill deleted | Release 1 in production; the null-count query returns zero |
+| 1 | Column, backfill, writers, readers with fallbacks, checkout by stamped year, and the payment answers from §3 | Release 0 merged. The owner has run the boundary query and settled any unpaid rows it lists. The order fill's page, Applications with no year, lists no rows |
+| 2 | Re-fill, check constraint, test fixtures, and the [cleanup](#release-2-cleanup): order fill's page, reader fallbacks, checkout null-year derivation and archive fill deleted | Release 1 in production; the null-count query returns zero |
 
 ---
 

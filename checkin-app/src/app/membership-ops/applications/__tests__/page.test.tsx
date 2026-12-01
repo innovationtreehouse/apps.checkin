@@ -167,8 +167,24 @@ describe("AdminMembershipPage", () => {
         expect(screen.getByText("Checked Volunteer")).toBeInTheDocument();
         expect(screen.getByText("Key Volunteer")).toBeInTheDocument();
         expect(screen.getByText(/Membership agreement · application #11/)).toBeInTheDocument();
-        expect(screen.getByText(/Background check · application #12/)).toBeInTheDocument();
+        expect(screen.getByText(/Background check · review #12/)).toBeInTheDocument();
         expect(screen.getByText(/Key Volunteer agreement · application #13/)).toBeInTheDocument();
+        expect(screen.queryByText(/Household #/)).not.toBeInTheDocument();
+    });
+
+    it("names an unnamed check review for its requested household when that household has no application card", async () => {
+        const unnamed = {
+            ...reviewRow,
+            id: 9,
+            attestations: [],
+            subjectPerson: null,
+            requestedForHouseholdId: 7,
+            requestedForHousehold: { name: "Rivera", householdMembers: [{ id: 71, name: "Ana Rivera", email: null, isHouseholdLead: true }] },
+        };
+        mockFetchJson({ "/api/membership-ops/applications": { processes: [...rows, unnamed] } });
+        renderPage();
+
+        expect(await screen.findByText("Rivera — person not yet named")).toBeInTheDocument();
         expect(screen.queryByText(/Household #/)).not.toBeInTheDocument();
     });
 
@@ -387,6 +403,89 @@ describe("AdminMembershipPage", () => {
         expect(screen.getByText(/waiting on the household's check review/)).toBeInTheDocument();
     });
 
+    describe("cross-links between a household application and its check review", () => {
+        const application = { ...rows[0], kind: "INITIAL" };
+        const named = { ...startedReview(1), attestations: [reviewRow.attestations[0]] };
+        const unnamed = { ...startedReview(1), subjectPerson: null };
+        const lineOf = (link: HTMLElement) => link.closest("p");
+
+        beforeEach(() => {
+            Element.prototype.scrollIntoView = jest.fn();
+        });
+
+        it("names the review a household waits on, and the application the review counts toward", async () => {
+            mockFetchJson({ "/api/membership-ops/applications": { processes: [application, named] } });
+            renderPage();
+            await screen.findByText("Awaiting Family");
+
+            expect(lineOf(screen.getByRole("link", { name: "#7" }))).toHaveTextContent(
+                "Background check — waiting on Person 1's review, #7 (1 of 2 approvals).",
+            );
+            expect(lineOf(screen.getByRole("link", { name: "#1" }))).toHaveTextContent("For: New membership, Awaiting Family, #1");
+            expect(screen.queryByText(/waiting on the household's check review/)).not.toBeInTheDocument();
+        });
+
+        it("says an unnamed review waits for a reviewer to name the person", async () => {
+            mockFetchJson({ "/api/membership-ops/applications": { processes: [application, unnamed] } });
+            renderPage();
+            await screen.findByText("Awaiting Family");
+
+            expect(lineOf(screen.getByRole("link", { name: "#7" }))).toHaveTextContent(
+                "Background check — waiting on a reviewer to name the person, #7.",
+            );
+        });
+
+        it("lists each review a household waits on", async () => {
+            const second = { ...unnamed, id: 9 };
+            mockFetchJson({ "/api/membership-ops/applications": { processes: [application, named, second] } });
+            renderPage();
+            await screen.findByText("Awaiting Family");
+
+            expect(screen.getByRole("link", { name: "#7" })).toBeInTheDocument();
+            expect(screen.getByRole("link", { name: "#9" })).toBeInTheDocument();
+            expect(screen.getAllByRole("link", { name: "#1" })).toHaveLength(2);
+        });
+
+        it("shows no For line on a review that counts toward no open application", async () => {
+            mockFetchJson({ "/api/membership-ops/applications": { processes: [{ ...named, subjectPerson: { id: 50, name: "Person 50", householdId: 1 } }] } });
+            renderPage();
+            await screen.findByText("Person 50");
+
+            expect(screen.queryByText(/For:/)).not.toBeInTheDocument();
+        });
+
+        it("clears a status filter that hides the target, then scrolls to it and highlights it", async () => {
+            search = "status=PENDING_EXTERNAL_ACTION";
+            mockFetchJson({ "/api/membership-ops/applications": { processes: [application, named] } });
+            const { rerender } = renderPage();
+            await screen.findByText("Awaiting Family");
+            expect(screen.queryByText("Person 1")).not.toBeInTheDocument();
+
+            fireEvent.click(screen.getByRole("link", { name: "#7" }));
+            expect(replace).toHaveBeenCalledWith("/membership-ops/applications", { scroll: false });
+            rerender(rewrapped());
+
+            const card = await waitFor(() => {
+                const el = document.getElementById("application-7");
+                expect(el).toHaveAttribute("data-highlighted", "true");
+                return el as HTMLElement;
+            });
+            expect(card.scrollIntoView).toHaveBeenCalled();
+            expect(card).toHaveFocus();
+        });
+
+        it("scrolls to a visible target without touching the filter", async () => {
+            mockFetchJson({ "/api/membership-ops/applications": { processes: [application, named] } });
+            renderPage();
+            await screen.findByText("Awaiting Family");
+
+            fireEvent.click(screen.getByRole("link", { name: "#1" }));
+
+            await waitFor(() => expect(document.getElementById("application-1")).toHaveAttribute("data-highlighted", "true"));
+            expect(replace).not.toHaveBeenCalled();
+        });
+    });
+
     it("clears a still-open check review's approvals, with a reason, as the wrong person", async () => {
         setSession({ id: 99, householdId: 99, isBoardMember: true });
         const fetchMock = mockFetchJson({
@@ -514,6 +613,24 @@ describe("AdminMembershipPage", () => {
         await screen.findByText("Blocked Family");
         expect(screen.getAllByRole("button", { name: "Reset for re-review" }).length).toBeGreaterThan(0);
         expect(screen.queryByRole("button", { name: "Release" })).not.toBeInTheDocument();
+    });
+
+    it("counts one rejection once: the blocked review, not also the household application it blocks", async () => {
+        const rejected = { ...reviewRow, id: 6, status: "BLOCKED", requestedForHouseholdId: 3, subjectPerson: { id: 31, name: "Sam Blocked", householdId: 3 } };
+        mockFetchJson({ "/api/membership-ops/applications": { processes: [...rows, rejected] } });
+        renderPage();
+        await screen.findByText("Blocked Family");
+        expect(screen.getByText("BLOCKED: 1")).toBeInTheDocument();
+        expect(screen.getByText(/1 application\(s\) blocked/)).toBeInTheDocument();
+    });
+
+    it("words a blocked check review's own-household bar about the person, not an application", async () => {
+        setSession({ id: 99, householdId: 3, isBoardMember: true });
+        const rejected = { ...reviewRow, id: 6, status: "BLOCKED", requestedForHouseholdId: 3, subjectPerson: { id: 31, name: "Sam Blocked", householdId: 3 } };
+        mockFetchJson({ "/api/membership-ops/applications": { processes: [rejected] } });
+        renderPage();
+        expect(await screen.findByText(/You can't reset the check review of someone in your own household/)).toBeInTheDocument();
+        expect(screen.queryByText(/your own household's application/)).not.toBeInTheDocument();
     });
 
     it("disables release for the actor's own household", async () => {
@@ -674,6 +791,28 @@ describe("failed load", () => {
         mockFetchJson({ "/api/membership-ops/applications": { processes: [] } });
         fireEvent.click(screen.getByRole("button", { name: "Retry" }));
         expect(await screen.findByText("No in-flight membership applications.")).toBeInTheDocument();
+    });
+});
+
+describe("failed year-boundary load", () => {
+    it("shows the boundary error with a retry on the closed view", async () => {
+        mockFetchJson({
+            "/api/membership-ops/applications?archived=1": { processes: archivedRows },
+            "/api/membership-ops/applications": { processes: rows },
+        });
+        renderPage();
+        await screen.findByText("Awaiting Family");
+        expect(screen.queryByText("Couldn't load the membership year boundary")).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByLabelText("Show closed applications"));
+        expect(await screen.findByText("Couldn't load the membership year boundary")).toBeInTheDocument();
+
+        mockFetchJson({
+            "/api/settings/membership": { settings: { BoardSettings: { orgMembershipYearBoundary: "2020-08-01T00:00:00.000Z" } } },
+            "/api/membership-ops/applications?archived=1": { processes: archivedRows },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        await waitFor(() => expect(screen.queryByText("Couldn't load the membership year boundary")).not.toBeInTheDocument());
     });
 });
 

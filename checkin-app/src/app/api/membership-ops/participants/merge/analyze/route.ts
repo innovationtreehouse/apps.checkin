@@ -1,24 +1,23 @@
-import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { withAuth } from "@/lib/auth";
-import { apiError } from "@/lib/api-response";
+import { handler, ApiResponseError, badRequest, notFound } from "@/security/handler";
 import { anyMergedAway } from "@/lib/person/archivedPeople";
-import { bgSubjectKey, householdMembershipStatus, membershipMergeBlock } from "@/lib/person/merge/guard";
-import { carriedComplianceDate } from "@/lib/person/merge/plan";
+import { bgSubjectKey, householdMembershipStatus, bringsOthersIntoKeeperHousehold, membershipMergeBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL } from "@/lib/person/merge/guard";
+import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { carriedComplianceDate, hasIdentity } from "@/lib/person/merge/plan";
 
 export const dynamic = 'force-dynamic';
 
-export const GET = withAuth(
-    { roles: ['isSysadmin', 'isBoardMember'] },
-    async (req) => {
+export const GET = handler(
+    'GET /api/membership-ops/participants/merge/analyze',
+    async ({ req }) => {
         try {
             const url = new URL(req.url);
             const aId = parseInt(url.searchParams.get('a') || '0');
             const bId = parseInt(url.searchParams.get('b') || '0');
 
             if (!aId || !bId) {
-                return apiError("Missing IDs", 400);
+                throw badRequest("Missing IDs");
             }
 
             const getParticipant = async (id: number) => {
@@ -86,9 +85,9 @@ export const GET = withAuth(
 
             if (!pA || !pB || !bgA || !bgB) {
                 if (await anyMergedAway(prisma, [aId, bId])) {
-                    return apiError("Cannot analyze: one of these participants has already been merged.", 409);
+                    throw new ApiResponseError(409, "Cannot analyze: one of these participants has already been merged.");
                 }
-                return apiError("Participant not found", 404);
+                throw notFound("Participant not found");
             }
 
             // Mirrors the POST guard so the picker warns before the operator commits.
@@ -102,6 +101,17 @@ export const GET = withAuth(
             });
             const a = subject(pA);
             const b = subject(pB);
+            const sameHousehold = pA.household?.id === pB.household?.id;
+            const treehouseBlock = async (keep: typeof pA, merge: ReturnType<typeof subject>) =>
+                keep.household && bringsOthersIntoKeeperHousehold({ sameHousehold, liveOthers: merge.liveOthers })
+                    && await isTreehouseHousehold(prisma, keep.household.id) ? TREEHOUSE_MERGE_REFUSAL : null;
+            // A keeper with no sign-in of its own always takes the other side's; one with its own takes it only by choice, which the POST refuses.
+            const signInBlock = async (keep: typeof pA, merge: typeof pA) =>
+                keep.household && !hasIdentity(keep) && await refusesTreehouseSignIn(prisma, { id: keep.id, householdId: keep.household.id }, merge.email)
+                    ? TREEHOUSE_SIGN_IN_MERGE_REFUSAL : null;
+            const [aTreehouse, bTreehouse, aSignIn, bSignIn] = await Promise.all([
+                treehouseBlock(pA, b), treehouseBlock(pB, a), signInBlock(pA, pB), signInBlock(pB, pA),
+            ]);
 
             // Collision detection — direction-independent (collisions block either way).
             // A background-check collision names its attestation ids so a sysadmin can find the rows.
@@ -203,18 +213,19 @@ export const GET = withAuth(
                 return date ? { date } : null;
             };
 
-            return NextResponse.json({
+            return { MergeAnalysis: {
                 participants: [pA, pB],
                 membershipBlock: {
-                    aAsKeeper: membershipMergeBlock(a, b),
-                    bAsKeeper: membershipMergeBlock(b, a),
+                    aAsKeeper: membershipMergeBlock(a, b) ?? aTreehouse ?? aSignIn,
+                    bAsKeeper: membershipMergeBlock(b, a) ?? bTreehouse ?? bSignIn,
                 },
                 bgNotice: { aAsKeeper: bgNotice(bgA, bgB), bAsKeeper: bgNotice(bgB, bgA) },
                 collisions,
-            });
+            } };
         } catch (error) {
+            if (error instanceof ApiResponseError) throw error;
             logger.error("Failed to analyze participants:", error);
-            return apiError("Server error", 500);
+            throw new ApiResponseError(500, "Server error");
         }
     }
 );

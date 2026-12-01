@@ -23,7 +23,6 @@ interface Body {
  * may enter on another household's behalf by passing householdId (STAFF_ENTERED).
  */
 export const POST = withAuth({}, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     let body: Body;
     try {
         body = await req.json();

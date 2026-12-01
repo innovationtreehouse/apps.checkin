@@ -97,6 +97,7 @@ async function ownEntryFirst(orgId: string, id: number, actor: Actor) {
         data: {
           status: RECON_STATUS.POSTED,
           kind: null,
+          qbFaultText: null,
           resolution: RECON_RESOLUTION.AUTO,
           origin: RECON_ORIGIN.CREATED,
           qbNote: note,
@@ -245,6 +246,7 @@ export const reconciliationService = {
           data: {
             status: RECON_STATUS.RESOLVED,
             kind: settledKind(current),
+            qbFaultText: null,
             resolution: RECON_RESOLUTION.MANUAL,
             origin: deposit.appKey === rowKey(current) ? RECON_ORIGIN.CREATED : RECON_ORIGIN.MATCHED,
             reason: why,
@@ -281,6 +283,7 @@ export const reconciliationService = {
         data: {
           status: RECON_STATUS.RESOLVED,
           kind: settledKind(current),
+          qbFaultText: null,
           resolution: RECON_RESOLUTION.DISMISSED,
           reason: why,
           qbNote: null,

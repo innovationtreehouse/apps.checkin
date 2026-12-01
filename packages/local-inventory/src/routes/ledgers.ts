@@ -3,11 +3,10 @@
  * received catalog org-events. The two unbounded ones page, newest first,
  * filter by the query, and have a count for the numbered pager.
  */
-import { query } from "@checkin/component-kit";
+import { pageArgs, query } from "@checkin/component-kit";
 import { db } from "../lib/db";
 import { getOrgId } from "../runtime";
 import type { InventoryRouteHandler } from "../contract";
-import { pageArgs } from "./_shared";
 
 const byOrg = async () => ({ orgId: await getOrgId() });
 

@@ -89,6 +89,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
   const sortedVolunteers = program.volunteers ? [...program.volunteers].sort((a, b) => (b.isCore ? 1 : 0) - (a.isCore ? 1 : 0)) : [];
   const activeParticipants = program.participants.filter(p => p.status === 'ACTIVE');
   const pendingParticipants = program.participants.filter(p => p.status === 'PENDING');
+  const reservedParticipants = program.participants.filter(p => p.status === 'RESERVED');
   // An active place on a priced program is paid: only the Board removes it, with a reason.
   // The roster carries no payment fields, so the Board gives a reason for every active
   // place; one paid before the price was zeroed is refused for others by the server.
@@ -378,6 +379,24 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
           </Stack>
         )}
       </Card>
+
+      {/* Reserved places: held for the family to confirm; nothing is owed yet. */}
+      {reservedParticipants.length > 0 && (
+        <Card withBorder radius="md" padding="lg">
+          <Title order={4} mb="md">Reserved Places ({reservedParticipants.length})</Title>
+          <Stack gap="xs">
+            {reservedParticipants.map(p => (
+              <Card key={p.personId} withBorder radius="sm" padding="sm">
+                <Group justify="space-between">
+                  <Text fw={700} c="dimmed">{p.person.name || 'Unnamed'}{p.age !== undefined && <Text component="span" c="dimmed" size="sm"> ({ageLabel(p.age)})</Text>}</Text>
+                  <Badge color="gray" variant="light">Reserved</Badge>
+                </Group>
+                <Text size="sm" c="dimmed" mt="xs"><strong>Email:</strong> {p.person.email}</Text>
+              </Card>
+            ))}
+          </Stack>
+        </Card>
+      )}
 
       <Modal opened={confirmRemoveVolOpened} onClose={closeConfirmRemoveVol} title={<Text span fw={700} fz="lg">Remove Volunteer</Text>} centered>
         <Text mb="lg">Remove this volunteer?</Text>

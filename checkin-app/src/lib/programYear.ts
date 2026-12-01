@@ -2,29 +2,38 @@
 // (lib/membership/renewal pulls in prisma and can't cross into the browser bundle).
 // Kept dependency-free and unit-tested in __tests__/programYear.test.ts.
 
-/** Next occurrence (>= now) of the membership-year boundary's month/day. */
-export function nextBoundary(boundary: Date, now: Date): Date {
-    const b = new Date(Date.UTC(now.getUTCFullYear(), boundary.getUTCMonth(), boundary.getUTCDate()));
-    if (b.getTime() < now.getTime()) b.setUTCFullYear(b.getUTCFullYear() + 1);
+/** The boundary's first occurrence on or after `day` (inclusive: `day` itself when it is a boundary day). */
+export function nextBoundary(boundary: Date, day: Date): Date {
+    const b = new Date(Date.UTC(day.getUTCFullYear(), boundary.getUTCMonth(), boundary.getUTCDate()));
+    if (b.getTime() < day.getTime()) b.setUTCFullYear(b.getUTCFullYear() + 1);
+    return b;
+}
+
+/** The boundary's first occurrence strictly after `today`, an org calendar day: a boundary day already belongs to the year it opens. */
+export function upcomingBoundary(boundary: Date, today: Date): Date {
+    const b = new Date(Date.UTC(today.getUTCFullYear(), boundary.getUTCMonth(), boundary.getUTCDate()));
+    if (b.getTime() <= today.getTime()) b.setUTCFullYear(b.getUTCFullYear() + 1);
     return b;
 }
 
 /**
  * A scholarship/payment-plan request "lands next year" when its program starts
- * on/after the next membership-year cutoff. No cutoff configured, or no program
- * start date → unknown (false). ISO strings in (as they arrive over the wire).
+ * on/after the membership-year cutoff after `today`, an org calendar day. No cutoff
+ * configured, or no program start date → unknown (false). ISO strings in (as they
+ * arrive over the wire).
  */
-export function landsNextYear(startAt: string | null, cutoff: string | null, now: Date = new Date()): boolean {
+export function landsNextYear(startAt: string | null, cutoff: string | null, today: Date): boolean {
     if (!startAt || !cutoff) return false;
-    return new Date(startAt).getTime() >= nextBoundary(new Date(cutoff), now).getTime();
+    return new Date(startAt).getTime() >= upcomingBoundary(new Date(cutoff), today).getTime();
 }
 
 /**
- * The two member-year start dates an age report is judged against: `next` is the
- * upcoming boundary, `current` the one the org is living in (a year earlier).
+ * The two member-year start dates an age report is judged against on `today`, an org
+ * calendar day: `next` is the upcoming boundary, `current` the one the org is living
+ * in (a year earlier).
  */
-export function memberYearStarts(boundary: Date, now: Date = new Date()): { current: Date; next: Date } {
-    const next = nextBoundary(boundary, now);
+export function memberYearStarts(boundary: Date, today: Date): { current: Date; next: Date } {
+    const next = upcomingBoundary(boundary, today);
     const current = new Date(next);
     current.setUTCFullYear(current.getUTCFullYear() - 1);
     return { current, next };
@@ -56,9 +65,9 @@ export function membershipYearLabel(year: number): string {
     return `${year}-${year + 1}`;
 }
 
-/** The years the membership settings hold a variant slot for: the year in progress, then the coming year. */
-export function variantSlotYears(boundary: Date, now: Date): [number, number] {
-    const inProgress = membershipYearOf(boundary, now);
+/** The years the membership settings hold a variant slot for on `today`, an org calendar day: the year in progress, then the coming year. */
+export function variantSlotYears(boundary: Date, today: Date): [number, number] {
+    const inProgress = membershipYearOf(boundary, today);
     return [inProgress, inProgress + 1];
 }
 
@@ -84,18 +93,18 @@ export function monthsBefore(date: Date, months: number): Date {
 }
 
 /**
- * From a configured boundary date, the next boundary occurrence and whether `now`
- * sits inside the renewal lead window before it. Pure; the single source of the
- * "are we in renewal season" calc.
+ * From a configured boundary date, the upcoming boundary and whether `today`, an org
+ * calendar day, sits inside the renewal lead window before it. Pure; the single
+ * source of the "are we in renewal season" calc.
  */
-export function renewalWindow(configuredBoundary: Date, now: Date): { boundary: Date; windowStart: Date; inSeason: boolean } {
-    const boundary = nextBoundary(configuredBoundary, now);
+export function renewalWindow(configuredBoundary: Date, today: Date): { boundary: Date; windowStart: Date; inSeason: boolean } {
+    const boundary = upcomingBoundary(configuredBoundary, today);
     const windowStart = monthsBefore(boundary, RENEWAL_LEAD_MONTHS);
-    return { boundary, windowStart, inSeason: now.getTime() >= windowStart.getTime() };
+    return { boundary, windowStart, inSeason: today.getTime() >= windowStart.getTime() };
 }
 
 /**
- * The membership year now in effect: its label, the boundary that opened it
+ * The membership year in effect on `today`, an org calendar day: its label, the boundary that opened it
  * (`cycleStart`), the boundary that closes it (`cycleEnd`), and the day its renewal
  * window opened (`settledSince`). The year flips
  * at windowStart — the coming year becomes "live" exactly when it becomes renewable
@@ -105,9 +114,9 @@ export function renewalWindow(configuredBoundary: Date, now: Date): { boundary: 
  */
 export function membershipYearCycle(
     configuredBoundary: Date,
-    now: Date,
+    today: Date,
 ): { label: string; settledSince: Date; cycleStart: Date; cycleEnd: Date } {
-    const { boundary, windowStart, inSeason } = renewalWindow(configuredBoundary, now);
+    const { boundary, windowStart, inSeason } = renewalWindow(configuredBoundary, today);
     // Off-season, `boundary` is already next year's, so the live cycle is the one that
     // opened at the previous windowStart.
     const endYear = boundary.getUTCFullYear() + (inSeason ? 1 : 0);
@@ -119,9 +128,9 @@ export function membershipYearCycle(
     return { label: `${endYear - 1}-${endYear}`, settledSince, cycleStart, cycleEnd };
 }
 
-/** The live year at `now`, named by the year its opening boundary is in; null with no boundary set. */
-export function liveMembershipYear(configuredBoundary: Date | null | undefined, now: Date): number | null {
-    return configuredBoundary ? membershipYearCycle(configuredBoundary, now).cycleStart.getUTCFullYear() : null;
+/** The live year on `day`, an org calendar day, named by the year its opening boundary is in; null with no boundary set. */
+export function liveMembershipYear(configuredBoundary: Date | null | undefined, day: Date): number | null {
+    return configuredBoundary ? membershipYearCycle(configuredBoundary, day).cycleStart.getUTCFullYear() : null;
 }
 
 /**
@@ -141,9 +150,9 @@ export function reopenYearRefusal(kind: string, createdAt: Date, boundary: Date 
 /**
  * Why a payment-plan request for `year` can't be approved, or null: its year has
  * reached its cutoff, the configured boundary date in the following calendar year,
- * by `now`. No boundary set, or no year: null.
+ * by `today`, an org calendar day. No boundary set, or no year: null.
  */
-export function endedPaymentPlanYearRefusal(year: number | null, boundary: Date | null | undefined, now: Date): string | null {
-    if (year == null || !boundary || membershipYearOf(boundary, now) <= year) return null;
+export function endedPaymentPlanYearRefusal(year: number | null, boundary: Date | null | undefined, today: Date): string | null {
+    if (year == null || !boundary || membershipYearOf(boundary, today) <= year) return null;
     return `This request is for ${membershipYearLabel(year)}, which has ended. Deny it; the family can ask again for the current year.`;
 }

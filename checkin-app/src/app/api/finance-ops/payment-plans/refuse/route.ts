@@ -30,9 +30,6 @@ export const POST = withAuth(
                 return apiError("programId and participantId are required", 400);
             }
 
-            if (auth.type !== 'session') {
-                return apiError("Unauthorized", 401);
-            }
 
             // Conflict of interest: mirrors approve — no actor may refuse their OWN
             // household's request either. No role bypasses this.
