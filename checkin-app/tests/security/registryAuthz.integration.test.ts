@@ -192,7 +192,7 @@ describe('Registry route admission gates', () => {
             isInventoryManager: false,
         };
 
-        // The not-renewing routes and adding a household member act only for a household lead; any other caller is refused 403.
+        // The not-renewing routes, adding a household member and reading the emergency contacts act only for a household lead; any other caller is refused 403.
         const lead = await prisma.person.create({
             data: {
                 name: 'Authz Lead',
@@ -464,7 +464,7 @@ describe('Registry route admission gates', () => {
                     mockSession.mockResolvedValue({ user: { ...plainUser, id: otherPersonId, ageBand: 'adult' } });
                 } else if (plan.endpoint === 'GET /api/membership/payment') {
                     mockSession.mockResolvedValue({ user: payingLeadUser });
-                } else if (plan.gate === 'household-lead-only' || plan.routePath === '/api/membership/not-renewing' || plan.endpoint === 'PATCH /api/household') {
+                } else if (plan.gate === 'household-lead-only' || plan.routePath === '/api/membership/not-renewing' || plan.endpoint === 'PATCH /api/household' || plan.endpoint === 'GET /api/household/emergency-contacts') {
                     mockSession.mockResolvedValue({ user: leadUser });
                 } else {
                     // session / household-member: any real authenticated user.
