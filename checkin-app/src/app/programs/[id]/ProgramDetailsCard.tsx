@@ -18,7 +18,7 @@ export default function ProgramDetailsCard({ program, ageRange, enrolledCount, i
   onPayNow: () => void;
 }) {
   // Nobody outside a membership can enroll in a members-only program, whatever price is stored.
-  const nonMemberPriceCents = program.orgMemberOnly ? null : program.nonOrgMemberPriceCents;
+  const nonOrgMemberPriceCents = program.orgMemberOnly ? null : program.nonOrgMemberPriceCents;
   return (
     <Card withBorder radius="md" padding="lg" mb="lg">
       <Title order={4} c="dimmed" mb="md">Details</Title>
@@ -63,12 +63,12 @@ export default function ProgramDetailsCard({ program, ageRange, enrolledCount, i
             ))}
           </>
         )}
-        {(program.orgMemberPriceCents !== null || nonMemberPriceCents !== null) && (
+        {(program.orgMemberPriceCents !== null || nonOrgMemberPriceCents !== null) && (
           <>
             <Divider />
             {program.orgMemberPriceCents !== null && <Text><strong>Treehouse Member Price:</strong> {formatCents(program.orgMemberPriceCents)}</Text>}
-            {nonMemberPriceCents !== null && <Text><strong>Non-Member Price:</strong> {formatCents(nonMemberPriceCents)}</Text>}
-            {(!program.orgMemberPriceCents && !nonMemberPriceCents) && <Text><strong>Cost:</strong> Free</Text>}
+            {nonOrgMemberPriceCents !== null && <Text><strong>Non-Member Price:</strong> {formatCents(nonOrgMemberPriceCents)}</Text>}
+            {(!program.orgMemberPriceCents && !nonOrgMemberPriceCents) && <Text><strong>Cost:</strong> Free</Text>}
           </>
         )}
       </Stack>

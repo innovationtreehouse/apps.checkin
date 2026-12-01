@@ -45,8 +45,8 @@ export interface ProgramPatch {
     maxAge?: number | null;
     maxParticipants?: unknown;
     leadMentorNotificationSettings?: unknown;
-    memberPrice?: unknown;
-    nonMemberPrice?: unknown;
+    orgMemberPrice?: unknown;
+    nonOrgMemberPrice?: unknown;
     shopifyProductId?: string | null;
     shopifyVariantId?: string | null;
 }
@@ -151,7 +151,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     const isSysAdminOrBoard = actor.isSysadmin || actor.isBoardMember;
     const today = await orgToday();
 
-    const { name, startAt, endAt, orgMemberOnly, publiclyVisible, announceOnOpen, phase, enrollmentStatus, minAge, maxAge, maxParticipants, leadMentorNotificationSettings, memberPrice, nonMemberPrice, shopifyProductId, shopifyVariantId } = patch;
+    const { name, startAt, endAt, orgMemberOnly, publiclyVisible, announceOnOpen, phase, enrollmentStatus, minAge, maxAge, maxParticipants, leadMentorNotificationSettings, orgMemberPrice, nonOrgMemberPrice, shopifyProductId, shopifyVariantId } = patch;
     let leadMentorId: number | undefined;
     let namedLeader: { lastBackgroundCheck: Date | null } | undefined;
 
@@ -332,11 +332,11 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     // program, and nulling both prices out from under an existing variant.
     // One check on the effective state covers both — guarding only one
     // direction is a false sense of safety.
-    const newOrgMemberPriceCents = memberPrice !== undefined
-        ? dollarsToCentsOrNull(memberPrice != null ? String(memberPrice) : undefined)
+    const newOrgMemberPriceCents = orgMemberPrice !== undefined
+        ? dollarsToCentsOrNull(orgMemberPrice != null ? String(orgMemberPrice) : undefined)
         : undefined;
-    const newNonOrgMemberPriceCents = nonMemberPrice !== undefined
-        ? dollarsToCentsOrNull(nonMemberPrice != null ? String(nonMemberPrice) : undefined)
+    const newNonOrgMemberPriceCents = nonOrgMemberPrice !== undefined
+        ? dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined)
         : undefined;
     // Prices are sysadmin/board-only. The edit page echoes the current prices on
     // every save, so only a value that differs from the stored one is rejected.

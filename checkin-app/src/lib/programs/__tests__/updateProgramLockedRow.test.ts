@@ -81,7 +81,7 @@ describe('a cap edit after a concurrent cap edit', () => {
 describe('a price save after a concurrent price edit', () => {
     it('pushes the price when it differs from the locked row', async () => {
         rowAtWrite = { ...program, nonOrgMemberPriceCents: 6000 } as Program;
-        await updateProgram(program, { nonMemberPrice: '50.00' }, actor);
+        await updateProgram(program, { nonOrgMemberPrice: '50.00' }, actor);
         expect(stock.syncProgramPrice).toHaveBeenCalledWith(expect.anything(), 5000);
     });
 });
