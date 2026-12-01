@@ -30,7 +30,7 @@ import { currentAgreementSince, openPersonAgreement } from "@/lib/membership/per
  * when the Board chooses "re-sign now" rather than "at the next renewal".
  */
 
-export type AdoptionErrorCode = "invalid" | "not_set_up" | "file" | "file_changed" | "already_adopted" | "minimum_changed";
+export type AdoptionErrorCode = "invalid" | "not_set_up" | "file" | "file_changed" | "already_adopted" | "minimum_changed" | "not_a_raise";
 
 const STATUS: Record<AdoptionErrorCode, number> = {
     invalid: 400,
@@ -39,6 +39,7 @@ const STATUS: Record<AdoptionErrorCode, number> = {
     file_changed: 409,
     already_adopted: 409,
     minimum_changed: 409,
+    not_a_raise: 400,
 };
 
 export class AgreementAdoptionError extends Error {
@@ -214,8 +215,8 @@ export async function adoptAgreementVersion(actorId: number, request: AdoptionRe
 }
 
 /**
- * Raises or lowers `request.document`'s minimum without adopting a new file. A raise
- * has the effects of raising the minimum at adoption; a lowering opens and cancels nothing.
+ * Raises `request.document`'s minimum without adopting a new file, with the effects of
+ * raising it at adoption. A lower minimum is set only by adopting a new version.
  */
 export async function changeAgreementMinimum(actorId: number, request: MinimumChangeRequest): Promise<AgreementMinimumChangeResult> {
     const { document } = request;
@@ -228,10 +229,13 @@ export async function changeAgreementMinimum(actorId: number, request: MinimumCh
     if (!Number.isInteger(minimumVersion) || minimumVersion < 1 || minimumVersion > current.version) {
         throw new AgreementAdoptionError("invalid", `The minimum version must be a whole number from 1 to ${current.version}, the current version.`);
     }
-    if (minimumVersion === previousMinimumVersion) {
-        throw new AgreementAdoptionError("invalid", `The minimum is already ${minimumVersion}.`);
+    if (minimumVersion <= previousMinimumVersion) {
+        throw new AgreementAdoptionError(
+            "not_a_raise",
+            `The ${label} minimum is already ${previousMinimumVersion}; raise it above that. A lower minimum is set only when adopting a new version.`,
+        );
     }
-    const resignTiming = resignTimingFor(document, minimumVersion > previousMinimumVersion, request.resignTiming);
+    const resignTiming = resignTimingFor(document, true, request.resignTiming);
     const note = checkedNote(request.note);
 
     const actor = personActor(actorId);
@@ -339,8 +343,8 @@ async function mirrorKvaMinimum(tx: TxClient, minimumVersion: number, actor: Aud
     });
 }
 
-/** Agreements a cancelled request closes; a household application only loses its request. */
-const CLOSES_ON_CANCEL: readonly OrgMembershipProcessKind[] = ["PERSON_AGREEMENT", "MEMBERSHIP_RESIGN", KVA_KIND];
+/** A KVA carries its version from when it opens, so a cancelled one closes and is reopened at the current version. */
+const CLOSES_ON_CANCEL: readonly OrgMembershipProcessKind[] = [KVA_KIND];
 
 /**
  * Every unsigned request open at a version below `minimum`, read without a lock; a
@@ -370,10 +374,10 @@ async function keyVolunteerIds(tx: TxClient): Promise<number[]> {
 
 /**
  * Cancels the requests `requestsBelow` read, one audit row each, refusing any that
- * changed since. A per-person agreement or re-sign is archived. A joining or renewal
- * application keeps its place and loses only the request, so the next "Sign"
- * creates one at the current version. Returns the Zoho request ids to recall once
- * the transaction commits.
+ * changed since. A KVA is archived. Every other agreement (an application, an adult's
+ * own agreement, a household re-sign) keeps its place and loses only the request,
+ * so its "Sign" stays and creates a request at the current version. Returns the
+ * Zoho request ids to recall once the transaction commits.
  */
 async function cancelRequests(tx: TxClient, open: Awaited<ReturnType<typeof requestsBelow>>, actor: AuditActor, reason: string) {
     const requestIds: string[] = [];
@@ -389,7 +393,7 @@ async function cancelRequests(tx: TxClient, open: Awaited<ReturnType<typeof requ
               })
             : await tx.orgMembershipProcess.updateMany({
                   where,
-                  data: { zohoEnvelopeId: null, zohoActionId: null, zohoSignerPersonId: null, agreementVersion: null, agreementSha256: null },
+                  data: { zohoEnvelopeId: null, zohoActionId: null, zohoSignerPersonId: null, agreementVersion: null, agreementSha256: null, signatureSource: null },
               });
         if (changed !== 1) continue;
         count++;

@@ -58,7 +58,7 @@ export const AGREEMENT_OWED_WHERE = {
 /**
  * Already handled: an obligation still in flight (from any year, since an unsigned one is
  * no reason to open a second), or one settled since `since`. With a membership `minimum`,
- * a signature below it is not handled, and neither is an agreement an adoption cancelled
+ * a signature below it is not handled, and neither is an agreement closed with a request
  * below it; one closed without a request records no version and still counts.
  */
 export function agreementHandledSinceWhere(personId: number, since: Date, minimum: number | null = null): Prisma.OrgMembershipProcessWhereInput {

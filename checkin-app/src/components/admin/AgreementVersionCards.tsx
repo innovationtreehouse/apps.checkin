@@ -123,7 +123,7 @@ function AgreementVersionBody({ document, rows, changes, canAdopt, onChanged }: 
 }) {
   const { formatDate } = useOrgTime();
   const [adopting, setAdopting] = useState(false);
-  const [changingMinimum, setChangingMinimum] = useState(false);
+  const [raisingMinimum, setRaisingMinimum] = useState(false);
   const current = rows[0];
   if (!current) {
     return (
@@ -187,9 +187,11 @@ function AgreementVersionBody({ document, rows, changes, canAdopt, onChanged }: 
           <Button variant="light" onClick={() => setAdopting(true)}>
             Adopt version {current.version + 1}
           </Button>
-          <Button variant="default" onClick={() => setChangingMinimum(true)}>
-            Raise minimum
-          </Button>
+          {minimum < current.version && (
+            <Button variant="default" onClick={() => setRaisingMinimum(true)}>
+              Raise minimum
+            </Button>
+          )}
         </Group>
       )}
       {adopting && (
@@ -204,14 +206,14 @@ function AgreementVersionBody({ document, rows, changes, canAdopt, onChanged }: 
           }}
         />
       )}
-      {changingMinimum && (
-        <MinimumModal
+      {raisingMinimum && (
+        <RaiseMinimumModal
           document={document}
           current={current}
           minimum={minimum}
-          onClose={() => setChangingMinimum(false)}
+          onClose={() => setRaisingMinimum(false)}
           onChanged={() => {
-            setChangingMinimum(false);
+            setRaisingMinimum(false);
             onChanged();
           }}
         />
@@ -320,19 +322,19 @@ function AdoptModal({ document, current, minimum, onClose, onAdopted }: {
   );
 }
 
-function MinimumModal({ document, current, minimum, onClose, onChanged }: {
+function RaiseMinimumModal({ document, current, minimum, onClose, onChanged }: {
   document: AgreementDocument;
   current: AgreementVersionRow;
   minimum: number;
   onClose: () => void;
   onChanged: () => void;
 }) {
-  const [minimumVersion, setMinimumVersion] = useState<number>(Math.min(minimum + 1, current.version));
+  const [minimumVersion, setMinimumVersion] = useState<number>(minimum + 1);
   const [resignTiming, setResignTiming] = useState<ResignTiming>("NEXT_RENEWAL");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const raised = minimumVersion > minimum;
-  const asksTiming = document === "MEMBERSHIP" && raised;
+  const asksTiming = document === "MEMBERSHIP";
 
   const send = async () => {
     setBusy(true);
@@ -354,29 +356,25 @@ function MinimumModal({ document, current, minimum, onClose, onChanged }: {
   };
 
   return (
-    <Modal opened onClose={onClose} title={`Change the ${LABEL[document]} minimum`} size="lg">
+    <Modal opened onClose={onClose} title={`Raise the ${LABEL[document]} minimum`} size="lg">
       <Stack gap="sm">
         <Text size="sm">
-          Changes which signatures count without adopting a new file. The next &quot;Sign&quot; still uses version {current.version}.
+          Raises which signatures count without adopting a new file. The next &quot;Sign&quot; still uses version {current.version}.
+          A lower minimum is set only when adopting a new version.
         </Text>
         <NumberInput
           label="Minimum version that counts"
-          description={`Currently ${minimum}; at most ${current.version}, the current version.`}
-          min={1}
+          description={`Currently ${minimum}; from ${minimum + 1} to ${current.version}, the current version.`}
+          min={minimum + 1}
           max={current.version}
           allowDecimal={false}
           value={minimumVersion}
           onChange={(v: string | number) => setMinimumVersion(typeof v === "number" ? v : Number(v) || minimum)}
         />
-        {raised && (
-          <Text size="sm" c="orange.8">
-            Open signing requests below version {minimumVersion} are cancelled.
-            {document === "KEY_VOLUNTEER" && " Every Key Volunteer without a signature at or above it is asked to sign now."}
-          </Text>
-        )}
-        {minimumVersion < minimum && (
-          <Text size="sm" c="dimmed">Lowering the minimum opens and cancels nothing.</Text>
-        )}
+        <Text size="sm" c="orange.8">
+          Open signing requests below version {minimumVersion} are cancelled.
+          {document === "KEY_VOLUNTEER" && " Every Key Volunteer without a signature at or above it is asked to sign now."}
+        </Text>
         {asksTiming && (
           <Radio.Group label="When do members re-sign?" value={resignTiming} onChange={(v: string) => setResignTiming(v as ResignTiming)}>
             <Stack gap="xs" mt="xs">
@@ -392,8 +390,8 @@ function MinimumModal({ document, current, minimum, onClose, onChanged }: {
         <Textarea label="Why" autosize minRows={2} maxLength={2000} value={note} onChange={(e) => setNote(e.currentTarget.value)} />
         <Group justify="flex-end">
           <Button variant="default" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button color="orange" loading={busy} disabled={minimumVersion === minimum} onClick={send}>
-            Set minimum to {minimumVersion}
+          <Button color="orange" loading={busy} disabled={!raised} onClick={send}>
+            Raise minimum to {minimumVersion}
           </Button>
         </Group>
       </Stack>

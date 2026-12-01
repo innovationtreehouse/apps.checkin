@@ -30,8 +30,8 @@ Board decides with each adoption how old a signature may be and still count.
   Board adopts it.
 - **Each adoption sets a minimum version.** A signature counts if its version is
   at or above the minimum. A wording fix leaves the minimum where it is; a
-  material change raises it. The Board may also lower it, and may raise or
-  lower it later without adopting a new file.
+  material change raises it. The Board may also lower it when adopting a new
+  version, and may raise it later without adopting a new file (owner's decision).
 - **Each signature records the version sent and the fingerprint of the bytes the
   app actually sent to Zoho.**
 - **A nightly check compares every version file with its fingerprint** and
@@ -232,8 +232,9 @@ minimum are cancelled and the next "Sign" uses the current version; for the
 membership agreement the Board chooses "re-sign now" or "at next renewal"; the
 KVA always re-signs now. The audit rows are the same as an adoption's: one for
 the change, one with the old and new minimum, and one per cancelled request. The
-new minimum may be at most the current version. Lowering stays allowed and opens
-and cancels nothing. Like adoption, the route is granted to `isBoardMember`
+new minimum must be above the minimum in force and at most the current version;
+a minimum at or below the one in force is refused with its own error (owner's
+decision). A lower minimum is set only by adopting a new version. Like adoption, the route is granted to `isBoardMember`
 alone, and an adoption and a minimum change of one agreement can't run at once.
 A raise locks every row it will write before it writes any, in the
 `lib/lockOrder.ts` order: the membership rows of the households it touches, then
@@ -252,11 +253,13 @@ These are the effects of any raised minimum, at adoption or by a minimum
 change. A request open at a version that still meets the new minimum is left
 alone, and its signature records that older version. A request open at a version
 below the new minimum is cancelled and its Zoho request recalled after the
-transaction commits, as the KVA bump does today. A `PERSON_AGREEMENT`,
-`MEMBERSHIP_RESIGN` or KVA row is archived. A joining or renewal application
-keeps its row, since archiving it would close the household's application; only
-its unsigned request is cleared (owner's decision). Either way the next "Sign"
-creates a request at the current version (owner's decision).
+transaction commits, as the KVA bump does today. A KVA row is archived, since it
+carries its version from when it opens, and the KVA fan-out below reopens it at the
+current version. Every other row (a joining or renewal application, an adult's
+`PERSON_AGREEMENT`, a household's `MEMBERSHIP_RESIGN`) keeps its place and loses
+only its unsigned request (owner's decision), so its "Sign" stays on the page and
+the next click creates a request at the current version (owner's decision). An
+adult does not wait for the nightly trigger to sign again.
 
 Then, by document:
 
@@ -303,14 +306,14 @@ the private `handledThisCycleWhere(personId, floor)` in
 is, the `PERSON_AGREEMENT` guard would skip an adult who signed this cycle at a
 version below the new minimum. It therefore counts a settled agreement as
 handled only when its `agreementVersion` is at or above the membership minimum.
-An open one still counts: if its request is below the minimum, the adoption has
+An open one still counts: if its request is below the minimum, the raise has
 already cancelled it. The "now" fan-out opens each adult's agreement through
 `openPersonAgreement`, as the nightly trigger does, so both read the same guard
 under the same `Person` row lock: the two can't open a second agreement for one
 person, and the nightly trigger catches anyone the fan-out missed.
 
-Lowering the minimum opens and cancels nothing; signatures back in range simply
-count again.
+Lowering the minimum at adoption opens and cancels nothing; signatures back in
+range simply count again.
 
 ### The nightly check
 
@@ -479,7 +482,8 @@ it is published until step 5 has succeeded on prod.
 
 - **Major.Minor numbering, counting a signature by its Major.** The first draft
   of this design. A minimum version expresses the same "wording fix needs no
-  re-sign" rule without a second number, and also lets the Board lower the bar.
+  re-sign" rule without a second number, and also lets the Board lower the bar
+  when adopting a version.
 - **Verify the fingerprint at signing and refuse a mismatch.** Catches a changed
   file at the last moment, but stops a signer for a storage fault they can't fix.
   The nightly check warns earlier, and the signature still records what was sent.

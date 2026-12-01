@@ -15,6 +15,7 @@ import { adoptAgreementVersion, AgreementAdoptionError, changeAgreementMinimum }
 import { agreementMinimum } from '@/lib/membership/agreementVersions';
 import { listAgreementResign } from '@/lib/membership/agreementResign';
 import { markContractSigned } from '@/lib/membership/external';
+import { getIntakeState } from '@/lib/membership/intake';
 import { readAgreementFile, readAgreementObject } from '@/lib/membership/contract/agreementVersionFile';
 import { agreementVersionChecks, checkAgreementFiles, currentAgreementFileFailures, AGREEMENT_FILE_SOURCE } from '@/lib/membership/agreementFileCheck';
 import { Client } from 'pg';
@@ -209,8 +210,12 @@ describe('adopting an agreement version', () => {
         expect((await currentAgreementFileFailures()).every((f) => f.problem === 'unreadable')).toBe(true);
     });
 
-    it('changing a minimum refuses no change and a minimum above the current version', async () => {
-        await expect(changeAgreementMinimum(boardId, { document: 'MEMBERSHIP', minimumVersion: 7 })).rejects.toMatchObject({ code: 'invalid' });
+    it('raising a minimum refuses one at or below the current minimum, and one above the current version', async () => {
+        for (const minimumVersion of [7, 6]) {
+            await expect(changeAgreementMinimum(boardId, { document: 'MEMBERSHIP', minimumVersion })).rejects.toMatchObject({
+                code: 'not_a_raise', status: 400, message: expect.stringContaining('A lower minimum is set only when adopting a new version'),
+            });
+        }
         await expect(changeAgreementMinimum(boardId, { document: 'MEMBERSHIP', minimumVersion: 10 })).rejects.toMatchObject({ code: 'invalid' });
         expect(await prisma.agreementMinimumChange.count({ where: { changedById: boardId } })).toBe(0);
     });
@@ -227,18 +232,17 @@ describe('adopting an agreement version', () => {
             data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvaUnstampedId, status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: `kva-unstamped-env-${TAG}` },
         });
 
-        const lowered = await changeAgreementMinimum(boardId, { document: 'KEY_VOLUNTEER', minimumVersion: 1 });
-        expect(lowered).toMatchObject({ previousMinimumVersion: 3, requestsCancelled: 0, agreementsOpened: 0, change: { minimumVersion: 1 } });
-        expect(await agreementMinimum(prisma, 'KEY_VOLUNTEER')).toBe(1);
-
-        await changeAgreementMinimum(boardId, { document: 'KEY_VOLUNTEER', minimumVersion: 2 });
+        // A lower minimum comes only with an adoption.
+        readFile.mockResolvedValue(fileWith('k4'));
+        const lowered = await adoptAgreementVersion(boardId, { document: 'KEY_VOLUNTEER', minimumVersion: 2, sha256: 'k4' });
+        expect(lowered).toMatchObject({ adopted: true, previousMinimumVersion: 3, requestsCancelled: 0, agreementsOpened: 0 });
         expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: unstamped.id } })).toMatchObject({ status: 'PENDING_EXTERNAL_ACTION' });
 
         const raised = await changeAgreementMinimum(boardId, { document: 'KEY_VOLUNTEER', minimumVersion: 3, note: 'stragglers' });
         expect(raised).toMatchObject({ previousMinimumVersion: 2, requestsCancelled: 1, agreementsOpened: 1, change: { minimumVersion: 3, resignTiming: null } });
         expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: unstamped.id } })).toMatchObject({ status: 'ARCHIVED' });
         expect(await prisma.orgMembershipProcess.count({
-            where: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvaUnstampedId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 3 },
+            where: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvaUnstampedId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 4 },
         })).toBe(1);
         expect((await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } })).keyVolunteerAgreementVersion).toBe(3);
 
@@ -248,6 +252,8 @@ describe('adopting an agreement version', () => {
 
     it('raising the membership minimum with "re-sign now" clears a request recording no version and lists the households below', async () => {
         await prisma.orgMembershipProcess.update({ where: { id: renewalBId }, data: { zohoEnvelopeId: `renewal-env-2-${TAG}`, zohoActionId: 'action' } });
+        const childAgreement = await prisma.orgMembershipProcess.findFirstOrThrow({ where: { kind: 'PERSON_AGREEMENT', subjectPersonId: childAId, status: 'PENDING_EXTERNAL_ACTION' } });
+        await prisma.orgMembershipProcess.update({ where: { id: childAgreement.id }, data: { zohoEnvelopeId: `child-env-${TAG}`, zohoActionId: 'action', agreementVersion: 8 } });
 
         const result = await changeAgreementMinimum(boardId, { document: 'MEMBERSHIP', minimumVersion: 9, resignTiming: 'NOW' });
         expect(result).toMatchObject({ previousMinimumVersion: 7, change: { minimumVersion: 9, resignTiming: 'NOW' } });
@@ -258,6 +264,14 @@ describe('adopting an agreement version', () => {
             status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: null, agreementVersion: null,
         });
         expect(await prisma.orgMembershipProcess.count({ where: { orgMembershipId: membershipAId, kind: 'MEMBERSHIP_RESIGN', status: 'PENDING_EXTERNAL_ACTION' } })).toBe(1);
+
+        // The adult's own agreement keeps its place and loses only its request, so their "Sign" shows at once and starts a request at the current version.
+        expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: childAgreement.id } })).toMatchObject({
+            status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: null, agreementVersion: null, signatureSource: null,
+        });
+        expect(await prisma.orgMembershipProcess.count({ where: { kind: 'PERSON_AGREEMENT', subjectPersonId: childAId, status: 'PENDING_EXTERNAL_ACTION' } })).toBe(1);
+        expect((await getIntakeState(childAId)).personAgreement).toEqual({ id: childAgreement.id, started: false });
+
         const list = (await listAgreementResign()).filter((r) => r.householdName?.includes(TAG));
         expect(list).toEqual(expect.arrayContaining([
             expect.objectContaining({ kind: 'HOUSEHOLD', householdName: `${TAG} lead-a`, signedVersion: 8, minimumVersion: 9 }),

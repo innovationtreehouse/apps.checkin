@@ -53,10 +53,14 @@ describe("AgreementVersionCards", () => {
     renderWithProviders(<AgreementVersionCards canAdopt />);
 
     const card = within((await screen.findByText("Membership agreement")).closest(".mantine-Card-root") as HTMLElement);
+    const kvaCard = within(screen.getByText("Key Volunteer Agreement").closest(".mantine-Card-root") as HTMLElement);
     fireEvent.click(await card.findByRole("button", { name: "Raise minimum" }));
+    // The KVA's minimum is already its current version, so there is nothing to raise.
+    expect(kvaCard.queryByRole("button", { name: "Raise minimum" })).not.toBeInTheDocument();
     const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText("Raise the Membership agreement minimum")).toBeInTheDocument();
     fireEvent.click(dialog.getByLabelText("Now"));
-    fireEvent.click(dialog.getByRole("button", { name: "Set minimum to 8" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Raise minimum to 8" }));
 
     await waitFor(() =>
       expect(notificationsStore.getState().notifications[0]).toMatchObject({ color: "green" }),
