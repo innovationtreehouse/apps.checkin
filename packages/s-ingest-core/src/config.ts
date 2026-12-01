@@ -10,6 +10,7 @@
  * never requires Shopify credentials to be present.
  */
 import { z } from "zod";
+import { parseFiscalYearEndMonth } from "@checkin/utils/recordRetention";
 
 /** The production Shopify store. Its copy accepts only a historic inject. */
 export const PROD_STORE_DOMAIN = "9jhydb-ka.myshopify.com";
@@ -69,6 +70,11 @@ export function loadDbConfig(env: NodeJS.ProcessEnv = process.env): DbConfig {
     databaseUrl: parsed.SHOPIFY_READ_DATABASE_URL,
     storeId: parsed.STORE_ID ?? env.SHOPIFY_SHOP ?? "default",
   };
+}
+
+/** The month whose last day ends the org's fiscal year; must match the app's FISCAL_YEAR_END_MONTH. */
+export function loadFiscalYearEndMonth(env: NodeJS.ProcessEnv = process.env): number {
+  return parseFiscalYearEndMonth(env.FISCAL_YEAR_END_MONTH);
 }
 
 const cutoverSchema = z.object({
