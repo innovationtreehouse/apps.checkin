@@ -36,7 +36,7 @@ Locked names: model **`ProgramInstance`**, FK column **`instanceId`**, UI copy *
 ### P1 as merged
 
 - Migration `checkin-app/prisma/migrations/20260910120000_program_instances_phase1/migration.sql` (the only migration that mentions the table). It creates `ProgramInstance`, adds nullable `Event.instanceId` (FK, `ON DELETE SET NULL`), and runs a one-off backfill between `>>> BACKFILL START` / `>>> BACKFILL END` markers: one instance per program with `id = Program.id` (id-aliased), `Event.instanceId = Event.programId`, and the id sequence bumped to `MAX(id) + 1`. The backfill is idempotent; `programInstanceBackfill.integration.test.ts` extracts it between the markers and runs it twice.
-- `ProgramInstance` columns: `id`, `programId`, `name`, `leadMentorId`, `startAt`, `endAt` (`@db.Date`), `phase`, `enrollmentStatus`, `maxParticipants`, `minAge`, `maxAge`, `orgMemberOnly` (the three nullable narrowing overrides, left NULL), `shopifyProductId`, `shopifyVariantId`. Relations: `program`, `leadMentor` (`"InstanceLeadMentor"`), `events`.
+- `ProgramInstance` columns: `id`, `programId`, `name`, `leadMentorId`, `startDate`, `endDate` (`@db.Date`, columns `startAt`/`endAt`), `phase`, `enrollmentStatus`, `maxParticipants`, `minAge`, `maxAge`, `orgMemberOnly` (the three nullable narrowing overrides, left NULL), `shopifyProductId`, `shopifyVariantId`. Relations: `program`, `leadMentor` (`"InstanceLeadMentor"`), `events`.
 - Not copied in P1: `leadMentorNotificationSettings`, and every column added to `Program` since (listed in §2).
 - Nothing reads instances. The only writer is the person-merge route (`api/membership-ops/participants/merge/route.ts`), which repoints `ProgramInstance.leadMentorId` alongside `Program.leadMentorId`. Program create, program PATCH, event create and the seed write no instance.
 
@@ -80,7 +80,7 @@ Grep `programId`, `leadMentorId` and `programsLed` repo-wide before each phase; 
 | `minAge`, `maxAge`, `orgMemberOnly` | definition baseline; instance may **narrow** | yes (overrides) | §3a. |
 | `leadMentorId` (program leader) | instance | yes | Different runs have different leaders; this re-tiers the security claim (§5). |
 | `leadMentorNotificationSettings` | instance | **no** | Follows the leader. |
-| `startAt`, `endAt` | instance | yes | Run dates. Age eligibility is measured at the run's start. |
+| `startAt`, `endAt` | instance, as `startDate`, `endDate` | yes | Run dates. Age eligibility is measured at the run's start. |
 | `appliesToYear` | instance | yes | The membership year a run counts in, which summarises its dates. A definition has no year. Its read phase moves `programCoverageDate`'s callers to the run. |
 | `phase`, `enrollmentStatus` | instance | yes | A run's lifecycle. |
 | `maxParticipants` | instance | yes | Capacity is a room for one run; the capacity lock moves to the instance row. |
@@ -88,7 +88,7 @@ Grep `programId`, `leadMentorId` and `programsLed` repo-wide before each phase; 
 | `claimantShopifyProductId`, `claimantShopifyVariantId` (hidden reserved-seat item) | instance | **no** | `checkoutVariantId` prefers it; it is per run because a claim is per run. |
 | `shopifyStockCarry`, `shopifyStockUnconfirmed`, `shopifyStockPushNeededAt`, `shopifyStockPendingWrite`, `shopifyStockLeaseUntil`, `shopifyStockLeaseToken` (#2055, #2136) | instance | **no** | Bookkeeping for the public item's stock, which is per run. One writer per run. |
 | `shopifySyncStartedAt`, `shopifySyncToken` (#2169) | instance | **no** | The sync creates the run's two products. |
-| `offSaleAt` | instance (Board-only write) | **no** | Defaults to the run's start; see Q1. |
+| `offSaleAt` | instance as `offSaleDate` (Board-only write) | **no** | Defaults to the run's start; see Q1. |
 | `saleEndedAt`, `productHiddenAt`, `unpaidClaimsNotifiedAt` | instance | **no** | Sale-sweep markers for a run's sale. |
 | `publiclyVisible` | **open — Q2** | no | |
 | `announceOnOpen`, `announcedAt` | **open — Q3** | no | |
@@ -134,8 +134,8 @@ model ProgramInstance {
   name                           String
   leadMentorId                   Int?             // program leader; name per Q6
   leadMentor                     Person?          @relation("InstanceLeadMentor", fields: [leadMentorId], references: [id])
-  startAt                        DateTime?        @db.Date
-  endAt                          DateTime?        @db.Date
+  startDate                      DateTime?        @map("startAt") @db.Date
+  endDate                        DateTime?        @map("endAt") @db.Date
   phase                          ProgramPhase     @default(PLANNING)
   enrollmentStatus               EnrollmentStatus @default(CLOSED)
   maxParticipants                Int?
@@ -156,7 +156,7 @@ model ProgramInstance {
   shopifyStockUnconfirmed        Int       @default(0)
   shopifySyncStartedAt           DateTime?
   shopifySyncToken               String?
-  offSaleAt                      DateTime? @db.Date
+  offSaleDate                    DateTime? @db.Date
   saleEndedAt                    DateTime?
   productHiddenAt                DateTime?
   unpaidClaimsNotifiedAt         DateTime?
@@ -168,7 +168,7 @@ model ProgramInstance {
 }
 ```
 
-Each new column copies its `@sensitivity` annotation from the `Program` column it mirrors. `startAt`/`endAt` stay nullable here until the contract, then follow the rule that both dates are required.
+Each new column copies its `@sensitivity` annotation from the `Program` column it mirrors. `startDate`/`endDate` stay nullable here until the contract, then follow the rule that both dates are required.
 
 ### `Program` after P5 (definition only)
 
