@@ -289,10 +289,10 @@ describe('getIntakeState', () => {
         expect(state.process).toBeNull();
         expect(state.external).toBeNull();
         expect(getExternalStatus).not.toHaveBeenCalled();
-        expect(state.prefill.household).toBeNull();
-        expect(state.prefill.primaryParent).toBeNull();
-        expect(state.prefill.secondaryParent).toBeNull();
-        expect(state.prefill.children).toEqual([]);
+        expect(state.household).toBeNull();
+        expect(state.primaryParent).toBeNull();
+        expect(state.secondaryParent).toBeNull();
+        expect(state.children).toEqual([]);
     });
 
     it("returns the caller's own background check as the check-started service reads it", async () => {
@@ -347,12 +347,12 @@ describe('getIntakeState', () => {
         // Highest-id non-ACTIVE process wins over the ACTIVE one.
         expect(state.process).toEqual({ id: 11, kind: 'INITIAL', status: 'INTAKE' });
         expect(getExternalStatus).toHaveBeenCalledWith(expect.objectContaining({ id: 11 }));
-        expect(state.prefill.primaryParent?.id).toBe(1);
-        expect(state.prefill.primaryParent?.dob).toBe('2000-01-01');
-        expect(state.prefill.secondaryParent?.id).toBe(2);
-        expect(state.prefill.children).toHaveLength(1);
-        expect(state.prefill.children[0].id).toBe(3);
-        expect(state.prefill.household?.emergencyContactName).toBe('Aunt');
+        expect(state.primaryParent?.id).toBe(1);
+        expect(state.primaryParent?.dob).toBe('2000-01-01');
+        expect(state.secondaryParent?.id).toBe(2);
+        expect(state.children).toHaveLength(1);
+        expect(state.children[0].id).toBe(3);
+        expect(state.household?.emergencyContactName).toBe('Aunt');
     });
 
     it('a household whose only lead is under 18 has no adult lead', async () => {
@@ -396,12 +396,12 @@ describe('getIntakeState', () => {
         expect(state.isLead).toBe(false);
         expect(state.hasAdultLead).toBe(true);
         expect(state.hasEmergencyContact).toBe(true);
-        expect(state.prefill.household).toEqual(expect.objectContaining({
+        expect(state.household).toEqual(expect.objectContaining({
             name: 'Test Household', line1: '1 Main St', city: 'Austin',
             emergencyContactName: null, emergencyContactPhone: null, emergencyContactEmail: null,
         }));
-        expect(state.prefill.secondaryParent).toEqual({ id: 1, name: 'Primary', email: null, dob: null, over25: false, allergies: null });
-        expect(state.prefill.children).toEqual([{ id: 3, name: 'Kid', email: null, dob: null, over25: false, allergies: null }]);
+        expect(state.secondaryParent).toEqual({ id: 1, name: 'Primary', email: null, dob: null, over25: false, allergies: null });
+        expect(state.children).toEqual([{ id: 3, name: 'Kid', email: null, dob: null, over25: false, allergies: null }]);
     });
 
     it('a sysadmin outside the lead role still gets the prefill, since they may save it', async () => {
@@ -421,8 +421,8 @@ describe('getIntakeState', () => {
         const state = await getIntakeState(3);
 
         expect(state.hasEmergencyContact).toBe(false);
-        expect(state.prefill.household?.name).toBe('Test Household');
-        expect(state.prefill.children.map((c) => c.id)).toEqual([3]);
+        expect(state.household?.name).toBe('Test Household');
+        expect(state.children.map((c) => c.id)).toEqual([3]);
     });
 
     it.each([

@@ -51,7 +51,7 @@ export default function MembershipPage() {
   const isActive = state?.membershipStatus === "ACTIVE";
   const isRenewal = state?.process?.kind === "RENEWAL";
   // A lead with no age on file may start: the application form asks for it.
-  const primary = state?.prefill.primaryParent;
+  const primary = state?.primaryParent;
   const ownAgeUnknown = !!primary && !primary.dob && !primary.over25;
   // Steps whose every action is the lead's — household details, contract signing,
   // membership fee and checkout. Each backing route refuses a

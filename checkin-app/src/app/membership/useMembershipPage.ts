@@ -38,7 +38,7 @@ export interface MembershipProcess {
   isPaymentPlanRequested?: boolean;
 }
 
-export interface IntakeState {
+export interface IntakeState extends IntakePrefill {
   hasHousehold: boolean;
   isLead: boolean;
   /** Whether a lead of the household is known to be 18 or over; without one nobody can apply. */
@@ -52,7 +52,6 @@ export interface IntakeState {
   personAgreement: { id: number; started: boolean } | null;
   /** The caller's own check and the background-check tool's link, for the Background checks panel. */
   ownBackgroundCheck?: OwnBackgroundCheck | null;
-  prefill: IntakePrefill;
 }
 
 export interface MembershipPayment {
@@ -145,7 +144,7 @@ export function useMembershipPage() {
   }, []);
   const hydrate = useCallback((s: IntakeState) => {
     applyState(s);
-    resetForm(s.prefill);
+    resetForm(s);
     setUnreadSave(null);
   }, [applyState, resetForm]);
 

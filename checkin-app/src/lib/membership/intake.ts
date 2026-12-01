@@ -162,22 +162,20 @@ export async function getIntakeState(userId: number) {
         personAgreement: ownAgreement ? { id: ownAgreement.id, started: !!ownAgreement.zohoEnvelopeId } : null,
         ownBackgroundCheck,
         hasEmergencyContact: !!(contact?.name?.trim() && contact?.phone?.trim()),
-        prefill: {
-            household: household
-                ? {
-                      name: household.name,
-                      ...pickAddress(household),
-                      // The primary (lowest-priority) contact backs the single-field
-                      // form. Shown even when flagged invalid so the lead can fix it.
-                      emergencyContactName: mayEdit ? contact?.name ?? null : null,
-                      emergencyContactPhone: mayEdit ? contact?.phone ?? null : null,
-                      emergencyContactEmail: mayEdit ? contact?.email ?? null : null,
-                  }
-                : null,
-            primaryParent: primary ? shape(primary) : null,
-            secondaryParent: secondary ? shape(secondary) : null,
-            children: children.map(shape),
-        },
+        household: household
+            ? {
+                  name: household.name,
+                  ...pickAddress(household),
+                  // The primary (lowest-priority) contact backs the single-field
+                  // form. Shown even when flagged invalid so the lead can fix it.
+                  emergencyContactName: mayEdit ? contact?.name ?? null : null,
+                  emergencyContactPhone: mayEdit ? contact?.phone ?? null : null,
+                  emergencyContactEmail: mayEdit ? contact?.email ?? null : null,
+              }
+            : null,
+        primaryParent: primary ? shape(primary) : null,
+        secondaryParent: secondary ? shape(secondary) : null,
+        children: children.map(shape),
     };
 }
 
