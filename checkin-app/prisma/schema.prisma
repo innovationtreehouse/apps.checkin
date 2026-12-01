@@ -590,7 +590,9 @@ model OrgMembershipProcess {
   /// no PDF was sent.
   /// @sensitivity:internal
   agreementSha256       String?
-  /// How this row's signature was made. Null until signed.
+  /// How this row's signature was or will be made: ZOHO or MOCK from when its
+  /// request is created, BOARD_RECORDED once the Board records it. Null with
+  /// neither.
   /// @sensitivity:internal
   signatureSource       AgreementSignatureSource?
   /// When the check was marked started outside, which puts this review in the
