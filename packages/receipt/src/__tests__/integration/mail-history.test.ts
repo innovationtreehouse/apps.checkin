@@ -165,6 +165,46 @@ describeDb("mail intake from the history", () => {
     expect(await db.receiptMailMessage.count()).toBe(1);
   });
 
+  it("puts nothing at risk, and alerts nothing, for a message deleted before the run fetched it", async () => {
+    await started();
+    send("deleted");
+    send("m2");
+    messages.delete("deleted");
+    expect(await readMailbox()).toMatchObject({ status: "ok", captured: 1, failed: 0 });
+    expect(await db.receiptMailAtRisk.count()).toBe(0);
+    expect((await checkpoint()).historyId).toBe(messages.currentHistoryId());
+  });
+
+  it("stops part way through a record on its budget, and takes the rest of that record next run", async () => {
+    await started();
+    send("a");
+    send("b");
+    messages.records.splice(-2);
+    messages.write(["a", "b"]);
+    const before = await checkpoint();
+    budgetFor(1);
+    expect(await readMailbox()).toMatchObject({ status: "ok", captured: 1 });
+    expect(await checkpoint()).toMatchObject({ historyId: before.historyId, backlog: 1 });
+
+    expect(await readMailbox()).toMatchObject({ status: "ok", captured: 1 });
+    expect(fetched).toEqual(["a", "b"]);
+  });
+
+  it("still reads the history and counts its backlog when retries spend the budget", async () => {
+    await started();
+    send("risk1");
+    send("risk2");
+    messages.records.splice(-2);
+    for (const id of ["risk1", "risk2"]) await db.receiptMailAtRisk.create({ data: { orgId: TEST_ORG_ID, gmailMessageId: id, receivedAt: new Date() } });
+    send("m1");
+    send("m2");
+    budgetFor(1);
+    expect(await readMailbox()).toMatchObject({ status: "ok", captured: 1 });
+    expect(fetched).toEqual(["risk1"]);
+    // risk2 waits in the retry ledger, m1 and m2 in the history.
+    expect(await checkpoint()).toMatchObject({ backlog: 3, backlogExact: true });
+  });
+
   it("keeps the checkpoint and fails the run when the history cannot be read", async () => {
     await started();
     const before = await checkpoint();
@@ -266,6 +306,21 @@ describeDb("mail intake backlog alert", () => {
     await runLeaving(121);
     expect(await alerts()).toMatchObject([{ kind: "backlog_growing", dismissedAt: null, detail: { backlog: 120, priorBacklog: 80, backlogExact: true } }]);
     expect(await checkpoint()).toMatchObject({ backlog: 120, priorBacklog: 80 });
+  });
+
+  it("carries the streak across a run that could not read the history: 50 → (failed) → 80 → 120", async () => {
+    await leftBy(null, 50);
+    const history = vi.spyOn(reader, "history").mockRejectedValueOnce(new KindedError("system", "Gmail request failed: 503"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await readMailbox();
+    expect(await checkpoint()).toMatchObject({ backlog: null, priorBacklog: 50 });
+    history.mockRestore();
+
+    await runLeaving(81);
+    expect(await checkpoint()).toMatchObject({ backlog: 80, priorBacklog: 50 });
+    expect(await alerts()).toEqual([]);
+    await runLeaving(41);
+    expect(await alerts()).toMatchObject([{ kind: "backlog_growing", detail: { backlog: 120, priorBacklog: 80 } }]);
   });
 
   it("raises nothing when the backlog grew once and then fell: 0 → 300 → 203", async () => {

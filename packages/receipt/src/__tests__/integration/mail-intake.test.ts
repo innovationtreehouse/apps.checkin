@@ -888,10 +888,29 @@ describeDb("mail intake ageing alert", () => {
   it("alerts once, not daily, for a message that cannot be fetched", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const listRecent = mail.reader.listRecent;
-    mail.reader.listRecent = async (days) => [...(await listRecent(days)), "gone"];
+    mail.reader.listRecent = async (days) => [...(await listRecent(days)), "broken"];
+    const { getRaw } = mail.reader;
+    mail.reader.getRaw = async (id) => (id === "broken" ? Promise.reject(new KindedError("system", "Gmail request failed: 500")) : getRaw(id));
     await readMailbox();
     await readMailbox();
     expect(agingAlerts).toMatchObject([{ messages: 1, oldestReceivedAt: null }]);
+  });
+
+  it("keeps retrying a row the alert could not re-date, rather than trusting its stored date", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    send("m1");
+    // Stored with an older message's date, as a capped sweep dates every unread message by the oldest.
+    await db.receiptMailAtRisk.create({ data: { orgId: TEST_ORG_ID, gmailMessageId: "m1", receivedAt: new Date(Date.now() - old) } });
+    const restore = failingFetches();
+    await readMailbox();
+    expect(agingAlerts).toHaveLength(1);
+    expect(await db.receiptMailAtRisk.findFirstOrThrow()).toMatchObject({ alertedAt: expect.any(Date), receivedAt: null });
+
+    age(2);
+    restore();
+    expect(await readMailbox()).toMatchObject({ captured: 1 });
+    expect(await db.receiptMailAtRisk.count()).toBe(0);
   });
 
   it("clears a stored message once it is captured, so it never alerts", async () => {

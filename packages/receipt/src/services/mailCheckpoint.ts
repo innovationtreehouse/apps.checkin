@@ -44,8 +44,8 @@ export async function moveCheckpoint(key: CheckpointKey, from: string, to: strin
 export const isAfter = (a: string, b: string): boolean => BigInt(a) > BigInt(b);
 
 /**
- * Stores the run's backlog beside the checkpoint at `at`, keeping the last figure as `priorBacklog`.
- * A run that could not count (`backlog` null) keeps the last known figure as `priorBacklog`.
+ * Stores the run's backlog beside the checkpoint at `at`, with the last known figure as
+ * `priorBacklog`: a run that could not count (`backlog` null) leaves the figure before it in place.
  */
 export async function recordBacklog(key: CheckpointKey, at: string, before: MailCheckpoint, backlog: { count: number; exact: boolean } | null): Promise<void> {
   await db.receiptMailCheckpoint.updateMany({
@@ -53,7 +53,7 @@ export async function recordBacklog(key: CheckpointKey, at: string, before: Mail
     data: {
       backlog: backlog?.count ?? null,
       backlogExact: backlog?.exact ?? true,
-      priorBacklog: backlog ? before.backlog : (before.backlog ?? before.priorBacklog),
+      priorBacklog: before.backlog ?? before.priorBacklog,
     },
   });
 }

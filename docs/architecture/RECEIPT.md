@@ -251,7 +251,9 @@ still counts, and mail moved out of Spam or Trash counts as arriving. For each r
 - only a run that reads every page moves the checkpoint to the mailbox's current
   history ID, from the last page.
 
-A failed history read leaves the checkpoint where it was and fails the run.
+A failed history read leaves the checkpoint where it was and fails the run. Listing
+pages fetches no mail, so it runs inside the end-of-run time: a run whose capture budget
+is already spent still reads the history and counts its backlog.
 
 **The windowed sweep.** A first run (no checkpoint for this mailbox) and a run whose
 checkpoint Gmail no longer keeps (404, or 400 naming the start ID) both sweep:
@@ -281,16 +283,19 @@ ledger, never by reading the history again:
 An at-risk row is retried until it has been alerted and either Gmail answers 404 for
 the message or it is older than the 30-day window; the row is then deleted. Before the
 alert a row's date may be only the oldest unread message's, so it is not trusted to
-give up.
+give up. The alert re-dates each row from its message; a row it can't re-date is
+stamped with an unknown age and retried until 30 days after it was stored. A message
+Gmail no longer has when a run first fetches it was deleted, so it never enters the
+retry ledger.
 
 **Backlog.** At the end of a run the backlog is the history left unread after the
 checkpoint plus the at-risk rows still being retried. A run that stopped early reads
 the rest of the history without fetching, inside its end-of-run time, and counts the
 messages the ledger doesn't hold; if that time runs out, the count is a lower bound
 (`backlogExact` false). A run that drained the history counts no history. The
-checkpoint row keeps the backlog and the one before it (`priorBacklog`); a run that
-couldn't read the history writes null and keeps the last known figure as
-`priorBacklog`. The run summary's `unread` includes the backlog, so "more waiting" and
+checkpoint row keeps the backlog and the last known figure before it
+(`priorBacklog`); a run that couldn't read the history writes null and leaves the
+figure before it in place, so the streak resumes from the next real reading. The run summary's `unread` includes the backlog, so "more waiting" and
 finance's catch-up button follow it.
 
 Processing reads no receipt. `parseRawMail` in `src/lib/rawMail.ts` parses the raw

@@ -985,7 +985,7 @@ async function readLeased(
   const lastChance = started - (MAIL_WINDOW_DAYS - 1) * DAY_MS;
   // An alerted at-risk message received before this, or first stored before it when its age is unknown, is no longer retried.
   const windowStart = started - MAIL_WINDOW_DAYS * DAY_MS;
-  // Only an alerted row is given up on: the ageing alert re-dates a row from its message, so before it a stored date may be only the oldest unread message's.
+  // Only an alerted row is given up on: before the ageing alert re-dates it from its message, a stored date may be only the oldest unread message's.
   const stillRetried: Prisma.ReceiptMailAtRiskWhereInput = {
     OR: [{ alertedAt: null }, { receivedAt: { gte: new Date(windowStart) } }, { receivedAt: null, createdAt: { gte: new Date(windowStart) } }],
   };
@@ -1003,12 +1003,15 @@ async function readLeased(
   /**
    * Fetches one message and stores its raw copy, then its row, and clears any at-risk row for it. A
    * failure leaves it at risk. `gone` when Gmail no longer has the message (its 404 reads as
-   * `settings`); `timeout` when an outside call ran past its deadline, which ends the run's reading.
+   * `settings`): deleted mail can't be lost, so it is not put at risk. `timeout` when an outside
+   * call ran past its deadline, which ends the run's reading.
    */
   async function capture(id: string): Promise<"captured" | "failed" | "gone" | "timeout"> {
     let receivedAt: Date | null = null;
+    let fetched = false;
     try {
       const { raw, internalDate } = await reader.getRaw(id);
+      fetched = true;
       receivedAt = new Date(Number(internalDate));
       rawBytes += raw.length;
       const rawKey = newRawMailKey();
@@ -1024,11 +1027,11 @@ async function readLeased(
       await db.receiptMailAtRisk.deleteMany({ where: { orgId, gmailMessageId: id } });
       return "captured";
     } catch (err) {
+      if (!fetched && !(err instanceof DeadlineError) && kindOf(err) === "settings") return "gone";
       counts.failed++;
       console.error(`[receipt] mail capture failed for one message (${kindOf(err)}):`, err);
       await leftUnread(id, receivedAt);
-      if (err instanceof DeadlineError) return "timeout";
-      return kindOf(err) === "settings" ? "gone" : "failed";
+      return err instanceof DeadlineError ? "timeout" : "failed";
     }
   }
 
@@ -1090,14 +1093,15 @@ async function readLeased(
    * The windowed sweep: today's 30-day listing, captured oldest first, for a first run or an expired
    * history. The mailbox's position is read before the listing, so mail arriving during the sweep
    * is read from the history next run. Every listed message ends with a ledger row, captured or at
-   * risk, before the checkpoint moves to that position.
+   * risk, before the checkpoint moves to that position. Listing takes no fetch, so it may run past
+   * the capture budget, inside the end-of-run time.
    */
   async function sweep(before: MailCheckpoint | null): Promise<Reading> {
     let position: string;
     let listed: string[];
     try {
-      position = await reader.currentHistoryId();
-      listed = await reader.listRecent(MAIL_WINDOW_DAYS);
+      position = await endReader.currentHistoryId();
+      listed = await endReader.listRecent(MAIL_WINDOW_DAYS);
     } catch (err) {
       // The cron run counts `listing_failed` as a failure, so the Problems list shows it.
       console.error(`[receipt] mailbox listing failed (${kindOf(err)}):`, err);
@@ -1145,6 +1149,7 @@ async function readLeased(
    * ledger does not hold. The checkpoint moves past a record only once each of its messages has a
    * ledger row. A run that stops on its budgets keeps its place; only a run that reads every page
    * moves it to the mailbox's current position. Null when Gmail no longer keeps history from there.
+   * Pages are read inside the end-of-run time, so a run whose budget is spent still counts its backlog.
    */
   async function readHistory(before: MailCheckpoint): Promise<Reading | null> {
     let at = before.historyId;
@@ -1164,7 +1169,7 @@ async function readLeased(
     for (;;) {
       let page: Awaited<ReturnType<MailboxReader["history"]>>;
       try {
-        page = await reader.history(before.historyId, pageToken);
+        page = await endReader.history(before.historyId, pageToken);
       } catch (err) {
         console.error(`[receipt] mailbox listing failed (${kindOf(err)}):`, err);
         return failed();
@@ -1183,13 +1188,15 @@ async function readLeased(
           handled = record.id;
           continue;
         }
-        if (budgetSpent()) {
+        /** Keeps the place before this record, whose arrivals not yet captured are left to the next run. */
+        const stop = async (): Promise<Reading> => {
           const rest = page.records.slice(i);
           const nextPageToken = page.nextPageToken;
           if (!(await advance(handled))) return { ok: true, at, before, waiting: null };
           return { ok: true, at, before, waiting: () => countWaiting(before.historyId, rest, nextPageToken, seen) };
-        }
+        };
         for (const id of fresh) {
+          if (budgetSpent()) return stop();
           seen.add(id);
           if ((await capture(id)) === "timeout") {
             await advance(handled);
@@ -1268,6 +1275,7 @@ async function readLeased(
     });
     // A capped run stores only a lower bound, so each due row is re-dated from its own message, one at a time to spare Gmail; one that cannot be fetched keeps its stored date.
     const dated: typeof due = [];
+    const redated = new Set<number>();
     for (const row of due) {
       const message = await endReader.getRaw(row.gmailMessageId).catch(() => null);
       if (!message) {
@@ -1278,6 +1286,7 @@ async function readLeased(
       dated.push({ ...row, receivedAt });
       await db.receiptMailAtRisk
         .update({ where: { id: row.id }, data: { receivedAt } })
+        .then(() => redated.add(row.id))
         .catch((err) => console.error(`[receipt] mail ageing re-date failed for row ${row.id}:`, err));
     }
     const rows = dated.filter((r) => !r.receivedAt || r.receivedAt.getTime() < lastChance);
@@ -1289,7 +1298,10 @@ async function readLeased(
         messages: rows.length,
         oldestReceivedAt: dates.length > 0 ? new Date(Math.min(...dates)) : null,
       }));
-      await db.receiptMailAtRisk.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { alertedAt: new Date() } });
+      const alertedAt = new Date();
+      // A row not re-dated may hold only the oldest unread message's date; stamped with an unknown age, it is retried until 30 days after it was stored.
+      await db.receiptMailAtRisk.updateMany({ where: { id: { in: rows.flatMap((r) => (redated.has(r.id) ? [r.id] : [])) } }, data: { alertedAt } });
+      await db.receiptMailAtRisk.updateMany({ where: { id: { in: rows.flatMap((r) => (redated.has(r.id) ? [] : [r.id])) } }, data: { alertedAt, receivedAt: null } });
     } catch (err) {
       console.error("[receipt] mail ageing alert failed:", err);
     }
