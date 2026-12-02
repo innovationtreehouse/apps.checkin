@@ -169,9 +169,9 @@ _**But payment-reconciliation is NOT a gap** — V5 found checkin already ships 
 
 ### A15. Income reconcile  — ✅ SUBSTANTIALLY BUILT (checkin-native, not a port) — validated V5
 _Exists as membership/program **payment** reconciliation, not generic income/GL._
-1. 🟡 Shopify **order** import ✅ (`shopifyRead/client.ts` read-mirror + `finance-ops/s-read/sync` + cron `reconcile-shopify`); **payout import ❌** (`grep payout → 0`) — order-truth yes, payout-truth no
+1. ✅ Shopify **order** import ✅ (`shopifyRead/client.ts` read-mirror + `finance-ops/s-read/sync` + cron `reconcile-shopify`); **payout import ✅** (#1283) — `packages/income/src/lib/outbox.ts:353`; `/income/payouts`
 2. ✅ Order matching + **unmatched queue** — `finance/reconcile.ts:530 runReconcile()` (forward+reversal, cursor-driven, idempotent) → `UNMATCHED_ORDER`/`NO_ITEM`/`AMOUNT_MISMATCH` PaymentException; completeness audit `matchAudit.ts` (MATCHED / TRACKED_EXCEPTION / UNCLAIMED_PAID / ACTIVE_WITHOUT_PAYMENT)
-3. 🟡 Conflict-resolution **screen exists** (`finance-ops/payments` — OPEN/ACKNOWLEDGED/RESOLVED) — but **QuickBooks reconciliation ❌** (recon is Shopify↔membership only, never touches QB)
+3. ✅ Conflict-resolution **screen exists** (`finance-ops/payments` — OPEN/ACKNOWLEDGED/RESOLVED); **QuickBooks reconciliation ✅** (#1283) — payouts matched to QuickBooks deposits, `packages/income/src/services/reconciliationService.ts:57`; `/income/reconciliation`
 
 ### A16. Program-hours finance + orchestration glue  [`GC-PROGRAM-FINANCE` + workflow-mapping-app]
 1. ❌ Volunteer/program hours → QB expense allocation (allocation only, not payroll). Concretized (`FE7`): base per-hour shop fee (+surplus for shop-users) → each program's P&L as **monthly QB inter-class journals**; checkin has the hours, needs rates + rules
