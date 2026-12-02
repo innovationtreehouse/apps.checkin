@@ -7,6 +7,7 @@ import { errorMessage, LoadError, showError, showSuccess } from "@checkin/compon
 import { api, useLoad } from "@/lib/api";
 import { PageLoader } from "@/components/ui/PageLoader";
 import type { ComplianceAnswer, PersonRow } from "./compliance";
+import { AgreementResignSection } from "./AgreementResignSection";
 import { BlanketStampedSection } from "./BlanketStampedSection";
 import { HouseholdsSection } from "./HouseholdsSection";
 import { MergeInheritedSection } from "./MergeInheritedSection";
@@ -171,6 +172,8 @@ export default function CompliancePage() {
           </Text>
         </Alert>
       )}
+
+      <AgreementResignSection />
 
       <PersonSection
         title="Individual agreement outstanding"

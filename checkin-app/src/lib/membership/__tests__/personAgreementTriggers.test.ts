@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import type { TxClient } from "@/lib/db-client";
-import { closePersonAgreementOnLead, membershipYearAt, openPersonAgreement, openPersonAgreementOnEngage, previousMembershipYear, runPersonAgreementSweep } from "@/lib/membership/personAgreementTriggers";
+import { agreementHandledForYearWhere, closePersonAgreementOnLead, membershipYearAt, openPersonAgreement, openPersonAgreementOnEngage, previousMembershipYear, runPersonAgreementSweep } from "@/lib/membership/personAgreementTriggers";
 
 let mockOrgZone = "America/Chicago";
 jest.mock("@/lib/appSettings", () => ({
@@ -82,6 +82,37 @@ describe("openPersonAgreementOnEngage — taking part never fails on it", () => 
 
         expect(errors).toHaveBeenCalledWith(expect.stringContaining("person 7"), expect.any(Error));
         errors.mockRestore();
+    });
+});
+
+describe("agreementHandledForYearWhere — what the guard counts as handled for a year", () => {
+    it("counts an open agreement, and any settled for the year, before a membership version is adopted", () => {
+        expect(agreementHandledForYearWhere(5, 2027)).toEqual({
+            kind: "PERSON_AGREEMENT",
+            subjectPersonId: 5,
+            OR: [
+                { status: "PENDING_EXTERNAL_ACTION" },
+                { status: { in: ["ACTIVE", "ARCHIVED"] }, membershipYear: 2027 },
+            ],
+        });
+    });
+
+    it("with a re-sign-now floor, counts a signature only at or above it, and any archive", () => {
+        expect(agreementHandledForYearWhere(5, 2027, 8)).toEqual({
+            kind: "PERSON_AGREEMENT",
+            subjectPersonId: 5,
+            OR: [
+                { status: "PENDING_EXTERNAL_ACTION" },
+                { status: "ACTIVE", agreementVersion: { gte: 8 }, membershipYear: 2027 },
+                { status: "ARCHIVED", membershipYear: 2027 },
+            ],
+        });
+    });
+
+    it("counts an agreement stored without a year as 2026", () => {
+        expect(agreementHandledForYearWhere(5, 2026).OR).toContainEqual(
+            { status: { in: ["ACTIVE", "ARCHIVED"] }, OR: [{ membershipYear: 2026 }, { membershipYear: null }] },
+        );
     });
 });
 

@@ -105,8 +105,8 @@ _Extraction adds (2026-07-22):_
 
 ### A8. Tool certifier  [bucket Tools]  — validated V4
 1. ✅ Certifier status (`ToolStatus.level = MAY_CERTIFY_OTHERS`; cert reads public-by-design)
-2. ✅ Grant/change tool level — ladder ceiling enforced (a tool-certifier may NOT mint `MAY_CERTIFY_OTHERS`; only board/sysadmin can); audit row on every upsert
-3. ✅ Certifier ∈ member-family (`M15`, built) — `POST /api/shop/certifications` refuses unless the **target** belongs to an active member family, and unless the **certifier** does too (`isActiveOrgMember`, `route.ts`; sysadmin/board are exempt from the certifier check, never from the target check). No test covers either refusal yet
+2. ✅ Grant/change tool level — a level below certifier is set only by a certifier on that tool, whatever other roles the caller holds; ladder ceiling enforced (a tool-certifier may NOT mint `MAY_CERTIFY_OTHERS`; only board/sysadmin can; only the Board changes a certifier's level); audit row on every upsert
+3. ✅ Certifier ∈ member-family (`M15`, built) — `POST /api/shop/certifications` refuses unless the **certifier** belongs to an active member family (sysadmin/board exempt), and refuses raising or setting a first level unless the **target** does too; lowering a target's level is allowed whatever their household's standing (`isActiveOrgMember`, `route.ts`). Unit and flow tests cover both refusals and the lowering
 4. ✅ Cert display in shop
 5. 🟡 Oversight: no revoke/expiry review surface — downgrade is just a lower-level POST + audit; certs never expire (**deliberate** — Q72)
 6. ❌ Cert-upgrade request queue — member proposes upgrade, tool's certifiers tagged to review (`SA10`); member-facing cert visibility is `SA9` (A3-10)

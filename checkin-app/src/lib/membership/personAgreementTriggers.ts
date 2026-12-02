@@ -6,6 +6,7 @@ import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { personOrSystemActor, systemActor } from "@/lib/auditActor";
 import { isAdultAsOf, isMinorAsOf } from "@/lib/household/secondLead";
 import { fromWhere, membershipFeeSettledAwaitingBg } from "@/lib/membership/lifecycle";
+import { membershipResignNowFloor } from "@/lib/membership/agreementVersions";
 import { membershipYearEnded, membershipYearLabel } from "@/lib/programYear";
 import type { DbClient, TxClient } from "@/lib/db-client";
 
@@ -71,16 +72,22 @@ export const agreementYear = (membershipYear: number | null): number => membersh
 /**
  * Already handled for membership year `year`: an obligation still in flight (from any year,
  * since an unsigned one is no reason to open a second), or one signed or closed for `year`.
+ * With a re-sign-now `floor`, a signature below it is not handled. An archived agreement
+ * always counts: a raise keeps a person's agreement open, so an archive is a deliberate close.
  */
-export function agreementHandledForYearWhere(personId: number, year: number) {
-    const settled = { in: ["ACTIVE" as const, "ARCHIVED" as const] };
+export function agreementHandledForYearWhere(personId: number, year: number, floor: number | null = null): Prisma.OrgMembershipProcessWhereInput {
+    const forYear = year === UNSTAMPED_AGREEMENT_YEAR ? { OR: [{ membershipYear: year }, { membershipYear: null }] } : { membershipYear: year };
     return {
-        kind: "PERSON_AGREEMENT" as const,
+        kind: "PERSON_AGREEMENT",
         subjectPersonId: personId,
         OR: [
-            { status: "PENDING_EXTERNAL_ACTION" as const },
-            { status: settled, membershipYear: year },
-            ...(year === UNSTAMPED_AGREEMENT_YEAR ? [{ status: settled, membershipYear: null }] : []),
+            { status: "PENDING_EXTERNAL_ACTION" },
+            ...(floor === null
+                ? [{ status: { in: ["ACTIVE" as const, "ARCHIVED" as const] }, ...forYear }]
+                : [
+                      { status: "ACTIVE" as const, agreementVersion: { gte: floor }, ...forYear },
+                      { status: "ARCHIVED" as const, ...forYear },
+                  ]),
         ],
     };
 }
@@ -113,9 +120,15 @@ export async function householdsLatestPaidYears(householdIds: readonly number[],
 }
 
 /** The household's latest paid year for `personId`, or null when they have no household or it has paid for none. */
-async function personLatestPaidYear(personId: number): Promise<number | null> {
+export async function personLatestPaidYear(personId: number): Promise<number | null> {
     const person = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } });
     return person?.householdId == null ? null : householdLatestPaidYear(person.householdId);
+}
+
+/** Where a current agreement is counted from: the membership year's start, or the epoch with no boundary set. */
+export async function currentAgreementSince(today: Date): Promise<Date> {
+    const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
+    return settings?.orgMembershipYearBoundary ? membershipYearAt(settings.orgMembershipYearBoundary, today).start : new Date(0);
 }
 
 /**
@@ -152,7 +165,7 @@ export async function openPersonAgreement(
         if (manual ? isMinorAsOf(person, today) : !(isAdultAsOf(person, today) && person.household.orgMembership?.status === "ACTIVE")) return null;
 
         const handled = await tx.orgMembershipProcess.findFirst({
-            where: agreementHandledForYearWhere(personId, year),
+            where: agreementHandledForYearWhere(personId, year, await membershipResignNowFloor(tx)),
             select: { id: true },
         });
         if (handled) return null;

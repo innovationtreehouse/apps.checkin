@@ -101,6 +101,20 @@ export default function MembershipPage() {
         </Alert>
       )}
 
+      {/* The household's re-sign of a newly adopted agreement: a lead signs it, and it blocks nothing. */}
+      {state?.householdResign && state.isLead && (
+        <Alert color="yellow" variant="light" mb="lg" maw={640} title="The membership agreement has changed">
+          <Text size="sm" mb="md">
+            The Board adopted a new version of the membership agreement and asked households to sign it now,
+            rather than at renewal. One household lead signs for the household. Your membership carries on
+            while it&apos;s unsigned.
+          </Text>
+          <Button disabled={saving} loading={saving} onClick={startSigning}>
+            {state.householdResign.started ? "Resume signing →" : "Sign the new version →"}
+          </Button>
+        </Alert>
+      )}
+
       {state?.ownBackgroundCheck && <BackgroundChecksPanel selfId={session.user.id} ownCheck={state.ownBackgroundCheck} onMarked={load} />}
 
       {!state?.process ? (
@@ -117,6 +131,14 @@ export default function MembershipPage() {
           <Card withBorder radius="md" padding="xl" maw={640}>
             <Title order={2}>Your membership has lapsed</Title>
             <Text c="dimmed" mt="sm">{state.renewalNotOpenNotice}</Text>
+          </Card>
+        ) : isActive && isLapsed && !state.isLead ? (
+          <Card withBorder radius="md" padding="xl" maw={640}>
+            <Title order={2}>Your membership has lapsed</Title>
+            <Text c="dimmed" mt="sm">
+              Your household lead can renew it here. Once the renewal is confirmed and paid, your
+              membership is restored.
+            </Text>
           </Card>
         ) : isActive ? (
           <Card withBorder radius="md" padding="xl">

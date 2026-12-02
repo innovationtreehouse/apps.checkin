@@ -13,7 +13,7 @@ import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { useSession } from "next-auth/react";
 import { LibraryReleaseCard } from "@/components/admin/LibraryReleaseCard";
-import { KeyVolunteerAgreementCard } from "@/components/admin/KeyVolunteerAgreementCard";
+import { AgreementVersionCards } from "@/components/admin/AgreementVersionCards";
 import { ProgramStoreCard } from "@/components/admin/ProgramStoreCard";
 import { liveMembershipYear, membershipYearLabel, upcomingBoundary, variantSlotYears } from "@/lib/programYear";
 import { useOrgTime } from "@/components/TimezoneProvider";
@@ -28,7 +28,6 @@ interface Settings {
   bgRecheckMonths: number;
   devSigningTarget: string | null;
   releasedLibraries: string[];
-  keyVolunteerAgreementVersion: number;
   programStoreClosedAt: string | null;
 }
 
@@ -94,7 +93,6 @@ export default function MembershipSettingsPage() {
   const body = data?.settings;
   const settingsRow = body && "BoardSettings" in body ? body.BoardSettings : body;
   const releasedLibraries = settingsRow?.releasedLibraries ?? [];
-  const kvaVersion = settingsRow?.keyVolunteerAgreementVersion ?? 1;
 
   const current = { standardFee, volunteerFee, bgRecheckMonths, boundary, discountCode, signingTarget, slots: JSON.stringify(slots) };
 
@@ -356,7 +354,7 @@ export default function MembershipSettingsPage() {
 
           {isBoardMember && <LibraryReleaseCard key={releasedLibraries.join()} initial={releasedLibraries} />}
 
-          {isBoardMember && <KeyVolunteerAgreementCard key={kvaVersion} initialVersion={kvaVersion} />}
+          <AgreementVersionCards canAdopt={isBoardMember} />
 
           {isBoardMember && settingsRow && <ProgramStoreCard initialClosedAt={settingsRow.programStoreClosedAt ?? null} />}
 

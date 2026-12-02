@@ -191,7 +191,7 @@ describeDb("after merging A into B", () => {
     await db.receipt.update({ where: { id }, data: { reimburseePersonId: SURVIVOR.id } });
     await db.receiptDetail.update({ where: { id }, data: { state: "submitter_review" } });
     const sent: Array<{ notice: OutcomeNotice; to: string }> = [];
-    afterMerge({ outcomeMail: { send: async (notice, to) => (sent.push({ notice, to }), true) } });
+    afterMerge({ outcomeMail: { post: async (notice, to) => void sent.push({ notice, to }) } });
     actAs(FINANCE);
     await receiptService.rejectFinancial(id, "personal");
     await sendOutcomeNotices([id]);

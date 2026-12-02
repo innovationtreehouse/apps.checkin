@@ -1,49 +1,69 @@
 {
   "type": "certifications",
-  "_note": "Reference participant and tool by name (participantName / toolName) or by id (participantId / toolId); id wins if both are present. Names must match exactly (case-insensitive) and uniquely — an ambiguous name errors, telling you to use the id. Load tools.json first so the tools exist. level is one of: BASIC, DOF, CERTIFIED, INSTRUCTOR, MAY_CERTIFY_OTHERS.",
+  "_note": "Reference participant and tool by name (participantName / toolName) or by id (participantId / toolId); id wins if both are present. Names must match exactly (case-insensitive) and uniquely — an ambiguous name errors, telling you to use the id. Load tools.json first so the tools exist. level is one of: BASIC, DOF, CERTIFIED, INSTRUCTOR, MAY_CERTIFY_OTHERS. The loader's actor (the Board by default) grants MAY_CERTIFY_OTHERS; each lower level is set by a certifier on that tool from another household, so every tool with a lower-level row needs a MAY_CERTIFY_OTHERS row. Targets belong to active member households, and no row grants the actor or a certifier anything for their own household.",
   "certifications": [
     {
-      "participantName": "Board Member",
+      "participantName": "Tool Certifier",
       "toolName": "Hand Tools",
       "level": "MAY_CERTIFY_OTHERS"
     },
     {
-      "participantName": "Board Member",
+      "participantName": "Tool Certifier",
+      "toolName": "3D Printer",
+      "level": "MAY_CERTIFY_OTHERS"
+    },
+    {
+      "participantName": "Tool Certifier",
+      "toolName": "Horizontal Band Saw",
+      "level": "MAY_CERTIFY_OTHERS"
+    },
+    {
+      "participantName": "Tool Certifier",
+      "toolName": "Jigsaw",
+      "level": "MAY_CERTIFY_OTHERS"
+    },
+    {
+      "participantName": "Tool Certifier",
+      "toolName": "Soldering Iron",
+      "level": "MAY_CERTIFY_OTHERS"
+    },
+    {
+      "participantName": "Member Pricing Lead",
       "toolName": "3D Printer",
       "level": "DOF"
     },
     {
-      "participantName": "Parent Family",
+      "participantName": "Renewal Family Lead",
       "toolName": "Hand Tools",
       "level": "CERTIFIED"
     },
     {
-      "participantName": "Parent2 Family",
+      "participantName": "Renewal Family Partner",
       "toolName": "Hand Tools",
       "level": "CERTIFIED"
     },
     {
-      "participantName": "Child Family",
+      "participantName": "Program Family Youth One",
       "toolName": "Hand Tools",
       "level": "CERTIFIED"
     },
     {
-      "participantName": "Child Family",
+      "participantName": "Program Family Youth One",
       "toolName": "3D Printer",
       "level": "CERTIFIED"
     },
     {
-      "participantName": "Child Family",
+      "participantName": "Program Family Youth One",
       "toolName": "Horizontal Band Saw",
       "level": "DOF"
     },
     {
-      "participantName": "Child Family",
+      "participantName": "Program Family Youth One",
       "toolName": "Jigsaw",
       "level": "INSTRUCTOR"
     },
     {
-      "participantName": "Child Family",
+      "participantName": "Program Family Youth One",
       "toolName": "Soldering Iron",
       "level": "DOF"
     }

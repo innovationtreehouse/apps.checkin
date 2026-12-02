@@ -185,7 +185,8 @@ export async function runRenewalSweep(now: Date) {
     const memberships = await prisma.orgMembership.findMany({
         where: { status: "ACTIVE" },
         // "Handled this cycle" = a RENEWAL in flight since this window opened (an
-        // earlier one is closed by the open), OR handledThisCycleWhere: an ACTIVE process that bought the
+        // earlier one is closed by the open), OR handledThisCycleWhere on a joining or renewal
+        // application (a re-sign of an adopted version buys no year): an ACTIVE process that bought the
         // live year (opening a renewal would bill them twice), or a board archive
         // in-window (already looked at — reopening would pester a family the board
         // just declined). ARCHIVED counts HERE only; money horizons use the narrower
@@ -196,7 +197,7 @@ export async function runRenewalSweep(now: Date) {
                 where: {
                     OR: [
                         { kind: "RENEWAL", status: { in: [...IN_FLIGHT_RENEWAL] }, createdAt: { gte: opensAt } },
-                        handledThisCycleWhere(comingYear, opensAt),
+                        { kind: { in: ["INITIAL", "RENEWAL"] }, ...handledThisCycleWhere(comingYear, opensAt) },
                     ],
                 },
                 select: { id: true },

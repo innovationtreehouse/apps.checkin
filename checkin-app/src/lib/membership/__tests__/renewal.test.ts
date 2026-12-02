@@ -291,9 +291,10 @@ describe('beginRenewal', () => {
 });
 
 describe('runRenewalSweep skip-probe shape', () => {
-    it('in-flight arm stays kind=RENEWAL, opened since the window; the settled arm is the kind-agnostic handled fragment', async () => {
+    it('in-flight arm stays kind=RENEWAL, opened since the window; the settled arm is the handled fragment on either application kind', async () => {
         // Pins the OR restructure: re-wrapping the whole probe in kind:"RENEWAL"
-        // would restore double-billing of families that joined inside the window.
+        // would restore double-billing of families that joined inside the window,
+        // and a household's archived re-sign must not count as an application handled.
         const boundary = new Date(Date.UTC(2000, 7, 1)); // Aug 1
         prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: boundary });
         prisma.orgMembership.findMany.mockResolvedValue([]);
@@ -308,7 +309,7 @@ describe('runRenewalSweep skip-probe shape', () => {
         expect(arg.select.processes.where).toEqual({
             OR: [
                 { kind: 'RENEWAL', status: { in: [...IN_FLIGHT_RENEWAL] }, createdAt: { gte: windowStart } },
-                handledThisCycleWhere(2026, windowStart),
+                { kind: { in: ['INITIAL', 'RENEWAL'] }, ...handledThisCycleWhere(2026, windowStart) },
             ],
         });
     });

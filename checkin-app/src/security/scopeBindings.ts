@@ -77,6 +77,16 @@ export const SCOPE_BINDINGS = {
     // row-scoped (see ROW_SCOPE_KEY) so a row without its key fails closed.
     LeadEmergencyContact: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
     OnboardingStatus: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    // The membership intake state, row-scoped (see ROW_SCOPE_KEY): the caller's
+    // own state and agreement, their household and its application, and each
+    // member's private fields for the household's lead.
+    IntakeState: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    IntakeHousehold: { their_households: { field: 'id', eqCtx: 'householdId' } },
+    IntakeMember: { led_households: { field: 'id', inCtx: 'ledHouseholdMemberIds' } },
+    IntakeProcess: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    IntakeExternal: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    IntakePersonAgreement: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    IntakeOwnBackgroundCheck: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     Program: {
         their_program_participants: { field: 'id', inCtx: ['programsLed', 'programsCoreVolIn'] },
         their_administered_participants: { field: 'id', inCtx: 'programsAdministered' },
@@ -245,6 +255,13 @@ export const ROW_SCOPE_KEY: Record<string, string> = {
     EmergencyContactWarning: 'householdId',
     LeadEmergencyContact: 'householdId',
     OnboardingStatus: 'personId',
+    IntakeState: 'personId',
+    IntakeHousehold: 'id',
+    IntakeMember: 'id',
+    IntakeProcess: 'householdId',
+    IntakeExternal: 'householdId',
+    IntakePersonAgreement: 'personId',
+    IntakeOwnBackgroundCheck: 'personId',
 };
 
 /**
