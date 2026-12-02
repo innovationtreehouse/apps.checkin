@@ -221,9 +221,10 @@ describe('scheduledReadState', () => {
     it('reads only scheduled INCREMENTAL runs, so a replay, reset or backfill is not the daily read', async () => {
         const finishedAt = new Date('2026-11-23T06:05:00Z');
         db.syncRun.findFirst.mockImplementation(async ({ where }: { where: { status: unknown } }) =>
-            where.status === 'COMPLETED' ? { finishedAt } : { status: 'FAILED' });
+            where.status === 'COMPLETED' ? { finishedAt } : { status: 'FAILED', error: 'Shopify GraphQL error: Access denied' });
 
-        expect(await freshClient().scheduledReadState()).toEqual({ latestStatus: 'FAILED', lastCompletedAt: finishedAt });
+        expect(await freshClient().scheduledReadState())
+            .toEqual({ latestStatus: 'FAILED', latestError: 'Shopify GraphQL error: Access denied', lastCompletedAt: finishedAt });
         const [latest, completed] = db.syncRun.findFirst.mock.calls.map((c) => c[0]);
         expect(latest).toMatchObject({ where: { kind: 'INCREMENTAL', status: { not: 'RUNNING' } }, orderBy: { startedAt: 'desc' } });
         expect(completed).toMatchObject({ where: { kind: 'INCREMENTAL', status: 'COMPLETED' }, orderBy: { finishedAt: 'desc' } });
@@ -231,7 +232,7 @@ describe('scheduledReadState', () => {
 
     it('reads a reader with no finished scheduled run as never read', async () => {
         db.syncRun.findFirst.mockResolvedValue(null);
-        expect(await freshClient().scheduledReadState()).toEqual({ latestStatus: null, lastCompletedAt: null });
+        expect(await freshClient().scheduledReadState()).toEqual({ latestStatus: null, latestError: null, lastCompletedAt: null });
     });
 });
 

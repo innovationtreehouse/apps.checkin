@@ -255,11 +255,15 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
       ];
     }
     case '/finance-ops': {
-      // Both queues fold into one green pill (program + membership payment-plan
-      // approvals) — matching how /membership-ops collapses its counts.
-      const program = counts.admin ? counts.admin.paymentPlanPending : 0;
-      const membership = counts.admin ? counts.admin.membershipPaymentPlanPending : 0;
-      return green(program + membership, 'Pending payment-plan approvals');
+      // Every green tab under this item (both payment-plan queues and the payment
+      // problems) folds into one green pill, as /membership-ops collapses its counts.
+      const plans = counts.admin ? counts.admin.paymentPlanPending + counts.admin.membershipPaymentPlanPending : 0;
+      const problems = counts.admin ? counts.admin.openPaymentExceptions : 0;
+      const label = [
+        plans > 0 ? `${plans} pending payment-plan approval${plural(plans, '', 's')}` : '',
+        problems > 0 ? `${problems} payment problem${plural(problems, '', 's')} to review` : '',
+      ].filter(Boolean).join('; ');
+      return green(plans + problems, label);
     }
     case '/safety':
       // Trusted-adult disclosures awaiting board review.

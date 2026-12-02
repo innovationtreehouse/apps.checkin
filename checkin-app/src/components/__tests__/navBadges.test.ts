@@ -323,17 +323,23 @@ describe('tabBadgeFor', () => {
 });
 
 describe('finance-ops nav ↔ tab agreement', () => {
-  it('the section green pill sums both tab queues', () => {
-    const counts = admin({ paymentPlanPending: 2, membershipPaymentPlanPending: 3 });
+  it('the section green pill sums both payment-plan queues and the payment problems', () => {
+    const counts = admin({ paymentPlanPending: 2, membershipPaymentPlanPending: 3, openPaymentExceptions: 4 });
     expect(navBadgeFor('/finance-ops', counts))
-      .toEqual([{ count: 5, color: 'treehouseGreen', label: 'Pending payment-plan approvals' }]);
+      .toEqual([{ count: 9, color: 'treehouseGreen', label: '5 pending payment-plan approvals; 4 payment problems to review' }]);
 
     const program = tabBadgeFor('/finance-ops/payment-plan', counts)?.count ?? 0;
     const membership = tabBadgeFor('/finance-ops/membership-payment-plan', counts)?.count ?? 0;
-    expect(navBadgeFor('/finance-ops', counts)[0].count).toBe(program + membership);
+    const problems = tabBadgeFor('/finance-ops/payments', counts)?.count ?? 0;
+    expect(navBadgeFor('/finance-ops', counts)[0].count).toBe(program + membership + problems);
   });
 
-  it('no section badge when both queues are empty', () => {
+  it('payment problems alone still badge the section', () => {
+    expect(navBadgeFor('/finance-ops', admin({ openPaymentExceptions: 1 })))
+      .toEqual([{ count: 1, color: 'treehouseGreen', label: '1 payment problem to review' }]);
+  });
+
+  it('no section badge when every queue is empty', () => {
     expect(navBadgeFor('/finance-ops', admin())).toEqual([]);
   });
 });

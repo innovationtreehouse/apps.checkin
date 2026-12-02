@@ -309,6 +309,8 @@ export async function latestSyncRun(): Promise<MirrorSyncRun | null> {
 export interface ScheduledReadState {
     /** The status the latest finished scheduled read ended in, or null when none has finished. */
     latestStatus: string | null;
+    /** s-read's error text on that latest finished scheduled read, or null when it recorded none. */
+    latestError: string | null;
     /** When a scheduled read last completed, or null when none has. */
     lastCompletedAt: Date | null;
 }
@@ -321,7 +323,7 @@ export async function scheduledReadState(): Promise<ScheduledReadState | null> {
         db.syncRun.findFirst({
             where: { kind: "INCREMENTAL", status: { not: "RUNNING" } },
             orderBy: { startedAt: "desc" },
-            select: { status: true },
+            select: { status: true, error: true },
         }),
         db.syncRun.findFirst({
             where: { kind: "INCREMENTAL", status: "COMPLETED" },
@@ -329,7 +331,7 @@ export async function scheduledReadState(): Promise<ScheduledReadState | null> {
             select: { finishedAt: true },
         }),
     ]);
-    return { latestStatus: latest?.status ?? null, lastCompletedAt: completed?.finishedAt ?? null };
+    return { latestStatus: latest?.status ?? null, latestError: latest?.error ?? null, lastCompletedAt: completed?.finishedAt ?? null };
 }
 
 const SYNC_RUN_SELECT = { status: true, kind: true, startedAt: true, finishedAt: true, counts: true, error: true } as const;
