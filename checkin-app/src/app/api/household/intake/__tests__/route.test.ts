@@ -1,11 +1,11 @@
 /**
  * @jest-environment node
  *
- * Program-context household intake route (auth-first registration, PR C). It is
- * a thin, PROCESS-FREE wrapper over the membership intake service: it must save
- * to / read from the caller's OWN household (saveIntake/getIntakeState always
- * take the session user's id) and must NEVER open or advance an
- * OrgMembershipProcess (startIntake/submitIntake). Mocks the service + session
+ * Program-context household intake save. It is a thin, PROCESS-FREE wrapper
+ * over the membership intake service: it must save to the caller's OWN household
+ * (saveIntake always takes the session user's id) and must NEVER open or advance
+ * an OrgMembershipProcess (startIntake/submitIntake). The GET read is covered by
+ * api/membership/__tests__/intakeStateReads.test.ts. Mocks the service + session
  * the way participantPiiMinimization.test.ts does, so it runs in the default
  * suite with no live DB.
  */
@@ -14,7 +14,7 @@ import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { getKioskPublicKeys, verifyKioskSignature } from "@/lib/verify-kiosk";
 import * as intake from "@/lib/membership/intake";
-import { GET, POST } from "@/app/api/household/intake/route";
+import { POST } from "@/app/api/household/intake/route";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
@@ -52,31 +52,6 @@ function jsonReq(body: unknown): NextRequest {
         body: JSON.stringify(body),
     }) as unknown as NextRequest;
 }
-
-describe("GET /api/household/intake", () => {
-    it("returns the caller's own intake state, process-free", async () => {
-        mockSession.mockResolvedValue({ user: { id: 7 } });
-        (intake.getIntakeState as jest.Mock).mockResolvedValue({ hasHousehold: true, children: [] });
-
-        const req = new Request("http://localhost/api/household/intake") as unknown as NextRequest;
-        const res = await GET(req);
-
-        expect(res.status).toBe(200);
-        expect(await res.json()).toEqual({ hasHousehold: true, children: [] });
-        // Scoped to the session user — never a client-supplied id.
-        expect(intake.getIntakeState).toHaveBeenCalledWith(7);
-        expect(intake.startIntake).not.toHaveBeenCalled();
-        expect(intake.submitIntake).not.toHaveBeenCalled();
-    });
-
-    it("rejects an unauthenticated caller with 401", async () => {
-        mockSession.mockResolvedValue(null);
-        const req = new Request("http://localhost/api/household/intake") as unknown as NextRequest;
-        const res = await GET(req);
-        expect(res.status).toBe(401);
-        expect(intake.getIntakeState).not.toHaveBeenCalled();
-    });
-});
 
 describe("POST /api/household/intake", () => {
     it("saves to the caller's own household and never touches a membership process", async () => {

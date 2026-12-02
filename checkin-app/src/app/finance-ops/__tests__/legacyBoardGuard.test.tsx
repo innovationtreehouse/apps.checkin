@@ -1,6 +1,6 @@
 jest.mock("next/navigation", () => jest.requireActual("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => jest.requireActual("@/test-helpers/rtl").authMock());
-jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn() } }));
+jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 
 import { screen, waitFor } from "@testing-library/react";
 import { mockFetchJson, renderWithProviders, setSession, resetRtl, router } from "@/test-helpers/rtl";
@@ -18,7 +18,6 @@ beforeEach(() => resetRtl());
 // Board gate, so a FINANCE-only user who types the URL is refused.
 describe.each([
   ["/finance-ops/shopify-holds", ShopifyHoldsPage],
-  ["/finance-ops/payments", PaymentsPage],
   ["/finance-ops/shopify-stock", UnconfirmedShopifyStockPage],
 ])("%s", (href, Page) => {
   it("is a Revenue Ops legacy tab", () => {
@@ -94,9 +93,68 @@ describe.each([
   });
 });
 
+const paymentProblem = {
+  id: 7,
+  kind: "ORDER_REFUNDED",
+  severity: "WARN",
+  status: "OPEN",
+  shopifyOrderId: "900",
+  processId: null,
+  programId: null,
+  personId: 4,
+  detectedAt: "2026-11-30T12:00:00.000Z",
+  familyName: "Pat Family",
+  familyEmail: "pat@example.com",
+  programName: null,
+  detail: null,
+  live: null,
+};
+const lastSync = { scheduled: { status: "COMPLETED", kind: "INCREMENTAL", startedAt: "2026-12-01T09:00:00.000Z", finishedAt: "2026-12-01T09:02:00.000Z", error: null }, running: null, laterRepair: null };
+
+// Finance reads the payment problems and syncs Shopify; acting on a problem is Board-only.
+describe("/finance-ops/payments", () => {
+  const routes = { "/api/finance-ops/s-read/sync/status": lastSync, "/api/finance-ops/payments": [paymentProblem] };
+
+  it("is a Revenue Ops tab FINANCE-only and Board can both see", () => {
+    for (const user of [{ isFinance: true }, { isBoardMember: true }]) {
+      const shopify = visibleLinks(REVENUE_OPS, user, null).find((l) => l.name === "Shopify");
+      expect(shopify?.subLinks?.map((s) => s.href)).toContain("/finance-ops/payments");
+    }
+  });
+
+  it("shows FINANCE-only the problems, the last-sync line and Sync, with no resolve controls", async () => {
+    setSession({ id: 2, isFinance: true });
+    mockFetchJson(routes);
+    renderWithProviders(<PaymentsPage />);
+    expect(await screen.findByText("Pat Family")).toBeInTheDocument();
+    expect(router.push).not.toHaveBeenCalled();
+    expect(await screen.findByText(/Last daily Shopify read/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sync Shopify now" })).toBeInTheDocument();
+    expect(screen.queryByText("Actions")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Acknowledge|Resolve/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run match audit" })).not.toBeInTheDocument();
+  });
+
+  it("shows Board the problems with their resolve controls and the match audit", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    mockFetchJson(routes);
+    renderWithProviders(<PaymentsPage />);
+    expect(await screen.findByText("Pat Family")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Acknowledge" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resolve" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run match audit" })).toBeInTheDocument();
+  });
+
+  it("refuses a sysadmin", async () => {
+    setSession({ id: 3, isSysadmin: true });
+    renderWithProviders(<PaymentsPage />);
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/"));
+  });
+});
+
 describe("Revenue Ops tabs", () => {
-  it("shows FINANCE-only the payment-plan tabs and Board every legacy tab", () => {
-    expect(visibleLinks(REVENUE_OPS, { isFinance: true }, null).map((t) => t.href)).toEqual(["/finance-ops/payment-plan", "/finance-ops/membership-payment-plan"]);
+  it("shows FINANCE-only the payment-plan and payment-problem tabs and Board every legacy tab", () => {
+    expect(visibleLinks(REVENUE_OPS, { isFinance: true }, null).map((t) => t.href)).toEqual(["/finance-ops/payment-plan", "/finance-ops/membership-payment-plan", "/finance-ops/payments"]);
     expect(visibleLinks(REVENUE_OPS, { isBoardMember: true }, null).map((t) => t.href)).toEqual([...FINANCE_NAV_LINKS.map((l) => l.href), "/income/items"]);
     expect(visibleLinks(REVENUE_OPS, { isSysadmin: true }, null)).toEqual([]);
   });

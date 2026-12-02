@@ -53,7 +53,7 @@ export type ProgramDetail = {
   viewerAdministers?: boolean;
 };
 
-type HouseholdMember = { id: number; name: string | null; dateOfBirth: string | null; isDeclaredAdult?: boolean };
+type HouseholdMember = { id: number; name: string | null; dateOfBirth: string | null; isDeclaredAdult?: boolean; isHouseholdLead?: boolean };
 type HouseholdAnswer = { household: { householdMembers?: HouseholdMember[] } | null };
 type CheckoutPlan = { enrolledIds: number[]; variantId: string; storeDomain: string | undefined; mockPay: boolean; pricingEligible: boolean };
 /** Who was refused and why, and the checkout for the rest (null when nobody was accepted). */
@@ -123,6 +123,9 @@ export function useProgramEnrollment(id: string) {
         return { reason: 'pending', label: 'Not paid yet — select to pay now' };
     }
     if (!program) return { reason: null, label: '' };
+    // Only a lead enrolls another member, and only a lead receives that member's age.
+    const viewerIsLead = householdLoad.data?.household?.householdMembers?.some((m) => m.id === viewer?.id && m.isHouseholdLead) ?? false;
+    if (member.id !== viewer?.id && !viewerIsLead) return { reason: 'lead', label: 'A household lead must enroll them' };
     // Same eligibility rule as the enroll route: a declared over-25 adult clears
     // a youth minimum like "16 and up" without a DOB on file.
     const check = checkProgramAge(member, { minAge: program.minAge, maxAge: program.maxAge, asOf: program.startAt ?? today() });

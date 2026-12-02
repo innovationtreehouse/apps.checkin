@@ -274,7 +274,7 @@ describe('adopting an agreement version', () => {
             status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: null, agreementVersion: null, signatureSource: null,
         });
         expect(await prisma.orgMembershipProcess.count({ where: { kind: 'PERSON_AGREEMENT', subjectPersonId: childAId, status: 'PENDING_EXTERNAL_ACTION' } })).toBe(1);
-        expect((await getIntakeState(childAId)).personAgreement).toEqual({ id: childAgreement.id, started: false });
+        expect((await getIntakeState(childAId)).personAgreement).toEqual({ personId: childAId, id: childAgreement.id, started: false });
 
         const list = (await listAgreementResign()).filter((r) => r.householdName?.includes(TAG));
         expect(list).toEqual(expect.arrayContaining([

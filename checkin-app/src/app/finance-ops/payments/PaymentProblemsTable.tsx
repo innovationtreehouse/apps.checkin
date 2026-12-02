@@ -6,11 +6,16 @@ import { DataTable, type DataTableColumn } from '@/components/admin/DataTable';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import type { PaymentException } from './payments';
 
-export function PaymentProblemsTable({ rows, busyId, onAcknowledge, onResolve }: {
-  rows: PaymentException[];
-  busyId: number | null;
+export type ProblemActions = {
   onAcknowledge: (id: number) => void;
   onResolve: (row: PaymentException) => void;
+};
+
+/** `actions` is null for a viewer who may read the problems but not act on them. */
+export function PaymentProblemsTable({ rows, busyId, actions }: {
+  rows: PaymentException[];
+  busyId: number | null;
+  actions: ProblemActions | null;
 }) {
   const { formatDateTime } = useOrgTime();
 
@@ -66,23 +71,25 @@ export function PaymentProblemsTable({ rows, busyId, onAcknowledge, onResolve }:
       sortBy: (row) => row.detectedAt,
       render: (row) => <Text size="sm" c="dimmed">{formatDateTime(row.detectedAt)}</Text>,
     },
-    {
+  ];
+  if (actions) {
+    columns.push({
       header: 'Actions',
       align: 'right',
       render: (row) => (
         <Group justify="flex-end" gap="xs" wrap="nowrap">
           {row.status === 'OPEN' && (
-            <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => onAcknowledge(row.id)}>
+            <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => actions.onAcknowledge(row.id)}>
               Acknowledge
             </Button>
           )}
-          <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => onResolve(row)}>
+          <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => actions.onResolve(row)}>
             Resolve
           </Button>
         </Group>
       ),
-    },
-  ];
+    });
+  }
 
   return (
     <DataTable

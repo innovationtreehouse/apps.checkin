@@ -222,6 +222,74 @@ describe("HouseholdPage", () => {
     expect(fetchMock).not.toHaveBeenCalledWith("/api/household/emergency-contacts");
   });
 
+  it("shows a member who is not a lead the address, and no other member's email, phone, allergies or age", async () => {
+    setSession({ id: 11, email: "" });
+    mockRoutes({
+      "/api/household": {
+        household: {
+          ...householdData,
+          householdMembers: [
+            { id: 10, name: "Sam Smith", isHouseholdLead: true },
+            { id: 11, name: "Jamie Smith", email: "jamie@example.com", dateOfBirth: "2012-05-01", allergies: "peanuts", isHouseholdLead: false },
+          ],
+        },
+      },
+    });
+    renderWithProviders(<HouseholdPage />);
+
+    const card = (await screen.findByText("Sam Smith")).closest(".mantine-Card-root") as HTMLElement;
+    expect(within(card).queryByText("Age Unavailable")).toBeNull();
+    expect(within(card).queryByText("Add a phone number")).toBeNull();
+    const own = screen.getByText("Jamie Smith").closest(".mantine-Card-root") as HTMLElement;
+    expect(within(own).getByText("jamie@example.com")).toBeInTheDocument();
+    expect(within(own).getByText("Allergies: peanuts")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Household Address" })).toBeInTheDocument();
+    expect(screen.getByText("123 Main St, Austin, TX 78701")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save household details" })).toBeNull();
+  });
+
+  it("shows a member who is not a lead only their own background-check status", async () => {
+    setSession({ id: 11, email: "" });
+    mockRoutes({
+      "/api/household": {
+        household: {
+          ...householdData,
+          householdMembers: [
+            { id: 10, name: "Sam Smith", isHouseholdLead: true, bgStatus: { personId: 10, status: "EXPIRED" } },
+            { id: 11, name: "Jamie Smith", isDeclaredAdult: true, isHouseholdLead: false, bgStatus: { personId: 11, status: "VALID" } },
+          ],
+        },
+      },
+    });
+    renderWithProviders(<HouseholdPage />);
+
+    const lead = (await screen.findByText("Sam Smith")).closest(".mantine-Card-root") as HTMLElement;
+    expect(within(lead).queryByText(/Background check/)).toBeNull();
+    const own = screen.getByText("Jamie Smith").closest(".mantine-Card-root") as HTMLElement;
+    expect(within(own).getByText("Background check: Valid")).toBeInTheDocument();
+  });
+
+  it("shows the lead every member's email and allergies", async () => {
+    setSession({ id: 10, email: "sam@example.com" });
+    mockRoutes({
+      "/api/household": {
+        household: {
+          ...householdData,
+          householdMembers: [
+            householdData.householdMembers[0],
+            { id: 11, name: "Jamie Smith", email: "jamie@example.com", dateOfBirth: "2012-05-01", allergies: "peanuts", isHouseholdLead: false },
+          ],
+        },
+      },
+    });
+    renderWithProviders(<HouseholdPage />);
+
+    const card = (await screen.findByText("Jamie Smith")).closest(".mantine-Card-root") as HTMLElement;
+    expect(within(card).getByText("jamie@example.com")).toBeInTheDocument();
+    expect(within(card).getByText("Allergies: peanuts")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save household details" })).toBeInTheDocument();
+  });
+
   it("adds a household member", async () => {
     setSession({ id: 10, email: "sam@example.com" });
     const fetchMock = mockRoutes();
