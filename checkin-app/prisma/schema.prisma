@@ -2258,6 +2258,9 @@ model PaymentException {
   /// reopens only when this changes.
   /// @sensitivity:internal
   evidence             String?
+  /// Why the problem was raised, in plain words for the Board. Never decides a reopen.
+  /// @sensitivity:internal
+  reason               String?
 
   // Idempotent re-detection: one row per (kind, order, person), so every person on
   // a multi-person order gets their own row. Two partial unique indexes in raw SQL

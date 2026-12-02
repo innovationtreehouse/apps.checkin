@@ -153,7 +153,7 @@ describe('kind: order', () => {
         const res = await POST(req({ kind: 'order', shopifyOrderId: '900' }));
         expect(res.status).toBe(200);
         expect(await res.json()).toEqual({ tracked: true });
-        expect(recordPaymentExceptionMock).toHaveBeenCalledWith('UNMATCHED_ORDER', { shopifyOrderId: '900', reopen: true });
+        expect(recordPaymentExceptionMock).toHaveBeenCalledWith('UNMATCHED_ORDER', { shopifyOrderId: '900', reopen: true, reason: 'A board member flagged this paid order from the match audit: nothing in the app matched it.' });
         expect(prismaMock.auditLog.create).toHaveBeenCalledWith({
             data: expect.objectContaining({
                 actorId: 5,
@@ -274,7 +274,7 @@ describe('kind: membership', () => {
         const res = await POST(req({ kind: 'membership', processId: 42 }));
         expect(res.status).toBe(200);
         expect(await res.json()).toEqual({ tracked: true });
-        expect(recordPaymentExceptionMock).toHaveBeenCalledWith('ACTIVE_WITHOUT_PAYMENT', { processId: 42 });
+        expect(recordPaymentExceptionMock).toHaveBeenCalledWith('ACTIVE_WITHOUT_PAYMENT', { processId: 42, reason: 'Active with no store order and no Board-recorded payment on record.' });
     });
 
     it('409 when the payment has since been recorded manually', async () => {
@@ -304,7 +304,7 @@ describe('kind: membership', () => {
         const res = await POST(req({ kind: 'membership', processId: 42 }));
         expect(res.status).toBe(200);
         // A payment IS on record (order 801) — it just can't be verified.
-        expect(recordPaymentExceptionMock).toHaveBeenCalledWith('PAYMENT_UNVERIFIABLE', { processId: 42 });
+        expect(recordPaymentExceptionMock).toHaveBeenCalledWith('PAYMENT_UNVERIFIABLE', { processId: 42, reason: expect.stringMatching(/the Shopify copy does not hold that order/) });
     });
 
     it('409 for a process outside the audit-swept status/kind population', async () => {
@@ -333,7 +333,7 @@ describe('kind: enrollment', () => {
         const res = await POST(req({ kind: 'enrollment', programId: 7, personId: 9 }));
         expect(res.status).toBe(200);
         expect(await res.json()).toEqual({ tracked: true });
-        expect(recordPaymentExceptionMock).toHaveBeenCalledWith('ACTIVE_WITHOUT_PAYMENT', { programId: 7, personId: 9 });
+        expect(recordPaymentExceptionMock).toHaveBeenCalledWith('ACTIVE_WITHOUT_PAYMENT', { programId: 7, personId: 9, reason: 'Active with no store order and no Board-recorded payment on record.' });
     });
 
     it('409 when since scholarship-approved', async () => {
@@ -352,7 +352,7 @@ describe('kind: enrollment', () => {
         mirrorMock.orderLegacyIdsPresent.mockResolvedValue(new Set()); // 802 not present
         const res = await POST(req({ kind: 'enrollment', programId: 7, personId: 9 }));
         expect(res.status).toBe(200);
-        expect(recordPaymentExceptionMock).toHaveBeenCalledWith('PAYMENT_UNVERIFIABLE', { programId: 7, personId: 9 });
+        expect(recordPaymentExceptionMock).toHaveBeenCalledWith('PAYMENT_UNVERIFIABLE', { programId: 7, personId: 9, reason: expect.stringMatching(/the Shopify copy does not hold that order/) });
     });
 
     it('409 when the recorded order is now present in the mirror', async () => {

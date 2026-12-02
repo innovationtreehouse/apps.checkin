@@ -11,6 +11,7 @@ import type { MirrorOrder } from "@/lib/shopifyRead/client";
 import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
 import { raisePaymentException, type PaymentExceptionKind } from "./exceptions";
 import { isPaid, isReversed } from "./orderStatus";
+import { explain, type Cause, type SeatFacts } from "./reasons";
 
 /** The order facts a program entitlement is judged on — built from the webhook
  *  payload or the mirror, so both paths judge the same thing. */
@@ -25,6 +26,7 @@ export interface EntitlementOrder extends Pick<MirrorOrder, "financialStatus" | 
 export interface Surplus {
     kind: "DUPLICATE_PAYMENT" | "UNCLAIMED_SEATS";
     personId?: number;
+    why: Cause;
 }
 
 /**
@@ -33,7 +35,7 @@ export interface Surplus {
  */
 export type Entitlement =
     | { ok: true; surplus?: Surplus }
-    | { ok: false; kind: PaymentExceptionKind | null; personId?: number; nothingAwaiting?: true; spent?: true };
+    | { ok: false; kind: PaymentExceptionKind | null; personId?: number; nothingAwaiting?: true; spent?: true; why?: Cause };
 
 /**
  * Does this order pay for activating these people in this program? Paid and not
@@ -58,23 +60,30 @@ export async function orderEntitlesEnrollment(order: EntitlementOrder, programId
     if (isReversed(order)) return { ok: false, kind: "REVERSED_BEFORE_ACTIVATION" };
     if (!isPaid(order)) return { ok: false, kind: null };
     const households = await householdsOf(personIds);
-    if (households.length > 1) return { ok: false, kind: "MIXED_HOUSEHOLDS" };
+    if (households.length > 1) return { ok: false, kind: "MIXED_HOUSEHOLDS", why: { cause: "mixed_households", households: households.length } };
 
     const program = await prisma.program.findUnique({ where: { id: programId }, select: { shopifyVariantId: true, claimantShopifyVariantId: true } });
     const variantIds = new Set(program ? programVariantIds(program) : []);
     const seats = order.lines.filter((l) => variantIds.has(l.variantId)).reduce((n, l) => n + l.currentQuantity, 0);
-    const unspent = Math.max(0, seats - (order.legacyId ? await seatsSpentBy(prisma, order.legacyId, programId) : 0));
+    const used = Math.min(seats, order.legacyId ? await seatsSpentBy(prisma, order.legacyId, programId) : 0);
+    const unspent = seats - used;
     if (awaiting === 0) {
-        const surplus = await surplusSeats(prisma, order.legacyId, programId, personIds, unspent);
-        return { ok: false, kind: surplus?.kind ?? null, personId: surplus?.personId, nothingAwaiting: true };
+        const surplus = await surplusSeats(prisma, order.legacyId, programId, personIds, { seats, used, waiting: 0 });
+        return { ok: false, kind: surplus?.kind ?? null, personId: surplus?.personId, nothingAwaiting: true, why: surplus?.why ?? { cause: "nothing_awaiting" } };
     }
-    if (seats === 0) return { ok: false, kind: "NO_ITEM" };
+    if (seats === 0) return { ok: false, kind: "NO_ITEM", why: { cause: "no_program_item" } };
     if (unspent === 0) return { ok: false, kind: null, spent: true };
-    if (households.length === 0 || !verifyCheckout(programId, personIds, households[0], order.checkoutSig)) {
-        return { ok: false, kind: "UNMATCHED_ORDER" };
-    }
-    if (unspent < awaiting) return { ok: false, kind: "AMOUNT_MISMATCH" };
-    return { ok: true, surplus: await surplusSeats(prisma, order.legacyId, programId, personIds, unspent - awaiting) };
+    const unmatched = checkoutMismatch(programId, personIds, households, order.checkoutSig);
+    if (unmatched) return { ok: false, kind: "UNMATCHED_ORDER", why: unmatched };
+    if (unspent < awaiting) return { ok: false, kind: "AMOUNT_MISMATCH", why: { cause: "seat_shortfall", facts: { seats, used, waiting: awaiting } } };
+    return { ok: true, surplus: await surplusSeats(prisma, order.legacyId, programId, personIds, { seats, used, waiting: awaiting }) };
+}
+
+/** Why the order's checkout signature does not tie it to these people, or null when it does. */
+function checkoutMismatch(programId: number, personIds: number[], households: number[], sig: string | null): Cause | null {
+    if (households.length === 0) return { cause: "no_household", personIds };
+    if (!sig) return { cause: "no_signature" };
+    return verifyCheckout(programId, personIds, households[0], sig) ? null : { cause: "signature_mismatch" };
 }
 
 /** The households the people an order names live in; one order pays for one household. */
@@ -87,9 +96,9 @@ async function householdsOf(personIds: number[]): Promise<number[]> {
     return rows.map((r) => r.householdId);
 }
 
-/** `unspent` is already net of the seats the order spent; what is left beyond those awaiting is surplus. */
-export async function surplusSeats(db: DbClient, shopifyOrderId: string | null, programId: number, personIds: number[], unspent: number): Promise<Surplus | undefined> {
-    if (unspent <= 0) return undefined;
+/** The seats left once those used and those waiting are counted are surplus. */
+export async function surplusSeats(db: DbClient, shopifyOrderId: string | null, programId: number, personIds: number[], facts: SeatFacts): Promise<Surplus | undefined> {
+    if (facts.seats - facts.used - facts.waiting <= 0) return undefined;
     // Ordered, so the order check and activation name the same person and their raises coincide.
     const active = await db.programParticipant.findMany({
         where: { programId, personId: { in: personIds }, status: "ACTIVE" },
@@ -97,7 +106,9 @@ export async function surplusSeats(db: DbClient, shopifyOrderId: string | null, 
         orderBy: { personId: "asc" },
     });
     const otherwisePaid = active.filter((r) => !shopifyOrderId || r.shopifyOrderId !== shopifyOrderId);
-    return otherwisePaid.length > 0 ? { kind: "DUPLICATE_PAYMENT", personId: otherwisePaid[0].personId } : { kind: "UNCLAIMED_SEATS" };
+    if (otherwisePaid.length === 0) return { kind: "UNCLAIMED_SEATS", why: { cause: "seats_unclaimed", facts } };
+    const { personId, shopifyOrderId: otherOrderId } = otherwisePaid[0];
+    return { kind: "DUPLICATE_PAYMENT", personId, why: { cause: "seat_already_paid", facts, personId, otherOrderId } };
 }
 
 /**
@@ -149,7 +160,7 @@ export async function reconcileForwardProgram(order: MirrorOrder): Promise<boole
             // A hand match spent part of an order no checkout tied to anyone: nobody the app can
             // name holds the rest, so the Board places its seats.
             if (!mirror.orderAttr(order, "Program_ID")) {
-                await raisePaymentException("UNCLAIMED_SEATS", { shopifyOrderId: order.legacyId, programId: known.programId });
+                await raisePaymentException("UNCLAIMED_SEATS", { shopifyOrderId: order.legacyId, programId: known.programId, reason: HAND_MATCHED_SEATS_LEFT });
                 return true;
             }
             // A checkout order with seats left is judged like any other.
@@ -164,7 +175,7 @@ export async function reconcileForwardProgram(order: MirrorOrder): Promise<boole
         const programId = parseInt(programRaw, 10);
         const ids = parseCheckinAccountIds(accountRaw);
         if (isNaN(programId) || ids.length === 0) {
-            if (isPaid(order)) await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: order.legacyId });
+            if (isPaid(order)) await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: order.legacyId, reason: await explain({ cause: "program_attrs_unreadable" }) });
             return true;
         }
         return activateProgramFromOrder(order, programId, ids);
@@ -176,29 +187,45 @@ export async function reconcileForwardProgram(order: MirrorOrder): Promise<boole
     // passes untouched. Such an order carries no checkout signature, so the shared
     // check raises it for the board instead of activating.
     if (!isPaid(order)) return false;
+    const fallback = await fallbackProgramMatch(order);
+    if (!fallback) return false;
+    if ("unmatched" in fallback) {
+        await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: order.legacyId, reason: await explain(fallback.unmatched) });
+        return true;
+    }
+    return activateProgramFromOrder(order, fallback.programId, fallback.personIds);
+}
+
+/** Why a hand-matched order's left-over seats are the Board's to place. */
+export const HAND_MATCHED_SEATS_LEFT = "The order was matched by hand and has seats left, but no checkout ties them to anyone.";
+
+/**
+ * The program and people an order without checkout attributes pays for: the buyer's
+ * household's pending enrollments in a program whose variant the order carries. Null
+ * when the order is no program order of theirs.
+ */
+export async function fallbackProgramMatch(order: Pick<MirrorOrder, "customerEmail" | "orderGid">): Promise<{ programId: number; personIds: number[] } | { unmatched: Cause } | null> {
     const email = order.customerEmail?.toLowerCase().trim();
-    if (!email) return false;
+    if (!email) return null;
     const leads = await prisma.person.findMany({ where: { email, ...leadMembersWhere() }, select: { householdId: true } });
     const householdIds = [...new Set(leads.map((l) => l.householdId))];
-    if (householdIds.length === 0) return false;
+    if (householdIds.length === 0) return null;
 
     const pending = await prisma.programParticipant.findMany({
         where: { person: { householdId: { in: householdIds } }, status: "PENDING" },
         select: { programId: true, personId: true, program: { select: { shopifyVariantId: true, claimantShopifyVariantId: true } } },
     });
-    if (pending.length === 0) return false;
+    if (pending.length === 0) return null;
 
     const orderVariants = new Set((await mirror.orderLines(order.orderGid)).map((l) => l.variantId));
     const matched = pending.filter((p) => programVariantIds(p.program).some((v) => orderVariants.has(v)));
-    const programs = [...new Set(matched.map((p) => p.programId))];
-    if (programs.length === 0) return false;
-    if (programs.length > 1) {
-        await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: order.legacyId });
-        return true;
-    }
-
-    return activateProgramFromOrder(order, programs[0], matched.map((p) => p.personId));
+    const programs = [...new Set(matched.map((p) => p.programId))].sort((a, b) => a - b);
+    if (programs.length === 0) return null;
+    if (programs.length > 1) return { unmatched: { cause: "several_programs", programIds: programs } };
+    return { programId: programs[0], personIds: matched.map((p) => p.personId) };
 }
+
+export const MEMBER_CODE_UNENTITLED = "The order used a program member discount code the household was not entitled to.";
 
 /** Seats on this program's variants the order carries that nobody has spent yet. */
 async function unspentOn(order: MirrorOrder, programId: number): Promise<number> {
@@ -228,14 +255,16 @@ async function activateProgramFromOrder(order: MirrorOrder, programId: number, p
             const evidence = named.length > 1
                 ? `The order could be for any of ${named.length} children (${named.join(", ")}); which one it pays for is unknown.`
                 : undefined;
+            const why = entitlement.why ? await explain(entitlement.why) : undefined;
+            const reason = [why, evidence].filter(Boolean).join(" ") || undefined;
             for (const personId of named) {
-                await raisePaymentException(entitlement.kind, { shopifyOrderId: order.legacyId, programId, personId, ...(evidence && { evidence }) });
+                await raisePaymentException(entitlement.kind, { shopifyOrderId: order.legacyId, programId, personId, ...(evidence && { evidence }), reason });
             }
         }
         return true;
     }
     if (entitlement.surplus) {
-        await raisePaymentException(entitlement.surplus.kind, { shopifyOrderId: order.legacyId, programId, personId: entitlement.surplus.personId ?? personIds[0] ?? null });
+        await raisePaymentException(entitlement.surplus.kind, { shopifyOrderId: order.legacyId, programId, personId: entitlement.surplus.personId ?? personIds[0] ?? null, reason: await explain(entitlement.surplus.why) });
     }
 
     // Coupon entitlement, parity with the membership forward pass: the order
@@ -245,7 +274,7 @@ async function activateProgramFromOrder(order: MirrorOrder, programId: number, p
     // asked once. None entitled → tell the board, do NOT activate.
     if (await unentitledMemberCodeUse(programId, personIds, order.discountCodes, order.legacyId ?? null)) {
         logger.warn(`[reconcile] program member discount code on non-member order ${order.legacyId} (program ${programId})`);
-        await raisePaymentException("DISCOUNT_UNAUTHORIZED", { shopifyOrderId: order.legacyId, programId, personId: personIds[0] ?? null });
+        await raisePaymentException("DISCOUNT_UNAUTHORIZED", { shopifyOrderId: order.legacyId, programId, personId: personIds[0] ?? null, reason: MEMBER_CODE_UNENTITLED });
         return true;
     }
 

@@ -38,6 +38,8 @@ interface ExceptionRef {
     evidence?: string;
     /** A person asked for this row to be tracked: reopen it even with no new evidence. */
     reopen?: boolean;
+    /** Why the problem was raised, for the Board. Stored as given; it never decides a reopen. */
+    reason?: string;
 }
 
 /** The board escalation a recorded exception owes, sent once its row has committed. */
@@ -66,6 +68,7 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
 
     if (existing) {
         const evidence = ref.evidence ?? existing.evidence;
+        const reason = ref.reason ?? existing.reason;
         if (existing.status === "RESOLVED") {
             const changed = !!ref.evidence && !!existing.evidence && ref.evidence !== existing.evidence;
             if (orderId && !changed && !ref.reopen) {
@@ -77,13 +80,13 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
             // Conditional, so of two concurrent raises only one reopens and notifies.
             const { count } = await db.paymentException.updateMany({
                 where: { id: existing.id, status: "RESOLVED", evidence: existing.evidence },
-                data: { status: "OPEN", severity, evidence, resolvedAt: null, resolvedById: null, resolutionNote: null, detectedAt: new Date() },
+                data: { status: "OPEN", severity, evidence, reason, resolvedAt: null, resolvedById: null, resolutionNote: null, detectedAt: new Date() },
             });
             return count > 0 ? { kind, severity, exceptionId: existing.id } : null;
         }
         const escalated = severity === "CRITICAL" && existing.severity !== "CRITICAL";
-        if (escalated || evidence !== existing.evidence) {
-            await db.paymentException.update({ where: { id: existing.id }, data: { evidence, ...(escalated ? { severity } : {}) } });
+        if (escalated || evidence !== existing.evidence || reason !== existing.reason) {
+            await db.paymentException.update({ where: { id: existing.id }, data: { evidence, reason, ...(escalated ? { severity } : {}) } });
         }
         return escalated ? { kind, severity, exceptionId: existing.id } : null;
     }
@@ -98,6 +101,7 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
                 programId: ref.programId ?? null,
                 personId: ref.personId ?? null,
                 evidence: ref.evidence ?? null,
+                reason: ref.reason ?? null,
             },
         });
         return { kind, severity, exceptionId: created.id };

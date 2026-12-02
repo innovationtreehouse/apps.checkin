@@ -1,0 +1,79 @@
+import { screen, fireEvent } from "@testing-library/react";
+import { renderWithProviders, resetRtl, setShopifyStoreDomain } from "@/test-helpers/rtl";
+import { PaymentProblemsTable } from "../PaymentProblemsTable";
+import type { PaymentException } from "../payments";
+
+const base: PaymentException = {
+    id: 1,
+    kind: "UNMATCHED_ORDER",
+    severity: "WARN",
+    status: "OPEN",
+    shopifyOrderId: "5551042",
+    processId: null,
+    programId: null,
+    personId: null,
+    detectedAt: "2026-11-30T10:00:00.000Z",
+    familyName: "Rivera",
+    familyEmail: "pat@example.com",
+    programName: null,
+    orderName: "#1042",
+    reason: "The order has no checkout signature: it was bought straight from the store.",
+    reasonAsOfNow: false,
+    order: {
+        customerEmail: "buyer@example.com",
+        processedAt: "2026-11-30T09:00:00.000Z",
+        attributes: [{ key: "Program_ID", value: "12" }, { key: "CheckMeIn_Checkout_Sig", value: null }],
+        lines: [{ title: "Robotics Fall", quantity: 2, currentQuantity: 1, variantId: "555", sellsAs: "Robotics" }],
+        relatedOrders: [{ legacyId: "5551038", name: "#1038", processedAt: null, financialStatus: "PAID", totalCents: 5000, totalRefundedCents: 0, cancelledAt: null, sameEmail: true, sameVariant: true }],
+    },
+    live: { financialStatus: "PAID", totalCents: 5000, totalRefundedCents: 0, cancelledAt: null },
+};
+
+afterEach(() => resetRtl());
+
+describe("PaymentProblemsTable", () => {
+    it("titles each kind in plain words and shows its reason", () => {
+        renderWithProviders(<PaymentProblemsTable rows={[base, { ...base, id: 2, kind: "DUPLICATE_PAYMENT", reason: "Seat already paid on #1038 for Ava; this order's 1 seat is unused.", reasonAsOfNow: true }]} busyId={null} actions={null} />);
+        expect(screen.getByText("Order matches nothing")).toBeInTheDocument();
+        expect(screen.getByText("Seat paid twice")).toBeInTheDocument();
+        expect(screen.queryByText(/UNMATCHED/)).not.toBeInTheDocument();
+        expect(screen.getByText(/bought straight from the store/)).toBeInTheDocument();
+        expect(screen.getByText(/Seat already paid on #1038 for Ava/)).toBeInTheDocument();
+        expect(screen.getAllByText("(as of now)")).toHaveLength(1);
+    });
+
+    it("names the order and links it to Shopify admin", () => {
+        setShopifyStoreDomain("shop.example.com");
+        renderWithProviders(<PaymentProblemsTable rows={[base]} busyId={null} actions={null} />);
+        expect(screen.getByRole("link", { name: "#1042" })).toHaveAttribute("href", "https://shop.example.com/admin/orders/5551042");
+    });
+
+    it("names the order without a link when the store is unknown", () => {
+        renderWithProviders(<PaymentProblemsTable rows={[base]} busyId={null} actions={null} />);
+        expect(screen.getByText("#1042")).toBeInTheDocument();
+        expect(screen.queryByRole("link", { name: "#1042" })).not.toBeInTheDocument();
+    });
+
+    it("opens the order's details: lines, attributes with the signature only as present, buyer and related orders", () => {
+        renderWithProviders(<PaymentProblemsTable rows={[base]} busyId={null} actions={null} />);
+        expect(screen.queryByText("Robotics Fall")).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Show order details" }));
+        expect(screen.getByText("Robotics Fall")).toBeInTheDocument();
+        expect(screen.getByText("sells as Robotics")).toBeInTheDocument();
+        expect(screen.getByText(/\(of 2 bought\)/)).toBeInTheDocument();
+        expect(screen.getByText(/buyer@example.com/)).toBeInTheDocument();
+        expect(screen.getByText(/Program_ID:/)).toHaveTextContent("Program_ID: 12");
+        expect(screen.getByText(/CheckMeIn_Checkout_Sig:/)).toHaveTextContent("CheckMeIn_Checkout_Sig: present");
+        expect(screen.getByText(/Membership_Process_ID:/)).toHaveTextContent("Membership_Process_ID: absent");
+        expect(screen.getByText("#1038")).toBeInTheDocument();
+        expect(screen.getByText("same buyer, same product")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Hide order details" }));
+        expect(screen.queryByText("Robotics Fall")).not.toBeInTheDocument();
+    });
+
+    it("offers no details for a row with no order panel", () => {
+        renderWithProviders(<PaymentProblemsTable rows={[{ ...base, shopifyOrderId: null, orderName: null, order: null, live: null }]} busyId={null} actions={null} />);
+        expect(screen.queryByRole("button", { name: "Show order details" })).not.toBeInTheDocument();
+        expect(screen.getByText("No order")).toBeInTheDocument();
+    });
+});
