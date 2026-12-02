@@ -54,6 +54,7 @@ const leadState = {
         contractSignedAt: null,
     },
     personAgreement: null,
+    householdResign: { householdId: HH, id: 42, started: false },
     ownBackgroundCheck: { personId: SELF, checkStarted: false, deepLinkUrl: "https://consent.example/start" },
     household: {
         id: HH,
@@ -127,6 +128,7 @@ describe.each(ROUTES)("%s", (_endpoint, GET, url) => {
         expect(body.membershipLapsed).toBe(true);
         expect(body.external.deepLinkUrl).toBe("https://consent.example/start");
         expect(body.hasAdultLead).toBe(true);
+        expect(body.householdResign).toEqual({ householdId: HH, id: 42, started: false });
     });
 
     it("gives a sysadmin who is not a lead of their household no lead view", async () => {

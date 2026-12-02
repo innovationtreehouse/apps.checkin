@@ -171,7 +171,7 @@ export async function getIntakeState(userId: number) {
         process: process ? { householdId, id: process.id, kind: process.kind, status: process.status, ...(isLead ? { isPaymentPlanRequested: process.isPaymentPlanRequested } : {}) } : null,
         external: external ? { householdId, ...external } : null,
         personAgreement: ownAgreement ? { personId: userId, id: ownAgreement.id, started: !!ownAgreement.zohoEnvelopeId } : null,
-        householdResign: householdResign ? { id: householdResign.id, started: !!householdResign.zohoEnvelopeId } : null,
+        householdResign: householdResign ? { householdId, id: householdResign.id, started: !!householdResign.zohoEnvelopeId } : null,
         ownBackgroundCheck: { personId: userId, ...ownBackgroundCheck },
         hasEmergencyContact: !!(contact?.name?.trim() && contact?.phone?.trim()),
         household: household
