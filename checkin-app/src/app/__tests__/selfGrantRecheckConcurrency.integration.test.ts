@@ -7,7 +7,7 @@
  * transaction on an outside connection holds the Household row and moves the actor in,
  * uncommitted, so the route's first check passes and only its locked re-check can refuse.
  */
-import { POST as addParticipant } from '@/app/api/membership-ops/participants/route';
+import { POST as addParticipant } from '@/app/api/membership-ops/people/route';
 import { POST as promoteLead } from '@/app/api/household/lead/route';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import prisma from '@/lib/prisma';
@@ -97,7 +97,7 @@ it('refuses adding a person to a household the actor joined while the add waited
     const actor = await joiner();
     const name = `Added ${seq++} ${TAG}`;
 
-    const res = await joinWhileWaiting(f.homeId, actor, () => addParticipant(new Request('http://localhost:4000/api/membership-ops/participants', {
+    const res = await joinWhileWaiting(f.homeId, actor, () => addParticipant(new Request('http://localhost:4000/api/membership-ops/people', {
         method: 'POST',
         body: JSON.stringify({ name, householdId: f.homeId, over25: true }),
     }) as unknown as Parameters<typeof addParticipant>[0]));

@@ -144,7 +144,7 @@ export function HouseholdRow({
             variant="light"
             disabled={isStaffHousehold}
             title={isStaffHousehold ? "Staff households can't add people." : undefined}
-            onClick={() => navigate(`/membership-ops/participants/new?householdId=${household.id}`)}
+            onClick={() => navigate(`/membership-ops/people/new?householdId=${household.id}`)}
           >
             + Add Person
           </Button>

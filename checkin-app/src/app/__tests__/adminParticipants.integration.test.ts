@@ -6,8 +6,8 @@
  * Tests POST (create participant with parent/household logic)
  */
 
-import { POST } from '@/app/api/membership-ops/participants/route';
-import { PUT } from '@/app/api/membership-ops/participants/[id]/route';
+import { POST } from '@/app/api/membership-ops/people/route';
+import { PUT } from '@/app/api/membership-ops/people/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
@@ -77,13 +77,13 @@ describe('Admin Participants API Integration Tests', () => {
 
     afterEach(() => wipe(PER_TEST_EMAIL_FILTERS));
 
-    describe('POST /api/membership-ops/participants', () => {
+    describe('POST /api/membership-ops/people', () => {
         it('should return 403 Forbidden for non-admin users', async () => {
              (getServerSession as jest.Mock).mockResolvedValue({
                  user: { id: testUserId, isSysadmin: false, isBoardMember: false }
              });
 
-             const req = new Request('http://localhost:4000/api/membership-ops/participants', {
+             const req = new Request('http://localhost:4000/api/membership-ops/people', {
                  method: 'POST',
                  body: JSON.stringify({ name: 'Test', email: 'test@example.com' })
              });
@@ -97,7 +97,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const req = new Request('http://localhost:4000/api/membership-ops/participants', {
+            const req = new Request('http://localhost:4000/api/membership-ops/people', {
                 method: 'POST',
                 body: JSON.stringify({ name: 'Test No Email' })
             });
@@ -114,7 +114,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const req = new Request('http://localhost:4000/api/membership-ops/participants', {
+            const req = new Request('http://localhost:4000/api/membership-ops/people', {
                 method: 'POST',
                 body: JSON.stringify({ email: 'new-lone-participants-test-noname@example.com' })
             });
@@ -130,7 +130,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const req = new Request('http://localhost:4000/api/membership-ops/participants', {
+            const req = new Request('http://localhost:4000/api/membership-ops/people', {
                 method: 'POST',
                 body: JSON.stringify({ name: '   ', email: 'new-lone-participants-test-blank@example.com' })
             });
@@ -146,7 +146,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const req = new Request('http://localhost:4000/api/membership-ops/participants', {
+            const req = new Request('http://localhost:4000/api/membership-ops/people', {
                 method: 'POST',
                 body: JSON.stringify({ name: '  Trimmed Name  ', email: 'new-lone-participants-test-trim@example.com', over25: true })
             });
@@ -162,7 +162,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const req = new Request('http://localhost:4000/api/membership-ops/participants', {
+            const req = new Request('http://localhost:4000/api/membership-ops/people', {
                 method: 'POST',
                 body: JSON.stringify({ name: 'Test Invalid Email', email: 'invalid-email' })
             });
@@ -179,7 +179,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const req = new Request('http://localhost:4000/api/membership-ops/participants', {
+            const req = new Request('http://localhost:4000/api/membership-ops/people', {
                 method: 'POST',
                 body: JSON.stringify({ name: 'Duplicate Email Test', email: 'admin-participants-test@example.com' })
             });
@@ -196,7 +196,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const req = new Request('http://localhost:4000/api/membership-ops/participants', {
+            const req = new Request('http://localhost:4000/api/membership-ops/people', {
                 method: 'POST',
                 body: JSON.stringify({ name: 'Lone Adult', email: 'new-lone-participants-test@example.com', over25: true })
             });
@@ -233,7 +233,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const req = new Request('http://localhost:4000/api/membership-ops/participants', {
+            const req = new Request('http://localhost:4000/api/membership-ops/people', {
                 method: 'POST',
                 body: JSON.stringify({ name: 'Ageless Adult', email: 'new-ageless-participants-test@example.com' })
             });
@@ -249,7 +249,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const req = new Request('http://localhost:4000/api/membership-ops/participants', {
+            const req = new Request('http://localhost:4000/api/membership-ops/people', {
                 method: 'POST',
                 body: JSON.stringify({
                     name: 'Paid Adult',
@@ -272,7 +272,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const req = new Request('http://localhost:4000/api/membership-ops/participants', {
+            const req = new Request('http://localhost:4000/api/membership-ops/people', {
                 method: 'POST',
                 body: JSON.stringify({
                     name: 'Child User',
@@ -306,7 +306,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const req = new Request('http://localhost:4000/api/membership-ops/participants', {
+            const req = new Request('http://localhost:4000/api/membership-ops/people', {
                 method: 'POST',
                 body: JSON.stringify({
                     name: 'Child User',
@@ -323,13 +323,13 @@ describe('Admin Participants API Integration Tests', () => {
         });
     });
 
-    describe('PUT /api/membership-ops/participants/[id]', () => {
+    describe('PUT /api/membership-ops/people/[id]', () => {
         it('should return 403 Forbidden for non-admin users', async () => {
              (getServerSession as jest.Mock).mockResolvedValue({
                  user: { id: testUserId, isSysadmin: false, isBoardMember: false }
              });
 
-             const req = new Request(`http://localhost:4000/api/membership-ops/participants/${testUserId}`, {
+             const req = new Request(`http://localhost:4000/api/membership-ops/people/${testUserId}`, {
                  method: 'PUT',
                  body: JSON.stringify({ name: 'Hacked Name' })
              });
@@ -348,7 +348,7 @@ describe('Admin Participants API Integration Tests', () => {
                 data: { email: 'edit-test-user@example.com', name: 'Original Name', household: { create: { name: "Test HH" } } }
             });
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/participants/${editUser.id}`, {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${editUser.id}`, {
                 method: 'PUT',
                 body: JSON.stringify({ name: 'Updated Name', email: 'updated-email@example.com', emailChangeReason: 'New address', phone: '5551234567' })
             });
@@ -387,7 +387,7 @@ describe('Admin Participants API Integration Tests', () => {
                 data: { email: 'edit-test-user-blank@example.com', name: 'Keep This Name', household: { create: { name: "Test HH" } } }
             });
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/participants/${editUser.id}`, {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${editUser.id}`, {
                 method: 'PUT',
                 body: JSON.stringify({ name: '   ' })
             });
@@ -408,7 +408,7 @@ describe('Admin Participants API Integration Tests', () => {
                 data: { email: 'edit-test-user-nodob@example.com', name: 'Adult No DOB', household: { create: { name: "Test HH" } } },
             });
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/participants/${adult.id}`, {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${adult.id}`, {
                 method: 'PUT',
                 body: JSON.stringify({ isDeclaredAdult: true })
             });
@@ -439,7 +439,7 @@ describe('Admin Participants API Integration Tests', () => {
                 },
             });
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/participants/${youth.id}`, {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${youth.id}`, {
                 method: 'PUT',
                 body: JSON.stringify({ name: 'Youth Renamed', isDeclaredAdult: true })
             });
@@ -463,7 +463,7 @@ describe('Admin Participants API Integration Tests', () => {
                 data: { email: 'edit-test-user-declared@example.com', name: 'Declared Adult', isDeclaredAdult: true, household: { create: { name: "Test HH" } } },
             });
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/participants/${adult.id}`, {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${adult.id}`, {
                 method: 'PUT',
                 body: JSON.stringify({ name: 'Declared Adult', isDeclaredAdult: false })
             });
@@ -488,7 +488,7 @@ describe('Admin Participants API Integration Tests', () => {
                 },
             });
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/participants/${youth.id}`, {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${youth.id}`, {
                 method: 'PUT',
                 body: JSON.stringify({ isDeclaredAdult: false })
             });

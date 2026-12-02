@@ -9,7 +9,7 @@ import { GET, POST } from '@/app/api/profile/household-question/route';
 import type { NextRequest } from 'next/server';
 import { GET as householdGET } from '@/app/api/household/route';
 import { GET as profileGET } from '@/app/api/profile/route';
-import { PUT as boardEdit } from '@/app/api/membership-ops/participants/[id]/route';
+import { PUT as boardEdit } from '@/app/api/membership-ops/people/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 
@@ -217,7 +217,7 @@ describe('refusals', () => {
     it('lets the Board close it for someone it marks a youth; a sysadmin off the Board cannot', async () => {
         const { added } = await addedAdult();
         await prisma.person.update({ where: { id: added.id }, data: { dateOfBirth: youthDob() } });
-        const edit = () => boardEdit(new Request(`http://localhost/api/membership-ops/participants/${added.id}`, {
+        const edit = () => boardEdit(new Request(`http://localhost/api/membership-ops/people/${added.id}`, {
             method: 'PUT', body: JSON.stringify({ name: 'Corrected' }),
         }) as never, { params: Promise.resolve({ id: String(added.id) }) });
         const outsider = await addPerson(await household());

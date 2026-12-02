@@ -228,7 +228,7 @@ const KNOWN_INTENTIONAL = [
   /^Failed to trigger s-read sync:/,
   /^Failed to read the s-read sync status:/,
   /^Failed to obtain Shopify access token:/,
-  /^Participants page action failed:/,     // membership-ops/participants/page.tsx catches
+  /^Participants page action failed:/,     // membership-ops/people/page.tsx catches
   /^Attendance action failed:/,            // attendance/current/page.tsx catches
   /^Failed to update event:/,
   /^Zoho webhook received but ZOHO_WEBHOOK_SECRET is not configured\./,

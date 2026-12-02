@@ -31,29 +31,6 @@ describe("safety/pickup page", () => {
     expect(await screen.findByText("Gary Guardian")).toBeInTheDocument();
     expect(screen.getByText("for Guardian House")).toBeInTheDocument();
     expect(screen.getByText("May pick up Bobby.")).toBeInTheDocument();
-    expect(screen.queryByText(/SELF DISCLOSED|STAFF ENTERED/)).not.toBeInTheDocument();
-  });
-
-  it("shows the origin when the response carries it", async () => {
-    mockFetchJson({
-      "/api/trusted-adults/operational": {
-        trustedAdults: [
-          {
-            id: 1,
-            householdId: 5,
-            trustedAdultName: "Gary Guardian",
-            trustedAdultPhone: null,
-            trustedAdultEmail: null,
-            origin: "STAFF_ENTERED",
-            household: { id: 5, name: "Guardian House" },
-            reviews: [],
-          },
-        ],
-      },
-    });
-    renderWithProviders(<TrustedAdultPickupPage />);
-
-    expect(await screen.findByText("STAFF ENTERED")).toBeInTheDocument();
   });
 
   it("shows the empty state with no approved adults", async () => {

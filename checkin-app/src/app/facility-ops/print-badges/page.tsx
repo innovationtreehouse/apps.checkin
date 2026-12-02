@@ -130,7 +130,7 @@ export default function PrintBadgesPage() {
     }
     try {
       // keepalive lets the write finish when the tab closes right after typing.
-      await api(`/api/membership-ops/participants/${id}`, {
+      await api(`/api/membership-ops/people/${id}`, {
         method: 'PUT',
         body: JSON.stringify({ nickname }),
         keepalive: true,

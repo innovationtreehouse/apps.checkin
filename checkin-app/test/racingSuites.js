@@ -12,7 +12,7 @@ const RACING_SUITES = [
     'membershipRefundGate',
     'membershipPaymentPlanRace',
     'selfGrantRefusalAudit',
-    'participants/merge/__tests__/route',
+    'people/merge/__tests__/route',
     'adminRolesAPI',
     'checkStarted',
     'closeAsEvent',
