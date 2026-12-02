@@ -4,6 +4,7 @@ import { Alert, Button, Group, Modal, Paper, Text } from "@mantine/core";
 import { EntityPicker } from "@/components/admin/EntityPicker";
 import { api } from "@/lib/api";
 import type { HouseholdRef, PersonRow } from "./participants";
+import { householdLabel } from "@/lib/household/label";
 
 export function AssignHouseholdModal({
   opened, onClose, participant, householdId, setHouseholdId, householdSearch, setHouseholdSearch,
@@ -59,9 +60,9 @@ export function AssignHouseholdModal({
             selectedLabel={householdSearch}
             search={(q) => api<{ households?: HouseholdRef[] }>(`/api/membership-ops/households?q=${encodeURIComponent(q)}`)
               .then((data) => data.households ?? [], () => [])}
-            getOptionLabel={(h) => h.name || `Household #${h.id}`}
+            getOptionLabel={(h) => householdLabel(h)}
             getOptionDescription={(h) => h.householdMembers.map((p) => p.name || p.email || 'Unnamed').join(', ') || 'Empty'}
-            onSelect={(h) => { setHouseholdId(h.id.toString()); setHouseholdSearch(h.name || `Household #${h.id}`); }}
+            onSelect={(h) => { setHouseholdId(h.id.toString()); setHouseholdSearch(householdLabel(h)); }}
             onClear={() => { setHouseholdId(""); setHouseholdSearch(""); }}
           />
           <Group justify="flex-end" mt="lg">

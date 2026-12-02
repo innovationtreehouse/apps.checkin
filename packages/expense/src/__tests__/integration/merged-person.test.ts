@@ -56,7 +56,7 @@ const signIsHidden = async (expenseId: string, caller: number) =>
     (err: { status?: number }) => err.status === 404,
   );
 
-beforeEach(() => bindPorts({ signoff: people, outcomeMail: { send: async () => true }, quickbooks: { vendors: { open: async () => ({ search: async () => [], byId: async (id: string) => ({ id, displayName: "V" }), findOrCreate: async () => { throw new Error("unused"); } }) } } }));
+beforeEach(() => bindPorts({ signoff: people, outcomeMail: { post: async () => {} }, quickbooks: { vendors: { open: async () => ({ search: async () => [], byId: async (id: string) => ({ id, displayName: "V" }), findOrCreate: async () => { throw new Error("unused"); } }) } } }));
 
 describeDb("after merging A into B", () => {
   it("B and B's household are conflicted on A's expense; an unrelated caller is not", async () => {
@@ -158,12 +158,12 @@ describeDb("after merging A into B", () => {
 
 describeDb("a merged uploader and reimbursee", () => {
   it("get one outcome email, to the survivor", async () => {
-    const send = vi.fn<OutcomeMail["send"]>().mockResolvedValue(true);
-    bindPorts({ signoff: people, outcomeMail: { send } });
+    const post = vi.fn<OutcomeMail["post"]>().mockResolvedValue(undefined);
+    bindPorts({ signoff: people, outcomeMail: { post } });
     const id = await seed({ reimburseePersonId: B, needsReimbursement: true, state: "qb_complete" });
     await db.$transaction((tx) => oweOutcomeNotice(tx, id, "qb_complete"));
     await sendOutcomeNotices([id]);
-    expect(send.mock.calls.map(([notice, to]) => [notice.uploaderPersonId, to])).toEqual([[B, "uploader"]]);
+    expect(post.mock.calls.map(([notice, to]) => [notice.uploaderPersonId, to])).toEqual([[B, "uploader"]]);
   });
 });
 

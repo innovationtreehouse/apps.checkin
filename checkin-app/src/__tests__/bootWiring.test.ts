@@ -153,6 +153,7 @@ const RECEIPT: Decided<receipt.ReceiptConfig> = {
   reimbursees: "port",
   alerts: "port",
   problemDismissals: "port",
+  orgDates: "port",
   mailbox: "port",
   rawMailRetentionDays: "setting",
   fiscalYearEndMonth: "setting",

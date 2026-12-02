@@ -677,7 +677,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
     const oweReply = (tx: Prisma.TransactionClient | typeof db) => tx.receiptMailReply.createMany({ data: [reply], skipDuplicates: true });
     /**
      * Written once. Reopens a row already finished, since its acknowledgement may have gone out on an
-     * earlier pass, but never one left claimed by a crash: that could resend its acknowledgement.
+     * earlier pass, but never one claimed and unfinished: that was tried outside the outbox.
      */
     const oweRefusals = async () => {
       if (!sender || !reply.replyToSender || refused.length === 0) return;
@@ -685,7 +685,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
       await oweReply(db);
       await db.receiptMailReply.updateMany({
         where: { gmailMessageId: msg.id, refusals: { equals: [] }, refusalSentAt: null, OR: [{ claimedAt: null }, { doneAt: { not: null } }] },
-        data: { refusals, doneAt: null, claimedAt: null, attempts: 0 },
+        data: { refusals, doneAt: null, claimedAt: null },
       });
     };
     /**

@@ -1,10 +1,22 @@
 const mockSendEmail = jest.fn();
-jest.mock('@/lib/email', () => ({ sendEmail: (...args: unknown[]) => mockSendEmail(...args) }));
+jest.mock('@/lib/email', () => ({ sendEmail: jest.fn() }));
+// The outbox stand-in renders the copy as the outbox would and records it as sent.
+jest.mock('@/lib/emailOutbox', () => ({
+    postKeyed: async (email: KeyedEmail<TemplateKey>) => {
+        const { renderTemplated } = jest.requireActual('@/lib/email-templates/send');
+        const { subject, html } = await renderTemplated(jest.requireMock('@/lib/prisma').default, email.key, email.ctx, email.appendix);
+        return mockSendEmail(email.to, subject, html, email);
+    },
+}));
 jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { emailTemplate: { findUnique: async () => null } } }));
 jest.mock('@/lib/config', () => ({ config: { baseUrl: () => 'https://app.example.org' } }));
 
 import type { MailAcknowledgement } from '@checkin/receipt';
-import { sendMailReply } from '../mailReply';
+import type { TemplateKey } from '@/lib/email-templates/registry';
+import type { KeyedEmail } from '@/lib/emailOutbox';
+import { postMailReply } from '../mailReply';
+
+const sendMailReply = (a: MailAcknowledgement, mailbox: string | undefined) => postMailReply(a, mailbox, 'receipt-mail-m1.senderSentAt');
 
 const ack = (over: Partial<MailAcknowledgement> = {}): MailAcknowledgement => ({
     to: 'pat@example.org',
@@ -18,7 +30,7 @@ const ack = (over: Partial<MailAcknowledgement> = {}): MailAcknowledgement => ({
     ...over,
 });
 
-beforeEach(() => mockSendEmail.mockReset().mockResolvedValue(true));
+beforeEach(() => mockSendEmail.mockReset().mockResolvedValue(undefined));
 
 const htmlFor = async (over: Partial<MailAcknowledgement> = {}): Promise<string> => {
     await sendMailReply(ack(over), undefined);
@@ -96,24 +108,32 @@ describe('the acknowledgement body', () => {
     });
 });
 
-describe('sendMailReply', () => {
-    it('sends as an automatic reply', async () => {
-        await expect(sendMailReply(ack(), 'receipts@example.org')).resolves.toBe(true);
-        expect(mockSendEmail).toHaveBeenCalledWith('pat@example.org', 'Receipt received', expect.any(String), expect.objectContaining({ 'Auto-Submitted': 'auto-replied' }));
+describe('postMailReply', () => {
+    it('hands it over as an automatic reply, under the key given', async () => {
+        await sendMailReply(ack(), 'receipts@example.org');
+        expect(mockSendEmail).toHaveBeenCalledWith('pat@example.org', 'Receipt received', expect.any(String), expect.objectContaining({
+            headers: expect.objectContaining({ 'Auto-Submitted': 'auto-replied' }),
+            idempotencyKey: 'receipt-mail-m1.senderSentAt',
+        }));
     });
 
     it('names the notice in its Message-ID, on the receipt mailbox domain, so intake knows a reply to it', async () => {
         await sendMailReply(ack(), 'receipts@example.org');
-        expect(mockSendEmail.mock.calls[0][3]).toEqual({ 'Auto-Submitted': 'auto-replied', 'Message-ID': '<receipt-notice.m1.senderSentAt@example.org>' });
+        expect(mockSendEmail.mock.calls[0][3].headers).toEqual({ 'Auto-Submitted': 'auto-replied', 'Message-ID': '<receipt-notice.m1.senderSentAt@example.org>' });
     });
 
-    it('reports a failed send', async () => {
-        mockSendEmail.mockResolvedValue(false);
-        await expect(sendMailReply(ack(), undefined)).resolves.toBe(false);
+    it('names the email on the Problems list by when it was received, not by its sender', async () => {
+        await sendMailReply(ack(), undefined);
+        expect(mockSendEmail.mock.calls[0][3].about).toBe('for the email received October 27, 2026');
+    });
+
+    it('rejects when the outbox write fails', async () => {
+        mockSendEmail.mockRejectedValue(new Error('db down'));
+        await expect(sendMailReply(ack(), undefined)).rejects.toThrow('db down');
     });
 
     it('never mails the receipt mailbox itself', async () => {
-        await expect(sendMailReply(ack({ to: 'Receipts@example.org' }), 'receipts@example.org')).resolves.toBe(true);
+        await sendMailReply(ack({ to: 'Receipts@example.org' }), 'receipts@example.org');
         expect(mockSendEmail).not.toHaveBeenCalled();
     });
 });

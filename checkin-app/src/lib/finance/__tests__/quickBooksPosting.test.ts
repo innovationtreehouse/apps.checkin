@@ -65,7 +65,7 @@ jest.mock('@checkin/income', () => ({ drainIncomeOutbox: jest.fn() }));
 const expense = jest.mocked(runExpenseQbPosting);
 const inKind = jest.mocked(runInKindQbPosting);
 const income = jest.mocked(drainIncomeOutbox);
-const EXPENSE_RESULT = { stranded: { checked: 0, failed: 0 }, qbPost: 'unbound' as const, qbDrift: 'unbound' as const, outcomeNotices: { sent: 0, failed: 0 }, failedParts: [] };
+const EXPENSE_RESULT = { stranded: { checked: 0, failed: 0 }, qbPost: 'unbound' as const, qbDrift: 'unbound' as const, outcomeNotices: { handedOver: 0, failed: 0 }, failedParts: [] };
 
 /** Lets background chains run to their end. */
 const settle = async () => {

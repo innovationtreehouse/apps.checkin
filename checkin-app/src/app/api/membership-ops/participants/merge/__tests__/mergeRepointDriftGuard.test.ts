@@ -92,6 +92,7 @@ const DISPOSITIONS: Record<string, string> = {
     'PersonMerge.toId': 'repointed (RESTRICT) — an earlier merge\'s archive row naming this record as ITS survivor. Repointed, not chained: the archive answers "where is this person now", and RESTRICT means a row left here would block the delete.',
     'PersonRole.grantedById': 'repointed (SET NULL) — swept AFTER the holder pass, so a granter stamp on a row the dedupe just deleted is not counted as moved.',
     'AgreementDocumentVersion.adoptedById': 'repointed (RESTRICT) — step 5 updateMany. Which Board member adopted a version is an audit fact, and a row left behind would block the delete.',
+    'AgreementMinimumChange.changedById': 'repointed (RESTRICT) — step 5 updateMany. Which Board member changed a minimum is an audit fact, and a row left behind would block the delete.',
     'BudgetOwner.ownerId': 'repointed (RESTRICT) — step 5 updateMany. The bucket owner approves its lines; the same human keeps approving as the survivor.',
     'ListSyncState.personId': 'deduped (RESTRICT) — moved to the survivor; for a list both have a row for, the survivor keeps its own unless it holds no choice. Differing choices (OUT vs IN/applied) are refused before and under the locks.',
     'ListSyncState.lastIntentActorId': 'repointed (SET NULL) — which Board member recorded the intent is an audit fact; left behind it reads as nobody.',
@@ -118,7 +119,6 @@ const DISPOSITIONS: Record<string, string> = {
     'ToolStatus.personId': 'repointed/deduped/pre-refused (RESTRICT) — moved when only one side has it; a same-level duplicate is deleted; two different levels for one human is a decision an operator makes, not a merge.',
 
     // ── deliberately left ─────────────────────────────────────────────────────
-    'OrgMembershipProcess.noteAckById': 'deliberately-left (SET NULL) — the merge neither reads nor writes it, and nothing sets it. The column awaits its drop.',
     'ProgramAdministrator.personId': 'deliberately-left (RESTRICT) — nothing writes the table yet; the writer must also make the merge dedupe it, as ProgramVolunteer.personId is.',
     'ProgramParticipant.reservedById': 'deliberately-left (SET NULL) — nothing writes the column yet; the writer must also make the merge repoint it, or who reserved a place reads as nobody.',
     'ReservationNotice.personId': 'deliberately-left (RESTRICT) — nothing writes the table yet; the writer must also make the merge repoint it, or an unsent notice blocks the delete.',

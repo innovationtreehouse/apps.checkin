@@ -5,7 +5,7 @@ import type { MailAcknowledgement, MailboxReader, MailMessage, MailPart, Receipt
 import { noticeMessageId } from "../../contract";
 import { MAIL_CAP, MAIL_HELD_CEILING, readMailbox } from "../../services/mailIntake";
 import { mailQueueService } from "../../services/mailQueueService";
-import { REPLY_ATTEMPTS, sendMailReplies } from "../../services/mailReplies";
+import { replyKey, sendMailReplies } from "../../services/mailReplies";
 import { describeDb } from "../helpers/db";
 import { toRaw } from "../helpers/mime";
 import { actAs, ALICE, BOB, clearAll, configure, FINANCE, okOcr, TEST_ORG_ID } from "../helpers/setup";
@@ -19,7 +19,9 @@ const CONTACTS: Record<number, { email: string; name: string }> = {
 };
 
 let messages: Map<string, MailMessage>;
+/** Every hand-over to the host's outbox, including those that failed. */
 let sent: MailAcknowledgement[];
+let keys: string[];
 let failSends: boolean;
 
 const reader: MailboxReader = {
@@ -67,6 +69,7 @@ beforeEach(async () => {
   await clearAll();
   messages = new Map();
   sent = [];
+  keys = [];
   failSends = false;
   setup();
 });
@@ -87,9 +90,10 @@ function setup(overrides: Partial<ReceiptConfig> = {}): void {
     households: { householdOf: async () => [] },
     replies: {
       contactOf: async (id) => CONTACTS[id] ?? null,
-      send: async (ack) => {
+      post: async (ack, key) => {
         sent.push(ack);
-        return !failSends;
+        keys.push(key);
+        if (failSends) throw new Error("outbox down");
       },
     },
     ...overrides,
@@ -143,7 +147,7 @@ describeDb("mailed receipt acknowledgements", () => {
     expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", mine: true, creditedName: "Alice Adams", senderAddress: "alice@example.org" })]);
   });
 
-  it("releases a row whose preparation throws, counts the attempt, and goes on with the batch", async () => {
+  it("leaves a row whose preparation throws owed, and goes on with the batch", async () => {
     send("m1");
     send("m2", { from: "bob@example.org" });
     configure({ ocr: okOcr(), mailbox: reader, people: { submitterByEmail: async (a) => PEOPLE[a] ?? null } });
@@ -158,16 +162,13 @@ describeDb("mailed receipt acknowledgements", () => {
           }
           return CONTACTS[id] ?? null;
         },
-        send: async (ack) => {
-          sent.push(ack);
-          return true;
-        },
+        post: async (ack) => void sent.push(ack),
       },
     });
     expect(await sendMailReplies()).toEqual({ sent: 1, failed: 1 });
     expect(sent.map((a) => a.to)).toEqual(["bob@example.org"]);
     const alice = await db.receiptMailReply.findUniqueOrThrow({ where: { gmailMessageId: "m1" } });
-    expect(alice).toMatchObject({ claimedAt: null, attempts: 1, doneAt: null });
+    expect(alice).toMatchObject({ claimedAt: null, doneAt: null });
     await sendMailReplies();
     expect(sent.map((a) => a.to)).toEqual(["bob@example.org", "alice@example.org"]);
   });
@@ -437,7 +438,7 @@ describeDb("mailed receipt acknowledgements", () => {
     expect(sent.filter((a) => a.refused.length > 0)).toEqual([expect.objectContaining({ refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
   });
 
-  it("retries a refusal notice whose send failed, and sends one once it succeeds", async () => {
+  it("hands over again a refusal notice whose hand-over failed, and stops once it succeeds", async () => {
     failSends = true;
     mailWith("m1", [{ mimeType: "application/msword", filename: "r.doc", body: { attachmentId: "b", size: 100 } }]);
     await readMailbox();
@@ -514,16 +515,23 @@ describeDb("mailed receipt acknowledgements", () => {
     expect(sent).toEqual([expect.objectContaining({ receiptId: null, refused: [{ file: "a.pdf", reason: "ceiling" }] })]);
   });
 
-  it("retries a send that reported failure, up to its limit, and stops", async () => {
+  it("hands a copy whose hand-over failed over again on every run, under the same key, until it succeeds", async () => {
     failSends = true;
     send("m1");
     await readMailbox();
-    for (let i = 0; i < REPLY_ATTEMPTS + 2; i++) await sendMailReplies();
-    expect(sent).toHaveLength(REPLY_ATTEMPTS);
-    expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ attempts: REPLY_ATTEMPTS, doneAt: expect.any(Date), claimedAt: null });
+    for (let i = 0; i < 4; i++) await sendMailReplies();
+    expect(sent).toHaveLength(5);
+    expect(new Set(keys)).toEqual(new Set([replyKey("m1.senderSentAt")]));
+    expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ senderSentAt: null, doneAt: null, claimedAt: null });
+
+    failSends = false;
+    await sendMailReplies();
+    await sendMailReplies();
+    expect(sent).toHaveLength(6);
+    expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ senderSentAt: expect.any(Date), doneAt: expect.any(Date) });
   });
 
-  it("resends only the copy that failed", async () => {
+  it("hands over again only the copy whose hand-over failed", async () => {
     send("m1", { from: "helper@example.org" });
     await readMailbox();
     actAs(FINANCE);
@@ -533,9 +541,9 @@ describeDb("mailed receipt acknowledgements", () => {
     configure({
       replies: {
         contactOf: async (id) => CONTACTS[id] ?? null,
-        send: async (ack) => {
+        post: async (ack) => {
           sent.push(ack);
-          return ++calls !== 2;
+          if (++calls === 2) throw new Error("outbox down");
         },
       },
     });
@@ -545,7 +553,7 @@ describeDb("mailed receipt acknowledgements", () => {
     expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ doneAt: expect.any(Date) });
   });
 
-  it("never sends twice from a claimed row, as after a crash between send and stamp", async () => {
+  it("never hands over a row claimed and unfinished, which was tried outside the outbox", async () => {
     send("m1");
     configure({ ocr: okOcr(), mailbox: reader, people: { submitterByEmail: async (a) => PEOPLE[a] ?? null } });
     await readMailbox();
@@ -553,10 +561,7 @@ describeDb("mailed receipt acknowledgements", () => {
     configure({
       replies: {
         contactOf: async (id) => CONTACTS[id] ?? null,
-        send: async (ack) => {
-          sent.push(ack);
-          return true;
-        },
+        post: async (ack) => void sent.push(ack),
       },
     });
     await sendMailReplies();
@@ -567,6 +572,6 @@ describeDb("mailed receipt acknowledgements", () => {
     configure({ ocr: okOcr(), mailbox: reader, people: { submitterByEmail: async (a) => PEOPLE[a] ?? null } });
     send("m1");
     expect(await readMailbox()).toMatchObject({ receipts: 1, replied: 0 });
-    expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ attempts: 0, doneAt: null });
+    expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ doneAt: null });
   });
 });

@@ -97,7 +97,7 @@ function rowsFailed(outcome: object): number {
  * Isolated the same way; counts only, "unbound" when no mailbox is set. A run
  * that could not read the mailbox counts toward the top-level `failed`, so the cron run records it.
  *
- * Then it retries the receipt outcome emails still owed (sweepOutcomeNotices). Isolated the same
+ * Then it hands the receipt outcome emails still owed to the email outbox (sweepOutcomeNotices). Isolated the same
  * way; counts only.
  *
  * Last, the receipt retention steps: held mail nobody acted on for 90 days is discarded

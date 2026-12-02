@@ -65,7 +65,7 @@ function call(handler: (req: NextRequest) => Promise<Response>, path: string, bo
 beforeEach(() => {
     jest.clearAllMocks();
     mockSession.mockResolvedValue({ user: { id: LEAD, householdId: 10, email: "lead@example.com" } });
-    householdLeadship.mockResolvedValue({ householdId: 10, canManage: true });
+    householdLeadship.mockResolvedValue({ householdId: 10, isLead: true });
     findDesignations.mockResolvedValue([{ email: "volunteer@gmail.com" }]);
     findSettings.mockResolvedValue({ emailFromAddress: null, emailReplyToAddress: "Board <board@example.org>" });
     tx.person.update.mockImplementation(({ where }) => Promise.resolve({ id: where.id }));

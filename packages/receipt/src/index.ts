@@ -23,4 +23,5 @@ export { receiptStateCounts, RECEIPT_STATES, type ReceiptStateCount } from "./se
 export * as routes from "./routes";
 export { MAX_UPLOAD_BODY_BYTES } from "./routes/_shared";
 
-export { problemNotices, READING_FAILURES_NOTICE_AT, retryStuckItem, stuckItems } from "./stuckItems";
+export { dismissStuckItem, problemNotices, READING_FAILURES_NOTICE_AT, retryStuckItem, stuckItems } from "./stuckItems";
+export { MAIL_INTAKE_ALERT_STEPS, type MailIntakeAlertDetail, type MailIntakeAlertKind } from "./mailIntakeAlerts";

@@ -359,8 +359,12 @@ export interface OutcomeNotice {
 
 /** The host's mail out, for purchase outcomes. */
 export interface OutcomeMail {
-  /** Sends one notice to one recipient; false when it was not delivered. */
-  send(notice: OutcomeNotice, to: "uploader" | "reimbursee"): Promise<boolean>;
+  /**
+   * Hands one notice for one recipient to the host's email outbox, which sends it and lists a
+   * failed send as stuck. A second hand-over under the same `idempotencyKey` writes nothing.
+   * Rejects when it could not be handed over.
+   */
+  post(notice: OutcomeNotice, to: "uploader" | "reimbursee", idempotencyKey: string): Promise<void>;
 }
 
 /** The org's money thresholds, in cents. Read and updated through services/settingsService. */

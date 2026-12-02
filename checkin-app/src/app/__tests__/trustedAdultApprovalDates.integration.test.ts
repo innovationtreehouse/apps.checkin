@@ -23,6 +23,7 @@ jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
 }));
+jest.mock('@/lib/emailTransport', () => ({ deliverEmail: jest.fn().mockResolvedValue({ outcome: 'sent', messageId: null }) }));
 
 const TAG = 'trustedadult-approval-dates-test';
 const SHARED = 'Grandma may pick up the kids.';

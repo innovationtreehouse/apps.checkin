@@ -51,7 +51,6 @@ const findPerson = prisma.person.findUnique as jest.Mock;
 const findLeads = prisma.person.findMany as jest.Mock;
 
 const LEAD = 1;
-const SYSADMIN = 2;
 const NON_LEAD = 3;
 const CHILD = 4;
 const CHILD_DOB = new Date("2015-03-01");
@@ -74,9 +73,9 @@ function person(id: number, dateOfBirth: Date | null, isDeclaredAdult = false) {
     };
 }
 
-function signInAs(id: number, canManage: boolean) {
+function signInAs(id: number, isLead: boolean) {
     mockSession.mockResolvedValue({ user: { id, householdId: 10, email: `p${id}@example.com` } });
-    householdLeadship.mockResolvedValue({ householdId: 10, canManage });
+    householdLeadship.mockResolvedValue({ householdId: 10, isLead });
 }
 
 function call(handler: (req: NextRequest) => Promise<Response>, path: string, body: Record<string, unknown>) {
@@ -140,8 +139,8 @@ describe("PATCH /api/household/member — ages in a household with a lead", () =
         expect((await editMember({ personId: CHILD, name: "Renamed" })).status).toBe(200);
     });
 
-    it("refuses a sysadmin who does not lead the household changing a member's date of birth", async () => {
-        signInAs(SYSADMIN, true);
+    it("refuses a non-lead changing another member's date of birth", async () => {
+        signInAs(NON_LEAD, false);
         findPerson.mockResolvedValue(person(CHILD, CHILD_DOB));
         const res = await editMember({ personId: CHILD, dob: "2014-03-01" });
         expect(res.status).toBe(403);
@@ -158,10 +157,11 @@ describe("PATCH /api/household/member — ages in a household with no lead", () 
         expect((await editMember({ personId: NON_LEAD, dob: "1990-01-01" })).status).toBe(200);
     });
 
-    it("lets a sysadmin set a member's date of birth", async () => {
-        signInAs(SYSADMIN, true);
+    it("refuses a non-lead setting another member's date of birth", async () => {
+        signInAs(NON_LEAD, false);
         findPerson.mockResolvedValue(person(CHILD, CHILD_DOB));
-        expect((await editMember({ personId: CHILD, dob: "2014-03-01" })).status).toBe(200);
+        expect((await editMember({ personId: CHILD, dob: "2014-03-01" })).status).toBe(403);
+        expect(tx.person.update).not.toHaveBeenCalled();
     });
 });
 
@@ -187,17 +187,15 @@ describe("PATCH /api/household — adding a member", () => {
         expect(tx.person.create.mock.calls[0][0].data.isDeclaredAdult).toBe(true);
     });
 
-    it("refuses a sysadmin who does not lead the household, creating nothing", async () => {
-        signInAs(SYSADMIN, true);
+    it.each([
+        ["with a lead", [{ id: LEAD }]],
+        ["with no lead", []],
+    ])("refuses a non-lead adding a member to a household %s, creating nothing", async (_label, leads) => {
+        findLeads.mockResolvedValue(leads);
+        signInAs(NON_LEAD, false);
         const res = await addMember(NEW_KID);
         expect(res.status).toBe(403);
-        expect((await res.json()).error).toBe(AGE_LEAD_ONLY_REFUSAL);
+        expect((await res.json()).error).toBe("Only household leads can add household members");
         expect(tx.person.create).not.toHaveBeenCalled();
-    });
-
-    it("lets a sysadmin add a member to a household with no lead", async () => {
-        findLeads.mockResolvedValue([]);
-        signInAs(SYSADMIN, true);
-        expect((await addMember(NEW_KID)).status).toBe(200);
     });
 });

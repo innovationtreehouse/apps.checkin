@@ -7,6 +7,7 @@ import { processVisitCheckout } from "@/lib/attendanceTransitions";
 import { type DepartureChange, executePendingCloses, logCloseDepartures } from "@/lib/attendance/close";
 import { LIVE_KEYHOLDER, LIVE_VISIT } from "@/lib/visit/filters";
 import { runPersonAgreementSweep } from "@/lib/membership/personAgreementTriggers";
+import { checkAgreementFiles } from "@/lib/membership/agreementFileCheck";
 import { systemActor } from "@/lib/auditActor";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { lockFacility } from "@/lib/facilityLock";
@@ -204,6 +205,16 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             logger.error("Nightly cron: the email outbox sweep failed:", err);
         }
 
+        // 6. Compare every adopted agreement file with its fingerprint. A failing file is a
+        // Problems notice, not a failed run; a check that can't run at all is.
+        let agreementFiles: Awaited<ReturnType<typeof checkAgreementFiles>> | null = null;
+        try {
+            agreementFiles = await checkAgreementFiles();
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: the agreement file check could not run:", err);
+        }
+
         return NextResponse.json({
             success: true,
             // Checkouts and agreement opens this run swallowed. withCron reads it and records the run
@@ -217,7 +228,8 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             postEvents: emailResult,
             adultDobPurged,
             personAgreements,
-            emailOutbox
+            emailOutbox,
+            agreementFiles
         });
     } finally {
         // The daily Problems email goes out even when a step above throws.

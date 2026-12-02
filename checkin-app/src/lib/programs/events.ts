@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { Prisma, type Event, type Visit } from "@/generated/prisma/client";
-import { parseVisitTime, departureAfterArrival, withinMaxDuration } from "@/lib/visitTimes";
+import { parseVisitTime, visitSpanError } from "@/lib/visitTimes";
 import { LIVE_VISIT } from "@/lib/visit/filters";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { editSignificance, deleteSignificance, createSignificance } from "@/lib/visit/significance";
@@ -282,12 +282,8 @@ export async function manualEditAttendance(
 
         const dr = parseVisitTime(departedAt, "departure", now);
         if (!dr.ok) return refuse("invalid", dr.error);
-        if (!departureAfterArrival(ar.value, dr.value)) {
-            return refuse("invalid", "Departure time must be after arrival time");
-        }
-        if (!withinMaxDuration(ar.value, dr.value)) {
-            return refuse("invalid", "A visit cannot be longer than 24 hours.");
-        }
+        const spanError = visitSpanError(ar.value, dr.value);
+        if (spanError) return refuse("invalid", spanError);
         dep = dr.value;
     }
 

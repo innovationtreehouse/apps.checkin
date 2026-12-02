@@ -1,7 +1,8 @@
 "use client";
 
-import { Badge, Card, Group, Stack, Text, Title } from "@mantine/core";
+import { Badge, Stack, Text, Title } from "@mantine/core";
 import { formatDateOnly } from "@/lib/time";
+import { ComplianceCard } from "./ComplianceCard";
 import type { UpcomingLapses } from "@/lib/membership/upcomingCheckLapses";
 
 /** Check-obligated adults whose background check counts today and lapses before the next membership year. */
@@ -21,17 +22,15 @@ export function UpcomingLapsesSection({ lapses }: { lapses: UpcomingLapses }) {
           </Text>
           {lapses.people.length === 0 && <Text size="sm">No checks lapse before then.</Text>}
           {lapses.people.map((p) => (
-            <Card key={p.personId} withBorder radius="md" padding="lg">
-              <Group justify="space-between" wrap="wrap">
-                <div>
-                  <Text fw={600} fz="lg">{p.name}</Text>
-                  <Text size="sm" c="dimmed">
-                    Checked {formatDateOnly(p.lastBackgroundCheck)} · Lapses {formatDateOnly(p.lapsesOn)} · Household #{p.householdId}
-                  </Text>
-                </div>
-                <Badge color="yellow" variant="light">Lapses {formatDateOnly(p.lapsesOn)}</Badge>
-              </Group>
-            </Card>
+            <ComplianceCard
+              key={p.personId}
+              name={p.name}
+              aside={<Badge color="yellow" variant="light">Lapses {formatDateOnly(p.lapsesOn)}</Badge>}
+            >
+              <Text size="sm" c="dimmed">
+                Checked {formatDateOnly(p.lastBackgroundCheck)} · Lapses {formatDateOnly(p.lapsesOn)} · Household #{p.householdId}
+              </Text>
+            </ComplianceCard>
           ))}
         </>
       )}
