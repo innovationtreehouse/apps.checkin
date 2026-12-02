@@ -91,16 +91,16 @@ const DISPOSITIONS: Record<string, string> = {
     'PresenceEvent.personId': 'repointed (CASCADE) — the append-only presence log projects visits, so events left on the merged-away person would be deleted with its row; the log follows the survivor like RawBadgeLog does.',
     'PersonMerge.toId': 'repointed (RESTRICT) — an earlier merge\'s archive row naming this record as ITS survivor. Repointed, not chained: the archive answers "where is this person now", and RESTRICT means a row left here would block the delete.',
     'PersonRole.grantedById': 'repointed (SET NULL) — swept AFTER the holder pass, so a granter stamp on a row the dedupe just deleted is not counted as moved.',
-    'AgreementDocumentVersion.adoptedById': 'repointed (RESTRICT) — step 5 updateMany. Which Board member adopted a version is an audit fact, and a row left behind would block the delete.',
-    'AgreementMinimumChange.changedById': 'repointed (RESTRICT) — step 5 updateMany. Which Board member changed a minimum is an audit fact, and a row left behind would block the delete.',
-    'BudgetOwner.ownerId': 'repointed (RESTRICT) — step 5 updateMany. The bucket owner approves its lines; the same human keeps approving as the survivor.',
-    'Program.leadMentorId': 'repointed (SET NULL) — step 5 updateMany.',
-    'ProgramParticipant.reservedById': 'repointed (SET NULL) — step 5 updateMany. Who reserved a place is an audit fact; left behind it reads as nobody.',
-    'ReservationNotice.personId': 'repointed (RESTRICT) — step 5 updateMany. Notices are rows ordered by createdAt with no unique key, so the survivor\'s summary nets both sides\' rows per program; an unsent one left behind would block the delete.',
+    'AgreementDocumentVersion.adoptedById': 'repointed (RESTRICT) — an updateMany in execute.ts. Which Board member adopted a version is an audit fact, and a row left behind would block the delete.',
+    'AgreementMinimumChange.changedById': 'repointed (RESTRICT) — an updateMany in execute.ts. Which Board member changed a minimum is an audit fact, and a row left behind would block the delete.',
+    'BudgetOwner.ownerId': 'repointed (RESTRICT) — an updateMany in execute.ts. The bucket owner approves its lines; the same human keeps approving as the survivor.',
+    'Program.leadMentorId': 'repointed (SET NULL) — an updateMany in execute.ts.',
+    'ProgramParticipant.reservedById': 'repointed (SET NULL) — an updateMany in execute.ts. Who reserved a place is an audit fact; left behind it reads as nobody.',
+    'ReservationNotice.personId': 'repointed (RESTRICT) — an updateMany in execute.ts. Notices are rows ordered by createdAt with no unique key, so the survivor\'s summary nets both sides\' rows per program; an unsent one left behind would block the delete.',
     'ProgramInstance.leadMentorId': 'repointed (SET NULL) — step 5 updateMany, same as Program.leadMentorId (the offering-tier lead of a run follows the survivor).',
     'RawBadgeLog.personId': 'repointed (RESTRICT) — the FK that makes a later Person delete possible at all. Plain updateMany; no unique constraint.',
-    'TrustedAdult.disclosedById': 'repointed (RESTRICT) — step 5 updateMany.',
-    'TrustedAdult.trustedAdultPersonId': 'repointed (SET NULL) — step 5 updateMany.',
+    'TrustedAdult.disclosedById': 'repointed (RESTRICT) — an updateMany in execute.ts.',
+    'TrustedAdult.trustedAdultPersonId': 'repointed (SET NULL) — an updateMany in execute.ts.',
     'TrustedAdultReview.decidedById': 'repointed (SET NULL) — which board member decided the review, same audit-fact rationale.',
     'Visit.personId': 'repointed (RESTRICT) — step 3 updateMany. Both-sides-open is refused, before the transaction and again under the locks; an open visit that races in after that refuses the merge rather than staying behind.',
 
@@ -119,7 +119,6 @@ const DISPOSITIONS: Record<string, string> = {
     'ToolStatus.personId': 'repointed/deduped/pre-refused (RESTRICT) — moved when only one side has it; a same-level duplicate is deleted; two different levels for one human is a decision an operator makes, not a merge.',
 
     // ── deliberately left ─────────────────────────────────────────────────────
-    'OrgMembershipProcess.noteAckById': 'deliberately-left (SET NULL) — the merge neither reads nor writes it, and nothing sets it. The column awaits its drop.',
     'Session.userId': 'deliberately-left (CASCADE) — deleted, not moved: a session is an auth artifact, and there is no reason for the survivor to inherit the merged-away login.',
 };
 

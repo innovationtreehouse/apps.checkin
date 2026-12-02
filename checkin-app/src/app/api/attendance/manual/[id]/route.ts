@@ -4,9 +4,9 @@ import type { Prisma, Visit } from "@/generated/prisma/client";
 import { OPEN_VISIT_REFUSAL, parseVisitTime, departureAfterArrival, withinMaxDuration, isUnchangedTime } from "@/lib/visitTimes";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { correctCloseTime } from "@/lib/attendance/close";
-import { editSignificance, deleteSignificance, type Significance } from "@/lib/visit/significance";
+import { editSignificance, deleteSignificance } from "@/lib/visit/significance";
 import { visitSubject } from "@/lib/visit/scope";
-import { emailList } from "@/lib/emailRecipients";
+import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
 import { formatDateTime } from "@/lib/time";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
@@ -29,10 +29,9 @@ async function loadEditableVisit(id: number, actorId: number) {
     return visit;
 }
 
-function flagBoard(kind: "edit" | "delete", visitId: number, actorName: string, byProxy: boolean, score: number, detail: string) {
-    // Fire-and-forget (errors logged and swallowed inside the helper): the
-    // flag is oversight, never a gate on the member's response.
-    void emailList("board", "attendance.selfCorrectionFlag", {
+/** Writes the Board's flag for a significant correction in the correction's own transaction. */
+function flagBoard(tx: Prisma.TransactionClient, kind: "edit" | "delete", visitId: number, actorName: string, byProxy: boolean, score: number, detail: string): Promise<number> {
+    return enqueueToList(tx, "board", "attendance.selfCorrectionFlag", {
         scope: byProxy ? "household" : "self",
         change: kind,
         visitId: String(visitId),
@@ -87,12 +86,16 @@ export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]'
         throw badRequest("A visit cannot be longer than 24 hours.");
     }
 
+    const actorName = auth.user.name ?? `person #${userId}`;
+    // Server-side: no TimezoneProvider here, so the configured zone is passed in.
+    const timeZone = await resolveDisplayTimezone();
+
     // Same per-person advisory lock as every other visit write: an edit
     // must not race the kiosk, the sweep, or a concurrent submit. The lock
     // is keyed on the visit's PERSON, not the actor — that is the key the
     // one-open-visit invariant is per, so a lead's edit serializes against
     // the member's own kiosk scan.
-    const updated = await prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<{ openSince: Date } | { edited: Visit; significance: Significance; before: Visit } | null> => {
+    const updated = await prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<{ openSince: Date } | { edited: Visit; flag: number | null } | null> => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${Number(visit.personId)})`;
         // Scope and liveness re-asserted under the lock: a DELETE that
         // landed since the pre-check must not have its tombstone overwritten.
@@ -149,19 +152,18 @@ export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]'
                 newData: { arrivedAt: nextArrived, departedAt: nextDeparted, type: "self_correction", ...overlapFlag(overlaps.closedIds, significance) },
             }
         });
-        return { edited, significance, before: live };
+        const flag = significance.flagged
+            ? await flagBoard(tx, "edit", edited.id, actorName, byProxy, significance.score,
+                `${formatDateTime(live.arrivedAt, { timeZone })} → ${formatDateTime(nextArrived, { timeZone })}`)
+            : null;
+        return { edited, flag };
     }, { maxWait: 5000, timeout: 15000 });
     if (!updated) throw notFound("Visit not found.");
     if ('openSince' in updated) throw new ApiResponseError(409, await openOverlapRefusal(updated.openSince));
     invalidateAttendanceCache();
-    const { edited: surviving, significance, before } = updated;
-
-    if (significance.flagged) {
-        // Server-side: no TimezoneProvider here, so the configured zone is passed in.
-        const timeZone = await resolveDisplayTimezone();
-        flagBoard("edit", surviving.id, auth.user.name ?? `person #${userId}`, byProxy, significance.score,
-            `${formatDateTime(before.arrivedAt, { timeZone })} → ${formatDateTime(nextArrived, { timeZone })}`);
-    }
+    const { edited: surviving, flag } = updated;
+    // The flag is oversight, never a gate on the member's response: a failed send is the outbox's stuck item.
+    if (flag !== null) await deliverOutbox([flag]);
 
     // The bag, not a hand-built body: stripBag keeps arrivedAt/departedAt for
     // the two subjects the registry grants (their_own / led_households) and
@@ -180,11 +182,14 @@ export const DELETE = handler<{ id: string }>('DELETE /api/attendance/manual/[id
     if (!visit.departedAt) throw new ApiResponseError(409, OPEN_VISIT_REFUSAL);
     const byProxy = visit.personId !== userId;
 
+    const actorName = auth.user.name ?? `person #${userId}`;
+    const timeZone = await resolveDisplayTimezone();
+
     // Tombstone, never a row removal: the deletion is reviewable in the corrections review
     // and reversible by clearing deletedAt. Same advisory lock as above, and
     // scope/liveness re-asserted inside it so a racing second delete is
     // a 404 rather than a re-stamped deletedAt.
-    const tombstoned = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const flag = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${Number(visit.personId)})`;
         const live = await tx.visit.findFirst({
             where: { id: visitId, personId: visit.personId, deletedAt: null },
@@ -208,16 +213,13 @@ export const DELETE = handler<{ id: string }>('DELETE /api/attendance/manual/[id
                 newData: { type: "self_correction", significance },
             }
         });
-        return { significance, before: live };
+        // Every delete flags: that is the floor.
+        return flagBoard(tx, "delete", visitId, actorName, byProxy, significance.score,
+            `Visit ${formatDateTime(live.arrivedAt, { timeZone })} – ${formatDateTime(live.departedAt, { timeZone })} tombstoned.`);
     });
-    if (!tombstoned) throw notFound("Visit not found.");
+    if (flag === null) throw notFound("Visit not found.");
     invalidateAttendanceCache();
-    const { significance, before } = tombstoned;
-
-    // Every delete flags: that is the floor.
-    const timeZone = await resolveDisplayTimezone();
-    flagBoard("delete", visitId, auth.user.name ?? `person #${userId}`, byProxy, significance.score,
-        `Visit ${formatDateTime(before.arrivedAt, { timeZone })} – ${formatDateTime(before.departedAt, { timeZone })} tombstoned.`);
+    await deliverOutbox([flag]);
 
     // Empty bag — a tombstone ships no model data, so the registry declares
     // `envelope: null` and the 200 body is `{}` (stripBag drops any

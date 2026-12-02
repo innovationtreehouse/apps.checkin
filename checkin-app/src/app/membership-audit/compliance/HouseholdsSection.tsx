@@ -4,6 +4,7 @@ import { Badge, Card, Group, Paper, Stack, Text } from "@mantine/core";
 import { formatPhone } from "@/lib/phone";
 import { formatDateOnly } from "@/lib/time";
 import type { Household } from "./compliance";
+import { householdLabel } from "@/lib/household/label";
 
 // Reason tag -> human label + badge color. Keys mirror the endpoint's tags.
 const REASON: Record<string, { label: string; color: string }> = {
@@ -20,7 +21,7 @@ export function HouseholdsSection({ households }: { households: Household[] }) {
       {households.map((h) => (
         <Card key={h.id} withBorder radius="md" padding="lg">
           <Group justify="space-between" wrap="wrap" mb="xs">
-            <Text fw={600} fz="lg">{h.name || `Household #${h.id}`}</Text>
+            <Text fw={600} fz="lg">{householdLabel(h)}</Text>
             <Group gap="xs">
               {h.reasons.map((r) => {
                 const meta = REASON[r] ?? { label: r, color: "gray" };

@@ -65,6 +65,17 @@ it('writes an IN and an OUT presence event for the inserted visit', async () => 
     });
 });
 
+it.each([
+    ['a departure before the arrival', '2026-11-01T13:00:00Z', 'Departure time must be after arrival time'],
+    ['a visit longer than 24 hours', '2026-11-02T14:00:01Z', 'A visit cannot be longer than 24 hours.'],
+])('refuses %s with a 400 and records nothing', async (_case, departedAt, message) => {
+    const res = await POST(req({ personId: 2, arrivedAt: ARRIVED.toISOString(), departedAt }));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: message });
+    expect(tx.visit.create).not.toHaveBeenCalled();
+});
+
 it('scores an insert that overlaps nothing closed as 0, not flagged', async () => {
     await POST(req({ personId: 2, arrivedAt: ARRIVED.toISOString(), departedAt: DEPARTED.toISOString() }));
 

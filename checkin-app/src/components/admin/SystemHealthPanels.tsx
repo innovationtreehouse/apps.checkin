@@ -141,7 +141,7 @@ export function ConfigHealthBox() {
 }
 
 // Mirrors Problem in lib/problems.ts (failedAt arrives JSON-serialized).
-type StuckItem = { library: string; id: string; step: string; href: string | null; failedAt: string; expired?: boolean; detail?: string };
+type StuckItem = { library: string; id: string; step: string; href: string | null; failedAt: string; expired?: boolean; detail?: string; alert?: boolean };
 // Mirrors Notice in lib/problems.ts.
 type Notice = { text: string; href: string | null };
 type ProblemsPayload = { problems?: { items?: unknown; unread?: unknown; notices?: unknown }; cronJobs?: unknown };
@@ -151,7 +151,7 @@ type ProblemsPayload = { problems?: { items?: unknown; unread?: unknown; notices
  * with a link to its own page (which shows the error) or a line saying what it is and why, when it failed and its Retry and Dismiss buttons, then every scheduled job
  * that has not run on time or whose latest run reported failures (without the run's error text). From GET
  * /api/system-status/config-health; Retry and Retry all POST /api/system-status/problems/retry, Dismiss POST
- * /api/system-status/problems/dismiss. An expired item offers Dismiss only.
+ * /api/system-status/problems/dismiss. An expired item offers Dismiss only, and so does an alert, whose line is red.
  */
 export function ProblemsBox() {
   const [data, setData] = useState<{ items: StuckItem[]; unread: string[]; notices: Notice[]; staleJobs: CronJob[]; failingJobs: CronJob[] } | null>(null);
@@ -216,7 +216,7 @@ export function ProblemsBox() {
   };
 
   const busy = retrying !== null || dismissing !== null;
-  const retryable = data ? data.items.filter((i) => mayRetry(viewer, i) && !i.expired) : [];
+  const retryable = data ? data.items.filter((i) => mayRetry(viewer, i) && !i.expired && !i.alert) : [];
   const total = data ? data.items.length + data.staleJobs.length + data.failingJobs.length + data.unread.length + data.notices.length : 0;
 
   return (
@@ -264,7 +264,7 @@ export function ProblemsBox() {
                 <span>{i.step}</span>
                 {i.href ? <Anchor href={i.href}><Code>{i.id}</Code></Anchor> : <Code>{i.id}</Code>}
                 {i.expired && <Badge variant="light" color="gray">expired, can&apos;t be replayed</Badge>}
-                {mayRetry(viewer, i) && !i.expired && (
+                {mayRetry(viewer, i) && !i.expired && !i.alert && (
                   <Button size="compact-xs" variant="subtle" disabled={busy} onClick={() => retry([i])}>
                     Retry
                   </Button>
@@ -275,8 +275,8 @@ export function ProblemsBox() {
                   </Button>
                 )}
               </Group>
-              {i.detail && <Text size="xs">{i.detail}</Text>}
-              <Text size="xs" c="dimmed" title={i.failedAt}>Failed {timeAgo(i.failedAt)}</Text>
+              {i.detail && <Text size={i.alert ? 'sm' : 'xs'} c={i.alert ? 'red' : undefined}>{i.detail}</Text>}
+              <Text size="xs" c="dimmed" title={i.failedAt}>{i.alert ? 'Raised' : 'Failed'} {timeAgo(i.failedAt)}</Text>
             </List.Item>
           ))}
           {data.staleJobs.map((j) => (

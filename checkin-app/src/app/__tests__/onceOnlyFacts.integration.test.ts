@@ -3,9 +3,8 @@
  */
 /**
  * The four once-only finance facts (order reversal, refund restock, refund
- * settlement, test-order return) are kept once by their table's key, honour a
- * fact recorded only as an audit-log note, and are copied from those notes by the
- * migration.
+ * settlement, test-order return) are kept once by their table's key, write no
+ * audit-log note, and are copied from the audit-log notes by the migration.
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -15,10 +14,8 @@ import {
     insertRestock,
     insertTestOrderStockReturn,
     raiseReversalByOrderId,
-    returnTestOrderStock,
-    takeBackRestockedSeats,
 } from '@/lib/finance/reconcile/reversals';
-import { isOrderReversed, recordReversal } from '@/lib/finance/reconcile/exceptions';
+import { recordReversal } from '@/lib/finance/reconcile/exceptions';
 import { orderLines } from '@/lib/shopifyRead/client';
 import { adjustProgramInventory } from '@/lib/shopify/stock';
 import { systemActor } from '@/lib/auditActor';
@@ -45,14 +42,17 @@ const mockOrderLines = orderLines as jest.Mock;
 
 const TAG = 'once-only-facts-test';
 const VARIANT = `variant-${TAG}`;
-const MIGRATION = join(__dirname, '../../../prisma/migrations/20261130130000_once_only_facts/migration.sql');
+const MIGRATION = join(__dirname, '../../../prisma/migrations/20261201180000_once_only_facts_second_copy/migration.sql');
 const uid = (label: string) => `${TAG}-${label}-${Math.random().toString(36).slice(2)}`;
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Stock moves a refund made, as [delta, reason]. */
 const refundMoves = () => mockAdjust.mock.calls.filter(([, , reason]) => String(reason).startsWith('refund')).map(([, delta, reason]) => [delta, reason]);
 
-/** An audit-log note as the previous release writes it. */
+/** The audit-log notes the facts were once kept as. */
+const LEGACY_LABELS = ['ShopifyOrderReversal', 'ShopifyRefundRestock', 'ShopifyRefundSettlement', 'ShopifyTestOrderStock'];
+
+/** An audit-log note as code before the fact tables wrote it. */
 const legacyNote = (db: TxClient | typeof prisma, tableName: string, newData: Prisma.InputJsonObject, programId?: number) =>
     db.auditLog.create({
         data: {
@@ -90,9 +90,6 @@ beforeEach(() => {
 afterAll(async () => {
     await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     await prisma.auditLog.deleteMany({ where: { actorSystem: { in: ['webhook:shopify-refund', 'webhook:shopify-order'] }, secondaryAffectedEntity: programId } });
-    for (const field of ['shopifyOrderId', 'orderLegacyId']) {
-        await prisma.auditLog.deleteMany({ where: { tableName: { in: ['ShopifyOrderReversal', 'ShopifyRefundRestock'] }, newData: { path: [field], string_starts_with: `${TAG}-` } } });
-    }
     await prisma.orderReversal.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     await prisma.refundRestock.deleteMany({ where: { refundId: { startsWith: `${TAG}-` } } });
     await prisma.refundRestockSettlement.deleteMany({ where: { refundId: { startsWith: `${TAG}-` } } });
@@ -138,60 +135,6 @@ describe('insert-once, with no lock taken', () => {
     });
 });
 
-describe('a fact present only as a legacy audit note is honoured', () => {
-    it('a reversal note: the order reads as reversed, activation refuses, and recording again adds no row', async () => {
-        const oid = uid('legacy-reversal');
-        await legacyNote(prisma, 'ShopifyOrderReversal', { shopifyOrderId: oid, kind: 'REFUND' });
-
-        expect(await isOrderReversed(prisma, oid)).toBe(true);
-        const kid = await child('PENDING');
-        const res = await activateProgramEnrollment({ programId, personIds: [kid], shopifyOrderId: oid });
-        expect(res.reversed).toBe(true);
-        expect(await prisma.orderReversal.count({ where: { shopifyOrderId: oid } })).toBe(0);
-        expect(await prisma.auditLog.count({ where: { tableName: 'ShopifyOrderReversal', newData: { path: ['shopifyOrderId'], equals: oid } } })).toBe(1);
-    });
-
-    it('a settlement note: the claim is taken, so the refund moves no stock', async () => {
-        const oid = uid('legacy-settle');
-        const refundId = uid('legacy-settle-refund');
-        await child('ACTIVE', oid);
-        mockOrderLines.mockResolvedValue([{ variantId: VARIANT, quantity: 1, currentQuantity: 1 }]);
-        await legacyNote(prisma, 'ShopifyRefundSettlement', { key: `${refundId}:${programId}`, refundId, orderLegacyId: oid, programId }, programId);
-
-        await raiseReversalByOrderId(oid, 'REFUND', [{ variantId: VARIANT, quantity: 1, lineQuantity: 1 }], refundId);
-        expect(refundMoves()).toEqual([]);
-        expect(await prisma.refundRestockSettlement.count({ where: { refundId } })).toBe(0);
-    });
-
-    it("a test-order note: the give-back is taken, and a later restocking refund still reads the order's seats as given back", async () => {
-        const oid = uid('legacy-test-order');
-        await legacyNote(prisma, 'ShopifyTestOrderStock', { key: `test-order:${oid}:${programId}`, orderLegacyId: oid, programId }, programId);
-
-        await returnTestOrderStock(oid, [{ variantId: VARIANT, quantity: 2 }]);
-        expect(mockAdjust).not.toHaveBeenCalled();
-
-        await raiseReversalByOrderId(oid, 'REFUND', [{ variantId: VARIANT, quantity: 2, lineQuantity: 2 }], uid('legacy-test-order-refund'));
-        expect(refundMoves()).toEqual([[-2, 'refund-test-order']]);
-    });
-
-    it('a restock note: its seats are taken back once', async () => {
-        const oid = uid('legacy-restock');
-        await legacyNote(prisma, 'ShopifyRefundRestock', { refundId: uid('legacy-restock-refund'), orderLegacyId: oid, variantId: VARIANT, quantity: 1 });
-
-        expect(await takeBackRestockedSeats(oid, { id: programId, shopifyVariantId: VARIANT })).toBe(1);
-        expect(await takeBackRestockedSeats(oid, { id: programId, shopifyVariantId: VARIANT })).toBe(0);
-    });
-
-    it('a refund recorded in both places counts its seats once', async () => {
-        const oid = uid('both');
-        await raiseReversalByOrderId(oid, 'REFUND', [{ variantId: VARIANT, quantity: 1, lineQuantity: 1 }], uid('both-refund'));
-        expect(await prisma.refundRestock.count({ where: { orderLegacyId: oid } })).toBe(1);
-        expect(await prisma.auditLog.count({ where: { tableName: 'ShopifyRefundRestock', newData: { path: ['orderLegacyId'], equals: oid } } })).toBe(1);
-
-        expect(await takeBackRestockedSeats(oid, { id: programId, shopifyVariantId: VARIANT })).toBe(1);
-    });
-});
-
 describe('one refund delivered twice while a payment activates', () => {
     it('stock moves once, the restock and the reversal are recorded once, and one flag is raised', async () => {
         const oid = uid('worked');
@@ -224,6 +167,7 @@ describe('one refund delivered twice while a payment activates', () => {
         expect(await prisma.paymentException.findMany({ where: { shopifyOrderId: oid }, select: { kind: true, personId: true } })).toEqual([{ kind: 'REFUND', personId: kid }]);
         expect(await prisma.refundRestockSettlement.findMany({ where: { refundId }, select: { programId: true } })).toEqual([{ programId }]);
         expect(refundMoves()).toEqual([[-1, 'refund-restocked']]);
+        expect(await prisma.auditLog.count({ where: { tableName: { in: LEGACY_LABELS }, OR: [{ secondaryAffectedEntity: programId }, { newData: { path: ['shopifyOrderId'], equals: oid } }, { newData: { path: ['orderLegacyId'], equals: oid } }] } })).toBe(0);
     });
 });
 

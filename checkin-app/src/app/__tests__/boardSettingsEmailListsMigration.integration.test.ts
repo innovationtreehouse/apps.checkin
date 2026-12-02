@@ -3,8 +3,9 @@
  */
 /**
  * Runs the committed email-lists migration against a settings row whose new columns
- * are dropped first: it adds them and copies the alert address into the finance
- * alert address. Everything runs in one transaction that is rolled back.
+ * are dropped and whose alert address column is restored first: it adds them and
+ * copies the alert address into the finance alert address. Everything runs in one
+ * transaction that is rolled back.
  */
 import { readFileSync } from "fs";
 import { join } from "path";
@@ -31,6 +32,7 @@ test("adds the list columns and copies the alert address into the finance alert 
             async (tx) => {
                 await tx.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
                 for (const column of NEW_COLUMNS) await tx.$executeRawUnsafe(`ALTER TABLE "BoardSettings" DROP COLUMN "${column}"`);
+                await tx.$executeRawUnsafe(`ALTER TABLE "BoardSettings" ADD COLUMN "alertEmailAddress" TEXT`);
                 await tx.$executeRawUnsafe(`UPDATE "BoardSettings" SET "alertEmailAddress" = 'alerts-mig@example.com' WHERE id = 1`);
 
                 for (const stmt of migrationStatements()) await tx.$executeRawUnsafe(stmt);

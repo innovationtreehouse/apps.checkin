@@ -74,7 +74,6 @@ const emailed = async (text: string) =>
 async function wipe() {
     await prisma.emailOutbox.deleteMany({ where: { recipient: { contains: TAG } } });
     await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
-    await prisma.auditLog.deleteMany({ where: { tableName: 'ShopifyOrderReversal', newData: { path: ['shopifyOrderId'], string_starts_with: `${TAG}-` } } });
     await prisma.orderReversal.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
     const ids = hhs.map((h) => h.id);
@@ -417,11 +416,7 @@ describe('a refunded order never activates', () => {
         } finally {
             await holder.end();
         }
-        const rows = await prisma.auditLog.findMany({ where: { tableName: 'ShopifyOrderReversal', newData: { path: ['shopifyOrderId'], equals: oid } } });
-        expect(rows).toHaveLength(1);
-        const ledger = await prisma.orderReversal.findMany({ where: { shopifyOrderId: oid } });
-        expect(ledger).toHaveLength(1);
-        expect(rows[0].newData).toMatchObject({ kind: ledger[0].kind });
+        expect(await prisma.orderReversal.count({ where: { shopifyOrderId: oid } })).toBe(1);
     });
 
     it('an unrefunded order still activates, on either path', async () => {

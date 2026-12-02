@@ -12,6 +12,7 @@ import { formatDateOnly } from "@/lib/time";
 import { isMembershipLapsed } from "@/lib/membership/lapsed";
 import { useOrgTime } from "@/components/TimezoneProvider";
 import { SigningStatusCard, type Signing } from "@/components/membership/SigningStatusCard";
+import { householdLabel } from "@/lib/household/label";
 
 type Enrollment = {
   status: "RESERVED" | "PENDING" | "ACTIVE";
@@ -142,7 +143,7 @@ export default function HouseholdDetailPage({ params }: { params: Promise<{ id: 
       </Button>
 
       <Group justify="space-between" align="center">
-        <Title order={3}>{household.name || `Household #${household.id}`}</Title>
+        <Title order={3}>{householdLabel(household)}</Title>
         {household.archivedAt ? (
           <Badge color="gray" variant="outline">Archived {fmtDate(household.archivedAt)}</Badge>
         ) : status === "DENIED" ? (

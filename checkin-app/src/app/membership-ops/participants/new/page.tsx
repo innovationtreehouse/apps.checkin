@@ -11,6 +11,7 @@ import { isYouth } from '@/lib/time';
 import { Button, Card, Checkbox, Container, Paper, Stack, Text, TextInput } from '@mantine/core';
 import { errorMessage, HttpError, LoadError, showError, showSuccess } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
+import { householdLabel } from "@/lib/household/label";
 
 import { PageLoader } from "@/components/ui/PageLoader";
 type HouseholdOption = {
@@ -59,7 +60,7 @@ function NewParticipantForm() {
   const linkedHousehold = linked?.household;
   if (linkedHousehold && householdId === "" && !linkCleared) {
     setHouseholdId(linkedHousehold.id.toString());
-    setHouseholdSearch(linkedHousehold.name || `Household #${linkedHousehold.id}`);
+    setHouseholdSearch(householdLabel(linkedHousehold));
   }
 
   if (authLoading) {
@@ -221,9 +222,9 @@ function NewParticipantForm() {
                 selectedLabel={householdSearch}
                 search={(q) => api<{ households?: HouseholdOption[] }>(`/api/membership-ops/households?q=${encodeURIComponent(q)}`)
                   .then((data) => data.households ?? [], () => [])}
-                getOptionLabel={(h) => h.name || `Household #${h.id}`}
+                getOptionLabel={(h) => householdLabel(h)}
                 getOptionDescription={(h) => h.householdMembers.map((p) => p.name || p.email || 'Unnamed').join(', ') || 'Empty'}
-                onSelect={(h) => { setHouseholdId(h.id.toString()); setHouseholdSearch(h.name || `Household #${h.id}`); setLinkCleared(false); }}
+                onSelect={(h) => { setHouseholdId(h.id.toString()); setHouseholdSearch(householdLabel(h)); setLinkCleared(false); }}
                 onClear={() => { setHouseholdId(""); setHouseholdSearch(""); setLinkCleared(true); }}
               />
             </Paper>
