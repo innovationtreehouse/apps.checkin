@@ -867,11 +867,6 @@ model BoardSettings {
   /// go to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
-  /// Unused columns awaiting their drop. Hidden from the client so no code reads or
-  /// writes them before the columns go. @sensitivity:internal
-  scholarshipNotifyEmail     String? @ignore
-  /// @sensitivity:internal
-  alertEmailAddress          String? @ignore
   /// The Board's group address. @sensitivity:internal
   boardEmailAddress          String?
   /// The address members see for finance questions. @sensitivity:public

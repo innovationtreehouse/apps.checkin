@@ -4,6 +4,7 @@ import { db } from "./db";
 import { pushReceipt, runFullFlow } from "./lib/receipt-flow";
 import { DAY_MS } from "./lib/limits";
 import { getOrgId, rawMailRetentionDays } from "./runtime";
+import { dismissMailIntakeAlert, isMailIntakeAlertStep, mailIntakeAlertItems, type MailIntakeAlertItem } from "./mailIntakeAlerts";
 import { processCapturedMessage } from "./services/mailIntake";
 import { stuckSince, stuckUndelivered } from "./repositories/receipt";
 
@@ -38,19 +39,30 @@ const copyExpired = (capturedAt: Date, now = Date.now()): boolean => now - captu
 
 /**
  * Receipts stuck in the flow (`flow_error`) or finalized and not delivered to mapping, timed by
- * `stuckSince`; and captured emails left unprocessed, timed from capture and marked `expired` once their stored copy is gone.
+ * `stuckSince`; captured emails left unprocessed, timed from capture and marked `expired` once their stored copy is gone;
+ * and the undismissed mail intake alerts, each with its line.
  */
-export async function stuckItems(): Promise<StuckItem[]> {
+export async function stuckItems(): Promise<(StuckItem | MailIntakeAlertItem)[]> {
   const orgId = await getOrgId();
   const steps = [FLOW, PUSH] as const;
-  const [since, mail] = await Promise.all([
+  const [since, mail, alerts] = await Promise.all([
     Promise.all(steps.map((step) => stuckSince({ orgId, ...STUCK_IN[step]() }))),
     db.receiptMailMessage.findMany({ where: stuckMail(orgId), select: { id: true, capturedAt: true }, orderBy: { capturedAt: "asc" } }),
+    mailIntakeAlertItems(),
   ]);
   return [
     ...steps.flatMap((step, i) => [...since[i]].map(([id, failedAt]) => ({ id, step, href: `/receipts/${id}`, failedAt }))),
     ...mail.map((m) => ({ id: String(m.id), step: MAIL_MESSAGE, href: "/receipts/mail", failedAt: m.capturedAt, ...(copyExpired(m.capturedAt) && { expired: true as const }) })),
+    ...alerts,
   ];
+}
+
+/**
+ * The library's own record of a dismissal from the Problems list: a mail intake alert gets its `dismissedAt`
+ * stamped; every other step keeps no record here.
+ */
+export async function dismissStuckItem(item: { id: string; step: string }): Promise<void> {
+  if (isMailIntakeAlertStep(item.step)) await dismissMailIntakeAlert(item);
 }
 
 /** What a replay from the Problems list that left the email unprocessed answers, with no error text. */

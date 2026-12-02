@@ -64,6 +64,15 @@ describe("expense sweeps", () => {
     expect((await runExpenseQbPosting()).failedParts).toEqual([]);
   });
 
+  it("names the outcome-notice part when a hand-over left a notice stuck", async () => {
+    vi.mocked(recoverStrandedQbExpenses).mockResolvedValue({ checked: 0, failed: 0 });
+    vi.mocked(drainExpenseOutbox).mockResolvedValue("unbound");
+    vi.mocked(checkQbDrift).mockResolvedValue("unbound");
+    vi.mocked(sweepOutcomeNotices).mockResolvedValue({ handedOver: 2, failed: 1 });
+
+    expect((await runExpenseQbPosting()).failedParts).toEqual(["outcomeNotices"]);
+  });
+
   it("renews the posting slot before each QuickBooks step and skips the rest once another run holds it", async () => {
     vi.mocked(recoverStrandedQbExpenses).mockResolvedValue({ checked: 0, failed: 0 });
     vi.mocked(drainExpenseOutbox).mockResolvedValue("unbound");
