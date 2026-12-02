@@ -138,6 +138,8 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
                 shopifyProductId: true,
                 shopifyVariantId: true,
                 claimantShopifyVariantId: true,
+                // Stock bookkeeping: internal, so only the Board's and sysadmins' views keep it.
+                shopifyStockCarry: true,
                 previousRunId: true,
                 ongoing: true,
                 reservationsEnabled: true,

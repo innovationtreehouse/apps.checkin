@@ -11,7 +11,7 @@ import crypto from "crypto";
 import { loginAs, api, BASE, setBgRecheckMonths, type Session } from "./helpers";
 
 type ProgramCreate = { program: { id: number; shopifyVariantId: string } };
-type ProgramEdit = { program: { shopifyStockCarry: number } };
+type ProgramView = { shopifyStockCarry: number };
 
 const WEBHOOK_SECRET = process.env.SHOPIFY_WEBHOOK_SECRET || "dev-shopify-mock-webhook-secret";
 
@@ -38,10 +38,10 @@ function refund(refundId: string, orderId: string, variantId: string, quantity: 
 }
 
 async function carryOf(board: Session, programId: number): Promise<number> {
-    // Only the edit route returns the whole row, so an empty edit reads the carry.
-    const res = await api<ProgramEdit>(board, `/api/programs/${programId}`, { method: "PATCH", body: "{}" });
+    // The carry is internal; the Board's view of the program keeps it.
+    const res = await api<ProgramView>(board, `/api/programs/${programId}`);
     expect(res.status).toBe(200);
-    return res.json.program.shopifyStockCarry;
+    return res.json.shopifyStockCarry;
 }
 
 /** Stock pushes run after the webhook answers, so wait for the carry to reach `expected`. */

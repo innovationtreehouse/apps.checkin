@@ -57,7 +57,12 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
     }));
   const reservedPlaces = (program.participants ?? [])
     .filter(p => p.status === 'RESERVED' && p.person && (p.personId === user?.id || (user?.householdId != null && p.person.householdId === user.householdId)))
-    .map(p => ({ personId: p.personId, name: p.personId === user?.id ? 'You' : (p.person?.name || 'Household member') }));
+    .map(p => ({
+      personId: p.personId,
+      name: p.personId === user?.id ? 'You' : (p.person?.name || 'Household member'),
+      // The server accepts only the person, if an adult, or an adult lead of their household.
+      canAct: user?.ageBand === 'adult' && (p.personId === user.id || !!user.householdLead),
+    }));
   const hasPrice = !!(program.orgMemberPriceCents || program.nonOrgMemberPriceCents);
   // Only a known adult is shown a payment obligation, action, or status — their
   // own or their household's. A youth is told a lead must act; an unknown age is
@@ -129,7 +134,6 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
           deadline={program.confirmationDeadline ?? null}
           orgMemberPriceCents={program.orgMemberPriceCents}
           nonOrgMemberPriceCents={program.nonOrgMemberPriceCents}
-          canAct={seesPayment}
           onChanged={programLoad.reload}
         />
 

@@ -8,19 +8,19 @@ import { formatCents } from '@checkin/money';
 import { api } from '@/lib/api';
 import { formatDateOnly } from '@/lib/time';
 
-export type ReservedPlace = { personId: number; name: string };
+/** `canAct`: the viewer is the person, an adult, or an adult lead of their household. */
+export type ReservedPlace = { personId: number; name: string; canAct: boolean };
 
 /**
  * The household's reserved places on this run: each confirmed (and from then on
  * owed like any claim) or declined by the person, if an adult, or a household lead.
  */
-export function ReservationPanel({ programId, places, deadline, orgMemberPriceCents, nonOrgMemberPriceCents, canAct, onChanged }: {
+export function ReservationPanel({ programId, places, deadline, orgMemberPriceCents, nonOrgMemberPriceCents, onChanged }: {
   programId: number;
   places: ReservedPlace[];
   deadline: string | null;
   orgMemberPriceCents: number | null;
   nonOrgMemberPriceCents: number | null;
-  canAct: boolean;
   onChanged: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState<number | null>(null);
@@ -61,13 +61,13 @@ export function ReservationPanel({ programId, places, deadline, orgMemberPriceCe
         {places.map((place) => (
           <Group key={place.personId} justify="space-between" wrap="wrap">
             <Text fw={600}>{place.name}</Text>
-            {canAct ? (
+            {place.canAct ? (
               <Group gap="xs">
                 <Button size="xs" loading={busy === place.personId} onClick={() => void act(place, 'confirm')}>Confirm</Button>
                 <Button size="xs" variant="default" color="red" disabled={busy === place.personId} onClick={() => decline(place)}>Decline</Button>
               </Group>
             ) : (
-              <Text size="sm" c="dimmed">An adult in your household confirms or declines this place.</Text>
+              <Text size="sm" c="dimmed">The person, if an adult, or a lead of your household confirms or declines this place.</Text>
             )}
           </Group>
         ))}
