@@ -26,7 +26,6 @@ const trustedAdults = [
     trustedAdultPhone: null,
     trustedAdultEmail: null,
     familyContext: "Family friend, watches the kids after school.",
-    origin: "SELF_DISCLOSED",
     createdAt: "2026-01-01T00:00:00.000Z",
     household: { id: 5, name: "Guardian House", householdMembers: [] },
     trustedAdultPerson: null,
