@@ -27,10 +27,13 @@ jest.mock('@/lib/email', () => ({
     sendEmail: (...a: unknown[]) => sendEmail(...a),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
 }));
-// An outbox send reaches the same mock as a direct send: recipient, subject and html.
+// An outbox send reaches the same mock as a direct send: recipient, subject and html. Like the
+// real transport it never rejects: a false or a rejection answers failed.
 jest.mock('@/lib/emailTransport', () => ({
-    deliverEmail: async (to: string, subject: string, html: string) =>
-        ((await sendEmail(to, subject, html)) ? { outcome: 'sent', messageId: null } : { outcome: 'failed', reason: 'mock send failed' }),
+    deliverEmail: async (to: string, subject: string, html: string) => {
+        const sent = await Promise.resolve(sendEmail(to, subject, html)).catch(() => false);
+        return sent ? { outcome: 'sent', messageId: null } : { outcome: 'failed', reason: 'mock send failed' };
+    },
 }));
 
 const TAG = 'trustedadult-atomicity-test';

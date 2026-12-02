@@ -189,7 +189,7 @@ export const DELETE = handler<{ id: string }>('DELETE /api/attendance/manual/[id
     // and reversible by clearing deletedAt. Same advisory lock as above, and
     // scope/liveness re-asserted inside it so a racing second delete is
     // a 404 rather than a re-stamped deletedAt.
-    const tombstoned = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const flag = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${Number(visit.personId)})`;
         const live = await tx.visit.findFirst({
             where: { id: visitId, personId: visit.personId, deletedAt: null },
@@ -217,9 +217,9 @@ export const DELETE = handler<{ id: string }>('DELETE /api/attendance/manual/[id
         return flagBoard(tx, "delete", visitId, actorName, byProxy, significance.score,
             `Visit ${formatDateTime(live.arrivedAt, { timeZone })} – ${formatDateTime(live.departedAt, { timeZone })} tombstoned.`);
     });
-    if (tombstoned === null) throw notFound("Visit not found.");
+    if (flag === null) throw notFound("Visit not found.");
     invalidateAttendanceCache();
-    await deliverOutbox([tombstoned]);
+    await deliverOutbox([flag]);
 
     // Empty bag — a tombstone ships no model data, so the registry declares
     // `envelope: null` and the 200 body is `{}` (stripBag drops any
