@@ -200,8 +200,9 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
           </Tabs.Panel>
 
           {/* RESERVATIONS */}
+          {/* Mounted only while open: it loads the administrators and the carry-over list itself. */}
           {seesReservations && <Tabs.Panel value="reservations">
-            <ProgramReservationsTab programId={id} program={program} isSysAdminOrBoard={!!isSysAdminOrBoard} isLeader={isLeader} reload={reload} />
+            {tab === 'reservations' && <ProgramReservationsTab programId={id} program={program} isSysAdminOrBoard={!!isSysAdminOrBoard} isLeader={isLeader} reload={reload} />}
           </Tabs.Panel>}
 
           {/* EVENTS */}

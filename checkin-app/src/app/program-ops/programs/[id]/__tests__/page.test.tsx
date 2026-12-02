@@ -62,6 +62,14 @@ const programData = {
   maxAge: 18,
   maxParticipants: 20,
   orgMemberOnly: false,
+  previousRunId: null,
+  previousRun: null,
+  nextRun: null,
+  ongoing: false,
+  reservationsEnabled: false,
+  confirmationDeadline: null,
+  confirmationReminderDays: [],
+  remindersSaved: false,
   participants: [
     {
       personId: 101, status: "ACTIVE", pendingSince: null,
@@ -1194,5 +1202,34 @@ describe("a load that lands while the Board is editing", () => {
     fireEvent.change(screen.getByLabelText("Max Participants (Optional)"), { target: { value: "30" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
     await waitFor(() => expect(screen.getByLabelText("Max Participants (Optional)")).toHaveValue("25"));
+  });
+});
+
+describe("the reservations tab", () => {
+  const routes = () => routedFetch([
+    { url: "/api/programs/1/administrators", result: { ok: true, body: { administrators: [] } } },
+    { url: "/api/programs/1", method: "GET", result: { ok: true, body: { ...programData, previousRunId: null, remindersSaved: false } } },
+  ]);
+
+  it("gives the Board the switches, the schedule, administrators and reserving", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    routes();
+    renderPage();
+    await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+    fireEvent.click(screen.getByRole("tab", { name: "Reservations" }));
+    expect(await screen.findByText("Board settings")).toBeInTheDocument();
+    expect(screen.getByText("Not saved yet")).toBeInTheDocument();
+    expect(await screen.findByText("No administrators.")).toBeInTheDocument();
+    expect(screen.getByText("Reserve a place")).toBeInTheDocument();
+  });
+
+  it("gives the leader everything but the Board's switches", async () => {
+    setSession({ id: 5 });
+    routes();
+    renderPage();
+    await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+    fireEvent.click(screen.getByRole("tab", { name: "Reservations" }));
+    expect(await screen.findByText("Confirmation reminders")).toBeInTheDocument();
+    expect(screen.queryByText("Board settings")).not.toBeInTheDocument();
   });
 });

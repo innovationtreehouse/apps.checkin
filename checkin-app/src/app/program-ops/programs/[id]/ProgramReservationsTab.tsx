@@ -143,6 +143,7 @@ function Administrators({ programId, appliesToYear }: { programId: string; appli
   const { data, error, reload } = useLoad<{ administrators: Administrator[] }>(`/api/programs/${programId}/administrators`);
   const [picked, setPicked] = useState<ParticipantOption | null>(null);
   const [saving, setSaving] = useState(false);
+  const administrators = data?.administrators ?? [];
 
   const searchAdults = useCallback((query: string): Promise<ParticipantOption[]> =>
     api<{ people?: ParticipantOption[] }>(`/api/people/search?q=${encodeURIComponent(query)}&filter=adults&year=${appliesToYear}`)
@@ -168,7 +169,7 @@ function Administrators({ programId, appliesToYear }: { programId: string; appli
       <Text size="sm" c="dimmed" mb="sm">An administrator may reserve and unreserve places on this program, and nothing else on it.</Text>
       {error && <LoadError what="the administrators" message={error} onRetry={reload} />}
       <Stack gap="xs" mb="sm">
-        {(data?.administrators ?? []).map((a) => (
+        {administrators.map((a) => (
           <Group key={a.personId} justify="space-between">
             <Text>{a.person.name || 'Unnamed'}{a.person.email ? <Text component="span" c="dimmed" size="sm"> ({a.person.email})</Text> : null}</Text>
             <Button size="xs" variant="default" color="red" disabled={saving}
@@ -177,7 +178,7 @@ function Administrators({ programId, appliesToYear }: { programId: string; appli
             </Button>
           </Group>
         ))}
-        {data && data.administrators.length === 0 && <Text size="sm" c="dimmed">No administrators.</Text>}
+        {data && administrators.length === 0 && <Text size="sm" c="dimmed">No administrators.</Text>}
       </Stack>
       <Group align="flex-end">
         <Box style={{ flex: 1 }}>
