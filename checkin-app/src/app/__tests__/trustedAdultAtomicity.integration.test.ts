@@ -27,6 +27,11 @@ jest.mock('@/lib/email', () => ({
     sendEmail: (...a: unknown[]) => sendEmail(...a),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
 }));
+// An outbox send reaches the same mock as a direct send: recipient, subject and html.
+jest.mock('@/lib/emailTransport', () => ({
+    deliverEmail: async (to: string, subject: string, html: string) =>
+        ((await sendEmail(to, subject, html)) ? { outcome: 'sent', messageId: null } : { outcome: 'failed', reason: 'mock send failed' }),
+}));
 
 const TAG = 'trustedadult-atomicity-test';
 
