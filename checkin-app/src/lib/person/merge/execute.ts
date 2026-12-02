@@ -12,6 +12,7 @@ import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/arch
 import { KIND_TO_FLAG, setRoleFlag, lockBoardRoles, RoleMatrixError, trustStatus } from "@/lib/roles";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { anyMergedAway } from "@/lib/person/archivedPeople";
 import { isBlankEmail, leadsUnfinishedProgram, LEADER_EMAIL_REQUIRED, LEADER_NEEDS_EMAIL } from "@/lib/programs/leaderEligibility";
@@ -272,7 +273,7 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
     const mergeId = merge.id;
 
     // The timeout also covers the waits in lockMergeRows.
-    const { personMergeId, lockedKeeper, recallRequestIds } = await prisma.$transaction(async (tx) => {
+    const { personMergeId, emails, recallRequestIds } = await prisma.$transaction(async (tx) => {
         await lockMergeRows(tx, keepId, mergeId, [keep.householdId, merge.householdId]);
         const live = await recheckSubjects(tx, plan, actor);
         await clearMergedIdentity(tx, mergeId);
@@ -297,7 +298,8 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
         const archiveId = await archiveMerge(tx, keepId, live.merge);
         await deleteMergedPerson(tx, mergeId);
         await auditMerge(tx, plan, live, actor, moved);
-        return { personMergeId: archiveId, lockedKeeper: live.keep, recallRequestIds };
+        const emails = await notifyBoardOfYouthLeads(tx, [live.keep]);
+        return { personMergeId: archiveId, emails, recallRequestIds };
     }, { maxWait: 5_000, timeout: 15_000 }).catch(async (e: unknown) => {
         if (e instanceof SelfGrantMergeRefusedError) await recordSelfGrantRefusal(prisma, e.selfGrant);
         throw e;
@@ -309,7 +311,7 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
     for (const householdId of new Set([keep.householdId, merge.householdId])) {
         await settleAfterEvent(householdId, "merge", { trigger: { kind: "merge", personMergeId } }, { keepId, mergeId });
     }
-    await notifyBoardOfYouthLeads([lockedKeeper]);
+    await deliverOutbox(emails);
     await recallSigningRequests(recallRequestIds);
 
     invalidateAttendanceCache();

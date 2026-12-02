@@ -10,7 +10,7 @@ import type { TrustedAdultReviewStatus } from "@/generated/prisma/client";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import type { AuditActor } from "@/lib/auditActor";
 import { recordPaymentException, type PaymentExceptionKind } from "@/lib/finance/reconcile/exceptions";
-import { notifyBoardPaymentException } from "@/lib/membership/boardAlerts";
+import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 
 export const DENIAL_REVOKE_REASON = "household denied";
@@ -117,15 +117,16 @@ async function openBoardItems(tx: TxClient, memberIds: number[]): Promise<number
 }
 
 /**
- * One board email per denial that left the board program ties to remove. Call
- * after the deny commits; the queue rows are already written by then.
+ * Writes one board email per denial that left the board program ties to remove. Call
+ * in the deny's transaction, after `setHouseholdStatus` has written the queue rows;
+ * returns the outbox ids to send after commit.
  */
-export async function notifyBoardOfDenial(db: DbClient, householdId: number): Promise<void> {
+export async function notifyBoardOfDenial(db: DbClient, householdId: number): Promise<number[]> {
     const members = await db.person.findMany({ where: { householdId }, select: { id: true } });
     const row = await db.paymentException.findFirst({
         where: { kind: DENIED_HOUSEHOLD_KIND, programId: { not: null }, status: { not: "RESOLVED" }, personId: { in: members.map((m) => m.id) } },
         orderBy: { id: "desc" },
         select: { id: true },
     });
-    if (row) await notifyBoardPaymentException(DENIED_HOUSEHOLD_KIND, "CRITICAL", row.id);
+    return row ? enqueueBoardPaymentException(db, DENIED_HOUSEHOLD_KIND, "CRITICAL", row.id) : [];
 }

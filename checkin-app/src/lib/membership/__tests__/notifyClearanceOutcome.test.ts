@@ -1,12 +1,15 @@
-import { notifyClearanceOutcome, type ClearanceOutcome } from "@/lib/membership/review";
-import { sendCongrats } from "@/lib/membership/payment";
+import { clearanceEmails, notifyClearanceOutcome, type ClearanceOutcome } from "@/lib/membership/review";
+import { enqueueCongrats } from "@/lib/membership/payment";
+import { enqueueToHouseholdLeads } from "@/lib/emailOutbox";
+import type { DbClient } from "@/lib/db-client";
 import { openPersonBgForNewMember } from "@/lib/membership/personBgTriggers";
 import { openPersonAgreementForNewMember } from "@/lib/membership/personAgreementTriggers";
 import { raisePaymentException } from "@/lib/finance/reconcile/exceptions";
 import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 
-jest.mock("@/lib/membership/payment", () => ({ sendCongrats: jest.fn() }));
+jest.mock("@/lib/membership/payment", () => ({ enqueueCongrats: jest.fn() }));
+jest.mock("@/lib/emailOutbox", () => ({ enqueueToHouseholdLeads: jest.fn(), deliverOutbox: jest.fn(), withdrawOutbox: jest.fn(), enqueueToList: jest.fn() }));
 jest.mock("@/lib/membership/personBgTriggers", () => ({ openPersonBgForNewMember: jest.fn() }));
 jest.mock("@/lib/membership/personAgreementTriggers", () => ({ openPersonAgreementForNewMember: jest.fn() }));
 jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardPaidReject: jest.fn(), notifyBoardPaymentException: jest.fn() }));
@@ -55,16 +58,6 @@ describe("notifyClearanceOutcome after the clearance has committed", () => {
         expect(recordStuck).not.toHaveBeenCalled();
     });
 
-    it("runs the triggers when the congrats email throws", async () => {
-        (sendCongrats as jest.Mock).mockRejectedValue(new Error("config"));
-
-        await expect(notifyClearanceOutcome(activatedInitial)).resolves.toBeUndefined();
-
-        expect(openPersonBgForNewMember).toHaveBeenCalled();
-        expect(openPersonAgreementForNewMember).toHaveBeenCalled();
-        expect(recordStuck).not.toHaveBeenCalled();
-    });
-
     it("does not throw when the agreement trigger throws", async () => {
         (openPersonAgreementForNewMember as jest.Mock).mockRejectedValue(new Error("db down"));
         await expect(notifyClearanceOutcome(activatedInitial)).resolves.toBeUndefined();
@@ -89,5 +82,33 @@ describe("notifyClearanceOutcome after the clearance has committed", () => {
         expect(raisePaymentException).toHaveBeenCalledWith("REVERSED_BEFORE_ACTIVATION", { processId: 7, shopifyOrderId: "1", severity: "CRITICAL" });
         expect(logBackendError).toHaveBeenCalledWith(expect.any(Error), "clearance refunded order raise", expect.objectContaining({ processId: 7 }));
         expect(stuckSteps()).toEqual(["REFUNDED_ORDER_RAISE"]);
+    });
+});
+
+describe("clearanceEmails, in the clearance's transaction", () => {
+    const tx = {} as DbClient;
+
+    it("writes the congrats email on activation through the transaction", async () => {
+        (enqueueCongrats as jest.Mock).mockResolvedValue([31, 32]);
+        await expect(clearanceEmails(tx, activatedInitial, "membership.paymentOpen")).resolves.toEqual([31, 32]);
+        expect(enqueueCongrats).toHaveBeenCalledWith(tx, 5, true);
+        expect(enqueueToHouseholdLeads).not.toHaveBeenCalled();
+    });
+
+    it("writes the payment-open notice it is given when the application awaits payment", async () => {
+        (enqueueToHouseholdLeads as jest.Mock).mockResolvedValue([40]);
+        const pending: ClearanceOutcome = { status: "PENDING_PAYMENT", activated: false, processId: 9, householdId: 5, isInitial: true };
+        await expect(clearanceEmails(tx, pending, "membership.paymentOpenExistingCheck")).resolves.toEqual([40]);
+        expect(enqueueToHouseholdLeads).toHaveBeenCalledWith(tx, 5, "membership.paymentOpenExistingCheck", { actionLink: expect.stringMatching(/\/membership$/) });
+        expect(enqueueCongrats).not.toHaveBeenCalled();
+    });
+
+    it("writes nothing for a refunded order or a check review with no household", async () => {
+        const refunded: ClearanceOutcome = { status: "PENDING_BG_CLEARANCE", activated: false, processId: 7, householdId: null, isInitial: false, refunded: { shopifyOrderId: "1" } };
+        const review: ClearanceOutcome = { status: "ACTIVE", activated: false, processId: 8, householdId: null, isInitial: false };
+        await expect(clearanceEmails(tx, refunded, "membership.paymentOpen")).resolves.toEqual([]);
+        await expect(clearanceEmails(tx, review, "membership.paymentOpen")).resolves.toEqual([]);
+        expect(enqueueCongrats).not.toHaveBeenCalled();
+        expect(enqueueToHouseholdLeads).not.toHaveBeenCalled();
     });
 });

@@ -13,6 +13,7 @@ import { NOTIFICATION_SETTINGS_REFUSAL, parseNotificationSettings } from "@/lib/
 import { apiError } from "@/lib/api-response";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { personActor, recordAudit } from "@/lib/auditActor";
 
 export const GET = handler('GET /api/profile', async ({ auth }) => {
@@ -78,6 +79,7 @@ export const PATCH = withAuth(
                 return apiError(AGE_LEAD_ONLY_REFUSAL, 403);
             }
 
+            const emails: number[] = [];
             const updatedProfile = await prisma.$transaction(async (tx) => {
                 const updatedProfile = await tx.person.update({
                     where: { id: userId },
@@ -103,10 +105,11 @@ export const PATCH = withAuth(
                     affectedEntityId: userId,
                     newData: updatedProfile,
                 });
+                if (dob !== undefined) emails.push(...await notifyBoardOfYouthLeads(tx, [{ id: userId, dateOfBirth: me?.dateOfBirth ?? null }]));
                 return updatedProfile;
             });
             invalidateAttendanceCache();
-            if (dob !== undefined) await notifyBoardOfYouthLeads([{ id: userId, dateOfBirth: me?.dateOfBirth ?? null }]);
+            await deliverOutbox(emails);
 
             return NextResponse.json({ profile: updatedProfile }, { status: 200 });
 

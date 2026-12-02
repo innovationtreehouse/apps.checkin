@@ -18,6 +18,7 @@ import { archiveApplication, closeHouseholdApplications, lockOpenApplications, u
 import { releaseDepartedRejection, settleApplicationsAwaitingCheck, settleHouseholdBg } from '@/lib/membership/settleHouseholdBg';
 import { householdCheckStandings } from '@/lib/membership/checkStanding';
 import { notifyBoardCheckRejected, notifyBoardPaidReject } from '@/lib/membership/boardAlerts';
+import { withdrawOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { personActor } from '@/lib/auditActor';
 
@@ -26,7 +27,10 @@ jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
     recordUnreportedReversalOnProcess: jest.fn().mockResolvedValue(undefined),
 }));
-jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue(undefined), notifyBoardCheckRejected: jest.fn().mockResolvedValue(undefined), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), notifyBoardCheckRejected: jest.fn().mockResolvedValue([-41]), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), withdrawOutbox: jest.fn() }));
+/** The outbox id the mocked check-rejected email returns. */
+const CHECK_REJECTED_EMAIL = -41;
 
 const TAG = 'person-based-bg-review-test';
 let seq = 0;
@@ -122,6 +126,7 @@ afterAll(async () => {
 beforeEach(() => {
     jest.mocked(notifyBoardPaidReject).mockClear();
     jest.mocked(notifyBoardCheckRejected).mockClear();
+    jest.mocked(withdrawOutbox).mockClear();
 });
 
 describe('the legacy household flag opens a check review with no person', () => {
@@ -196,8 +201,9 @@ describe('the first decision names the person', () => {
         const rejection = await prisma.backgroundCheckAttestation.findFirstOrThrow({ where: { processId: reviewId } });
         expect(rejection).toMatchObject({ result: 'REJECT', subjectPersonId: f.lead2Id });
         expect((await row(f.appId)).status).toBe('BLOCKED');
-        expect(notifyBoardPaidReject).toHaveBeenCalledWith(f.appId);
-        expect(notifyBoardCheckRejected).not.toHaveBeenCalled();
+        expect(notifyBoardPaidReject).toHaveBeenCalledWith(expect.anything(), f.appId);
+        // Written with the rejection, then withdrawn unsent: the paid-reject email replaces it.
+        expect(withdrawOutbox).toHaveBeenCalledWith([CHECK_REJECTED_EMAIL]);
     });
 
     it("closes the named person's own empty review in favour of this one", async () => {
@@ -709,7 +715,8 @@ describe('the Board hears of each rejection once', () => {
         expect((await row(reviewId)).status).toBe('BLOCKED');
         expect((await row(f.appId)).status).toBe('ACTIVE');
         expect(notifyBoardCheckRejected).toHaveBeenCalledTimes(1);
-        expect(notifyBoardCheckRejected).toHaveBeenCalledWith(reviewId);
+        expect(notifyBoardCheckRejected).toHaveBeenCalledWith(expect.anything(), reviewId);
+        expect(withdrawOutbox).not.toHaveBeenCalled();
         expect(notifyBoardPaidReject).not.toHaveBeenCalled();
     });
 
@@ -718,7 +725,8 @@ describe('the Board hears of each rejection once', () => {
         const reviewId = await ownReview(f.adultId);
         await attest(revA, reviewId, { result: 'REJECT' });
         expect((await row(f.appId)).status).toBe('BLOCKED');
-        expect(notifyBoardCheckRejected).toHaveBeenCalledWith(reviewId);
+        expect(notifyBoardCheckRejected).toHaveBeenCalledWith(expect.anything(), reviewId);
+        expect(withdrawOutbox).not.toHaveBeenCalled();
         expect(notifyBoardPaidReject).not.toHaveBeenCalled();
     });
 
@@ -727,7 +735,7 @@ describe('the Board hears of each rejection once', () => {
         const person = await prisma.person.create({ data: { name: `Loner ${seq}`, email: `loner-${seq}-${TAG}@example.com`, householdId: household.id } });
         const reviewId = await ownReview(person.id);
         await attest(revA, reviewId, { result: 'REJECT' });
-        expect(notifyBoardCheckRejected).toHaveBeenCalledWith(reviewId);
+        expect(notifyBoardCheckRejected).toHaveBeenCalledWith(expect.anything(), reviewId);
     });
 
     it('sends no second email on a retry, a re-settle or another reviewer, and one more after a Board reset and a new rejection', async () => {

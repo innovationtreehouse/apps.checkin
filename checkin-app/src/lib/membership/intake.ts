@@ -31,6 +31,7 @@ import type { TxClient } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
 import { TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
 
@@ -376,6 +377,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
         }
     };
 
+    const emails: number[] = [];
     try {
         await prisma.$transaction(async (tx) => {
             // Lead promotion locks OrgMembership then Household, the order every
@@ -515,6 +517,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             // Members added in this save (children / second parent) may collide with an
             // existing emergency contact — re-evaluate and flag (direction B).
             await reconcileHouseholdConflicts(tx, householdId);
+            emails.push(...await notifyBoardOfYouthLeads(tx, user.household?.householdMembers ?? []));
         }, { maxWait: 5_000, timeout: 15_000 });
     } catch (e) {
         // Which new person collided stays unsaid: every one given an email is marked.
@@ -526,7 +529,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
     }
 
     invalidateAttendanceCache();
-    await notifyBoardOfYouthLeads(user.household?.householdMembers ?? []);
+    await deliverOutbox(emails);
     // These write through the root client, so they wait for the commit: a person
     // created above isn't visible to another connection until then.
     for (const e of deniedPromotions) {

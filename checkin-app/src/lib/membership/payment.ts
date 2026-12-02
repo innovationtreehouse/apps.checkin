@@ -2,8 +2,7 @@ import prisma from "@/lib/prisma";
 import { ServiceError } from "@checkin/component-kit";
 import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { emailHouseholdLeadsDecision } from "@/lib/emailOutbox";
-import { logBackendError, logger } from "@/lib/logger";
+import { deliverOutbox, enqueueToHouseholdLeads } from "@/lib/emailOutbox";
 import { notifyBoardPaidReject } from "@/lib/membership/boardAlerts";
 import { runClearanceStep } from "@/lib/membership/clearanceSteps";
 import { config, DEV_MOCK_MEMBERSHIP_VARIANT_ID } from "@/lib/config";
@@ -19,6 +18,7 @@ import { orgToday } from "@/lib/appSettings";
 import { householdHasDisputedCheck } from "@/lib/membership/checkStanding";
 import type { Prisma } from "@/generated/prisma/client";
 import { lockProcessRows } from "@/lib/lockOrder";
+import type { DbClient } from "@/lib/db-client";
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
 const settleModule = () => import("@/lib/membership/settleHouseholdBg");
@@ -168,6 +168,7 @@ async function settle(
     // An application's membership is fixed at its creation, so this unlocked read stays true.
     const ref = await prisma.orgMembershipProcess.findUnique({ where: { id: processId }, select: { orgMembershipId: true } });
     const today = await orgToday();
+    const emails: number[] = [];
     const result = await prisma.$transaction(async (tx) => {
         // Membership, then application: the order lib/lockOrder.ts states. The membership
         // lock keeps a deny from committing between the DENIED check and the payment write.
@@ -243,6 +244,7 @@ async function settle(
                     newData: { status: "BLOCKED", via: opts.via, paid: true, refundNeeded: true },
                 },
             });
+            emails.push(...await notifyBoardPaidReject(tx, processId));
             return { outcome: "paid_while_blocked" as const };
         }
 
@@ -297,6 +299,7 @@ async function settle(
         if (activating && process.kind === "INITIAL") {
             await clearNotRenewingInTx(tx, process.orgMembershipId, actor, `joining application #${processId} activated`);
         }
+        if (activating) emails.push(...await enqueueCongrats(tx, membership.householdId, process.kind === "INITIAL"));
         return activating
             ? { outcome: "active" as const, householdId: membership.householdId, isInitial: process.kind === "INITIAL" }
             : { outcome: "held" as const, ...(disputed ? { householdId: membership.householdId, disputed } : {}) };
@@ -304,9 +307,9 @@ async function settle(
 
     // Side effects outside the transaction: a slow/failed send must not roll back
     // the write, and only the call that actually recorded the change emits one.
+    await deliverOutbox(emails);
     if (result.outcome === "active" && "isInitial" in result) {
         const { householdId, isInitial } = result;
-        await afterActivationCommitted("congrats email", processId, householdId, () => sendCongrats(householdId, isInitial));
         // A brand-new (INITIAL) member just activated: open PERSON_BG for the
         // household's check-obligated adults, and the per-adult agreements. A failed
         // trigger becomes a stuck item on the Problems list.
@@ -324,27 +327,11 @@ async function settle(
             what: `Shopify membership payment (order ${opts.shopifyOrderId || "?"}) on application #${processId}`,
         });
     }
-    if (result.outcome === "paid_while_blocked") await notifyBoardPaidReject(processId);
     if ("disputed" in result && result.disputed && result.householdId !== undefined) {
         const { householdId } = result;
         await (await settleModule()).settleAfterEvent(householdId, "payment", {}, { processId });
     }
     return result;
-}
-
-/**
- * Runs a step whose failure must not change what the settlement reports: the payment
- * has committed, and a retry finds it already recorded, so a throw would only report a
- * saved payment as failed.
- */
-async function afterActivationCommitted(step: string, processId: number, householdId: number, run: () => Promise<unknown>): Promise<void> {
-    try {
-        await run();
-    } catch (error) {
-        const context = { processId, householdId };
-        logger.error(`activation ${step} failed:`, context, error);
-        await logBackendError(error, `activation ${step}`, context);
-    }
 }
 
 async function auditNoItem(tx: Prisma.TransactionClient, processId: number, status: "BLOCKED" | "PENDING_PAYMENT", shopifyOrderId?: string) {
@@ -406,10 +393,10 @@ export async function activateByProcessId(processId: number, shopifyOrderId: str
 }
 
 /**
- * Send the one "your membership is active" email to a household's leads. A
- * renewal gets thanked for renewing — welcoming a family that has been here for
- * years reads as if we don't know them.
+ * Writes the one "your membership is active" email to a household's leads through `db`,
+ * in the activation's transaction; returns the outbox ids. A renewal gets thanked for
+ * renewing — welcoming a family that has been here for years reads as if we don't know them.
  */
-export async function sendCongrats(householdId: number, isInitial: boolean) {
-    await emailHouseholdLeadsDecision(householdId, isInitial ? "membership.welcome" : "membership.renewed", { actionLink: config.baseUrl() });
+export async function enqueueCongrats(db: DbClient, householdId: number, isInitial: boolean): Promise<number[]> {
+    return enqueueToHouseholdLeads(db, householdId, isInitial ? "membership.welcome" : "membership.renewed", { actionLink: config.baseUrl() });
 }
