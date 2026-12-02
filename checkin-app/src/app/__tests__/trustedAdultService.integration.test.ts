@@ -389,7 +389,11 @@ describe('Trusted Adults service', () => {
         const r = await decideReview(ta.reviews[0].id, boardId, { decision: 'APPROVE', sharedNote: SHARED });
         await prisma.trustedAdultReview.update({ where: { id: r.id }, data: { reviewBy: new Date(Date.now() - 86400000) } });
 
-        sendEmail.mockRejectedValueOnce(new Error('smtp down'));
+        // Only this household's notice fails: another expired review in the database sends first.
+        sendEmail.mockImplementation(async (to: string) => {
+            if (to === `lead-${TAG}@ex.com`) throw new Error('smtp down');
+            return true;
+        });
         const started = new Date();
         try {
             const run = await runExpirySweep(new Date());
