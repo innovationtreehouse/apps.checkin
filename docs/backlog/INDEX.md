@@ -109,7 +109,7 @@ Rows cite issues, PRs and files on `main`. The July baseline's evidence branch n
 
 | id | item | origin | readiness | size | Workaround | src | GH |
 |----|------|--------|-----------|------|----|-----|-----|
-| FD3 | Donation entry — in-kind and hand-deposit intake exist (`/donations/in-kind`, `/income`). Remaining: the automatic donation-receipt email, unverified; check before building | PORT | VERIFY | M | ? | A,B | #1282 (open) |
+| FD3 | Donation entry — in-kind intake exists (`/donations/in-kind`). Remaining: cash/check intake, Shopify-donation intake, and the donation-receipt email (no template in `checkin-app/src/lib/email-templates/registry.ts`) | PORT | NEEDS-DESIGN | M | ? | A,B | #1282 (open) |
 | FD6 | **Team sponsorship intake** — a company sponsors a specific team, often by **check** (Q40): income-intake gap — record, receipt, and **allocate to that team/program**. The per-team allocation leg is net-new | CREATE | NEEDS-DESIGN | M | check goes to QB by hand, allocation in heads | owner | #1284 (open) |
 | FD7 | **Year-end giving statement** (Q75 — "decent idea"): annual per-donor tax summary of all donations that year | CREATE | NEEDS-DESIGN | S | hand-built letters | owner | #1285 (open) |
 
