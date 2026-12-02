@@ -17,8 +17,10 @@ export default function AdminTrustedAdultsPage() {
     const items = (!error && data?.trustedAdults) || [];
     // The server's conflict check against the viewer's own household, per link.
     const checked = useLoad<{ conflicts: { trustedAdultId: number; conflict: boolean }[] }>(ready ? "/api/safety/trusted-adults/conflicts" : null);
-    const conflictIds = new Set((checked.data?.conflicts ?? []).filter((c) => c.conflict).map((c) => c.trustedAdultId));
+    const conflictById = new Map((checked.data?.conflicts ?? []).map((c) => [c.trustedAdultId, c.conflict]));
     const conflictCheckFailed = checked.error != null;
+    // A link that joined the queue since the last check needs a fresh one, so both reload together.
+    const reloadQueue = async () => { await Promise.all([reload(), checked.reload()]); };
     const [busyId, setBusyId] = useState<number | null>(null);
     const [shared, setShared] = useState<Record<number, string>>({});
     // When a prior board note exists, force the board to pick "reuse" or "write new"
@@ -41,7 +43,7 @@ export default function AdminTrustedAdultsPage() {
             title: ta?.household?.name || `Household ${ta?.household?.id ?? ""}`.trim(),
         });
         // A 409 means the review moved on under the board; re-read so the card shows where it is now.
-        if (e instanceof HttpError && e.status === 409) await reload();
+        if (e instanceof HttpError && e.status === 409) await reloadQueue();
     };
 
     const decide = async (reviewId: number, decision: string, extra?: Record<string, unknown>) => {
@@ -52,7 +54,7 @@ export default function AdminTrustedAdultsPage() {
                 body: JSON.stringify({ reviewId, decision, ...extra }),
             });
             showSuccess(`Recorded: ${label(body.status)}.`);
-            await reload();
+            await reloadQueue();
             notifyNavRefresh();
         } catch (e) {
             await failed(reviewId, e);
@@ -69,7 +71,7 @@ export default function AdminTrustedAdultsPage() {
                 body: JSON.stringify({ reviewId, action, ...extra }),
             });
             // The re-read card shows the new status, so an override shows no success message.
-            await reload();
+            await reloadQueue();
             notifyNavRefresh();
         } catch (e) {
             await failed(reviewId, e);
@@ -108,7 +110,7 @@ export default function AdminTrustedAdultsPage() {
                     key={ta.id}
                     ta={ta}
                     user={user}
-                    serverConflict={conflictIds.has(ta.id)}
+                    serverConflict={conflictById.get(ta.id)}
                     conflictCheckFailed={conflictCheckFailed}
                     busyId={busyId}
                     shared={shared}

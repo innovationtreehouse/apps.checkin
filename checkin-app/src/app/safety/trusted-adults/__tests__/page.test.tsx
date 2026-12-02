@@ -34,10 +34,13 @@ const trustedAdults = [
   },
 ];
 
+// The server's conflict check has a row for the fixture link, and finds no conflict.
+const CHECKED = { "/api/safety/trusted-adults/conflicts": { conflicts: [{ trustedAdultId: 1, conflict: false }] } };
+
 describe("safety/trusted-adults page", () => {
   it("loads and renders the review queue", async () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
-    mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults } });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults } });
     renderWithProviders(<AdminTrustedAdultsPage />);
 
     expect(await screen.findByText("Guardian House")).toBeInTheDocument();
@@ -47,7 +50,7 @@ describe("safety/trusted-adults page", () => {
 
   it("shows the empty state with no pending reviews", async () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
-    mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults: [] } });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: [] } });
     renderWithProviders(<AdminTrustedAdultsPage />);
 
     expect(await screen.findByText("Nothing in the queue.")).toBeInTheDocument();
@@ -57,6 +60,7 @@ describe("safety/trusted-adults page", () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     const fetchMock = mockFetchJson({
       "/api/safety/trusted-adults/decision": { status: "APPROVED" },
+      ...CHECKED,
       "/api/safety/trusted-adults": { trustedAdults },
     });
     renderWithProviders(<AdminTrustedAdultsPage />);
@@ -91,6 +95,7 @@ describe("safety/trusted-adults page", () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     const fetchMock = mockFetchJson({
       "/api/safety/trusted-adults/decision": { status: "DENIED" },
+      ...CHECKED,
       "/api/safety/trusted-adults": { trustedAdults },
     });
     renderWithProviders(<AdminTrustedAdultsPage />);
@@ -150,7 +155,7 @@ describe("safety/trusted-adults page", () => {
         ],
       },
     ];
-    mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults: deniedThenWithdrawn } });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: deniedThenWithdrawn } });
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
     expect(screen.getByText("Previously denied")).toBeInTheDocument();
@@ -159,7 +164,7 @@ describe("safety/trusted-adults page", () => {
 
   const renderQueue = async (reviews: unknown[]) => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
-    mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults: [{ ...trustedAdults[0], reviews }] } });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: [{ ...trustedAdults[0], reviews }] } });
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
   };
@@ -193,7 +198,7 @@ describe("safety/trusted-adults page", () => {
 
   it("shows a refused decision in the lower right, titled with the household", async () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
-    mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults } });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults } });
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
 
@@ -212,7 +217,7 @@ describe("safety/trusted-adults page", () => {
 
   it("shows fixed text when a decision never answers, instead of nothing", async () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
-    mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults } });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults } });
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
 
@@ -229,7 +234,7 @@ describe("safety/trusted-adults page", () => {
 
   it("re-reads the queue when a decision finds the review has moved on", async () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
-    const list = mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults } });
+    const list = mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults } });
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
 
@@ -246,7 +251,9 @@ describe("safety/trusted-adults page", () => {
         expect.objectContaining({ color: "red", message: "This review has already been settled — reload the page." }),
       ),
     );
-    await waitFor(() => expect(fetchMock.mock.calls.filter((c) => !c[1]?.method)).toHaveLength(1));
+    // The queue and its conflict check reload together.
+    await waitFor(() => expect(fetchMock.mock.calls.filter((c) => !c[1]?.method).map(([url]) => String(url)).sort())
+      .toEqual(["/api/safety/trusted-adults", "/api/safety/trusted-adults/conflicts"]));
   });
 
   it("renders a shared note, lead names, review-by date, and disables actions on a conflict of interest", async () => {
@@ -258,7 +265,7 @@ describe("safety/trusted-adults page", () => {
       },
     ];
     setSession({ id: 1, isBoardMember: true, householdId: 1 }); // same householdId as ta.household.id -> conflict
-    mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults: conflicted } });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: conflicted } });
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
 
@@ -313,6 +320,19 @@ describe("safety/trusted-adults page", () => {
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
   });
 
+  it("keeps a card's actions disabled until the server has checked that link", async () => {
+    setSession({ id: 1, isBoardMember: true, householdId: 1 });
+    mockFetchJson({
+      "/api/safety/trusted-adults/conflicts": { conflicts: [] },
+      "/api/safety/trusted-adults": { trustedAdults },
+    });
+    renderWithProviders(<AdminTrustedAdultsPage />);
+    await screen.findByText("Guardian House");
+
+    expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Request info" })).toBeDisabled();
+  });
+
   it("warns on every card when the conflict check fails to load", async () => {
     const withEmail = [{ ...trustedAdults[0], trustedAdultEmail: "friend@example.com" }];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
@@ -324,6 +344,7 @@ describe("safety/trusted-adults page", () => {
     await screen.findByText("Guardian House");
 
     expect(await screen.findByText(/the check against your household didn't load/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
   });
 
   it("on a declined change over a live approval, offers Reset and Revoke approval", async () => {
@@ -337,7 +358,7 @@ describe("safety/trusted-adults page", () => {
       },
     ];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
-    mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults: declined } });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: declined } });
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
 
@@ -355,6 +376,7 @@ describe("safety/trusted-adults page", () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     const fetchMock = mockFetchJson({
       "/api/safety/trusted-adults/override": { status: "PENDING_BOARD_REVIEW" },
+      ...CHECKED,
       "/api/safety/trusted-adults": { trustedAdults: decided },
     });
     renderWithProviders(<AdminTrustedAdultsPage />);
@@ -395,7 +417,7 @@ describe("safety/trusted-adults page", () => {
   it("hides override actions for a revoked review, and shows an override failure message", async () => {
     const revoked = [{ ...trustedAdults[0], reviews: [{ ...trustedAdults[0].reviews[0], status: "REVOKED" }] }];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
-    mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults: revoked } });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: revoked } });
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
 
@@ -411,7 +433,7 @@ describe("safety/trusted-adults page", () => {
     const proposedName = kind === "MODIFIED" ? "Gary G." : null;
     const shown = [{ ...trustedAdults[0], reviews: [{ ...trustedAdults[0].reviews[0], status, kind, reviewBy, proposedName }] }];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
-    mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults: shown } });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: shown } });
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
 
@@ -426,7 +448,7 @@ describe("safety/trusted-adults page", () => {
       reviews: [{ ...trustedAdults[0].reviews[0], kind: "INITIAL", proposedName: "Gary G. Guardian", familyReply: "Weekdays only, 3 to 6." }],
     }];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
-    mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults: answered } });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: answered } });
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
 
@@ -438,7 +460,7 @@ describe("safety/trusted-adults page", () => {
   it("offers Reset on a denied review", async () => {
     const denied = [{ ...trustedAdults[0], reviews: [{ ...trustedAdults[0].reviews[0], status: "DENIED" }] }];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
-    mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults: denied } });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: denied } });
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
 
@@ -448,7 +470,7 @@ describe("safety/trusted-adults page", () => {
   it("shows an override failure message", async () => {
     const decided = [{ ...trustedAdults[0], reviews: [{ ...trustedAdults[0].reviews[0], status: "APPROVED" }] }];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
-    mockFetchJson({ "/api/safety/trusted-adults": { trustedAdults: decided } });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: decided } });
     renderWithProviders(<AdminTrustedAdultsPage />);
     await screen.findByText("Guardian House");
 

@@ -24,7 +24,8 @@ export function TrustedAdultCard({
 }: {
     ta: TrustedAdult;
     user: RequireRoleResult["user"];
-    serverConflict: boolean;
+    /** The server's conflict check for this link; undefined until it has one. */
+    serverConflict: boolean | undefined;
     conflictCheckFailed: boolean;
     busyId: number | null;
     shared: Record<number, string>;
@@ -73,7 +74,7 @@ export function TrustedAdultCard({
         email: ta.trustedAdultEmail,
         phone: ta.trustedAdultPhone,
     };
-    const isSelf = serverConflict || isTrustedAdultConflict({
+    const isSelf = serverConflict === true || isTrustedAdultConflict({
         actorParticipantId: user?.id,
         actorHouseholdId: user?.householdId,
         actorHouseholdContacts: [],
@@ -93,6 +94,8 @@ export function TrustedAdultCard({
     // ambiguous — reject just this submission, or the adult outright — so the
     // board gets both "Deny" (approval stands) and "Deny & Revoke".
     const hasLivePriorApproval = ta.reviews.some((r) => isAuthorizedApproval(r, new Date()));
+    // No decision until the server has checked this link against the viewer's household.
+    const unchecked = serverConflict === undefined;
     return (
         <Card withBorder radius="md" padding="md">
             <Group gap="xs">
@@ -150,6 +153,7 @@ export function TrustedAdultCard({
                     needsChoice={needsChoice}
                     sharedVal={sharedVal}
                     isSelf={isSelf}
+                    unchecked={unchecked}
                     hasLivePriorApproval={hasLivePriorApproval}
                     busyId={busyId}
                     setShared={setShared}
@@ -165,6 +169,7 @@ export function TrustedAdultCard({
                     status={status}
                     resettable={resettable}
                     isSelf={isSelf}
+                    unchecked={unchecked}
                     hasLivePriorApproval={hasLivePriorApproval}
                     busyId={busyId}
                     override={override}

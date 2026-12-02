@@ -24,6 +24,7 @@ class SelfGrantLeadError extends Error {
 }
 
 const OWN_HOUSEHOLD_LEAD = "You cannot make yourself or someone in your own household a lead — someone outside your household must.";
+const OWN_HOUSEHOLD_LEAD_REMOVAL = "Only a lead of your own household can remove one of its leads; your Board or sysadmin role applies to other households.";
 const LEAD_ATTEMPT: GrantAttempt = { table: "Person", attempted: { isHouseholdLead: true } };
 
 export const POST = withAuth(
@@ -154,7 +155,8 @@ export const DELETE = withAuth(
             const isPrivileged = actsFromOps(user, targetHouseholdId);
             const isLeadOfTarget = !!user?.isHouseholdLead && user.householdId === targetHouseholdId;
             if (!isPrivileged && !isLeadOfTarget) {
-                return apiError("Only household leads, board members, or sysadmins can remove leads", 403);
+                const staff = !!user?.isSysadmin || !!user?.isBoardMember;
+                return apiError(staff ? OWN_HOUSEHOLD_LEAD_REMOVAL : "Only household leads, board members, or sysadmins can remove leads", 403);
             }
 
             // Locked demote: refuses to drop the household's last lead, and

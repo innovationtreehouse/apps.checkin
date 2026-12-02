@@ -67,7 +67,9 @@ describe.each([
         ["a board member", { isBoardMember: true }],
     ])("refuses %s who is not a lead of their own household", async (_who, caller) => {
         setUp(caller, MY_HOUSEHOLD);
-        expect((await call(handler)).status).toBe(403);
+        const res = await call(handler);
+        expect(res.status).toBe(403);
+        expect((await res.json()).error).toMatch(/own household/);
         expect(write).not.toHaveBeenCalled();
     });
 

@@ -127,7 +127,7 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
                   {showsDetails && p.phone && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>{formatPhone(p.phone)}</Text>}
                   {showsDetails && p.allergies && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>Allergies: {p.allergies}</Text>}
                   {leadMissingPhone && <Badge color="red" variant="filled" mt="xs">Add a phone number</Badge>}
-                  {p.bgStatus?.status && <Badge color={BG_STATUS_BADGE[p.bgStatus.status].color} variant="light" mt="xs" style={{ whiteSpace: 'normal', height: 'auto' }}>{BG_STATUS_BADGE[p.bgStatus.status].label}</Badge>}
+                  {showsDetails && p.bgStatus?.status && <Badge color={BG_STATUS_BADGE[p.bgStatus.status].color} variant="light" mt="xs" style={{ whiteSpace: 'normal', height: 'auto' }}>{BG_STATUS_BADGE[p.bgStatus.status].label}</Badge>}
                   <Group gap="xs" mt="sm">
                     {householdMemberIsLead && <Badge color="grape" variant="light">Household Lead</Badge>}
                     {!householdMemberIsLead && isAdult && viewerIsLead && (
