@@ -61,12 +61,21 @@ async function makeApplicant(data: { status: 'PENDING_PAYMENT' | 'PENDING_BG_CLE
 
 const processOf = (id: number) => prisma.orgMembershipProcess.findUnique({ where: { id } });
 const membershipStatusOf = async (id: number) => (await prisma.orgMembership.findUnique({ where: { id } }))?.status;
-const emailed = (text: string) =>
-    (sendEmail as jest.Mock).mock.calls.some((args: unknown[]) => args.some((a) => typeof a === 'string' && a.includes(text)));
+// Decision emails go through the email outbox; the rest through the mocked sendEmail.
+let emailsSince = new Date();
+const startEmailWindow = () => {
+    (sendEmail as jest.Mock).mockClear();
+    emailsSince = new Date();
+};
+const emailed = async (text: string) =>
+    (sendEmail as jest.Mock).mock.calls.some((args: unknown[]) => args.some((a) => typeof a === 'string' && a.includes(text)))
+    || (await prisma.emailOutbox.count({ where: { createdAt: { gte: emailsSince }, OR: [{ subject: { contains: text } }, { html: { contains: text } }] } })) > 0;
 
 async function wipe() {
+    await prisma.emailOutbox.deleteMany({ where: { recipient: { contains: TAG } } });
     await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     await prisma.auditLog.deleteMany({ where: { tableName: 'ShopifyOrderReversal', newData: { path: ['shopifyOrderId'], string_starts_with: `${TAG}-` } } });
+    await prisma.orderReversal.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
     const ids = hhs.map((h) => h.id);
     if (ids.length) {
@@ -91,7 +100,7 @@ describe('a refunded order never activates', () => {
         revB = await makePerson('RevB', { isBackgroundCheckReviewer: true });
         board = await makePerson('Board', { isBoardMember: true });
     });
-    beforeEach(() => (sendEmail as jest.Mock).mockClear());
+    beforeEach(startEmailWindow);
     afterAll(async () => {
         await wipe();
         await restorePolicy();
@@ -116,7 +125,7 @@ describe('a refunded order never activates', () => {
         expect(await membershipStatusOf(orgMembershipId)).toBe('NONE');
         const ex = await prisma.paymentException.findFirst({ where: { kind: 'REVERSED_BEFORE_ACTIVATION', processId } });
         expect(ex?.severity).toBe('CRITICAL');
-        expect(emailed('Payment problem (REVERSED_BEFORE_ACTIVATION)')).toBe(true);
+        expect(await emailed('Payment problem (REVERSED_BEFORE_ACTIVATION)')).toBe(true);
     });
 
     it('path B: a refund on a paid application waiting on its check is CRITICAL, and the second approval does not activate', async () => {
@@ -126,7 +135,7 @@ describe('a refunded order never activates', () => {
         expect(await raiseReversalByOrderId(oid, 'REFUND', [], `${oid}-r1`)).toBe(true);
         const refund = await prisma.paymentException.findFirst({ where: { kind: 'REFUND', processId } });
         expect(refund?.severity).toBe('CRITICAL');
-        expect(emailed('Payment problem (REFUND)')).toBe(true);
+        expect(await emailed('Payment problem (REFUND)')).toBe(true);
 
         await attest(revA, reviewId, { result: 'APPROVE' });
         await attest(revB, reviewId, { result: 'APPROVE' });
@@ -307,7 +316,7 @@ describe('a refunded order never activates', () => {
             where: { kind: 'REFUND', processId },
             data: { status: 'RESOLVED', resolvedAt: new Date(), resolvedById: board, resolutionNote: 'noted' },
         });
-        (sendEmail as jest.Mock).mockClear();
+        startEmailWindow();
 
         await attest(revA, reviewId, { result: 'APPROVE' });
         await attest(revB, reviewId, { result: 'APPROVE' });
@@ -316,8 +325,8 @@ describe('a refunded order never activates', () => {
         expect(await membershipStatusOf(orgMembershipId)).toBe('NONE');
         expect(await prisma.paymentException.count({ where: { kind: 'REVERSED_BEFORE_ACTIVATION', processId, severity: 'CRITICAL' } })).toBe(1);
         // Neither the welcome nor the payment-open notice goes to the family.
-        expect(emailed('Welcome to the Treehouse')).toBe(false);
-        expect(emailed('you can now pay your membership dues')).toBe(false);
+        expect(await emailed('Welcome to the Treehouse')).toBe(false);
+        expect(await emailed('you can now pay your membership dues')).toBe(false);
     });
 
     it('a paid, blocked, refunded application whose rejector changes to approve holds at the second approval instead of activating', async () => {
@@ -352,7 +361,7 @@ describe('a refunded order never activates', () => {
         expect(proc?.bgClearedAt).toBeTruthy();
         expect(await membershipStatusOf(orgMembershipId)).toBe('NONE');
         expect(await prisma.paymentException.count({ where: { kind: 'REVERSED_BEFORE_ACTIVATION', processId, severity: 'CRITICAL' } })).toBe(1);
-        expect(emailed('Welcome to the Treehouse')).toBe(false);
+        expect(await emailed('Welcome to the Treehouse')).toBe(false);
     });
 
     it('a refund arriving while a payment holds the order waits for it, then finds the application', async () => {
@@ -410,6 +419,9 @@ describe('a refunded order never activates', () => {
         }
         const rows = await prisma.auditLog.findMany({ where: { tableName: 'ShopifyOrderReversal', newData: { path: ['shopifyOrderId'], equals: oid } } });
         expect(rows).toHaveLength(1);
+        const ledger = await prisma.orderReversal.findMany({ where: { shopifyOrderId: oid } });
+        expect(ledger).toHaveLength(1);
+        expect(rows[0].newData).toMatchObject({ kind: ledger[0].kind });
     });
 
     it('an unrefunded order still activates, on either path', async () => {

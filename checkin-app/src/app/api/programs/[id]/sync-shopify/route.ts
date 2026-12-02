@@ -61,7 +61,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
             return apiError("Program checkout is already configured (or the program is free).", 400);
         }
         if (!basePriceCents || basePriceCents <= 0) {
-            return apiError("Set a full (non-member) price before syncing to Shopify; the member price is never sent to the store.", 400);
+            return apiError("Set a full price before syncing to Shopify; the Treehouse Member price is never sent to the store.", 400);
         }
 
         // An ended sale or program never goes back on sale: its public item is created hidden, with no stock.

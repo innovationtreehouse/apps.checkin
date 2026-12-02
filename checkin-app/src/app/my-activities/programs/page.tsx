@@ -14,7 +14,7 @@ type UserProgram = {
   programId: number;
   personId: number;
   // Absent unless the viewer may see payment status (lib/programs/paymentVisibility).
-  status?: 'PENDING' | 'ACTIVE';
+  status?: 'RESERVED' | 'PENDING' | 'ACTIVE';
   isPaymentPlanRequested?: boolean;
   person: { id: number; name: string | null };
   program: {
@@ -25,11 +25,13 @@ type UserProgram = {
   };
 };
 
-// Payment pill: only a still-owed enrollment shows one — either the household's to
+// Payment pill: a reservation, or a still-owed enrollment — either the household's to
 // pay (theme-primary, actionable) or waiting on finance to approve a payment plan
 // (gray, not actionable — don't imply it's settled). The API sends no status to a
-// viewer who may not see it, so youth and non-lead members get no pill.
+// viewer who may not see it, so youth and non-lead members get no pill. A reservation
+// owes nothing until the family confirms it.
 function paymentPill(status: string | undefined, planRequested: boolean | undefined) {
+  if (status === 'RESERVED') return <Badge color="gray" variant="light">Reserved, not yet confirmed</Badge>;
   if (status !== 'PENDING') return null;
   return planRequested
     ? <Badge color="gray" variant="filled">Awaiting finance approval</Badge>
@@ -84,7 +86,7 @@ export default function MyProgramsDashboard() {
             <Card key={`${program.id}-${personId}`} withBorder radius="md" padding="lg">
               <Group gap="xs" mb="sm">
                 {showMembers && (
-                  <Badge variant="light">{person.name ?? 'Member'}</Badge>
+                  <Badge variant="light">{person.name ?? 'Household member'}</Badge>
                 )}
                 {paymentPill(enrollStatus, isPaymentPlanRequested)}
               </Group>

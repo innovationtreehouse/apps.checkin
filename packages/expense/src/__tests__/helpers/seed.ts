@@ -110,13 +110,13 @@ export async function seedLineItem(
 export async function seedApproval(
   expenseId: string,
   lineItemId: number,
-  opts?: { ownerId?: number | null; status?: string; decidedByUserId?: number },
+  opts?: { budgetOwnerId?: number | null; status?: string; decidedByUserId?: number },
 ): Promise<number> {
   const row = await db.lineItemOwnerApproval.create({
     data: {
       expenseId,
       lineItemId,
-      ownerId: opts?.ownerId ?? null,
+      budgetOwnerId: opts?.budgetOwnerId ?? null,
       status: opts?.status ?? "pending",
       decidedByUserId: opts?.decidedByUserId ?? null,
     },
@@ -154,13 +154,13 @@ export async function seedAccountMapping(opts: {
 export async function seedPartOwner(opts: {
   orgId?: string;
   gtin13: string;
-  ownerId: number;
+  budgetOwnerId: number;
 }): Promise<void> {
   await db.partOwnerMap.create({
     data: {
       orgId: opts.orgId ?? ORG,
       gtin13: opts.gtin13,
-      ownerId: opts.ownerId,
+      budgetOwnerId: opts.budgetOwnerId,
     },
   });
 }

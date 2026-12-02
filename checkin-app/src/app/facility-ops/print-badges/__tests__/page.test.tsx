@@ -613,7 +613,7 @@ describe("facility-ops/print-badges page", () => {
       return { ok: true, status: 200, ...jsonBody({ people: isRoster ? johnRoster : johns }) } as Response;
     }) as unknown as typeof fetch;
     renderWithProviders(<PrintBadgesPage />);
-    expect(await screen.findByText("Couldn't load active member roster")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load active Treehouse Member roster")).toBeInTheDocument();
     expect(screen.queryByText("Couldn't load membership years")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
@@ -623,7 +623,7 @@ describe("facility-ops/print-badges page", () => {
     rosterFails = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Generate Badge (2)" })).toBeEnabled());
-    expect(screen.queryByText("Couldn't load active member roster")).not.toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load active Treehouse Member roster")).not.toBeInTheDocument();
   });
 });
 

@@ -33,7 +33,7 @@ export function AssignHouseholdModal({
             Members: {participant.household.householdMembers
               .filter((p) => p.id !== participant.id)
               .map((p) => p.name || p.email)
-              .join(', ') || 'No other members'}
+              .join(', ') || 'No other household members'}
           </Text>
         </Paper>
       )}

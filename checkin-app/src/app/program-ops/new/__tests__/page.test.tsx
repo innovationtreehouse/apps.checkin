@@ -77,9 +77,9 @@ describe("CreateProgramPage", () => {
 
     fireEvent.click(screen.getByLabelText("This is a free program"));
     fireEvent.change(screen.getByLabelText("Treehouse Member Price ($)"), { target: { value: "100" } });
-    fireEvent.change(screen.getByLabelText("Non-Member Price ($)"), { target: { value: "20" } });
+    fireEvent.change(screen.getByLabelText("Full Price ($)"), { target: { value: "20" } });
 
-    expect(screen.getByText(/Member price is higher than non-member price/)).toBeInTheDocument();
+    expect(screen.getByText(/Treehouse Member price is higher than full price/)).toBeInTheDocument();
   });
 
   it("defaults max participants to 50 and disables submit when it is cleared", async () => {
@@ -160,8 +160,8 @@ describe("CreateProgramPage", () => {
             publiclyVisible: false,
             minAge: 10,
             maxAge: 18,
-            memberPrice: null,
-            nonMemberPrice: null,
+            orgMemberPrice: null,
+            nonOrgMemberPrice: null,
             maxParticipants: 50,
             leadMentorId: 7,
           }),
@@ -171,7 +171,7 @@ describe("CreateProgramPage", () => {
     expect(router.push).toHaveBeenCalledWith("/program-ops/programs/42");
   });
 
-  it("reveals 'Show to non-members' only for a members-only program and sends publiclyVisible", async () => {
+  it("reveals 'Show to everyone' only for a members-only program and sends publiclyVisible", async () => {
     setSession({ id: 1, isBoardMember: true });
     const fetchMock = mockFetchJson({
       "/api/people/search": { people: [mentor] },
@@ -185,9 +185,9 @@ describe("CreateProgramPage", () => {
     fireEvent.change(screen.getByLabelText("End Date", { exact: false }), { target: { value: "2026-06-15" } });
 
     // Hidden until the program is members-only.
-    expect(screen.queryByLabelText("Show to non-members")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Show to everyone")).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Treehouse Members-Only Program"));
-    fireEvent.click(screen.getByLabelText("Show to non-members"));
+    fireEvent.click(screen.getByLabelText("Show to everyone"));
 
     fireEvent.click(screen.getByRole("button", { name: "Create Program" }));
 

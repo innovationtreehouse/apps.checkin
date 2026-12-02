@@ -18,7 +18,7 @@ describeDb("drop the program-approver seat", () => {
   it("deletes every PROGRAM_APPROVER sign-off and keeps the other seats and the audit rows", async () => {
     const id = await seedExpense({ state: "qb_pending" });
     const li = await seedLineItem(id);
-    await seedApproval(id, li, { ownerId: 100, status: "approved", decidedByUserId: 2 });
+    await seedApproval(id, li, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
     await db.expenseLineSignoff.createMany({
       data: [["SUBMITTER", 1], ["PROGRAM_APPROVER", 2], ["TREASURER", 3]].map(([seat, signerUserId]) => ({ expenseId: id, lineItemId: li, seat: seat as string, signerUserId: signerUserId as number })),
     });

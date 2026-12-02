@@ -27,7 +27,7 @@ function envelope(ev: Ev, id = nextId++) {
 }
 
 const provisional = (gtin: string) => db.provisionalItemMap.findFirst({ where: { orgId: ORG, provisionalGtin13: gtin } });
-const ownerOf = async (gtin: string) => (await db.partOwnerMap.findFirst({ where: { orgId: ORG, gtin13: gtin } }))?.ownerId ?? null;
+const ownerOf = async (gtin: string) => (await db.partOwnerMap.findFirst({ where: { orgId: ORG, gtin13: gtin } }))?.budgetOwnerId ?? null;
 const track = (gtin: string) => db.provisionalItemMap.create({ data: { orgId: ORG, provisionalGtin13: gtin } });
 
 describe("S5 consumer — envelope guard", () => {
@@ -39,7 +39,7 @@ describe("S5 consumer — envelope guard", () => {
 describeDb("S5 consumer — fixtures", () => {
   it("provisional_approved remaps the row and carries the bucket onto the real GTIN", async () => {
     await track(approved.provisionalGtin13);
-    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: approved.provisionalGtin13, ownerId: 42 } });
+    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: approved.provisionalGtin13, budgetOwnerId: 42 } });
 
     expect(await consumeCatalogEvent(envelope(approved))).toBe("processed");
 
@@ -218,10 +218,10 @@ describeDb("S5 consumer — first-run replay", () => {
     const verdicts = [approved, { ...mapped, provisionalGtin13: "0009999900022" }, { ...rejected, provisionalGtin13: "0009999900039" }];
     const history = [...verdicts.map((v, i) => envelope(v, i + 1)), envelope(itemRef, 4)];
     for (const v of verdicts) await track(v.provisionalGtin13);
-    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: approved.provisionalGtin13, ownerId: 42 } });
+    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: approved.provisionalGtin13, budgetOwnerId: 42 } });
     for (const ev of history) await consumeCatalogEvent(ev);
     // A manager reassigned the real item's bucket after the verdict; a replay must keep that.
-    await db.partOwnerMap.updateMany({ where: { orgId: ORG, gtin13: approved.realGtin13! }, data: { ownerId: 100 } });
+    await db.partOwnerMap.updateMany({ where: { orgId: ORG, gtin13: approved.realGtin13! }, data: { budgetOwnerId: 100 } });
     const snapshot = async () => ({
       provisionals: await db.provisionalItemMap.findMany({ orderBy: { id: "asc" } }),
       owners: await db.partOwnerMap.findMany({ orderBy: { gtin13: "asc" } }),

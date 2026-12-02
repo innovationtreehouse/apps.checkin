@@ -13,7 +13,15 @@
  *     goes to PENDING_BG_CLEARANCE and is handed to the household settle.
  */
 import { setZohoEnvelope, findProcessByEnvelope, getOrCreateContractSigningUrl, advanceExternalIfComplete, markContractSigned, pickUpMissedSignature, raiseDeniedClosedSignature, resetSigning, ExternalError } from '@/lib/membership/external';
+import { createHash } from 'node:crypto';
 import { SIGN_FIELDS } from '@/lib/membership/contract/signFields';
+import { currentAgreementVersion as currentAgreementVersionFn } from '@/lib/membership/agreementVersions';
+
+const currentAgreementVersion = jest.mocked(currentAgreementVersionFn);
+const MEMBERSHIP_8 = {
+    id: 1, document: 'MEMBERSHIP' as const, version: 8, s3Key: 'agreements/membership/8.pdf', sha256: 'a'.repeat(64), byteSize: 1, pageCount: 1,
+    minimumVersion: 7, resignTiming: null, adoptedAt: new Date(), adoptedById: 1, note: null,
+};
 
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
@@ -69,8 +77,10 @@ jest.mock('@/lib/membership/contract/zohoProvider', () => ({
 
 jest.mock('@/lib/membership/contract/agreementDocument', () => {
     const actual = jest.requireActual('@/lib/membership/contract/agreementDocument');
-    return { ...actual, loadAgreementPdf: jest.fn(), stampWatermark: jest.fn() };
+    return { ...actual, loadCurrentAgreementVersion: jest.fn(), stampWatermark: jest.fn() };
 });
+
+jest.mock('@/lib/membership/agreementVersions', () => ({ currentAgreementVersion: jest.fn() }));
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const prisma = require('@/lib/prisma').default;
@@ -79,7 +89,7 @@ const { config } = require('@/lib/config');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { zohoSign } = require('@/lib/membership/contract/zohoProvider');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { loadAgreementPdf, stampWatermark, AgreementUnavailableError } = require('@/lib/membership/contract/agreementDocument');
+const { loadCurrentAgreementVersion, stampWatermark, AgreementUnavailableError } = require('@/lib/membership/contract/agreementDocument');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { notifyReviewers, applyVolunteerFamilyStatus } = require('@/lib/membership/review');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -106,6 +116,7 @@ beforeEach(() => {
     config.isProd.mockReturnValue(false);
     config.baseUrl.mockReturnValue('https://checkin.example.org');
     prisma.$transaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma));
+    currentAgreementVersion.mockResolvedValue(MEMBERSHIP_8);
 });
 
 describe('setZohoEnvelope', () => {
@@ -399,8 +410,11 @@ describe('getOrCreateContractSigningUrl', () => {
         await expect(getOrCreateContractSigningUrl(1)).rejects.toMatchObject({ code: 'no_household' });
     });
 
-    it('not_lead when the caller is not a household lead and not a sysadmin', async () => {
-        prisma.person.findUnique.mockResolvedValue({ ...leadUser, isHouseholdLead: false });
+    it.each([
+        ['a member', false],
+        ['a sysadmin', true],
+    ])('not_lead when the caller is %s who is not a household lead', async (_label, isSysadmin) => {
+        prisma.person.findUnique.mockResolvedValue({ ...leadUser, isHouseholdLead: false, isSysadmin });
         prisma.orgMembershipProcess.findFirst.mockResolvedValue(null); // no PERSON_AGREEMENT of their own
         await expect(getOrCreateContractSigningUrl(1)).rejects.toMatchObject({ code: 'not_lead' });
     });
@@ -458,7 +472,7 @@ describe('getOrCreateContractSigningUrl', () => {
         );
     });
 
-    it('mock mode: skips loadAgreementPdf/stampWatermark and creates + submits + embeds', async () => {
+    it('mock mode: skips loadCurrentAgreementVersion/stampWatermark and creates + submits + embeds', async () => {
         prisma.person.findUnique.mockResolvedValue(leadUser);
         zohoSign.getAccessToken.mockResolvedValue('token-1');
         zohoSign.createRequest.mockResolvedValue({ requestId: 'req-1', actionId: 'act-1', documentId: 'doc-1' });
@@ -468,7 +482,7 @@ describe('getOrCreateContractSigningUrl', () => {
 
         const url = await getOrCreateContractSigningUrl(1);
 
-        expect(loadAgreementPdf).not.toHaveBeenCalled();
+        expect(loadCurrentAgreementVersion).not.toHaveBeenCalled();
         expect(stampWatermark).not.toHaveBeenCalled();
         expect(zohoSign.createRequest).toHaveBeenCalledTimes(1);
         expect(zohoSign.submitRequest).toHaveBeenCalledTimes(1);
@@ -484,10 +498,52 @@ describe('getOrCreateContractSigningUrl', () => {
         });
         expect(prisma.orgMembershipProcess.updateMany).toHaveBeenNthCalledWith(2, {
             where: { id: 20, zohoSignerPersonId: 1, zohoClaimedAt: expect.any(Date) },
-            data: { zohoEnvelopeId: 'req-1', zohoActionId: 'act-1' },
+            // The mock sends no PDF: the current version, no fingerprint.
+            data: { zohoEnvelopeId: 'req-1', zohoActionId: 'act-1', agreementVersion: 8, agreementSha256: null, signatureSource: 'MOCK' },
         });
+        expect(currentAgreementVersion).toHaveBeenCalledWith(prisma, 'MEMBERSHIP');
         expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
         expect(url).toBe('https://sign.example/embed');
+    });
+
+    it('mock mode with no adopted version leaves the row\'s version alone', async () => {
+        prisma.person.findUnique.mockResolvedValue(leadUser);
+        currentAgreementVersion.mockResolvedValue(null);
+        zohoSign.getAccessToken.mockResolvedValue('token-1');
+        zohoSign.createRequest.mockResolvedValue({ requestId: 'req-1', actionId: 'act-1', documentId: 'doc-1' });
+        zohoSign.submitRequest.mockResolvedValue(undefined);
+        zohoSign.getEmbeddedSignUrl.mockResolvedValue('https://sign.example/embed');
+        prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+
+        await getOrCreateContractSigningUrl(1);
+
+        expect(prisma.orgMembershipProcess.updateMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+            data: { zohoEnvelopeId: 'req-1', zohoActionId: 'act-1', agreementSha256: null, signatureSource: 'MOCK' },
+        }));
+    });
+
+    it('real Zoho: sends the current version\'s file and records its number and the fingerprint of the bytes sent', async () => {
+        config.zohoMockActive.mockReturnValue(false);
+        config.isProd.mockReturnValue(true);
+        prisma.person.findUnique.mockResolvedValue(leadUser);
+        const pdf = Buffer.from('version-8-bytes');
+        loadCurrentAgreementVersion.mockResolvedValue({ pdf, version: 8, lastPageNo: 1, pageWidth: 612, pageHeight: 792 });
+        zohoSign.getAccessToken.mockResolvedValue('token-1');
+        zohoSign.createRequest.mockResolvedValue({ requestId: 'req-1', actionId: 'act-1', documentId: 'doc-1' });
+        zohoSign.submitRequest.mockResolvedValue(undefined);
+        zohoSign.getEmbeddedSignUrl.mockResolvedValue('https://sign.example/embed');
+        prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+
+        await getOrCreateContractSigningUrl(1);
+
+        expect(loadCurrentAgreementVersion).toHaveBeenCalledWith('MEMBERSHIP');
+        expect(stampWatermark).not.toHaveBeenCalled();
+        expect(zohoSign.createRequest).toHaveBeenCalledWith(expect.objectContaining({ pdf }));
+        const sent = { agreementVersion: 8, agreementSha256: createHash('sha256').update(pdf).digest('hex'), signatureSource: 'ZOHO' };
+        expect(prisma.orgMembershipProcess.updateMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+            data: { zohoEnvelopeId: 'req-1', zohoActionId: 'act-1', ...sent },
+        }));
+        expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ newData: expect.objectContaining(sent) }) });
     });
 
     it('already claimed ids → skips create/submit and goes straight to the embed URL', async () => {
@@ -593,7 +649,7 @@ describe('getOrCreateContractSigningUrl', () => {
         config.zohoMockActive.mockReturnValue(false);
         prisma.person.findUnique.mockResolvedValue(leadUser);
         zohoSign.getAccessToken.mockResolvedValue('token-1');
-        loadAgreementPdf.mockRejectedValue(new AgreementUnavailableError('no pdf yet'));
+        loadCurrentAgreementVersion.mockRejectedValue(new AgreementUnavailableError('no pdf yet'));
         prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 }); // wins the claim, then releases it
 
         await expect(getOrCreateContractSigningUrl(1)).rejects.toMatchObject({ code: 'agreement_unavailable' });
@@ -613,7 +669,7 @@ describe('getOrCreateContractSigningUrl', () => {
             zohoSign.getAccessToken.mockResolvedValue('token-1');
             const rawPdf = Buffer.from('raw-agreement');
             const watermarkedPdf = Buffer.from('watermarked-agreement');
-            loadAgreementPdf.mockResolvedValue({ pdf: rawPdf, lastPageNo: 1, pageWidth: 1, pageHeight: 1 });
+            loadCurrentAgreementVersion.mockResolvedValue({ pdf: rawPdf, version: 8, lastPageNo: 1, pageWidth: 1, pageHeight: 1 });
             stampWatermark.mockResolvedValue(watermarkedPdf);
             zohoSign.createRequest.mockResolvedValue({ requestId: 'req-stg', actionId: 'act-stg', documentId: 'doc-stg' });
             zohoSign.submitRequest.mockResolvedValue(undefined);
@@ -629,6 +685,10 @@ describe('getOrCreateContractSigningUrl', () => {
                     requestName: expect.stringContaining('[DEV TEST — NOT BINDING] '),
                 }),
             );
+            // The fingerprint is of the watermarked bytes Zoho received, not the stored file.
+            expect(prisma.orgMembershipProcess.updateMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+                data: expect.objectContaining({ agreementSha256: createHash('sha256').update(watermarkedPdf).digest('hex') }),
+            }));
         } finally {
             if (prevStaging === undefined) delete process.env.CHECKIN_ENV;
             else process.env.CHECKIN_ENV = prevStaging;
@@ -778,17 +838,18 @@ describe('markContractSigned', () => {
     });
 
     // The request's addressee may never have signed; the record must not name them.
-    it('a board-recorded signature clears the signer; a Zoho one keeps it', async () => {
+    it('a board-recorded signature clears the signer and records the current version; a Zoho one keeps both', async () => {
         prisma.$transaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma));
         prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
         prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: 20, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', zohoSignerPersonId: 2 });
 
         await markContractSigned(20, 9, true);
         expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-            data: { contractSignedAt: expect.any(Date), zohoSignerPersonId: null },
+            data: { contractSignedAt: expect.any(Date), zohoSignerPersonId: null, signatureSource: 'BOARD_RECORDED', agreementSha256: null, agreementVersion: 8 },
         }));
+        expect(currentAgreementVersion).toHaveBeenCalledWith(prisma, 'MEMBERSHIP');
         expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({
-            newData: { contractSignedAt: true, zohoSignerPersonId: null },
+            newData: { contractSignedAt: true, zohoSignerPersonId: null, signatureSource: 'BOARD_RECORDED', agreementSha256: null, agreementVersion: 8 },
         }) });
 
         prisma.orgMembershipProcess.updateMany.mockClear();

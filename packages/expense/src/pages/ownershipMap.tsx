@@ -8,7 +8,7 @@ import { CatalogNamesUnavailable, CatalogPicker, LoadError, NO_CATALOG_NAMES, Pa
 interface PartOwner {
   id: number;
   gtin13: string;
-  ownerId: number;
+  budgetOwnerId: number;
 }
 
 interface CatalogItem {
@@ -52,7 +52,7 @@ export default function OwnershipMapPage() {
                   {label ?? formatGtinDisplay(p.gtin13)}
                   {label && <Text size="xs" c="dimmed">{formatGtinDisplay(p.gtin13)}</Text>}
                 </Table.Td>
-                <Table.Td>{nameOf.get(p.ownerId) ?? `#${p.ownerId}`}</Table.Td>
+                <Table.Td>{nameOf.get(p.budgetOwnerId) ?? `#${p.budgetOwnerId}`}</Table.Td>
               </Table.Tr>
             );
           })}
@@ -65,7 +65,7 @@ export default function OwnershipMapPage() {
           <Select label="Bucket" data={options} value={owner} onChange={setOwner} searchable />
           <Button
             disabled={!gtin13 || !owner}
-            onClick={async () => { if (await send("/ownership-map", "PUT", { gtin13, ownerId: Number(owner) }, "Mapping saved")) { setGtin13(null); map.reload(); } }}
+            onClick={async () => { if (await send("/ownership-map", "PUT", { gtin13, budgetOwnerId: Number(owner) }, "Mapping saved")) { setGtin13(null); map.reload(); } }}
           >Save</Button>
         </Group>
       )}

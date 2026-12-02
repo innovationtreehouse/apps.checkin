@@ -20,7 +20,7 @@ import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/membership/positionCheck', () => ({ ...jest.requireActual('@/lib/membership/positionCheck'), emailAfterAssignment: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn().mockResolvedValue(undefined), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const TAG = 'program-copy-test';
@@ -128,7 +128,7 @@ describe('copying a program', () => {
     });
 
     it('copies the form, the announce opt-in and the volunteers, and nothing of the old run', async () => {
-        const res = await copy({ memberPrice: '175', acknowledgeCheck: true });
+        const res = await copy({ orgMemberPrice: '175', acknowledgeCheck: true });
         expect(res.status).toBe(200);
         const { program, copyNotice } = await res.json();
         expect(copyNotice).toMatch(/1 core volunteer was copied as a plain volunteer/);

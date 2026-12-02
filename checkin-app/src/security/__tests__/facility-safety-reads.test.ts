@@ -79,9 +79,9 @@ describe('GET /api/facility/trends', () => {
     const bucket = {
         label: 'November 2026',
         periodStart: '2026-11-01T05:00:00.000Z',
-        uniqueVolunteers: 4,
+        uniqueNotEnrolled: 4,
         uniqueParticipants: 9,
-        totalVolunteerHours: 12.5,
+        totalNotEnrolledHours: 12.5,
         totalParticipantHours: 30,
         structuredHours: 28,
         unstructuredHours: 14.5,
@@ -119,6 +119,18 @@ describe('GET /api/facility/trends', () => {
 
     it('refuses a kiosk', async () => {
         expect(await admitsKiosk(TRENDS)).toBe(false);
+    });
+
+    it('drops the not-enrolled counts under their old names', async () => {
+        const { res } = await call(TRENDS, { isOperations: true }, {
+            FacilityTrends: { ...trends, buckets: [{ ...bucket, uniqueVolunteers: 4, totalVolunteerHours: 12.5 }] },
+        });
+        expect(await res.json()).toEqual(trends);
+    });
+
+    it('keeps each not-enrolled count internal', () => {
+        expect(tierOf('FacilityTrendBucket', 'uniqueNotEnrolled')).toBe('internal');
+        expect(tierOf('FacilityTrendBucket', 'totalNotEnrolledHours')).toBe('internal');
     });
 
     it('drops a person id a bucket does not declare', async () => {

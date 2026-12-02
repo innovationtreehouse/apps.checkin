@@ -438,6 +438,14 @@ jobs:
           KIOSK_IMAGE_REF: ${{ env.KIOSK_IMAGE }}@${{ steps.build.outputs.digest }}
         run: deploy/kiosk-flow.sh e2e
 
+      # The OIDC session lasts an hour and the job can outlast it; the ECR Public
+      # login from the start of the job lasts twelve.
+      - name: Refresh AWS credentials for the tag move
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::639595353568:role/kiosk-publish
+          aws-region: us-east-1
+
       - name: Tag the image
         env:
           DIGEST: ${{ steps.build.outputs.digest }}

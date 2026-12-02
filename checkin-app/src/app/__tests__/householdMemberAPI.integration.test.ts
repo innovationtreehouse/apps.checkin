@@ -69,7 +69,7 @@ describe('Household Member API Integration Tests', () => {
         testMemberId = memberUser.id;
 
         const nonLeadUser = await prisma.person.create({
-            data: { email: 'nonlead-member-api-test@example.com', name: 'Non-Lead Adult', householdId: household.id }
+            data: { email: 'nonlead-member-api-test@example.com', name: 'Non-Lead Adult', isDeclaredAdult: true, householdId: household.id }
         });
         testNonLeadId = nonLeadUser.id;
 
@@ -112,7 +112,7 @@ describe('Household Member API Integration Tests', () => {
 
              const req = new Request('http://localhost:4000/api/household/member', {
                  method: 'PATCH',
-                 body: JSON.stringify({ participantId: testMemberId, name: 'Changed' })
+                 body: JSON.stringify({ personId: testMemberId, name: 'Changed' })
              });
              const res = await PATCH(req as unknown as import("next/server").NextRequest);
              expect(res.status).toBe(401);
@@ -137,7 +137,7 @@ describe('Household Member API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/member', {
                 method: 'PATCH',
-                body: JSON.stringify({ participantId: testMemberId, name: 'Changed' })
+                body: JSON.stringify({ personId: testMemberId, name: 'Changed' })
             });
 
             const res = await PATCH(req as unknown as import("next/server").NextRequest);
@@ -151,7 +151,7 @@ describe('Household Member API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/member', {
                 method: 'PATCH',
-                body: JSON.stringify({ participantId: testOtherMemberId, name: 'Stolen' })
+                body: JSON.stringify({ personId: testOtherMemberId, name: 'Stolen' })
             });
 
             const res = await PATCH(req as unknown as import("next/server").NextRequest);
@@ -167,7 +167,7 @@ describe('Household Member API Integration Tests', () => {
             const req = new Request('http://localhost:4000/api/household/member', {
                 method: 'PATCH',
                 body: JSON.stringify({ 
-                    participantId: testMemberId, 
+                    personId: testMemberId, 
                     name: 'Updated Child', 
                     email: 'updated-child@example.com',
                     dob: newDob,
@@ -201,7 +201,7 @@ describe('Household Member API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/member', {
                 method: 'PATCH',
-                body: JSON.stringify({ participantId: testMemberId, name: '   ' })
+                body: JSON.stringify({ personId: testMemberId, name: '   ' })
             });
 
             const res = await PATCH(req as unknown as import("next/server").NextRequest);
@@ -216,7 +216,7 @@ describe('Household Member API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/member', {
                 method: 'PATCH',
-                body: JSON.stringify({ participantId: testMemberId, email: '', phone: '' })
+                body: JSON.stringify({ personId: testMemberId, email: '', phone: '' })
             });
 
             const res = await PATCH(req as unknown as import("next/server").NextRequest);
@@ -233,7 +233,7 @@ describe('Household Member API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/member', {
                 method: 'PATCH',
-                body: JSON.stringify({ participantId: testMemberId, dob: '' })
+                body: JSON.stringify({ personId: testMemberId, dob: '' })
             });
 
             const res = await PATCH(req as unknown as import("next/server").NextRequest);
@@ -255,7 +255,7 @@ describe('Household Member API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/member', {
                 method: 'PATCH',
-                body: JSON.stringify({ participantId: testMemberId, dob })
+                body: JSON.stringify({ personId: testMemberId, dob })
             });
 
             const res = await PATCH(req as unknown as import("next/server").NextRequest);
@@ -277,7 +277,7 @@ describe('Household Member API Integration Tests', () => {
              const req = new Request('http://localhost:4000/api/household/member', {
                  method: 'PATCH',
                  body: JSON.stringify({ 
-                     participantId: testNonLeadId, 
+                     personId: testNonLeadId, 
                      isLead: true
                  })
              });
@@ -299,7 +299,7 @@ describe('Household Member API Integration Tests', () => {
              const req = new Request('http://localhost:4000/api/household/member', {
                  method: 'PATCH',
                  body: JSON.stringify({ 
-                     participantId: testNonLeadId, 
+                     personId: testNonLeadId, 
                      isLead: false
                  })
              });
@@ -321,7 +321,7 @@ describe('Household Member API Integration Tests', () => {
              const req = new Request('http://localhost:4000/api/household/member', {
                  method: 'PATCH',
                  body: JSON.stringify({ 
-                     participantId: testLeadId, 
+                     personId: testLeadId, 
                      isLead: false
                  })
              });

@@ -22,6 +22,7 @@ import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
 import { emailList } from "@/lib/emailRecipients";
 import { visitSubject } from "@/lib/visit/scope";
 import { correctCloseTime } from "@/lib/attendance/close";
+import { logBackendError } from "@/lib/logger";
 import { PATCH, DELETE } from "@/app/api/attendance/manual/[id]/route";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
@@ -29,6 +30,10 @@ jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/verify-kiosk", () => ({
     getKioskPublicKeys: jest.fn().mockReturnValue([]),
     verifyKioskSignature: jest.fn().mockReturnValue({ ok: false }),
+}));
+jest.mock("@/lib/logger", () => ({
+    ...jest.requireActual("@/lib/logger"),
+    logBackendError: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock("@/lib/emailRecipients", () => ({ emailList: jest.fn().mockResolvedValue(true) }));
 // Scope resolution is exercised in lib/visit/__tests__/scope.test.ts; here the
@@ -100,6 +105,16 @@ beforeEach(() => {
 });
 
 describe("PATCH /api/attendance/manual/[id]", () => {
+    it("500s an unexpected fault with a single ErrorLog write", async () => {
+        visitFindUnique.mockResolvedValue(baseVisit);
+        tx.visit.update.mockRejectedValue(new Error("db down"));
+        const quiet = jest.spyOn(console, "error").mockImplementation(() => {});
+        const res = await PATCH(req("PATCH", { arrivedAt: "2026-07-20T14:05:00Z" }), ctx as never);
+        expect(res.status).toBe(500);
+        expect(logBackendError).toHaveBeenCalledTimes(1);
+        quiet.mockRestore();
+    });
+
     it("401s an unauthenticated caller", async () => {
         mockSession.mockResolvedValue(null);
         const res = await PATCH(req("PATCH", { arrivedAt: new Date().toISOString() }), ctx as never);
@@ -295,6 +310,16 @@ describe("PATCH /api/attendance/manual/[id]", () => {
 });
 
 describe("DELETE /api/attendance/manual/[id]", () => {
+    it("500s an unexpected fault with a single ErrorLog write", async () => {
+        visitFindUnique.mockResolvedValue({ ...baseVisit });
+        tx.visit.updateMany.mockRejectedValue(new Error("db down"));
+        const quiet = jest.spyOn(console, "error").mockImplementation(() => {});
+        const res = await DELETE(req("DELETE"), ctx as never);
+        expect(res.status).toBe(500);
+        expect(logBackendError).toHaveBeenCalledTimes(1);
+        quiet.mockRestore();
+    });
+
     it("tombstones (update, never delete) and always flags to the board", async () => {
         visitFindUnique.mockResolvedValue(baseVisit);
         const res = await DELETE(req("DELETE"), ctx as never);
@@ -440,26 +465,24 @@ describe("household-lead correction of a member's visit", () => {
         }
     });
 
-    // A sysadmin who is NOT a household lead, correcting a visit
-    // in their own household. canManage is true via the sysadmin override in
-    // householdLeadship, so led_households resolves and the times ship — even
-    // though no householdLead claim rides the session. The roster agrees with the
-    // write authz here.
-    it("keeps the times for a sysadmin who is not a household lead", async () => {
+    // A sysadmin has no lead rights in their own household: the write may land,
+    // but led_households does not resolve, so the times stay stripped.
+    it("strips the times for a sysadmin who is not a household lead", async () => {
         personFindUnique.mockResolvedValue({ isKeyholder: false, householdId: HOUSEHOLD_ID, isHouseholdLead: false, isSysadmin: true });
-        personFindMany.mockResolvedValue([{ id: OWN_ID }, { id: MEMBER_ID }]);
 
         const res = await PATCH(req("PATCH", { arrivedAt: "2026-07-20T14:05:00Z" }), ctx as never);
         expect(res.status).toBe(200);
         const { visit } = await res.json();
-        expect(visit.arrivedAt).toBe("2026-07-20T14:05:00.000Z");
+
+        expect(visit).not.toHaveProperty("arrivedAt");
+        expect(visit).not.toHaveProperty("departedAt");
+        expect(visit.personId).toBe(MEMBER_ID);
     });
 
-    // The empty-set invariant: led_households is gated on the DB leadership
-    // predicate (householdLeadship → canManage), so a caller the DB credits as
-    // neither a lead nor a sysadmin gets the empty roster and the times must NOT
-    // ship — even where some other signal let the write through.
-    it("strips the times when the DB credits the caller as neither lead nor sysadmin", async () => {
+    // The empty-set invariant: led_households is gated on the DB lead flag, so a
+    // caller the DB does not credit as a lead gets the empty roster and the times
+    // must NOT ship, even where some other signal let the write through.
+    it("strips the times when the DB does not credit the caller as a lead", async () => {
         personFindUnique.mockResolvedValue({ isKeyholder: false, householdId: HOUSEHOLD_ID, isHouseholdLead: false, isSysadmin: false });
 
         const res = await PATCH(req("PATCH", { arrivedAt: "2026-07-20T14:05:00Z" }), ctx as never);

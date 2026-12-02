@@ -7,7 +7,8 @@
  * FacilityTrends / FacilityTrendBucket — GET /api/facility/trends: the
  * selected `period` and per-period attendance aggregates (`buckets`, plus one
  * `totals` bucket). Counts and hours only, no person or visit row, all
- * `internal`: the trends are a staff report.
+ * `internal`: the trends are a staff report. `uniqueNotEnrolled` and
+ * `totalNotEnrolledHours` count visitors not enrolled in a program.
  *
  * SafetyContactSheet — GET /api/safety/emergency-contacts: the `households`
  * list and the kiosk `building` link.
@@ -43,9 +44,9 @@ export const classifications = {
   FacilityTrendBucket: {
     label: "internal",
     periodStart: "internal",
-    uniqueVolunteers: "internal",
+    uniqueNotEnrolled: "internal",
     uniqueParticipants: "internal",
-    totalVolunteerHours: "internal",
+    totalNotEnrolledHours: "internal",
     totalParticipantHours: "internal",
     structuredHours: "internal",
     unstructuredHours: "internal",

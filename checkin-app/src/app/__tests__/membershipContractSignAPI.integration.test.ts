@@ -15,7 +15,7 @@ import * as zoho from '@/lib/membership/contract/zohoClient';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/membership/contract/agreementDocument', () => ({
     ...jest.requireActual('@/lib/membership/contract/agreementDocument'),
-    loadAgreementPdf: jest.fn().mockResolvedValue({ pdf: Buffer.from('%PDF-1.4'), lastPageNo: 0, pageWidth: 612, pageHeight: 792 }),
+    loadCurrentAgreementVersion: jest.fn().mockResolvedValue({ pdf: Buffer.from('%PDF-1.4'), version: 7, lastPageNo: 0, pageWidth: 612, pageHeight: 792 }),
     // Dev watermark step re-parses the stub PDF (not a real PDF) → passthrough so it doesn't crash.
     stampWatermark: jest.fn(async (pdf) => pdf),
 }));
@@ -33,9 +33,9 @@ jest.mock('@/lib/membership/contract/zohoClient', () => ({
 import { POST as SIGN } from '@/app/api/membership/contract/sign/route';
 import { POST as BOARD_EXTERNAL } from '@/app/api/membership-ops/applications/external/route';
 import { GET as HOUSEHOLD_GET } from '@/app/api/membership-ops/households/route';
-// loadAgreementPdf is the jest.fn from the mock above; AgreementUnavailableError is
+// loadCurrentAgreementVersion is the jest.fn from the mock above; AgreementUnavailableError is
 // the real class (requireActual spread) so `instanceof` in external.ts matches.
-import { loadAgreementPdf, AgreementUnavailableError } from '@/lib/membership/contract/agreementDocument';
+import { loadCurrentAgreementVersion, AgreementUnavailableError } from '@/lib/membership/contract/agreementDocument';
 
 const TAG = 'contract-sign-test';
 
@@ -208,8 +208,8 @@ describe('POST /api/membership/contract/sign', () => {
         expect(p?.zohoEnvelopeId).toBe('REQ-1');
     });
 
-    it('lets a isSysadmin who is NOT a household lead sign (isSysadmin bypass)', async () => {
-        // Household whose lead is someone else; the signer is a isSysadmin member, not a lead.
+    it('refuses a sysadmin who is not a lead of their household', async () => {
+        // Household whose lead is someone else; the signer is a sysadmin member, not a lead.
         const hh = await prisma.household.create({ data: { name: `HH isSysadmin ${TAG}` } });
         const otherLead = await prisma.person.create({ data: { email: `otherlead-${TAG}@example.com`, name: 'Other Lead', householdId: hh.id } });
         await prisma.person.update({ where: { id: otherLead.id }, data: { isHouseholdLead: true } });
@@ -217,10 +217,10 @@ describe('POST /api/membership/contract/sign', () => {
         const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
 
-        asUser(isSysadmin.id); // session isSysadmin flag is irrelevant; the service reads the DB row
+        asUser(isSysadmin.id);
         const res = await SIGN(signReq());
-        expect(res.status).toBe(200);
-        expect(zoho.createRequest).toHaveBeenCalledTimes(1); // passed the not_lead gate
+        expect(res.status).toBe(403);
+        expect(zoho.createRequest).not.toHaveBeenCalled();
     });
 
     it('503s (agreement_unavailable) when the agreement PDF cannot be loaded', async () => {
@@ -232,7 +232,7 @@ describe('POST /api/membership/contract/sign', () => {
         const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
 
-        (loadAgreementPdf as jest.Mock).mockRejectedValueOnce(new AgreementUnavailableError('not ready'));
+        (loadCurrentAgreementVersion as jest.Mock).mockRejectedValueOnce(new AgreementUnavailableError('not ready'));
 
         asUser(lead.id);
         const res = await SIGN(signReq());

@@ -10,17 +10,17 @@ import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, seedOrgSettings, ORG, seedSubmitterSeat } from "../helpers/seed";
 import { setReimbursee, signLine, signoffStatus } from "../../services/signoffService";
-import { approveLine, approveLines, assignOwner, financeAssign, raiseException, rejectException, resolveUnknown } from "../../services/approvalService";
+import { approveLine, approveLines, assignOwner, financeAssign, raiseException, rejectException } from "../../services/approvalService";
 
 const LEADER = principal(2);
 const FINANCE = principal(3, { isFinance: true });
 const BOARD = principal(5, { isBoard: true });
 const STRANGER = principal(9);
 
-async function lineInApproval(ownerId: number | null = 100, status = "pending") {
-  const id = await seedExpense({ state: ownerId === null ? "assign_ownership" : "owner_approval" });
+async function lineInApproval(budgetOwnerId: number | null = 100, status = "pending") {
+  const id = await seedExpense({ state: budgetOwnerId === null ? "assign_ownership" : "owner_approval" });
   const li = await seedLineItem(id, { gtin13: "0000000000017" });
-  return { id, li, approvalId: await seedApproval(id, li, { ownerId, status }) };
+  return { id, li, approvalId: await seedApproval(id, li, { budgetOwnerId, status }) };
 }
 const approval = (id: number) => db.lineItemOwnerApproval.findFirst({ where: { id } });
 const state = async (id: string) => (await db.expense.findFirst({ where: { id } }))!.state;
@@ -66,7 +66,7 @@ describeDb("the reimbursee is known before the approval", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3], board: [5] }) });
     const id = await seedExpense({ state: "owner_approval", needsReimbursement: true });
     const li = await seedLineItem(id);
-    const approvalId = await seedApproval(id, li, { ownerId: 100 });
+    const approvalId = await seedApproval(id, li, { budgetOwnerId: 100 });
 
     await expect(approveLine(LEADER, id, approvalId)).rejects.toMatchObject({ status: 409 });
     await expect(approveLine(BOARD, id, approvalId, "leader away")).rejects.toMatchObject({ status: 409 });
@@ -116,7 +116,7 @@ describeDb("the approval takes the seat's refusals", () => {
   async function twoLines() {
     const id = await seedExpense({ state: "owner_approval" });
     const [a, b] = [await seedLineItem(id), await seedLineItem(id)];
-    return { id, a, b, approvalA: await seedApproval(id, a, { ownerId: 100 }), approvalB: await seedApproval(id, b, { ownerId: 100 }) };
+    return { id, a, b, approvalA: await seedApproval(id, a, { budgetOwnerId: 100 }), approvalB: await seedApproval(id, b, { budgetOwnerId: 100 }) };
   }
 
   it("an approver whose household already holds a seat on the expense is refused", async () => {
@@ -143,13 +143,13 @@ describeDb("the approval takes the seat's refusals", () => {
 });
 
 /** An expense in owner approval with one pending line per bucket, numbered from 1. */
-async function linesInApproval(ownerIds: number[]) {
+async function linesInApproval(budgetOwnerIds: number[]) {
   const id = await seedExpense({ state: "owner_approval" });
   const approvalIds: number[] = [];
-  for (const [i, ownerId] of ownerIds.entries()) {
+  for (const [i, budgetOwnerId] of budgetOwnerIds.entries()) {
     const li = await seedLineItem(id);
     await db.expenseLineItem.update({ where: { id: li }, data: { lineNumber: i + 1 } });
-    approvalIds.push(await seedApproval(id, li, { ownerId }));
+    approvalIds.push(await seedApproval(id, li, { budgetOwnerId }));
   }
   return { id, approvalIds };
 }
@@ -244,7 +244,7 @@ describeDb("approveLines (Approve All)", () => {
     const id = await seedExpense({ state: "owner_approval", needsReimbursement: true });
     const [a, b] = [await seedLineItem(id), await seedLineItem(id)];
     await db.expenseLineItem.update({ where: { id: b }, data: { lineNumber: 2 } });
-    const approvalIds = [await seedApproval(id, a, { ownerId: 100 }), await seedApproval(id, b, { ownerId: 100 })];
+    const approvalIds = [await seedApproval(id, a, { budgetOwnerId: 100 }), await seedApproval(id, b, { budgetOwnerId: 100 })];
     await setReimbursee(ORG, id, { personId: 1 }, FINANCE);
     await seedSubmitterSeat(a, 1);
 
@@ -284,7 +284,7 @@ describeDb("exceptions", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2], 101: [4] } }) });
     const { id, approvalId } = await lineInApproval(100, "exception_raised");
     await financeAssign(FINANCE, id, approvalId, 101);
-    expect(await approval(approvalId)).toMatchObject({ status: "finance_assigned", ownerId: 101 });
+    expect(await approval(approvalId)).toMatchObject({ status: "finance_assigned", budgetOwnerId: 101 });
     expect(await state(id)).toBe("owner_approval");
 
     await expect(approveLine(LEADER, id, approvalId)).rejects.toMatchObject({ status: 403 });
@@ -303,7 +303,7 @@ describeDb("the exception loop and a final bucket", () => {
     await financeAssign(FINANCE, id, approvalId, 101);
 
     await raiseException(NEW_APPROVER, id, approvalId, "not ours either");
-    expect(await approval(approvalId)).toMatchObject({ status: "exception_raised", ownerId: 101 });
+    expect(await approval(approvalId)).toMatchObject({ status: "exception_raised", budgetOwnerId: 101 });
     await financeAssign(FINANCE, id, approvalId, 100);
     await approveLine(LEADER, id, approvalId);
     expect(await state(id)).toBe("qb_pending");
@@ -319,7 +319,7 @@ describeDb("the exception loop and a final bucket", () => {
 
     await financeAssign(FINANCE, id, approvalId, 101, true, " Grant 12 pays for robotics kits ");
 
-    expect(await approval(approvalId)).toMatchObject({ status: "finance_assigned", ownerId: 101, bucketFinal: true, notes: "Grant 12 pays for robotics kits" });
+    expect(await approval(approvalId)).toMatchObject({ status: "finance_assigned", budgetOwnerId: 101, bucketFinal: true, notes: "Grant 12 pays for robotics kits" });
     const audit = await db.expenseAuditLog.findMany({ where: { expenseId: id, action: "bucket_made_final" } });
     expect(audit).toHaveLength(1);
     expect(audit[0]).toMatchObject({ userId: 3, valueAfter: "101", notes: "Grant 12 pays for robotics kits" });
@@ -357,8 +357,8 @@ describeDb("assignOwner", () => {
 
     await assignOwner(FINANCE, a.id, a.approvalId, 100, true);
 
-    expect(await approval(b.approvalId)).toMatchObject({ ownerId: 100, status: "pending" });
-    expect((await db.partOwnerMap.findFirst({ where: { orgId: ORG, gtin13: "0000000000017" } }))?.ownerId).toBe(100);
+    expect(await approval(b.approvalId)).toMatchObject({ budgetOwnerId: 100, status: "pending" });
+    expect((await db.partOwnerMap.findFirst({ where: { orgId: ORG, gtin13: "0000000000017" } }))?.budgetOwnerId).toBe(100);
     expect(await state(a.id)).toBe("owner_approval");
     expect(await state(b.id)).toBe("owner_approval");
   });
@@ -367,15 +367,15 @@ describeDb("assignOwner", () => {
     const part = await lineInApproval(null);
     const pizzaId = await seedExpense({ state: "assign_ownership" });
     const pizza = await seedLineItem(pizzaId, { gtin13: "0000000000017", nonInventory: true });
-    const pizzaApproval = await seedApproval(pizzaId, pizza, { ownerId: null, status: "pending" });
+    const pizzaApproval = await seedApproval(pizzaId, pizza, { budgetOwnerId: null, status: "pending" });
 
     await assignOwner(FINANCE, part.id, part.approvalId, 100, true);
-    expect(await approval(pizzaApproval)).toMatchObject({ ownerId: null });
+    expect(await approval(pizzaApproval)).toMatchObject({ budgetOwnerId: null });
 
     await db.partOwnerMap.deleteMany({ where: { orgId: ORG } });
     await assignOwner(FINANCE, pizzaId, pizzaApproval, 100, true);
     expect(await db.partOwnerMap.count({ where: { orgId: ORG } })).toBe(0);
-    expect(await approval(pizzaApproval)).toMatchObject({ ownerId: 100 });
+    expect(await approval(pizzaApproval)).toMatchObject({ budgetOwnerId: 100 });
   });
 
   it("a card charge assigned an org-level bucket is approved by the system, with no Board approval", async () => {
@@ -384,7 +384,7 @@ describeDb("assignOwner", () => {
 
     await assignOwner(FINANCE, id, approvalId, 7);
 
-    expect(await approval(approvalId)).toMatchObject({ ownerId: 7, status: "approved", decidedByUserId: null });
+    expect(await approval(approvalId)).toMatchObject({ budgetOwnerId: 7, status: "approved", decidedByUserId: null });
     expect(await state(id)).toBe("qb_pending");
   });
 
@@ -397,13 +397,13 @@ describeDb("assignOwner", () => {
     const { id, approvalId } = await lineInApproval(100);
     await db.expense.update({ where: { id }, data: { state: "assign_ownership" } });
     await expect(assignOwner(FINANCE, id, approvalId, 101)).rejects.toMatchObject({ status: 400 });
-    expect(await approval(approvalId)).toMatchObject({ ownerId: 100, status: "pending" });
+    expect(await approval(approvalId)).toMatchObject({ budgetOwnerId: 100, status: "pending" });
   });
 
   it("refuses an ownerless line that is not pending", async () => {
-    const { id, approvalId } = await lineInApproval(null, "unknown");
+    const { id, approvalId } = await lineInApproval(null, "approved");
     await expect(assignOwner(FINANCE, id, approvalId, 100)).rejects.toMatchObject({ status: 400 });
-    expect(await approval(approvalId)).toMatchObject({ ownerId: null, status: "unknown" });
+    expect(await approval(approvalId)).toMatchObject({ budgetOwnerId: null, status: "approved" });
   });
 });
 
@@ -461,7 +461,7 @@ describeDb("racing decisions", () => {
 
     expect([first.status, second.status].sort()).toEqual(["fulfilled", "rejected"]);
     expect(rejection(first, second)).toMatchObject({ status: 409 });
-    expect((await approval(approvalId))!.ownerId).toBe(first.status === "fulfilled" ? 100 : 101);
+    expect((await approval(approvalId))!.budgetOwnerId).toBe(first.status === "fulfilled" ? 100 : 101);
     expect((await db.expenseLineSignoff.findMany({ where: { lineItemId: li } })).map((s) => s.seat)).toEqual(["SUBMITTER"]);
   });
 });
@@ -532,44 +532,33 @@ describeDb("a conflicted FINANCE holder chooses a line's bucket; an independent 
     await assignOwner(HOUSEMATE_FINANCE, id, approvalId, 100);
 
     const paid = await seedExpense({ state: "assign_ownership", needsReimbursement: true, reimburseePersonId: 8 });
-    const paidApproval = await seedApproval(paid, await seedLineItem(paid), { ownerId: null });
+    const paidApproval = await seedApproval(paid, await seedLineItem(paid), { budgetOwnerId: null });
     await assignOwner(REIMBURSEE_FINANCE, paid, paidApproval, 100);
 
-    expect(await approval(approvalId)).toMatchObject({ ownerId: 100, status: "pending" });
-    expect(await approval(paidApproval)).toMatchObject({ ownerId: 100, status: "pending" });
+    expect(await approval(approvalId)).toMatchObject({ budgetOwnerId: 100, status: "pending" });
+    expect(await approval(paidApproval)).toMatchObject({ budgetOwnerId: 100, status: "pending" });
     expect(await state(id)).toBe("owner_approval");
     await expect(approveLine(HOUSEMATE_FINANCE, id, approvalId)).rejects.toMatchObject({ status: 403 });
     await approveLine(LEADER, id, approvalId);
     expect(await approval(approvalId)).toMatchObject({ status: "approved", decidedByUserId: 2 });
   });
 
-  it("resolving an unknown line's bucket leaves it pending for its approver", async () => {
-    bindPorts({ signoff: directory({ approvers: { 100: [2] } }) });
-    const { id, approvalId } = await lineInApproval(null, "unknown");
-    await resolveUnknown(SUBMITTER_FINANCE, id, approvalId, 100);
-    expect(await approval(approvalId)).toMatchObject({ ownerId: 100, status: "pending", decidedByUserId: 1 });
-    expect(await state(id)).toBe("owner_approval");
-    await expect(approveLine(SUBMITTER_FINANCE, id, approvalId)).rejects.toMatchObject({ status: 403 });
-    await approveLine(LEADER, id, approvalId);
-    expect((await approval(approvalId))!.status).toBe("approved");
-  });
-
   it("a permanent mapping assigns a sibling line on an expense the caller is conflicted on", async () => {
     bindPorts({ signoff: directory({ households: [[1, 6]] }) });
     const target = await seedExpense({ state: "assign_ownership", submitterId: 4 });
-    const targetApproval = await seedApproval(target, await seedLineItem(target, { gtin13: "0000000000017" }), { ownerId: null });
+    const targetApproval = await seedApproval(target, await seedLineItem(target, { gtin13: "0000000000017" }), { budgetOwnerId: null });
     const household = await lineInApproval(null);
 
     await assignOwner(HOUSEMATE_FINANCE, target, targetApproval, 100, true);
 
-    expect(await approval(household.approvalId)).toMatchObject({ ownerId: 100, status: "pending" });
+    expect(await approval(household.approvalId)).toMatchObject({ budgetOwnerId: 100, status: "pending" });
   });
 
   it("settling an exception without making it final takes no Board seat", async () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2], 101: [4] }, finance: [1, 3], board: [5] }) });
     const { id, approvalId } = await lineInApproval(100, "exception_raised");
     await financeAssign(SUBMITTER_FINANCE, id, approvalId, 101);
-    expect(await approval(approvalId)).toMatchObject({ status: "finance_assigned", ownerId: 101, bucketFinal: false });
+    expect(await approval(approvalId)).toMatchObject({ status: "finance_assigned", budgetOwnerId: 101, bucketFinal: false });
 
     await approveLine(principal(4), id, approvalId);
     expect(await missing(id)).toEqual(["TREASURER"]);

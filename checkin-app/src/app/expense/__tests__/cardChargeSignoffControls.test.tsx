@@ -36,11 +36,11 @@ function load(roles: { isFinance?: boolean; isBoard?: boolean }, opts: { missing
     "/expenses/e1": {
       id: "e1", vendorName: "Acme", receiptDate: null, receiptTotalCents: 60000, currency: "USD", state: "qb_pending",
       needsReimbursement: false, reimburseePersonId: null, backfill: false,
-      lineItems: [{ id: 1, lineNumber: 1, description: "Laser tube", partNumber: null, quantity: 1, totalPriceCents: 60000, isCapital: false, depreciationYears: null, capitalOwnerId: null }],
+      lineItems: [{ id: 1, lineNumber: 1, description: "Laser tube", partNumber: null, quantity: 1, totalPriceCents: 60000, isCapital: false, depreciationYears: null, capitalBudgetOwnerId: null }],
       approvals: [],
       ...opts.expense,
     },
-    "/expenses/e1/line-item-approvals": [{ id: 10, lineItemId: 1, ownerId: 3, status: "approved" }],
+    "/expenses/e1/line-item-approvals": [{ id: 10, lineItemId: 1, budgetOwnerId: 3, status: "approved" }],
     "/expenses/e1/signoffs": [{
       lineItemId: 1, filled: ["SUBMITTER", "TREASURER"], missing: opts.missing ?? ["BOARD"], blocked: [], actions: [], awaiting: [],
       mayRecordBoardAuthorization: opts.mayRecord ?? false,

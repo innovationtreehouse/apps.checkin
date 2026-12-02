@@ -8,6 +8,7 @@ import { PageLoader } from "@/components/ui/PageLoader";
 import { useProgramEnrollment } from './useProgramEnrollment';
 import ProgramDetailsCard from './ProgramDetailsCard';
 import EnrollmentPicker from './EnrollmentPicker';
+import { NO_ADULT_LEAD_REFUSAL } from '@/lib/household/adultLead';
 
 export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -51,6 +52,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
       name: p.personId === user?.id ? (p.person?.name || 'You') : (p.person?.name || 'Household member'),
       // Only a household lead receives status (lib/programs/paymentVisibility).
       unpaid: p.status === 'PENDING',
+      reserved: p.status === 'RESERVED',
     }));
   const hasPrice = !!(program.orgMemberPriceCents || program.nonOrgMemberPriceCents);
   // Only a known adult is shown a payment obligation, action, or status — their
@@ -113,7 +115,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
             `reason` reinforces this at checkout time, so it isn't repeated here. */}
         {program.viewerIsMember === true && program.viewerMemberPricingEligible === false && (
           <Alert color="yellow" variant="light" mb="lg">
-            Your membership ends before this program finishes, so member pricing doesn&apos;t apply — renew your membership first to enroll at the member price.
+            Your membership ends before this program finishes, so the Treehouse Member price doesn&apos;t apply — renew your membership first to enroll at the Treehouse Member price.
           </Alert>
         )}
 
@@ -122,7 +124,9 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
         <Center mt="xl">
           {!showEnrollmentSelection ? (
             <Group justify="center" wrap="wrap">
-              {session ? (
+              {session && program.viewerHasAdultLead === false && !ageUnknown ? (
+                <Text c="dimmed" ta="center">{NO_ADULT_LEAD_REFUSAL}</Text>
+              ) : session ? (
                 <Button size="md" onClick={startEnrollmentProcess} disabled={(isClosed && !canResume && !ageUnknown) || viewerIsYouth}>
                   {/* A payment-pending household reads "Continue enrollment" — the
                       button resumes their checkout (see the pending picker state),

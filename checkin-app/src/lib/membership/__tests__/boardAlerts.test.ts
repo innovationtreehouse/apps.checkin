@@ -2,17 +2,17 @@
  * @jest-environment node
  */
 import prisma from '@/lib/prisma';
-import { emailList } from '@/lib/emailRecipients';
+import { emailListDecision } from '@/lib/emailOutbox';
 import { logger } from '@/lib/logger';
 import { notifyBoardCheckRejected, notifyBoardOfYouthLeads } from '@/lib/membership/boardAlerts';
 
 jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { orgMembershipProcess: { findUnique: jest.fn() }, person: { findMany: jest.fn() } } }));
-jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn().mockResolvedValue(true) }));
+jest.mock('@/lib/emailOutbox', () => ({ emailListDecision: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
 
 const findReview = prisma.orgMembershipProcess.findUnique as jest.Mock;
 const findPeople = prisma.person.findMany as jest.Mock;
-const email = jest.mocked(emailList);
+const email = jest.mocked(emailListDecision);
 const yearsAgo = (n: number) => new Date(Date.UTC(new Date().getUTCFullYear() - n, 0, 1));
 
 beforeEach(() => jest.clearAllMocks());

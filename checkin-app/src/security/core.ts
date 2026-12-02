@@ -37,7 +37,8 @@
  *                             row-scoped model missing its scope key fails
  *                             closed and does NOT hold it (see scopesHeld)
  *   scope = 'their_own' | 'their_households' | 'led_households'
- *           | 'their_program_participants' | 'all_current_visitors' — per-row
+ *           | 'their_program_participants' | 'their_administered_participants'
+ *           | 'their_administered_households' | 'all_current_visitors' — per-row
  *                             predicates evaluated by the handler against a
  *                             prefetched CallerContext.
  *
@@ -80,6 +81,12 @@ const SCOPES = [
     // Caller leads/core-vols a program that a child of this row's household is
     // enrolled in (used for Trusted Adult pickup notes).
     'their_program_households',
+    // Caller is an administrator of a program the row belongs to, or that this
+    // person is enrolled in. Distinct from their_program_participants so an
+    // administrator gains no leader or core-volunteer grant.
+    'their_administered_participants',
+    // A household lead of a participant in a program the caller administers.
+    'their_administered_households',
     // Caller is a isKeyholder (global — front-desk staff). Unconditional per-row.
     'keyholders',
     'all_current_visitors',
@@ -118,6 +125,8 @@ export const ROLES = [
     // The caller, or someone in the caller's household, is enrolled in program
     // params.id. Read from the DB (CallerContext.programsEnrolledIn).
     'programEnrolledHousehold',
+    // The caller administers program params.id (a ProgramAdministrator row).
+    'programAdministrator',
 ] as const;
 
 export type Role = (typeof ROLES)[number];
@@ -191,10 +200,19 @@ export type Authorize =
     // predicate because 'certifier' is not a Person role boolean.
     | 'certifier'
     | 'program-lead-mentor'
-    // A program's roster staff: its lead mentor, admins, or FINANCE (who enrolls
-    // places paid outside the store). Program-scoped like 'program-lead-mentor'.
+    // A program's roster staff: its lead mentor, its administrators, admins, or
+    // FINANCE (who enrolls places paid outside the store). Program-scoped like
+    // 'program-lead-mentor'.
     | 'program-roster-staff'
     | 'program-core-volunteer'
+    // Who may reserve and unreserve places on program params.id: its lead mentor,
+    // its administrators, sysadmin or board.
+    | 'program-reservation-staff'
+    // The person params.personId, if an adult, or a lead of their household, read
+    // from the database. No sysadmin or board admit.
+    | 'person-or-household-lead'
+    // A lead of the caller's household, read from the session claim. No sysadmin
+    // or board admit.
     | 'household-lead'
     | 'household-member'
     // A lead of the caller's own household, read from the database. No sysadmin
@@ -236,8 +254,9 @@ export type OrderedViewEntry = readonly [Role, readonly Token[]];
 export const OUTSIDE_RECORD_NAMES = ['QuickBooks.Transaction', 'Benevity.Disbursement'] as const;
 
 /**
- * A declared record id: a field of the row, a nested path (`members[].id`, or `dismissed[]`
- * for a list of ids), several fields joined into one id, or a path param.
+ * A declared record id: a field of the row, a nested path (`members[].id`, `dismissed[]`
+ * for a list of ids, or `process.id` for one nested row), several fields joined into one
+ * id, or a path param.
  */
 export type FinanceViewId = string | readonly string[] | { readonly param: string };
 
@@ -331,6 +350,10 @@ export interface CtxNeeds {
     householdMembers: boolean;
     /** programsEnrolledIn (the programEnrolledHousehold role) */
     enrolledPrograms: boolean;
+    /** programsAdministered, participantIdsInAdministeredPrograms */
+    administeredPrograms: boolean;
+    /** householdIdsInAdministeredPrograms (implies administeredPrograms) */
+    administeredHouseholds: boolean;
 }
 
 export const ALL_CTX_NEEDS: CtxNeeds = Object.freeze({
@@ -341,6 +364,8 @@ export const ALL_CTX_NEEDS: CtxNeeds = Object.freeze({
     ledHouseholdMembers: true,
     householdMembers: true,
     enrolledPrograms: true,
+    administeredPrograms: true,
+    administeredHouseholds: true,
 });
 
 function scopeNeeds(scope: Scope): Partial<CtxNeeds> {
@@ -361,6 +386,10 @@ function scopeNeeds(scope: Scope): Partial<CtxNeeds> {
             return { programs: true, programEvents: true };
         case 'their_program_households':
             return { programs: true, programHouseholds: true };
+        case 'their_administered_participants':
+            return { administeredPrograms: true };
+        case 'their_administered_households':
+            return { administeredPrograms: true, administeredHouseholds: true };
         case 'all_current_visitors':
             return { activeVisitors: true };
         default:
@@ -390,6 +419,8 @@ function roleNeeds(role: Role): Partial<CtxNeeds> {
             return { programs: true };
         case 'programEnrolledHousehold':
             return { enrolledPrograms: true };
+        case 'programAdministrator':
+            return { administeredPrograms: true };
         default:
             return assertNever(role);
     }
@@ -413,12 +444,15 @@ function authorizeNeeds(authorize: Authorize): Partial<CtxNeeds> {
         case 'household-lead':
         case 'household-member':
         case 'household-lead-only':
+        case 'person-or-household-lead':
         case 'kiosk':
             return {};
         case 'program-lead-mentor':
-        case 'program-roster-staff':
         case 'program-core-volunteer':
             return { programs: true };
+        case 'program-roster-staff':
+        case 'program-reservation-staff':
+            return { programs: true, administeredPrograms: true };
         default:
             return assertNever(authorize);
     }
@@ -441,6 +475,8 @@ export function deriveCtxNeeds(
         ledHouseholdMembers: false,
         householdMembers: (spec.returns ?? []).some(model => HOUSEHOLD_OWNED_FINANCE_MODELS.has(model)),
         enrolledPrograms: false,
+        administeredPrograms: false,
+        administeredHouseholds: false,
     };
     Object.assign(needs, authorizeNeeds(spec.authorize));
     for (const [role, tokens] of spec.orderedView) {
@@ -678,12 +714,16 @@ const tierMap = classifications as unknown as TierMap;
 const relationMap = relations as unknown as RelationMap;
 const ALL_SCOPES: ReadonlySet<Scope> = new Set(SCOPES);
 
-/** A declared id path: `list[].field`, `list[]`, or a plain `field`. */
-export function parseIdPath(path: string): { list: string | null; field: string | null } {
+/** A declared id path: `list[].field`, `list[]`, `object.field`, or a plain `field`. */
+export function parseIdPath(path: string): { list: string | null; object: string | null; field: string | null } {
     const at = path.indexOf('[]');
-    if (at === -1) return { list: null, field: path };
-    const rest = path.slice(at + 2);
-    return { list: path.slice(0, at), field: rest.startsWith('.') ? rest.slice(1) : null };
+    if (at !== -1) {
+        const rest = path.slice(at + 2);
+        return { list: path.slice(0, at), object: null, field: rest.startsWith('.') ? rest.slice(1) : null };
+    }
+    const dot = path.indexOf('.');
+    if (dot === -1) return { list: null, object: null, field: path };
+    return { list: null, object: path.slice(0, dot), field: path.slice(dot + 1) };
 }
 
 export function modelRelations(model: string): Readonly<Record<string, { model: string; isList: boolean }>> {
@@ -752,9 +792,16 @@ function recordErrors(spec: Pick<RouteSpec, 'endpoint' | 'orderedView' | 'return
         const paths: readonly string[] = typeof id === 'string' ? [id] : (id as readonly string[]);
         if (paths.length === 0) errors.push('id lists no field');
         const parsed = paths.map(parseIdPath);
-        const lists = new Set(parsed.map(p => p.list));
-        if (lists.size > 1) errors.push(`id fields ${paths.join(', ')} are not on one row`);
+        const holders = new Set(parsed.map(p => (p.list !== null ? `${p.list}[]` : p.object)));
+        if (holders.size > 1) errors.push(`id fields ${paths.join(', ')} are not on one row`);
         const list = parsed[0]?.list ?? null;
+        const object = parsed[0]?.object ?? null;
+        if (object !== null) {
+            const rel = modelRelations(key)[object];
+            if (!rel) errors.push(`'${object}' is not a relation of ${key}`);
+            else if (rel.isList) errors.push(`'${object}' is a list on ${key}; name its ids as ${object}[]`);
+            else elementModel = rel.model;
+        }
         if (list !== null) {
             const rel = modelRelations(key)[list];
             if (rel) {

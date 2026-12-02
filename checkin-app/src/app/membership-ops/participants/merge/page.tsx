@@ -25,8 +25,8 @@ export default function MergeParticipants() {
   const [pA, setPA] = useState<ParticipantMergeView | null>(null);
   const [pB, setPB] = useState<ParticipantMergeView | null>(null);
 
-  const searchResultsA = usePeopleSearch("Participant 1", searchA, !!pA);
-  const searchResultsB = usePeopleSearch("Participant 2", searchB, !!pB);
+  const searchResultsA = usePeopleSearch("Person 1", searchA, !!pA);
+  const searchResultsB = usePeopleSearch("Person 2", searchB, !!pB);
 
   // Keyed on the selected pair, so only that pair's answer shows, and a merge
   // deletes the record the operator was shown.
@@ -160,7 +160,7 @@ export default function MergeParticipants() {
     <Stack maw={1000} mx="auto">
       <div>
         <Text c="dimmed">
-          Combine two participant records. The data from the merged record (visits, programs, etc)
+          Combine two person records. The data from the merged record (visits, programs, etc)
           will be moved to the kept record. The merged record will be deleted, and an archive of it names the kept record.
         </Text>
       </div>
@@ -171,12 +171,12 @@ export default function MergeParticipants() {
               otherwise clips the search results dropdown below to a sliver — see PersonPicker. */}
           <Card withBorder radius="md" padding="lg" style={{ overflow: "visible" }}>
             <Group align="flex-start" gap="xl" grow>
-              <PersonPicker label="Participant 1" value={searchA} setValue={setSearchA} search={searchResultsA} selected={pA} setSelected={(p) => pick(p, pB)} />
-              <PersonPicker label="Participant 2" value={searchB} setValue={setSearchB} search={searchResultsB} selected={pB} setSelected={(p) => pick(pA, p)} />
+              <PersonPicker label="Person 1" value={searchA} setValue={setSearchA} search={searchResultsA} selected={pA} setSelected={(p) => pick(p, pB)} />
+              <PersonPicker label="Person 2" value={searchB} setValue={setSearchB} search={searchResultsB} selected={pB} setSelected={(p) => pick(pA, p)} />
             </Group>
           </Card>
 
-          {analysis.loading && <Text>Analyzing participants...</Text>}
+          {analysis.loading && <Text>Analyzing people...</Text>}
           {analysis.error && <LoadError what="the merge analysis" message={analysis.error} onRetry={analysis.reload} />}
 
           {analyzedA && analyzedB && (

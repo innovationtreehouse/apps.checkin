@@ -1,13 +1,14 @@
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { maybeAnnounceOnOpen } from "@/lib/programAnnounce";
+import { notifyLeaderChange } from "@/lib/notifications";
 import { adjustProgramInventory, setProgramInventory, STOCK_BOOKKEEPING_RESET, syncProgramPrice } from "@/lib/shopify/stock";
 import { dollarsToCentsOrNull } from "@checkin/money";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { validateProgramAgeBounds, isLeaderAgeEligible, checkProgramAge } from "@/lib/programAge";
 import { recordSelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { emailList } from "@/lib/emailRecipients";
+import { emailListDecision } from "@/lib/emailOutbox";
 import { config } from "@/lib/config";
 import { parseDateOnly } from "@/lib/time";
 import { orgToday } from "@/lib/appSettings";
@@ -45,8 +46,8 @@ export interface ProgramPatch {
     maxAge?: number | null;
     maxParticipants?: unknown;
     leadMentorNotificationSettings?: unknown;
-    memberPrice?: unknown;
-    nonMemberPrice?: unknown;
+    orgMemberPrice?: unknown;
+    nonOrgMemberPrice?: unknown;
     shopifyProductId?: string | null;
     shopifyVariantId?: string | null;
 }
@@ -151,7 +152,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     const isSysAdminOrBoard = actor.isSysadmin || actor.isBoardMember;
     const today = await orgToday();
 
-    const { name, startAt, endAt, orgMemberOnly, publiclyVisible, announceOnOpen, phase, enrollmentStatus, minAge, maxAge, maxParticipants, leadMentorNotificationSettings, memberPrice, nonMemberPrice, shopifyProductId, shopifyVariantId } = patch;
+    const { name, startAt, endAt, orgMemberOnly, publiclyVisible, announceOnOpen, phase, enrollmentStatus, minAge, maxAge, maxParticipants, leadMentorNotificationSettings, orgMemberPrice, nonOrgMemberPrice, shopifyProductId, shopifyVariantId } = patch;
     let leadMentorId: number | undefined;
     let namedLeader: { lastBackgroundCheck: Date | null } | undefined;
 
@@ -332,11 +333,11 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     // program, and nulling both prices out from under an existing variant.
     // One check on the effective state covers both — guarding only one
     // direction is a false sense of safety.
-    const newOrgMemberPriceCents = memberPrice !== undefined
-        ? dollarsToCentsOrNull(memberPrice != null ? String(memberPrice) : undefined)
+    const newOrgMemberPriceCents = orgMemberPrice !== undefined
+        ? dollarsToCentsOrNull(orgMemberPrice != null ? String(orgMemberPrice) : undefined)
         : undefined;
-    const newNonOrgMemberPriceCents = nonMemberPrice !== undefined
-        ? dollarsToCentsOrNull(nonMemberPrice != null ? String(nonMemberPrice) : undefined)
+    const newNonOrgMemberPriceCents = nonOrgMemberPrice !== undefined
+        ? dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined)
         : undefined;
     // Prices are sysadmin/board-only. The edit page echoes the current prices on
     // every save, so only a value that differs from the stored one is rejected.
@@ -515,6 +516,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         ? "Sale reopened. The public store product stays hidden: re-list it in Shopify by hand if it should sell again."
         : undefined;
     if (newLeader !== null) await openPersonAgreementOnEngage(newLeader);
+    await notifyLeaderChange(updatedProgram, before.leadMentorId, updatedProgram.leadMentorId);
     return { ok: true, program: updatedProgram, warning, notice };
 }
 
@@ -533,7 +535,7 @@ function decisionInputsDrifted(read: Program, locked: Program): boolean {
 // A start-date or age-bound edit can leave enrolled people outside the program's
 // ages (measured at the start date). The Board is told who; enrollments are
 // never changed. Only people who fitted before the edit are named, so a re-save
-// doesn't repeat old news.
+// doesn't repeat old news. A failed send is a stuck item on the Problems list.
 async function flagEnrollmentsNoLongerFitting(before: Program, after: Program): Promise<void> {
     if (before.minAge === after.minAge && before.maxAge === after.maxAge && before.startAt.getTime() === after.startAt.getTime()) return;
     const rule = (p: Program) => ({ minAge: p.minAge, maxAge: p.maxAge, asOf: p.startAt });
@@ -547,10 +549,10 @@ async function flagEnrollmentsNoLongerFitting(before: Program, after: Program): 
     });
     if (misfits.length === 0) return;
 
-    await emailList("board", "board.programAgeMisfit", {
+    await emailListDecision("board", "board.programAgeMisfit", {
         programName: after.name,
         count: String(misfits.length),
-        people: misfits.map(m => `${m.name ?? "Unnamed"}: ${m.label} (${m.status === "ACTIVE" ? "paid" : "not paid yet"})`).join("\n"),
+        people: misfits.map(m => `${m.name ?? "Unnamed"}: ${m.label} (${m.status === "ACTIVE" ? "paid" : m.status === "RESERVED" ? "reserved" : "not paid yet"})`).join("\n"),
         actionLink: `${config.baseUrl()}/program-ops/programs/${after.id}`,
     });
 }

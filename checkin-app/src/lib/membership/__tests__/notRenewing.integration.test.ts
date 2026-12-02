@@ -11,10 +11,6 @@ import { beginRenewal } from '@/lib/membership/renewal';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
-jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn().mockResolvedValue(true) }));
-
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { emailList } = require('@/lib/emailRecipients');
 
 const TAG = 'not-renewing-test';
 let restoreSettings: () => Promise<void> = async () => {};
@@ -32,7 +28,11 @@ async function renewingFamily() {
 const noteOf = async (id: number) => (await prisma.orgMembership.findUniqueOrThrow({ where: { id } })).notRenewingYear;
 const auditRows = (id: number) => prisma.auditLog.findMany({ where: { tableName: 'OrgMembership', affectedEntityId: id }, orderBy: { id: 'asc' } });
 
+/** The Board's not-renewing emails written to the email outbox for this file's households. */
+const boardEmails = () => prisma.emailOutbox.findMany({ where: { templateKey: 'board.notRenewing', html: { contains: TAG } } });
+
 async function wipe() {
+    await prisma.emailOutbox.deleteMany({ where: { templateKey: 'board.notRenewing', html: { contains: TAG } } });
     const households = await prisma.household.findMany({ where: { name: { startsWith: TAG } }, select: { id: true } });
     const ids = households.map((h) => h.id);
     const memberships = await prisma.orgMembership.findMany({ where: { householdId: { in: ids } }, select: { id: true } });
@@ -68,7 +68,7 @@ describe('not renewing', () => {
         await markNotRenewing(f.leadId);
         await markNotRenewing(f.leadId);
         expect(await noteOf(f.orgMembershipId)).toBe(year);
-        expect(emailList).toHaveBeenCalledTimes(1);
+        expect(await boardEmails()).toHaveLength(1);
 
         await clearNotRenewing(f.leadId);
         expect(await noteOf(f.orgMembershipId)).toBeNull();

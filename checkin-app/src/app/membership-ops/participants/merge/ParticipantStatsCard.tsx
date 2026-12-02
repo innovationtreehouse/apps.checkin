@@ -44,14 +44,14 @@ export function ParticipantStatsCard({ p, isKept, isLeadWithOthers }: {
 
       {!isKept && isLeadWithOthers && (
         <Alert color="red" variant="light" mt="md" fw={700}>
-          Error: This participant is the lead of a household with other members. You cannot merge
+          Error: This person is the lead of a household with other household members. You cannot merge
           them away. Change the household lead first.
         </Alert>
       )}
 
       {!isKept && p.household && p.household.householdMembers && !isLeadWithOthers && p.household.householdMembers.length > 1 && (
         <Alert color="yellow" variant="light" mt="md" fw={700}>
-          Warning: This participant is in a household with others. They will be removed from that
+          Warning: This person is in a household with others. They will be removed from that
           household during deletion.
         </Alert>
       )}

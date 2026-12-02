@@ -226,7 +226,7 @@ describe("a gift's capital review", () => {
     await waitFor(() => expect(mockApi).toHaveBeenCalled());
     const [path, init] = mockApi.mock.calls[0] as [string, { method: string; body: string }];
     expect(path).toBe("/in-kind/manual/4/capital-review");
-    expect(JSON.parse(init.body)).toEqual({ lineItems: [{ lineItemId: 9, isCapital: false }, { lineItemId: 10, isCapital: true, capitalOwnerId: 1 }] });
+    expect(JSON.parse(init.body)).toEqual({ lineItems: [{ lineItemId: 9, isCapital: false }, { lineItemId: 10, isCapital: true, capitalBudgetOwnerId: 1 }] });
   });
 
   it("then sets the period and owner of each capital line only", async () => {
@@ -238,7 +238,7 @@ describe("a gift's capital review", () => {
     await waitFor(() => expect(mockApi).toHaveBeenCalled());
     const [path, init] = mockApi.mock.calls[0] as [string, { body: string }];
     expect(path).toBe("/in-kind/manual/4/set-depreciation-cycle");
-    expect(JSON.parse(init.body)).toEqual({ items: [{ lineItemId: 10, depreciationYears: 7, ownerId: 2 }] });
+    expect(JSON.parse(init.body)).toEqual({ items: [{ lineItemId: 10, depreciationYears: 7, budgetOwnerId: 2 }] });
   });
 
   it("shows each line's decision once the gift waits on its asset numbers, with no form", () => {

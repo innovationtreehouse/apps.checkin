@@ -64,7 +64,7 @@ describe("finance-ops/payment-plan page", () => {
         "/api/finance-ops/payment-plans",
         expect.objectContaining({
           method: "POST",
-          body: JSON.stringify({ programId: 10, participantId: 20 }),
+          body: JSON.stringify({ programId: 10, personId: 20 }),
         }),
       ),
     );

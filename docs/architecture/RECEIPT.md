@@ -52,6 +52,8 @@ such as its limit pre-check, does not reach import.
   already loaded, by the unique `(orgId, importSourceId)`. A receipt with a
   QuickBooks link skips the submitter step and the age check, and goes downstream
   marked `backfill`.
+  The operator scripts that prepare these batches from an old mailbox are in
+  `packages/receipt/scripts/`; `docs/ops/receipt-backfill.md` is their runbook.
 
 **File checks** (`src/lib/file-type.ts`). A file may be at most 10 MB (11 MB for
 the whole upload request), and a receipt at most 200 lines. The file's type is one
@@ -421,8 +423,9 @@ bucket and refuses receipt files.
   A discarded item keeps its `fileKey`, to name the object for an admin restore; an
   assigned one clears it.
 - Retention (`src/services/retention.ts`): an approved receipt's file is kept until
-  7 years after its fiscal year's Form 990 deadline (November 15; the fiscal year
-  ends June 30), dated by the receipt's date, else its approval; a rejected or
+  7 years after its fiscal year's Form 990 deadline (the 15th day of the 5th month
+  after the year ends; the year ends in the month the `FISCAL_YEAR_END_MONTH` env
+  value names, June when unset, so November 15), dated by the receipt's date, else its approval; a rejected or
   discarded receipt's for 1 year after that decision; an undecided receipt's for
   good. The receipt row stays, and its file route answers 404.
 - Daily byte limits sum `file_size`. The config-health page reports a deployed

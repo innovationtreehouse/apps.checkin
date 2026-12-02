@@ -1,10 +1,10 @@
 // Retention steps for the host's daily cron: held mail nobody acts on is discarded, and stored
 // files past the Board's retention period are deleted. Each is idempotent, capped, and returns
 // counts only.
-import { form990DeleteAfter } from "@checkin/utils";
+import { recordRetentionEnds } from "@checkin/utils/recordRetention";
 import { db } from "../db";
 import { audit } from "../repositories/receipt";
-import { fileStore, getOrgId } from "../runtime";
+import { fileStore, fiscalYearEndMonth, getOrgId } from "../runtime";
 import { RETENTION_FILE_DELETED } from "../lib/fileStorage";
 import { BODY_COPY_DISCARDED } from "../lib/receipt-flow";
 import { CATCH_UP_CAP } from "./catchUp";
@@ -38,10 +38,13 @@ const addYears = (at: Date, years: number) => {
  * is kept 7 years past its fiscal year's Form 990 deadline, dated by the receipt's date, else by its
  * approval; a rejected or discarded one 1 year past that decision. `endedAt` is when it entered its state.
  */
-export function fileDeleteAfter(r: { state: string; receiptDate: string | null; approvedAt: Date | null; endedAt: Date | null }): Date | null {
+export function fileDeleteAfter(
+  r: { state: string; receiptDate: string | null; approvedAt: Date | null; endedAt: Date | null },
+  fiscalYearEnd: number,
+): Date | null {
   if (r.state === "receipt_finalized") {
     const day = r.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(r.receiptDate) ? r.receiptDate : (r.approvedAt ?? r.endedAt)?.toISOString();
-    return day ? form990DeleteAfter(day, APPROVED_KEEP_YEARS) : null;
+    return day ? recordRetentionEnds(day, APPROVED_KEEP_YEARS, fiscalYearEnd) : null;
   }
   if (r.state === "rejected" || r.state === "discarded") return r.endedAt ? addYears(r.endedAt, ENDED_KEEP_YEARS) : null;
   return null;
@@ -122,10 +125,11 @@ export async function sweepExpiredFiles(now = new Date()): Promise<{ receiptFile
       auditLogs: { where: { action: { in: Object.values(ENDING_ACTIONS).flat() } }, select: { action: true, changedAt: true }, orderBy: { id: "desc" } },
     },
   });
+  const fiscalYearEnd = fiscalYearEndMonth();
   const dueReceipts = receipts.flatMap(({ id, fileKey, details, auditLogs }) => {
     if (!fileKey || !details) return [];
     const endedAt = auditLogs.find((a) => ENDING_ACTIONS[details.state].includes(a.action))?.changedAt ?? null;
-    const after = fileDeleteAfter({ ...details, endedAt });
+    const after = fileDeleteAfter({ ...details, endedAt }, fiscalYearEnd);
     return after && after <= now ? [{ id, fileKey }] : [];
   });
   let receiptFiles = 0;

@@ -36,7 +36,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
 
     beforeAll(async () => {
         await cleanup();
-        const user = await prisma.person.create({ data: { email: `user-${TAG}@example.com`, name: 'Self Enroller', household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } } });
+        const user = await prisma.person.create({ data: { email: `user-${TAG}@example.com`, name: 'Self Enroller', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } } });
         userId = user.id;
         const program = await prisma.program.create({
             data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Closed ${TAG}`, phase: 'RUNNING', enrollmentStatus: 'CLOSED', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
@@ -55,7 +55,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });
         const req = new Request(`http://localhost:4000/api/programs/${closedProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: userId }),
+            body: JSON.stringify({ personId: userId }),
         });
         const res = await ENROLL(req as unknown as import('next/server').NextRequest, params(closedProgramId) as unknown as never);
         expect(res.status).toBe(400);
@@ -71,7 +71,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });
         const req = new Request(`http://localhost:4000/api/programs/${program.id}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: userId }),
+            body: JSON.stringify({ personId: userId }),
         });
         const res = await ENROLL(req as unknown as import('next/server').NextRequest, params(program.id) as unknown as never);
         expect(res.status).toBe(400);
@@ -87,7 +87,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });
         const req = new Request(`http://localhost:4000/api/programs/${program.id}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: userId }),
+            body: JSON.stringify({ personId: userId }),
         });
         const res = await ENROLL(req as unknown as import('next/server').NextRequest, params(program.id) as unknown as never);
         expect(res.status).toBe(409);

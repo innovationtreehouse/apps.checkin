@@ -19,7 +19,7 @@
  */
 
 import prisma from '@/lib/prisma';
-import { addHouseholdLead } from '@/lib/household/leads';
+import { addFoundingHouseholdLead } from '@/lib/household/leads';
 
 // Same env scaffolding as auth-options-jwt.test.ts: real ORG_DOMAIN, settable
 // predicates so auth-options constructs cleanly at import time.
@@ -53,7 +53,7 @@ jest.mock('@/lib/prisma', () => ({
     },
 }));
 
-jest.mock('@/lib/household/leads', () => ({ addHouseholdLead: jest.fn() }));
+jest.mock('@/lib/household/leads', () => ({ addFoundingHouseholdLead: jest.fn() }));
 jest.mock('@/lib/household/joinQuestion', () => ({ asksHouseholdQuestion: jest.fn().mockResolvedValue(false) }));
 
 import { authOptions } from '@/lib/auth-options';
@@ -129,7 +129,7 @@ describe('PrismaAdapter user-model shim (auth-options.ts)', () => {
         expect(user).toEqual(expect.objectContaining({ id: '42', email: 'p@example.com' }));
     });
 
-    test('createUser creates a Person inside a household transaction', async () => {
+    test('createUser creates a Person in a household of their own, which they lead before giving an age', async () => {
         prismaMockTx.household.create.mockResolvedValue({ id: 9 });
         prismaMockTx.person.create.mockResolvedValue({ id: 7, email: 'new@example.com' });
         prismaMockTx.$queryRaw.mockResolvedValue([{ value: 2503 }]);
@@ -137,7 +137,7 @@ describe('PrismaAdapter user-model shim (auth-options.ts)', () => {
         expect(prismaMockTx.person.create).toHaveBeenCalledWith(
             expect.objectContaining({ data: expect.objectContaining({ householdId: 9 }) }),
         );
-        expect(addHouseholdLead).toHaveBeenCalled();
+        expect(addFoundingHouseholdLead).toHaveBeenCalledWith(expect.anything(), 9, 7);
         expect(created).toEqual(expect.objectContaining({ id: '7', email: 'new@example.com' }));
     });
 
