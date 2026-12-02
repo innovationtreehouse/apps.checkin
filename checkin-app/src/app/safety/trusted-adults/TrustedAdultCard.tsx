@@ -138,7 +138,7 @@ export function TrustedAdultCard({
                 </Text>
             )}
             <Text size="xs" c="dimmed" mt={2}>
-                Disclosed {ta.createdAt.slice(0, 10)} · {label(ta.origin)}
+                Disclosed {ta.createdAt.slice(0, 10)}
             </Text>
 
             {pending && latest && (

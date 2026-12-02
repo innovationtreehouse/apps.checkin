@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { POST } from '@/app/api/membership-ops/participants/[id]/household/route';
+import { POST } from '@/app/api/membership-ops/people/[id]/household/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
@@ -82,9 +82,9 @@ describe('Admin Participant Household API Integration Tests', () => {
         });
     });
 
-    describe("POST /api/membership-ops/participants/[id]/household — actor's own household", () => {
+    describe("POST /api/membership-ops/people/[id]/household — actor's own household", () => {
         function moveReq(personId: number, body: Record<string, unknown>) {
-            return new Request(`http://localhost:4000/api/membership-ops/participants/${personId}/household`, {
+            return new Request(`http://localhost:4000/api/membership-ops/people/${personId}/household`, {
                 method: 'POST',
                 body: JSON.stringify(body),
             }) as unknown as import('next/server').NextRequest;
@@ -169,13 +169,13 @@ describe('Admin Participant Household API Integration Tests', () => {
         });
     });
 
-    describe('POST /api/membership-ops/participants/[id]/household', () => {
+    describe('POST /api/membership-ops/people/[id]/household', () => {
         it('should return 403 Forbidden for non-admin users', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({
                 user: { id: testUserId, isSysadmin: false, isBoardMember: false }
             });
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/participants/${testParticipantId}/household`, {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
                 method: 'POST',
                 body: JSON.stringify({ householdId: testHouseholdId })
             });
@@ -192,7 +192,7 @@ describe('Admin Participant Household API Integration Tests', () => {
             const subjectBefore = await prisma.person.findUnique({ where: { id: testParticipantId } });
             const priorHouseholdId = subjectBefore!.householdId;
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/participants/${testParticipantId}/household`, {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
                 method: 'POST',
                 body: JSON.stringify({ householdId: testHouseholdId })
             });
@@ -225,7 +225,7 @@ describe('Admin Participant Household API Integration Tests', () => {
             await prisma.person.update({ where: { id: testParticipantId }, data: { isHouseholdLead: true } });
             await addCoLead();
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/participants/${testParticipantId}/household`, {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
                 method: 'POST',
                 body: JSON.stringify({ householdId: testHouseholdId })
             });
@@ -249,7 +249,7 @@ describe('Admin Participant Household API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/participants/${testParticipantId}/household`, {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
                 method: 'POST',
                 body: JSON.stringify({ createNew: true })
             });
@@ -283,7 +283,7 @@ describe('Admin Participant Household API Integration Tests', () => {
             await prisma.person.update({ where: { id: testParticipantId }, data: { isHouseholdLead: true } });
             const coLeadId = await addCoLead();
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/participants/${testParticipantId}/household`, {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
                 method: 'POST',
                 body: JSON.stringify({ createNew: true })
             });
@@ -310,7 +310,7 @@ describe('Admin Participant Household API Integration Tests', () => {
             });
             const before = await prisma.person.update({ where: { id: testParticipantId }, data: { isHouseholdLead: true } });
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/participants/${testParticipantId}/household`, {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
                 method: 'POST',
                 body: JSON.stringify(body())
             });
@@ -337,7 +337,7 @@ describe('Admin Participant Household API Integration Tests', () => {
             });
             const priorHouseholdId = (await prisma.person.findUnique({ where: { id: testParticipantId } }))!.householdId;
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/participants/${testParticipantId}/household`, {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
                 method: 'POST',
                 body: JSON.stringify({ createNew: true })
             });
@@ -364,7 +364,7 @@ describe('Admin Participant Household API Integration Tests', () => {
             });
             await addCoLead();
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/participants/${testParticipantId}/household`, {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
                 method: 'POST',
                 body: JSON.stringify({ createNew: true })
             });

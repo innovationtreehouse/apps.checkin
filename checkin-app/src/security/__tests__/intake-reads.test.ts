@@ -64,7 +64,7 @@ const external = {
     signerName: 'Lee Rivera',
     contractSignedAt: null,
 };
-const personAgreement = { personId: SELF, id: 41, started: true };
+const personAgreement = { personId: SELF, id: 41, started: true, membershipYear: 2026 };
 const householdResign = { householdId: HH, id: 42, started: true };
 const ownBackgroundCheck = { personId: SELF, checkStarted: false, deepLinkUrl: 'https://consent.example/start' };
 
@@ -267,7 +267,7 @@ describe.each(ENDPOINTS)('%s', (endpoint) => {
         } = other;
         expect(strip(endpoint, 'householdLead', managerCtx, other)).toEqual({
             ...publicState,
-            personAgreement: { personId: 6, id: 41 },
+            personAgreement: { personId: 6, id: 41, membershipYear: 2026 },
             ownBackgroundCheck: { personId: 6, deepLinkUrl: 'https://consent.example/start' },
         });
     });
@@ -373,6 +373,7 @@ describe('intake model tiers', () => {
         expect(tierOf('IntakePersonAgreement', 'personId')).toBe(tierOf('Person', 'id'));
         expect(tierOf('IntakePersonAgreement', 'id')).toBe(tierOf('OrgMembershipProcess', 'id'));
         expect(tierOf('IntakePersonAgreement', 'started')).toBe(tierOf('OrgMembershipProcess', 'zohoEnvelopeId'));
+        expect(tierOf('IntakePersonAgreement', 'membershipYear')).toBe(tierOf('OrgMembershipProcess', 'appliesToYear'));
 
         expect(tierOf('IntakeHouseholdResign', 'householdId')).toBe(tierOf('Household', 'id'));
         expect(tierOf('IntakeHouseholdResign', 'id')).toBe(tierOf('OrgMembershipProcess', 'id'));

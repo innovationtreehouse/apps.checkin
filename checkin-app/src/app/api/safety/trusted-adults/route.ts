@@ -25,7 +25,6 @@ export const GET = handler("GET /api/safety/trusted-adults", async () => {
             trustedAdultPhone: true,
             trustedAdultEmail: true,
             familyContext: true,
-            origin: true,
             createdAt: true,
             household: { select: { id: true, name: true, householdMembers: { where: leadMembersWhere(), select: { id: true, name: true, email: true } } } },
             trustedAdultPerson: { select: { id: true, name: true, email: true, householdId: true } },
