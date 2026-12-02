@@ -49,12 +49,12 @@ export interface MailIntakeAlertItem {
   detail?: string;
 }
 
-/** Every undismissed mail intake alert, oldest first, with its line where its `detail` holds its counts. */
+/** Every undismissed mail intake alert, oldest first (by id when raised together), with its line where its `detail` holds its counts. */
 export async function mailIntakeAlertItems(): Promise<MailIntakeAlertItem[]> {
   const rows = await db.receiptMailIntakeAlert.findMany({
     where: { orgId: await getOrgId(), dismissedAt: null, kind: { in: KINDS } },
     select: { id: true, kind: true, raisedAt: true, lastSeenAt: true, detail: true },
-    orderBy: { raisedAt: "asc" },
+    orderBy: [{ raisedAt: "asc" }, { id: "asc" }],
   });
   const { orgDates } = ports();
   return Promise.all(rows.map(async (r) => {
