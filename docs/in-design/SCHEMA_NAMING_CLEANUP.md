@@ -252,6 +252,6 @@ owner's prod check, not to this plan.
 
 ## Appendix — provenance
 
-Four naming findings from an earlier review of the code, checked against
+Findings I3, I7, I8 and I14 of the architectural review, checked against
 `origin/main` on 2026-11-30. Counts come from `git grep` on that tree, with
 migrations excluded.

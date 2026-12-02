@@ -28,8 +28,8 @@ check-in code exists to cope with that drift:
 - The Board was also asked (B7) whether a website checkout of somebody else
   may close the building.
 
-Most of the check-in rules answer these questions, and most of the check-in
-bugs found so far were on these paths.
+The rules that answer these questions take up most of the check-in rules
+register, and the formal model found most of its bugs on these paths.
 
 ## Objective
 
@@ -579,7 +579,7 @@ drain window (`docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`).
    open visit, open roster marks, review "leave open"). Add the "closed out by a
    close" filter, the overlap check, the server half of "syncing" (read the
    queue-depth header; show "Syncing N scans"), and accept and flag the
-   protocol-8 time uncertainty (the server must speak 8 before the kiosk does). Update `docs/ops/checkin-state-machine.md`
+   protocol-8 time uncertainty (the server must speak 8 before the kiosk does). Update the rules register and `docs/ops/checkin-state-machine.md`
    in the same PR. Keep `keyholderGuard.ts` compiled but unreferenced so the
    diff stays reviewable.
 3. **PR 2 — server cleanup** (after PR 1 is in production): delete
