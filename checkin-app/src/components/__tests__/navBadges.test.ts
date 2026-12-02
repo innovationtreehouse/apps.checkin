@@ -106,8 +106,6 @@ const admin = (over: Partial<NonNullable<TodoCounts['admin']>> = {}): TodoCounts
     applicationsTotal: 0,
     applicationsIncomplete: 0,
     applicationsAwaitingRefund: 0,
-    paymentPlanPending: 0,
-    membershipPaymentPlanPending: 0,
     trustedAdults: 0,
     householdsMissingContact: 0,
     unclaimedHouseholds: 0,
@@ -118,6 +116,11 @@ const admin = (over: Partial<NonNullable<TodoCounts['admin']>> = {}): TodoCounts
     openPaymentExceptions: 0,
     ...over,
   },
+});
+
+const finance = (over: Partial<NonNullable<TodoCounts['finance']>> = {}): TodoCounts => ({
+  ...base,
+  finance: { paymentPlanPending: 0, membershipPaymentPlanPending: 0, ...over },
 });
 
 describe('reviewBadges (Review tab + Membership Ops nav)', () => {
@@ -310,21 +313,21 @@ describe('tabBadgeFor', () => {
   });
 
   it('finance-ops tabs badge their own queue (green), hidden at zero', () => {
-    expect(tabBadgeFor('/finance-ops/payment-plan', admin({ paymentPlanPending: 2 })))
+    expect(tabBadgeFor('/finance-ops/payment-plan', finance({ paymentPlanPending: 2 })))
       .toEqual({ count: 2, color: 'treehouseGreen', label: '2 program payment-plan approvals' });
-    expect(tabBadgeFor('/finance-ops/membership-payment-plan', admin({ membershipPaymentPlanPending: 1 })))
+    expect(tabBadgeFor('/finance-ops/membership-payment-plan', finance({ membershipPaymentPlanPending: 1 })))
       .toEqual({ count: 1, color: 'treehouseGreen', label: '1 membership payment-plan approval' });
     expect(tabBadgeFor('/finance-ops/payments', admin({ openPaymentExceptions: 4 })))
       .toEqual({ count: 4, color: 'treehouseGreen', label: '4 payment problems to review' });
-    expect(tabBadgeFor('/finance-ops/payment-plan', admin())).toBeNull();
-    expect(tabBadgeFor('/finance-ops/membership-payment-plan', admin())).toBeNull();
+    expect(tabBadgeFor('/finance-ops/payment-plan', finance())).toBeNull();
+    expect(tabBadgeFor('/finance-ops/membership-payment-plan', finance())).toBeNull();
     expect(tabBadgeFor('/finance-ops/payments', admin())).toBeNull();
   });
 });
 
 describe('finance-ops nav ↔ tab agreement', () => {
   it('the section green pill sums both tab queues', () => {
-    const counts = admin({ paymentPlanPending: 2, membershipPaymentPlanPending: 3 });
+    const counts = finance({ paymentPlanPending: 2, membershipPaymentPlanPending: 3 });
     expect(navBadgeFor('/finance-ops', counts))
       .toEqual([{ count: 5, color: 'treehouseGreen', label: 'Pending payment-plan approvals' }]);
 
@@ -334,7 +337,13 @@ describe('finance-ops nav ↔ tab agreement', () => {
   });
 
   it('no section badge when both queues are empty', () => {
+    expect(navBadgeFor('/finance-ops', finance())).toEqual([]);
+  });
+
+  it('a Board member who is not finance gets no payment-plan pills', () => {
     expect(navBadgeFor('/finance-ops', admin())).toEqual([]);
+    expect(tabBadgeFor('/finance-ops/payment-plan', admin())).toBeNull();
+    expect(tabBadgeFor('/finance-ops/membership-payment-plan', admin())).toBeNull();
   });
 });
 

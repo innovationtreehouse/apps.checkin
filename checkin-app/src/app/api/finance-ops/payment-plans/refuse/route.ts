@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { withAuth } from "@/lib/auth";
+import { withPaymentPlanDecider } from "@/lib/finance/paymentPlanDecider";
 import { apiError } from "@/lib/api-response";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
@@ -18,8 +18,7 @@ import type { Prisma } from "@/generated/prisma/client";
 // docs/architecture/PROGRAM_CAPACITY_AND_SCHOLARSHIPS.md).
 // A request whose hold failed has no seat to keep: denying it returns the row to
 // an ordinary unpaid claim, and only the audit log records the denial.
-export const POST = withAuth(
-    { roles: ['isBoardMember'] },
+export const POST = withPaymentPlanDecider(
     async (req, auth) => {
         try {
             const body = await req.json();
@@ -78,8 +77,8 @@ export const POST = withAuth(
             }
 
             // Denial is deliberately silent — no automatic applicant email: the ack
-            // at request time is the only automatic applicant email; the board
-            // communicates decisions, including this one, manually.
+            // at request time is the only automatic applicant email; the
+            // Scholarship Review Team communicates decisions, including this one, manually.
 
             return NextResponse.json({ success: true });
         } catch (error) {

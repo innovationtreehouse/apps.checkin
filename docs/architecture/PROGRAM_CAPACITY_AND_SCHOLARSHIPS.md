@@ -286,15 +286,17 @@ still the applicant's only automatic email.
 denied rows by design; they are ordinary non-payment notices and do not count against the
 one-automatic-email rule.)
 
-**2. Approve/deny are silent by design.** The Scholarship Review Team communicates board
-decisions (program approve/deny, membership approve) **manually** — hence no automatic
+**2. Approve/deny are silent by design.** A finance holder decides each request (program
+approve/deny, membership approve/deny), never one in the family's own household; a Board
+member who is not finance cannot. The Scholarship Review Team communicates these decisions
+**manually** — hence no automatic
 applicant email. A **denial** sends no automatic notice; the silence is deliberate, not a gap.
 
 **3. No fallback.** The Review Team is the finance list, `BoardSettings.financeAlertEmailAddress`,
 set on **Settings → Email**. Unset, nothing is sent and the field shows a red "Not set" pill;
 no one is emailed one by one instead.
 
-**4. Membership deny — parity closed, still silent.** The membership side now has both approve and deny (`POST /api/finance-ops/membership-payment-plans/refuse`). Denial clears `isPaymentPlanRequested` back to `false`; the process stays `PENDING_PAYMENT` and the household returns to normal pay-to-activate (membership holds no seat, so denial state is the cleared flag plus the audit row). Like every other board decision it sends **no automatic email** — the board communicates the denial manually.
+**4. Membership deny — parity closed, still silent.** The membership side now has both approve and deny (`POST /api/finance-ops/membership-payment-plans/refuse`). Denial clears `isPaymentPlanRequested` back to `false`; the process stays `PENDING_PAYMENT` and the household returns to normal pay-to-activate (membership holds no seat, so denial state is the cleared flag plus the audit row). Like every other request decision it sends **no automatic email** — the Scholarship Review Team communicates the denial manually.
 
 **5. The pending-participants cron never removes anyone — reviewer decision (core customer
 service, not a job for a computer).** Day-1/3/6 household warnings send to leads ∪

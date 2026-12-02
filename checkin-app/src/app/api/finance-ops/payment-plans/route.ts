@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { leadMembersWhere } from "@/lib/household/leads";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { withAuth } from "@/lib/auth";
+import { withPaymentPlanDecider } from "@/lib/finance/paymentPlanDecider";
 import { handler } from "@/security/handler";
 import { apiError } from "@/lib/api-response";
 import { isActiveOrgMember } from "@/lib/orgMembership";
@@ -10,10 +10,10 @@ import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { ENROLLMENT_WRITES, STATES } from "@/lib/programs/enrollmentState";
 import type { Prisma } from "@/generated/prisma/client";
 
-// Two DISJOINT board queues over PENDING + isPaymentPlanRequested rows, split on
+// Two DISJOINT queues over PENDING + isPaymentPlanRequested rows, split on
 // whether a Shopify seat is actually held (inventoryHeldAt):
 //   default            → the scholarship queue: genuine held-and-awaiting requests
-//                        (inventoryHeldAt set, paymentPlanDeniedAt null). Approve/deny act here.
+//                        (inventoryHeldAt set, paymentPlanDeniedAt null). Finance approves/denies here.
 //   ?queue=holds       → the Shopify reconciliation queue: PENDING_HOLD_FAILED rows
 //                        (inventoryHeldAt null) — the apply-time -1 failed, so no seat
 //                        was ever removed. The board resolves these via manual-hold.
@@ -81,8 +81,7 @@ export const GET = handler('GET /api/finance-ops/payment-plans', async ({ req })
     return { ProgramParticipant: requests, BoardSettings: boardSettings };
 });
 
-export const POST = withAuth(
-    { roles: ['isBoardMember'] },
+export const POST = withPaymentPlanDecider(
     async (req, auth) => {
         try {
             const body = await req.json();

@@ -257,8 +257,8 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
     case '/finance-ops': {
       // Both queues fold into one green pill (program + membership payment-plan
       // approvals) — matching how /membership-ops collapses its counts.
-      const program = counts.admin ? counts.admin.paymentPlanPending : 0;
-      const membership = counts.admin ? counts.admin.membershipPaymentPlanPending : 0;
+      const program = counts.finance ? counts.finance.paymentPlanPending : 0;
+      const membership = counts.finance ? counts.finance.membershipPaymentPlanPending : 0;
       return green(program + membership, 'Pending payment-plan approvals');
     }
     case '/safety':
@@ -315,10 +315,18 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
  * diverge from, so they stay local to their layout.
  */
 export function tabBadgeFor(href: string, counts: TodoCounts | null): NavBadge | null {
-  const admin = counts?.admin;
-  if (!admin) return null;
   const green = (n: number, label: string): NavBadge | null =>
     n > 0 ? { count: n, color: 'treehouseGreen', label } : null;
+  // Finance Ops payment-plan tabs: finance's queue, one green pill per tab.
+  const finance = counts?.finance;
+  if (href === '/finance-ops/payment-plan') {
+    return finance ? green(finance.paymentPlanPending, `${finance.paymentPlanPending} program payment-plan approval${plural(finance.paymentPlanPending, '', 's')}`) : null;
+  }
+  if (href === '/finance-ops/membership-payment-plan') {
+    return finance ? green(finance.membershipPaymentPlanPending, `${finance.membershipPaymentPlanPending} membership payment-plan approval${plural(finance.membershipPaymentPlanPending, '', 's')}`) : null;
+  }
+  const admin = counts?.admin;
+  if (!admin) return null;
   const gray = (n: number, label: string): NavBadge | null =>
     n > 0 ? { count: n, color: 'gray', label } : null;
   switch (href) {
@@ -345,11 +353,6 @@ export function tabBadgeFor(href: string, counts: TodoCounts | null): NavBadge |
         : null;
     case '/membership-audit/unclaimed':
       return gray(admin.unclaimedHouseholds, `${admin.unclaimedHouseholds} unclaimed account household${plural(admin.unclaimedHouseholds, '', 's')}`);
-    // Finance Ops — one green pill per tab, so both queues badge consistently.
-    case '/finance-ops/payment-plan':
-      return green(admin.paymentPlanPending, `${admin.paymentPlanPending} program payment-plan approval${plural(admin.paymentPlanPending, '', 's')}`);
-    case '/finance-ops/membership-payment-plan':
-      return green(admin.membershipPaymentPlanPending, `${admin.membershipPaymentPlanPending} membership payment-plan approval${plural(admin.membershipPaymentPlanPending, '', 's')}`);
     case '/finance-ops/payments':
       return green(admin.openPaymentExceptions, `${admin.openPaymentExceptions} payment problem${plural(admin.openPaymentExceptions, '', 's')} to review`);
     // Safety — same count as the /safety section badge.

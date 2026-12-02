@@ -64,7 +64,7 @@ async function wipe() {
 }
 
 let seq = 0;
-async function person(label: string, extra: { isBoardMember?: boolean } = {}) {
+async function person(label: string, extra: { isBoardMember?: boolean; roles?: { create: { role: 'FINANCE' } } } = {}) {
     const n = seq++;
     return prisma.person.create({
         data: { name: `${label} ${n}`, email: `${label}-${n}-${TAG}@example.com`, ...extra, household: { create: { name: `${label} ${n} ${TAG}` } } },
@@ -78,7 +78,7 @@ let otherId: number;
 
 beforeAll(async () => {
     await wipe();
-    const board = await person('Board', { isBoardMember: true });
+    const board = await person('Board', { isBoardMember: true, roles: { create: { role: 'FINANCE' } } });
     boardId = board.id;
     boardName = board.name;
     financeId = (await person('Finance')).id;
@@ -90,7 +90,7 @@ afterAll(async () => {
     await prisma.$disconnect();
 });
 
-const asBoard = () => mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+const asBoard = () => mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 const asFinance = () => mockSession.mockResolvedValue({ user: { id: financeId, isFinance: true } });
 const asOther = () => mockSession.mockResolvedValue({ user: { id: otherId } });
 

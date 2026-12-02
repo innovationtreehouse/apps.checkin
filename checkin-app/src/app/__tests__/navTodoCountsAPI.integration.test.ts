@@ -107,7 +107,7 @@ describe('Nav todo-counts API', () => {
         trustedAdultIds.push(slAction.id, slExpiring.id, slPending.id);
 
         // Two pending program enrollments for household members. One has a payment
-        // plan requested (the board's approval queue), one does not.
+        // plan requested (finance's approval queue), one does not.
         const program1 = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Prog1 ${TAG}` } });
         const program2 = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Prog2 ${TAG}` } });
         program1Id = program1.id;
@@ -313,7 +313,6 @@ describe('Nav todo-counts API', () => {
         // membership = BLOCKED only (see delta test below); the seeded PENDING_BG_REVIEW
         // is reviewer work and does not count, so just assert it's a number.
         expect(typeof data.admin.membership).toBe('number');
-        expect(data.admin.paymentPlanPending).toBeGreaterThanOrEqual(1); // payment-plan requested
         expect(data.admin.trustedAdults).toBeGreaterThanOrEqual(1); // the PENDING_BOARD_REVIEW review
         expect(typeof data.admin.unclaimedHouseholds).toBe('number'); // households with an unclaimed account
     });
@@ -323,9 +322,16 @@ describe('Nav todo-counts API', () => {
         expect(res.status).toBe(200);
         const data = await res.json();
         expect(data.admin).toBeDefined();
-        expect(data.admin.paymentPlanPending).toBe(0);
-        expect(data.admin.membershipPaymentPlanPending).toBe(0);
         expect(data.admin.openPaymentExceptions).toBe(0);
+        expect(data.finance).toBeUndefined();
+    });
+
+    it('gives the payment-plan queue to finance, not to a Board member who is not finance', async () => {
+        const board = await (await callAs({ id: boardId, householdId: householdBId, isBoardMember: true })).json();
+        expect(board.finance).toBeUndefined();
+        const finance = await (await callAs({ id: boardId, householdId: householdBId, isFinance: true })).json();
+        expect(finance.finance.paymentPlanPending).toBeGreaterThanOrEqual(1); // payment-plan requested
+        expect(typeof finance.finance.membershipPaymentPlanPending).toBe('number');
     });
 
     it('counts BLOCKED for the board but not the reviewer-owned review states', async () => {

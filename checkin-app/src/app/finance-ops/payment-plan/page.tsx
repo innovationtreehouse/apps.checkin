@@ -213,7 +213,7 @@ export default function PendingParticipantsPage() {
       sortBy: (req) => req.pendingSince, // ISO string sorts chronologically
       render: (req) => <Text size="sm" c="dimmed">{formatDateTime(req.pendingSince)}</Text>,
     },
-    ...(!me?.isBoardMember ? [] : [{
+    ...(!me?.isFinance ? [] : [{
       header: 'Actions',
       align: 'right' as const,
       render: (req: PaymentPlanRequest) => (

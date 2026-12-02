@@ -1,17 +1,17 @@
 import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { withAuth } from "@/lib/auth";
+import { withPaymentPlanDecider } from "@/lib/finance/paymentPlanDecider";
 import { apiError } from "@/lib/api-response";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { fromWhere } from "@/lib/membership/lifecycle";
 
 // Denies a pending membership scholarship / payment-plan request — the sibling
-// of POST /api/finance-ops/membership-payment-plans (approve). It is the board's
+// of POST /api/finance-ops/membership-payment-plans (approve). It is finance's
 // deny control, so a declined request does not sit on the queue indefinitely
 // (docs/architecture/PROGRAM_CAPACITY_AND_SCHOLARSHIPS.md §5 item 4).
 //
-// Silent by design, like every other board decision (approve on both sides,
+// Silent by design, like every other request decision (approve on both sides,
 // program deny): sends NO automatic applicant email — the Scholarship Review
 // Team communicates the outcome manually. Denial is purely clearing
 // isPaymentPlanRequested back to false: the process stays PENDING_PAYMENT and
@@ -19,8 +19,7 @@ import { fromWhere } from "@/lib/membership/lifecycle";
 // no Shopify seat, so there
 // is no seat to release and no paymentPlanDeniedAt to stamp — OrgMembershipProcess
 // has no such column and needs none; the cleared flag is the whole of denial state.
-export const POST = withAuth(
-    { roles: ['isBoardMember'] },
+export const POST = withPaymentPlanDecider(
     async (req, auth) => {
         let body;
         try {
@@ -85,7 +84,7 @@ export const POST = withAuth(
             }
 
             // Deny sends NO automatic email (notification contract: the request ack
-            // is the applicant's only automatic email; the board communicates the
+            // is the applicant's only automatic email; the Scholarship Review Team communicates the
             // denial manually).
 
             return NextResponse.json({ success: true });

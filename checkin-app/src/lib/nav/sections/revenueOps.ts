@@ -13,7 +13,7 @@ import { libraryCount, type NavBadge } from "@/components/navBadges";
 
 /** The board-only finance tools' page gate. */
 export const FINANCE_TOOL_ROLES: readonly RoleFlag[] = ["isBoardMember"];
-/** Who reads the payment-plan queues; only the board decides a request. */
+/** Who reads the payment-plan queues; only finance decides a request. */
 export const PAYMENT_PLAN_ROLES: readonly RoleFlag[] = FINANCE_OR_BOARD;
 export const REVENUE_OPS_ROLES = FINANCE_OR_BOARD;
 
