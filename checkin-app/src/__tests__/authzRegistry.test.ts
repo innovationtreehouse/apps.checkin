@@ -55,15 +55,15 @@ function isRoleGated(file: string): boolean {
  */
 const AUTHZ_TESTED = new Set<string>([
     'admin/broken-households',
-    // POST deny-path (401 anon / 403 non-board) in programPaymentPlansAPI.integration.test.ts.
+    // POST deny-path (401 anon / 403 non-finance) in programPaymentPlansAPI.integration.test.ts.
     'finance-ops/payment-plans',
-    // POST deny-path (401 anon / 403 non-board) in programPaymentPlansAPI.integration.test.ts.
+    // POST deny-path (401 anon / 403 non-finance) in programPaymentPlansAPI.integration.test.ts.
     'finance-ops/payment-plans/refuse',
     // POST deny-path (401 anon / 403 non-board) in programPaymentPlansAPI.integration.test.ts.
     'finance-ops/payment-plans/manual-hold',
-    // POST deny-path (401 anon / 403 non-board) in membershipPaymentPlansAPI.integration.test.ts.
+    // POST deny-path (401 anon / 403 non-finance) in membershipPaymentPlansAPI.integration.test.ts.
     'finance-ops/membership-payment-plans',
-    // POST deny-path (401 anon / 403 non-board) in membershipPaymentPlansAPI.integration.test.ts.
+    // POST deny-path (401 anon / 403 non-finance) in membershipPaymentPlansAPI.integration.test.ts.
     'finance-ops/membership-payment-plans/refuse',
     'admin/settings/localization',
     // GET is handler()-governed; PATCH/DELETE still carry withAuth roles.

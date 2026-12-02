@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { withPaymentPlanDecider } from "@/lib/finance/paymentPlanDecider";
+import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { fromWhere } from "@/lib/membership/lifecycle";
@@ -19,7 +19,9 @@ import { fromWhere } from "@/lib/membership/lifecycle";
 // no Shopify seat, so there
 // is no seat to release and no paymentPlanDeniedAt to stamp — OrgMembershipProcess
 // has no such column and needs none; the cleared flag is the whole of denial state.
-export const POST = withPaymentPlanDecider(
+// Finance decides a family's request; the route still refuses the decider's own household.
+export const POST = withAuth(
+    { roles: ['isFinance'] },
     async (req, auth) => {
         let body;
         try {

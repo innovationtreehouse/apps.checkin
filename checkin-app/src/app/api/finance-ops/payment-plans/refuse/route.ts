@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { withPaymentPlanDecider } from "@/lib/finance/paymentPlanDecider";
+import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
@@ -18,7 +18,9 @@ import type { Prisma } from "@/generated/prisma/client";
 // docs/architecture/PROGRAM_CAPACITY_AND_SCHOLARSHIPS.md).
 // A request whose hold failed has no seat to keep: denying it returns the row to
 // an ordinary unpaid claim, and only the audit log records the denial.
-export const POST = withPaymentPlanDecider(
+// Finance decides a family's request; the route still refuses the decider's own household.
+export const POST = withAuth(
+    { roles: ['isFinance'] },
     async (req, auth) => {
         try {
             const body = await req.json();

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { leadMembersWhere } from "@/lib/household/leads";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { withPaymentPlanDecider } from "@/lib/finance/paymentPlanDecider";
+import { withAuth } from "@/lib/auth";
 import { handler } from "@/security/handler";
 import { apiError } from "@/lib/api-response";
 import { isActiveOrgMember } from "@/lib/orgMembership";
@@ -81,7 +81,9 @@ export const GET = handler('GET /api/finance-ops/payment-plans', async ({ req })
     return { ProgramParticipant: requests, BoardSettings: boardSettings };
 });
 
-export const POST = withPaymentPlanDecider(
+// Finance decides a family's request; the route still refuses the decider's own household.
+export const POST = withAuth(
+    { roles: ['isFinance'] },
     async (req, auth) => {
         try {
             const body = await req.json();
