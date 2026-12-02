@@ -40,8 +40,8 @@ jest.mock('@/lib/email', () => ({ sendEmail: jest.fn().mockResolvedValue(true) }
 jest.mock('@/lib/logger', () => ({ logger: { warn: jest.fn(), error: jest.fn(), info: jest.fn() }, logBackendError: jest.fn() }));
 jest.mock('@/lib/membership/personBgTriggers', () => ({ openPersonBgForNewMember: jest.fn() }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({ openPersonAgreementForNewMember: jest.fn() }));
-jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue(undefined) }));
-jest.mock('@/lib/emailOutbox', () => ({ emailHouseholdLeadsDecision: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([71]) }));
+jest.mock('@/lib/emailOutbox', () => ({ enqueueToHouseholdLeads: jest.fn().mockResolvedValue([81, 82]), deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/membership/checkStanding', () => ({ householdHasDisputedCheck: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
@@ -55,7 +55,7 @@ const prisma = require('@/lib/prisma').default;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { notifyBoardPaidReject } = require('@/lib/membership/boardAlerts');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { emailHouseholdLeadsDecision: emailHouseholdLeads } = require('@/lib/emailOutbox');
+const { enqueueToHouseholdLeads: emailHouseholdLeads, deliverOutbox } = require('@/lib/emailOutbox');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { setHouseholdStatus, raiseDeniedHouseholdActivity } = require('@/lib/membership/householdStatus');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -175,7 +175,7 @@ it('welcomes an INITIAL household on activation', async () => {
 
     await activateByProcessId(PROCESS_ID, 'order-3', { appliesToYear: 2026 });
 
-    expect(emailHouseholdLeads.mock.calls[0][1]).toBe('membership.welcome');
+    expect(emailHouseholdLeads.mock.calls[0][2]).toBe('membership.welcome');
 });
 
 it('thanks a RENEWAL household for renewing instead of welcoming it', async () => {
@@ -185,7 +185,37 @@ it('thanks a RENEWAL household for renewing instead of welcoming it', async () =
 
     await activateByProcessId(PROCESS_ID, 'order-4', { appliesToYear: 2026 });
 
-    expect(emailHouseholdLeads.mock.calls[0][1]).toBe('membership.renewed');
+    expect(emailHouseholdLeads.mock.calls[0][2]).toBe('membership.renewed');
+});
+
+describe('the activation email is written in the payment transaction', () => {
+    const paidReady = () => prisma.orgMembershipProcess.findUnique.mockResolvedValue({
+        id: PROCESS_ID, kind: 'INITIAL', status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), bgClearedAt: new Date(), orgMembershipId: MEMBERSHIP_ID,
+    });
+
+    it('writes it through the transaction client and sends it after commit', async () => {
+        paidReady();
+        const tx = Object.create(prisma);
+        prisma.$transaction.mockImplementationOnce((cb: (t: unknown) => unknown) => cb(tx));
+
+        await activateByProcessId(PROCESS_ID, 'order-tx', { appliesToYear: 2026 });
+
+        expect(emailHouseholdLeads).toHaveBeenCalledWith(tx, household.householdId, 'membership.welcome', expect.anything());
+        expect(deliverOutbox).toHaveBeenCalledWith([81, 82]);
+    });
+
+    it('sends nothing when the payment rolls back after the email is written', async () => {
+        paidReady();
+        prisma.$transaction.mockImplementationOnce(async (cb: (t: unknown) => unknown) => {
+            await cb(Object.create(prisma));
+            throw new Error('commit failed');
+        });
+
+        await expect(activateByProcessId(PROCESS_ID, 'order-rollback', { appliesToYear: 2026 })).rejects.toThrow('commit failed');
+
+        expect(emailHouseholdLeads).toHaveBeenCalled();
+        expect(deliverOutbox).not.toHaveBeenCalled();
+    });
 });
 
 describe("a won't-renew note on activation", () => {
@@ -368,7 +398,20 @@ describe('BLOCKED', () => {
             data: expect.objectContaining({ shopifyOrderId: 'order-5' }),
         });
         expect(prisma.orgMembershipProcess.updateMany.mock.calls[0][0].data.appliesToYear).toBe(2026);
-        expect(notifyBoardPaidReject).toHaveBeenCalledWith(PROCESS_ID);
+        expect(notifyBoardPaidReject).toHaveBeenCalledWith(prisma, PROCESS_ID);
+        expect(deliverOutbox).toHaveBeenCalledWith([71]);
+    });
+
+    it('sends no paid-reject email when the payment rolls back', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'BLOCKED', paidAt: null, orgMembershipId: MEMBERSHIP_ID });
+        const tx = Object.create(prisma);
+        prisma.$transaction.mockImplementationOnce(async (cb: (t: unknown) => unknown) => {
+            await cb(tx);
+            throw new Error('commit failed');
+        });
+        await expect(activateByProcessId(PROCESS_ID, 'order-7', { appliesToYear: 2026 })).rejects.toThrow('commit failed');
+        expect(notifyBoardPaidReject).toHaveBeenCalledWith(tx, PROCESS_ID);
+        expect(deliverOutbox).not.toHaveBeenCalled();
     });
 
     it('checks the membership item before stamping paidAt', async () => {

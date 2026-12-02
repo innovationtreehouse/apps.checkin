@@ -14,7 +14,7 @@ import { activate } from '@/lib/membership/payment';
 import { notifyClearanceOutcome } from '@/lib/membership/review';
 
 jest.mock('@/lib/membership/boardAlerts', () => ({ ...jest.requireActual('@/lib/membership/boardAlerts'), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined) }));
-jest.mock('@/lib/membership/payment', () => ({ ...jest.requireActual('@/lib/membership/payment'), sendCongrats: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/payment', () => ({ ...jest.requireActual('@/lib/membership/payment'), enqueueCongrats: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/finance/reconcile/exceptions', () => {
     const actual = jest.requireActual('@/lib/finance/reconcile/exceptions');
     return { ...actual, raisePaymentException: jest.fn((...args: Parameters<typeof actual.raisePaymentException>) => actual.raisePaymentException(...args)) };
