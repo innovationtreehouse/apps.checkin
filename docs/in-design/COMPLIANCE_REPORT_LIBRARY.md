@@ -5,8 +5,8 @@
 The Board's membership compliance report decides, for every household and
 person, what is owed: a background check, an individual agreement, a cleared
 application. All of that policy, and the Prisma queries behind it, sit in one
-482-line route body, `checkin-app/src/app/api/membership-audit/compliance/route.ts`
-(architectural-review finding A10). A rule there can only be tested through
+482-line route body, `checkin-app/src/app/api/membership-audit/compliance/route.ts`.
+A rule there can only be tested through
 HTTP: the route test mocks seven Prisma models to get past the policy, and six
 integration suites mint a session and call `GET` to check one list each.
 
