@@ -5,9 +5,9 @@ import { LIBRARY_KEYS } from "@/lib/libraryRelease";
 import { ROLE_FLAGS, type RoleFlag } from "@/lib/roles";
 import { linkGate } from "@/lib/nav/gates";
 import { FINANCE, FINANCE_ROLES, RECEIPT_FLOW_ROLES } from "@/lib/nav/sections/finance";
-import { MEMBERSHIP_OPS, MEMBERSHIP_OPS_ADMIN_ROLES, MEMBERSHIP_PARTICIPANTS_ROLES } from "@/lib/nav/sections/membershipOps";
+import { MEMBERSHIP_OPS, MEMBERSHIP_OPS_ADMIN_ROLES, MEMBERSHIP_PEOPLE_ROLES } from "@/lib/nav/sections/membershipOps";
 import { NEW_PROGRAM_ROLES, PROGRAM_OPS } from "@/lib/nav/sections/programOps";
-import { FINANCE_TOOL_ROLES, PAYMENT_PLAN_ROLES, REVENUE_OPS } from "@/lib/nav/sections/revenueOps";
+import { FINANCE_TOOL_ROLES, PAYMENT_PLAN_ROLES, PAYMENT_PROBLEM_ROLES, REVENUE_OPS } from "@/lib/nav/sections/revenueOps";
 import { FINANCE_VIEWS_ROLES, SYSTEM_STATUS } from "@/lib/nav/sections/systemStatus";
 import { SAFETY, SAFETY_ROLES, TRUSTED_ADULTS_ROLES } from "@/lib/nav/sections/safety";
 import { LOCALIZATION_ROLES, SETTINGS, SETTINGS_ADMIN_ROLES, SETTINGS_ROLES } from "@/lib/nav/sections/settings";
@@ -31,8 +31,9 @@ const ROLE_SETS = {
   FINANCE_VIEWS_ROLES,
   RECEIPT_FLOW_ROLES,
   PAYMENT_PLAN_ROLES,
+  PAYMENT_PROBLEM_ROLES,
   MEMBERSHIP_OPS_ADMIN_ROLES,
-  MEMBERSHIP_PARTICIPANTS_ROLES,
+  MEMBERSHIP_PEOPLE_ROLES,
   NEW_PROGRAM_ROLES,
   SAFETY_ROLES,
   TRUSTED_ADULTS_ROLES,
@@ -47,7 +48,7 @@ const CASES: Array<[string, keyof typeof ROLE_SETS, NavGate]> = [
   ["/budgets", "FINANCE_ROLES", linkGate(FINANCE, "/budgets")],
   ["/finance-ops/membership-payment-plan", "PAYMENT_PLAN_ROLES", linkGate(REVENUE_OPS, "/finance-ops/membership-payment-plan")],
   ["/finance-ops/payment-plan", "PAYMENT_PLAN_ROLES", linkGate(REVENUE_OPS, "/finance-ops/payment-plan")],
-  ["/finance-ops/payments", "FINANCE_TOOL_ROLES", linkGate(REVENUE_OPS, "/finance-ops/payments")],
+  ["/finance-ops/payments", "PAYMENT_PROBLEM_ROLES", linkGate(REVENUE_OPS, "/finance-ops/payments")],
   ["/finance-ops/shopify-holds", "PAYMENT_PLAN_ROLES", linkGate(REVENUE_OPS, "/finance-ops/shopify-holds")],
   ["/finance-ops/shopify-stock", "FINANCE_TOOL_ROLES", linkGate(REVENUE_OPS, "/finance-ops/shopify-stock")],
   ["/finance/mail-aliases", "FINANCE_ROLES", linkGate(FINANCE, "/finance/mail-aliases")],
@@ -55,9 +56,9 @@ const CASES: Array<[string, keyof typeof ROLE_SETS, NavGate]> = [
   ["/membership-ops/households", "MEMBERSHIP_OPS_ADMIN_ROLES", linkGate(MEMBERSHIP_OPS, "/membership-ops/households")],
   // A detail page has no descriptor of its own; it takes its parent tab's gate.
   ["/membership-ops/households/[id]", "MEMBERSHIP_OPS_ADMIN_ROLES", linkGate(MEMBERSHIP_OPS, "/membership-ops/households")],
-  ["/membership-ops/participants", "MEMBERSHIP_PARTICIPANTS_ROLES", linkGate(MEMBERSHIP_OPS, "/membership-ops/participants")],
-  ["/membership-ops/participants/merge", "MEMBERSHIP_OPS_ADMIN_ROLES", linkGate(MEMBERSHIP_OPS, "/membership-ops/participants/merge")],
-  ["/membership-ops/participants/new", "MEMBERSHIP_OPS_ADMIN_ROLES", pageGate("/membership-ops/participants/new")],
+  ["/membership-ops/people", "MEMBERSHIP_PEOPLE_ROLES", linkGate(MEMBERSHIP_OPS, "/membership-ops/people")],
+  ["/membership-ops/people/merge", "MEMBERSHIP_OPS_ADMIN_ROLES", linkGate(MEMBERSHIP_OPS, "/membership-ops/people/merge")],
+  ["/membership-ops/people/new", "MEMBERSHIP_OPS_ADMIN_ROLES", pageGate("/membership-ops/people/new")],
   ["/membership-ops/roles", "MEMBERSHIP_OPS_ADMIN_ROLES", linkGate(MEMBERSHIP_OPS, "/membership-ops/roles")],
   ["/membership-ops/volunteer-memberships", "MEMBERSHIP_OPS_ADMIN_ROLES", linkGate(MEMBERSHIP_OPS, "/membership-ops/volunteer-memberships")],
   ["/program-ops/new", "NEW_PROGRAM_ROLES", linkGate(PROGRAM_OPS, "/program-ops/new")],

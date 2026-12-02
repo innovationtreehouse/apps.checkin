@@ -24,7 +24,7 @@ jest.mock("@/lib/prisma", () => ({
 jest.mock("@/lib/cronRuns", () => ({ getCronJobStatuses: jest.fn() }));
 jest.mock("@/lib/email-templates/send", () => ({ sendTemplated: jest.fn() }));
 jest.mock("@/lib/logger", () => ({ ...jest.requireActual("@/lib/logger"), logBackendError: jest.fn() }));
-jest.mock("@checkin/receipt", () => ({ stuckItems: jest.fn(), problemNotices: jest.fn(), retryStuckItem: jest.fn() }));
+jest.mock("@checkin/receipt", () => ({ stuckItems: jest.fn(), problemNotices: jest.fn(), retryStuckItem: jest.fn(), dismissStuckItem: jest.fn() }));
 jest.mock("@checkin/expense", () => ({ stuckItems: jest.fn(), retryStuckItem: jest.fn() }));
 jest.mock("@checkin/bulk-donation", () => ({ stuckItems: jest.fn(), retryStuckItem: jest.fn(), getOrgId: jest.fn(), manualInKindService: { loadInventory: jest.fn() } }));
 jest.mock("@checkin/workflow-mapping", () => ({ stuckItems: jest.fn(), problemNotices: jest.fn(), retryStuckItem: jest.fn() }));
@@ -35,7 +35,7 @@ jest.mock("@/lib/emailOutbox", () => ({ OUTBOX_LIBRARY: "email outbox", outboxSt
 jest.mock("@/lib/shopifyRead/client", () => ({ scheduledReadState: jest.fn(), unpaidPayoutsPastRereadWindow: jest.fn(), PAYOUT_REREAD_WINDOW_DAYS: 30 }));
 jest.mock("@/lib/appSettings", () => ({ resolveDisplayTimezone: jest.fn(), orgToday: jest.fn() }));
 
-const receipt = jest.requireMock<{ stuckItems: jest.Mock; problemNotices: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/receipt");
+const receipt = jest.requireMock<{ stuckItems: jest.Mock; problemNotices: jest.Mock; retryStuckItem: jest.Mock; dismissStuckItem: jest.Mock }>("@checkin/receipt");
 const expense = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/expense");
 const gifts = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest.Mock; getOrgId: jest.Mock; manualInKindService: { loadInventory: jest.Mock } }>("@checkin/bulk-donation");
 const mapping = jest.requireMock<{ stuckItems: jest.Mock; problemNotices: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/workflow-mapping");
@@ -242,6 +242,38 @@ describe("dismissProblem", () => {
         await dismissProblem({ library: "email outbox", step: "failed email", id: "12" }, BY);
         expect(outbox.dismissOutboxEmail).toHaveBeenCalledWith(tx, { step: "failed email", id: "12" });
         expect(dismissals).toEqual([{ library: "email outbox", step: "failed email", itemId: "12", failedAt: hoursAgo(30), dismissedById: 5 }]);
+    });
+
+    describe("a mail intake alert", () => {
+        const alert = { id: "4", step: "mail backlog growing", href: "/receipts/mail", failedAt: hoursAgo(2), alert: true as const, detail: "Receipt mail: 120 emails are waiting to be taken in, up from 80 after the last run. Run a catch-up from the mail page, or check the daily run is finishing." };
+
+        it("is listed with its line, and the receipt library stamps its dismissal after the audit row", async () => {
+            receipt.stuckItems.mockResolvedValue([alert]);
+            expect((await getProblems()).items).toEqual([{ ...alert, library: "receipt" }]);
+
+            await dismissProblem({ library: "receipt", step: "mail backlog growing", id: "4" }, BY);
+
+            expect(receipt.dismissStuckItem).toHaveBeenCalledWith({ step: "mail backlog growing", id: "4" });
+            expect(auditCreate.mock.invocationCallOrder[0]).toBeLessThan(receipt.dismissStuckItem.mock.invocationCallOrder[0]);
+            expect((await getProblems()).items).toEqual([]);
+        });
+
+        it("leaves nothing dismissed when the receipt library refuses the dismissal", async () => {
+            receipt.stuckItems.mockResolvedValue([alert]);
+            receipt.dismissStuckItem.mockRejectedValueOnce(new ServiceError(404, "No such mail intake alert"));
+            prisma.$transaction = jest.fn().mockImplementation(async (fn: (client: typeof tx) => Promise<unknown>) => {
+                const before = dismissals.length;
+                try {
+                    return await fn(tx);
+                } catch (err) {
+                    dismissals.length = before;
+                    throw err;
+                }
+            });
+
+            await expect(dismissProblem({ library: "receipt", step: "mail backlog growing", id: "4" }, BY)).rejects.toMatchObject({ status: 404 });
+            expect(dismissals).toEqual([]);
+        });
     });
 
     it("answers 404 with no audit row when a concurrent press dismissed it first", async () => {
@@ -553,6 +585,41 @@ describe("sendProblemsDigest", () => {
         jest.spyOn(console, "error").mockImplementation(() => {});
         await sendProblemsDigest(NOW, ["Nightly close could not check out visit 7, person 3"]);
         expect(digestCtx().items).toBe("Nightly close could not check out visit 7, person 3");
+    });
+
+    it("emails a mail intake alert by its line as soon as it is raised, without copying the Board", async () => {
+        const line = "Receipt mail: at least 120 emails are waiting to be taken in, up from 80 after the last run. Run a catch-up from the mail page, or check the daily run is finishing.";
+        receipt.stuckItems.mockResolvedValue([{ id: "4", step: "mail backlog growing", href: "/receipts/mail", failedAt: hoursAgo(1), alert: true, detail: line }]);
+
+        await sendProblemsDigest(NOW);
+
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
+        expect(digestCtx().items).toBe(line);
+    });
+
+    it("emails both mail intake alerts, and copies the Board once one has been listed two weeks", async () => {
+        receipt.stuckItems.mockResolvedValue([
+            { id: "3", step: "mail history expired", href: "/receipts/mail", failedAt: hoursAgo(15 * 24), alert: true, detail: "expired line" },
+            { id: "4", step: "mail backlog growing", href: "/receipts/mail", failedAt: hoursAgo(1), alert: true, detail: "backlog line" },
+        ]);
+
+        await sendProblemsDigest(NOW);
+
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
+        expect(digestCtx().items).toBe("expired line\nbacklog line");
+    });
+
+    it("names a mail intake alert with no line by its step and id", async () => {
+        receipt.stuckItems.mockResolvedValue([{ id: "4", step: "mail backlog growing", href: "/receipts/mail", failedAt: hoursAgo(1), alert: true }]);
+        await sendProblemsDigest(NOW);
+        expect(digestCtx().items).toMatch(/^receipt, mail backlog growing: 4, raised /);
+    });
+
+    it("leaves a dismissed mail intake alert out of the email", async () => {
+        receipt.stuckItems.mockResolvedValue([{ id: "4", step: "mail backlog growing", href: "/receipts/mail", failedAt: hoursAgo(1), alert: true, detail: "backlog line" }]);
+        await dismissProblem({ library: "receipt", step: "mail backlog growing", id: "4" }, { userId: 5 });
+        await sendProblemsDigest(NOW);
+        expect(sendTemplated).not.toHaveBeenCalled();
     });
 
     it("sends nothing while nothing has been stuck more than a day", async () => {

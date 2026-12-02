@@ -39,8 +39,9 @@
  * `householdId` is the their_households key.
  *
  * IntakePersonAgreement — the caller's own open individual agreement: its
- * OrgMembershipProcess id (`public`) and `started`, from zohoEnvelopeId
- * (`internal`). `personId` is the their_own key.
+ * OrgMembershipProcess id (`public`), `started`, from zohoEnvelopeId
+ * (`internal`), and `membershipYear`, the year it is for, a membership year
+ * `public` like OrgMembershipProcess.appliesToYear. `personId` is the their_own key.
  *
  * IntakeHouseholdResign — the household's open re-sign of a new agreement
  * version: its OrgMembershipProcess id (`public`) and `started`, from
@@ -109,6 +110,7 @@ export const classifications = {
     personId: "public",
     id: "public",
     started: "internal",
+    membershipYear: "public",
   },
   IntakeHouseholdResign: {
     householdId: "public",

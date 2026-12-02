@@ -94,7 +94,7 @@ describe('Membership Ops directory agrees with the section gates', () => {
   });
 
   it('lists Participants (only) to operations', () => {
-    expect(entryFor('/membership-ops/participants').visible(ops, null)).toBe(true);
+    expect(entryFor('/membership-ops/people').visible(ops, null)).toBe(true);
     expect(entryFor('/membership-ops/review').visible(ops, null)).toBe(false);
     expect(entryFor('/membership-ops/roles').visible(ops, null)).toBe(false);
   });

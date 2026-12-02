@@ -1,4 +1,4 @@
-import { parseVisitTime, departureAfterArrival, withinMaxDuration, isUnchangedTime, departureError } from "../visitTimes";
+import { parseVisitTime, departureAfterArrival, withinMaxDuration, isUnchangedTime, departureError, visitSpanError } from "../visitTimes";
 
 const now = new Date("2026-07-04T12:00:00Z");
 
@@ -58,6 +58,21 @@ describe("withinMaxDuration", () => {
   });
   it("false past 24h", () => {
     expect(withinMaxDuration(arrived, new Date("2026-07-05T10:00:01Z"))).toBe(false);
+  });
+});
+
+describe("visitSpanError", () => {
+  const arrived = new Date("2026-07-04T10:00:00Z");
+  it("refuses a departure at or before the arrival", () => {
+    expect(visitSpanError(arrived, new Date("2026-07-04T10:00:00Z"))).toBe("Departure time must be after arrival time");
+    expect(visitSpanError(arrived, new Date("2026-07-04T09:00:00Z"))).toBe("Departure time must be after arrival time");
+  });
+  it("refuses a visit longer than 24 hours, and allows exactly 24", () => {
+    expect(visitSpanError(arrived, new Date("2026-07-05T10:00:01Z"))).toBe("A visit cannot be longer than 24 hours.");
+    expect(visitSpanError(arrived, new Date("2026-07-05T10:00:00Z"))).toBeUndefined();
+  });
+  it("says nothing for an ordinary visit", () => {
+    expect(visitSpanError(arrived, new Date("2026-07-04T11:00:00Z"))).toBeUndefined();
   });
 });
 

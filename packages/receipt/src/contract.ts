@@ -387,6 +387,12 @@ export interface ReceiptFileStore {
   delete(key: string): Promise<void>;
 }
 
+/** How the host writes a date for people: in the org's time zone. */
+export interface ReceiptOrgDates {
+  /** The day `at` falls on in the org's time zone, as the host writes a date. */
+  day(at: Date): Promise<string>;
+}
+
 /** A stuck item a person took off the host's Problems list, keyed by its step, id and the failure time it was listed with. */
 export interface ReceiptProblemDismissals {
   /** The items not dismissed at their current `failedAt`, in order. */
@@ -410,6 +416,8 @@ export interface ReceiptConfig {
   reimbursees?: ReceiptReimbursees;
   alerts?: ReceiptAlerts;
   problemDismissals?: ReceiptProblemDismissals;
+  /** Unset means dates people read are written in UTC. */
+  orgDates?: ReceiptOrgDates;
   /** Unset means mail intake is unbound and the step does nothing. */
   mailbox?: MailboxReader;
   /** Days the store keeps a captured message's raw copy (its `mail-raw/` lifecycle rule), set per environment. */

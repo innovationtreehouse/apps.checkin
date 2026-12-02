@@ -108,8 +108,8 @@ const TABS: Record<string, string[][]> = {
     ["/facility-ops/corrections"],
   ],
   "membership-ops": [
-    ["/membership-ops/participants"],
-    ["/membership-ops/participants/merge"],
+    ["/membership-ops/people"],
+    ["/membership-ops/people/merge"],
     ["/membership-ops/households"],
     ["/membership-ops/volunteer-memberships"],
     ["/membership-ops/applications"],
@@ -244,6 +244,14 @@ describe("the Receipts split", () => {
     for (const name of ["member", "sysadmin", "operations"]) {
       expect(sectionShown(FINANCE, PERSONAS[name], counts)).toBe(false);
     }
+  });
+
+  it("Revenue Ops' Shopify tab shows Shopify Hold Reconciliation and Payment problems to FINANCE, and the Board-only Shopify tools only to the Board", () => {
+    const shopify = (user: NavUser) => visibleLinks(REVENUE_OPS, user, counts).find((l) => l.name === "Shopify")?.subLinks?.map((s) => s.href) ?? [];
+    expect(shopify(PERSONAS.finance)).toEqual(expect.arrayContaining(["/finance-ops/shopify-holds", "/finance-ops/payments"]));
+    expect(shopify(PERSONAS.finance)).not.toContain("/finance-ops/shopify-stock");
+    expect(shopify(PERSONAS.board)).toEqual(expect.arrayContaining(["/finance-ops/shopify-holds", "/finance-ops/payments", "/finance-ops/shopify-stock"]));
+    expect(sectionShown(REVENUE_OPS, PERSONAS.sysadmin, counts)).toBe(false);
   });
 
   it("Finance review carries a green pill for the receipts that wait on FINANCE", () => {

@@ -23,6 +23,7 @@ jest.mock('@checkin/bulk-donation', () => ({ recordInKindDonor: jest.fn(), withd
 jest.mock('@/lib/components/host', () => ({ getOrg: jest.fn(), sessionUser: jest.fn() }));
 jest.mock('@/lib/emailRecipients', () => ({ emailAlert: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/purchaseOutcomeMail', () => ({ postPurchaseOutcome: jest.fn() }));
+jest.mock('@/lib/appSettings', () => ({ ...jest.requireActual('@/lib/appSettings'), resolveDisplayTimezone: jest.fn().mockResolvedValue('America/Chicago') }));
 
 const ADULT_DOB = new Date('1980-01-01');
 
@@ -376,5 +377,14 @@ describe('receipt runtime: Problems list dismissals', () => {
             { library: 'receipt', step: 'flow', itemId: '3', failedAt: CAPTURED },
         ]);
         await expect(boundConfig().problemDismissals?.withoutDismissed('mail message', emails)).resolves.toEqual(emails);
+    });
+});
+
+describe('receipt runtime: org dates', () => {
+    it("writes a day in the org's display time zone, not UTC", async () => {
+        await expect(boundConfig().orgDates?.day(new Date('2026-11-12T03:00:00Z'))).resolves.toBe(
+            new Date('2026-11-12T03:00:00Z').toLocaleDateString(undefined, { timeZone: 'America/Chicago', dateStyle: 'medium' }),
+        );
+        await expect(boundConfig().orgDates?.day(new Date('2026-11-12T03:00:00Z'))).resolves.toMatch(/11/);
     });
 });

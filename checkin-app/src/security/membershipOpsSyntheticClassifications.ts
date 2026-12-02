@@ -21,7 +21,10 @@
  * reason code, and the strictest source is DOB_MISSING's Person.dateOfBirth.
  * `lastVisitAt` is Visit.arrivedAt's `personal`. `agreementYear`, the year of an
  * open individual agreement, is a membership year at OrgMembershipProcess
- * .appliesToYear's `public`.
+ * .appliesToYear's `public`. `programs` lists every program the person staffs,
+ * each `{ programId, programName, role }` with role LEADER, CORE_VOLUNTEER,
+ * VOLUNTEER or ADMINISTRATOR; `personal`, classified as a whole, like
+ * ProgramVolunteer.isCore, which tells a core volunteer from an ordinary one.
  *
  * CompliancePositionHolder — a position holder (lib/membership/positionHolders.ts):
  * Person's id, name and household id, `public`; `positions`, whose labels name
@@ -124,6 +127,7 @@ export const classifications = {
     reason: "personal",
     lastVisitAt: "personal",
     agreementYear: "public",
+    programs: "personal",
   },
   CompliancePositionHolder: {
     personId: "public",
