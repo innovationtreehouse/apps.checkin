@@ -72,12 +72,11 @@ describe("GET /api/household bgStatus", () => {
 
     it("shows a non-lead sibling only their own status", async () => {
         expect((await get(SIBLING)).statuses).toEqual({
-            [LEAD]: { personId: LEAD },
-            [ADULT]: { personId: ADULT },
+            [LEAD]: undefined,
+            [ADULT]: undefined,
             [YOUTH]: undefined,
             [SIBLING]: { personId: SIBLING, status: "EXPIRES_BEFORE_NEXT_YEAR" },
-            // The same shape as an adult with a check, so a sibling cannot tell who has one on file.
-            [UNCHECKED]: { personId: UNCHECKED },
+            [UNCHECKED]: undefined,
         });
     });
 
