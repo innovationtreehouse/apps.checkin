@@ -109,9 +109,9 @@ even without containers.
   After a reboot the sample cannot be aged, so the kiosk does nothing, as S1 states.
   A clear already applied is in the snapshot, so the nightly reboot does not undo it.
 
-**Personal data.** The Pi now keeps names on disk, not only badge numbers. The
-register already limits what the kiosk receives: no whole last names, emails,
-birth dates or phone numbers. The file is readable only by the kiosk user, on the
+**Personal data.** The Pi now keeps names on disk, not only badge numbers. By
+rule, the kiosk already receives no whole last names, emails, birth dates or
+phone numbers. The file is readable only by the kiosk user, on the
 same card as the signing key, which is the more sensitive item.
 
 **What stays on the Pi (owner, 2026-11-01).** A scan is deleted once the server
@@ -129,11 +129,8 @@ archived household.
 **Schema rule.** Queue and state changes are additive and nullable, so an older
 image can run against a newer file. Without this, rollback is unsafe.
 
-**Register change.** At merge, add to Kiosk resilience: a restart keeps the
-kiosk's view of who is inside.
-
-**Model.** The formal model needs a restart action that keeps this state. The
-Checkin session owns that model.
+**Rule change.** At merge, a new rule applies: a restart keeps the kiosk's
+view of who is inside.
 
 ## Updates
 
