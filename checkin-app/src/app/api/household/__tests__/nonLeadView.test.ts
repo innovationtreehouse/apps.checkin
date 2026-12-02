@@ -3,7 +3,7 @@
  *
  * GET /api/household: a lead sees every member's details; a member who is not a
  * lead sees the household's name and address, their own record, and only the
- * other members' names (CONTACTS.6-d2, d3, d5). Being a sysadmin changes nothing.
+ * other members' names. Being a sysadmin changes nothing.
  */
 
 import type { NextRequest } from "next/server";
