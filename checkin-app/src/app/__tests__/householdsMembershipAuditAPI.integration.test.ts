@@ -490,16 +490,16 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
             await prisma.boardSettings.update({ where: { id: 1 }, data: { orgMembershipYearBoundary: BOUNDARY } });
         });
 
-        async function application(label: string, kind: 'INITIAL' | 'RENEWAL') {
+        async function application(label: string, kind: 'INITIAL' | 'RENEWAL', membershipYear: number) {
             const householdId = await makeHousehold(label);
             const m = await prisma.orgMembership.create({ data: { householdId, status: kind === 'RENEWAL' ? 'ACTIVE' : 'NONE' } });
-            const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() } });
+            const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind, status: 'PENDING_PAYMENT', membershipYear, contractSignedAt: new Date(), bgConsentAt: new Date() } });
             return { householdId, processId: p.id };
         }
 
         it('a renewal granted for the year in progress records that year', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-            const { householdId, processId } = await application('seasonrenewal', 'RENEWAL');
+            const { householdId, processId } = await application('seasonrenewal', 'RENEWAL', inProgress);
 
             expect((await post({ householdId, year: inProgress, reason: 'Paid by check' })).status).toBe(200);
             expect((await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } })).appliesToYear).toBe(inProgress);
@@ -507,7 +507,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
 
         it('a joining application granted for the coming year records that year', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-            const { householdId, processId } = await application('seasonjoin', 'INITIAL');
+            const { householdId, processId } = await application('seasonjoin', 'INITIAL', coming);
 
             expect((await post({ householdId, year: coming, reason: 'Paid by check' })).status).toBe(200);
             expect((await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } })).appliesToYear).toBe(coming);
@@ -515,9 +515,9 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
 
         it('two grants at once: the first records its year, the second is told it is already paid', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-            const { householdId, processId } = await application('seasonrace', 'INITIAL');
+            const { householdId, processId } = await application('seasonrace', 'INITIAL', coming);
 
-            const results = await Promise.all([inProgress, coming].map((year) => post({ householdId, year, reason: 'Paid by check' })));
+            const results = await Promise.all([inProgress, coming].map((year) => post({ householdId, year, reason: 'Paid by check', acknowledgeYearMismatch: true })));
             const [winner] = results.filter((r) => r.status === 200);
             const [loser] = results.filter((r) => r.status === 409);
             expect(winner).toBeDefined();

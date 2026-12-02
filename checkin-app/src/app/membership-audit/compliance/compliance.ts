@@ -17,6 +17,8 @@ export type PersonRow = {
   programName: string | null;
   reason: string;
   lastVisitAt?: string;
+  // The membership year of the person's open individual agreement.
+  agreementYear?: number | null;
 };
 export type BlanketStampedRow = {
   processId: number;

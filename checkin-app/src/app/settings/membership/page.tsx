@@ -18,6 +18,7 @@ import { ProgramStoreCard } from "@/components/admin/ProgramStoreCard";
 import { liveMembershipYear, membershipYearLabel, upcomingBoundary, variantSlotYears } from "@/lib/programYear";
 import { useOrgTime } from "@/components/TimezoneProvider";
 import { VariantPicker } from "./VariantPicker";
+import { MembershipProductChips } from "@/components/membership/MembershipProductChips";
 
 interface Settings {
   standardMembershipFeeCents: number;
@@ -199,6 +200,7 @@ export default function MembershipSettingsPage() {
 
   return (
     <Stack>
+      <MembershipProductChips />
       {error && <LoadError what="the membership settings" message={error} onRetry={reload} />}
 
       {!data ? (
