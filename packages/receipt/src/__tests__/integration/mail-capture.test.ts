@@ -31,7 +31,7 @@ const reader: MailboxReader = {
   getRaw: async (id) => {
     fetched.push(id);
     const msg = messages.get(id);
-    if (!msg) throw new Error(`no message ${id}`);
+    if (!msg) throw new KindedError("settings", "Gmail request failed: 404");
     const raw = toRaw(msg);
     raws.set(id, raw);
     return { raw, internalDate: msg.internalDate };

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { KindedError } from "@checkin/component-kit";
 import { beforeEach, expect, it, vi } from "vitest";
 import { db, getPrisma } from "../../db";
 import type { MailAcknowledgement, MailboxReader, MailMessage, MailPart, ReceiptConfig } from "../../contract";
@@ -32,7 +33,7 @@ const reader: MailboxReader = {
   currentHistoryId: async () => messages.currentHistoryId(),
   getRaw: async (id) => {
     const msg = messages.get(id);
-    if (!msg) throw new Error(`no message ${id}`);
+    if (!msg) throw new KindedError("settings", "Gmail request failed: 404");
     return { raw: toRaw(msg), internalDate: msg.internalDate };
   },
 };

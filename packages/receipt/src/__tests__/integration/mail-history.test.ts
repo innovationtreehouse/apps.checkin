@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { db } from "../../db";
 import type { MailboxReader, MailMessage } from "../../contract";
 import { MAIL_TIME_BUDGET_MS, readMailbox } from "../../services/mailIntake";
+import { fileStore } from "../../runtime";
 import { describeDb } from "../helpers/db";
 import { HistoryMailbox } from "../helpers/mailHistory";
 import { toRaw } from "../helpers/mime";
@@ -15,8 +16,8 @@ const b64 = (s: string) => Buffer.from(s).toString("base64url");
 
 let messages: HistoryMailbox<MailMessage>;
 let fetched: string[];
-/** Fetches left before the clock passes the run's budget; null for no limit. */
-let fetchesLeft: number | null;
+/** Raw copies left to store before the clock passes the run's budget; null for no limit. */
+let capturesLeft: number | null;
 
 const reader: MailboxReader = {
   address: ADDRESS,
@@ -25,10 +26,6 @@ const reader: MailboxReader = {
   currentHistoryId: async () => messages.currentHistoryId(),
   getRaw: async (id) => {
     fetched.push(id);
-    if (fetchesLeft !== null && --fetchesLeft === 0) {
-      fetchesLeft = null;
-      vi.setSystemTime(Date.now() + MAIL_TIME_BUDGET_MS);
-    }
     const msg = messages.get(id);
     if (!msg) throw new KindedError("settings", "Gmail request failed: 404");
     return { raw: toRaw(msg), internalDate: msg.internalDate };
@@ -48,10 +45,23 @@ function send(id: string): void {
   });
 }
 
-/** Spends the next run's time budget once it has fetched `n` messages, so nothing after them starts. */
+/** Spends the next run's time budget once it has stored `n` raw copies, so those are kept and nothing after them starts. */
 const budgetFor = (n: number) => {
-  fetchesLeft = n;
+  capturesLeft = n;
 };
+
+/** Moves the clock past the budget after the counted raw copy is stored, as a run that ran out of time there would see. */
+function spendBudgetAfterCaptures(): void {
+  const store = fileStore();
+  const put = store.put;
+  vi.spyOn(store, "put").mockImplementation(async (key, bytes, sha) => {
+    await put(key, bytes, sha);
+    if (key.startsWith("mail-raw/") && capturesLeft !== null && --capturesLeft === 0) {
+      capturesLeft = null;
+      vi.setSystemTime(Date.now() + MAIL_TIME_BUDGET_MS);
+    }
+  });
+}
 
 const checkpoint = () => db.receiptMailCheckpoint.findUniqueOrThrow({ where: { orgId_mailboxAddress: { orgId: TEST_ORG_ID, mailboxAddress: ADDRESS } } });
 const alerts = () => db.receiptMailIntakeAlert.findMany({ orderBy: { id: "asc" } });
@@ -67,8 +77,9 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   messages = new HistoryMailbox();
   fetched = [];
-  fetchesLeft = null;
+  capturesLeft = null;
   configure({ mailbox: reader, people: { submitterByEmail: async () => ALICE }, ocr: failingOcr("system") });
+  spendBudgetAfterCaptures();
 });
 
 afterEach(() => {
@@ -138,7 +149,7 @@ describeDb("mail intake from the history", () => {
     expect(fetched).toEqual(["m1", "m2"]);
 
     fetched.length = 0;
-    fetchesLeft = null;
+    capturesLeft = null;
     expect(await readMailbox()).toMatchObject({ captured: 3 });
     expect(fetched).toEqual(["m3", "m4", "m5"]);
     expect(await db.receiptMailMessage.count()).toBe(5);
@@ -243,6 +254,7 @@ describeDb("mail intake's expired-history fallback", () => {
   it("leaves the checkpoint and raises nothing when the sweep's listing fails", async () => {
     await started();
     const before = await checkpoint();
+    messages.touch();
     messages.expire();
     vi.spyOn(reader, "listRecent").mockRejectedValue(new KindedError("system", "Gmail request failed: 503"));
     vi.spyOn(console, "error").mockImplementation(() => {});
