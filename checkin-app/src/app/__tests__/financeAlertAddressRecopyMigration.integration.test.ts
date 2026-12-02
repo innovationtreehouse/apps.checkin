@@ -2,8 +2,8 @@
  * @jest-environment node
  */
 /**
- * Runs the committed finance-alert recopy migration against a settings row, in one
- * transaction that is rolled back.
+ * Runs the committed finance-alert recopy migration against a settings row with its
+ * alert address column restored, in one transaction that is rolled back.
  */
 import { readFileSync } from "fs";
 import { join } from "path";
@@ -29,6 +29,7 @@ async function runWith(alert: string | null, finance: string | null): Promise<un
         prisma.$transaction(
             async (tx) => {
                 await tx.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
+                await tx.$executeRawUnsafe(`ALTER TABLE "BoardSettings" ADD COLUMN "alertEmailAddress" TEXT`);
                 await tx.$executeRaw`UPDATE "BoardSettings" SET "alertEmailAddress" = ${alert}, "financeAlertEmailAddress" = ${finance} WHERE id = 1`;
 
                 for (const stmt of migrationStatements()) await tx.$executeRawUnsafe(stmt);
