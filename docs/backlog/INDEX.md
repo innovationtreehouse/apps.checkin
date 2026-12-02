@@ -7,7 +7,7 @@ Rows cite issues, PRs and files on `main`. The July baseline's evidence branch n
 ## Legend
 - **Origin**: PORT (exists in an Inventory app) · CREATE (net-new) · ENHANCE (extend built checkin) · FIX (open bug) · DECISION (keep/kill or policy call)
 - **Readiness** (design→dev pipeline state ONLY):
-  - `NEEDS-DESIGN` · `IN-DESIGN` (doc exists, don't-start) · `READY-FOR-DEV` · `VERIFY` (needs code check) · `DECISION` (product/policy answer needed) · `COND` (genuinely gated on an external trigger — see note) · `FUTURE` (wanted later, not planned now; "needs a rule change first" means an agreed policy rule must change before it can be built)
+  - `NEEDS-DESIGN` · `IN-DESIGN` (doc exists, don't-start) · `READY-FOR-DEV` · `VERIFY` (needs code check) · `DECISION` (product/policy answer needed) · `COND` (genuinely gated on an external trigger — see note) · `FUTURE` (wanted later, not planned now; "needs a rule change first" means an agreed rule must change before it can be built)
   - **NOTE:** "deferred from v1 launch" is NOT a readiness. Items cut from v1 scope are still wanted; their readiness reflects design/dev state, not the old launch call. Only `COND` marks a real trigger-gate (e.g. "adopt once unattended").
 - **Src**: chip letter(s). **GH**: existing issue handle (open/closed) or `none`.
 - **Size**: S/M/L/XL(epic). IDs are bucket-prefixed and stable for later reference.

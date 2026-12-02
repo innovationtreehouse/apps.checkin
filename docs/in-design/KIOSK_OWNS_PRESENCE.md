@@ -600,7 +600,8 @@ drain window (`docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`).
    reply would show as an ordinary checkout, which is harmless.
 6. **Design check.** The design is re-checked (see "Design check"). Still
    to do: the check-in path without the web actions (web check-in, web
-   checkout, web close, web removal, open roster mark) on PR 2's head.
+   checkout, web close, web removal, open roster mark) on PR 2's head. The
+   coordinator owns this.
 
 ### What happens at cutover
 
@@ -685,7 +686,8 @@ second-guess the close.
 
 ## Design check
 
-The design was checked for the gaps below on 2026-10-27, and the revised
+The design was checked for the gaps below by an exhaustive search of its
+states on 2026-10-27, and the revised
 design was re-checked on 2026-10-28. The re-check found no new gaps.
 
 | Finding | Design change | Result on the revised design |
@@ -725,6 +727,6 @@ variant before the kiosk release.
   and linked to the close (2026-10-25); the 3-second filter belongs on the
   kiosk (2026-10-11).
 - `docs/ops/checkin-state-machine.md` (owner-signed state machine) and
-  the attendance and check-in rules as they stood at the time.
+  the attendance and check-in rules, read at `main@39f1c6d19`.
 - The kiosk design and scope review (Claude Doc, 2026-10-13) for K3–K8.
 - The scope review's line counts are estimates; the PRs report real ones.

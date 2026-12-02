@@ -129,8 +129,11 @@ archived household.
 **Schema rule.** Queue and state changes are additive and nullable, so an older
 image can run against a newer file. Without this, rollback is unsafe.
 
-**Rule change.** At merge, a new rule applies: a restart keeps the kiosk's
-view of who is inside.
+**Rule change.** The PR that merges this records a new kiosk resilience rule: a
+restart keeps the kiosk's view of who is inside.
+
+**Design check.** The design check needs a restart step that keeps this state.
+The coordinator owns that check.
 
 ## Updates
 

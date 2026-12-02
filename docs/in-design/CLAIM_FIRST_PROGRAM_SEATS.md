@@ -270,7 +270,15 @@ Per `docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`. Each line is one PR unle
 
 **`docs/in-design/PROGRAM_INSTANCE_RESTRUCTURE.md` (on hold).** This design doesn't depend on it, and the two conflict in one place. Its §2 and §2a move the stock columns to the instance and call for one public item and one stock writer per instance. If this trial is kept, those rows disappear and that plan gets smaller. If that work resumes during the trial, it should not copy the stock columns until the Board decides. The reserved-seat item per instance and the capacity lock moving to the instance are unaffected.
 
-**Rules that change if the design is kept.** During the window a dated note covers them. The hold-failed deny ruling changes its rule on its own, whatever happens to this design, and ships with its fix (rollout step 2a). All are decisions, none is policy: returning seats, the fallback to the public item, and the other program and revenue rules the window pauses.
+**Rules that change if the design is kept.** During the window a dated note covers them. The hold-failed deny ruling changes its rule on its own, whatever happens to this design, and ships with its fix (rollout step 2a). All are decisions, none is policy:
+
+- Returning seats: a paid place that is removed or withdrawn returns nothing to sale, and a comped or approved one puts its seat back on sale.
+- The fallback to the public item: a program without a reserved-seat item sells through its public one.
+- Store stock: every filled place takes exactly one unit of the public item's stock, and a refund on the reserved-seat item puts nothing back on sale.
+- The public item's counted stock, the places still owed when the app holds more than the store has, and never resending a stock change the store can't confirm.
+- The off-sale date: new claims stop, the public item is hidden, and no seat goes back on sale after it; automatic changes only reduce visibility.
+- Scholarship and payment-plan holds: a request takes its seat when made, a held seat comes back exactly once, a denial keeps the seat and starts the grace clock, and a request whose hold failed waits for a board member.
+- Program refunds: a refund that puts seats back on sale removes only the people it refunds, and returned seats the app can't tie to a person are taken off sale for the board to decide.
 
 **Board doc wording.** It says the Board's policy needs each purchase matched to a checked Member and a completed background check before joining a program. The program rules say a public workshop needs no agreement. This design doesn't change either, and claims apply the same checks as today.
 
