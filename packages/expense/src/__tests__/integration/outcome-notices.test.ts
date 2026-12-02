@@ -10,7 +10,7 @@ import type { OutcomeMail } from "../../contract";
 import { raiseException, rejectException, approveLine } from "../../services/approvalService";
 import { advanceWorkflow, advanceWorkflowInTx } from "../../lib/workflow-engine";
 import { oweOutcomeNotice, sweepOutcomeNotices } from "../../lib/outcome-notices";
-import { stuckItems } from "../../stuckItems";
+import { retryStuckItem, stuckItems } from "../../stuckItems";
 import { checkAndProcessExpense } from "../../lib/expense-qb-processor";
 import { SYSTEM_ACTOR } from "../../lib/system-actor";
 
@@ -169,27 +169,48 @@ describeDb("outcome notices: the sweep", () => {
     expect(await sweepOutcomeNotices()).toEqual({ handedOver: 0, failed: 0 });
   });
 
-  it("a hand-over that fails keeps the notice owed and off the library's Problems list; the sweep hands both copies over again under the same keys", async () => {
+  it("a hand-over that fails leaves the notice stuck on the Problems list; the sweep skips it and Retry hands both copies over under the same keys", async () => {
     const id = await inQbPending({ needsReimbursement: true });
     send.mockImplementation(async (_n, to) => {
       if (to === "reimbursee") throw new Error("outbox down");
     });
     await complete(id);
     const [row] = await notices(id);
-    expect(row).toMatchObject({ doneAt: null, firstFailedAt: null, claimedAt: null });
-    expect(await stuckItems()).toEqual([]);
+    expect(row).toMatchObject({ doneAt: null, claimedAt: null, failureReason: "Not handed to the email outbox: outbox down" });
+    expect(row.firstFailedAt).not.toBeNull();
+    expect(await stuckItems()).toEqual([{ id: String(row.id), step: "outcome email", href: `/expense/expenses/${id}`, failedAt: row.firstFailedAt }]);
     const keys = send.mock.calls.map(([, , key]) => key);
 
     send.mockReset().mockResolvedValue(undefined);
-    expect(await sweepOutcomeNotices()).toEqual({ handedOver: 1, failed: 0 });
+    expect(await sweepOutcomeNotices()).toEqual({ handedOver: 0, failed: 0 });
+    expect(send).not.toHaveBeenCalled();
+
+    await retryStuckItem({ id: String(row.id), step: "outcome email" }, SYSTEM_ACTOR);
     expect(send.mock.calls.map(([, , key]) => key)).toEqual([keys[0], `expense-outcome-${id}-reimbursement_complete-reimbursee`]);
+    expect((await notices(id))[0].doneAt).not.toBeNull();
+    expect(await stuckItems()).toEqual([]);
   });
 
-  it("never hands over a notice tried outside the outbox", async () => {
+  it("the sweep counts a hand-over that fails, and a Retry that fails again answers 409 and keeps the first failure time", async () => {
     bindPorts({});
     const id = await inQbPending({ needsReimbursement: true });
     await complete(id);
-    await db.expenseOutcomeNotice.updateMany({ where: { expenseId: id }, data: { firstFailedAt: new Date() } });
+    send.mockRejectedValue(new Error("outbox down"));
+    bindPorts({ outcomeMail: { post: send } });
+
+    expect(await sweepOutcomeNotices()).toEqual({ handedOver: 0, failed: 1 });
+    const [first] = await notices(id);
+
+    await expect(retryStuckItem({ id: String(first.id), step: "outcome email" }, SYSTEM_ACTOR)).rejects.toMatchObject({ status: 409 });
+    expect((await notices(id))[0]).toMatchObject({ doneAt: null, firstFailedAt: first.firstFailedAt });
+    await expect(retryStuckItem({ id: "999999", step: "outcome email" }, SYSTEM_ACTOR)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("never hands over a notice a send outside the outbox claimed", async () => {
+    bindPorts({});
+    const id = await inQbPending({ needsReimbursement: true });
+    await complete(id);
+    await db.expenseOutcomeNotice.updateMany({ where: { expenseId: id }, data: { claimedAt: new Date() } });
 
     bindPorts({ outcomeMail: { post: send } });
     expect(await sweepOutcomeNotices()).toEqual({ handedOver: 0, failed: 0 });
