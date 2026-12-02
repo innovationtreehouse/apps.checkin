@@ -65,6 +65,7 @@ const external = {
     contractSignedAt: null,
 };
 const personAgreement = { personId: SELF, id: 41, started: true };
+const householdResign = { householdId: HH, id: 42, started: true };
 const ownBackgroundCheck = { personId: SELF, checkStarted: false, deepLinkUrl: 'https://consent.example/start' };
 
 const state = {
@@ -80,6 +81,7 @@ const state = {
     process: application,
     external,
     personAgreement,
+    householdResign,
     ownBackgroundCheck,
     household,
     primaryParent: lead(SELF, 'Lee'),
@@ -282,6 +284,32 @@ describe.each(ENDPOINTS)('%s', (endpoint) => {
         expect(out.process).toEqual({ id: 40, kind: 'INITIAL' });
     });
 
+    it('shows a member of the household its re-sign and whether it has started', () => {
+        const out = (role: Role, caller: CallerContext) =>
+            (strip(endpoint, role, caller, state) as Record<string, unknown>).householdResign;
+        expect(out('householdLead', managerCtx)).toEqual(householdResign);
+        expect(out('authenticated', memberCtx)).toEqual(householdResign);
+    });
+
+    it('keeps whether another household’s re-sign has started from a viewer outside it', () => {
+        const outsider = ctx({ selfId: SELF, householdId: OTHER_HH });
+        for (const role of ['householdLead', 'authenticated'] as const) {
+            const out = strip(endpoint, role, outsider, state) as Record<string, unknown>;
+            expect(out.householdResign).toEqual({ householdId: HH, id: 42 });
+        }
+    });
+
+    it('keeps whether the re-sign has started off a row without its household', () => {
+        const { householdId: _h, ...keyless } = householdResign;
+        const out = strip(endpoint, 'householdLead', managerCtx, { ...state, householdResign: keyless }) as Record<string, unknown>;
+        expect(out.householdResign).toEqual({ id: 42 });
+    });
+
+    it('passes a household with no open re-sign through as null', () => {
+        const out = strip(endpoint, 'householdLead', managerCtx, { ...state, householdResign: null }) as Record<string, unknown>;
+        expect(out.householdResign).toBeNull();
+    });
+
     it('drops a field the models do not declare', () => {
         const out = strip(endpoint, 'householdLead', managerCtx, {
             ...state,
@@ -346,6 +374,10 @@ describe('intake model tiers', () => {
         expect(tierOf('IntakePersonAgreement', 'personId')).toBe(tierOf('Person', 'id'));
         expect(tierOf('IntakePersonAgreement', 'id')).toBe(tierOf('OrgMembershipProcess', 'id'));
         expect(tierOf('IntakePersonAgreement', 'started')).toBe(tierOf('OrgMembershipProcess', 'zohoEnvelopeId'));
+
+        expect(tierOf('IntakeHouseholdResign', 'householdId')).toBe(tierOf('Household', 'id'));
+        expect(tierOf('IntakeHouseholdResign', 'id')).toBe(tierOf('OrgMembershipProcess', 'id'));
+        expect(tierOf('IntakeHouseholdResign', 'started')).toBe(tierOf('OrgMembershipProcess', 'zohoEnvelopeId'));
 
         expect(tierOf('IntakeOwnBackgroundCheck', 'personId')).toBe(tierOf('Person', 'id'));
         expect(tierOf('IntakeOwnBackgroundCheck', 'checkStarted')).toBe(tierOf('OrgMembershipProcess', 'status'));
