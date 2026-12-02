@@ -7,6 +7,7 @@ import { useRequireRole } from "@/hooks/useRequireRole";
 import { useLoad } from "@/lib/api";
 import { SAFETY_ROLES } from "@/lib/nav/sections/safety";
 import { formatPhone } from "@/lib/phone";
+import { householdLabel } from "@/lib/household/label";
 
 import { PageLoader } from "@/components/ui/PageLoader";
 import { householdQueryMatcher, personQueryMatcher } from "@/lib/searchId";
@@ -108,7 +109,7 @@ export default function EmergencyContactsPage() {
               {/* Household & Participants */}
               <div>
                 <Group gap="xs" mb="xs">
-                  <Text fw={600} fz="lg">{h.name || `Household #${h.id}`}</Text>
+                  <Text fw={600} fz="lg">{householdLabel(h)}</Text>
                   {h.isPresent && (presenceConfirmed
                     ? <Badge color="cyan" variant="light">Present Now</Badge>
                     : <Badge color="gray" variant="light" title="The kiosk hasn't been heard from recently, so presence can't be confirmed">Checked in (unconfirmed)</Badge>)}

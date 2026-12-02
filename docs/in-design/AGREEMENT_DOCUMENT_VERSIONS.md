@@ -213,8 +213,7 @@ Board only, for both agreements (owner's decision):
 4. On confirm, one transaction inserts the version row, writes the audit rows,
    and carries out what the new minimum requires (below).
 
-The adopt route's registry entry grants it to `isBoardMember` alone, the same
-grant as today's `POST /api/settings/membership/key-volunteer-version`; no other
+The adopt route's registry entry grants it to `isBoardMember` alone; no other
 role can adopt or move a minimum.
 
 Every adoption writes an audit row naming the agreement, version, file key,

@@ -209,7 +209,6 @@ model Person {
   bgAttestations      BackgroundCheckAttestation[] @relation("BgAttestations")
   bgAttestationsAsSubject BackgroundCheckAttestation[] @relation("BgAttestationSubject")
   personBgProcesses   OrgMembershipProcess[]       @relation("PersonBgSubject")
-  intakeNoteAcks      OrgMembershipProcess[]       @relation("IntakeNoteReads") @ignore
   zohoSigningRequests OrgMembershipProcess[]       @relation("ZohoSigner")
   agreementVersionsAdopted AgreementDocumentVersion[] @relation("AgreementVersionAdopter")
   agreementMinimumChanges  AgreementMinimumChange[]   @relation("AgreementMinimumChanger")
@@ -354,10 +353,6 @@ model Household {
   state      String?
   /// @sensitivity:internal
   postalCode String?
-
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:pii
-  intakeNotes String? @ignore
 
   /// When the Board archived this idle family to hide it from its lists; null
   /// means not archived. A household member's sign-in unarchives it unless its
@@ -661,14 +656,6 @@ model OrgMembershipProcess {
   /// @sensitivity:hardship
   /// @financeMark
   paymentPlanYear       Int?
-  /// Unused columns awaiting their drop. Hidden from the client so no code reads or
-  /// writes them before the columns go. @sensitivity:pii
-  intakeNoteSnapshot    String?                 @ignore
-  /// @sensitivity:internal
-  noteAckById           Int?                    @ignore
-  noteAckBy             Person?                 @relation("IntakeNoteReads", fields: [noteAckById], references: [id]) @ignore
-  /// @sensitivity:internal
-  noteAckAt             DateTime?               @ignore
 
   attestations BackgroundCheckAttestation[]
   clearanceStepFailures ClearanceStepFailure[]
@@ -886,11 +873,6 @@ model BoardSettings {
   /// go to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
-  /// Unused columns awaiting their drop. Hidden from the client so no code reads or
-  /// writes them before the columns go. @sensitivity:internal
-  scholarshipNotifyEmail     String? @ignore
-  /// @sensitivity:internal
-  alertEmailAddress          String? @ignore
   /// The Board's group address. @sensitivity:internal
   boardEmailAddress          String?
   /// The address members see for finance questions. @sensitivity:public

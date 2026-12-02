@@ -36,6 +36,23 @@
  * run's confirmation deadline, and whether the call fell inside the reminder
  * window, which the reserve screen warns about.
  *
+ * ProgramSaved — the outcome of one program edit (PATCH /api/programs/[id]): the
+ * program's id, plus a warning (a Shopify stock or price sync that did not land;
+ * the save stands) or a notice (the sale reopened but the public product stays
+ * hidden), each absent when there is none. The edit form reloads the program
+ * through GET /api/programs/[id] after a save, so no Program row ships here.
+ *
+ * ProgramCopyNotice — the outcome of "Start next run" (POST
+ * /api/programs/[id]/next-run): the new run's id, and a notice naming what the
+ * copy left out or changed (volunteers of archived households, core volunteers
+ * who are not known adults, the store products still to sync), or null.
+ *
+ * ProgramReservationSetup — whether a run's leader has saved its confirmation
+ * reminder schedule (GET /api/programs/[id]). Reserving and opening wait for it;
+ * the save time itself (Program.confirmationRemindersSetAt) stays internal.
+ * `viewerAdministers` says whether the caller is viewing as one of the program's
+ * administrators, which opens its reservation screens; it describes the caller only.
+ *
  * Hand-authored, not generated: this describes an API response, not a table.
  * This is a security-boundary artifact — changes ship in a boundary PR.
  */
@@ -61,6 +78,20 @@ export const classifications = {
     reserved: "public",
     confirmationDeadline: "public",
     insideReminderWindow: "public",
+  },
+  ProgramCopyNotice: {
+    programId: "public",
+    notice: "public",
+  },
+  ProgramReservationSetup: {
+    programId: "public",
+    remindersSaved: "public",
+    viewerAdministers: "public",
+  },
+  ProgramSaved: {
+    programId: "public",
+    warning: "public",
+    notice: "public",
   },
   UnconfirmedStockRow: {
     programId: "internal",

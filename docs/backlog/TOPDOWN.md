@@ -54,7 +54,7 @@ season close → **carry-over / revert** budget. INDEX covers ~2 of ~10 steps (r
 
 **Financial officer chain** — Treasurer (officer), **Bookkeeper**, **Accountant**. Reimbursement final-approval,
 card reconciliation, bank recon (quarterly), capital useful-life/salvage, donor thank-you letters, functional allocation.
-RB2 "Finance" is the umbrella role for these; no finance-officer workspace or queue yet. → **GC-ROLES + GC-FIN-CONTROL**.
+RB2 "Finance" is the umbrella role for these (`FINANCE` gates the Finance section). → **GC-ROLES + GC-FIN-CONTROL**.
 
 **Board** — ubiquitous approver: budgets, card issuance, capital retirement, scholarship over cap, non-Member reimbursement,
 bank signers. INDEX only models board **membership** review, not a general **board-approval queue**. → **GC-FIN-CONTROL**.
@@ -81,7 +81,7 @@ QB is the sink; the **control layer between an event and QB is the gap**, not th
   **restriction capture (Written Confirmation)** + **IRS thank-you letter** → QB. INDEX FD covers import/entry, not
   restriction-capture or acknowledgment.
 - **Reconciliation window ⚠**: **Aug 15** discount ↔ **Sep 1** year-start ↔ **Sep 30** tolerance. Payment date, activation
-  date, and membership-year boundary diverge → the recurring Shopify↔activation reconciliation pain (INDEX CO6/P7).
+  date, and membership-year boundary diverge → the recurring Shopify↔activation reconciliation pain (INDEX CO6).
   This is a *timing* gap, not just a feature.
 - **Cross-system identity**: Checkin(person) ↔ Shopify(customer) ↔ QB(customer/vendor) ↔ Benevity(donor). Dedup/reconcile
   across all four = INDEX RB9 but scoped only as a concept. → widen RB9.
@@ -94,7 +94,7 @@ QB is the sink; the **control layer between an event and QB is the gap**, not th
 | **Jul 15** | Renewal opens | Checkin (partial) |
 | **Aug 15** | Shopify early-pay discount deadline | Shopify + Checkin (recon gap) |
 | **Sep 1** | Membership/Program year start: activations, incidentals-fee window opens, new budgets live | Checkin (membership) / none (budgets, fees) |
-| **Sep 30** | Nonpayment tolerance ends → lapse | Checkin (partial; enforcement gap M1) |
+| **Sep 30** | Nonpayment tolerance ends → lapse | Checkin (partial; M1 is a DECISION: lapse is the Board's revoke) |
 | **Aug 31** | Membership year end | Checkin |
 | **Yearly** | Board sets facility/shop/incidentals fees; area allocation computed over whole fiscal year | none |
 | **Quarterly** | Bank reconciliation (accountant written recon) | none |
@@ -119,7 +119,7 @@ Ordered by mission weighting. Each is a **cluster / candidate epic** — discove
 - Underpins GC-FIN-CONTROL (expense→QB), GC-PROGRAM-FINANCE (allocation→QB), GC-DONOR (donations→QB). **Settle the QB connection/auth first.**
 
 ### GC-FIN-CONTROL — flags + checkoff + audit  ·  (Q14/Q29)
-**Volume reality (corrected, Q29):** the FLAGS are low-volume (~1–2 capital / 1–2 threshold / 1–2 missing-receipt / 1–2 non-Everyday / ~10 reimbursements per YEAR) → keep the flag/checkoff/audit pattern lightweight. BUT the **expense process itself is HIGH volume** — **hundreds of corporate-card receipts/yr** flow through it (signoff → inventory load → QB). That receipt-through-expense flow is the real toil; **port the expense-app** (part of E-PIPELINE), just don't over-build the low-volume flag machinery.
+**Volume reality (corrected, Q29):** the FLAGS are low-volume (~1–2 capital / 1–2 threshold / 1–2 missing-receipt / 1–2 non-Everyday / ~10 reimbursements per YEAR) → keep the flag/checkoff/audit pattern lightweight. BUT the **expense process itself is HIGH volume** — **hundreds of corporate-card receipts/yr** flow through it (signoff → inventory load → QB). That receipt-through-expense flow is the real toil; **port the expense-app** (shipped), just don't over-build the low-volume flag machinery.
 **Reframed by Q14:** the app does NOT enforce approval tiers / COI / segregation-of-duties. It surfaces a **flag** to the right human (finance/board) for a **checkoff**, all **audit-logged**. Humans decide; SW records + routes + proves. Model example: "this line has sales tax + we're a nonprofit → finance checks off it's OK." Board knows when a threshold is crossed and passes that into the SW.
 - **Flag/checkoff pattern** (the reusable core): a transaction can raise flags (tax-attached, threshold-crossed, missing-receipt, non-Everyday, **conflict/COI**) → routed to finance/board → checkoff → audit log. Replaces the COI-engine / kinship-model / segregation-enforcer. **The conflict flag is the one with real logic** — a household-aware "approver in submitter's household" check (Q27), buildable because checkin has the household model the ported expense-app lacked.
 - Threshold *awareness* (surface $500/$2k/$50 crossings as flags), NOT threshold *enforcement*. Numbers from Procurement (H) inform which flags fire.
@@ -135,21 +135,21 @@ Ordered by mission weighting. Each is a **cluster / candidate epic** — discove
 ### GC-ROLES — model relationship duties (not new RBAC rows)  ·  (Mission #2)  ·  (Q27)
 **Two live duty gaps:**
 - **Expense approval + conflict constraints** — tricky. The ported expense-app can't model the COI/conflict constraints (never had a household model); **checkin HAS household**, so the household-aware "can't approve your own household's expense" check is **buildable here** — a case where the port gets *better* in checkin. Ties GC-FIN-CONTROL's conflict flag. NEEDS-DESIGN (low volume, but the constraint logic is the hard part).
-- **Volunteer-hour tracking** — mostly built (AT4); open only: **are the reports enough?** A reports-adequacy review, not a build.
+- **Volunteer-hour tracking** — mostly built (AT4); open only: **are the reports enough?** A reports-adequacy review, not a build. INDEX keeps AT4 as NEEDS-DESIGN.
 
 _Below: the underlying relationship-modeling framing._
 The "missing roles" are mostly **program-attached relationships** or **derived designations**, most already partly implied in the app. The gap = modeling them + their **duties/risk**, not adding capability roles:
 - **Program-attached** (scoped to a program, not global): **Program Leader** (rename RB20 + attach duties/eligibility ≥23+Member+BG+training), **Program Treasurer** (RB1), **Assistant Lead** (RB6). Duties (budget/expense approval, keyholder assign, vol-hours, SoC report) live on the relationship.
-- **Derived / designation** (from attributes + assignment): **Youth Mentor** (youth + program-volunteer — already implied), **Key Volunteer** (RB5 — cardholder/complex-procurement risk → Key Volunteer Agreement).
+- **Derived / designation** (from attributes + assignment): **Youth Mentor** (youth + program-volunteer — already implied), **Key Volunteer** (RB5, built #1317 — cardholder/complex-procurement risk → Key Volunteer Agreement).
 - **Financial actors** under RB2 "Finance" umbrella: Treasurer / Bookkeeper / Accountant (sub-actors, keep RB2).
 - **Keep** RB4 "Catalog Manager" + RB6 "Assistant Lead" (basis external). Do NOT drop.
 - **Out of the app:** **Shop Steward** is a real org role but system-external (tools only, no app responsibilities) — do NOT model it.
 - **Net result: no net-new RBAC roles to add.** The real gap = modeling the program-attached relationships + their duties/risk.
 
 ### GC-INVENTORY — parts / consumables / materials  ·  (Mission #1 bus-factor)  ·  (Q19/21/22/23) — candidate, priority not settled
-- **Full port** (Q21) — global-catalog + reference-matching + provisional + local-inventory + workflow-mapping (INDEX CI1–CI5). Not an MVP.
+- **Full port** (Q21) — global-catalog + reference-matching + provisional + local-inventory + workflow-mapping (INDEX CI1–CI4 shipped; CI5 open). Not an MVP.
 - **Seed strategy** (Q22): mainly **receipt-driven** + some manual. **Corpus (Q30): 1,000–2,000 receipts, ALL stored as email** (mixed image / PDF / native HTML), almost all with existing QB records → **replay ALL** to build "what is the catalog" (this is why Inventory is idempotent — replay-safe), then a **live manual count** to true up on-hand. Doubles as a **great OCR test corpus** (fits ocr-function's EML parsing).
-- **Linked to receipts, land together-ish, staged** (Q23): receipt→catalog→inventory is ONE pipeline; idempotency lets pieces **deploy independently/incrementally**. This is the E-PIPELINE epic and the answer to "where to go deep" (Q11).
+- **Linked to receipts, land together-ish, staged** (Q23): receipt→catalog→inventory is ONE pipeline; idempotency lets pieces **deploy independently/incrementally**. The pipeline shipped (FR1–FR7, FE1, FE3, FE5 and CI1–CI4; FR8, FE2, FE4, FE6–FE8 and CI5 remain open), and it answers "where to go deep" (Q11).
 - Scope = what parts/consumables/materials we have (identity, catalog, on-hand, location). Tool-condition = secondary/thin; live supervision = out.
 
 ### GC-BARRED — mostly built  ·  (Q20)
@@ -173,26 +173,25 @@ Donations are **varied**; the real gap is **intake across channels**, all landin
 - **GC-KEYHOLDER** — PL identifying/assigning Keyholders per event = manual human coordination. *(Keyholder-present warnings + forced-signout are already built; that's the only in-app part.)*
 - **Tripod / per-tool-rating / age-based shop-state** — no control point (system doesn't lock shop doors/tools), so tracking has no value. **INDEX AT7 → parked** in "Consciously not modeled".
 - **Youth 1:1 comms rules, Close-in-Age, grooming** → OUT (conduct).
-- **IN SCOPE — two-deep tracking:** **AT6** two-deep compliance + **AT10** isMinor-fails-open are REAL. Two-deep (2 unrelated non-Student adults) has value even without door control (warn/flag/record). GH **#300** = a genuine bug to FIX, not a vestige to remove.
+- **IN SCOPE — two-deep tracking:** **AT6** two-deep compliance is REAL (built; known shortfalls are accepted limits). Two-deep (2 unrelated non-Student adults) has value even without door control (warn/flag/record). **AT10** isMinor fail-open is fixed: unknown DOB fails closed (#300).
 
 ---
 
 ## INDEX items that are really subepics (too broad to be one issue)
-- **FE3 "QuickBooks posting"** → actually the whole GC-FIN-CONTROL layer (budget/approval/allocation/capital/card/recon). Split.
-- **CI1 global catalog**, **FR3 receipt state machine**, **P1 program-instance** — already XL; explicitly epics.
-- **M9 Org-Partner** → policy adds Partner Contact / Partner Participants / Partner Program entitlement tiers. Subepic.
-- **RB1–RB6 roles** → each should carry its policy duties/eligibility, not a bare "add role" line.
+- **P1 program-instance** — XL; an epic (E-PROGRAM-INSTANCE).
+- **M9 Org-Partner** → policy adds Partner Contact / Partner Participants / Partner Program entitlement tiers. Subepic (parked: INDEX § Consciously not modeled).
+- **RB1, RB2, RB4, RB6 roles** → each should carry its policy duties/eligibility, not a bare "add role" line.
 - **RB9 identity reconciliation** → widen to the 4-system dedup (Checkin/Shopify/QB/Benevity).
 
 ## Role-name corrections to apply to INDEX (pending your ok)
 - RB2 "Finance" → **KEEP** — umbrella term for Treasurer/Bookkeeper/Accountant (named actors under it, not separate RBAC roles).
-- RB5 "Key Volunteer" → **KEEP** — real role (basis outside all 13 policies): *key* = credit-card holder or complex-procurement participant, carrying risk beyond the base membership agreement (triggers Key Volunteer Agreement). Donor-PII "Key Volunteer Agreement" (H flag 7) is one such elevated-risk case, not a separate thing.
+- RB5 "Key Volunteer" → **BUILT** (#1317) — real role (basis outside all 13 policies): *key* = credit-card holder or complex-procurement participant, carrying risk beyond the base membership agreement (triggers Key Volunteer Agreement). Donor-PII "Key Volunteer Agreement" (H flag 7) is one such elevated-risk case, not a separate thing.
 - RB4 "Catalog Manager" + RB6 "Assistant Lead" → **KEEP** (absent from all 13 policies; basis external) — get official names from owner.
 - **Program Leader** → NOT an RBAC role. It's **program-attached** (a scoped relationship, `leadMentorId→programLeaderId`). RB20 stays a **rename**; its policy duties (budget/expense/keyholder/vol-hours/SoC) attach to that relationship, not a global role.
 - **Youth Mentor** → NOT a new role. Already **implied/derived**: youth + assigned as a program volunteer = youth mentor. Model as a derived designation, not a backlog "add role."
 - **Shop Steward** → real org role but **external to checkin** (tools only, no app responsibilities) — do NOT model. No net-new roles remain.
 
-**Modeling note (the real GC-ROLES insight):** the "missing roles" are mostly **program-attached relationships** (Program Leader, Program Treasurer RB1, Assistant Lead RB6) or **derived designations** (Youth Mentor, Shop Steward, Key Volunteer RB5), NOT new rows in the global RBAC matrix. The gap is modeling those relationships + their **duties/risk** correctly, not adding capability roles.
+**Modeling note (the real GC-ROLES insight):** the "missing roles" are mostly **program-attached relationships** (Program Leader, Program Treasurer RB1, Assistant Lead RB6) or **derived designations** (Youth Mentor, Shop Steward, Key Volunteer RB5, built #1317), NOT new rows in the global RBAC matrix. The gap is modeling those relationships + their **duties/risk** correctly, not adding capability roles.
 
 ## Input still needed
 - **Procurement Policy** — RESOLVED (chip H read it): Everyday <$500/≤$250 + full method ladder + $2,000 review tier. GC-FIN-CONTROL tiers now have real numbers.

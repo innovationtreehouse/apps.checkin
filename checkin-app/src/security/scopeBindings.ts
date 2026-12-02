@@ -78,7 +78,7 @@ export const SCOPE_BINDINGS = {
     LeadEmergencyContact: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
     OnboardingStatus: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     // The membership intake state, row-scoped (see ROW_SCOPE_KEY): the caller's
-    // own state and agreement, their household and its application, and each
+    // own state and agreement, their household, its application and re-sign, and each
     // member's private fields for the household's lead.
     IntakeState: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     IntakeHousehold: { their_households: { field: 'id', eqCtx: 'householdId' } },
@@ -86,6 +86,7 @@ export const SCOPE_BINDINGS = {
     IntakeProcess: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
     IntakeExternal: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
     IntakePersonAgreement: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    IntakeHouseholdResign: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
     IntakeOwnBackgroundCheck: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     Program: {
         their_program_participants: { field: 'id', inCtx: ['programsLed', 'programsCoreVolIn'] },
@@ -261,6 +262,7 @@ export const ROW_SCOPE_KEY: Record<string, string> = {
     IntakeProcess: 'householdId',
     IntakeExternal: 'householdId',
     IntakePersonAgreement: 'personId',
+    IntakeHouseholdResign: 'householdId',
     IntakeOwnBackgroundCheck: 'personId',
 };
 
