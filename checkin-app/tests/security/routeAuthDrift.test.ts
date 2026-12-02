@@ -483,7 +483,7 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
     'membership-audit/compliance': 'admin-role-gated — sysadmin/board; reads ProgramParticipant/Volunteer to flag people needing a background check',
     'membership-audit/turning-18': 'admin-role-gated — registry authorize anyRole [sysadmin, board]; reads ProgramParticipant to mark which 18-year-olds are enrolled in a program',
     'membership-ops/households': 'admin-role-gated — sysadmin/board; ?id= branch includes each member ProgramParticipant for the household detail view',
-    'membership-ops/participants/merge/analyze': 'admin-role-gated — sysadmin/board',
+    'membership-ops/people/merge/analyze': 'admin-role-gated — sysadmin/board',
     'my-programs/conflicts': "query-shaped — any session, but getLeadConflicts reads only visits anchored to events in programs the caller leads (program.leadMentorId); a non-leader gets []",
     'nav/todo-counts': 'query-shaped — counts scoped to caller (own household + programs the caller leads)',
     'profile': "query-shaped — authorize 'self'; visits are the caller's own",

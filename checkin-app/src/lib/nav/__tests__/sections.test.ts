@@ -108,8 +108,8 @@ const TABS: Record<string, string[][]> = {
     ["/facility-ops/corrections"],
   ],
   "membership-ops": [
-    ["/membership-ops/participants"],
-    ["/membership-ops/participants/merge"],
+    ["/membership-ops/people"],
+    ["/membership-ops/people/merge"],
     ["/membership-ops/households"],
     ["/membership-ops/volunteer-memberships"],
     ["/membership-ops/applications"],
