@@ -1,7 +1,7 @@
 /**
  * The Revenue Ops section (path /finance-ops; finance-ops/layout.tsx, shared by
- * /income). It admits FINANCE or BOARD; the payment-plan tabs are for both, the
- * other finance tools are board-only, and Income is the library's tab. The Shopify tab
+ * /income). It admits FINANCE or BOARD; the payment-plan and payment-problem tabs
+ * are for both, the other finance tools are board-only, and Income is the library's tab. The Shopify tab
  * groups the Board-only Shopify tools with income's Shopify payout screens.
  */
 import type { RoleFlag } from "@/lib/roles";
@@ -15,6 +15,8 @@ import { libraryCount, type NavBadge } from "@/components/navBadges";
 export const FINANCE_TOOL_ROLES: readonly RoleFlag[] = ["isBoardMember"];
 /** Who reads the payment-plan queues; only the board decides a request. */
 export const PAYMENT_PLAN_ROLES: readonly RoleFlag[] = FINANCE_OR_BOARD;
+/** Who reads the payment problems and syncs Shopify; only the board acts on a problem. */
+export const PAYMENT_PROBLEM_ROLES: readonly RoleFlag[] = FINANCE_OR_BOARD;
 export const REVENUE_OPS_ROLES = FINANCE_OR_BOARD;
 
 const boardOnly = anyRole(FINANCE_TOOL_ROLES);
@@ -37,7 +39,7 @@ const SHOPIFY_INCOME_HREFS: readonly string[] = ["/income/payouts", "/income/rec
 
 export const SHOPIFY_NAV_LINKS: readonly SectionLink[] = [
   { name: "Shopify Hold Reconciliation", href: "/finance-ops/shopify-holds", icon: "🪑", visible: boardOnly },
-  { name: "Payment problems", href: "/finance-ops/payments", icon: "⚠️", visible: boardOnly },
+  { name: "Payment problems", href: "/finance-ops/payments", icon: "⚠️", visible: anyRole(PAYMENT_PROBLEM_ROLES) },
   { name: "Unconfirmed Shopify stock", href: "/finance-ops/shopify-stock", icon: "📦", visible: boardOnly },
   ...INCOME_NAV_LINKS.filter((l) => SHOPIFY_INCOME_HREFS.includes(l.href)).map(incomeScreen),
 ];

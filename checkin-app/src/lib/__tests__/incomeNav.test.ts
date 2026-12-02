@@ -50,16 +50,17 @@ describe("Revenue Ops Income and Shopify tabs", () => {
     expect(hrefs(tabs)).toEqual([...FINANCE_NAV_LINKS.map((l) => l.href), "/income/items"]);
   });
 
-  it("gives FINANCE only the income screens under Shopify, after the payment-plan tabs", () => {
+  it("gives FINANCE Payment problems and the income screens under Shopify, after the payment-plan tabs", () => {
     const tabs = visibleLinks(REVENUE_OPS, finance, released);
-    expect(hrefs(tabs.find((t) => t.name === "Shopify")?.subLinks ?? [])).toEqual(["/income/payouts", "/income/reconciliation"]);
-    expect(hrefs(tabs).slice(0, 3)).toEqual(["/finance-ops/payment-plan", "/finance-ops/membership-payment-plan", "/income/payouts"]);
+    expect(hrefs(tabs.find((t) => t.name === "Shopify")?.subLinks ?? [])).toEqual(["/finance-ops/payments", "/income/payouts", "/income/reconciliation"]);
+    expect(hrefs(tabs).slice(0, 3)).toEqual(["/finance-ops/payment-plan", "/finance-ops/membership-payment-plan", "/finance-ops/payments"]);
   });
 
-  it("hides both from FINANCE until income is released", () => {
+  it("hides Income and the Shopify income screens from FINANCE until income is released", () => {
     const unreleased = counts(LIBRARY_KEYS.filter((k) => k !== "income"));
-    expect(names(visibleLinks(REVENUE_OPS, finance, unreleased))).not.toEqual(expect.arrayContaining(["Shopify"]));
-    expect(names(visibleLinks(REVENUE_OPS, finance, unreleased))).not.toEqual(expect.arrayContaining(["Income"]));
+    const tabs = visibleLinks(REVENUE_OPS, finance, unreleased);
+    expect(hrefs(tabs.find((t) => t.name === "Shopify")?.subLinks ?? [])).toEqual(["/finance-ops/payments"]);
+    expect(names(tabs)).not.toEqual(expect.arrayContaining(["Income"]));
   });
 
   it("badges open reconciliation items on Reconciliation and Shopify, not Income, and once in the sidebar", () => {
