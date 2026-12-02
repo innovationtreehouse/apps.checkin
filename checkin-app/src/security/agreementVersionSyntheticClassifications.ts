@@ -26,9 +26,9 @@
  * No person identifier leaves.
  *
  * AgreementMinimumRaise — the Board's raise (POST
- * /api/settings/membership/agreement-minimum): whether it was confirmed or is
- * the preview, the minimum it replaced, and how many open requests it cancelled
- * and agreements it opened. No person leaves.
+ * /api/settings/membership/agreement-minimum): that it was made, the minimum it
+ * replaced, and how many open requests it cancelled and agreements it opened. No
+ * person leaves.
  *
  * Hand-authored, not generated: this describes an API response, not a table.
  * This is a security-boundary artifact — changes ship in a boundary PR.
