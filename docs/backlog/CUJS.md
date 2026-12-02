@@ -87,10 +87,10 @@ _Extraction adds (2026-07-22):_
 
 ### A6. Participant / youth  [bucket P/AT]  — validated V2+V3
 1. ✅ Enroll (self / household-lead lookup); public UI
-2. ✅ Youth enrollment rules (`P16`, #167) — age gate **enforced** (`checkProgramAge`, min/max as-of start, declared-adult/no-DOB handled)
+2. 🟡 Youth enrollment rules (`P16`, #167 closed) — age gate **enforced** ✅ (`checkProgramAge`, min/max as-of start, declared-adult/no-DOB handled); youth-specific slot-reserve/parent-notify/limit ❌ (not built; no INDEX row)
 3. ✅ Check-in / out
 4. ✅ Insert own past visit — `attendance/manual` forces `personId=self` (never from body), backdate allowed by design, audit-logged CREATE
-5. ✅ Edit an inserted visit (`AT3`, #1254; `AT5`, #1256): **user self-edit ⛔ none** (manual route INSERT-only) · **staff edit ✅** board/sysadmin PATCH/DELETE `facility/visits` (⚠️ UI page gates sysadmin-only but API allows board too — role discrepancy) · **lead/ops add-for-others ✅ scoped** (per-session correction via `PATCH events/[id]` `manualEditAttendance`, or live `scan`) — but **no arbitrary-past-time insert for others** exists
+5. ✅ Edit an inserted visit (`AT3`, #1254; `AT5`, #1256): **user self-edit ✅** (PATCH/DELETE `attendance/manual/[id]`) · **staff edit ✅** board/sysadmin PATCH/DELETE `facility/visits` (⚠️ UI page gates sysadmin-only but API allows board too — role discrepancy) · **lead/ops add-for-others ✅ scoped** (per-session correction via `PATCH events/[id]` `manualEditAttendance`, or live `scan`) — but **no arbitrary-past-time insert for others** exists
 6. ❌ Waiver-gated enrollment where the program requires one — camps (`P28`)
 7. ❌ Age-out → alumni pipeline (`M21`; the compliance page lists a returning mentor who needs a check)
 
@@ -117,7 +117,7 @@ _Extraction adds (2026-07-22):_
 3. ✅ Board settings (fees/BG months/membership) — gated at layer + stricter per-page. ⚠️ feeds `RB7`: `/api/admin/localization` is sysadmin-ONLY while `/api/admin/broken-households` is sysadmin|board — same prefix, two "admin" defs
 4. ✅ Admin edit household (remediation) — `PATCH households/[id]`, audit row per change
 5. ✅ Board contact directory — keyholders get `keyholders:pii` (name/email/phone), deliberate owner-confirmed grant; dob/googleId never enter
-6. ✅ "Who hasn't paid" dashboard — `membership-audit/compliance`; `M1` (DECISION: lapse is the Board's revoke)
+6. ✅ "Who hasn't paid" — the Board revokes a household for "payment lapsed" at `membership-ops/households`; `M1` (DECISION: lapse is the Board's revoke)
 7. ✅ Delete-DOB action (`SA6`, #1165)
 8. ✅ Denied/barred enforcement (`GC-BARRED`) — `status=DENIED` dual-enforced (claims strip every flag + middleware `/access-denied`), **re-synced every ≤15min** (not at token expiry), fail-closed on missing account; deny-guard refuses a household containing a board member. Note: **REVOKED does NOT block login** (only DENIED)
 9. ❌ Annual org metrics report — family/participant/volunteer counts + hours, the numbers hand-built every year (`PL15`, READY-FOR-DEV)
@@ -200,7 +200,7 @@ _For each loop: does the whole thing close, and can staff SEE/FIX it? These over
 
 ### B2. Membership lifecycle loop  [M/SA]  — validated V1
 - 🟡 application → activation ✅ (closes fully) → lapse is the Board's revoke (`M1`, DECISION)
-- Oversight/breakage: ✅ compliance dashboard (`membership-audit/compliance`) · ✅ **orphaned-payment reconcile queue DOES exist** (V5 corrects V1's understatement): `PaymentException` engine + board-alert + resolution screen `finance-ops/payments` — an actionable queue, not just a log → **narrow item D21 = BUILT** (close it); the broad **`PL1`** aggregate-exception-queue stays open (payment-exception slice now covered, but stuck-processes + failed-sends still live on separate screens) · 🟡 stale-application purge (`M3` — manual archive exists, no auto-purge) · 🟡 BLOCKED contradiction (`M16`)
+- Oversight/breakage: ✅ payment-lapse revoke (`membership-ops/households`) · ✅ **orphaned-payment reconcile queue DOES exist** (V5 corrects V1's understatement): `PaymentException` engine + board-alert + resolution screen `finance-ops/payments` — an actionable queue, not just a log → **narrow item D21 = BUILT** (close it); the broad **`PL1`** aggregate-exception-queue stays open (payment-exception slice now covered, but stuck-processes + failed-sends still live on separate screens) · 🟡 stale-application purge (`M3` — manual archive exists, no auto-purge) · 🟡 BLOCKED contradiction (`M16`)
 - **Real oversight surface FOUND (would've missed on happy pass):** `lifecycle-reconcile` cron + `system-status/lifecycle` board page report off-diagram rows — BUT only catch illegal flag combos, **not legitimately-stalled in-flight rows** (5 soft-stick states have no time-based exit). Exception signals are fire-and-forget (log-only). See `sources/cuj_validation_v1_error_paths.md`.
 
 ### B3. Program → attendance loop  [P/AT]  — validated V2+V3
@@ -210,7 +210,7 @@ _For each loop: does the whole thing close, and can staff SEE/FIX it? These over
   - 🟡 **`T7` non-payment "kick" = machine↔code DRIFT** — the drift-checked machine declares auto-delete→UNENROLLED, but the live cron **only warns household (day 1/3/6) + board digest (day 7+); NO auto-removal** ("removal is a human action"). No persistent overdue-unpaid dashboard → feeds `M1`.
   - ✅ auto-close enrollment at capacity (`P4`, #82)
   - ❌ waitlist (`P3`) — no model, no code
-  - ✅ Shopify capacity reconcile (`P7`) — Shopify stock is no longer written under claim-first seats
+  - ✅ Shopify capacity reconcile (`P7`, #1345) — a capacity edit or a reopened store sets Shopify stock; a closed store holds it at zero (claim-first)
   - ❌ attendance ambiguity resolution (`AT2`) — association is deterministic single-match, no resolver
   - ✅ **hour-correction review screen** (`AT12`, #1258). Also `AT5` self-correct ✅ (#1256)
   - ❌ Shopify empty-category warnings (`P6`) — `sync-shopify` is checkout-repair, not category reconcile
@@ -220,7 +220,7 @@ _For each loop: does the whole thing close, and can staff SEE/FIX it? These over
 ### B4. Comms / mailing-list loop  [CM]  — validated V6
 - ❌ **Entire mailing-list loop absent at all 3 levels** (no write/viewer/review) — but now **IN-DESIGN**: `docs/in-design/MEMBERSHIP_SYNC.md` v3 (#3685), gated on program rollover (`P25`), covers the engine (`CM1`), coverage-drop detection (`CM2` rescoped — warn-only, no auto re-add), ghost detection (`CM3`), boundary cleanup (`CM4` dropped: absorbed into `CM1`). Under-13 on lists: decided 13+ for now (SYNC-1). Was the weakest column; now the best-designed unbuilt one.
 - Oversight/breakage:
-  - ✅ **email deliverability/bounce (`CM7`, shipped)**: Svix-verified Resend webhook stamps/clears `Person.emailUndeliverableAt` (self-healing); household broken-email badge; nav red-pill count. Gap: no proactive "fix this address" worklist; no per-message bounce history
+  - ✅ **email deliverability/bounce (`CM7`, #928)**: Svix-verified Resend webhook stamps/clears `Person.emailUndeliverableAt` (self-healing); household broken-email badge; nav red-pill count. Gap: no proactive "fix this address" worklist; no per-message bounce history
   - ✅ **email send-failure queue** — `IntegrationErrorLog` → **Link Status** panel with mark-resolved/reopen (the one mature exception-review surface)
   - ❌ **event-cancel notifies registrants (`CM11`) — silent data loss**: cancel txn `deleteMany` RSVPs + deletes event, **no email** (#472)
   - ❌ staleness auto-notification (`PL14` parked #958) — only a login-time in-app `RenewalBanner`; no nudge cron, no board digest

@@ -149,7 +149,7 @@ The "missing roles" are mostly **program-attached relationships** or **derived d
 ### GC-INVENTORY — parts / consumables / materials  ·  (Mission #1 bus-factor)  ·  (Q19/21/22/23) — candidate, priority not settled
 - **Full port** (Q21) — global-catalog + reference-matching + provisional + local-inventory + workflow-mapping (INDEX CI1–CI4 shipped; CI5 open). Not an MVP.
 - **Seed strategy** (Q22): mainly **receipt-driven** + some manual. **Corpus (Q30): 1,000–2,000 receipts, ALL stored as email** (mixed image / PDF / native HTML), almost all with existing QB records → **replay ALL** to build "what is the catalog" (this is why Inventory is idempotent — replay-safe), then a **live manual count** to true up on-hand. Doubles as a **great OCR test corpus** (fits ocr-function's EML parsing).
-- **Linked to receipts, land together-ish, staged** (Q23): receipt→catalog→inventory is ONE pipeline; idempotency lets pieces **deploy independently/incrementally**. This pipeline has shipped (the FR, CI and FE rows are closed), and it answers "where to go deep" (Q11).
+- **Linked to receipts, land together-ish, staged** (Q23): receipt→catalog→inventory is ONE pipeline; idempotency lets pieces **deploy independently/incrementally**. The pipeline shipped (FR1–FR7, FE1, FE3, FE5 and CI1–CI4; FR8, FE2, FE4, FE6–FE8 and CI5 remain open), and it answers "where to go deep" (Q11).
 - Scope = what parts/consumables/materials we have (identity, catalog, on-hand, location). Tool-condition = secondary/thin; live supervision = out.
 
 ### GC-BARRED — mostly built  ·  (Q20)
