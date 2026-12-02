@@ -7,7 +7,7 @@ import { api, useLoad } from "@/lib/api";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { notifyNavRefresh } from "@/lib/nav-refresh";
-import { MAX_VISIT_MS } from "@/lib/visitTimes";
+import { departureError } from "@/lib/visitTimes";
 import { AttendanceTabs } from "../AttendanceTabs";
 
 import { PageLoader } from "@/components/ui/PageLoader";
@@ -36,12 +36,8 @@ export default function ManualAttendance() {
     else if (isNaN(arr.getTime())) fe.arrivedAt = "Invalid arrival time";
     else if (arr.getTime() > now + 5 * 60 * 1000) fe.arrivedAt = "Arrival time cannot be in the future.";
     if (!departedAt) fe.departedAt = "Departure time is required";
-    else {
-      const dep = new Date(departedAt);
-      if (isNaN(dep.getTime())) fe.departedAt = "Invalid departure time";
-      else if (dep.getTime() <= arr.getTime()) fe.departedAt = "Departure time must be after arrival time";
-      else if (dep.getTime() - arr.getTime() > MAX_VISIT_MS) fe.departedAt = "A visit cannot be longer than 24 hours.";
-    }
+    else if (isNaN(Date.parse(departedAt))) fe.departedAt = "Invalid departure time";
+    else fe.departedAt = departureError(arrivedAt, departedAt);
     return fe;
   };
 

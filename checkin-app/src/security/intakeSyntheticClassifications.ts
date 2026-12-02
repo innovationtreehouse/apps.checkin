@@ -42,6 +42,10 @@
  * OrgMembershipProcess id (`public`) and `started`, from zohoEnvelopeId
  * (`internal`). `personId` is the their_own key.
  *
+ * IntakeHouseholdResign — the household's open re-sign of a new agreement
+ * version: its OrgMembershipProcess id (`public`) and `started`, from
+ * zohoEnvelopeId (`internal`). `householdId` is the their_households key.
+ *
  * IntakeOwnBackgroundCheck — the caller's own check (lib/membership/
  * checkStarted.ts): `checkStarted`, from their check reviews (`internal`), and
  * the consent `deepLinkUrl` (`public`). `personId` is the their_own key.
@@ -106,6 +110,11 @@ export const classifications = {
     id: "public",
     started: "internal",
   },
+  IntakeHouseholdResign: {
+    householdId: "public",
+    id: "public",
+    started: "internal",
+  },
   IntakeOwnBackgroundCheck: {
     personId: "public",
     checkStarted: "internal",
@@ -122,6 +131,7 @@ export const relations = {
     process: { model: "IntakeProcess", isList: false },
     external: { model: "IntakeExternal", isList: false },
     personAgreement: { model: "IntakePersonAgreement", isList: false },
+    householdResign: { model: "IntakeHouseholdResign", isList: false },
     ownBackgroundCheck: { model: "IntakeOwnBackgroundCheck", isList: false },
   },
 } as const;

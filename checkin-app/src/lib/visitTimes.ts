@@ -39,6 +39,16 @@ export function withinMaxDuration(arrived: Date, departed: Date): boolean {
   return departed.getTime() - arrived.getTime() <= MAX_VISIT_MS;
 }
 
+/** What is wrong with a typed departure given its arrival, or undefined when either is
+ * blank or unparsable or the pair is fine. Forms check "required" themselves. */
+export function departureError(arrivedAt: string, departedAt: string): string | undefined {
+  if (!arrivedAt || !departedAt) return undefined;
+  const span = Date.parse(departedAt) - Date.parse(arrivedAt);
+  if (span <= 0) return "Departure time must be after arrival time";
+  if (span > MAX_VISIT_MS) return "A visit cannot be longer than 24 hours.";
+  return undefined;
+}
+
 /** Edit forms use minute-precision datetime-local inputs, so a submitted time
  * inside the stored time's minute is the untouched field echoed back, not an edit. */
 export function isUnchangedTime(submitted: Date, stored: Date | null): boolean {
