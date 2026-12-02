@@ -181,8 +181,9 @@ defineRoute({
     // Bag: { Program } with volunteers (ProgramVolunteer → participant Person),
     // participants (ProgramParticipant → participant Person → household Household
     // → emergencyContacts EmergencyContact), events (Event), leadMentor (Person);
-    // and { ProgramRosterAge }, each roster person's age at the program's start.
-    returns: ['Program', 'ProgramParticipant', 'ProgramVolunteer', 'Person', 'Household', 'EmergencyContact', 'Event', 'ProgramRosterAge'],
+    // { ProgramRosterAge }, each roster person's age at the program's start; and
+    // { ProgramReservationSetup }, whether the reminder schedule is saved.
+    returns: ['Program', 'ProgramParticipant', 'ProgramVolunteer', 'Person', 'Household', 'EmergencyContact', 'Event', 'ProgramRosterAge', 'ProgramReservationSetup'],
     // Each roster row says who is enrolled, though its fields are public tier:
     // only staff and an enrolled household receive these rows. The catalog fields and
     // _count (spots remaining) stay public.
@@ -206,9 +207,7 @@ defineRoute({
         // lead/core-vol receives for a parent volunteer.
         //
         // Still out of reach: the family's home address (Household.line1..postalCode
-        // are 'internal', above every token here) and Household.intakeNotes ('pii',
-        // but Household binds no scope beyond their_households, so a
-        // their_program_households token resolves to nothing on a Household row).
+        // are 'internal', above every token here).
         ['programLeadMentor',    ['their_program_participants:pii',
                                   'their_program_participants:personal',
                                   'their_program_households:pii',
@@ -229,6 +228,24 @@ defineRoute({
         ['programEnrolledHousehold', ['their_own:pii', 'their_own:personal', 'public', 'roster']],
         ['authenticated',        ['their_own:pii', 'their_own:personal', 'public']],
         ['anyone',               ['public']],
+    ],
+});
+
+// Edit program [id]: its lead mentor, a sysadmin or a board member. The fields
+// each may change are gated in lib/programs/update.ts: the reminder schedule
+// (confirmationReminderDays) is the leader's, Board's or sysadmin's;
+// reservationsEnabled, ongoing and confirmationDeadline are the Board's or a
+// sysadmin's only. No Program row ships back; the form reloads through the GET.
+// Bag: { ProgramSaved }.
+defineRoute({
+    endpoint: 'PATCH /api/programs/[id]',
+    authorize: 'program-lead-mentor',
+    envelope: null,
+    returns: ['ProgramSaved'],
+    orderedView: [
+        ['isSysadmin',        ['public']],
+        ['isBoardMember',     ['public']],
+        ['programLeadMentor', ['public']],
     ],
 });
 
@@ -310,12 +327,12 @@ const RESERVATION_STAFF_VIEW: readonly OrderedViewEntry[] = [
 ];
 
 // "Start next run": the Board creates the run that follows program [id].
-// Bag: { Program }, the new run.
+// Bag: { ProgramCopyNotice }, the new run's id and what the copy left out.
 defineRoute({
     endpoint: 'POST /api/programs/[id]/next-run',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
-    envelope: 'program',
-    returns: ['Program'],
+    envelope: null,
+    returns: ['ProgramCopyNotice'],
     orderedView: BOARD_PROGRAM_VIEW,
 });
 
