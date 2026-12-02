@@ -1,6 +1,6 @@
 import { orgToday } from "@/lib/appSettings";
 import type { DbClient } from "@/lib/db-client";
-import { emailListDecision, enqueueToList } from "@/lib/emailOutbox";
+import { enqueueToList } from "@/lib/emailOutbox";
 import { config } from "@/lib/config";
 import { leadMembersWhere } from "@/lib/household/leads";
 import { isYouth } from "@/lib/time";
@@ -114,23 +114,13 @@ const paymentExceptionCtx = (kind: string, exceptionId: number) => ({
 });
 
 /**
- * Escalate a payment reconciliation problem to the board. CRITICAL (a chargeback,
- * a refund that stops an activation, or a stopped daily check) emails immediately; WARN-level problems are surfaced on the finance-ops payments
- * dashboard + the red-dot count only, so a routine refund doesn't put mail in five
- * inboxes. The reconciler that raises these runs once daily, so the dashboard is
- * itself effectively a daily digest — a separate WARN digest email would just be
- * the same list, pushed. Never throws: a failed send is a stuck item on the Problems list.
+ * Escalate a payment reconciliation problem to the board, written through `db` in the
+ * transaction that records the problem; returns the outbox ids. CRITICAL (a chargeback,
+ * a refund that stops an activation, or a stopped daily check) emails; WARN-level problems
+ * are surfaced on the finance-ops payments dashboard + the red-dot count only, so a routine
+ * refund doesn't put mail in five inboxes. The reconciler that raises these runs once daily,
+ * so the dashboard is itself effectively a daily digest.
  */
-export async function notifyBoardPaymentException(
-    kind: string,
-    severity: "WARN" | "CRITICAL",
-    exceptionId: number,
-): Promise<void> {
-    if (severity !== "CRITICAL") return; // WARN → dashboard + red-dot only.
-    await emailListDecision("board", "board.paymentException", paymentExceptionCtx(kind, exceptionId));
-}
-
-/** `notifyBoardPaymentException` written through `db`, for the transaction that records the problem; returns the outbox ids. */
 export async function enqueueBoardPaymentException(
     db: DbClient,
     kind: string,

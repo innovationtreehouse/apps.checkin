@@ -12,7 +12,7 @@ jest.mock("@/lib/membership/payment", () => ({ enqueueCongrats: jest.fn() }));
 jest.mock("@/lib/emailOutbox", () => ({ enqueueToHouseholdLeads: jest.fn(), deliverOutbox: jest.fn(), withdrawOutbox: jest.fn(), enqueueToList: jest.fn() }));
 jest.mock("@/lib/membership/personBgTriggers", () => ({ openPersonBgForNewMember: jest.fn() }));
 jest.mock("@/lib/membership/personAgreementTriggers", () => ({ openPersonAgreementForNewMember: jest.fn() }));
-jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardPaidReject: jest.fn(), notifyBoardPaymentException: jest.fn() }));
+jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardPaidReject: jest.fn(), enqueueBoardPaymentException: jest.fn() }));
 jest.mock("@/lib/finance/reconcile/exceptions", () => ({ raisePaymentException: jest.fn(), recordPaymentException: jest.fn(), isOrderReversed: jest.fn() }));
 jest.mock("@/lib/logger", () => ({
     logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() },

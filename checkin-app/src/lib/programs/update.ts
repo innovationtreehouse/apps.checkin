@@ -8,7 +8,8 @@ import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { validateProgramAgeBounds, isLeaderAgeEligible, checkProgramAge } from "@/lib/programAge";
 import { recordSelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { emailListDecision } from "@/lib/emailOutbox";
+import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
+import type { TxClient } from "@/lib/db-client";
 import { config } from "@/lib/config";
 import { parseDateOnly } from "@/lib/time";
 import { orgToday } from "@/lib/appSettings";
@@ -420,8 +421,9 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     const newLeader = leadMentorId !== undefined && leadMentorId !== currentProgram.leadMentorId ? leadMentorId : null;
     let lockedBefore: Program | null;
     let updatedProgram: Program;
+    let emails: number[];
     try {
-        ({ before: lockedBefore, after: updatedProgram } = await prisma.$transaction(async (tx) => {
+        ({ before: lockedBefore, after: updatedProgram, emails } = await prisma.$transaction(async (tx) => {
             // Locked so the audit's "before" is the row this update replaces. Program before
             // households, the order enrollment takes them in (changeProgramStockWith).
             await tx.$queryRaw`SELECT id FROM "Program" WHERE id = ${programId} FOR UPDATE`;
@@ -444,7 +446,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
                 oldData: before ?? undefined,
                 newData: after,
             });
-            return { before, after };
+            return { before, after, emails: await flagEnrollmentsNoLongerFitting(tx, before ?? currentProgram, after) };
         }));
     } catch (e) {
         if (e instanceof ServiceError) return refuse(e.status === 400 ? "invalid" : "conflict", e.message);
@@ -452,11 +454,10 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         throw e;
     }
 
+    await deliverOutbox(emails);
+
     // The post-commit checks compare against the row the update replaced, not the caller's earlier read.
     const before = lockedBefore ?? currentProgram;
-    // The edit has landed; a failed re-check is logged, not reported as a failed save.
-    await flagEnrollmentsNoLongerFitting(before, updatedProgram)
-        .catch(e => logger.error("Program age re-check failed:", e));
 
     // Announce trigger — transition rule, once-per-lifetime claim, audit row,
     // and fire-without-await all live in the helper. Never throws.
@@ -535,11 +536,11 @@ function decisionInputsDrifted(read: Program, locked: Program): boolean {
 // A start-date or age-bound edit can leave enrolled people outside the program's
 // ages (measured at the start date). The Board is told who; enrollments are
 // never changed. Only people who fitted before the edit are named, so a re-save
-// doesn't repeat old news. A failed send is a stuck item on the Problems list.
-async function flagEnrollmentsNoLongerFitting(before: Program, after: Program): Promise<void> {
-    if (before.minAge === after.minAge && before.maxAge === after.maxAge && before.startAt.getTime() === after.startAt.getTime()) return;
+// doesn't repeat old news. Written in the edit's transaction; returns the outbox ids.
+async function flagEnrollmentsNoLongerFitting(tx: TxClient, before: Program, after: Program): Promise<number[]> {
+    if (before.minAge === after.minAge && before.maxAge === after.maxAge && before.startAt.getTime() === after.startAt.getTime()) return [];
     const rule = (p: Program) => ({ minAge: p.minAge, maxAge: p.maxAge, asOf: p.startAt });
-    const enrolled = await prisma.programParticipant.findMany({
+    const enrolled = await tx.programParticipant.findMany({
         where: { programId: after.id, ...ENROLLED_PARTICIPANT },
         select: { status: true, person: { select: { name: true, dateOfBirth: true, isDeclaredAdult: true } } },
     });
@@ -547,12 +548,12 @@ async function flagEnrollmentsNoLongerFitting(before: Program, after: Program): 
         const now = checkProgramAge(person, rule(after));
         return !now.ok && checkProgramAge(person, rule(before)).ok ? [{ name: person.name, status, label: now.label }] : [];
     });
-    if (misfits.length === 0) return;
+    if (misfits.length === 0) return [];
 
-    await emailListDecision("board", "board.programAgeMisfit", {
+    return [await enqueueToList(tx, "board", "board.programAgeMisfit", {
         programName: after.name,
         count: String(misfits.length),
         people: misfits.map(m => `${m.name ?? "Unnamed"}: ${m.label} (${m.status === "ACTIVE" ? "paid" : m.status === "RESERVED" ? "reserved" : "not paid yet"})`).join("\n"),
         actionLink: `${config.baseUrl()}/program-ops/programs/${after.id}`,
-    });
+    })];
 }

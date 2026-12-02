@@ -8,7 +8,8 @@ import { orgToday } from "@/lib/appSettings";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import * as mirror from "@/lib/shopifyRead/client";
 import type { MirrorOrder } from "@/lib/shopifyRead/client";
-import { notifyBoardPaymentException } from "@/lib/membership/boardAlerts";
+import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { raisePaymentException, recordPaymentException, recordReversal, type PaymentExceptionKind } from "./exceptions";
 import { isPaid, isReversed } from "./orderStatus";
 
@@ -81,13 +82,14 @@ async function howYearWasSettled(processId: number): Promise<SettledBy | null> {
  * since activated on this order, and owes no refund, never gets the problem.
  */
 async function raisePaidWhileBlocked(ref: { shopifyOrderId: string | null; processId: number }): Promise<void> {
-    const notice = await prisma.$transaction(async (tx) => {
+    const emails = await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "OrgMembershipProcess" WHERE id = ${ref.processId} FOR UPDATE`;
         const process = await tx.orgMembershipProcess.findUnique({ where: { id: ref.processId }, select: { status: true, shopifyOrderId: true } });
-        if (process?.status === "ACTIVE" && !!ref.shopifyOrderId && process.shopifyOrderId === ref.shopifyOrderId) return null;
-        return recordPaymentException(tx, "PAID_WHILE_BLOCKED", ref);
+        if (process?.status === "ACTIVE" && !!ref.shopifyOrderId && process.shopifyOrderId === ref.shopifyOrderId) return [];
+        const notice = await recordPaymentException(tx, "PAID_WHILE_BLOCKED", ref);
+        return notice ? enqueueBoardPaymentException(tx, notice.kind, notice.severity, notice.exceptionId) : [];
     });
-    if (notice) await notifyBoardPaymentException(notice.kind, notice.severity, notice.exceptionId);
+    await deliverOutbox(emails);
 }
 
 /**

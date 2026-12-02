@@ -8,7 +8,7 @@
 
 import { GET, PATCH } from '@/app/api/programs/[id]/route';
 import { GET as getMine } from '@/app/api/programs/mine/route';
-import { emailListDecision as emailList } from '@/lib/emailOutbox';
+import { enqueueToList } from '@/lib/emailOutbox';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings, setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
@@ -22,7 +22,8 @@ jest.mock('next-auth/next', () => ({
 }));
 jest.mock('@/lib/emailOutbox', () => ({
     ...jest.requireActual('@/lib/emailOutbox'),
-    emailListDecision: jest.fn().mockResolvedValue(undefined),
+    enqueueToList: jest.fn().mockResolvedValue(0),
+    deliverOutbox: jest.fn(),
 }));
 describe('Individual Program API Integration Tests', () => {
     let adminId: number;
@@ -1910,7 +1911,7 @@ describe('Individual Program API Integration Tests', () => {
     describe('PATCH /api/programs/[id] — age re-check on date/age edits', () => {
         let programId: number;
         let kid10Id: number, kid15Id: number, hhId: number;
-        const emailSpy = emailList as jest.Mock;
+        const emailSpy = enqueueToList as jest.Mock;
 
         const patch = async (body: Record<string, unknown>) => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
@@ -1918,7 +1919,7 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(programId) as unknown as never);
             expect(res.status).toBe(200);
         };
-        const flaggedHtml = () => emailSpy.mock.calls.map(c => String(c[2].people)).join('\n');
+        const flaggedHtml = () => emailSpy.mock.calls.map(c => String(c[3].people)).join('\n');
 
         beforeAll(async () => {
             hhId = (await prisma.household.create({ data: { name: 'Age HH' } })).id;
