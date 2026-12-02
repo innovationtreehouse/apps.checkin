@@ -1,8 +1,8 @@
 # The kiosk owns who is in the building
 
-Design for the Board's 2026-10-27 rulings on who ends a visit and who closes
-the building. Research and design only; no app
-code changes here. The owner reads this before any PR exists.
+Design for the Board's 2026-10-27 rulings on who starts and ends a visit, and
+who closes the building. Research and design only; no app code changes here.
+The owner reads this before any PR exists.
 
 ## Problem
 
@@ -580,8 +580,8 @@ drain window (`docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`).
    open visit, open roster marks, review "leave open"). Add the "closed out by a
    close" filter, the overlap check, the server half of "syncing" (read the
    queue-depth header; show "Syncing N scans"), and accept and flag the
-   protocol-8 time uncertainty (the server must speak 8 before the kiosk does). Update `docs/ops/checkin-state-machine.md`
-   in the same PR. Keep `keyholderGuard.ts` compiled but unreferenced so the
+   protocol-8 time uncertainty (the server must speak 8 before the kiosk does). Update the attendance rules and
+   `docs/ops/checkin-state-machine.md` in the same PR. Keep `keyholderGuard.ts` compiled but unreferenced so the
    diff stays reviewable.
 3. **PR 2 — server cleanup** (after PR 1 is in production): delete
    `keyholderGuard.ts`, the close hold in `processCloseRequest`, the
