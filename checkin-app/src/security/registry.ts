@@ -231,11 +231,9 @@ defineRoute({
     ],
 });
 
-// Edit program [id]: its lead mentor, a sysadmin or a board member. The fields
-// each may change are gated in lib/programs/update.ts: the reminder schedule
-// (confirmationReminderDays) is the leader's, Board's or sysadmin's;
-// reservationsEnabled, ongoing and confirmationDeadline are the Board's or a
-// sysadmin's only. No Program row ships back; the form reloads through the GET.
+// Edit program [id]: its lead mentor, a sysadmin or a board member.
+// lib/programs/update.ts decides which fields each of them may change. No
+// Program row ships back; the form reloads through the GET.
 // Bag: { ProgramSaved }.
 defineRoute({
     endpoint: 'PATCH /api/programs/[id]',
