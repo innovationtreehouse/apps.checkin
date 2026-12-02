@@ -22,7 +22,7 @@ jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
     recordUnreportedReversalOnProcess: jest.fn().mockResolvedValue(undefined),
 }));
-jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue(undefined), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined), notifyBoardSettleStuck: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined), notifyBoardSettleStuck: jest.fn().mockResolvedValue([]) }));
 
 const TAG = 'settle-household-bg-test';
 const FRESH = new Date();
@@ -260,7 +260,7 @@ describe('settleHouseholdBg — blocking and resuming', () => {
         expect((await row(id)).status).toBe('BLOCKED');
         const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: id }, orderBy: { id: 'desc' } });
         expect(audit.newData).toMatchObject({ status: 'BLOCKED', blockingReviewIds: [reviewId] });
-        expect(notifyBoardPaidReject).toHaveBeenCalledWith(id);
+        expect(notifyBoardPaidReject).toHaveBeenCalledWith(expect.anything(), id);
     });
 
     it('drops an earlier clearance when a blocked application resumes, so payment cannot activate it', async () => {

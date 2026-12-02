@@ -10,6 +10,8 @@ import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { POST } from "@/app/api/membership-ops/households/route";
 import { setHouseholdStatus } from "@/lib/membership/householdStatus";
+import { notifyBoardOfDenial } from "@/lib/membership/denial";
+import { deliverOutbox } from "@/lib/emailOutbox";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
@@ -29,7 +31,8 @@ jest.mock("@/lib/membership/archive", () => ({
     lockOpenApplications: jest.fn().mockResolvedValue([]),
     closeHouseholdApplications: jest.fn(),
 }));
-jest.mock("@/lib/membership/denial", () => ({ notifyBoardOfDenial: jest.fn() }));
+jest.mock("@/lib/membership/denial", () => ({ notifyBoardOfDenial: jest.fn().mockResolvedValue([]) }));
+jest.mock("@/lib/emailOutbox", () => ({ deliverOutbox: jest.fn() }));
 jest.mock("@/lib/prisma", () => {
     const orgMembership = { findUnique: jest.fn(), findUniqueOrThrow: jest.fn() };
     const tx = { orgMembership, person: { findFirst: jest.fn().mockResolvedValue(null) } };
@@ -74,5 +77,30 @@ describe.each(ACTIONS)("POST $action", ({ body, message }) => {
         const res = await post({ ...body, reason: "  payment lapsed  " });
         expect(res.status).toBe(200);
         expect(statusChange).toHaveBeenCalledWith(expect.anything(), 7, expect.objectContaining({ reason: "payment lapsed" }));
+    });
+});
+
+describe("the deny's Board email", () => {
+    const tx = () => (prisma.$transaction as jest.Mock);
+
+    it("is written in the deny's transaction and sent after it commits", async () => {
+        jest.mocked(notifyBoardOfDenial).mockResolvedValueOnce([55]);
+        const res = await post({ deny: true, reason: "denied" });
+        expect(res.status).toBe(200);
+        // Only the transaction client carries `person`; the root client here does not.
+        expect(notifyBoardOfDenial).toHaveBeenCalledWith(expect.objectContaining({ person: expect.anything() }), 10);
+        expect(deliverOutbox).toHaveBeenCalledWith([55]);
+    });
+
+    it("is never sent when the deny rolls back", async () => {
+        jest.mocked(notifyBoardOfDenial).mockResolvedValueOnce([56]);
+        tx().mockImplementationOnce(async (fn: (t: unknown) => unknown) => {
+            await fn({ orgMembership: db.orgMembership, person: { findFirst: jest.fn().mockResolvedValue(null) } });
+            throw new Error("commit failed");
+        });
+        const res = await post({ deny: true, reason: "denied" });
+        expect(res.status).toBe(500);
+        expect(notifyBoardOfDenial).toHaveBeenCalled();
+        expect(deliverOutbox).not.toHaveBeenCalled();
     });
 });

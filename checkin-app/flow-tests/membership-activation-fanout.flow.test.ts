@@ -11,7 +11,7 @@
  *      PENDING_PAYMENT / PENDING_BG_CLEARANCE).
  *   2. Exactly ONE "congrats, your membership is active" email is sent to the
  *      household lead — never zero (activation silently stopped) and never two
- *      (double fan-out). payment.ts › activate() calls sendCongrats exactly once,
+ *      (double fan-out). payment.ts › activate() calls enqueueCongrats exactly once,
  *      on the single INACTIVE→ACTIVE transition.
  *
  * The pay step fires the REAL inbound Shopify orders/paid webhook via the local
@@ -58,7 +58,7 @@ type State = { process: { id: number; status: string } | null; membershipStatus:
 // The reviewer queue, narrowed to what this test needs: the household leads a
 // reviewer picks from when naming whose background check they reviewed.
 
-// payment.ts › sendCongrats — the one and only activation email, in its INITIAL
+// payment.ts › enqueueCongrats — the one and only activation email, in its INITIAL
 // wording (this journey activates a brand-new membership; a RENEWAL is thanked for
 // renewing instead). Kept in sync by hand; if the copy changes, this literal must
 // change with it (that's the point — it pins the send).
@@ -173,7 +173,7 @@ describe("flow: membership post-payment activation fan-out", () => {
         expect(afterBg.json.process?.status).toBe("PENDING_PAYMENT"); // BG cleared, still awaiting payment
 
         // Pay: fire the real inbound Shopify orders/paid webhook (dev stand-in) →
-        // activateByProcessId → activate() flips ACTIVE (BG already cleared) + sendCongrats.
+        // activateByProcessId → activate() flips ACTIVE (BG already cleared) + enqueueCongrats.
         const pay = await api<{ ok: boolean; status: string | null }>(
             applicant,
             "/api/dev/shopify/orders-paid",
@@ -191,7 +191,7 @@ describe("flow: membership post-payment activation fan-out", () => {
         expect(afterPay.json.process).toBeNull();
 
         // Exactly one congrats email was captured, addressed to the household lead.
-        // Zero → activation stopped short of sendCongrats; two → double fan-out.
+        // Zero → activation stopped short of enqueueCongrats; two → double fan-out.
         const { rows: congrats } = await pool.query('SELECT "to" FROM "DevSentEmail" WHERE subject = $1', [CONGRATS_SUBJECT]);
         expect(congrats).toHaveLength(1);
         expect(congrats[0].to).toBe(APPLICANT_EMAIL);

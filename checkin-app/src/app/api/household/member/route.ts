@@ -25,6 +25,7 @@ import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
@@ -122,7 +123,7 @@ export const PATCH = withAuth(
                 return apiError(await designatedEmailRefusalForBoard(), 400);
             }
 
-            const { updatedHouseholdMember, leadRejection, deniedLead, warning, promoted } = await prisma.$transaction(async (tx) => {
+            const { updatedHouseholdMember, leadRejection, deniedLead, warning, promoted, emails } = await prisma.$transaction(async (tx) => {
                 await lockLiveHouseholds(tx, [householdId]);
                 if (emailChanged && await refusesTreehouseSignIn(tx, { id: personId, householdId }, email)) throw new TreehouseSignInError();
                 if (email && !holdsGrant && email.toLowerCase() !== targetHouseholdMember.email?.toLowerCase()) {
@@ -217,10 +218,11 @@ export const PATCH = withAuth(
                 // emergency contact (direction B): re-evaluate and warn if so.
                 const warning = await reconcileAndWarn(tx, householdId);
 
-                return { updatedHouseholdMember, leadRejection, deniedLead, warning, promoted };
+                const emails = dob !== undefined ? await notifyBoardOfYouthLeads(tx, [targetHouseholdMember]) : [];
+                return { updatedHouseholdMember, leadRejection, deniedLead, warning, promoted, emails };
             });
             invalidateAttendanceCache();
-            if (dob !== undefined) await notifyBoardOfYouthLeads([targetHouseholdMember]);
+            await deliverOutbox(emails);
             // A lead who already holds a current check can qualify the household's waiting application.
             if (promoted) await settleAfterEvent(householdId, "lead promotion", {}, { personId });
             if (deniedLead) {

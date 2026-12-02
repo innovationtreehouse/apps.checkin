@@ -82,6 +82,11 @@ const outbox = {
         hit.forEach((r) => apply(r, data));
         return { count: hit.length };
     }),
+    deleteMany: jest.fn(async ({ where }: { where: Where }) => {
+        const before = rows.length;
+        rows = rows.filter((r) => !matches(r, where));
+        return { count: before - rows.length };
+    }),
     findMany: jest.fn(async ({ where }: { where: Where }) => rows.filter((r) => matches(r, where)).map((r) => ({ ...r }))),
     findFirst: jest.fn(async ({ where }: { where: Where }) => {
         const row = rows.find((r) => matches(r, where));
@@ -123,9 +128,9 @@ jest.mock("@/lib/logger", () => ({
 import {
     deliverOutbox,
     dismissOutboxEmail,
-    emailHouseholdLeadsDecision,
     emailListDecision,
     enqueueTemplated,
+    enqueueToHouseholdLeads,
     enqueueToList,
     FAILED_STEP,
     outboxStuckItems,
@@ -133,6 +138,7 @@ import {
     retryOutboxEmail,
     sweepEmailOutbox,
     UNCONFIRMED_STEP,
+    withdrawOutbox,
 } from "@/lib/emailOutbox";
 import type { TxClient } from "@/lib/db-client";
 import type { PrismaClient } from "@/generated/prisma/client";
@@ -199,10 +205,18 @@ describe("enqueue and send", () => {
 
     it("writes one row per lead address, named for the household", async () => {
         mockDeliver.mockResolvedValue({ outcome: "sent", messageId: null });
-        await emailHouseholdLeadsDecision(7, "membership.welcome", ctx);
+        await deliverOutbox(await enqueueToHouseholdLeads(db, 7, "membership.welcome", ctx));
         expect(rows.map((r) => r.recipient)).toEqual(["lead@example.org", "other@example.org"]);
         expect(rows[0].about).toBe("Welcome email to the Smith household leads");
         expect(rows.every((r) => r.status === "SENT")).toBe(true);
+    });
+
+    it("withdraws a row no send has taken, and leaves one a send already claimed", async () => {
+        const unsent = await enqueue();
+        const claimed = await enqueue();
+        row(claimed).claimedAt = new Date();
+        await withdrawOutbox([unsent, claimed]);
+        expect(rows.map((r) => r.id)).toEqual([claimed]);
     });
 
     it("writes the row in the caller's transaction client", async () => {
