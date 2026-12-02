@@ -198,7 +198,9 @@ pipeline that threw or never ran, and finance can restart it. `receipt_finalized
 ## Mail
 
 `readMailbox` in `src/services/mailIntake.ts` reads one Gmail mailbox with a
-read-only token. The app never labels, moves or deletes mail.
+read-only token. The app never labels, moves or deletes mail. It reads only what
+changed since the last run, from Gmail's change history (`users.history.list`), and
+falls back to a 30-day listing when it has no place in that history.
 
 **Binding.** `receiptMailbox()` in `configure.ts` binds the reader only on
 `CHECKIN_ENV` `prod`, `dev` or `stg` with both `GMAIL_REFRESHER_FN` and
@@ -211,18 +213,85 @@ A mail run captures first and reads later. It runs as a step of the daily
 `reconcile-shopify` request, or as finance's catch-up, and in this order:
 
 1. Retry deferred items, oldest first (see the table below).
-2. **List** the last 30 days, with no stored cursor. The query is
-   `newer_than:30d -in:sent -in:drafts`, and Gmail's default search leaves out
-   Spam and Trash.
-3. **Capture** each listed message not yet captured and not finished, oldest first:
-   fetch it with Gmail's `format=raw`, the whole RFC 822 message with Gmail's own
-   `Authentication-Results` on top, write it to the file store, then insert its
-   `ReceiptMailMessage` row. A message the `ReceiptMailItem` ledger shows finished is
-   not fetched: it has a ledger row, none of them deferred, and no
-   `ReceiptMailAtRisk` row.
+2. **Retry the at-risk ledger.** Fetch each message in `ReceiptMailAtRisk`, oldest
+   first, under the capture budgets. A captured one leaves the ledger.
+3. **Read the history** after the mailbox's checkpoint, and capture each message it
+   brings in that the ledger doesn't hold. With no checkpoint, or an expired one, run
+   the windowed sweep instead. Both are described below.
 4. **Process** each captured message with no `processedAt` and still inside its
    retention, oldest received first, from its stored copy.
-5. Send the ageing alert, the acknowledgements owed and the held-ceiling alert.
+5. Send the ageing alert, the acknowledgements owed and the held-ceiling alert, then
+   record the backlog and raise the intake alerts.
+
+**Capture** fetches a message with Gmail's `format=raw`, the whole RFC 822 message
+with Gmail's own `Authentication-Results` on top, writes it to the file store, then
+inserts its `ReceiptMailMessage` row. A failed capture leaves the message in
+`ReceiptMailAtRisk`. The ledger already holds a message that is captured, waiting in
+`ReceiptMailAtRisk`, or shown finished by `ReceiptMailItem` from before capture
+existed (a ledger row, none of them deferred). Such a message is never fetched again.
+
+**The checkpoint.** `ReceiptMailCheckpoint` stores one Gmail history ID per org and
+mailbox address, so pointing an environment at another mailbox starts afresh.
+Gmail sends history IDs as decimal strings of unsigned 64-bit numbers, and the code
+compares them as `BigInt`. The checkpoint is written only under the mail lease, and
+every write is a compare-and-set on the ID the run last read or wrote. A run whose
+write is refused stops reading.
+
+**Reading the history.** `users.history.list` from the checkpoint returns the
+records after it, oldest first, in pages of up to 500. The reader keeps the messages a
+record added, or took `SPAM` or `TRASH` off, and drops any carrying `SENT`, `DRAFT`,
+`SPAM` or `TRASH`. That matches the sweep's query; mail a filter archives on arrival
+still counts, and mail moved out of Spam or Trash counts as arriving. For each record:
+
+- the checkpoint moves past it only once each of its messages has a committed ledger
+  row: captured, already held, or at risk after a failed capture;
+- a run out of time, or past the 100 MB raw budget, stops before the next record with
+  a message to fetch, and keeps its place; the next run resumes there, and the ledger
+  skips anything taken from a record read twice;
+- only a run that reads every page moves the checkpoint to the mailbox's current
+  history ID, from the last page.
+
+A failed history read leaves the checkpoint where it was and fails the run.
+
+**The windowed sweep.** A first run (no checkpoint for this mailbox) and a run whose
+checkpoint Gmail no longer keeps (404, or 400 naming the start ID) both sweep:
+
+1. Read the mailbox's current history ID (`users.getProfile`) as `H`, before listing,
+   so mail arriving during the sweep is read from the history next run.
+2. List `newer_than:30d -in:sent -in:drafts`, and capture each message the ledger
+   doesn't hold, oldest first. Messages not reached go to `ReceiptMailAtRisk`, dated
+   by the oldest of them.
+3. Set the checkpoint to `H`.
+
+A first run logs that the checkpoint was started from a 30-day sweep and raises
+nothing. An expired history raises `history_expired`. A failed listing leaves the
+checkpoint as it was and fails the run, and the next run sweeps again. Gmail keeps
+history for about a week, so a cron outage up to then resumes from the history, and
+one up to 30 days loses no mail through the sweep.
+
+**Retries.** History reports each message once, so a message is retried from the
+ledger, never by reading the history again:
+
+| Waiting in | Why | Retried by |
+|---|---|---|
+| `ReceiptMailAtRisk` | Capture failed, or the sweep didn't reach it | Step 2 |
+| `ReceiptMailMessage` with no `processedAt` | Processing failed or was put off by a cap | Step 4 |
+| `ReceiptMailItem` with status `deferred` | Sender over their daily limit | Step 1 |
+
+An at-risk row is retried until it has been alerted and either Gmail answers 404 for
+the message or it is older than the 30-day window; the row is then deleted. Before the
+alert a row's date may be only the oldest unread message's, so it is not trusted to
+give up.
+
+**Backlog.** At the end of a run the backlog is the history left unread after the
+checkpoint plus the at-risk rows still being retried. A run that stopped early reads
+the rest of the history without fetching, inside its end-of-run time, and counts the
+messages the ledger doesn't hold; if that time runs out, the count is a lower bound
+(`backlogExact` false). A run that drained the history counts no history. The
+checkpoint row keeps the backlog and the one before it (`priorBacklog`); a run that
+couldn't read the history writes null and keeps the last known figure as
+`priorBacklog`. The run summary's `unread` includes the backlog, so "more waiting" and
+finance's catch-up button follow it.
 
 Processing reads no receipt. `parseRawMail` in `src/lib/rawMail.ts` parses the raw
 copy with postal-mime into the `MailMessage` shape the sender check and part
@@ -232,10 +301,8 @@ receipt from its own message. A message processed without error gets `processedA
 One whose files were put off by a cap keeps it unset, and a failed one keeps its
 kind and a short reason in `processError`; the next run processes either again,
 from the stored copy. The ledger's unique `(gmailMessageId, attachmentHash)` makes
-that free: it creates only what is missing. A message listed and not captured stays
-in `ReceiptMailAtRisk`, so mail a run did not reach is fetched again, and runs can
-stop for up to 30 days without losing mail. Once captured, a message no longer
-depends on Gmail's 30-day window.
+that free: it creates only what is missing. Once captured, a message no longer
+depends on Gmail.
 
 **Replay.** `processCapturedMessage(id)` runs step 4 for one captured message from
 its stored copy. It is the same code the run uses, so a replay creates only what is
@@ -283,7 +350,7 @@ daily run cover mail.
 | New receipts | 10 | 50 |
 | Capture and processing time | 30 s, inside the scheduler's 60-second wait for the whole request | 10 minutes, after its request has answered |
 | Raw mail captured | 100 MB | 100 MB |
-| End-of-run calls (dating unread mail, alerts, acknowledgements) | 15 s after the capture budget | the same |
+| End-of-run calls (dating unread mail, alerts, acknowledgements, counting the backlog) | 15 s after the capture budget | the same |
 | Files charged to held mail | 50 files or 50 MB | the same |
 | Held and deferred items stored in total, across runs | 500; past it nothing more is stored and finance is alerted | the same |
 
@@ -298,11 +365,20 @@ done, with their counts. The drain runs on after the answer and leaves its count
 the lease's last-run summary, which the mail page shows, `crashed` for a drain that
 crashed. With no mailbox bound, the daily step still runs the drain under the lease.
 
-Mail a run leaves uncaptured is stored in `ReceiptMailAtRisk`, and finance gets one
-alert once such a message would leave the window before the next run. A failed
-listing sends no alert of its own: it counts as a failure in the cron result, so
-the Problems list shows the job's latest run as failed and the daily problems email
-lists it.
+**Alerts.** Finance gets one ageing alert once an at-risk message would leave the
+30-day window before the next run, or its age is unknown. Three conditions show on
+the System Status Problems list and in the daily problems email:
+
+| Alert | Trigger | Clears |
+|---|---|---|
+| Failed run | The mail step returns `listing_failed`: the history or the sweep's listing couldn't be read, or an outside call passed its deadline. The cron result counts it as a failure | When a later daily run succeeds |
+| History expired | A run swept because the checkpoint had expired; the line dates the expired checkpoint | When a person dismisses it |
+| Backlog growing | Two runs in a row each ended with a higher backlog than the run before: 50 → 80 → 120 raises it on the run ending at 120; 0 → 300 → 203 never does | When a person dismisses it, even once the backlog is back to 0 |
+
+The two intake alerts are rows of `ReceiptMailIntakeAlert`, at most one undismissed
+row per kind (a partial unique index). Raising a kind again refreshes its
+`lastSeenAt` and counts; after a dismissal, the next trigger adds a new row.
+`stuckItems()` lists them as dismiss-only items.
 
 ## Daily steps
 

@@ -8,6 +8,7 @@ import { processCapturedMessage, readMailbox } from "../../services/mailIntake";
 import { mailQueueService } from "../../services/mailQueueService";
 import { MAIL_STILL_STUCK, retryStuckItem, stuckItems, WAITING_NOTICE_MS } from "../../stuckItems";
 import { describeDb } from "../helpers/db";
+import { HistoryMailbox } from "../helpers/mailHistory";
 import { toRaw } from "../helpers/mime";
 import { actAs, ALICE, clearAll, configure, FINANCE, okOcr, TEST_ORG_ID } from "../helpers/setup";
 
@@ -16,7 +17,7 @@ const DAY_MS = 24 * 60 * 60_000;
 const pdf = (label: string) => `%PDF-1.4 receipt ${label}`;
 const b64 = (s: string) => Buffer.from(s).toString("base64url");
 
-let messages: Map<string, MailMessage>;
+let messages: HistoryMailbox<MailMessage>;
 let fetched: string[];
 /** Each raw message as last fetched. */
 let raws: Map<string, Buffer>;
@@ -25,8 +26,8 @@ let store: ReturnType<typeof createMemoryFileStore>;
 const reader: MailboxReader = {
   address: "receipts@example.org",
   listRecent: async () => [...messages.keys()],
-  history: async () => ({ status: "page", records: [], mailboxHistoryId: "1" }),
-  currentHistoryId: async () => "1",
+  history: async (startId, pageToken) => messages.history(startId, pageToken),
+  currentHistoryId: async () => messages.currentHistoryId(),
   getRaw: async (id) => {
     fetched.push(id);
     const msg = messages.get(id);
@@ -64,7 +65,7 @@ const made = async () => ({
 
 beforeEach(async () => {
   await clearAll();
-  messages = new Map();
+  messages = new HistoryMailbox();
   fetched = [];
   raws = new Map();
   store = createMemoryFileStore();

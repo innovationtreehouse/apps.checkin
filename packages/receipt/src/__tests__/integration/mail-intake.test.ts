@@ -24,6 +24,7 @@ import { mailQueueService } from "../../services/mailQueueService";
 import { OCR_INTERRUPTED_AFTER_MS, sweepInterruptedOcr } from "../../services/catchUp";
 import { DRAIN_BUDGET_MS } from "../../services/ocrDrain";
 import { describeDb } from "../helpers/db";
+import { HistoryMailbox } from "../helpers/mailHistory";
 import { toRaw } from "../helpers/mime";
 import type { ReceiptLimits } from "../../lib/limits";
 import { receiptService } from "../../services/receiptService";
@@ -39,16 +40,16 @@ const textReceipt = (line: string) => `${line}\n${PAD}`;
 
 /** A fake Gmail mailbox: messages by id, written out raw when fetched, and attachment contents by id. */
 function fakeMailbox() {
-  const messages = new Map<string, MailMessage>();
+  const messages = new HistoryMailbox<MailMessage>();
   const attachments = new Map<string, string>();
   const reader: MailboxReader = {
     address: "receipts@example.org",
     listRecent: async (days) => [...messages.values()].filter((m) => Number(m.internalDate) > Date.now() - days * DAY_MS).map((m) => m.id),
-    history: async () => ({ status: "page", records: [], mailboxHistoryId: "1" }),
-    currentHistoryId: async () => "1",
+    history: async (startId, pageToken) => messages.history(startId, pageToken),
+    currentHistoryId: async () => messages.currentHistoryId(),
     getRaw: async (id) => {
       const msg = messages.get(id);
-      if (!msg) throw new Error(`no message ${id}`);
+      if (!msg) throw new KindedError("settings", "Gmail request failed: 404");
       return { raw: toRaw(msg, attachments), internalDate: msg.internalDate };
     },
   };
@@ -123,7 +124,7 @@ describeDb("mail intake", () => {
   it("creates nothing on a re-read", async () => {
     send("m1");
     await readMailbox();
-    expect(await readMailbox()).toMatchObject({ receipts: 0, held: 0, skipped: 1 });
+    expect(await readMailbox()).toMatchObject({ receipts: 0, held: 0, captured: 0 });
     expect(await db.receipt.count()).toBe(1);
     expect(await db.receiptMailItem.count()).toBe(1);
   });
@@ -303,7 +304,7 @@ describeDb("mail intake", () => {
     expect(await db.receiptMailItem.count({ where: { status: "discarded", fileBlob: null } })).toBe(MAIL_HELD_CAP + 1);
 
     const fetched = trackFetches();
-    expect(await readMailbox()).toMatchObject({ messages: 1, receipts: 0, ignored: 1, skipped: MAIL_HELD_CAP + 2 });
+    expect(await readMailbox()).toMatchObject({ messages: 1, receipts: 0, ignored: 1, captured: 0 });
     expect(fetched).toEqual([]);
   });
 
@@ -429,7 +430,7 @@ describeDb("mail intake flood limits", () => {
     send("m1");
     await readMailbox();
     const fetched = trackFetches();
-    expect(await readMailbox()).toMatchObject({ messages: 0, receipts: 0, skipped: 1 });
+    expect(await readMailbox()).toMatchObject({ messages: 0, receipts: 0, captured: 0 });
     expect(fetched).toEqual([]);
   });
 
@@ -562,7 +563,8 @@ describeDb("mail intake call deadlines", () => {
     send("m2");
     mail.reader.getRaw = hangPastReadingDeadline;
 
-    expect(await readMailbox()).toMatchObject({ status: "listing_failed", captured: 0, messages: 0, failed: 1, unread: 1, receipts: 0 });
+    // Both wait in the retry ledger: m1 whose fetch hung, and m2 not reached.
+    expect(await readMailbox()).toMatchObject({ status: "listing_failed", captured: 0, messages: 0, failed: 1, unread: 2, receipts: 0 });
     expect((await mailRunState()).running).toBe(false);
     expect(await db.receipt.count()).toBe(0);
   });
@@ -578,8 +580,8 @@ describeDb("mail intake call deadlines", () => {
     // The clock moves before byDeadline arms its timer, so only the first fetch of m2 hangs.
     mail.reader.getRaw = (id) => (id === "m2" && !hung ? ((hung = true), hangPastReadingDeadline()) : getRaw(id));
 
-    // m3 is not reached; m1 is captured, with no time left to process it.
-    expect(await readMailbox()).toMatchObject({ status: "listing_failed", captured: 1, messages: 0, receipts: 0, failed: 1, unread: 2 });
+    // m3 is not reached; m1 is captured, with no time left to process it; m2 and m3 wait in the retry ledger.
+    expect(await readMailbox()).toMatchObject({ status: "listing_failed", captured: 1, messages: 0, receipts: 0, failed: 1, unread: 3 });
     const atRisk = await db.receiptMailAtRisk.findMany({ orderBy: { gmailMessageId: "asc" } });
     expect(atRisk.map((r) => r.gmailMessageId)).toEqual(["m2", "m3"]);
     expect(atRisk[1].receivedAt).not.toBeNull();
@@ -656,7 +658,7 @@ describeDb("mail intake re-reads", () => {
     send("stranger", { from: ["stranger@example.org"] });
     expect(await readMailbox()).toMatchObject({ receipts: 1, held: 1 });
     const fetched = trackFetches();
-    expect(await readMailbox()).toMatchObject({ messages: 0, receipts: 0, held: 0, skipped: 2 });
+    expect(await readMailbox()).toMatchObject({ messages: 0, receipts: 0, held: 0, captured: 0 });
     expect(fetched).toEqual([]);
   });
 
@@ -754,9 +756,10 @@ describeDb("mail intake ageing alert", () => {
     expect(agingAlerts).toMatchObject([{ messages: 1 }]);
 
     vi.setSystemTime(Date.now() + old);
-    mail.reader.listRecent = async () => {
-      throw new Error("Gmail request failed: 401");
+    mail.reader.getRaw = async () => {
+      throw new KindedError("system", "Gmail request failed: 503");
     };
+    vi.spyOn(console, "error").mockImplementation(() => {});
     await readMailbox();
     expect(agingAlerts).toMatchObject([{ messages: 1 }, { messages: 1 }]);
   });
@@ -777,11 +780,15 @@ describeDb("mail intake ageing alert", () => {
     expect(agingAlerts[0].oldestReceivedAt).toBeInstanceOf(Date);
   });
 
-  /** Two stored rows past their last chance, with messages the listing no longer returns. */
+  /** Two stored rows past their last chance, whose messages Gmail still has but whose copies cannot be stored. */
   async function storedAtRisk() {
     send("a", { ageMs: old });
     send("b", { ageMs: old });
     mail.reader.listRecent = async () => [];
+    const store = fileStore();
+    const put = store.put;
+    vi.spyOn(store, "put").mockImplementation((key, bytes, sha) => (key.startsWith("mail-raw/") ? Promise.reject(new KindedError("system", "store down")) : put(key, bytes, sha)));
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const receivedAt = new Date(Date.now() - old);
     await db.receiptMailAtRisk.createMany({ data: ["a", "b"].map((gmailMessageId) => ({ orgId: TEST_ORG_ID, gmailMessageId, receivedAt })) });
   }
@@ -901,14 +908,15 @@ describeDb("mail intake ageing alert", () => {
     expect(agingAlerts).toEqual([]);
   });
 
-  it("drops an alerted message once the listing no longer has it", async () => {
+  it("drops an alerted message once Gmail no longer has it", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    failingFetches();
+    const restore = failingFetches();
     send("m1", { ageMs: old });
     await readMailbox();
     expect(agingAlerts).toHaveLength(1);
     expect(await db.receiptMailAtRisk.count()).toBe(1);
 
+    restore();
     mail.messages.delete("m1");
     await readMailbox();
     expect(await db.receiptMailAtRisk.count()).toBe(0);
@@ -919,6 +927,9 @@ describeDb("mail intake ageing alert", () => {
 describeDb("mail intake listing failure", () => {
   const failListing = () => {
     mail.reader.listRecent = async () => {
+      throw new KindedError("connection", "Gmail request failed: 401");
+    };
+    mail.reader.history = async () => {
       throw new KindedError("connection", "Gmail request failed: 401");
     };
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -1124,7 +1135,7 @@ describeDb("mail intake over a sender's daily upload limit", () => {
 
     // m2 was processed from its copy; its deferred file waits for a retry, not a re-read.
     const fetched = trackFetches();
-    expect(await readMailbox()).toMatchObject({ messages: 0, receipts: 0, overLimit: 0, skipped: 1 });
+    expect(await readMailbox()).toMatchObject({ messages: 0, receipts: 0, overLimit: 0, captured: 0 });
     expect(fetched).toEqual([]);
 
     withLimits({ mailUploadsPerPersonPerDay: 30 });
