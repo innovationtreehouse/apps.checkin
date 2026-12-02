@@ -41,6 +41,17 @@ describeDb("mail intake alerts on the Problems list", () => {
     ]);
   });
 
+  it("dates an expired history through the host's org day", async () => {
+    const days: Date[] = [];
+    configure({ orgDates: { day: async (at) => (days.push(at), "Nov 10, 2026") } });
+    await raise("history_expired", { checkpointAgeMs: 9 * DAY });
+
+    const [item] = await stuckItems();
+
+    expect(days).toEqual([new Date(lastSeenAt.getTime() - 9 * DAY)]);
+    expect(item).toMatchObject({ detail: expect.stringContaining("change history from Nov 10, 2026, so") });
+  });
+
   it("leaves out a dismissed alert and another org's", async () => {
     await raise("backlog_growing", { backlog: 120, priorBacklog: 80, backlogExact: true }, { dismissedAt: lastSeenAt });
     await raise("history_expired", { checkpointAgeMs: DAY }, { orgId: "00000000-0000-0000-0000-000000000099" });

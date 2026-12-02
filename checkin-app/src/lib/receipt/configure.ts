@@ -255,6 +255,12 @@ async function rememberMailAlias<T>(input: { actorId: number; personId: number; 
   return aliases.rememberMailAlias(input, assign);
 }
 
+/** The day `at` falls on in the org's display time zone, as the app writes a date. */
+async function orgDay(at: Date): Promise<string> {
+  const [{ formatDate }, { resolveDisplayTimezone }] = await Promise.all([import("@/lib/time"), import("@/lib/appSettings")]);
+  return formatDate(at, { timeZone: await resolveDisplayTimezone(), dateStyle: "medium" });
+}
+
 export function configureRuntime(): void {
   configureReceipt({
     auth: { getPrincipal },
@@ -264,6 +270,7 @@ export function configureRuntime(): void {
     people: { submitterByEmail, rememberMailAlias },
     personNames: { namesOf: personNames },
     problemDismissals: { withoutDismissed },
+    orgDates: { day: orgDay },
     reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: reimburseesWithoutAccount, addNonMemberAdult: addNonMemberReimbursee },
     alerts,
     mailbox: receiptMailbox(),

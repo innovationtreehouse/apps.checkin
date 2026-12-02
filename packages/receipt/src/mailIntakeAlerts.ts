@@ -1,6 +1,6 @@
 import { ServiceError } from "@checkin/component-kit";
 import { db } from "./db";
-import { getOrgId } from "./runtime";
+import { getOrgId, ports } from "./runtime";
 
 /** The Problems list's step for each mail intake alert, by the `kind` its row is stored under. */
 export const MAIL_INTAKE_ALERT_STEPS = {
@@ -23,17 +23,15 @@ export interface MailIntakeAlertDetail {
 const isCount = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
 const fields = (detail: unknown): Record<string, unknown> => (typeof detail === "object" && detail !== null ? (detail as Record<string, unknown>) : {});
 
-const checkpointDay = (at: Date) => at.toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" });
-
 /**
  * The alert's line for the Problems list and the daily email; null when `detail` does not hold
- * its kind's counts. The expired checkpoint's date is `lastSeenAt` less its age.
+ * its kind's counts. The expired checkpoint's date is `lastSeenAt` less its age, written by `day`.
  */
-export function mailIntakeAlertLine(kind: MailIntakeAlertKind, detail: unknown, lastSeenAt: Date): string | null {
+export async function mailIntakeAlertLine(kind: MailIntakeAlertKind, detail: unknown, lastSeenAt: Date, day: (at: Date) => Promise<string>): Promise<string | null> {
   const d = fields(detail);
   if (kind === "history_expired") {
     if (!isCount(d.checkpointAgeMs)) return null;
-    const from = checkpointDay(new Date(lastSeenAt.getTime() - d.checkpointAgeMs));
+    const from = await day(new Date(lastSeenAt.getTime() - d.checkpointAgeMs));
     return `Receipt mail: Gmail no longer had the mailbox's change history from ${from}, so the last 30 days were read again instead. Mail older than 30 days that was never taken in can't be recovered.`;
   }
   if (!isCount(d.backlog) || !isCount(d.priorBacklog) || typeof d.backlogExact !== "boolean") return null;
@@ -58,12 +56,13 @@ export async function mailIntakeAlertItems(): Promise<MailIntakeAlertItem[]> {
     select: { id: true, kind: true, raisedAt: true, lastSeenAt: true, detail: true },
     orderBy: { raisedAt: "asc" },
   });
-  return rows.map((r) => {
+  const { orgDates } = ports();
+  return Promise.all(rows.map(async (r) => {
     const kind = r.kind as MailIntakeAlertKind;
-    const line = mailIntakeAlertLine(kind, r.detail, r.lastSeenAt);
+    const line = await mailIntakeAlertLine(kind, r.detail, r.lastSeenAt, (at) => orgDates.day(at));
     if (line === null) console.error(`[receipt] mail intake alert ${r.id} (${kind}) has no counts in its detail`);
     return { id: String(r.id), step: MAIL_INTAKE_ALERT_STEPS[kind], href: "/receipts/mail", failedAt: r.raisedAt, alert: true as const, ...(line !== null && { detail: line }) };
-  });
+  }));
 }
 
 const kindOf = (step: string): MailIntakeAlertKind | undefined => KINDS.find((k) => MAIL_INTAKE_ALERT_STEPS[k] === step);

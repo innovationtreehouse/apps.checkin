@@ -11,6 +11,7 @@ import type {
   ReceiptPeople,
   ReceiptPersonNames,
   ReceiptProblemDismissals,
+  ReceiptOrgDates,
   ReceiptReplies,
   ReceiptReimbursees,
   ReceiptPrincipal,
@@ -106,6 +107,11 @@ export const inertProblemDismissals: ReceiptProblemDismissals = {
   withoutDismissed: async (_step, items) => items,
 };
 
+/** Knows no org time zone: writes the UTC day. */
+export const inertOrgDates: ReceiptOrgDates = {
+  day: async (at) => at.toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" }),
+};
+
 export const inertOcr: OcrProvider = {
   extract: async () => ({ success: false, kind: "settings", error: "OCR is not configured" }),
 };
@@ -149,6 +155,7 @@ export function ports(): Required<Omit<ReceiptConfig, "auth" | "org" | "limits" 
     reimbursees: r.reimbursees ?? inertReimbursees,
     alerts: r.alerts ?? inertAlerts,
     problemDismissals: r.problemDismissals ?? inertProblemDismissals,
+    orgDates: r.orgDates ?? inertOrgDates,
   };
 }
 
