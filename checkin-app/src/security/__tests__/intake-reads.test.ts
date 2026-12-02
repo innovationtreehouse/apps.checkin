@@ -135,8 +135,7 @@ function ctx(opts: Partial<CallerContext> = {}): CallerContext {
     };
 }
 
-// A lead holds the household roster (householdLeadship's canManage, which also
-// fills it for a sysadmin in the household); any other member holds an empty one.
+// A lead holds the household roster; any other member, sysadmin or not, holds an empty one.
 const managerCtx = ctx({ selfId: SELF, householdId: HH, ledHouseholdMemberIds: new Set([5, 6, 9]) });
 const memberCtx = ctx({ selfId: SELF, householdId: HH });
 
