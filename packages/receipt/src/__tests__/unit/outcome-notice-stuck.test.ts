@@ -5,10 +5,14 @@ import { outcomeMail } from "../../runtime";
 import { HAND_OVER_FAILED_AGAIN, retryOutcomeNotice, sweepOutcomeNotices } from "../../services/outcomeNotices";
 import { retryStuckItem } from "../../stuckItems";
 
+/** The receipt fields a notice reads. */
+type NoticeReceipt = { uploadedByUserId: number; reimburseePersonId: number | null; details: { retailer: string | null; receiptDate: string | null } | null };
+const { findReceipt } = vi.hoisted(() => ({ findReceipt: vi.fn<() => Promise<NoticeReceipt>>() }));
+
 vi.mock("../../db", () => ({
   db: {
     receiptOutcomeNotice: { findMany: vi.fn(), findFirst: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
-    receipt: { findUniqueOrThrow: vi.fn() },
+    receipt: { findUniqueOrThrow: findReceipt },
   },
 }));
 vi.mock("../../runtime", async (importOriginal) => ({
@@ -26,11 +30,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.mocked(outcomeMail).mockReturnValue({ post });
   vi.mocked(notice.findUniqueOrThrow).mockResolvedValue({ id: 5, receiptId: "r-1", event: "receipt_rejected" } as Awaited<ReturnType<typeof notice.findUniqueOrThrow>>);
-  vi.mocked(db.receipt.findUniqueOrThrow).mockResolvedValue({
-    uploadedByUserId: 7,
-    reimburseePersonId: null,
-    details: { retailer: "Acme", receiptDate: "2026-10-02" },
-  } as Awaited<ReturnType<typeof db.receipt.findUniqueOrThrow>>);
+  findReceipt.mockResolvedValue({ uploadedByUserId: 7, reimburseePersonId: null, details: { retailer: "Acme", receiptDate: "2026-10-02" } });
 });
 
 describe("a receipt outcome notice whose hand-over fails", () => {
