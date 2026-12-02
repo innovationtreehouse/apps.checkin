@@ -89,11 +89,4 @@ describe('key volunteer synthetic views', () => {
         expect(getRoute('POST /api/membership/key-volunteer/sign')?.returns).toEqual(['KeyVolunteerSigning']);
         expect(getRoute('POST /api/membership/key-volunteer/sync')?.returns).toEqual(['KeyVolunteerSelfStatus']);
     });
-
-    it('registers the version bump for the Board alone', () => {
-        const route = getRoute('POST /api/settings/membership/key-volunteer-version');
-        expect(route?.authorize).toEqual({ anyRole: ['isBoardMember'] });
-        expect(route?.returns).toEqual(['KeyVolunteerVersionBump']);
-        expect(route?.orderedView).toEqual([['isBoardMember', BOARD_VIEW]]);
-    });
 });

@@ -1479,23 +1479,11 @@ defineRoute({
     ],
 });
 
-// Board bumps the Key Volunteer Agreement version, opening a new agreement for
-// every current Key Volunteer. Board-only: the agreement is a Board document.
-// The response is the new version and the count opened; no person leaves.
-defineRoute({
-    endpoint: 'POST /api/settings/membership/key-volunteer-version',
-    authorize: { anyRole: ['isBoardMember'] },
-    envelope: null,
-    returns: ['KeyVolunteerVersionBump'],
-    orderedView: [
-        ['isBoardMember', ['everyones:internal', 'public']],
-    ],
-});
-
 // Adopted versions of the membership agreement and the Key Volunteer Agreement.
 // The list is the settings card's: membership settings is sysadmin-or-board, and
-// a sysadmin places each file. Adoption is the Board's alone, as the bump above;
-// a preview and a confirmed adoption share the response. No person leaves.
+// a sysadmin places each file. Adoption is the Board's alone: the agreements are
+// Board documents. A preview and a confirmed adoption share the response. No
+// person leaves.
 defineRoute({
     endpoint: 'GET /api/settings/membership/agreement-versions',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
@@ -1520,8 +1508,7 @@ defineRoute({
 
 // The Board's raises of an agreement's minimum version without a new file.
 // The list is the settings card's, sysadmin-or-board as the version list; the
-// raise is the Board's alone, as adoption is. A preview and a confirmed raise
-// share the response. No person leaves.
+// raise is the Board's alone, as adoption is. No person leaves.
 defineRoute({
     endpoint: 'GET /api/settings/membership/agreement-minimum',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
