@@ -57,7 +57,7 @@ const membershipRequest = {
   orgMembership: { isVolunteerFamily: false, household: { id: 1, name: "Smith Family", householdMembers: [] } },
 };
 
-// Finance reads the payment-plan queues; the decision routes are Board-only.
+// Board and finance read the payment-plan queues; only finance decides a request.
 describe.each([
   ["/finance-ops/payment-plan", PaymentPlanPage, "/api/finance-ops/payment-plans", { ProgramParticipant: [programRequest] }, "Pat Participant"],
   ["/finance-ops/membership-payment-plan", MembershipPaymentPlanPage, "/api/finance-ops/membership-payment-plans", { OrgMembershipProcess: [membershipRequest], BoardSettings: null }, "Smith Family"],
@@ -68,8 +68,8 @@ describe.each([
     }
   });
 
-  it("shows FINANCE-only the queue with no decision controls", async () => {
-    setSession({ id: 2, isFinance: true });
+  it("shows a Board member who is not finance the queue with no decision controls", async () => {
+    setSession({ id: 1, isBoardMember: true });
     mockFetchJson({ [api]: body });
     renderWithProviders(<Page />);
     expect(await screen.findByText(rowText)).toBeInTheDocument();
@@ -78,8 +78,8 @@ describe.each([
     expect(screen.queryByRole("button", { name: /Approve|Refuse|Deny/ })).not.toBeInTheDocument();
   });
 
-  it("shows Board the queue with its decision controls", async () => {
-    setSession({ id: 1, isBoardMember: true });
+  it("shows FINANCE the queue with its decision controls", async () => {
+    setSession({ id: 2, isFinance: true });
     mockFetchJson({ [api]: body });
     renderWithProviders(<Page />);
     expect(await screen.findByText(rowText)).toBeInTheDocument();
