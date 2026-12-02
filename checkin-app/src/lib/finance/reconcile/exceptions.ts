@@ -1,7 +1,6 @@
 import prisma from "@/lib/prisma";
 import { notifyBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
-import { systemActor } from "@/lib/auditActor";
 import { isRootClient, type DbClient, type TxClient } from "@/lib/db-client";
 
 export type PaymentExceptionKind =
@@ -133,19 +132,7 @@ export async function recordSettledPaymentException(kind: PaymentExceptionKind, 
 /** Problems that mean the order's money went back to the payer. */
 const REVERSAL_KINDS: PaymentExceptionKind[] = ["REFUND", "CANCELLED", "CHARGEBACK", "REVERSED_BEFORE_ACTIVATION"];
 
-/**
- * Audit-log note of a reversal. Code from the previous release locks and searches
- * only this note, so it is still read and written beside OrderReversal.
- */
-const REVERSAL_LEDGER_TABLE = "ShopifyOrderReversal";
-
-const ledgerRow = (db: DbClient, shopifyOrderId: string) =>
-    db.auditLog.findFirst({
-        where: { tableName: REVERSAL_LEDGER_TABLE, newData: { path: ["shopifyOrderId"], equals: shopifyOrderId } },
-        select: { id: true },
-    });
-
-/** Two-argument advisory-lock class, apart from FACILITY_ADVISORY_CLASS and REFUND_SETTLEMENT_ADVISORY_CLASS. */
+/** Two-argument advisory-lock class, apart from FACILITY_ADVISORY_CLASS. */
 export const ORDER_REVERSAL_ADVISORY_CLASS = 3;
 
 /**
@@ -166,33 +153,20 @@ const lockOrderReversal = (tx: TxClient, shopifyOrderId: string) =>
 export async function recordReversal(shopifyOrderId: string, kind: PaymentExceptionKind): Promise<void> {
     await prisma.$transaction(async (tx) => {
         await lockOrderReversal(tx, shopifyOrderId);
-        if (await ledgerRow(tx, shopifyOrderId)) return;
-        const { count } = await tx.orderReversal.createMany({ data: [{ shopifyOrderId, kind }], skipDuplicates: true });
-        if (count === 0) return;
-        await tx.auditLog.create({
-            data: {
-                ...systemActor("webhook:shopify-refund"),
-                action: "CREATE",
-                tableName: REVERSAL_LEDGER_TABLE,
-                affectedEntityId: 0,
-                newData: { shopifyOrderId, kind },
-            },
-        });
+        await tx.orderReversal.createMany({ data: [{ shopifyOrderId, kind }], skipDuplicates: true });
     });
 }
 
 /**
- * True when the order's money went back: a recorded reversal (in OrderReversal or
- * as an audit note), or an unresolved reversal problem on it. A refunded order
- * never activates a membership; the Board decides instead. Inside a transaction it
- * takes the order's reversal lock, so a refund recorded concurrently is either seen
- * here or waits for the transaction to commit (and then finds the process by the
- * order id it wrote).
+ * True when the order's money went back: a recorded reversal, or an unresolved
+ * reversal problem on it. A refunded order never activates a membership; the
+ * Board decides instead. Inside a transaction it takes the order's reversal lock,
+ * so a refund recorded concurrently is either seen here or waits for the
+ * transaction to commit (and then finds the process by the order id it wrote).
  */
 export async function isOrderReversed(db: DbClient, shopifyOrderId: string): Promise<boolean> {
     if (!isRootClient(db)) await lockOrderReversal(db, shopifyOrderId);
     if (await db.orderReversal.findUnique({ where: { shopifyOrderId }, select: { shopifyOrderId: true } })) return true;
-    if (await ledgerRow(db, shopifyOrderId)) return true;
     const open = await db.paymentException.findFirst({
         where: { shopifyOrderId, kind: { in: REVERSAL_KINDS }, status: { not: "RESOLVED" } },
         select: { id: true },
