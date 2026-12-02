@@ -37,7 +37,10 @@ vi.mock("../../src/sync/streams.js", () => ({
   syncBalanceTransactions: vi.fn().mockResolvedValue({ count: 5, inserted: 5, maxOccurredAt: null }),
 }));
 
+vi.mock("../../src/shopify/scopes.js", () => ({ assertRequiredScopes: vi.fn() }));
+
 import { runBackfill } from "../../src/sync/backfill.js";
+import { assertRequiredScopes } from "../../src/shopify/scopes.js";
 import { getBulkState, setBulkState, ingestBulkOrders, advanceWatermark, ObjectType } from "@checkin/s-ingest-core";
 import { startOrdersBackfill, getBulkOperation, downloadBulkJsonl } from "../../src/shopify/bulk.js";
 import { fakeClient } from "../helpers/fakeClient.js";
@@ -51,6 +54,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(setBulkState).mockResolvedValue(undefined);
   vi.mocked(advanceWatermark).mockResolvedValue(undefined);
+});
+
+it("reads nothing when the app is missing a scope, so the run fails on that alone", async () => {
+  vi.mocked(assertRequiredScopes).mockRejectedValueOnce(new Error("Shopify app is missing access scope: read_products."));
+
+  await expect(run()).rejects.toThrow("read_products");
+  expect(getBulkState).not.toHaveBeenCalled();
 });
 
 it("starts a bulk op when none is tracked and returns STARTED", async () => {

@@ -124,6 +124,19 @@ describe("finance-ops/payments — last-sync line", () => {
         expect(screen.getByText("Repaired by a sysadmin 2 hr ago (completed).")).toBeInTheDocument();
     });
 
+    it("shows s-read's error under a failed daily read", async () => {
+        const failed = { ...finished("INCREMENTAL", "FAILED", 5), error: "Shopify GraphQL error: Access denied for variant field." };
+        await loadWithStatus({ scheduled: failed, running: null, laterRepair: null });
+
+        expect(screen.getByText("It stopped with: Shopify GraphQL error: Access denied for variant field.")).toBeInTheDocument();
+    });
+
+    it("shows no error line under a completed daily read", async () => {
+        await loadWithStatus({ scheduled: finished("INCREMENTAL", "COMPLETED", 3), running: null, laterRepair: null });
+
+        expect(screen.queryByText(/It stopped with:/)).not.toBeInTheDocument();
+    });
+
     it("shows one line for a completed daily read with no later repair", async () => {
         const line = await loadWithStatus({ scheduled: finished("INCREMENTAL", "COMPLETED", 3), running: null, laterRepair: null });
 

@@ -8,7 +8,7 @@ import type { TemplateCtx } from "@/lib/email-templates/registry";
 import { sendTemplated } from "@/lib/email-templates/send";
 import prisma from "@/lib/prisma";
 import { upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
-import { dismissProblem, getProblems, LIBRARY_DB_VARS, retryProblem, sendProblemsDigest, SHOPIFY_READ_STALE_AFTER_MS, UNPAID_PAYOUT_LINES_MAX, UPCOMING_LAPSES_HREF } from "../problems";
+import { dismissProblem, getProblems, LIBRARY_DB_VARS, retryProblem, sendProblemsDigest, SHOPIFY_READ_ERROR_MAX_CHARS, SHOPIFY_READ_STALE_AFTER_MS, SHOPIFY_READER_DIAGNOSTICS_HREF, UNPAID_PAYOUT_LINES_MAX, UPCOMING_LAPSES_HREF } from "../problems";
 
 // Model objects made on first use and open to assignment, $transaction included, which the shared mock does not take.
 jest.mock("@/lib/prisma", () => ({
@@ -416,9 +416,26 @@ describe("the Shopify reader's line", () => {
         expect(await readerLines()).toEqual([{ text: "Shopify store copy is 30 hours old", href: PAYMENTS }]);
     });
 
-    it.each([["FAILED", "failed"], ["ABANDONED", "abandoned"]])("lists a latest scheduled read that ended %s, with no error text", async (status, word) => {
-        scheduledReadState.mockResolvedValue({ latestStatus: status, lastCompletedAt: hoursAgo(3) });
-        expect(await readerLines()).toEqual([{ text: `Shopify read failed: ${word}`, href: PAYMENTS }]);
+    const failedLines = async () => (await getProblems(NOW)).notices.filter((n) => n.href === SHOPIFY_READER_DIAGNOSTICS_HREF);
+
+    it.each([
+        ["FAILED", "Shopify daily read failed"],
+        ["ABANDONED", "Shopify daily read was cut off before it finished"],
+    ])("lists a latest scheduled read that ended %s with s-read's error, linked to the diagnostics", async (status, what) => {
+        scheduledReadState.mockResolvedValue({ latestStatus: status, latestError: "Shopify GraphQL error: Access denied", lastCompletedAt: hoursAgo(3) });
+        expect(await failedLines()).toEqual([{ text: `${what}: Shopify GraphQL error: Access denied`, href: SHOPIFY_READER_DIAGNOSTICS_HREF }]);
+        expect(await readerLines()).toEqual([]);
+    });
+
+    it("says only that the read was cut off when s-read recorded no error", async () => {
+        scheduledReadState.mockResolvedValue({ latestStatus: "ABANDONED", latestError: null, lastCompletedAt: hoursAgo(3) });
+        expect(await failedLines()).toEqual([{ text: "Shopify daily read was cut off before it finished", href: SHOPIFY_READER_DIAGNOSTICS_HREF }]);
+    });
+
+    it("cuts a long error short; the diagnostics show all of it", async () => {
+        const error = "x".repeat(SHOPIFY_READ_ERROR_MAX_CHARS + 50);
+        scheduledReadState.mockResolvedValue({ latestStatus: "FAILED", latestError: error, lastCompletedAt: hoursAgo(3) });
+        expect((await failedLines())[0].text).toBe(`Shopify daily read failed: ${"x".repeat(SHOPIFY_READ_ERROR_MAX_CHARS)}…`);
     });
 
     it("lists a reader that has never completed a scheduled read", async () => {
@@ -433,11 +450,11 @@ describe("the Shopify reader's line", () => {
     });
 
     it("reaches the daily email", async () => {
-        scheduledReadState.mockResolvedValue({ latestStatus: "FAILED", lastCompletedAt: hoursAgo(3) });
+        scheduledReadState.mockResolvedValue({ latestStatus: "FAILED", latestError: "Access denied", lastCompletedAt: hoursAgo(3) });
 
         await sendProblemsDigest(NOW);
 
-        expect(digestCtx().items).toContain("Shopify read failed: failed");
+        expect(digestCtx().items).toContain("Shopify daily read failed: Access denied");
     });
 });
 
