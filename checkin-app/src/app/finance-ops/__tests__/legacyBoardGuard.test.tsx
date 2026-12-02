@@ -8,7 +8,6 @@ import { visibleLinks } from "@/lib/nav/gates";
 import { FINANCE_NAV_LINKS, REVENUE_OPS, SHOPIFY_NAV_LINKS } from "@/lib/nav/sections/revenueOps";
 import PaymentPlanPage from "../payment-plan/page";
 import MembershipPaymentPlanPage from "../membership-payment-plan/page";
-import ShopifyHoldsPage from "../shopify-holds/page";
 import PaymentsPage from "../payments/page";
 import UnconfirmedShopifyStockPage from "../shopify-stock/page";
 
@@ -17,7 +16,6 @@ beforeEach(() => resetRtl());
 // Revenue Ops admits FINANCE, but each Board-only finance page keeps its own
 // Board gate, so a FINANCE-only user who types the URL is refused.
 describe.each([
-  ["/finance-ops/shopify-holds", ShopifyHoldsPage],
   ["/finance-ops/payments", PaymentsPage],
   ["/finance-ops/shopify-stock", UnconfirmedShopifyStockPage],
 ])("%s", (href, Page) => {
@@ -95,8 +93,8 @@ describe.each([
 });
 
 describe("Revenue Ops tabs", () => {
-  it("shows FINANCE-only the payment-plan tabs and Board every legacy tab", () => {
-    expect(visibleLinks(REVENUE_OPS, { isFinance: true }, null).map((t) => t.href)).toEqual(["/finance-ops/payment-plan", "/finance-ops/membership-payment-plan"]);
+  it("shows FINANCE-only the payment-plan tabs and the Shopify tab, and Board every legacy tab", () => {
+    expect(visibleLinks(REVENUE_OPS, { isFinance: true }, null).map((t) => t.href)).toEqual(["/finance-ops/payment-plan", "/finance-ops/membership-payment-plan", "/finance-ops/shopify-holds"]);
     expect(visibleLinks(REVENUE_OPS, { isBoardMember: true }, null).map((t) => t.href)).toEqual([...FINANCE_NAV_LINKS.map((l) => l.href), "/income/items"]);
     expect(visibleLinks(REVENUE_OPS, { isSysadmin: true }, null)).toEqual([]);
   });

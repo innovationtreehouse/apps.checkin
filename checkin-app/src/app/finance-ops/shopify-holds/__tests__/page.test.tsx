@@ -64,6 +64,46 @@ describe("finance-ops/shopify-holds page", () => {
     expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ programId: 10, personId: 20 });
   });
 
+  it("shows a Board member who is not finance the request, the manual hold and no decide buttons", async () => {
+    mockFetchJson({ [LIST]: { ProgramParticipant: rows } });
+    renderWithProviders(<ShopifyHoldsPage />);
+    await screen.findByText("Pat Participant");
+    expect(screen.getByRole("button", { name: "Confirm manual hold" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /request without holding a seat/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Finance decides whether to approve or deny a request.")).toBeInTheDocument();
+  });
+
+  it("gives a finance holder the decide buttons and no manual hold", async () => {
+    setSession({ id: 2, isFinance: true });
+    let approved = false;
+    const fetchMock = mockFetchJson({
+      [LIST]: () => ({ ProgramParticipant: approved ? [] : rows }),
+      "/api/finance-ops/payment-plans": () => { approved = true; return { success: true }; },
+    });
+    renderWithProviders(<ShopifyHoldsPage />);
+    await screen.findByText("Pat Participant");
+    expect(screen.queryByRole("button", { name: "Confirm manual hold" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Finance decides whether to approve or deny a request.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Deny request without holding a seat" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve request without holding a seat" }));
+    const modal = await screen.findByRole("dialog", { name: "Approve without a held seat?" });
+    fireEvent.click(within(modal).getByRole("button", { name: "Approve request without holding a seat" }));
+
+    expect(await screen.findByText("No failed seat holds to reconcile.")).toBeInTheDocument();
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(posts.map(([url]) => String(url))).toEqual(["/api/finance-ops/payment-plans"]);
+  });
+
+  it("disables a finance holder's decide buttons on their own household's request", async () => {
+    setSession({ id: 2, isFinance: true, householdId: 5 });
+    mockFetchJson({ [LIST]: { ProgramParticipant: rows } });
+    renderWithProviders(<ShopifyHoldsPage />);
+    await screen.findByText("Pat Participant");
+    expect(screen.getByRole("button", { name: "Approve request without holding a seat" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Deny request without holding a seat" })).toBeDisabled();
+  });
+
   it("shows a failed load in place of the table, not an empty list", async () => {
     const fetchMock = jest.fn(async () => new Response(JSON.stringify({ error: "Server down" }), { status: 500 }));
     global.fetch = fetchMock as unknown as typeof fetch;

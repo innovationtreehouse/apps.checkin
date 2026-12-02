@@ -48,7 +48,7 @@ const CASES: Array<[string, keyof typeof ROLE_SETS, NavGate]> = [
   ["/finance-ops/membership-payment-plan", "PAYMENT_PLAN_ROLES", linkGate(REVENUE_OPS, "/finance-ops/membership-payment-plan")],
   ["/finance-ops/payment-plan", "PAYMENT_PLAN_ROLES", linkGate(REVENUE_OPS, "/finance-ops/payment-plan")],
   ["/finance-ops/payments", "FINANCE_TOOL_ROLES", linkGate(REVENUE_OPS, "/finance-ops/payments")],
-  ["/finance-ops/shopify-holds", "FINANCE_TOOL_ROLES", linkGate(REVENUE_OPS, "/finance-ops/shopify-holds")],
+  ["/finance-ops/shopify-holds", "PAYMENT_PLAN_ROLES", linkGate(REVENUE_OPS, "/finance-ops/shopify-holds")],
   ["/finance-ops/shopify-stock", "FINANCE_TOOL_ROLES", linkGate(REVENUE_OPS, "/finance-ops/shopify-stock")],
   ["/finance/mail-aliases", "FINANCE_ROLES", linkGate(FINANCE, "/finance/mail-aliases")],
   ["/receipt-flow", "RECEIPT_FLOW_ROLES", pageGate("/receipt-flow")],
