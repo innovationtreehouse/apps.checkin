@@ -201,6 +201,20 @@ describeDb("receipt outcome notices", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("Retry hands over only the copy a send outside the outbox left unsent", async () => {
+    setup(false);
+    const id = await aliceReceiptIn("financial_review", BOB.id);
+    actAs(FINANCE);
+    await receiptService.rejectFinancial(id, "late");
+    await db.receiptOutcomeNotice.updateMany({ where: { receiptId: id }, data: { uploaderSentAt: new Date(), firstFailedAt: new Date(), failureReason: "To the reimbursee: smtp down" } });
+    const [row] = await notices(id);
+
+    setup();
+    await retryStuckItem({ id: String(row.id), step: "outcome email" });
+    expect(sent.map((s) => s.key)).toEqual([`receipt-outcome-${id}-receipt_rejected-reimbursee`]);
+    expect((await notices(id))[0].doneAt).not.toBeNull();
+  });
+
   it("never hands over a notice a send outside the outbox claimed", async () => {
     setup(false);
     const id = await aliceReceiptIn("financial_review");

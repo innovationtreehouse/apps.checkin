@@ -60,6 +60,16 @@ describe("a receipt outcome notice whose hand-over fails", () => {
     expect(notice.update).toHaveBeenCalledWith({ where: { id: 5 }, data: { doneAt: expect.any(Date) } });
   });
 
+  it("Retry hands over no copy a send outside the outbox already stamped sent", async () => {
+    vi.mocked(notice.findFirst).mockResolvedValue({ id: 5 } as Awaited<ReturnType<typeof notice.findFirst>>);
+    vi.mocked(notice.findUniqueOrThrow).mockResolvedValue({ id: 5, receiptId: "r-1", event: "receipt_rejected", uploaderSentAt: new Date() } as Awaited<ReturnType<typeof notice.findUniqueOrThrow>>);
+    findReceipt.mockResolvedValue({ uploadedByUserId: 7, reimburseePersonId: 8, details: null });
+    post.mockResolvedValue(undefined);
+
+    await retryOutcomeNotice(5);
+    expect(post.mock.calls.map(([, to]) => to)).toEqual(["reimbursee"]);
+  });
+
   it("a Retry that fails again answers 409 and leaves it stuck", async () => {
     vi.mocked(notice.findFirst).mockResolvedValue({ id: 5 } as Awaited<ReturnType<typeof notice.findFirst>>);
     post.mockRejectedValue(new Error("outbox down"));

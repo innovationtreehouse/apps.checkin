@@ -32,7 +32,7 @@ export async function oweOutcomeNotice(tx: Prisma.TransactionClient, orgId: stri
   await tx.receiptOutcomeNotice.createMany({ data: [{ orgId, receiptId, event: outcome }], skipDuplicates: true });
 }
 
-/** The notice and the copies it owes. */
+/** The notice and the copies it still owes; a copy stamped sent went out before the outbox and is never handed over. */
 async function noticeOf(id: number): Promise<{ notice: OutcomeNotice; copies: Recipient[] }> {
   const row = await db.receiptOutcomeNotice.findUniqueOrThrow({ where: { id } });
   const [receipt] = await withLivePeople([
@@ -50,7 +50,10 @@ async function noticeOf(id: number): Promise<{ notice: OutcomeNotice; copies: Re
     receiptDate: receipt.details?.receiptDate ?? null,
   };
   const separateReimbursee = receipt.reimburseePersonId !== null && receipt.reimburseePersonId !== receipt.uploadedByUserId;
-  return { notice, copies: separateReimbursee ? ["uploader", "reimbursee"] : ["uploader"] };
+  const copies: Recipient[] = [];
+  if (!row.uploaderSentAt) copies.push("uploader");
+  if (separateReimbursee && !row.reimburseeSentAt) copies.push("reimbursee");
+  return { notice, copies };
 }
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
