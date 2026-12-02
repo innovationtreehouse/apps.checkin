@@ -103,6 +103,7 @@ export async function clearAll(): Promise<void> {
   await db.receiptMailMessage.deleteMany();
   await db.receiptMailLease.deleteMany();
   await db.receiptOutcomeNotice.deleteMany();
+  await db.receiptMailIntakeAlert.deleteMany();
 }
 
 let seq = 0;
