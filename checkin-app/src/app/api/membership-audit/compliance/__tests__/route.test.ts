@@ -222,7 +222,7 @@ describe("GET /api/membership-audit/compliance program administrators", () => {
         const body = await (await get()).json();
 
         const obligatedQuery = db.person.findMany.mock.calls.find(([args]) => args.select.programParticipants)![0];
-        expect(obligatedQuery.where.OR).toContainEqual({ programsAdministered: { some: { program: expect.any(Object) } } });
+        expect(obligatedQuery.where.OR[0].OR).toContainEqual({ programsAdministered: { some: { program: expect.any(Object) } } });
         expect(jest.mocked(personBgVerdict)).toHaveBeenCalledWith(admin, new Date("2027-09-01T00:00:00.000Z"), expect.any(Date));
         expect(body.peopleNeedingBgCheck).toEqual([{
             personId: 27, name: "Ray Rivera", householdId: 7, programId: 9, programName: "Summer Camp", reason: "PERSON_BG_NEEDED",
