@@ -4,6 +4,7 @@
 // by name; the list holds racing suites named otherwise.
 const RACING_SUITES = [
     'mintId',
+    'lib/__tests__/emailOutboxPostKeyed',
     'facilityCloseLock',
     'cronNightlyLock',
     'scanFlushRace',

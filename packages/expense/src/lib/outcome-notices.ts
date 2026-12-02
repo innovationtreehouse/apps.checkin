@@ -1,8 +1,10 @@
 // Emails telling a receipt's uploader, and the person reimbursed when that is someone else, how its
 // expense ended. Each is owed in the transition into the final state and handed to the host's email
-// outbox right after it commits; the daily sweep hands over any still owed. Each copy's outbox key is
+// outbox right after it commits; the daily sweep hands over any never tried. A hand-over that fails
+// leaves the notice stuck on the Problems list until a person retries it. Each copy's outbox key is
 // fixed, so a second hand-over writes nothing, and a send that fails is the outbox's stuck item. The
 // host decides whether a copy reaches anyone.
+import { ServiceError } from "@checkin/component-kit";
 import { db } from "../db";
 import type { OutcomeMail, OutcomeNotice } from "../contract";
 import type { Prisma } from "../generated/prisma/client";
@@ -12,8 +14,12 @@ import { withLiveParties } from "./livePeople";
 /** Notices handed over per sweep; the rest wait for the next run. */
 export const OUTCOME_CAP = 50;
 
-/** Owed and not yet handed over. A row with `claimedAt` or `firstFailedAt` set was tried outside the outbox and is never handed over. */
+/** Owed and never tried. A row with `claimedAt` set was tried outside the outbox and is never handed over. */
 const OWED = { doneAt: null, claimedAt: null, firstFailedAt: null };
+/** A notice whose hand-over failed and waits for a person's Retry. */
+export const STUCK_NOTICE = { doneAt: null, claimedAt: null, firstFailedAt: { not: null } };
+/** What a Retry answers when the hand-over failed again. */
+export const HAND_OVER_FAILED_AGAIN = "Retried, and the email could not be handed to the outbox again";
 
 type Recipient = "uploader" | "reimbursee";
 type Counts = { handedOver: number; failed: number };
@@ -68,7 +74,15 @@ async function noticeOf(id: number): Promise<{ notice: OutcomeNotice; copies: Re
   return { notice, copies: separateReimbursee ? ["uploader", "reimbursee"] : ["uploader"] };
 }
 
-/** Hands each row's copies to the outbox and marks the row done; a row that fails stays owed for the next run. */
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** Leaves a notice stuck with the failure's text, timed by its first failure. */
+async function markStuck(id: number, err: unknown): Promise<void> {
+  await db.expenseOutcomeNotice.updateMany({ where: { id, firstFailedAt: null }, data: { firstFailedAt: new Date() } });
+  await db.expenseOutcomeNotice.update({ where: { id }, data: { failureReason: `Not handed to the email outbox: ${errorText(err)}` } });
+}
+
+/** Hands each row's copies to the outbox and marks the row done; a row that fails is left stuck. */
 async function handOver(out: OutcomeMail, ids: number[], counts: Counts): Promise<void> {
   for (const id of ids) {
     try {
@@ -77,8 +91,9 @@ async function handOver(out: OutcomeMail, ids: number[], counts: Counts): Promis
       await db.expenseOutcomeNotice.update({ where: { id }, data: { doneAt: new Date() } });
       counts.handedOver++;
     } catch (err) {
-      console.error(`[expense] outcome notice ${id} not handed to the outbox; the next run hands it over:`, err);
+      console.error(`[expense] outcome notice ${id} not handed to the outbox; it is stuck until a person retries it:`, err);
       counts.failed++;
+      await markStuck(id, err).catch((e: unknown) => console.error(`[expense] outcome notice ${id} not marked stuck:`, e));
     }
   }
 }
@@ -96,7 +111,7 @@ export async function sendOutcomeNotices(expenseIds: string[]): Promise<void> {
   }
 }
 
-/** The daily hand-over of every notice still owed, oldest first. Does nothing while the host's mail out is unbound. */
+/** The daily hand-over of every notice never tried, oldest first. Does nothing while the host's mail out is unbound. */
 export async function sweepOutcomeNotices(): Promise<Counts> {
   const counts = { handedOver: 0, failed: 0 };
   const out = getExpenseRuntime().outcomeMail;
@@ -105,4 +120,20 @@ export async function sweepOutcomeNotices(): Promise<Counts> {
   const owed = await db.expenseOutcomeNotice.findMany({ where: { orgId, ...OWED }, select: { id: true }, orderBy: { id: "asc" }, take: OUTCOME_CAP });
   await handOver(out, owed.map((r) => r.id), counts);
   return counts;
+}
+
+/**
+ * Hands one stuck notice's copies over once, for a person's Retry. One not stuck answers 404, an
+ * unbound mail out 503, and a hand-over that fails again 409, leaving the notice stuck.
+ */
+export async function retryOutcomeNotice(id: number): Promise<void> {
+  const orgId = await getOrgId();
+  if (!Number.isSafeInteger(id) || !(await db.expenseOutcomeNotice.findFirst({ where: { id, orgId, ...STUCK_NOTICE }, select: { id: true } }))) {
+    throw new ServiceError(404, "No stuck outcome email with this id");
+  }
+  const out = getExpenseRuntime().outcomeMail;
+  if (!out) throw new ServiceError(503, "Outcome emails are not set up");
+  const counts = { handedOver: 0, failed: 0 };
+  await handOver(out, [id], counts);
+  if (counts.handedOver === 0) throw new ServiceError(409, HAND_OVER_FAILED_AGAIN);
 }
