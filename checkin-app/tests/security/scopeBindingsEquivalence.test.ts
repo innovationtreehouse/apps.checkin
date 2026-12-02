@@ -339,9 +339,10 @@ function eq(a: Set<string>, b: Set<string>): boolean {
  * a numeric personId holds nothing; otherwise everyones, plus their_own when
  * personId equals ctx.selfId.
  *
- * IntakeHousehold / IntakeProcess / IntakeExternal: the oracle has no case for the
- * intake state's household and application. Each is row-scoped on one key (id,
- * householdId, householdId), like the /api/household models above.
+ * IntakeHousehold / IntakeProcess / IntakeExternal / IntakeHouseholdResign: the
+ * oracle has no case for the intake state's household, application and re-sign.
+ * Each is row-scoped on one key (id, householdId, householdId, householdId), like
+ * the /api/household models above.
  *
  * IntakeMember: the oracle has no case for an intake member. It is row-scoped on
  * id: a non-object row or a row without a numeric id holds nothing; otherwise
@@ -355,6 +356,7 @@ const HOUSEHOLD_ROUTE_KEYS: Record<string, string> = {
     IntakeHousehold: 'id',
     IntakeProcess: 'householdId',
     IntakeExternal: 'householdId',
+    IntakeHouseholdResign: 'householdId',
 };
 
 const OWN_PERSON_ROW_MODELS = new Set(['OnboardingStatus', 'IntakeState', 'IntakePersonAgreement', 'IntakeOwnBackgroundCheck']);
@@ -536,6 +538,6 @@ describe('scopesHeld ≡ frozen switch + intentional deltas (personas × models 
     it('covers every bound model', () => {
         // Guard against the row set silently not exercising a model.
         expect(MODELS).toEqual(expect.arrayContaining(Object.keys(SCOPE_BINDINGS)));
-        expect(Object.keys(SCOPE_BINDINGS).length).toBe(58);
+        expect(Object.keys(SCOPE_BINDINGS).length).toBe(59);
     });
 });

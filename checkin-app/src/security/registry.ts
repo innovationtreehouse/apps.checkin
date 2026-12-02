@@ -1725,8 +1725,8 @@ defineRoute({
 // program first-time intake and the membership application page read the same
 // shape. Any session is admitted and the handler reads only the caller and
 // their own household. The caller's own state, agreement and check reach the
-// caller (their_own); the household's name, address and application status
-// reach every member (their_households). Only a household lead's view carries
+// caller (their_own); the household's name, address, application status and
+// re-sign reach every member (their_households). Only a household lead's view carries
 // the emergency contact, the payment-plan flag and each member's email, date
 // of birth, age declaration and allergies; a sysadmin gets no lead rights. The
 // payment-plan flag is marked; the page is always the caller's own, so no view
@@ -1747,11 +1747,13 @@ const INTAKE_STATE_VIEW: readonly OrderedViewEntry[] = [
 ];
 // Bag: { IntakeState } with household (IntakeHousehold), primaryParent,
 // secondaryParent and children (IntakeMember), process (IntakeProcess),
-// external (IntakeExternal), personAgreement (IntakePersonAgreement) and
-// ownBackgroundCheck (IntakeOwnBackgroundCheck).
+// external (IntakeExternal), personAgreement (IntakePersonAgreement),
+// householdResign (IntakeHouseholdResign) and ownBackgroundCheck
+// (IntakeOwnBackgroundCheck).
 const INTAKE_STATE_RETURNS = [
     'IntakeState', 'IntakeHousehold', 'IntakeMember', 'IntakeProcess',
-    'IntakeExternal', 'IntakePersonAgreement', 'IntakeOwnBackgroundCheck',
+    'IntakeExternal', 'IntakePersonAgreement', 'IntakeHouseholdResign',
+    'IntakeOwnBackgroundCheck',
 ] as const;
 
 defineRoute({
