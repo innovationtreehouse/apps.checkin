@@ -32,10 +32,10 @@ const OWN_ID = 7;
 const ARRIVED = "2026-07-20T14:00:00Z";
 const DEPARTED = "2026-07-20T16:00:00Z";
 
-const post = () => POST(new Request("http://localhost/api/attendance/manual", {
+const post = (departedAt = DEPARTED) => POST(new Request("http://localhost/api/attendance/manual", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ arrivedAt: ARRIVED, departedAt: DEPARTED }),
+    body: JSON.stringify({ arrivedAt: ARRIVED, departedAt }),
 }) as unknown as NextRequest);
 
 const auditedNewData = () => tx.auditLog.create.mock.calls[0][0].data.newData;
@@ -54,6 +54,17 @@ it("scores an entry that overlaps nothing closed as 0, not flagged", async () =>
     expect((await post()).status).toBe(201);
     expect(auditedNewData()).toMatchObject({ type: "manual_entry", significance: { score: 0, flagged: false } });
     expect(auditedNewData()).not.toHaveProperty("overlapsVisitIds");
+});
+
+it.each([
+    ["a departure before the arrival", "2026-07-20T13:00:00Z", "Departure time must be after arrival time"],
+    ["a visit longer than 24 hours", "2026-07-21T14:00:01Z", "A visit cannot be longer than 24 hours."],
+])("refuses %s with a 400 and records nothing", async (_case, departedAt, message) => {
+    const res = await post(departedAt);
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: message });
+    expect(tx.visit.create).not.toHaveBeenCalled();
 });
 
 it("flags an entry that overlaps a closed visit for the corrections review", async () => {

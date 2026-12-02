@@ -39,14 +39,21 @@ export function withinMaxDuration(arrived: Date, departed: Date): boolean {
   return departed.getTime() - arrived.getTime() <= MAX_VISIT_MS;
 }
 
+/** What is wrong with a closed visit's arrival-to-departure span, or undefined when it is fine. */
+export function visitSpanError(arrived: Date, departed: Date): string | undefined {
+  if (!departureAfterArrival(arrived, departed)) return "Departure time must be after arrival time";
+  if (!withinMaxDuration(arrived, departed)) return "A visit cannot be longer than 24 hours.";
+  return undefined;
+}
+
 /** What is wrong with a typed departure given its arrival, or undefined when either is
  * blank or unparsable or the pair is fine. Forms check "required" themselves. */
 export function departureError(arrivedAt: string, departedAt: string): string | undefined {
   if (!arrivedAt || !departedAt) return undefined;
-  const span = Date.parse(departedAt) - Date.parse(arrivedAt);
-  if (span <= 0) return "Departure time must be after arrival time";
-  if (span > MAX_VISIT_MS) return "A visit cannot be longer than 24 hours.";
-  return undefined;
+  const arrived = new Date(arrivedAt);
+  const departed = new Date(departedAt);
+  if (isNaN(arrived.getTime()) || isNaN(departed.getTime())) return undefined;
+  return visitSpanError(arrived, departed);
 }
 
 /** Edit forms use minute-precision datetime-local inputs, so a submitted time
