@@ -86,7 +86,7 @@ export default function MembershipPage() {
 
       {/* Your own agreement, not your household's: shown until signed, and it blocks nothing. */}
       {state?.personAgreement && (
-        <Alert color="yellow" variant="light" mb="lg" maw={640} title={state.personAgreement.membershipYear === null
+        <Alert color="yellow" variant="light" mb="lg" maw={640} title={state.personAgreement.membershipYear == null
           ? "Your individual membership agreement is unsigned"
           : `Your ${membershipYearLabel(state.personAgreement.membershipYear)} individual membership agreement is unsigned`}>
           <Text size="sm" mb="md">
