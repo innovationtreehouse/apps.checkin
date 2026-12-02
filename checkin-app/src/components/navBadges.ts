@@ -168,7 +168,7 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
       return green(counts.member.household.length, `${counts.member.household.length} items need attention`);
     case '/my-activities': {
       // Green = program payments the household can pay now (actionable); gray =
-      // payment plans sent to finance, awaiting board approval (not actionable).
+      // payment plans sent to finance, awaiting finance approval (not actionable).
       const due = counts.member.programs.length;
       const finance = counts.member.programsAwaitingFinance;
       return [

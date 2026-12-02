@@ -292,6 +292,12 @@ member who is not finance cannot. The Scholarship Review Team communicates these
 **manually** — hence no automatic
 applicant email. A **denial** sends no automatic notice; the silence is deliberate, not a gap.
 
+A payment or place given outside the store is not a request decision and stays with
+the Board: certifying a check or cash payment (`membership-ops/applications/certify-payment`,
+and a Board grant) and enrolling someone by hand without a store payment (Board or Finance).
+Either one closes an open request on that row, because the family no longer owes the fee
+the request asked to defer; it records a payment, not a scholarship decision.
+
 **3. No fallback.** The Review Team is the finance list, `BoardSettings.financeAlertEmailAddress`,
 set on **Settings → Email**. Unset, nothing is sent and the field shows a red "Not set" pill;
 no one is emailed one by one instead.
