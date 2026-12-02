@@ -1,4 +1,5 @@
 import { ServiceError } from "@checkin/component-kit";
+import { isUniqueConstraintError } from "@checkin/pg-kit";
 import { db } from "./db";
 import { getOrgId, ports } from "./runtime";
 
@@ -69,6 +70,22 @@ const kindOf = (step: string): MailIntakeAlertKind | undefined => KINDS.find((k)
 
 /** Whether `step` is a mail intake alert's step. */
 export const isMailIntakeAlertStep = (step: string): boolean => kindOf(step) !== undefined;
+
+/**
+ * Raises one kind of alert: refreshes `lastSeenAt` and `detail` on its undismissed row, or adds a row
+ * when none is listed. The partial unique index keeps one undismissed row per kind, so a run that
+ * loses a race to add it refreshes the winner's row instead.
+ */
+export async function raiseMailIntakeAlert<K extends MailIntakeAlertKind>(orgId: string, kind: K, detail: MailIntakeAlertDetail[K], now = new Date()): Promise<void> {
+  const refresh = () => db.receiptMailIntakeAlert.updateMany({ where: { orgId, kind, dismissedAt: null }, data: { lastSeenAt: now, detail } });
+  if ((await refresh()).count > 0) return;
+  try {
+    await db.receiptMailIntakeAlert.create({ data: { orgId, kind, raisedAt: now, lastSeenAt: now, detail } });
+  } catch (err) {
+    if (!isUniqueConstraintError(err)) throw err;
+    await refresh();
+  }
+}
 
 /** Stamps `dismissedAt` on one undismissed alert, which then never lists again; 404 when it is not listed. */
 export async function dismissMailIntakeAlert({ id, step }: { id: string; step: string }, now = new Date()): Promise<void> {
