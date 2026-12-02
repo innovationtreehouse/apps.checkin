@@ -11,6 +11,7 @@ import { pickAddress, type StructuredAddress } from "@/lib/address";
 import { isValidPhone, PHONE_ERROR } from "@/lib/phone";
 import { isKnownAdult } from "@/lib/programAge";
 import EmergencyContactNotice from "@/components/ui/EmergencyContactNotice";
+import { householdLabel } from "@/lib/household/label";
 
 // Per-household lead cap. Server enforces it atomically in
 // lib/household/leads.ts (MAX_HOUSEHOLD_LEADS); hardcoded here — that module
@@ -94,7 +95,7 @@ export function AdminEditHouseholdModal({
   );
   const { fresh, retry } = useFreshRead(loadKey, reload);
   const household = data?.household ?? null;
-  const displayName = household ? household.name || `Household #${household.id}` : "";
+  const displayName = household ? householdLabel(household) : "";
   const members = household?.householdMembers ?? [];
   const leadIds = (household?.householdLeads ?? []).map((l) => l.personId);
   const hasMembership = !!household?.orgMembership;

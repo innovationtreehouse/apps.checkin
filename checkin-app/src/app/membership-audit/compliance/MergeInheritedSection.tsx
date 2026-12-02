@@ -1,7 +1,8 @@
 "use client";
 
-import { Badge, Card, Group, Stack, Text, Title } from "@mantine/core";
+import { Badge, Stack, Text, Title } from "@mantine/core";
 import { formatDateOnly } from "@/lib/time";
+import { ComplianceCard } from "./ComplianceCard";
 import type { MergeInheritedRow } from "./compliance";
 
 export function MergeInheritedSection({ rows }: { rows: MergeInheritedRow[] }) {
@@ -15,18 +16,12 @@ export function MergeInheritedSection({ rows }: { rows: MergeInheritedRow[] }) {
         holding another person&apos;s check, so confirm the two records are the same person.
       </Text>
       {rows.map((p) => (
-        <Card key={p.personId} withBorder radius="md" padding="lg">
-          <Group justify="space-between" wrap="wrap">
-            <div>
-              <Text fw={600} fz="lg">{p.name}</Text>
-              <Text size="sm" c="dimmed">
-                Checked {formatDateOnly(p.lastBackgroundCheck)} · from {p.fromName}
-                {" · "}Household #{p.householdId}
-              </Text>
-            </div>
-            <Badge color="yellow" variant="light">Unverified provenance</Badge>
-          </Group>
-        </Card>
+        <ComplianceCard key={p.personId} name={p.name} aside={<Badge color="yellow" variant="light">Unverified provenance</Badge>}>
+          <Text size="sm" c="dimmed">
+            Checked {formatDateOnly(p.lastBackgroundCheck)} · from {p.fromName}
+            {" · "}Household #{p.householdId}
+          </Text>
+        </ComplianceCard>
       ))}
     </Stack>
   );
