@@ -50,7 +50,6 @@ GET /api/health
 PATCH /api/household/emergency-contacts/[contactId]
 DELETE /api/household/emergency-contacts/[contactId]
 POST /api/household/emergency-contacts
-GET /api/household/intake
 POST /api/household/intake
 POST /api/household/lead
 DELETE /api/household/lead
@@ -76,7 +75,6 @@ PATCH /api/membership/intake
 POST /api/membership/intake/submit
 POST /api/membership/renew
 POST /api/membership/reviews
-GET /api/membership
 POST /api/membership
 POST /api/my-programs/conflicts/resolve
 GET /api/nav/todo-counts

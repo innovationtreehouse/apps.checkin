@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { getIntakeState, saveIntake } from "@/lib/membership/intake";
-import { intakeErrorResponse } from "@/lib/membership/intakeResponse";
+import { intakeApiError, intakeErrorResponse } from "@/lib/membership/intakeResponse";
+import { handler, unauthorized } from "@/security/handler";
 
 export const dynamic = "force-dynamic";
 
@@ -20,11 +21,12 @@ export const dynamic = "force-dynamic";
  */
 
 // GET /api/household/intake — prefill the intake form for the caller's household.
-export const GET = withAuth({}, async (_req, auth) => {
+export const GET = handler('GET /api/household/intake', async ({ auth }) => {
+    if (auth.type !== 'session') throw unauthorized();
     try {
-        return NextResponse.json(await getIntakeState(auth.user.id));
+        return { IntakeState: await getIntakeState(auth.user.id) };
     } catch (error) {
-        return intakeErrorResponse(error, "Household intake GET error");
+        throw intakeApiError(error);
     }
 });
 
