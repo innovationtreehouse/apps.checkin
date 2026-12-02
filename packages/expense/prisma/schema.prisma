@@ -473,10 +473,10 @@ model ExpenseOutcomeNotice {
   // Read and written by nothing.
   /// @sensitivity:internal
   attempts         Int       @default(0)
-  // Set only by a send made outside the email outbox; a row with it set is never handed over.
+  // Set by the first hand-over to the email outbox that failed; an unfinished row with it set is stuck until a person retries it.
   /// @sensitivity:internal
   firstFailedAt    DateTime? @map("first_failed_at")
-  // Read and written by nothing.
+  // Why the latest hand-over failed.
   /// @sensitivity:internal
   failureReason    String?   @map("failure_reason")
   /// @sensitivity:internal
