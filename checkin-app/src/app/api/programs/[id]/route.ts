@@ -225,7 +225,6 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
 
     if (!program) throw notFound('Program not found');
     const { confirmationRemindersSetAt, ...run } = program;
-    const setup = { programId: program.id, remindersSaved: confirmationRemindersSetAt !== null, viewerAdministers: role === 'programAdministrator' };
 
     const isSessionUser = auth.type === 'session';
     const sessionUser = isSessionUser ? auth.user : undefined;
@@ -233,6 +232,10 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
     const isLeadMentor = !!sessionUser && sessionUser.id === program.leadMentorId;
     const isCoreVolunteer = !!sessionUser && !!rosterBag?.volunteers.some(v => v.personId === sessionUser.id && v.isCore);
     const isAdministrator = role === 'programAdministrator';
+    // The view goes to the first role a caller holds, so a core volunteer or Finance who also administers is asked directly.
+    const alsoAdministers = !!sessionUser && (role === 'programCoreVolunteer' || role === 'isFinance')
+        && (await prisma.programAdministrator.findMany({ where: { programId, personId: sessionUser.id }, select: { programId: true } })).length > 0;
+    const setup = { programId: program.id, remindersSaved: confirmationRemindersSetAt !== null, viewerAdministers: isAdministrator || alsoAdministers };
     // Finance reads the roster to enroll places paid outside the store; administrators chase unconfirmed and unpaid places.
     const isPrivileged = isSysAdminOrBoard || !!sessionUser?.isFinance || isLeadMentor || isCoreVolunteer || isAdministrator;
 

@@ -152,7 +152,7 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
             {user?.isBoardMember && (
               <Button variant="light" onClick={() => router.push(`/program-ops/new?copyFrom=${program.id}`)}>Copy program</Button>
             )}
-            {isSysAdminOrBoard && !program.nextRun && <StartNextRunButton program={program} />}
+            {isSysAdminOrBoard && !program.nextRun && <StartNextRunButton program={program} isBoardMember={!!user?.isBoardMember} />}
             {program.previousRun && (
               <Button variant="subtle" onClick={() => router.push(`/program-ops/programs/${program.previousRun?.id}`)}>← {program.previousRun.name}</Button>
             )}

@@ -8,13 +8,14 @@ import { modals } from '@mantine/modals';
 import { errorMessage, HttpError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api } from '@/lib/api';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
+import { ProgramYearField, YearBoundaryError, formYearsTouched, useMembershipYearBoundary } from '../../ProgramYearField';
 import type { ProgramDetail } from './page';
 
 /**
  * "Start next run": the Board creates the run that follows this one, with its own
  * dates and price, copying the rest and linking the two.
  */
-export function StartNextRunButton({ program }: { program: ProgramDetail }) {
+export function StartNextRunButton({ program, isBoardMember }: { program: ProgramDetail; isBoardMember: boolean }) {
   const router = useRouter();
   const [opened, { open, close }] = useDisclosure(false);
   const [name, setName] = useState(program.name);
@@ -23,7 +24,12 @@ export function StartNextRunButton({ program }: { program: ProgramDetail }) {
   const [free, setFree] = useState(false);
   const [orgMemberPrice, setOrgMemberPrice] = useState('');
   const [nonOrgMemberPrice, setNonOrgMemberPrice] = useState('');
+  const [appliesToYear, setAppliesToYear] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  // Dates that cross the membership year boundary take the year from the budget approval; only the Board states it.
+  const yearBoundary = useMembershipYearBoundary(opened);
+  const years = formYearsTouched(yearBoundary.boundary, startAt, endAt);
+  const crossing = years.length > 1;
 
   const submit = async (acknowledgeCheck = false) => {
     setSaving(true);
@@ -32,6 +38,7 @@ export function StartNextRunButton({ program }: { program: ProgramDetail }) {
         method: 'POST',
         body: JSON.stringify({
           name, startAt, endAt, free,
+          ...(crossing && { appliesToYear }),
           orgMemberPrice: free ? null : orgMemberPrice || null,
           nonOrgMemberPrice: free || program.orgMemberOnly ? null : nonOrgMemberPrice || null,
           acknowledgeCheck,
@@ -71,6 +78,8 @@ export function StartNextRunButton({ program }: { program: ProgramDetail }) {
             <TextInput type="date" label="Start date" value={startAt} onChange={(e) => setStartAt(e.currentTarget.value)} required />
             <TextInput type="date" label="End date" value={endAt} onChange={(e) => setEndAt(e.currentTarget.value)} required />
           </Group>
+          {crossing && <ProgramYearField years={years} value={appliesToYear} onChange={setAppliesToYear} canEdit={isBoardMember} />}
+          <YearBoundaryError load={yearBoundary} />
           <Checkbox label="Free" checked={free} onChange={(e) => setFree(e.currentTarget.checked)} />
           {!free && (
             <Group grow>

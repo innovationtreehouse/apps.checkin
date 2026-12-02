@@ -176,6 +176,25 @@ describe("a core volunteer on the program", () => {
             [UNKNOWN_DOB.id]: null,
         });
     });
+
+    const viewerAdministers = async () => {
+        const res = await programGET(new Request(`http://localhost/api/programs/${PROGRAM_ID}`) as never, { params: Promise.resolve({ id: String(PROGRAM_ID) }) });
+        return (await res.json()).viewerAdministers;
+    };
+
+    it("is told it administers the program when it also does", async () => {
+        const mockAdministered = prisma.programAdministrator.findMany as jest.Mock;
+        mockAdministered.mockResolvedValue([{ programId: PROGRAM_ID, program: { participants: [] } }]);
+        try {
+            expect(await viewerAdministers()).toBe(true);
+        } finally {
+            mockAdministered.mockResolvedValue([]);
+        }
+    });
+
+    it("is not told it administers the program when it does not", async () => {
+        expect(await viewerAdministers()).toBe(false);
+    });
 });
 
 describe("an enrolled participant who is also a household lead", () => {
