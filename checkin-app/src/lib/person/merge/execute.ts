@@ -240,6 +240,8 @@ function emptyTallies() {
         bucketOwners: 0,
         agreementAdoptions: 0,
         agreementMinimumChanges: 0,
+        placesReserved: 0,
+        reservationNotices: 0,
         roles: { migrated: 0, deduped: 0 },
         bgAttestationSubjects: { migrated: 0, left: 0 },
         programParticipants: { migrated: 0, left: 0 },
@@ -250,6 +252,7 @@ function emptyTallies() {
         corporationLeads: { migrated: 0, deduped: 0 },
         corporationMembers: { migrated: 0, deduped: 0 },
         bucketTreasurers: { migrated: 0, deduped: 0 },
+        programAdministrators: { migrated: 0, deduped: 0 },
         mailAliases: { migrated: [] as number[], deduped: [] as number[] },
     };
 }
@@ -283,6 +286,7 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
         await moveAttestations(tx, live.keep, live.merge, moved);
         await moveCorporations(tx, live.keep, live.merge, moved);
         await moveBucketTreasurers(tx, keepId, mergeId, moved);
+        await moveProgramAdministrators(tx, keepId, mergeId, moved);
         await moveMailAliases(tx, keepId, mergeId, moved);
         refuseLeftRows(moved);
 
@@ -548,6 +552,10 @@ async function moveRemainingRelations(tx: TxClient, keepId: number, mergeId: num
     // Which Board member adopted an agreement version or changed its minimum; RESTRICT, so a row left behind blocks the delete.
     moved.agreementAdoptions = (await tx.agreementDocumentVersion.updateMany({ where: { adoptedById: mergeId }, data: { adoptedById: keepId } })).count;
     moved.agreementMinimumChanges = (await tx.agreementMinimumChange.updateMany({ where: { changedById: mergeId }, data: { changedById: keepId } })).count;
+    // Who reserved a place; SET NULL, so left behind it reads as nobody.
+    moved.placesReserved = (await tx.programParticipant.updateMany({ where: { reservedById: mergeId }, data: { reservedById: keepId } })).count;
+    // Queued nightly-summary notices; RESTRICT, so an unsent one left behind blocks the delete.
+    moved.reservationNotices = (await tx.reservationNotice.updateMany({ where: { personId: mergeId }, data: { personId: keepId } })).count;
     return kva.recallRequestIds;
 }
 
@@ -683,6 +691,24 @@ async function moveBucketTreasurers(tx: TxClient, keepId: number, mergeId: numbe
         } else {
             await tx.budgetOwnerTreasurer.update({ where, data: { personId: keepId } });
             moved.bucketTreasurers.migrated++;
+        }
+    }
+}
+
+/** Program administrators: a bare join, auto-dedupe. */
+async function moveProgramAdministrators(tx: TxClient, keepId: number, mergeId: number, moved: Tallies): Promise<void> {
+    const keepPrograms = new Set(
+        (await tx.programAdministrator.findMany({ where: { personId: keepId }, select: { programId: true } })).map(a => a.programId),
+    );
+    const mergeRows = await tx.programAdministrator.findMany({ where: { personId: mergeId }, select: { programId: true } });
+    for (const { programId } of mergeRows) {
+        const where = { programId_personId: { programId, personId: mergeId } };
+        if (keepPrograms.has(programId)) {
+            await tx.programAdministrator.delete({ where });
+            moved.programAdministrators.deduped++;
+        } else {
+            await tx.programAdministrator.update({ where, data: { personId: keepId } });
+            moved.programAdministrators.migrated++;
         }
     }
 }

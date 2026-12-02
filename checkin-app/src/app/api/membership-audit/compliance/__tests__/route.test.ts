@@ -83,6 +83,7 @@ const obligated = (id: number, name: string) => ({
     programVolunteers: [],
     programsLed: [],
     instancesLed: [],
+    programsAdministered: [],
     _count: { budgetOwnersOwned: 0, budgetOwnerTreasurerships: 0, roles: 0 },
 });
 
@@ -135,6 +136,7 @@ const signIn = (claims: Record<string, unknown> | null) =>
 const keys = (o: object) => Object.keys(o).sort();
 
 const PERSON_KEYS = ["householdId", "name", "personId", "programId", "programName", "reason"];
+const OBLIGATED_KEYS = [...PERSON_KEYS, "programs"].sort();
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -165,7 +167,10 @@ describe.each([
             lastBackgroundCheck: STAMP_DAY.toISOString(),
             leads: [{ id: 20, name: "Lee Rivera", phone: "555-0199", email: "lee@x.test" }],
         }]);
-        for (const list of ["peopleNeedingBgCheck", "peopleMissingDob", "peopleWithDisputedCheck", "peopleAwaitingAgreement"]) {
+        for (const list of ["peopleNeedingBgCheck", "peopleMissingDob"]) {
+            expect([list, body[list].map(keys)]).toEqual([list, [OBLIGATED_KEYS]]);
+        }
+        for (const list of ["peopleWithDisputedCheck", "peopleAwaitingAgreement"]) {
             expect([list, body[list].map(keys)]).toEqual([list, [PERSON_KEYS]]);
         }
         expect(body.peopleNeedingBgCheck[0]).toMatchObject({ personId: 21, programName: "Robotics", reason: "PERSON_BG_NEEDED" });
@@ -199,6 +204,48 @@ describe.each([
             lastBackgroundCheck: STAMP_DAY.toISOString(),
             fromName: "L. Rivera",
         }]);
+    });
+});
+
+describe("GET /api/membership-audit/compliance program administrators", () => {
+    it("lists an administrator whose check has lapsed, judged at their program's year", async () => {
+        signIn({ isBoardMember: true });
+        const admin = {
+            ...obligated(27, "Ray Rivera"),
+            lastBackgroundCheck: new Date("2023-01-10T00:00:00.000Z"),
+            programParticipants: [],
+            programsAdministered: [{ program: { id: 9, name: "Summer Camp", appliesToYear: 2027 } }],
+        };
+        db.person.findMany.mockImplementation(async (args: { select: Record<string, unknown> }) =>
+            args.select.programParticipants ? [admin] : []);
+
+        const body = await (await get()).json();
+
+        const obligatedQuery = db.person.findMany.mock.calls.find(([args]) => args.select.programParticipants)![0];
+        expect(obligatedQuery.where.OR).toContainEqual({ programsAdministered: { some: { program: expect.any(Object) } } });
+        expect(jest.mocked(personBgVerdict)).toHaveBeenCalledWith(admin, new Date("2027-09-01T00:00:00.000Z"), expect.any(Date));
+        expect(body.peopleNeedingBgCheck).toEqual([{
+            personId: 27, name: "Ray Rivera", householdId: 7, programId: 9, programName: "Summer Camp", reason: "PERSON_BG_NEEDED",
+            programs: [{ programId: 9, programName: "Summer Camp", role: "ADMINISTRATOR" }],
+        }]);
+    });
+
+    it("lists every program a person staffs with their role on it, and no program they only attend", async () => {
+        signIn({ isBoardMember: true });
+        const staff = {
+            ...obligated(28, "Dee Rivera"),
+            programVolunteers: [{ isCore: true, program: { id: 4, name: "Robotics Spring", appliesToYear: 2026 } }],
+            programsAdministered: [{ program: { id: 9, name: "Summer Camp", appliesToYear: 2027 } }],
+        };
+        db.person.findMany.mockImplementation(async (args: { select: Record<string, unknown> }) =>
+            args.select.programParticipants ? [staff] : []);
+
+        const body = await (await get()).json();
+
+        expect(body.peopleNeedingBgCheck[0].programs).toEqual([
+            { programId: 9, programName: "Summer Camp", role: "ADMINISTRATOR" },
+            { programId: 4, programName: "Robotics Spring", role: "CORE_VOLUNTEER" },
+        ]);
     });
 });
 

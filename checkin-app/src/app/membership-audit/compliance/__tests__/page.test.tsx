@@ -61,6 +61,24 @@ describe("membership-audit/compliance page", () => {
     expect(container.textContent).toContain("Lapses 7/11/2027 · Household #9");
   });
 
+  it("lists every program a person needing a check staffs, with their role on each", async () => {
+    mockFetchJson({
+      "/api/membership-audit/compliance": {
+        peopleNeedingBgCheck: [{
+          personId: 28, name: "Dee Staff", householdId: 7, programId: 4, programName: "Robotics Spring", reason: "PERSON_BG_NEEDED",
+          programs: [
+            { programId: 9, programName: "Summer Camp", role: "ADMINISTRATOR" },
+            { programId: 4, programName: "Robotics Spring", role: "CORE_VOLUNTEER" },
+          ],
+        }],
+      },
+    });
+    const { container } = renderPage();
+    await screen.findByText("Dee Staff");
+
+    expect(container.textContent).toContain("Administrator: Summer Camp · Core volunteer: Robotics Spring · Household #7");
+  });
+
   it("says the policy is unset instead of listing upcoming lapses", async () => {
     mockFetchJson({ "/api/membership-audit/compliance": { upcomingLapses: { policySet: false } } });
     renderPage();

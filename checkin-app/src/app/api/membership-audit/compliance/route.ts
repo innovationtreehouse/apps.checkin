@@ -21,6 +21,12 @@ export const dynamic = "force-dynamic";
 /** Calendar day of an instant, UTC — how `@db.Date` columns come back from Prisma. */
 const utcDay = (d: Date) => d.toISOString().slice(0, 10);
 
+type StaffRole = "LEADER" | "CORE_VOLUNTEER" | "VOLUNTEER" | "ADMINISTRATOR";
+type StaffedProgram = { programId: number; programName: string; role: StaffRole };
+
+const staffed = (program: { id: number; name: string }, role: StaffRole): StaffedProgram =>
+    ({ programId: program.id, programName: program.name, role });
+
 /** The people merged INTO this survivor, read from their PersonMerge archive snapshots. */
 function mergeSourceIdentities(s: { mergedArchive: { fromId: number; snapshot: unknown }[] }) {
     return s.mergedArchive.map((a) => {
@@ -142,9 +148,8 @@ async function complianceAnswer(req: Request) {
     for (const p of stuck) if (p.orgMembership) add(p.orgMembership.householdId, "STUCK_BG_CLEARANCE");
 
     // 4. Check-obligated people ≥18 without a fresh background check (warn-only).
-    //    Subject = bgObligatedWhere: (ProgramParticipant ∪ ProgramVolunteer ∪
-    //    Program.leadMentor) ∪ position holders (run leaders, bucket owners and
-    //    treasurers, role holders).
+    //    Subject = bgObligatedWhere: program attachments, program administrators and
+    //    position holders.
     //    A program lead/volunteer may sit in a household that isn't a member household,
     //    so these are person-scoped, NOT folded into the householdId reason map above.
     //    Each person is judged at the start of the latest year they serve, as
@@ -159,6 +164,7 @@ async function complianceAnswer(req: Request) {
         programId: number | null;
         programName: string | null;
         reason: string;
+        programs?: StaffedProgram[];
     };
     const peopleNeedingBgCheck: PersonRow[] = [];
     const peopleMissingDob: PersonRow[] = [];
@@ -178,9 +184,10 @@ async function complianceAnswer(req: Request) {
                 isDeclaredAdult: true,
                 lastBackgroundCheck: true,
                 programParticipants: { where: { ...ENROLLED_PARTICIPANT, program: recent }, select: { program: programSelect } },
-                programVolunteers: { where: { program: recent }, select: { program: programSelect } },
+                programVolunteers: { where: { program: recent }, select: { isCore: true, program: programSelect } },
                 programsLed: { where: recent, ...programSelect },
                 instancesLed: { where: { program: recent }, select: { program: programSelect } },
+                programsAdministered: { where: { program: recent }, select: { program: programSelect } },
                 _count: {
                     select: {
                         budgetOwnersOwned: { where: { archivedAt: null } },
@@ -193,7 +200,7 @@ async function complianceAnswer(req: Request) {
         });
         for (const p of people) {
             const programYears = [
-                ...[...p.programParticipants, ...p.programVolunteers, ...p.instancesLed].map((a) => a.program.appliesToYear),
+                ...[...p.programParticipants, ...p.programVolunteers, ...p.instancesLed, ...p.programsAdministered].map((a) => a.program.appliesToYear),
                 ...p.programsLed.map((l) => l.appliesToYear),
             ];
             const holdsLivePosition = p._count.budgetOwnersOwned + p._count.budgetOwnerTreasurerships + p._count.roles > 0;
@@ -201,12 +208,13 @@ async function complianceAnswer(req: Request) {
             const yearStart = membershipYearStart(boundary, year);
             const verdict = personBgVerdict(p, yearStart, bgFreshThreshold(yearStart, bgRecheckMonths));
             if (verdict === "FRESH" || verdict === "MINOR") continue;
-            // One program for context — first attachment found across the four roles.
+            // One program for context — first attachment found across the five roles.
             const prog =
                 p.programParticipants[0]?.program ??
                 p.programVolunteers[0]?.program ??
                 p.programsLed[0] ??
                 p.instancesLed[0]?.program ??
+                p.programsAdministered[0]?.program ??
                 null;
             const row: PersonRow = {
                 personId: p.id,
@@ -215,6 +223,11 @@ async function complianceAnswer(req: Request) {
                 programId: prog?.id ?? null,
                 programName: prog?.name ?? null,
                 reason: verdict === "DOB_MISSING" ? "DOB_MISSING" : "PERSON_BG_NEEDED",
+                programs: [
+                    ...p.programsLed.map((l) => staffed(l, "LEADER")),
+                    ...p.programsAdministered.map((a) => staffed(a.program, "ADMINISTRATOR")),
+                    ...p.programVolunteers.map((v) => staffed(v.program, v.isCore ? "CORE_VOLUNTEER" : "VOLUNTEER")),
+                ],
             };
             (verdict === "DOB_MISSING" ? peopleMissingDob : peopleNeedingBgCheck).push(row);
         }

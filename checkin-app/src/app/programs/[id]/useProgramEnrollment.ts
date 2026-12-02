@@ -47,6 +47,10 @@ export type ProgramDetail = {
   viewerMemberPricingEligible?: boolean;
   // False while no lead of the viewer's household is a known adult: nobody in it enrolls.
   viewerHasAdultLead?: boolean;
+  // The one date every reservation on this run must be confirmed by.
+  confirmationDeadline?: string | null;
+  // Server-computed for a session caller: the viewer is one of the program's administrators.
+  viewerAdministers?: boolean;
 };
 
 type HouseholdMember = { id: number; name: string | null; dateOfBirth: string | null; isDeclaredAdult?: boolean };

@@ -160,6 +160,8 @@ describe("Merge Participants API", () => {
         await prisma.visit.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
+        await prisma.programAdministrator.deleteMany({ where: { personId: { in: personIds } } });
+        await prisma.reservationNotice.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.orgMembershipProcess.deleteMany({ where: { OR: [{ id: { in: createdProcessIds } }, { subjectPersonId: { in: personIds } }] } });
         await prisma.auditLog.deleteMany({ where: { actorId } });
         // PersonMerge.toId is RESTRICT, so the archive row outranks its survivor here
@@ -710,6 +712,30 @@ describe("Merge Participants API", () => {
         const newData = log?.newData as { moved: { bucketOwners: number; bucketTreasurers: { migrated: number; deduped: number } } };
         expect(newData.moved.bucketOwners).toBe(1);
         expect(newData.moved.bucketTreasurers).toEqual({ migrated: 1, deduped: 1 });
+    });
+
+    it("moves or dedupes program administrators and repoints reservations and their notices", async () => {
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Reservation Merge Program" } });
+        createdProgramId = program.id;
+        const child = await prisma.person.create({ data: { name: "Reserved Child", householdId } });
+        extraPersonIds.push(child.id);
+        await prisma.programAdministrator.create({ data: { programId: program.id, personId: pKeepId } });
+        await prisma.programAdministrator.create({ data: { programId: program.id, personId: pMergeId } });
+        await prisma.programParticipant.create({ data: { programId: program.id, personId: child.id, status: "RESERVED", reservedById: pMergeId, reservedAt: new Date() } });
+        await prisma.reservationNotice.create({ data: { programId: program.id, personId: pMergeId, kind: "RESERVED" } });
+
+        const res = await POST(mergeReq(pKeepId, pMergeId));
+        expect(res.status).toBe(200);
+
+        expect(await prisma.programAdministrator.findMany({ where: { programId: program.id } })).toEqual([{ programId: program.id, personId: pKeepId }]);
+        expect((await prisma.programParticipant.findUnique({ where: { programId_personId: { programId: program.id, personId: child.id } } }))?.reservedById).toBe(pKeepId);
+        expect(await prisma.reservationNotice.findMany({ where: { programId: program.id }, select: { personId: true } })).toEqual([{ personId: pKeepId }]);
+
+        const log = await prisma.auditLog.findFirst({ where: { tableName: "Person", affectedEntityId: pKeepId, secondaryAffectedEntity: pMergeId } });
+        const newData = log?.newData as { moved: { placesReserved: number; reservationNotices: number; programAdministrators: { migrated: number; deduped: number } } };
+        expect(newData.moved.programAdministrators).toEqual({ migrated: 0, deduped: 1 });
+        expect(newData.moved.placesReserved).toBe(1);
+        expect(newData.moved.reservationNotices).toBe(1);
     });
 
     it("moves receipt mail aliases to the keeper and deletes one equal to the keeper's sign-in address", async () => {

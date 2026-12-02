@@ -95,6 +95,8 @@ const DISPOSITIONS: Record<string, string> = {
     'AgreementMinimumChange.changedById': 'repointed (RESTRICT) — step 5 updateMany. Which Board member changed a minimum is an audit fact, and a row left behind would block the delete.',
     'BudgetOwner.ownerId': 'repointed (RESTRICT) — step 5 updateMany. The bucket owner approves its lines; the same human keeps approving as the survivor.',
     'Program.leadMentorId': 'repointed (SET NULL) — step 5 updateMany.',
+    'ProgramParticipant.reservedById': 'repointed (SET NULL) — step 5 updateMany. Who reserved a place is an audit fact; left behind it reads as nobody.',
+    'ReservationNotice.personId': 'repointed (RESTRICT) — step 5 updateMany. Notices are rows ordered by createdAt with no unique key, so the survivor\'s summary nets both sides\' rows per program; an unsent one left behind would block the delete.',
     'ProgramInstance.leadMentorId': 'repointed (SET NULL) — step 5 updateMany, same as Program.leadMentorId (the offering-tier lead of a run follows the survivor).',
     'RawBadgeLog.personId': 'repointed (RESTRICT) — the FK that makes a later Person delete possible at all. Plain updateMany; no unique constraint.',
     'TrustedAdult.disclosedById': 'repointed (RESTRICT) — step 5 updateMany.',
@@ -107,6 +109,7 @@ const DISPOSITIONS: Record<string, string> = {
     'CorporationMember.personId': 'deduped (RESTRICT) — bare join, the duplicate is deleted.',
     'PersonRole.personId': 'deduped (CASCADE) — PK is (personId, role). Each role of the merged-away person, read in the transaction, moves through setRoleFlag: granted to the survivor (a no-op when it already holds it), then revoked from the merged-away person, so the role guards run and every change writes an audit row. Never left on the merged-away person, because CASCADE would destroy the grant with its row. Person\'s legacy role mirrors are then rewritten from an in-transaction read of the survivor\'s final rows.',
     'BudgetOwnerTreasurer.personId': 'deduped (RESTRICT) — bare join on (budgetOwnerId, personId); moved, or deleted when the survivor already treasures that bucket.',
+    'ProgramAdministrator.personId': 'deduped (RESTRICT) — bare join on (programId, personId); moved, or deleted when the survivor already administers that program.',
     'ProgramVolunteer.personId': 'deduped (RESTRICT) — bare join, the duplicate is deleted.',
     'PersonMailAlias.personId': 'deduped (CASCADE) — moved with the email, which it extends for receipt mail; an alias equal to the survivor\'s final sign-in address is deleted. Moved and deleted ids are in the audit tally.',
     'RSVP.personId': 'repointed/deduped/pre-refused (RESTRICT) — moved when only one side has it; a past-event duplicate is deleted; a FUTURE-event duplicate is pre-refused, because which answer is real is a human call.',
@@ -117,9 +120,6 @@ const DISPOSITIONS: Record<string, string> = {
 
     // ── deliberately left ─────────────────────────────────────────────────────
     'OrgMembershipProcess.noteAckById': 'deliberately-left (SET NULL) — the merge neither reads nor writes it, and nothing sets it. The column awaits its drop.',
-    'ProgramAdministrator.personId': 'deliberately-left (RESTRICT) — nothing writes the table yet; the writer must also make the merge dedupe it, as ProgramVolunteer.personId is.',
-    'ProgramParticipant.reservedById': 'deliberately-left (SET NULL) — nothing writes the column yet; the writer must also make the merge repoint it, or who reserved a place reads as nobody.',
-    'ReservationNotice.personId': 'deliberately-left (RESTRICT) — nothing writes the table yet; the writer must also make the merge repoint it, or an unsent notice blocks the delete.',
     'Session.userId': 'deliberately-left (CASCADE) — deleted, not moved: a session is an auth artifact, and there is no reason for the survivor to inherit the merged-away login.',
 };
 

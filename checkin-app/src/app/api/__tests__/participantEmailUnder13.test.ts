@@ -278,3 +278,47 @@ describe("an enrolled participant who also volunteers on the event's program", (
         });
     });
 });
+
+describe("a program administrator", () => {
+    const ADMIN_ID = 70;
+    const mockAdministered = prisma.programAdministrator.findMany as jest.Mock;
+    type MarkedRow = RosterRow & { status?: string; pendingSince?: string | null };
+
+    beforeEach(() => {
+        const row = programRow();
+        db.program.findUnique.mockResolvedValue({
+            ...row,
+            participants: row.participants.map((p, i) => ({ ...p, status: ["RESERVED", "PENDING", "ACTIVE"][i], pendingSince: i === 1 ? new Date("2026-10-01T00:00:00Z") : null })),
+        });
+        mockAdministered.mockResolvedValue([{ programId: PROGRAM_ID, program: { participants: KIDS.map(k => ({ personId: k.id })) } }]);
+        mockSession.mockResolvedValue({ user: { ...ROLES, id: ADMIN_ID, householdId: 9 } });
+    });
+    afterEach(() => mockAdministered.mockResolvedValue([]));
+
+    it("receives no participant's own email, an under-13 one included", async () => {
+        expect(emails(await programRoster())).toEqual({
+            [UNDER_13.id]: null,
+            [EXACTLY_13.id]: null,
+            [UNKNOWN_DOB.id]: null,
+        });
+    });
+
+    it("keeps the parents' contact details to chase families", async () => {
+        const rows = await programRoster();
+        expect(rows[0].person.household?.householdMembers[0].email).toBe(PARENT.email);
+    });
+
+    it("sees each place's reserved, unpaid and paid marks", async () => {
+        const rows = await programRoster() as MarkedRow[];
+        expect(Object.fromEntries(rows.map(r => [r.personId, r.status]))).toEqual({
+            [UNDER_13.id]: "RESERVED",
+            [EXACTLY_13.id]: "PENDING",
+            [UNKNOWN_DOB.id]: "ACTIVE",
+        });
+    });
+
+    it("is told it views as an administrator", async () => {
+        const res = await programGET(new Request(`http://localhost/api/programs/${PROGRAM_ID}`) as never, { params: Promise.resolve({ id: String(PROGRAM_ID) }) });
+        expect((await res.json()).viewerAdministers).toBe(true);
+    });
+});

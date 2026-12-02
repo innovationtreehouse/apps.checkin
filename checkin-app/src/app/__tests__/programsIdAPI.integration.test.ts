@@ -14,6 +14,8 @@ import { snapshotBoardSettings, setMembershipYearBoundary } from '@/test-helpers
 import { getServerSession } from 'next-auth/next';
 import { ORG_DOMAIN } from '@/lib/config';
 
+const savedProgram = (id: number) => prisma.program.findUniqueOrThrow({ where: { id } });
+
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 // Mock NextAuth
@@ -764,7 +766,7 @@ describe('Individual Program API Integration Tests', () => {
              expect(res.status).toBe(200);
 
              const data = await res.json();
-             expect(data.program.maxParticipants).toBe(50);
+             expect((await savedProgram(publicProgramId)).maxParticipants).toBe(50);
              // No Shopify variant on this program — capacity propagation never engages.
              expect(data.warning).toBeUndefined();
         });
@@ -792,8 +794,7 @@ describe('Individual Program API Integration Tests', () => {
              const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(publicProgramId) as unknown as never);
              expect(res.status).toBe(200);
 
-             const data = await res.json();
-             expect(data.program.phase).toBe('FINISHED');
+             expect((await savedProgram(publicProgramId)).phase).toBe('FINISHED');
         });
 
         // publiclyVisible is meaningless for a public program; the route clamps it so
@@ -972,9 +973,8 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(validPublishProgramId) as unknown as never);
             expect(res.status).toBe(200);
 
-            const data = await res.json();
-            expect(data.program.phase).toBe('UPCOMING');
-            expect(data.program.enrollmentStatus).toBe('OPEN');
+            expect((await savedProgram(validPublishProgramId)).phase).toBe('UPCOMING');
+            expect((await savedProgram(validPublishProgramId)).enrollmentStatus).toBe('OPEN');
         });
 
         // ── maxParticipants ──
@@ -1116,8 +1116,7 @@ describe('Individual Program API Integration Tests', () => {
             });
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(validPublishProgramId) as unknown as never);
             expect(res.status).toBe(200);
-            const data = await res.json();
-            expect(data.program.leadMentorId).toBe(newLeadId);
+            expect((await savedProgram(validPublishProgramId)).leadMentorId).toBe(newLeadId);
         });
     });
 
@@ -1236,7 +1235,7 @@ describe('Individual Program API Integration Tests', () => {
             expect(res.status).toBe(200);
 
             const data = await res.json();
-            expect(data.program.maxParticipants).toBe(25);
+            expect((await savedProgram(cappedProgramId)).maxParticipants).toBe(25);
             expect(data.warning).toBeUndefined();
         });
 
@@ -1252,7 +1251,7 @@ describe('Individual Program API Integration Tests', () => {
             expect(res.status).toBe(200);
 
             const data = await res.json();
-            expect(data.program.maxParticipants).toBeNull();
+            expect((await savedProgram(cappedProgramId)).maxParticipants).toBeNull();
             expect(data.warning).toMatch(/capped and uncapped/i);
         });
 
@@ -1268,7 +1267,7 @@ describe('Individual Program API Integration Tests', () => {
             expect(res.status).toBe(200);
 
             const data = await res.json();
-            expect(data.program.maxParticipants).toBe(30);
+            expect((await savedProgram(uncappedProgramId)).maxParticipants).toBe(30);
             expect(data.warning).toMatch(/capped and uncapped/i);
         });
 
@@ -1296,7 +1295,7 @@ describe('Individual Program API Integration Tests', () => {
                 });
                 const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(ended.id) as unknown as never);
                 expect(res.status).toBe(200);
-                expect((await res.json()).program.maxParticipants).toBe(25);
+                expect((await savedProgram(ended.id)).maxParticipants).toBe(25);
                 expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('Would adjust inventory'));
             } finally {
                 logSpy.mockRestore();
@@ -1630,9 +1629,8 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
             expect(res.status).toBe(200);
 
-            const data = await res.json();
-            expect(data.program.orgMemberPriceCents).toBe(1000);
-            expect(data.program.shopifyVariantId).toBe('shopify-raw-variant-ghi');
+            expect((await savedProgram(freeProgramId)).orgMemberPriceCents).toBe(1000);
+            expect((await savedProgram(freeProgramId)).shopifyVariantId).toBe('shopify-raw-variant-ghi');
         });
 
         it('allows clearing both prices and the variant together in the same request', async () => {
@@ -1645,9 +1643,8 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
             expect(res.status).toBe(200);
 
-            const data = await res.json();
-            expect(data.program.orgMemberPriceCents).toBeNull();
-            expect(data.program.shopifyVariantId).toBeNull();
+            expect((await savedProgram(freeProgramId)).orgMemberPriceCents).toBeNull();
+            expect((await savedProgram(freeProgramId)).shopifyVariantId).toBeNull();
         });
 
         it('allows nulling one priced tier when the other tier still covers the variant (effective state stays legal)', async () => {
@@ -1660,9 +1657,8 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedWithVariantProgramId) as unknown as never);
             expect(res.status).toBe(200);
 
-            const data = await res.json();
-            expect(data.program.orgMemberPriceCents).toBe(2500);
-            expect(data.program.nonOrgMemberPriceCents).toBeNull();
+            expect((await savedProgram(pricedWithVariantProgramId)).orgMemberPriceCents).toBe(2500);
+            expect((await savedProgram(pricedWithVariantProgramId)).nonOrgMemberPriceCents).toBeNull();
 
             // Restore for isolation from other tests in this block.
             await prisma.program.update({ where: { id: pricedWithVariantProgramId }, data: { nonOrgMemberPriceCents: 3500 } });
@@ -1705,7 +1701,7 @@ describe('Individual Program API Integration Tests', () => {
             });
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedWithVariantProgramId) as unknown as never);
             expect(res.status).toBe(200);
-            expect((await res.json()).program.orgMemberPriceCents).toBe(2000);
+            expect((await savedProgram(pricedWithVariantProgramId)).orgMemberPriceCents).toBe(2000);
 
             await prisma.program.update({ where: { id: pricedWithVariantProgramId }, data: { orgMemberPriceCents: 2500 } });
         });
@@ -1720,9 +1716,8 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedWithVariantProgramId) as unknown as never);
             expect(res.status).toBe(200);
 
-            const data = await res.json();
-            expect(data.program.maxParticipants).toBe(12);
-            expect(data.program.shopifyVariantId).toBe('dev-mock-variant-invariant-guard');
+            expect((await savedProgram(pricedWithVariantProgramId)).maxParticipants).toBe(12);
+            expect((await savedProgram(pricedWithVariantProgramId)).shopifyVariantId).toBe('dev-mock-variant-invariant-guard');
         });
 
         // A non-privileged caller's shopifyVariantId in the body is ignored entirely
@@ -1740,8 +1735,7 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
             expect(res.status).toBe(200);
 
-            const data = await res.json();
-            expect(data.program.shopifyVariantId).toBeNull();
+            expect((await savedProgram(freeProgramId)).shopifyVariantId).toBeNull();
         });
     });
 
