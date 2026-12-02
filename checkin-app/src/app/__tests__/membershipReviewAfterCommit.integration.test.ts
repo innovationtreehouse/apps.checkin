@@ -18,8 +18,8 @@ jest.mock('@/lib/email', () => ({
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
 }));
 jest.mock('@/lib/membership/boardAlerts', () => ({
-    notifyBoardPaidReject: jest.fn(),
-    notifyBoardCheckRejected: jest.fn(),
+    notifyBoardPaidReject: jest.fn().mockResolvedValue([]),
+    notifyBoardCheckRejected: jest.fn().mockResolvedValue([]),
 }));
 jest.mock('@/lib/membership/personBgTriggers', () => ({ openPersonBgForNewMember: jest.fn() }));
 

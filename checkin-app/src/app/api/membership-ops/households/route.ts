@@ -13,6 +13,7 @@ import { grantInFlightWhere, grantMembership, grantMessage } from "@/lib/members
 import { liveMembershipYear, membershipYearLabel } from "@/lib/programYear";
 import { ensureHouseholdMembership, setHouseholdStatus } from "@/lib/membership/householdStatus";
 import { notifyBoardOfDenial } from "@/lib/membership/denial";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { personActor } from "@/lib/auditActor";
 import { closeHouseholdApplications, lockOpenApplications } from "@/lib/membership/archive";
 import { ReviewError } from "@/lib/membership/review";
@@ -343,6 +344,7 @@ export const POST = withAuth(
             // applications. Restore is "undeny": DENIED → NONE only, refused while a refund is owed.
             if (typeof deny === "boolean") {
                 if (!trimmedReason) return apiError(deny ? "A reason is required to deny a household's membership." : "A reason is required to restore a denied household.", 400);
+                const emails: number[] = [];
                 const outcome = await prisma.$transaction(async (tx) => {
                     if (deny) {
                         // Two separate legal actions → two separate software actions: a household
@@ -364,6 +366,7 @@ export const POST = withAuth(
                         const applied = await setHouseholdStatus(tx, membership.id, { from: ["NONE", "ACTIVE", "REVOKED"], to: "DENIED", actor, reason: trimmedReason });
                         if (!applied) return "notApplied" as const;
                         await closeHouseholdApplications(tx, openApplications, actor, "deny");
+                        emails.push(...await notifyBoardOfDenial(tx, householdId));
                         return membership.id;
                     }
                     const found = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true } });
@@ -388,7 +391,7 @@ export const POST = withAuth(
                 if (outcome === "notApplied") {
                     return apiError(deny ? "This household is already denied." : "Only a denied household can be restored.", 409);
                 }
-                if (deny) await notifyBoardOfDenial(prisma, householdId);
+                await deliverOutbox(emails);
                 return NextResponse.json({ success: true, membership: await prisma.orgMembership.findUnique({ where: { id: outcome } }) });
             }
 
