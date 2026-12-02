@@ -116,7 +116,6 @@ const DISPOSITIONS: Record<string, string> = {
     'ToolStatus.personId': 'repointed/deduped/pre-refused (RESTRICT) — moved when only one side has it; a same-level duplicate is deleted; two different levels for one human is a decision an operator makes, not a merge.',
 
     // ── deliberately left ─────────────────────────────────────────────────────
-    'OrgMembershipProcess.noteAckById': 'deliberately-left (SET NULL) — the merge neither reads nor writes it, and nothing sets it. The column awaits its drop.',
     'ProgramAdministrator.personId': 'deliberately-left (RESTRICT) — nothing writes the table yet; the writer must also make the merge dedupe it, as ProgramVolunteer.personId is.',
     'ProgramParticipant.reservedById': 'deliberately-left (SET NULL) — nothing writes the column yet; the writer must also make the merge repoint it, or who reserved a place reads as nobody.',
     'ReservationNotice.personId': 'deliberately-left (RESTRICT) — nothing writes the table yet; the writer must also make the merge repoint it, or an unsent notice blocks the delete.',
