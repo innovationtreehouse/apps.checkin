@@ -157,7 +157,10 @@ export async function getIntakeState(userId: number) {
     const offer = membership?.status === "ACTIVE" && !process ? await renewalOffer(membership.id, membership.householdId) : null;
     const membershipLapsed = membership?.status === "ACTIVE" && isMembershipLapsed(await membershipValidThrough(membership.householdId), today);
 
+    // personId and householdId are the row keys the response boundary scopes each part by.
+    const householdId = user.householdId;
     return {
+        personId: userId,
         hasHousehold: !!household,
         isLead,
         hasAdultLead: hasAdultLead(parents, today),
@@ -166,14 +169,15 @@ export async function getIntakeState(userId: number) {
         mayOpenRenewal: isLead && !!offer?.openable,
         renewalNotOpenNotice: offer?.notOpenNotice ?? null,
         // Whether the household asked for a scholarship or payment plan is for its leads only.
-        process: process ? { id: process.id, kind: process.kind, status: process.status, ...(isLead ? { isPaymentPlanRequested: process.isPaymentPlanRequested } : {}) } : null,
-        external,
-        personAgreement: ownAgreement ? { id: ownAgreement.id, started: !!ownAgreement.zohoEnvelopeId, membershipYear: ownAgreement.membershipYear } : null,
-        householdResign: householdResign ? { id: householdResign.id, started: !!householdResign.zohoEnvelopeId } : null,
-        ownBackgroundCheck,
+        process: process ? { householdId, id: process.id, kind: process.kind, status: process.status, ...(isLead ? { isPaymentPlanRequested: process.isPaymentPlanRequested } : {}) } : null,
+        external: external ? { householdId, ...external } : null,
+        personAgreement: ownAgreement ? { personId: userId, id: ownAgreement.id, started: !!ownAgreement.zohoEnvelopeId, membershipYear: ownAgreement.membershipYear } : null,
+        householdResign: householdResign ? { householdId, id: householdResign.id, started: !!householdResign.zohoEnvelopeId } : null,
+        ownBackgroundCheck: { personId: userId, ...ownBackgroundCheck },
         hasEmergencyContact: !!(contact?.name?.trim() && contact?.phone?.trim()),
         household: household
             ? {
+                  id: householdId,
                   name: household.name,
                   ...pickAddress(household),
                   // The primary (lowest-priority) contact backs the single-field

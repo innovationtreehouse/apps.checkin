@@ -3,20 +3,21 @@ import { pickAddress, type StructuredAddress } from "@/lib/address";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { isValidPhone, PHONE_ERROR } from "@/lib/phone";
 
+/** A member as the intake read returns them; the lead-only fields are absent from a non-lead's view. */
 export interface PersonPrefill {
   id: number;
   name: string | null;
-  email: string | null;
-  dob: string | null;
-  over25: boolean;
-  allergies: string | null;
+  email?: string | null;
+  dob?: string | null;
+  over25?: boolean;
+  allergies?: string | null;
 }
 
 export interface HouseholdPrefill extends Partial<StructuredAddress> {
   name: string | null;
-  emergencyContactName: string | null;
-  emergencyContactPhone: string | null;
-  emergencyContactEmail: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
+  emergencyContactEmail?: string | null;
 }
 
 export interface IntakePrefill {

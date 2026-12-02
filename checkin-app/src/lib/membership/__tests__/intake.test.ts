@@ -332,7 +332,7 @@ describe('getIntakeState', () => {
         const state = await getIntakeState(1);
 
         expect(getOwnBackgroundCheck).toHaveBeenCalledWith(1);
-        expect(state.ownBackgroundCheck).toEqual({ checkStarted: false, deepLinkUrl: 'https://averity.example/consent' });
+        expect(state.ownBackgroundCheck).toEqual({ personId: 1, checkStarted: false, deepLinkUrl: 'https://averity.example/consent' });
     });
 
     it('loads every household member, by id', async () => {
@@ -374,7 +374,7 @@ describe('getIntakeState', () => {
         expect(state.hasHousehold).toBe(true);
         expect(state.membershipStatus).toBe('NONE');
         // Highest-id non-ACTIVE process wins over the ACTIVE one.
-        expect(state.process).toEqual({ id: 11, kind: 'INITIAL', status: 'INTAKE' });
+        expect(state.process).toEqual({ householdId: 7, id: 11, kind: 'INITIAL', status: 'INTAKE' });
         expect(getExternalStatus).toHaveBeenCalledWith(expect.objectContaining({ id: 11 }));
         expect(state.primaryParent?.id).toBe(1);
         expect(state.primaryParent?.dob).toBe('2000-01-01');
@@ -536,7 +536,7 @@ describe('getIntakeState', () => {
 
         const state = await getIntakeState(1);
 
-        expect(state.process).toEqual({ id: 5, kind: 'INITIAL', status: 'PENDING_PAYMENT', isPaymentPlanRequested: true });
+        expect(state.process).toEqual({ householdId: 7, id: 5, kind: 'INITIAL', status: 'PENDING_PAYMENT', isPaymentPlanRequested: true });
     });
 
     it("a non-lead gets the process without the scholarship or payment-plan request", async () => {
@@ -544,7 +544,7 @@ describe('getIntakeState', () => {
 
         const state = await getIntakeState(1);
 
-        expect(state.process).toEqual({ id: 5, kind: 'INITIAL', status: 'PENDING_PAYMENT' });
+        expect(state.process).toEqual({ householdId: 7, id: 5, kind: 'INITIAL', status: 'PENDING_PAYMENT' });
         expect(state.process).not.toHaveProperty('isPaymentPlanRequested');
     });
 

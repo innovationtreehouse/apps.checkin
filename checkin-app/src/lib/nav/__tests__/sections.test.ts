@@ -246,6 +246,15 @@ describe("the Receipts split", () => {
     }
   });
 
+  it("Revenue Ops' Shopify tab shows Payment problems to FINANCE, and the Board-only Shopify tools only to the Board", () => {
+    const shopify = (user: NavUser) => visibleLinks(REVENUE_OPS, user, counts).find((l) => l.name === "Shopify")?.subLinks?.map((s) => s.href) ?? [];
+    expect(shopify(PERSONAS.finance)).toContain("/finance-ops/payments");
+    expect(shopify(PERSONAS.finance)).not.toContain("/finance-ops/shopify-holds");
+    expect(shopify(PERSONAS.finance)).not.toContain("/finance-ops/shopify-stock");
+    expect(shopify(PERSONAS.board)).toEqual(expect.arrayContaining(["/finance-ops/shopify-holds", "/finance-ops/payments", "/finance-ops/shopify-stock"]));
+    expect(sectionShown(REVENUE_OPS, PERSONAS.sysadmin, counts)).toBe(false);
+  });
+
   it("Finance review carries a green pill for the receipts that wait on FINANCE", () => {
     const review = FINANCE.links.find((l) => l.href === "/finance/review");
     expect(review?.badge?.({ ...counts, libraries: { receipt: { awaitingFinance: 1 } } })).toEqual({

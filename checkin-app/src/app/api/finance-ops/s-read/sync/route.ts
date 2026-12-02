@@ -7,7 +7,7 @@ import { personActor } from "@/lib/auditActor";
 import { isConfigured, latestSyncRun } from "@/lib/shopifyRead/client";
 
 /**
- * POST /api/finance-ops/s-read/sync — the board forces an s-read incremental sync
+ * POST /api/finance-ops/s-read/sync — the board or finance forces an s-read incremental sync
  * now, instead of waiting for the daily 09:00 UTC tick.
  *
  * The reconciler (api/cron/reconcile-shopify) reads a mirror that s-read refreshes
@@ -24,7 +24,7 @@ import { isConfigured, latestSyncRun } from "@/lib/shopifyRead/client";
  *
  * SECURITY — the mode is a hardcoded literal and the request body is never read.
  * The trigger Lambda also accepts {"mode":"backfill"}, which submits a Shopify Bulk
- * Operation; letting a caller name the mode would turn one board click into an
+ * Operation; letting a caller name the mode would turn one click into an
  * API-budget burn. The IAM grant must likewise cover ONLY this function — never
  * s-replay-function, whose replay/reset-watermark ops re-project financial history
  * and are IAM-gated with mandatory actor/reason audit by design.
@@ -65,7 +65,7 @@ export const POST = handler(
                     FunctionName: functionName,
                     // RequestResponse, not Event: the trigger Lambda only calls RunTask and
                     // returns — it does not wait for the sync itself — so this stays fast
-                    // while still surfacing a failed invoke to the board member instead of
+                    // while still surfacing a failed invoke to the caller instead of
                     // silently succeeding.
                     InvocationType: "RequestResponse",
                     Payload: JSON.stringify({ mode: "incremental" }),
@@ -91,10 +91,9 @@ export const POST = handler(
  * page can just hide the status line rather than special-case a success body that
  * means "no answer".
  *
- * Board only, as the registry gates it. `sync_run` is operational metadata (status,
- * kind, timings, row counts) about the store as a whole — no per-person or
- * per-order data — but it rides the same queue-level boundary as the rest of
- * finance-ops rather than being widened for no caller.
+ * Board and finance, as the registry gates it: the readers of the payment queue it
+ * describes. `sync_run` is operational metadata (status, kind, timings, row counts)
+ * about the store as a whole, with no per-person or per-order data.
  *
  * The status is read verbatim from the mirror; the caller decides what to do with a
  * value it does not recognise (s-read owns that enum and may extend it).
