@@ -1,6 +1,7 @@
 # The kiosk owns who is in the building
 
-Design for the Board's rulings on B7 and B14. Research and design only; no app
+Design for the Board's 2026-10-27 rulings on who ends a visit and who closes
+the building. Research and design only; no app
 code changes here. The owner reads this before any PR exists.
 
 ## Problem
@@ -24,16 +25,16 @@ check-in code exists to cope with that drift:
   of keyholder to hand the building over to, and an email to that keyholder.
 - Every website path that starts a visit checks "is a keyholder already in?"
   and refuses otherwise, while the kiosk never refuses. Two rules for one
-  question, and the Board was asked (B14) which one is right.
-- The Board was also asked (B7) whether a website checkout of somebody else
+  question, and the Board was asked which one is right.
+- The Board was also asked whether a website checkout of somebody else
   may close the building.
 
-The rules that answer these questions take up most of the check-in rules
-register, and the formal model found most of its bugs on these paths.
+The rules that answer these questions make up most of the check-in rules,
+and the formal model found most of its bugs on these paths.
 
 ## Objective
 
-The Board ruled on 2026-10-27 (B7 and B14 together):
+The Board ruled on both questions together on 2026-10-27:
 
 1. The kiosk manages the building, and the website mirrors it.
 2. The website keeps only two things: the 11 PM auto-close and the
@@ -104,8 +105,8 @@ the kiosk has a backlog, and the kiosk sends live only behind an empty queue.
 One new filter on the reconciliation screen.
 
 **Supersedes:** the owner's 2026-10-11 ruling that a keyholder can close the
-building from the web, and Board B7 (who may close from the web for someone
-else). Nobody closes from the web.
+building from the web, and the Board question of who may close from the web
+for someone else. Nobody closes from the web.
 
 ## Rules this relies on or changes
 
@@ -145,7 +146,7 @@ kiosk's minimal names.
 - "A correction that closes an open visit departs everyone at the typed
   departure" — corrections no longer close open visits.
 
-**New (the Board ruling, cited as Board B7/B14, 2026-10-27):**
+**New (the Board ruling of 2026-10-27):**
 
 - Only the kiosk starts or ends a visit while it is happening, and only the
   kiosk closes the building. The website never writes presence; the nightly
@@ -409,7 +410,7 @@ is still far inside the two-minute allowance.
 
 ## Scans with no keyholder present
 
-Behaviour stays as it is today (the owner's 2026-10-05 ruling, now Board B14):
+Behaviour stays as it is today (the owner's 2026-10-05 ruling, now confirmed by the Board):
 
 - **What shows on the kiosk:** the person, like anyone else. The kiosk is never
   blank and does not distinguish.
@@ -422,7 +423,7 @@ Behaviour stays as it is today (the owner's 2026-10-05 ruling, now Board B14):
   item. Escalating when no keyholder ever arrives (issue #1775) is not adopted
   here; the 11 PM close ends such visits like any other.
 
-The B14 table of "which kind of check-in is trusted to open the building"
+The table of "which kind of check-in is trusted to open the building"
 collapses: only kiosk badges create live visits, so only a keyholder's own
 badge can make the building read as open.
 
@@ -439,11 +440,11 @@ code no longer has to answer.
 | Web-session branch of the scan route | `app/api/scan/route.ts`: the `sessionUser` admission, the session close-choice echo (`closeChoice`, `handoverToId`, `forceCloseToken` from a session), `recordWebClose` there; `withKiosk` admits kiosk signatures only | Two kinds of caller sharing one scan pipeline; the 3-second server debounce kept "for the web" |
 | Dashboard manual check-in | `app/api/attendance/route.ts` POST `MANUAL_CHECKIN`; "Check in" search on `app/attendance/current/page.tsx` | "Does a keyholder already need to be in?" for a web check-in |
 | Dead two-deep notification | `app/api/attendance/route.ts` POST `TWO_DEEP_VIOLATION` (no caller; it only logs) | None; dead code |
-| Dashboard checkout / force checkout | `app/api/attendance/route.ts` DELETE; buttons and confirm dialog on `app/attendance/current/page.tsx` | Who may end someone else's visit, and whether that closes the building (B7) |
+| Dashboard checkout / force checkout | `app/api/attendance/route.ts` DELETE; buttons and confirm dialog on `app/attendance/current/page.tsx` | Who may end someone else's visit, and whether that closes the building |
 | Open "still here" self entry | `app/api/attendance/manual/route.ts`: entries without a departure are refused; the facility-open guard goes | Self-reported presence with no proof of being inside |
 | Closing an open visit by editing it | `app/api/attendance/manual/[id]/route.ts` PATCH (`closingOpenVisit` branch); `app/api/facility/visits/route.ts` PATCH on an open visit | An edit that is really a check-out, and whether it closes the building |
 | Removing an open visit | `app/api/attendance/manual/[id]/route.ts` DELETE and `app/api/facility/visits/route.ts` DELETE on an open visit; conflict resolve (`app/api/my-programs/conflicts/resolve/route.ts`) on an open visit | Erasing a person from the live roster that a kiosk scan put there |
-| Roster mark "Present, still here" | `lib/programs/events.ts` `manualEditAttendance`: a departure is required; an open kiosk visit covering the session is linked, never departed; otherwise a closed visit is created (decision Q3) | A leader opening the building from the web (the B14 gap) |
+| Roster mark "Present, still here" | `lib/programs/events.ts` `manualEditAttendance`: a departure is required; an open kiosk visit covering the session is linked, never departed; otherwise a closed visit is created (decision Q3) | A leader opening the building from the web (the gap in which check-in may open the building) |
 | Review panel "leave open" | `app/api/system-status/unsynced-scans/[id]/route.ts`: departure required | Whether a set-aside scan may reopen the building |
 | The web close machinery | `lib/attendance/keyholderGuard.ts` whole file (`lastKeyholderGuard`, `recordWebClose`, `finishCloseGuard`, handover candidates and email, token compare); `withCloseGuard` wrapper in `manual/[id]/route.ts`; `components/CloseChoiceDialog.tsx` (`isCloseChoiceWarning`, `askCloseChoice`) and its four callers (`app/page.tsx`, `app/attendance/current`, `my-visits`, `household`); the `close_choice` body (`CloseChoiceWarning`, defined in `keyholderGuard.ts`) and the `close_guard` case that renders it in `app/api/scan/scanResponse.ts` | The five-minute token, who gets which of close / leave / cancel, naming a handover, emailing it |
 | "Unseen check-in" hold on a kiosk close | `lib/attendance/close.ts` `processCloseRequest` (`rosterAsOf`, `unseen_checkins` offer and review flag) | Whether a one-badge close should wait for a check-in the kiosk did not show |
@@ -579,7 +580,7 @@ drain window (`docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`).
    open visit, open roster marks, review "leave open"). Add the "closed out by a
    close" filter, the overlap check, the server half of "syncing" (read the
    queue-depth header; show "Syncing N scans"), and accept and flag the
-   protocol-8 time uncertainty (the server must speak 8 before the kiosk does). Update the rules register and `docs/ops/checkin-state-machine.md`
+   protocol-8 time uncertainty (the server must speak 8 before the kiosk does). Update `docs/ops/checkin-state-machine.md`
    in the same PR. Keep `keyholderGuard.ts` compiled but unreferenced so the
    diff stays reviewable.
 3. **PR 2 — server cleanup** (after PR 1 is in production): delete
@@ -721,7 +722,7 @@ variant before the kiosk release.
 
 ## Appendix: sources
 
-- Board rulings B7 and B14, 2026-10-27 (Board doc), as relayed in the brief.
+- The Board's rulings of 2026-10-27, as relayed in the brief.
 - Owner rulings in the check-in guidance: trust the keyholder's close
   (2026-10-05); no-keyholder check-ins are recorded and marked (2026-10-05);
   web shows building state only with a kiosk heartbeat (2026-10-11); a late

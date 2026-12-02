@@ -203,8 +203,8 @@ class BackendClient:
             payload["scannedAt"] = scanned_at
         if replay:
             # Only the outbox drain sets this. The live attempt carries the same
-            # clientEventId (D4 try-first) but is NOT a replay, so the server
-            # cannot infer replay-ness from the id.
+            # clientEventId (a scan tries the server before queueing) but is NOT
+            # a replay, so the server cannot infer replay-ness from the id.
             payload["replay"] = True
         if intent in ("IN", "OUT"):
             payload["intent"] = intent
