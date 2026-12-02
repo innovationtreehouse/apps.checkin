@@ -1479,23 +1479,11 @@ defineRoute({
     ],
 });
 
-// Board bumps the Key Volunteer Agreement version, opening a new agreement for
-// every current Key Volunteer. Board-only: the agreement is a Board document.
-// The response is the new version and the count opened; no person leaves.
-defineRoute({
-    endpoint: 'POST /api/settings/membership/key-volunteer-version',
-    authorize: { anyRole: ['isBoardMember'] },
-    envelope: null,
-    returns: ['KeyVolunteerVersionBump'],
-    orderedView: [
-        ['isBoardMember', ['everyones:internal', 'public']],
-    ],
-});
-
 // Adopted versions of the membership agreement and the Key Volunteer Agreement.
 // The list is the settings card's: membership settings is sysadmin-or-board, and
-// a sysadmin places each file. Adoption is the Board's alone, as the bump above;
-// a preview and a confirmed adoption share the response. No person leaves.
+// a sysadmin places each file. Adoption is the Board's alone: the agreements are
+// Board documents. A preview and a confirmed adoption share the response. No
+// person leaves.
 defineRoute({
     endpoint: 'GET /api/settings/membership/agreement-versions',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
@@ -1520,8 +1508,7 @@ defineRoute({
 
 // The Board's raises of an agreement's minimum version without a new file.
 // The list is the settings card's, sysadmin-or-board as the version list; the
-// raise is the Board's alone, as adoption is. A preview and a confirmed raise
-// share the response. No person leaves.
+// raise is the Board's alone, as adoption is. No person leaves.
 defineRoute({
     endpoint: 'GET /api/settings/membership/agreement-minimum',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
@@ -1738,8 +1725,8 @@ defineRoute({
 // program first-time intake and the membership application page read the same
 // shape. Any session is admitted and the handler reads only the caller and
 // their own household. The caller's own state, agreement and check reach the
-// caller (their_own); the household's name, address and application status
-// reach every member (their_households). Only a household lead's view carries
+// caller (their_own); the household's name, address, application status and
+// re-sign reach every member (their_households). Only a household lead's view carries
 // the emergency contact, the payment-plan flag and each member's email, date
 // of birth, age declaration and allergies; a sysadmin gets no lead rights. The
 // payment-plan flag is marked; the page is always the caller's own, so no view
@@ -1760,11 +1747,13 @@ const INTAKE_STATE_VIEW: readonly OrderedViewEntry[] = [
 ];
 // Bag: { IntakeState } with household (IntakeHousehold), primaryParent,
 // secondaryParent and children (IntakeMember), process (IntakeProcess),
-// external (IntakeExternal), personAgreement (IntakePersonAgreement) and
-// ownBackgroundCheck (IntakeOwnBackgroundCheck).
+// external (IntakeExternal), personAgreement (IntakePersonAgreement),
+// householdResign (IntakeHouseholdResign) and ownBackgroundCheck
+// (IntakeOwnBackgroundCheck).
 const INTAKE_STATE_RETURNS = [
     'IntakeState', 'IntakeHousehold', 'IntakeMember', 'IntakeProcess',
-    'IntakeExternal', 'IntakePersonAgreement', 'IntakeOwnBackgroundCheck',
+    'IntakeExternal', 'IntakePersonAgreement', 'IntakeHouseholdResign',
+    'IntakeOwnBackgroundCheck',
 ] as const;
 
 defineRoute({

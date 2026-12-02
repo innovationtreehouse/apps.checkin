@@ -1,6 +1,7 @@
 import { Alert, Box, Card, Group, List, Stack, Text, Title } from "@mantine/core";
 import { formatPhone } from "@/lib/phone";
 import type { ParticipantMergeView } from "./mergeView";
+import { householdLabel } from "@/lib/household/label";
 
 export function ParticipantStatsCard({ p, isKept, isLeadWithOthers }: {
   p: ParticipantMergeView;
@@ -29,7 +30,7 @@ export function ParticipantStatsCard({ p, isKept, isLeadWithOthers }: {
         <Text size="sm" c="dimmed">Program Volunteering: {p._count.programVolunteers}</Text>
 
         <Text size="sm" c="dimmed" mt="md">
-          Household: {p.household ? p.household.name || `Household #${p.household.id}` : "None"}
+          Household: {p.household ? householdLabel(p.household) : "None"}
         </Text>
         {p.household && p.household.householdMembers && (
           <List size="sm">

@@ -1,8 +1,9 @@
 "use client";
 
-import { Badge, Card, Group, Stack, Text, Title } from "@mantine/core";
+import { Badge, Stack, Text, Title } from "@mantine/core";
 import { LoadError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
+import { ComplianceCard } from "./ComplianceCard";
 
 /** One entry on the needs-to-re-sign list (GET /api/membership-audit/agreement-resign). */
 export interface AgreementResignRow {
@@ -33,21 +34,21 @@ export function AgreementResignSection() {
         the household; an adult who signs their own agreement signs again. Nothing is blocked; follow up in person.
       </Text>
       {rows.map((r) => (
-        <Card key={`${r.kind}-${r.personId ?? r.householdId}`} withBorder radius="md" padding="lg">
-          <Group justify="space-between" wrap="wrap">
-            <div>
-              <Text fw={600} fz="lg">{r.kind === "HOUSEHOLD" ? r.householdName ?? `Household #${r.householdId}` : r.personName ?? `Person #${r.personId}`}</Text>
-              <Text size="sm" c="dimmed">
-                {r.kind === "HOUSEHOLD" ? "A lead signs for the household" : `Own agreement · ${r.householdName ?? `Household #${r.householdId}`}`}
-                {" · "}
-                {r.signedVersion === null ? "No recorded version" : `Signed version ${r.signedVersion}`} · Needs version {r.minimumVersion} or later
-              </Text>
-            </div>
+        <ComplianceCard
+          key={`${r.kind}-${r.personId ?? r.householdId}`}
+          name={r.kind === "HOUSEHOLD" ? r.householdName ?? `Household #${r.householdId}` : r.personName ?? `Person #${r.personId}`}
+          aside={
             <Badge color={r.requestOpen ? "blue" : "orange"} variant="light">
               {r.requestOpen ? "Waiting for signature" : "No agreement open"}
             </Badge>
-          </Group>
-        </Card>
+          }
+        >
+          <Text size="sm" c="dimmed">
+            {r.kind === "HOUSEHOLD" ? "A lead signs for the household" : `Own agreement · ${r.householdName ?? `Household #${r.householdId}`}`}
+            {" · "}
+            {r.signedVersion === null ? "No recorded version" : `Signed version ${r.signedVersion}`} · Needs version {r.minimumVersion} or later
+          </Text>
+        </ComplianceCard>
       ))}
     </Stack>
   );
