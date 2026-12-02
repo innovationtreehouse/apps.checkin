@@ -127,6 +127,8 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     // board/role writer (seeds included) must populate the table, not just the mirror.
     await seedRole(prisma, isBoardMember.id, "isSysadmin");
     await seedRole(prisma, isBoardMember.id, "isBoardMember");
+    // Staff roles give no rights inside one's own household, so the board persona leads its own.
+    await addFoundingHouseholdLead(prisma, isBoardMember.householdId, isBoardMember.id);
 
     const parentFamily = await prisma.person.upsert({
         where: { email: "parent.family@example.com" },

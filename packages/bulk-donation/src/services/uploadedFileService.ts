@@ -174,7 +174,7 @@ export const uploadedFileService = {
           actorUserId: userId,
           actorUsername: username,
           correlationId,
-          payload: { ownerId: rule.budgetOwnerId, viaCommentRule: true, commentRuleId: rule.id },
+          payload: { budgetOwnerId: rule.budgetOwnerId, viaCommentRule: true, commentRuleId: rule.id },
         });
       }
 

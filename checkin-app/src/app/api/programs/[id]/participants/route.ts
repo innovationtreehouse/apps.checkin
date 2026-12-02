@@ -344,7 +344,7 @@ async function owesShortfall(programId: number): Promise<boolean> {
 
 async function isLeadOfParticipant(actorId: number, personId: number): Promise<boolean> {
     const hh = await householdLeadship(actorId);
-    if (!hh?.canManage) return false;
+    if (!hh?.isLead) return false;
     const participant = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } });
     return sharesHousehold(hh.householdId, participant?.householdId);
 }

@@ -775,6 +775,20 @@ defineRoute({
     ],
 });
 
+// Whether the conflict-of-interest rule bars the viewer from each link in the
+// board's queue, decided on the server from the viewer's own household contacts.
+defineRoute({
+    endpoint: 'GET /api/safety/trusted-adults/conflicts',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'conflicts',
+    // Bag: { TrustedAdultViewerConflict }.
+    returns: ['TrustedAdultViewerConflict'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:internal', 'public']],
+        ['isBoardMember', ['everyones:internal', 'public']],
+    ],
+});
+
 // Operational pickup view for keyholders (global) and program leads (the
 // households whose kids they oversee). They get the board's shared note + the
 // adult's name/contact (personal), but NOT the family's board-facing context
@@ -920,6 +934,22 @@ defineRoute({
 // keeper would adopt. Sysadmin and board, the set withAuth admits today.
 defineRoute({
     endpoint: 'GET /api/membership-ops/participants/merge/analyze',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: null,
+    // Bag: { MergeAnalysis } with participants (MergeSubject → household
+    // MergeSubjectHousehold → orgMembership, householdMembers) and collisions
+    // (MergeCollision).
+    returns: ['MergeAnalysis', 'MergeSubject', 'MergeSubjectHousehold', 'MergeSubjectMembership', 'MergeSubjectHouseholdMember', 'MergeCollision'],
+    orderedView: [
+        ['isSysadmin',    MEMBERSHIP_OPS_TOKENS],
+        ['isBoardMember', MEMBERSHIP_OPS_TOKENS],
+    ],
+});
+
+// The same person-merge preview at its people path; the entry above serves the
+// participants path until the route moves.
+defineRoute({
+    endpoint: 'GET /api/membership-ops/people/merge/analyze',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
     envelope: null,
     // Bag: { MergeAnalysis } with participants (MergeSubject → household
@@ -1323,9 +1353,8 @@ defineRoute({
 // Any session is admitted, a caller with no household included (household null);
 // every sensitive field is gated to the caller's own household. A peer's
 // background-check status reaches only that person and a lead of their household
-// (their_own / led_households on HouseholdPeerBgStatus). A sysadmin counts as a
-// lead of their own household (householdLeadship's canManage), so a non-lead
-// sysadmin member reads it there too.
+// (their_own / led_households on HouseholdPeerBgStatus). A sysadmin who is not a
+// lead of the household does not read it.
 defineRoute({
     endpoint: 'GET /api/household',
     authorize: 'authenticated',
@@ -1639,11 +1668,9 @@ defineRoute({
 
 // The caller's household emergency contacts, for the lead who manages them.
 // Any session is admitted; the handler answers only a lead of the caller's
-// household or a sysadmin in it (leadHousehold). The view matches that: a lead
-// and a sysadmin see their own household's contacts, and anyone else is
-// granted nothing, so every row reads as absent.
-const LEAD_CONTACTS_TOKENS = ['their_households:personal', 'their_households:internal', 'public'] as const;
-
+// household (leadHousehold). The view matches that: a lead sees their own
+// household's contacts, and anyone else, a sysadmin who is not a lead included,
+// is granted nothing, so every row reads as absent.
 defineRoute({
     endpoint: 'GET /api/household/emergency-contacts',
     authorize: 'authenticated',
@@ -1651,8 +1678,7 @@ defineRoute({
     // Bag: { LeadEmergencyContact }.
     returns: ['LeadEmergencyContact'],
     orderedView: [
-        ['householdLead', LEAD_CONTACTS_TOKENS],
-        ['isSysadmin',    LEAD_CONTACTS_TOKENS],
+        ['householdLead', ['their_households:personal', 'their_households:internal', 'public']],
     ],
 });
 
@@ -1706,6 +1732,57 @@ defineRoute({
     orderedView: [
         ['authenticated', ['their_own:pii', 'their_own:personal', 'public']],
     ],
+});
+
+// The membership intake state (lib/membership/intake.ts getIntakeState): the
+// program first-time intake and the membership application page read the same
+// shape. Any session is admitted and the handler reads only the caller and
+// their own household. The caller's own state, agreement and check reach the
+// caller (their_own); the household's name, address and application status
+// reach every member (their_households). Only a household lead's view carries
+// the emergency contact, the payment-plan flag and each member's email, date
+// of birth, age declaration and allergies; a sysadmin gets no lead rights. The
+// payment-plan flag is marked; the page is always the caller's own, so no view
+// of it is logged.
+const INTAKE_MEMBER_TOKENS = [
+    'their_own:personal', 'their_own:internal',
+    'their_households:pii', 'their_households:internal',
+    'public',
+] as const;
+const INTAKE_LEAD_TOKENS = [
+    ...INTAKE_MEMBER_TOKENS,
+    'their_households:personal', 'their_households:hardship',
+    'led_households:pii', 'led_households:personal', 'led_households:internal',
+] as const;
+const INTAKE_STATE_VIEW: readonly OrderedViewEntry[] = [
+    ['householdLead', INTAKE_LEAD_TOKENS],
+    ['authenticated', INTAKE_MEMBER_TOKENS],
+];
+// Bag: { IntakeState } with household (IntakeHousehold), primaryParent,
+// secondaryParent and children (IntakeMember), process (IntakeProcess),
+// external (IntakeExternal), personAgreement (IntakePersonAgreement) and
+// ownBackgroundCheck (IntakeOwnBackgroundCheck).
+const INTAKE_STATE_RETURNS = [
+    'IntakeState', 'IntakeHousehold', 'IntakeMember', 'IntakeProcess',
+    'IntakeExternal', 'IntakePersonAgreement', 'IntakeOwnBackgroundCheck',
+] as const;
+
+defineRoute({
+    endpoint: 'GET /api/household/intake',
+    authorize: 'authenticated',
+    envelope: null,
+    returns: INTAKE_STATE_RETURNS,
+    orderedView: INTAKE_STATE_VIEW,
+    financeView: { records: [{ key: 'IntakeState', id: 'process.id', model: 'OrgMembershipProcess' }] },
+});
+
+defineRoute({
+    endpoint: 'GET /api/membership',
+    authorize: 'authenticated',
+    envelope: null,
+    returns: INTAKE_STATE_RETURNS,
+    orderedView: INTAKE_STATE_VIEW,
+    financeView: { records: [{ key: 'IntakeState', id: 'process.id', model: 'OrgMembershipProcess' }] },
 });
 
 // A program lead's overlapping-visit conflicts. Any session is admitted and

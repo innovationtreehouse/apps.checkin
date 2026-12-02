@@ -212,6 +212,7 @@ model Person {
   intakeNoteAcks      OrgMembershipProcess[]       @relation("IntakeNoteReads") @ignore
   zohoSigningRequests OrgMembershipProcess[]       @relation("ZohoSigner")
   agreementVersionsAdopted AgreementDocumentVersion[] @relation("AgreementVersionAdopter")
+  agreementMinimumChanges  AgreementMinimumChange[]   @relation("AgreementMinimumChanger")
   corporationLeads    CorporationLead[]
   corporationMembers  CorporationMember[]
   programVolunteers   ProgramVolunteer[]
@@ -592,8 +593,8 @@ model OrgMembershipProcess {
   /// @sensitivity:internal
   agreementSha256       String?
   /// How this row's signature was or will be made: ZOHO or MOCK from when its
-  /// request is created, BOARD_RECORDED once the Board records it. Null with
-  /// neither.
+  /// request is created, BOARD_RECORDED once the Board records it, GRANDFATHERED
+  /// for a row the grandfather migration created with no request. Null with none.
   /// @sensitivity:internal
   signatureSource       AgreementSignatureSource?
   /// When the check was marked started outside, which puts this review in the
@@ -727,6 +728,32 @@ model AgreementDocumentVersion {
 
   @@unique([document, version])
   @@index([adoptedById])
+}
+
+/// A Board change to an agreement's minimum version without adopting a new file.
+/// Insert-only. The minimum in force is whichever is later: the newest change or
+/// the current version's adoption.
+model AgreementMinimumChange {
+  /// @sensitivity:public
+  id             Int                    @id @default(autoincrement())
+  /// @sensitivity:public
+  document       AgreementDocument
+  /// @sensitivity:public
+  minimumVersion Int
+  /// Membership only: when households re-sign, chosen when this change raised the minimum.
+  /// @sensitivity:internal
+  resignTiming   AgreementResignTiming?
+  /// @sensitivity:public
+  changedAt      DateTime               @default(now())
+  /// @sensitivity:internal
+  changedById    Int
+  changedBy      Person                 @relation("AgreementMinimumChanger", fields: [changedById], references: [id], onDelete: Restrict)
+  /// The Board's note on why the minimum changed.
+  /// @sensitivity:internal
+  note           String?
+
+  @@index([document, changedAt])
+  @@index([changedById])
 }
 
 enum AgreementDocument {
@@ -2448,4 +2475,63 @@ model ProblemDismissal {
   dismissedAt   DateTime @default(now())
 
   @@unique([library, step, itemId, failedAt])
+}
+
+/// How a decision-or-money email's send stands (lib/emailOutbox.ts).
+enum EmailOutboxStatus {
+  PENDING
+  SENT
+  FAILED
+  UNCONFIRMED
+  DISMISSED
+}
+
+/// One decision-or-money email, rendered when it was owed. A failed or unconfirmed row is a stuck item on
+/// the Problems list until a person retries or dismisses it; Retry resends the stored copy under the same
+/// idempotency key.
+model EmailOutbox {
+  /// @sensitivity:internal
+  id                Int               @id @default(autoincrement())
+  /// @sensitivity:internal
+  templateKey       String            @map("template_key")
+  /// Empty while the role list in `list` is unset; Retry reads the list's address again.
+  /// @sensitivity:pii
+  recipient         String
+  /// @sensitivity:internal
+  list              String?
+  /// @sensitivity:personal
+  subject           String
+  /// @sensitivity:personal
+  html              String
+  /// Extra message headers, as { name: value }, e.g. Auto-Submitted on a reply to mailed receipts.
+  /// @sensitivity:internal
+  headers           Json?
+  /// The Problems list's name for the email, e.g. "Payment-open email to the Smith household leads".
+  /// @sensitivity:personal
+  about             String
+  /// Sent as Resend's Idempotency-Key header, the same on every try.
+  /// @sensitivity:internal
+  idempotencyKey    String            @unique @map("idempotency_key")
+  /// @sensitivity:internal
+  status            EmailOutboxStatus @default(PENDING)
+  /// @sensitivity:internal
+  attempts          Int               @default(0)
+  /// Set while a send is out; a PENDING row claimed 15 minutes ago with no answer is unconfirmed.
+  /// @sensitivity:internal
+  claimedAt         DateTime?         @map("claimed_at")
+  /// @sensitivity:internal
+  firstFailedAt     DateTime?         @map("first_failed_at")
+  /// @sensitivity:internal
+  failureReason     String?           @map("failure_reason")
+  /// @sensitivity:internal
+  providerMessageId String?           @map("provider_message_id")
+  /// @sensitivity:internal
+  sentAt            DateTime?         @map("sent_at")
+  /// @sensitivity:internal
+  dismissedAt       DateTime?         @map("dismissed_at")
+  /// @sensitivity:internal
+  createdAt         DateTime          @default(now()) @map("created_at")
+
+  @@index([status, claimedAt])
+  @@map("email_outbox")
 }

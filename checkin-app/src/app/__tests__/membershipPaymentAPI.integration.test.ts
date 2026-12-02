@@ -316,7 +316,11 @@ describe('Membership payment API', () => {
 
         const auditRows = await prisma.auditLog.count({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: p.id } });
         expect(auditRows).toBe(1);
-        expect(sendEmail as jest.Mock).toHaveBeenCalledTimes(1);
+        // The welcome email goes through the email outbox.
+        const welcomes = { templateKey: 'membership.welcome', recipient: `concurrent-${TAG}@example.com` };
+        expect(await prisma.emailOutbox.count({ where: { ...welcomes, status: 'SENT' } })).toBe(1);
+        expect(await prisma.emailOutbox.count({ where: welcomes })).toBe(1);
+        await prisma.emailOutbox.deleteMany({ where: welcomes });
 
         const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: p.id } });
         expect(proc?.status).toBe('ACTIVE');

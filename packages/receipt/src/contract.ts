@@ -344,8 +344,12 @@ export function isNoticeMessageId(messageId: string, mailboxAddress: string): bo
 export interface ReceiptReplies {
   /** The live, sign-in-verified person's email and name, else null. */
   contactOf(personId: number): Promise<{ email: string; name: string } | null>;
-  /** Sends one acknowledgement; false when it was not delivered. */
-  send(ack: MailAcknowledgement): Promise<boolean>;
+  /**
+   * Hands one acknowledgement to the host's email outbox, which sends it and lists a failed send as
+   * stuck. A second hand-over under the same `idempotencyKey` writes nothing. Rejects when it could
+   * not be handed over.
+   */
+  post(ack: MailAcknowledgement, idempotencyKey: string): Promise<void>;
 }
 
 /** A receipt outcome its uploader, and the person reimbursed when different, are each emailed once. */
@@ -360,8 +364,12 @@ export interface OutcomeNotice {
 
 /** The host's mail out, for purchase outcomes. */
 export interface OutcomeMail {
-  /** Sends one notice to one recipient; false when it was not delivered. */
-  send(notice: OutcomeNotice, to: "uploader" | "reimbursee"): Promise<boolean>;
+  /**
+   * Hands one notice for one recipient to the host's email outbox, which sends it and lists a
+   * failed send as stuck. A second hand-over under the same `idempotencyKey` writes nothing.
+   * Rejects when it could not be handed over.
+   */
+  post(notice: OutcomeNotice, to: "uploader" | "reimbursee", idempotencyKey: string): Promise<void>;
 }
 
 /** Finance alerts the host binds. */

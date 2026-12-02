@@ -1,0 +1,342 @@
+import { randomUUID } from "node:crypto";
+import { ServiceError, type StuckItem } from "@checkin/component-kit";
+import type { Prisma } from "@/generated/prisma/client";
+import type { DbClient, TxClient } from "@/lib/db-client";
+import { deliverEmail, type Delivery } from "@/lib/emailTransport";
+import { renderTemplated } from "@/lib/email-templates/send";
+import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
+import { householdLeadAddresses, isEmailList, listAddress, listLabel, type EmailList } from "@/lib/emailRecipients";
+import { logger } from "@/lib/logger";
+import prisma from "@/lib/prisma";
+
+/**
+ * The email outbox: every decision-or-money email is a row, written with the decision and sent
+ * after it commits under a stable Resend Idempotency-Key. A send that fails, or has no answer
+ * after 15 minutes, is a stuck item on the Problems list until a person retries or dismisses it.
+ * Nothing resends a failed or unconfirmed row on its own.
+ */
+
+/** The Problems list's name for the outbox. */
+export const OUTBOX_LIBRARY = "email outbox";
+export const FAILED_STEP = "failed email";
+export const UNCONFIRMED_STEP = "unconfirmed email";
+
+/** A claimed send with no answer this long is unconfirmed. */
+export const UNCONFIRMED_AFTER_MS = 15 * 60 * 1000;
+/** Resend keeps an idempotency key this long; past it, a resend may deliver a second copy. */
+export const DECIDE_AFTER_MS = 24 * 60 * 60 * 1000;
+
+const NO_ANSWER = "No answer from the mail provider within 15 minutes; it may or may not have been delivered";
+const IN_FLIGHT = "The mail provider was still processing an earlier try";
+const DECIDE = "Over a day old: Retry may deliver a second copy, so decide whether it should still go";
+
+/** The Problems list's name for each outbox email. */
+const LABELS: Partial<Record<TemplateKey, string>> = {
+    "membership.reviewNeeded": "Check-review-needed email",
+    "membership.paymentOpen": "Payment-open email",
+    "membership.paymentOpenExistingCheck": "Payment-open (check on file) email",
+    "membership.welcome": "Welcome email",
+    "membership.renewed": "Renewal thank-you email",
+    "board.paidReject": "Paid-application-blocked email",
+    "board.bgSettleStuck": "Stuck-background-check-step email",
+    "board.checkRejected": "Check-rejected email",
+    "board.paymentException": "Payment-problem email",
+    "board.pendingDigest": "Unpaid-enrollment digest",
+    "board.unpaidClaims": "Unpaid-claims email",
+    "board.programAgeMisfit": "Program-age-misfit email",
+    "board.youthHouseholdLead": "Under-18-lead email",
+    "board.notRenewing": "Not-renewing email",
+    "receipt.rejected": "Receipt-rejected email",
+    "expense.lineRejected": "Expense-line-rejected email",
+    "expense.reimbursementComplete": "Reimbursement-complete email",
+    "receipt.mailRefused": "Mailed-receipt refusal email",
+    "receipt.mailReplySender": "Mailed-receipt acknowledgement",
+    "receipt.mailReplyCredited": "Mailed-receipt acknowledgement",
+};
+
+const label = (key: TemplateKey): string => LABELS[key] ?? `"${key}" email`;
+
+/** A stuck row: failed, unconfirmed, or a send claimed `UNCONFIRMED_AFTER_MS` ago with no answer. */
+function stuckWhere(now: Date): Prisma.EmailOutboxWhereInput {
+    return {
+        OR: [
+            { status: { in: ["FAILED", "UNCONFIRMED"] } },
+            { status: "PENDING", claimedAt: { lt: new Date(now.getTime() - UNCONFIRMED_AFTER_MS) } },
+        ],
+    };
+}
+
+/** When a send claimed at `claimedAt` became unconfirmed. */
+const unconfirmedAt = (claimedAt: Date): Date => new Date(claimedAt.getTime() + UNCONFIRMED_AFTER_MS);
+
+type Row = { recipient: string; subject: string; html: string; headers: Prisma.JsonValue; idempotencyKey: string; firstFailedAt: Date | null };
+
+/** The stored headers as the transport takes them; anything not a string map is sent without. */
+function headersOf(stored: Prisma.JsonValue): Record<string, string> | undefined {
+    if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return undefined;
+    const entries = Object.entries(stored).filter((e): e is [string, string] => typeof e[1] === "string");
+    return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+/**
+ * Renders the email `key` for `to` and writes it to the outbox through `db`, so in the caller's
+ * transaction it commits or rolls back with the decision. Send it with `deliverOutbox` after commit.
+ * `about` names it on the Problems list.
+ */
+export async function enqueueTemplated<K extends TemplateKey>(db: DbClient, key: K, to: string, ctx: TemplateCtx<K>, about: string): Promise<number> {
+    return writeRow(db, key, ctx, { recipient: to, about });
+}
+
+async function writeRow<K extends TemplateKey>(
+    db: DbClient,
+    key: K,
+    ctx: TemplateCtx<K>,
+    fields: Pick<Prisma.EmailOutboxUncheckedCreateInput, "recipient" | "about" | "list" | "status" | "firstFailedAt" | "failureReason">,
+): Promise<number> {
+    const { subject, html } = await renderTemplated(db, key, ctx);
+    const row = await db.emailOutbox.create({
+        data: { templateKey: key, subject, html, idempotencyKey: `outbox-${randomUUID()}`, ...fields },
+        select: { id: true },
+    });
+    return row.id;
+}
+
+/**
+ * Writes the email `key` to a role list through `db`. While the list is unset the row is written
+ * failed, so it is a stuck item; its Retry reads the address again.
+ */
+export async function enqueueToList<K extends TemplateKey>(db: DbClient, list: EmailList, key: K, ctx: TemplateCtx<K>): Promise<number> {
+    const to = await listAddress(list, db);
+    const about = `${label(key)} to the ${listLabel(list)}`;
+    if (to) return writeRow(db, key, ctx, { recipient: to, about, list });
+    return writeRow(db, key, ctx, {
+        recipient: "", about, list,
+        status: "FAILED", firstFailedAt: new Date(), failureReason: `The ${listLabel(list)} is not set (Settings → Email)`,
+    });
+}
+
+/** Writes the email `key` once per lead of the household through `db`. */
+export async function enqueueToHouseholdLeads<K extends TemplateKey>(db: DbClient, householdId: number, key: K, ctx: TemplateCtx<K>): Promise<number[]> {
+    const [addresses, household] = await Promise.all([
+        householdLeadAddresses(householdId, db),
+        db.household.findUnique({ where: { id: householdId }, select: { name: true } }),
+    ]);
+    const about = `${label(key)} to the ${household?.name ?? `#${householdId}`} household leads`;
+    const ids: number[] = [];
+    for (const to of addresses) ids.push(await enqueueTemplated(db, key, to, ctx, about));
+    return ids;
+}
+
+/** Records what the provider said to the send claimed at `claim`. */
+async function record(id: number, row: Row, claim: Date, delivery: Delivery): Promise<void> {
+    switch (delivery.outcome) {
+        case "sent":
+            // A late answer still records the truth, whatever the row was marked meanwhile.
+            await prisma.emailOutbox.update({
+                where: { id },
+                data: { status: "SENT", sentAt: new Date(), providerMessageId: delivery.messageId, claimedAt: null, failureReason: null },
+            });
+            return;
+        case "in_flight":
+            await prisma.emailOutbox.updateMany({
+                where: { id, claimedAt: claim },
+                data: { status: "UNCONFIRMED", claimedAt: null, failureReason: IN_FLIGHT, firstFailedAt: row.firstFailedAt ?? new Date() },
+            });
+            return;
+        case "body_mismatch":
+            logger.error(`[email outbox] Resend refused row ${id}: its idempotency key was reused with a different body`);
+        // falls through: the row is stuck as failed
+        case "failed":
+            await prisma.emailOutbox.updateMany({
+                where: { id, claimedAt: claim },
+                data: { status: "FAILED", claimedAt: null, failureReason: delivery.reason, firstFailedAt: row.firstFailedAt ?? new Date() },
+            });
+    }
+}
+
+/** Claims the row where `where` still matches it, sends it, and records the answer; null when another send holds it. */
+async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput): Promise<Delivery["outcome"] | null> {
+    const claim = new Date();
+    const { count } = await prisma.emailOutbox.updateMany({
+        where: { AND: [{ id }, where] },
+        data: { status: "PENDING", claimedAt: claim, attempts: { increment: 1 } },
+    });
+    if (count === 0) return null;
+    const row = await prisma.emailOutbox.findUniqueOrThrow({
+        where: { id },
+        select: { recipient: true, subject: true, html: true, headers: true, idempotencyKey: true, firstFailedAt: true },
+    });
+    const delivery = await deliverEmail(row.recipient, row.subject, row.html, {
+        headers: headersOf(row.headers),
+        idempotencyKey: row.idempotencyKey,
+        logFailures: false,
+    });
+    await record(id, row, claim, delivery);
+    return delivery.outcome;
+}
+
+/**
+ * Sends each pending, unclaimed row once, in turn, after the transaction that wrote it has committed;
+ * the transport paces them to the provider's rate. A row another send already took is skipped.
+ * Never rejects: a failure is recorded on its row.
+ */
+export async function deliverOutbox(ids: readonly number[]): Promise<void> {
+    for (const id of ids) {
+        try {
+            await claimAndSend(id, { status: "PENDING", claimedAt: null });
+        } catch (err) {
+            logger.error(`[email outbox] could not send row ${id}:`, err);
+        }
+    }
+}
+
+/** What a library hands over from its own database: the email, who it is for, and the key that makes a second hand-over a no-op. */
+export interface KeyedEmail<K extends TemplateKey> {
+    key: K;
+    to: string;
+    ctx: TemplateCtx<K>;
+    /** Follows the email's name on the Problems list, e.g. "to the uploader of receipt r1". */
+    about: string;
+    /** Fixed per email by the library, at most 256 characters; doubles as Resend's Idempotency-Key. */
+    idempotencyKey: string;
+    headers?: Record<string, string>;
+    /** Fixed text after the editable body. */
+    appendix?: string;
+}
+
+/**
+ * Writes an email a library hands over from its own database, then sends it. The library cannot
+ * share the outbox's transaction, so it hands over after its own commit and again until it has
+ * recorded the hand-over; a row already under `idempotencyKey` is kept as it is, so a repeat writes
+ * nothing and sends only a row still pending. Rejects only when the row could not be written.
+ */
+export async function postKeyed<K extends TemplateKey>(email: KeyedEmail<K>): Promise<void> {
+    const { subject, html } = await renderTemplated(prisma, email.key, email.ctx, email.appendix);
+    await prisma.emailOutbox.createMany({
+        data: [{
+            templateKey: email.key,
+            recipient: email.to,
+            about: `${label(email.key)} ${email.about}`,
+            subject,
+            html,
+            ...(email.headers && { headers: email.headers }),
+            idempotencyKey: email.idempotencyKey,
+        }],
+        skipDuplicates: true,
+    });
+    const row = await prisma.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey: email.idempotencyKey }, select: { id: true } });
+    await deliverOutbox([row.id]);
+}
+
+/** Writes the email `key` to a role list and sends it. Never rejects. */
+export async function emailListDecision<K extends TemplateKey>(list: EmailList, key: K, ctx: TemplateCtx<K>): Promise<void> {
+    try {
+        await deliverOutbox([await enqueueToList(prisma, list, key, ctx)]);
+    } catch (err) {
+        logger.error(`[email outbox] could not write ${key} to the ${list} list:`, err);
+    }
+}
+
+/** Writes the email `key` for each lead of the household and sends them. Never rejects. */
+export async function emailHouseholdLeadsDecision<K extends TemplateKey>(householdId: number, key: K, ctx: TemplateCtx<K>): Promise<void> {
+    try {
+        await deliverOutbox(await enqueueToHouseholdLeads(prisma, householdId, key, ctx));
+    } catch (err) {
+        logger.error(`[email outbox] could not write ${key} for household ${householdId}:`, err);
+    }
+}
+
+/**
+ * The scheduled pass: marks each send claimed `UNCONFIRMED_AFTER_MS` ago with no answer as
+ * unconfirmed, then sends the pending rows no after-commit send took. It never resends a failed
+ * or unconfirmed row.
+ */
+export async function sweepEmailOutbox(now = new Date()): Promise<{ unconfirmed: number; sent: number; failed: number }> {
+    const stale = await prisma.emailOutbox.findMany({
+        where: { status: "PENDING", claimedAt: { lt: new Date(now.getTime() - UNCONFIRMED_AFTER_MS) } },
+        select: { id: true, claimedAt: true, firstFailedAt: true },
+    });
+    let unconfirmed = 0;
+    for (const row of stale) {
+        if (!row.claimedAt) continue;
+        const { count } = await prisma.emailOutbox.updateMany({
+            where: { id: row.id, status: "PENDING", claimedAt: row.claimedAt },
+            data: { status: "UNCONFIRMED", claimedAt: null, failureReason: NO_ANSWER, firstFailedAt: row.firstFailedAt ?? unconfirmedAt(row.claimedAt) },
+        });
+        unconfirmed += count;
+    }
+
+    const missed = await prisma.emailOutbox.findMany({ where: { status: "PENDING", claimedAt: null }, select: { id: true }, orderBy: { id: "asc" } });
+    await deliverOutbox(missed.map((r) => r.id));
+    const outcomes = await prisma.emailOutbox.findMany({ where: { id: { in: missed.map((r) => r.id) } }, select: { status: true } });
+    return {
+        unconfirmed,
+        sent: outcomes.filter((o) => o.status === "SENT").length,
+        failed: outcomes.filter((o) => o.status !== "SENT").length,
+    };
+}
+
+/** A stuck item with the line the Problems page shows under it. */
+export interface OutboxStuckItem extends StuckItem {
+    detail: string;
+}
+
+/** Every failed or unconfirmed email, timed by its first failure, with what it is and why it is stuck. */
+export async function outboxStuckItems(now = new Date()): Promise<OutboxStuckItem[]> {
+    const rows = await prisma.emailOutbox.findMany({
+        where: stuckWhere(now),
+        select: { id: true, status: true, about: true, failureReason: true, firstFailedAt: true, claimedAt: true, createdAt: true },
+        orderBy: { id: "asc" },
+    });
+    return rows.flatMap((r) => {
+        const failedAt = r.firstFailedAt ?? (r.claimedAt ? unconfirmedAt(r.claimedAt) : null);
+        if (!failedAt) return [];
+        const failed = r.status === "FAILED";
+        const reason = r.status === "PENDING" ? NO_ANSWER : r.failureReason ?? NO_ANSWER;
+        const old = now.getTime() - r.createdAt.getTime() > DECIDE_AFTER_MS;
+        return [{
+            id: String(r.id),
+            step: failed ? FAILED_STEP : UNCONFIRMED_STEP,
+            href: null,
+            failedAt,
+            detail: [r.about, reason, ...(old ? [DECIDE] : [])].join(". "),
+        }];
+    });
+}
+
+const rowId = (id: string): number => {
+    const n = Number(id);
+    if (!Number.isSafeInteger(n) || n <= 0) throw new ServiceError(404, "No such email on the Problems list");
+    return n;
+};
+
+const isOutboxStep = (step: string): boolean => step === FAILED_STEP || step === UNCONFIRMED_STEP;
+
+/**
+ * Resends one stuck email once, the stored copy under its own idempotency key; past a day that may
+ * deliver a second copy, which the Problems list warns of. 404 when it is not stuck, 409 when the
+ * send fails again or is still unanswered, or its list is still unset.
+ */
+export async function retryOutboxEmail({ id, step }: { id: string; step: string }, now = new Date()): Promise<void> {
+    if (!isOutboxStep(step)) throw new ServiceError(404, "No such email on the Problems list");
+    const outboxId = rowId(id);
+    const row = await prisma.emailOutbox.findFirst({ where: { AND: [{ id: outboxId }, stuckWhere(now)] }, select: { recipient: true, list: true } });
+    if (!row) throw new ServiceError(404, "No such email on the Problems list");
+    if (!row.recipient) {
+        const to = row.list && isEmailList(row.list) ? await listAddress(row.list) : null;
+        if (!to) throw new ServiceError(409, "The list this email is for is still not set");
+        await prisma.emailOutbox.update({ where: { id: outboxId }, data: { recipient: to } });
+    }
+    const outcome = await claimAndSend(outboxId, stuckWhere(now));
+    if (outcome === null) throw new ServiceError(404, "No such email on the Problems list");
+    if (outcome !== "sent") throw new ServiceError(409, "The email did not send; it stays on the Problems list");
+}
+
+/** Marks one stuck email dismissed, in the transaction that records the dismissal. */
+export async function dismissOutboxEmail(tx: TxClient, { id, step }: { id: string; step: string }, now = new Date()): Promise<void> {
+    if (!isOutboxStep(step)) return;
+    await tx.emailOutbox.updateMany({
+        where: { AND: [{ id: rowId(id) }, stuckWhere(now)] },
+        data: { status: "DISMISSED", dismissedAt: now, claimedAt: null },
+    });
+}

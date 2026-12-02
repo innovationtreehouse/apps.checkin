@@ -92,6 +92,7 @@ const DISPOSITIONS: Record<string, string> = {
     'PersonMerge.toId': 'repointed (RESTRICT) — an earlier merge\'s archive row naming this record as ITS survivor. Repointed, not chained: the archive answers "where is this person now", and RESTRICT means a row left here would block the delete.',
     'PersonRole.grantedById': 'repointed (SET NULL) — swept AFTER the holder pass, so a granter stamp on a row the dedupe just deleted is not counted as moved.',
     'AgreementDocumentVersion.adoptedById': 'repointed (RESTRICT) — step 5 updateMany. Which Board member adopted a version is an audit fact, and a row left behind would block the delete.',
+    'AgreementMinimumChange.changedById': 'repointed (RESTRICT) — step 5 updateMany. Which Board member changed a minimum is an audit fact, and a row left behind would block the delete.',
     'BudgetOwner.ownerId': 'repointed (RESTRICT) — step 5 updateMany. The bucket owner approves its lines; the same human keeps approving as the survivor.',
     'Program.leadMentorId': 'repointed (SET NULL) — step 5 updateMany.',
     'ProgramInstance.leadMentorId': 'repointed (SET NULL) — step 5 updateMany, same as Program.leadMentorId (the offering-tier lead of a run follows the survivor).',

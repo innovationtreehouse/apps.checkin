@@ -127,9 +127,10 @@ re-checks the field list against `main`.
 
 - **No migration.** `@map` keeps every column. Each library's generated
   classifications change by a rename at the same tier, which is not a re-tier.
-- **Stored workflow-event payloads keep the key `ownerId`**
-  (`payload: { ownerId, viaCommentRule }`). Rows already written carry it, and
-  renaming it means every reader has to accept both keys for good.
+- **New workflow-event payloads use the key `budgetOwnerId`**
+  (`payload: { budgetOwnerId, viaCommentRule }`), by owner ruling. Rows already
+  written in dev and local carry `ownerId`; no code reads the key back, and
+  production holds no finance data. A future reader accepts both keys.
 - **UI copy is not in scope.** Labels such as "Owner" on the comment-rules page
   belong to the UI-copy naming work.
 - **Release order.** One release each. A library's routes and pages ship in one

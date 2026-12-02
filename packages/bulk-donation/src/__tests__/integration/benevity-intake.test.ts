@@ -190,7 +190,7 @@ describeDb("comment rules apply at upload", () => {
     expect(t4.budgetOwnerAssignedByUserId).toBe(1);
     const rule = await db.transactionCommentRule.findFirstOrThrow({ where: { orgId, comment: "Robotics team" } });
     const evt = await db.workflowEvent.findFirstOrThrow({ where: { orgId, eventType: "OWNER_ASSIGNED", entityId: String(t4.id) } });
-    expect(JSON.parse(evt.payload!)).toEqual({ ownerId: 201, viaCommentRule: true, commentRuleId: rule.id });
+    expect(JSON.parse(evt.payload!)).toEqual({ budgetOwnerId: 201, viaCommentRule: true, commentRuleId: rule.id });
   });
 
   it("a rule pointing at an archived owner leaves the gift unassigned", async () => {

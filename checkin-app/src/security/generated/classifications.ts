@@ -143,6 +143,15 @@ export const classifications = {
         adoptedById: 'internal',
         note: 'internal',
     },
+    AgreementMinimumChange: {
+        id: 'public',
+        document: 'public',
+        minimumVersion: 'public',
+        resignTiming: 'internal',
+        changedAt: 'public',
+        changedById: 'internal',
+        note: 'internal',
+    },
     MembershipYearVariant: {
         membershipYear: 'public',
         shopifyVariantId: 'internal',
@@ -663,6 +672,26 @@ export const classifications = {
         dismissedById: 'internal',
         dismissedAt: 'internal',
     },
+    EmailOutbox: {
+        id: 'internal',
+        templateKey: 'internal',
+        recipient: 'pii',
+        list: 'internal',
+        subject: 'personal',
+        html: 'personal',
+        headers: 'internal',
+        about: 'personal',
+        idempotencyKey: 'internal',
+        status: 'internal',
+        attempts: 'internal',
+        claimedAt: 'internal',
+        firstFailedAt: 'internal',
+        failureReason: 'internal',
+        providerMessageId: 'internal',
+        sentAt: 'internal',
+        dismissedAt: 'internal',
+        createdAt: 'internal',
+    },
 } as const;
 
 export const relations = {
@@ -677,6 +706,7 @@ export const relations = {
         personBgProcesses: { model: 'OrgMembershipProcess', isList: true },
         zohoSigningRequests: { model: 'OrgMembershipProcess', isList: true },
         agreementVersionsAdopted: { model: 'AgreementDocumentVersion', isList: true },
+        agreementMinimumChanges: { model: 'AgreementMinimumChange', isList: true },
         corporationLeads: { model: 'CorporationLead', isList: true },
         corporationMembers: { model: 'CorporationMember', isList: true },
         programVolunteers: { model: 'ProgramVolunteer', isList: true },
@@ -742,6 +772,9 @@ export const relations = {
     },
     AgreementDocumentVersion: {
         adoptedBy: { model: 'Person', isList: false },
+    },
+    AgreementMinimumChange: {
+        changedBy: { model: 'Person', isList: false },
     },
     MembershipYearVariant: {
     },
@@ -913,6 +946,8 @@ export const relations = {
     QuickBooksPostingQueue: {
     },
     ProblemDismissal: {
+    },
+    EmailOutbox: {
     },
 } as const;
 

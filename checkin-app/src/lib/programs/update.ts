@@ -8,7 +8,7 @@ import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { validateProgramAgeBounds, isLeaderAgeEligible, checkProgramAge } from "@/lib/programAge";
 import { recordSelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { emailList } from "@/lib/emailRecipients";
+import { emailListDecision } from "@/lib/emailOutbox";
 import { config } from "@/lib/config";
 import { parseDateOnly } from "@/lib/time";
 import { orgToday } from "@/lib/appSettings";
@@ -535,7 +535,7 @@ function decisionInputsDrifted(read: Program, locked: Program): boolean {
 // A start-date or age-bound edit can leave enrolled people outside the program's
 // ages (measured at the start date). The Board is told who; enrollments are
 // never changed. Only people who fitted before the edit are named, so a re-save
-// doesn't repeat old news.
+// doesn't repeat old news. A failed send is a stuck item on the Problems list.
 async function flagEnrollmentsNoLongerFitting(before: Program, after: Program): Promise<void> {
     if (before.minAge === after.minAge && before.maxAge === after.maxAge && before.startAt.getTime() === after.startAt.getTime()) return;
     const rule = (p: Program) => ({ minAge: p.minAge, maxAge: p.maxAge, asOf: p.startAt });
@@ -549,7 +549,7 @@ async function flagEnrollmentsNoLongerFitting(before: Program, after: Program): 
     });
     if (misfits.length === 0) return;
 
-    await emailList("board", "board.programAgeMisfit", {
+    await emailListDecision("board", "board.programAgeMisfit", {
         programName: after.name,
         count: String(misfits.length),
         people: misfits.map(m => `${m.name ?? "Unnamed"}: ${m.label} (${m.status === "ACTIVE" ? "paid" : m.status === "RESERVED" ? "reserved" : "not paid yet"})`).join("\n"),

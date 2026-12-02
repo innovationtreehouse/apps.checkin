@@ -31,6 +31,7 @@ jest.mock("@checkin/workflow-mapping", () => ({ stuckItems: jest.fn(), problemNo
 jest.mock("@checkin/local-inventory", () => ({ stuckItems: jest.fn(), retryStuckItem: jest.fn() }));
 jest.mock("@/lib/finance/postingRuns", () => ({ currentPostingWarnings: jest.fn() }));
 jest.mock("@/lib/membership/positionCheck", () => ({ checkEmailStuckItems: jest.fn(), retryCheckEmail: jest.fn() }));
+jest.mock("@/lib/emailOutbox", () => ({ OUTBOX_LIBRARY: "email outbox", outboxStuckItems: jest.fn(), retryOutboxEmail: jest.fn(), dismissOutboxEmail: jest.fn() }));
 jest.mock("@/lib/shopifyRead/client", () => ({ scheduledReadState: jest.fn(), unpaidPayoutsPastRereadWindow: jest.fn(), PAYOUT_REREAD_WINDOW_DAYS: 30 }));
 jest.mock("@/lib/appSettings", () => ({ resolveDisplayTimezone: jest.fn(), orgToday: jest.fn() }));
 
@@ -41,6 +42,7 @@ const mapping = jest.requireMock<{ stuckItems: jest.Mock; problemNotices: jest.M
 const inventory = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/local-inventory");
 const { currentPostingWarnings } = jest.requireMock<{ currentPostingWarnings: jest.Mock }>("@/lib/finance/postingRuns");
 const positionCheck = jest.requireMock<{ checkEmailStuckItems: jest.Mock; retryCheckEmail: jest.Mock }>("@/lib/membership/positionCheck");
+const outbox = jest.requireMock<{ outboxStuckItems: jest.Mock; retryOutboxEmail: jest.Mock; dismissOutboxEmail: jest.Mock }>("@/lib/emailOutbox");
 const { scheduledReadState, unpaidPayoutsPastRereadWindow } = jest.requireMock<{ scheduledReadState: jest.Mock; unpaidPayoutsPastRereadWindow: jest.Mock }>("@/lib/shopifyRead/client");
 const { resolveDisplayTimezone, orgToday } = jest.requireMock<{ resolveDisplayTimezone: jest.Mock; orgToday: jest.Mock }>("@/lib/appSettings");
 
@@ -48,6 +50,7 @@ const NOW = new Date("2026-11-08T08:00:00Z");
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3600_000);
 const findSettings = jest.fn();
 const countEmailFailures = jest.fn();
+const findAgreementFileFailures = jest.fn();
 const findPreviousRun = jest.fn();
 const firstRuns = jest.fn();
 type Dismissal = { library: string; step: string; itemId: string; failedAt: Date; dismissedById: number };
@@ -73,6 +76,8 @@ beforeEach(() => {
     mapping.problemNotices.mockResolvedValue([]);
     prisma.boardSettings.findUnique = findSettings;
     prisma.integrationErrorLog.count = countEmailFailures;
+    prisma.integrationErrorLog.findMany = findAgreementFileFailures;
+    findAgreementFileFailures.mockResolvedValue([]);
     prisma.cronRunLog.findFirst = findPreviousRun;
     prisma.cronRunLog.groupBy = firstRuns;
     findPreviousRun.mockResolvedValue(null);
@@ -89,6 +94,7 @@ beforeEach(() => {
     jest.mocked(sendTemplated).mockResolvedValue(true);
     currentPostingWarnings.mockResolvedValue([]);
     positionCheck.checkEmailStuckItems.mockResolvedValue([]);
+    outbox.outboxStuckItems.mockResolvedValue([]);
     scheduledReadState.mockResolvedValue(null);
     unpaidPayoutsPastRereadWindow.mockResolvedValue([]);
     resolveDisplayTimezone.mockResolvedValue("America/Chicago");
@@ -106,6 +112,13 @@ describe("retryProblem", () => {
         await retryProblem({ library: "background check", step: "check email", id: "7" }, BY);
 
         expect(positionCheck.retryCheckEmail).toHaveBeenCalledWith({ id: "7", step: "check email" }, BY);
+    });
+
+    it("resends a stuck email through the outbox, with no library database configured", async () => {
+        for (const name of LIBRARY_DB_VARS) delete process.env[name];
+        await retryProblem({ library: "email outbox", step: "failed email", id: "12" }, BY);
+
+        expect(outbox.retryOutboxEmail).toHaveBeenCalledWith({ id: "12", step: "failed email" });
     });
 
     it("hands the expense library the person who pressed Retry", async () => {
@@ -221,6 +234,16 @@ describe("dismissProblem", () => {
         expect((await getProblems()).items).toEqual([]);
     });
 
+    it("marks a dismissed outbox email dismissed in the dismissal's transaction, and lists its detail line", async () => {
+        const item = { id: "12", step: "failed email", href: null, failedAt: hoursAgo(30), detail: "Welcome email to the Smith household leads. Invalid `to` field" };
+        outbox.outboxStuckItems.mockResolvedValue([item]);
+        expect((await getProblems()).items).toEqual([{ ...item, library: "email outbox" }]);
+
+        await dismissProblem({ library: "email outbox", step: "failed email", id: "12" }, BY);
+        expect(outbox.dismissOutboxEmail).toHaveBeenCalledWith(tx, { step: "failed email", id: "12" });
+        expect(dismissals).toEqual([{ library: "email outbox", step: "failed email", itemId: "12", failedAt: hoursAgo(30), dismissedById: 5 }]);
+    });
+
     it("answers 404 with no audit row when a concurrent press dismissed it first", async () => {
         expense.stuckItems.mockResolvedValue(stuck(hoursAgo(30)));
         findDismissals.mockResolvedValueOnce([]);
@@ -293,6 +316,17 @@ describe("getProblems", () => {
         expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: "email", timestamp: { gt: hoursAgo(24), lte: NOW } } });
         expect(notices).toEqual([{ text: "Emails failed to send: 1 in the last day", href: "/system-status/links" }]);
         expect(JSON.stringify(notices)).not.toMatch(/@|subject/i);
+    });
+
+    it("names each agreement file that failed the nightly check, linking to System status", async () => {
+        findAgreementFileFailures.mockResolvedValue([
+            { context: { document: "MEMBERSHIP", version: 8, s3Key: "agreements/membership/8.pdf", problem: "changed", detail: "no longer matches" } },
+        ]);
+
+        const { notices } = await getProblems(NOW);
+
+        expect(findAgreementFileFailures).toHaveBeenCalledWith(expect.objectContaining({ where: { source: "agreement-file", resolvedAt: null } }));
+        expect(notices).toEqual([{ text: "Membership agreement version 8 failed the nightly file check: the file has changed", href: "/system-status" }]);
     });
 
     it("names email as unread when its failures cannot be counted", async () => {

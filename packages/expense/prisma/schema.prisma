@@ -458,23 +458,25 @@ model ExpenseOutcomeNotice {
   // expense_line_rejected | reimbursement_complete
   /// @sensitivity:internal
   event            String
-  // Set before sending, so a send is never repeated; cleared only after a send that reported failure.
+  // Set only by a send made outside the email outbox; a row with it set and unfinished is never handed over.
   /// @sensitivity:internal
   claimedAt        DateTime? @map("claimed_at")
+  // Read and written by nothing; the outbox key stands in for a per-copy stamp.
   /// @sensitivity:internal
   uploaderSentAt   DateTime? @map("uploader_sent_at")
+  // Read and written by nothing.
   /// @sensitivity:internal
   reimburseeSentAt DateTime? @map("reimbursee_sent_at")
-  // Set once every owed copy is sent, or at creation when nothing is owed.
+  // Set once every owed copy is handed to the email outbox, or at creation when nothing is owed.
   /// @sensitivity:internal
   doneAt           DateTime? @map("done_at")
   // Read and written by nothing.
   /// @sensitivity:internal
   attempts         Int       @default(0)
-  // When a send first failed; set while null. A failed notice is stuck until a person retries it.
+  // Set only by a send made outside the email outbox; a row with it set is never handed over.
   /// @sensitivity:internal
   firstFailedAt    DateTime? @map("first_failed_at")
-  // The latest failure's error text.
+  // Read and written by nothing.
   /// @sensitivity:internal
   failureReason    String?   @map("failure_reason")
   /// @sensitivity:internal

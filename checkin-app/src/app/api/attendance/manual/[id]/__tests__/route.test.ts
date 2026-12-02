@@ -465,26 +465,24 @@ describe("household-lead correction of a member's visit", () => {
         }
     });
 
-    // A sysadmin who is NOT a household lead, correcting a visit
-    // in their own household. canManage is true via the sysadmin override in
-    // householdLeadship, so led_households resolves and the times ship — even
-    // though no householdLead claim rides the session. The roster agrees with the
-    // write authz here.
-    it("keeps the times for a sysadmin who is not a household lead", async () => {
+    // A sysadmin has no lead rights in their own household: the write may land,
+    // but led_households does not resolve, so the times stay stripped.
+    it("strips the times for a sysadmin who is not a household lead", async () => {
         personFindUnique.mockResolvedValue({ isKeyholder: false, householdId: HOUSEHOLD_ID, isHouseholdLead: false, isSysadmin: true });
-        personFindMany.mockResolvedValue([{ id: OWN_ID }, { id: MEMBER_ID }]);
 
         const res = await PATCH(req("PATCH", { arrivedAt: "2026-07-20T14:05:00Z" }), ctx as never);
         expect(res.status).toBe(200);
         const { visit } = await res.json();
-        expect(visit.arrivedAt).toBe("2026-07-20T14:05:00.000Z");
+
+        expect(visit).not.toHaveProperty("arrivedAt");
+        expect(visit).not.toHaveProperty("departedAt");
+        expect(visit.personId).toBe(MEMBER_ID);
     });
 
-    // The empty-set invariant: led_households is gated on the DB leadership
-    // predicate (householdLeadship → canManage), so a caller the DB credits as
-    // neither a lead nor a sysadmin gets the empty roster and the times must NOT
-    // ship — even where some other signal let the write through.
-    it("strips the times when the DB credits the caller as neither lead nor sysadmin", async () => {
+    // The empty-set invariant: led_households is gated on the DB lead flag, so a
+    // caller the DB does not credit as a lead gets the empty roster and the times
+    // must NOT ship, even where some other signal let the write through.
+    it("strips the times when the DB does not credit the caller as a lead", async () => {
         personFindUnique.mockResolvedValue({ isKeyholder: false, householdId: HOUSEHOLD_ID, isHouseholdLead: false, isSysadmin: false });
 
         const res = await PATCH(req("PATCH", { arrivedAt: "2026-07-20T14:05:00Z" }), ctx as never);

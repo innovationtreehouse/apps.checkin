@@ -356,6 +356,17 @@ describe("membership page", () => {
     expect(screen.queryByRole("button", { name: "Renew" })).not.toBeInTheDocument();
   });
 
+  it("tells a non-lead of a lapsed household with no renewal open that it has lapsed, not that it's active", async () => {
+    setSession({ id: 1 });
+    mockFetchJson({ "/api/membership": state({ membershipStatus: "ACTIVE", membershipLapsed: true, isLead: false }) });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText("Your membership has lapsed")).toBeInTheDocument();
+    expect(screen.getByText("Your household lead can renew it here", { exact: false })).toBeInTheDocument();
+    expect(screen.queryByText("Your household membership is active", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Renew" })).not.toBeInTheDocument();
+  });
+
   it("renders the renewal-pending-background-check state", async () => {
     setSession({ id: 1 });
     mockFetchJson({ "/api/membership": state({ process: { id: 1, kind: "RENEWAL", status: "RENEWAL_PENDING_BG" } }) });
@@ -403,6 +414,51 @@ describe("membership page", () => {
     it("does not say the membership stays active at the signing step", async () => {
       setSession({ id: 1 });
       mockFetchJson({ "/api/membership": revoked("PENDING_EXTERNAL_ACTION") });
+      renderWithProviders(<MembershipPage />);
+
+      expect(await screen.findByText(/paying restores your membership/)).toBeInTheDocument();
+      expect(screen.queryByText(/stays active/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe("an active household past its coverage date with its renewal open", () => {
+    const lapsed = (status: string, overrides: Record<string, unknown> = {}) =>
+      state({ membershipStatus: "ACTIVE", membershipLapsed: true, process: { id: 1, kind: "RENEWAL", status }, ...overrides });
+
+    it("tells the lead the membership has lapsed and that renewing restores it", async () => {
+      setSession({ id: 1 });
+      mockFetchJson({ "/api/membership": lapsed("PENDING_RENEWAL") });
+      renderWithProviders(<MembershipPage />);
+
+      expect(await screen.findByText("Your membership has lapsed")).toBeInTheDocument();
+      expect(screen.getByText(/pay to restore your membership/)).toBeInTheDocument();
+      expect(screen.queryByText("Time to renew")).not.toBeInTheDocument();
+      expect(screen.queryByText(/still an active member/)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Renew now" })).toBeInTheDocument();
+    });
+
+    it("tells a non-lead the membership has lapsed, not that it stays active", async () => {
+      setSession({ id: 2 });
+      mockFetchJson({ "/api/membership": lapsed("PENDING_RENEWAL", { isLead: false }) });
+      renderWithProviders(<MembershipPage />);
+
+      expect(await screen.findByText("Your membership has lapsed")).toBeInTheDocument();
+      expect(screen.getByText(/Once it's confirmed and paid, your membership is restored/)).toBeInTheDocument();
+      expect(screen.queryByText(/stays active/)).not.toBeInTheDocument();
+    });
+
+    it("does not say the membership stays active while the background check is re-confirmed", async () => {
+      setSession({ id: 1 });
+      mockFetchJson({ "/api/membership": lapsed("RENEWAL_PENDING_BG") });
+      renderWithProviders(<MembershipPage />);
+
+      expect(await screen.findByText(/Paying restores your membership/)).toBeInTheDocument();
+      expect(screen.queryByText(/stays active/)).not.toBeInTheDocument();
+    });
+
+    it("does not say the membership stays active at the signing step", async () => {
+      setSession({ id: 1 });
+      mockFetchJson({ "/api/membership": lapsed("PENDING_EXTERNAL_ACTION") });
       renderWithProviders(<MembershipPage />);
 
       expect(await screen.findByText(/paying restores your membership/)).toBeInTheDocument();

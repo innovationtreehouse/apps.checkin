@@ -7,11 +7,13 @@ import { processVisitCheckout } from "@/lib/attendanceTransitions";
 import { type DepartureChange, executePendingCloses, logCloseDepartures } from "@/lib/attendance/close";
 import { LIVE_KEYHOLDER, LIVE_VISIT } from "@/lib/visit/filters";
 import { runPersonAgreementSweep } from "@/lib/membership/personAgreementTriggers";
+import { checkAgreementFiles } from "@/lib/membership/agreementFileCheck";
 import { systemActor } from "@/lib/auditActor";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { lockFacility } from "@/lib/facilityLock";
 import { duringNightlyRun } from "@/lib/attendance/nightlyClose";
 import { sendProblemsDigest } from "@/lib/problems";
+import { sweepEmailOutbox } from "@/lib/emailOutbox";
 import { traceOnCommit } from "@/lib/specTrace";
 import { reportTo } from "@/lib/finishRun";
 import { kindOf } from "@checkin/component-kit";
@@ -193,6 +195,26 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             logger.info(`Nightly cron: opened ${personAgreements.opened} individual membership agreement(s).`);
         }
 
+        // 5. Mark outbox sends with no answer as unconfirmed, and send rows no after-commit send took.
+        // Before the daily Problems email, so it lists what this leaves stuck.
+        let emailOutbox: Awaited<ReturnType<typeof sweepEmailOutbox>> | null = null;
+        try {
+            emailOutbox = await sweepEmailOutbox();
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: the email outbox sweep failed:", err);
+        }
+
+        // 6. Compare every adopted agreement file with its fingerprint. A failing file is a
+        // Problems notice, not a failed run; a check that can't run at all is.
+        let agreementFiles: Awaited<ReturnType<typeof checkAgreementFiles>> | null = null;
+        try {
+            agreementFiles = await checkAgreementFiles();
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: the agreement file check could not run:", err);
+        }
+
         return NextResponse.json({
             success: true,
             // Checkouts and agreement opens this run swallowed. withCron reads it and records the run
@@ -205,7 +227,9 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             },
             postEvents: emailResult,
             adultDobPurged,
-            personAgreements
+            personAgreements,
+            emailOutbox,
+            agreementFiles
         });
     } finally {
         // The daily Problems email goes out even when a step above throws.
