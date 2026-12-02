@@ -1,6 +1,6 @@
 jest.mock("next/navigation", () => jest.requireActual("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => jest.requireActual("@/test-helpers/rtl").authMock());
-jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn() } }));
+jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 
 import { screen, waitFor } from "@testing-library/react";
 import { mockFetchJson, renderWithProviders, setSession, resetRtl, router } from "@/test-helpers/rtl";
