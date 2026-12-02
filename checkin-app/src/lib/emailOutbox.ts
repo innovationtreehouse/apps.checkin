@@ -52,6 +52,15 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "receipt.mailRefused": "Mailed-receipt refusal email",
     "receipt.mailReplySender": "Mailed-receipt acknowledgement",
     "receipt.mailReplyCredited": "Mailed-receipt acknowledgement",
+    "attendance.selfCorrectionFlag": "Attendance-correction flag",
+    "trustedAdult.boardReview": "Trusted-adult-review-waiting email",
+    "trustedAdult.requestInfo": "Trusted-adult more-information email",
+    "trustedAdult.deniedRevoked": "Trusted-adult denied-and-revoked email",
+    "trustedAdult.changeNotApproved": "Trusted-adult change-not-approved email",
+    "trustedAdult.notApproved": "Trusted-adult not-approved email",
+    "trustedAdult.overrideDecided": "Trusted-adult revoked email",
+    "trustedAdult.expiring": "Trusted-adult expiry warning",
+    "trustedAdult.expired": "Trusted-adult expired email",
 };
 
 const label = (key: TemplateKey): string => LABELS[key] ?? `"${key}" email`;

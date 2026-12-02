@@ -29,6 +29,14 @@ jest.mock('@/lib/email', () => ({
     sendEmail: (...a: unknown[]) => sendEmail(...a),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
 }));
+// An outbox send reaches the same mock as a direct send: recipient, subject and html. Like the
+// real transport it never rejects: a false or a rejection answers failed.
+jest.mock('@/lib/emailTransport', () => ({
+    deliverEmail: async (to: string, subject: string, html: string) => {
+        const sent = await Promise.resolve(sendEmail(to, subject, html)).catch(() => false);
+        return sent ? { outcome: 'sent', messageId: null } : { outcome: 'failed', reason: 'mock send failed' };
+    },
+}));
 
 const TAG = 'trustedadult-test';
 const SHARED = 'Grandma may pick up the kids.';
@@ -382,6 +390,7 @@ describe('Trusted Adults service', () => {
         await prisma.trustedAdultReview.update({ where: { id: r.id }, data: { reviewBy: new Date(Date.now() - 86400000) } });
 
         sendEmail.mockRejectedValueOnce(new Error('smtp down'));
+        const started = new Date();
         try {
             const run = await runExpirySweep(new Date());
             expect(run.expired).toBeGreaterThanOrEqual(1);
@@ -391,6 +400,12 @@ describe('Trusted Adults service', () => {
                 'Trusted adult approval expired: Jane External',
                 expect.any(String),
             );
+            // It stays on the Problems list as a failed outbox email.
+            const rows = await prisma.emailOutbox.findMany({
+                where: { templateKey: 'trustedAdult.expired', recipient: `lead-${TAG}@ex.com`, createdAt: { gte: started } },
+                select: { status: true },
+            });
+            expect(rows).toEqual([{ status: 'FAILED' }]);
         } finally {
             // mockReset, not mockResolvedValue: an unconsumed ...Once rejection would
             // otherwise leak into the next test.
@@ -830,6 +845,22 @@ describe('runExpirySweep edge cases', () => {
         expect(second.warned).toBe(0); // guard holds
         expect(second.expired).toBe(0);
         expect(sendEmail).not.toHaveBeenCalled();
+    });
+
+    it('a month-out warning that fails to send is a stuck outbox email, stamped with the warning and never resent by the sweep', async () => {
+        const now = new Date();
+        const r = await seedReview('APPROVED', new Date(now.getTime() + 10 * DAY));
+        sendEmail.mockResolvedValueOnce(false);
+
+        expect((await runExpirySweep(now)).warned).toBe(1);
+        expect((await prisma.trustedAdultReview.findUnique({ where: { id: r.id } }))!.expiryWarningSentAt).not.toBeNull();
+        const rows = await prisma.emailOutbox.findMany({ where: { templateKey: 'trustedAdult.expiring', recipient: `sweeplead-${SWEEP_TAG}@ex.com`, createdAt: { gte: now } } });
+        expect(rows).toEqual([expect.objectContaining({ status: 'FAILED', about: expect.stringContaining('Trusted-adult expiry warning') })]);
+
+        sendEmail.mockClear();
+        expect((await runExpirySweep(now)).warned).toBe(0);
+        expect(sendEmail).not.toHaveBeenCalled();
+        await prisma.emailOutbox.deleteMany({ where: { id: { in: rows.map((x) => x.id) } } });
     });
 
     // "Expiring" is per adult, not per review. An adult who renewed

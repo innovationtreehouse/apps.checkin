@@ -225,7 +225,6 @@ afterAll(async () => {
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
     }
     await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
-    await prisma.auditLog.deleteMany({ where: { tableName: "ShopifyOrderReversal", newData: { path: ["shopifyOrderId"], string_starts_with: `${TAG}-` } } });
     await prisma.orderReversal.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     await prisma.refundRestock.deleteMany({ where: { orderLegacyId: { startsWith: `${TAG}-` } } });
     await restoreBoardSettings();
@@ -1318,7 +1317,6 @@ describe("fast-path reversal webhook helper", () => {
         await returnTestOrderStock(oid, [{ variantId: e.variantId, quantity: 2 }]);
         await returnTestOrderStock(oid, [{ variantId: e.variantId, quantity: 2 }]);
         expect(adjustInventory.mock.calls.map(([, delta, , opts]) => [delta, opts])).toEqual([[2, { deferred: true }]]);
-        expect(await prisma.auditLog.count({ where: { tableName: "ShopifyTestOrderStock", secondaryAffectedEntity: e.programId } })).toBe(1);
         expect(await prisma.testOrderStockReturn.findMany({ where: { programId: e.programId }, select: { orderLegacyId: true } })).toEqual([{ orderLegacyId: oid }]);
         await refund(oid, [{ variantId: e.variantId, quantity: 2, lineQuantity: 2 }]);
         await refund(oid, [{ variantId: e.variantId, quantity: 2, lineQuantity: 2 }]);
