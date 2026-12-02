@@ -123,47 +123,47 @@ _Extraction adds (2026-07-22):_
 9. ❌ Annual org metrics report — family/participant/volunteer counts + hours, the numbers hand-built every year (`PL15`, READY-FOR-DEV)
 
 ### Finance / ops — 7 distinct journeys (A10–A16)  [bucket FR/FE/FD/CI + GC-QB]  — mostly PORT from Inventory monorepo; depth per `sources/inventory_capabilities.md`; checkin side validated V5
-_Finance is **not one persona journey** — it's 7 Inventory apps, each its own state machine with its own exception/queue screen (those queues are the "missed oversight surfaces"). **The PORT gap is specifically receipts (A10) / catalog (A11) / inventory (A12) / expense→QB (A13) / donations (A14) / hours-alloc (A16)** — 18 of 23 steps ❌ (empty-grep confirmed V5). Every "exception:" line is a distinct screen; each app is separately ownable + shippable._
-_**But payment-reconciliation is NOT a gap** — V5 found checkin already ships an undocumented, mature **`finance-ops/`** domain around Shopify payment truth (see A15 + B1): an 11-kind `PaymentException` state machine, daily cursor reconciler, bidirectional match-audit, reversal webhooks, board-alert, and resolution screens. **Zero QuickBooks integration** anywhere (no QB model, field, client, or credential in the schema or `src/`) — so A13/A16's QB post is entirely unbuilt. `@checkin/money` (`formatCents`/`dollarsToCents`) is already a **live shared dependency** between checkin and the Inventory monorepo — the port isn't purely future. Reframe (owner): receipt toil = **inventory cataloging** (thousands of receipts) NOT reimbursement (~10/yr) — high-volume driver is card-receipt intake, so A10-5 upload/line cap is a real throughput+DoS concern._
+_Finance is **not one persona journey** — it's 7 Inventory apps, each its own state machine with its own exception/queue screen (those queues are the "missed oversight surfaces"). **The PORT gap is specifically receipts (A10) / catalog (A11) / inventory (A12) / expense→QB (A13) / donations (A14) / hours-alloc (A16)** — 26 of 33 steps ✅, 2 🟡, 5 ❌ (`FR8`, `FD3`, `FD6`, `FD7`, `FE7`). Every "exception:" line is a distinct screen; each app is separately ownable + shippable._
+_**But payment-reconciliation is NOT a gap** — V5 found checkin already ships an undocumented, mature **`finance-ops/`** domain around Shopify payment truth (see A15 + B1): an 11-kind `PaymentException` state machine, daily cursor reconciler, bidirectional match-audit, reversal webhooks, board-alert, and resolution screens. Expenses, in-kind gifts and Shopify payouts post to QuickBooks (`packages/expense/src/lib/expense-qb-poster.ts:236`, `packages/bulk-donation/src/lib/in-kind-poster.ts:418`, `packages/income/src/lib/outbox.ts:353`); A16's hour journals stay `FE7`. `@checkin/money` (`formatCents`/`dollarsToCents`) is already a **live shared dependency** between checkin and the Inventory monorepo — the port isn't purely future. Reframe (owner): receipt toil = **inventory cataloging** (thousands of receipts) NOT reimbursement (~10/yr) — high-volume driver is card-receipt intake, so A10-5's upload cap matters: 10 MB per file, 200 lines per receipt._
 
 ### A10. Receipt intake  (receipt-app)
-1. ❌ Upload receipt jpg/gif/pdf/text + blob store
-2. ❌ **Duplicate detection** (file-hash) → `duplicate_flagged` → **human-clear queue** (exception screen)
-3. ❌ OCR extract lines/price/qty/supplier/tax/shipping (ocr-function; interim = manual entry) → exception: **retry-OCR**
-4. ❌ Financial approve/reject queue + submitter review + reimbursement + discard/resubmit/restart-flow
-5. ❌ Carried Inventory-UNFINISHED gaps: no manager-notify on new receipt (#3); **no upload size / line-count cap = DoS surface** (#7)
+1. ✅ Upload receipt jpg/gif/pdf/text + blob store (#1265) — `packages/receipt/src/services/receiptService.ts:960`, `packages/receipt/src/lib/insert.ts:92`
+2. ✅ **Duplicate detection** (file-hash) → `duplicate_flagged` → **human-clear queue** (exception screen) (#1265, #2461) — `packages/receipt/src/lib/receipt-flow.ts:102`, `packages/receipt/src/workflows/receipt.machine.ts:65`
+3. ✅ OCR extract lines/price/qty/supplier/tax/shipping (ocr-function; interim = manual entry) → exception: **retry-OCR** (#1266) — `packages/receipt/src/workflows/receipt.machine.ts:58`, `packages/receipt/src/services/receiptService.ts:1145`
+4. ✅ Financial approve/reject queue + submitter review + reimbursement + discard/resubmit/restart-flow (#1267, #2543) — `packages/receipt/src/services/receiptService.ts:1176` approve, `:1192` reject, `:1320` submitter confirm, `:1398` reimbursement, `:1165` discard, `:1310` resubmit, `:1470` restart; `/finance/review`
+5. 🟡 Carried Inventory-UNFINISHED gaps: manager-notify on new receipt (#3) is a nav count only (`packages/receipt/src/services/receiptService.ts:1649`), no email; no INDEX row · upload size / line-count cap ✅ (#7) — 10 MB file (`packages/receipt/src/lib/file-type.ts:2`), 413 past 11 MB body (`packages/receipt/src/routes/_shared.ts:7`), 200 lines (`packages/receipt/src/lib/schemas.ts:9`)
 6. ❌ **Card-statement ↔ receipt reconciliation** — "which transactions still lack a receipt" chase list (`FR8`, NOT in the port; today by hand + QB reconcile)
 7. ✅ Submitter-visible reimbursement status ("did I get paid back?") — "My receipts" (`FR3`, #1267)
 
 ### A11. Catalog identify  (global-catalog-app)
-1. ❌ Item/GTIN catalog + categories (archive/unarchive lifecycle)
-2. ❌ ItemReference vendor-alias 3-pass matcher (many aliases → one GTIN)
-3. ❌ Reference proposals submit/approve/reject + supersession dedup
-4. ❌ **Reference-conflict resolution queue** (exception screen)
-5. ❌ **Provisional part allocation** — sequence + approve/reject/map-to-existing (exception screen; needs global online, UNFINISHED #4)
-6. ❌ Conversion challenges (shrinkflation — forward-only unit-factor change)
+1. ✅ Item/GTIN catalog + categories (archive/unarchive lifecycle) (#1286) — `packages/global-catalog/src/routes/items.ts:119`, `packages/global-catalog/src/routes/categories.ts:63`
+2. ✅ ItemReference vendor-alias 3-pass matcher (many aliases → one GTIN) (#1286) — `packages/global-catalog/src/services/referenceMatchingService.ts:55`
+3. ✅ Reference proposals submit/approve/reject + supersession dedup (#1286) — `packages/global-catalog/src/services/proposalService.ts:42`, `:98`, `:118`, `:191`
+4. ✅ **Reference-conflict resolution queue** (exception screen) (#1286) — `packages/global-catalog/src/services/conflictResolutionService.ts:63`; `/catalog/reference-conflicts`
+5. ✅ **Provisional part allocation** — sequence + approve/reject/map-to-existing (exception screen) (#1286) — `packages/global-catalog/src/services/provisionalGtinService.ts:51`, `:87`, `:177`, `:205`; `/catalog/provisional-items`
+6. ✅ Conversion challenges (shrinkflation — forward-only unit-factor change) (#1286) — `packages/global-catalog/src/services/conversionChallengeService.ts:29`
 
 ### A12. Inventory load  (local-inventory-app)
-1. ❌ OrgItem + locations (create/reassign)
-2. ❌ Receive queue + fulfill; delta-apply in/out per location/owner + inventory log
-3. ❌ **Inventory merge-conflict detection + resolution queue** (exception screen)
-4. ❌ Provisional-item resolution (consumes catalog org-events)
+1. ✅ OrgItem + locations (create/reassign) (#1287) — `packages/local-inventory/src/lib/services/locationService.ts:17`, `:72`; `packages/local-inventory/src/lib/services/inventoryService.ts:97`
+2. ✅ Receive queue + fulfill; delta-apply in/out per location/owner + inventory log (#1271, #1287) — `packages/local-inventory/src/lib/services/receiveQueueService.ts:47`, `packages/local-inventory/src/lib/services/inventoryService.ts:19`; `/inventory/inventory-log`
+3. ✅ **Inventory merge-conflict detection + resolution queue** (exception screen) (#1287) — `packages/local-inventory/src/routes/provisional.ts:14`, `:21`; `/inventory/merge-conflicts`
+4. ✅ Provisional-item resolution (consumes catalog org-events) (#1287) — `packages/local-inventory/src/lib/services/orgEventConsumer.ts:141`, `packages/local-inventory/src/lib/services/provisionalItemService.ts:441`
 
 ### A13. Expense → QuickBooks  (expense-app)  [`GC-FIN-CONTROL` + `GC-QB`]
-1. ❌ Expense + line model, **owner-approval per line**
-2. ❌ Tiered approval per procurement policy (chip H tiers) + tax/COI flags: approve/reject/assign-owner/finance-assign/**raise-exception**
-3. ❌ QB account mapping (rules → one account/line, no category splits by design)
-4. ❌ **Expense holds + resubmit; MULTIPLE_MATCHES hold** (exception screen)
-5. ❌ Capital review + depreciation-cycle designation (ordering unvalidated, UNFINISHED #6)
-6. ❌ Post to QuickBooks from the expense and line rows → **QB sync-failure/ambiguity queue**
+1. ✅ Expense + line model, **owner-approval per line** (#1272) — `packages/expense/src/services/approvalService.ts:139`
+2. ✅ Tiered approval per procurement policy (chip H tiers) + tax/COI flags: approve/reject/assign-owner/finance-assign/**raise-exception** (#1272) — `packages/expense/src/lib/signoff.ts:122`, `packages/expense/src/lib/threshold-rules.ts:17`; tax `packages/expense/src/services/taxApprovalService.ts:19`; COI `packages/expense/src/lib/signoff.ts:313`; `packages/expense/src/services/approvalService.ts:195`, `:253`, `:316`
+3. ✅ QB account mapping (rules → one account/line, no category splits by design) (#1274) — `packages/expense/src/lib/account-rules.ts:20`; `/expense/account-mapping`
+4. ✅ **Expense holds + resubmit; MULTIPLE_MATCHES hold** (exception screen) (#1274) — `packages/expense/src/services/holdService.ts:81`, `packages/expense/src/lib/expense-qb-processor.ts:204`
+5. ✅ Capital review + depreciation-cycle designation (#1272, #1901) — `packages/expense/src/services/capitalReview.ts:70`, `:94`; asset-sticker reminder is `FE4`
+6. ✅ Post to QuickBooks from the expense and line rows → **QB sync-failure/ambiguity queue** (#1274, #1276) — `packages/expense/src/lib/expense-qb-poster.ts:236`, `:569`; `packages/expense/src/services/qbMatchService.ts:242`; `packages/expense/src/lib/expense-qb-drift.ts:35`
 
 ### A14. Donations intake  (bulkdonation-app)  [`GC-DONOR`]
-1. ❌ Benevity CSV import + parse → Transaction rows (blob retained)
-2. ❌ Owner + org-level assignment → **unassigned queue** (exception screen)
-3. ❌ Comment-rule engine (auto-classify by comment)
-4. ❌ **Disbursement holds + resubmit** (exception screen); GL AccountMap
-5. ❌ In-kind / cash / Shopify-donation intake — design surface still open
-6. ❌ Donation-receipt send (acknowledgement)
+1. ✅ Benevity CSV import + parse → Transaction rows (blob retained) (#1280) — `packages/bulk-donation/src/lib/csv-parser.ts:261`, `packages/bulk-donation/src/services/uploadedFileService.ts:35`
+2. ✅ Owner + org-level assignment → **unassigned queue** (exception screen) (#1280) — `packages/bulk-donation/src/services/transactionService.ts:66`, `:79`, `:163`; `/donations/unassigned`
+3. ✅ Comment-rule engine (auto-classify by comment) (#1280) — `packages/bulk-donation/src/services/uploadedFileService.ts:90`, `packages/bulk-donation/src/services/transactionService.ts:117`
+4. ✅ **Disbursement holds + resubmit** (exception screen); GL AccountMap (#1281) — `packages/bulk-donation/src/services/disbursementService.ts:31`, `:49`; `packages/bulk-donation/src/services/accountMapService.ts:29`
+5. 🟡 In-kind / cash / Shopify-donation intake — in-kind ✅ (#1270, `packages/bulk-donation/src/services/manualInKindService.ts:72`); cash/check and Shopify donations `FD3`
+6. ❌ Donation-receipt send (acknowledgement) (`FD3`; no template in `checkin-app/src/lib/email-templates/registry.ts`)
 7. ❌ Year-end per-donor giving statement (`FD7`)
 8. ❌ **Team sponsorship intake** — company sponsors a specific team, often by check; record + receipt + allocate to that team (`FD6`)
 
@@ -184,19 +184,19 @@ _Exists as membership/program **payment** reconciliation, not generic income/GL.
 _For each loop: does the whole thing close, and can staff SEE/FIX it? These oversight/exception/breakage screens are what persona-happy-paths miss._
 
 ### B1. Money loop (purchase → QB)  [FR/FE/CI/QB]  — mostly PORT; per-stage detail in A10–A16
-- ❌ Happy pipeline: purchase → receipt intake → OCR → catalog-match → tiered signoff → inventory-load → expense → **QB post** → income-recon → **reconcile vs 3yr QB history** → drift detection
-- **The oversight/breakage view is a stack of distinct exception queues** (each a screen, all ❌ PORT unless noted):
-  - ❌ receipt **duplicate-flag clear queue** · ❌ **retry-OCR** · ❌ discard/resubmit/restart-flow
-  - ❌ catalog **reference-conflict queue** · ❌ **provisional-part allocation queue**
-  - ❌ tiered **approval/exception queue** (`GC-FIN-CONTROL`, procurement tiers) + tax/COI flags
-  - ❌ inventory **merge-conflict resolution queue**
-  - ❌ expense **holds / MULTIPLE_MATCHES queue** · ❌ **QB sync-failure/ambiguity queue** · ❌ capital/depreciation review
-  - ❌ donations **unassigned queue** · ❌ **disbursement-hold queue** (bulkdonation)
-  - ✅ **payment reconciliation is BUILT** (checkin-native, not port): `finance/reconcile.ts` runReconcile → 11-kind `PaymentException` (PAID_WHILE_BLOCKED, NO_ITEM, UNMATCHED_ORDER, AMOUNT_MISMATCH, REFUND, CHARGEBACK, ACTIVE_WITHOUT_PAYMENT, …) → board-alert (`notifyBoardPaymentException`: CRITICAL=immediate email, WARN=red-dot) → **resolution screen** `finance-ops/payments`; reversal webhooks (`webhooks/shopify/reversals`); match-audit completeness (UNCLAIMED_PAID / ACTIVE_WITHOUT_PAYMENT); PENDING_HOLD_FAILED handled at `finance-ops/shopify-holds`. Gap within: **Shopify payout import ❌** (order-truth only)
-  - ❌ **rent / recurring non-receipt expense path** (no receipt to OCR) · ❌ audit trail on every step
+- ✅ Happy pipeline: purchase → receipt intake → OCR → catalog-match → tiered signoff → inventory-load → expense → **QB post** → income-recon → **reconcile vs 3yr QB history** → drift detection (A10–A14; income post `packages/income/src/lib/outbox.ts:353`, #1283; history import `packages/receipt/src/services/importService.ts:33`; drift #1276)
+- **The oversight/breakage view is a stack of distinct exception queues** (each a screen):
+  - ✅ receipt **duplicate-flag clear queue** · ✅ **retry-OCR** · ✅ discard/resubmit/restart-flow (A10-2–4)
+  - ✅ catalog **reference-conflict queue** · ✅ **provisional-part allocation queue** (A11-4–5)
+  - ✅ tiered **approval/exception queue** (`GC-FIN-CONTROL`, procurement tiers) + tax/COI flags (A13-2)
+  - ✅ inventory **merge-conflict resolution queue** (A12-3)
+  - ✅ expense **holds / MULTIPLE_MATCHES queue** · ✅ **QB sync-failure/ambiguity queue** · ✅ capital/depreciation review (A13-4–6)
+  - ✅ donations **unassigned queue** · ✅ **disbursement-hold queue** (bulkdonation) (A14-2, A14-4)
+  - ✅ **payment reconciliation is BUILT** (checkin-native, not port): `finance/reconcile.ts` runReconcile → 11-kind `PaymentException` (PAID_WHILE_BLOCKED, NO_ITEM, UNMATCHED_ORDER, AMOUNT_MISMATCH, REFUND, CHARGEBACK, ACTIVE_WITHOUT_PAYMENT, …) → board-alert (`notifyBoardPaymentException`: CRITICAL=immediate email, WARN=red-dot) → **resolution screen** `finance-ops/payments`; reversal webhooks (`webhooks/shopify/reversals`); match-audit completeness (UNCLAIMED_PAID / ACTIVE_WITHOUT_PAYMENT); PENDING_HOLD_FAILED handled at `finance-ops/shopify-holds`. Shopify payout import ✅ (#1283) — `packages/income/src/lib/outbox.ts:353`; `/income/payouts`
+  - ❌ **rent / recurring non-receipt expense path** (no receipt to OCR; no INDEX row) · 🟡 audit trail on every step — per-library audit logs (`packages/receipt/src/services/receiptService.ts:1757`, `packages/expense/src/lib/audit.ts`, `packages/bulk-donation/src/repositories/audit.ts`, `/inventory/receiving/audit-log`); not checked per step
   - ❌ card-statement↔receipt chase list (`FR8`)
   - ❌ budget-vs-actual per-program view, semi-rolling (`FE8`)
-- Reframe (owner): receipt toil = **inventory cataloging** (thousands of receipts) NOT reimbursement (~10/yr) → the high-volume driver is card-receipt intake, so #7 upload/line-count cap is a real throughput+DoS concern, not theoretical.
+- Reframe (owner): receipt toil = **inventory cataloging** (thousands of receipts) NOT reimbursement (~10/yr) → the high-volume driver is card-receipt intake, so the #7 upload cap matters: 10 MB per file, 200 lines per receipt.
 
 ### B2. Membership lifecycle loop  [M/SA]  — validated V1
 - 🟡 application → activation ✅ (closes fully) → lapse is the Board's revoke (`M1`, DECISION)
@@ -267,7 +267,7 @@ _For each loop: does the whole thing close, and can staff SEE/FIX it? These over
 | V2 | Programs & Enrollment | A4, A6, B3 | ✅ folded |
 | V3 | Attendance & Facility | A5, A7, B3(attend) | ✅ folded |
 | V4 | Tools & Shop + Safety/BG | A8, B5 | ✅ folded |
-| V5 | Finance / Receipt / Inventory / QB | A10–A16, B1 | ✅ folded (18/23 ❌ PORT; A15 recon BUILT) |
+| V5 | Finance / Receipt / Inventory / QB | A10–A16, B1 | ✅ folded (26/33 ✅, 2 🟡, 5 ❌; A15 recon BUILT) |
 | V6 | Comms + Platform/Audit/Oversight | B4, B6 | ✅ folded |
 | V7 | Auth / RBAC / Roles / Security | A9(roles), B7 | ✅ folded |
 
