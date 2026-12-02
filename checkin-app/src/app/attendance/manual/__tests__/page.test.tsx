@@ -53,6 +53,19 @@ describe("ManualAttendance", () => {
         expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
 
+    it("refuses a departure before the arrival without calling the server", async () => {
+        setSession({ id: 1 });
+        const fetchMock = mockFetchJson({ "/api/attendance/manual": { ok: true } });
+        renderWithProviders(<ManualAttendance />);
+
+        fireEvent.change(screen.getByLabelText(/Arrival Time/), { target: { value: "2026-06-01T10:00" } });
+        fireEvent.change(screen.getByLabelText(/Departure Time/), { target: { value: "2026-06-01T09:00" } });
+        fireEvent.click(screen.getByRole("button", { name: "Record Time Entry" }));
+
+        expect(await screen.findByText("Departure time must be after arrival time")).toBeInTheDocument();
+        expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/attendance/manual"))).toBe(false);
+    });
+
     it("offers a household lead their household's members", async () => {
         setSession({ id: 1, householdLead: true });
         mockFetchJson({

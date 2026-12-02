@@ -8,8 +8,8 @@
  * their own household or a DENIED one through the privileged path.
  */
 
-import { PUT as PARTICIPANT_PUT } from '@/app/api/membership-ops/participants/[id]/route';
-import { POST as PARTICIPANT_POST } from '@/app/api/membership-ops/participants/route';
+import { PUT as PARTICIPANT_PUT } from '@/app/api/membership-ops/people/[id]/route';
+import { POST as PARTICIPANT_POST } from '@/app/api/membership-ops/people/route';
 import { POST as LEAD_POST } from '@/app/api/household/lead/route';
 import { PATCH as MEMBER_PATCH } from '@/app/api/household/member/route';
 import prisma from '@/lib/prisma';

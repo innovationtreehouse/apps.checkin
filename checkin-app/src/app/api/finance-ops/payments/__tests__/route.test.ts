@@ -3,7 +3,7 @@
  */
 /**
  * Unit tests for GET /api/finance-ops/payments through the REAL handler(): the
- * board-only gate, the response shape (one row per open exception, with the live
+ * finance-or-board gate, the response shape (one row per open exception, with the live
  * mirror amounts), and that the mirror's buyer columns never reach the wire even
  * when a mirror row carries them.
  */
@@ -70,7 +70,6 @@ it('401 when unauthenticated, without reading anything', async () => {
 it.each([
     ['a plain member', { isSysadmin: false, isBoardMember: false }],
     ['a sysadmin', { isSysadmin: true, isBoardMember: false }],
-    ['finance', { isFinance: true, isBoardMember: false }],
 ])('403 for %s, without reading anything', async (_who, flags) => {
     mockSession.mockResolvedValue({ user: { id: 5, ...flags } });
     expect((await GET(req())).status).toBe(403);
@@ -100,6 +99,17 @@ it('returns the queue with live mirror amounts for a board member, and no buyer 
             live: { financialStatus: 'REFUNDED', totalCents: 5000, totalRefundedCents: 5000, cancelledAt: null },
         },
     ]);
+});
+
+it('returns the same queue to finance', async () => {
+    mockSession.mockResolvedValue({ user: { id: 5, isBoardMember: true } });
+    const board = await (await GET(req())).json();
+    mockSession.mockResolvedValue({ user: { id: 6, isFinance: true, isBoardMember: false } });
+    const res = await GET(req());
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(board);
+    expect(board[0].familyEmail).toBe('pat@example.com');
 });
 
 it('shows a duplicate membership payment with its wording, and no other kind\'s evidence', async () => {
