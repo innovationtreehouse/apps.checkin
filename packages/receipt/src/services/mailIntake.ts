@@ -6,7 +6,7 @@ import { z } from "zod";
 import { isServiceError, KindedError, kindOf, ServiceError } from "@checkin/component-kit";
 import { isUniqueConstraintError } from "@checkin/pg-kit";
 import { db } from "../db";
-import { isNoticeMessageId, type MailboxReader, type MailHistoryRecord, type MailMessage, type MailPart, type MailRefusal, type MailRefusalReason, type ReceiptPrincipal } from "../contract";
+import { isNoticeMessageId, MailMessageGone, type MailboxReader, type MailHistoryRecord, type MailMessage, type MailPart, type MailRefusal, type MailRefusalReason, type ReceiptPrincipal } from "../contract";
 import type { Prisma } from "../generated/prisma/client";
 import { ACCEPTED_TYPES, checkReceiptFile, MAX_FILE_BYTES } from "../lib/file-type";
 import { deleteStoredFiles, newMailItemFileKey, newRawMailKey, readStoredFile, sha256Hex } from "../lib/fileStorage";
@@ -940,14 +940,21 @@ export async function processCapturedMessage(id: number, askedBy: Actor | null =
 export const MAIL_RAW_BYTES = 100 * 1024 * 1024;
 /** How long after the capture budget the run's end-of-run calls (dating mail, alerts, acknowledgements) may run. */
 const CAPTURE_END_MS = 15_000;
+/** How long after the capture budget a capture started inside it may take to finish; one not done by then counts as hung. */
+export const CAPTURE_GRACE_MS = 10_000;
 
 /**
- * The deadlines (epoch ms) of a run's capture and processing calls: they end with its budget, and its
- * end-of-run calls shortly after, never past the lease's own call deadlines.
+ * The deadlines (epoch ms) of a run's calls: processing ends with its budget, a capture started
+ * inside the budget may finish a little after it, and the end-of-run calls shortly after that,
+ * never past the lease's own call deadlines.
  */
 export const captureDeadlines = (started: number, budgetMs: number, leaseUntil: number) => {
   const lease = callDeadlines(leaseUntil);
-  return { read: Math.min(started + budgetMs, lease.read), end: Math.min(started + budgetMs + CAPTURE_END_MS, lease.end) };
+  return {
+    read: Math.min(started + budgetMs, lease.read),
+    capture: Math.min(started + budgetMs + CAPTURE_GRACE_MS, lease.read),
+    end: Math.min(started + budgetMs + CAPTURE_END_MS, lease.end),
+  };
 };
 
 /** Mail found in the history after the checkpoint and not yet taken in; `exact` false when the count stopped short. */
@@ -973,7 +980,7 @@ async function readLeased(
   leaseUntil: number,
 ): Promise<MailRunCounts> {
   const deadlines = captureDeadlines(started, budgetMs, leaseUntil);
-  const reader = readerBy(mailboxReader, deadlines.read);
+  const captureReader = readerBy(mailboxReader, deadlines.capture);
   const endReader = readerBy(mailboxReader, deadlines.end);
   const pass = await createPass(orgId, cap, deadlines, mailboxReader.address, started + budgetMs);
   const { counts, capped, outOfTime, holdsSpent, stored } = pass;
@@ -1002,21 +1009,19 @@ async function readLeased(
 
   /**
    * Fetches one message and stores its raw copy, then its row, and clears any at-risk row for it. A
-   * failure leaves it at risk. `gone` when Gmail no longer has the message (its 404 reads as
-   * `settings`): deleted mail can't be lost, so it is not put at risk. `timeout` when an outside
-   * call ran past its deadline, which ends the run's reading.
+   * failure leaves it at risk. `gone` when Gmail no longer has the message: deleted mail can't be
+   * lost, so it is not put at risk. `timeout` when a call was still unanswered past the capture
+   * grace, which ends the run's reading.
    */
   async function capture(id: string): Promise<"captured" | "failed" | "gone" | "timeout"> {
     let receivedAt: Date | null = null;
-    let fetched = false;
     try {
-      const { raw, internalDate } = await reader.getRaw(id);
-      fetched = true;
+      const { raw, internalDate } = await captureReader.getRaw(id);
       receivedAt = new Date(Number(internalDate));
       rawBytes += raw.length;
       const rawKey = newRawMailKey();
       const rawSha256 = sha256Hex(raw);
-      await byDeadline(deadlines.read, "the file store", () => fileStore().put(rawKey, raw, rawSha256));
+      await byDeadline(deadlines.capture, "the file store", () => fileStore().put(rawKey, raw, rawSha256));
       try {
         await db.receiptMailMessage.create({ data: { orgId, gmailMessageId: id, receivedAt, rawKey, rawSha256, rawSize: raw.length } });
       } catch (err) {
@@ -1027,7 +1032,7 @@ async function readLeased(
       await db.receiptMailAtRisk.deleteMany({ where: { orgId, gmailMessageId: id } });
       return "captured";
     } catch (err) {
-      if (!fetched && !(err instanceof DeadlineError) && kindOf(err) === "settings") return "gone";
+      if (err instanceof MailMessageGone) return "gone";
       counts.failed++;
       console.error(`[receipt] mail capture failed for one message (${kindOf(err)}):`, err);
       await leftUnread(id, receivedAt);

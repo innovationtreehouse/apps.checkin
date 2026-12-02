@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { KindedError } from "@checkin/component-kit";
 import { beforeEach, expect, it, vi } from "vitest";
 import { db } from "../../db";
-import type { MailboxReader, MailMessage } from "../../contract";
+import { MailMessageGone, type MailboxReader, type MailMessage } from "../../contract";
 import { createMemoryFileStore } from "../../lib/fileStorage";
 import { processCapturedMessage, readMailbox } from "../../services/mailIntake";
 import { mailQueueService } from "../../services/mailQueueService";
@@ -31,7 +31,7 @@ const reader: MailboxReader = {
   getRaw: async (id) => {
     fetched.push(id);
     const msg = messages.get(id);
-    if (!msg) throw new KindedError("settings", "Gmail request failed: 404");
+    if (!msg) throw new MailMessageGone();
     const raw = toRaw(msg);
     raws.set(id, raw);
     return { raw, internalDate: msg.internalDate };

@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import { KindedError } from "@checkin/component-kit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { db, getPrisma } from "../../db";
-import type { MailAgingOutEvent, MailboxReader, MailHoldCeilingEvent, MailMessage, MailPart } from "../../contract";
+import { MailMessageGone, type MailAgingOutEvent, type MailboxReader, type MailHoldCeilingEvent, type MailMessage, type MailPart } from "../../contract";
 import { MAX_FILE_BYTES } from "../../lib/file-type";
 import {
+  CAPTURE_GRACE_MS,
   MAIL_CAP,
   MAIL_HELD_BYTES,
   MAIL_HELD_CAP,
@@ -49,7 +50,7 @@ function fakeMailbox() {
     currentHistoryId: async () => messages.currentHistoryId(),
     getRaw: async (id) => {
       const msg = messages.get(id);
-      if (!msg) throw new KindedError("settings", "Gmail request failed: 404");
+      if (!msg) throw new MailMessageGone();
       return { raw: toRaw(msg, attachments), internalDate: msg.internalDate };
     },
   };
@@ -513,9 +514,9 @@ describeDb("mail intake flood limits", () => {
   });
 });
 
-/** A call that never answers, after moving the clock past the run's capture deadline but not its end-of-run calls'. */
+/** A call that never answers, after moving the clock past the run's capture grace but not its end-of-run calls' deadline. */
 const hangPastReadingDeadline = (): Promise<never> => {
-  vi.setSystemTime(Date.now() + MAIL_TIME_BUDGET_MS + 1_000);
+  vi.setSystemTime(Date.now() + MAIL_TIME_BUDGET_MS + CAPTURE_GRACE_MS + 1_000);
   return new Promise(() => {});
 };
 

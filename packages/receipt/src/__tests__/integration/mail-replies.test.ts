@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
-import { KindedError } from "@checkin/component-kit";
 import { beforeEach, expect, it, vi } from "vitest";
 import { db, getPrisma } from "../../db";
 import type { MailAcknowledgement, MailboxReader, MailMessage, MailPart, ReceiptConfig } from "../../contract";
-import { noticeMessageId } from "../../contract";
+import { MailMessageGone, noticeMessageId } from "../../contract";
 import { MAIL_CAP, MAIL_HELD_CEILING, readMailbox } from "../../services/mailIntake";
 import { mailQueueService } from "../../services/mailQueueService";
 import { replyKey, sendMailReplies } from "../../services/mailReplies";
@@ -33,7 +32,7 @@ const reader: MailboxReader = {
   currentHistoryId: async () => messages.currentHistoryId(),
   getRaw: async (id) => {
     const msg = messages.get(id);
-    if (!msg) throw new KindedError("settings", "Gmail request failed: 404");
+    if (!msg) throw new MailMessageGone();
     return { raw: toRaw(msg), internalDate: msg.internalDate };
   },
 };

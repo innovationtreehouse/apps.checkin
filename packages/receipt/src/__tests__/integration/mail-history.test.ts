@@ -2,7 +2,7 @@
 import { KindedError } from "@checkin/component-kit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { db } from "../../db";
-import type { MailboxReader, MailMessage } from "../../contract";
+import { MailMessageGone, type MailboxReader, type MailMessage } from "../../contract";
 import { MAIL_TIME_BUDGET_MS, readMailbox } from "../../services/mailIntake";
 import { fileStore } from "../../runtime";
 import { describeDb } from "../helpers/db";
@@ -27,7 +27,7 @@ const reader: MailboxReader = {
   getRaw: async (id) => {
     fetched.push(id);
     const msg = messages.get(id);
-    if (!msg) throw new KindedError("settings", "Gmail request failed: 404");
+    if (!msg) throw new MailMessageGone();
     return { raw: toRaw(msg), internalDate: msg.internalDate };
   },
 };
@@ -184,6 +184,32 @@ describeDb("mail intake from the history", () => {
     expect(await readMailbox()).toMatchObject({ status: "ok", captured: 1, failed: 0 });
     expect(await db.receiptMailAtRisk.count()).toBe(0);
     expect((await checkpoint()).historyId).toBe(messages.currentHistoryId());
+  });
+
+  it("lets a capture still in flight when the budget ends finish, then stops", async () => {
+    await started();
+    for (const id of ["m1", "m2", "m3"]) send(id);
+    const { getRaw } = reader;
+    vi.spyOn(reader, "getRaw").mockImplementationOnce(async (id) => {
+      vi.setSystemTime(Date.now() + MAIL_TIME_BUDGET_MS + 1_000);
+      return getRaw(id);
+    });
+    expect(await readMailbox()).toMatchObject({ status: "ok", captured: 1, failed: 0 });
+    expect(await checkpoint()).toMatchObject({ backlog: 2 });
+    expect(await db.receiptMailAtRisk.count()).toBe(0);
+  });
+
+  it("puts a message at risk, and keeps the checkpoint before it, when the token source fails with a settings error", async () => {
+    await started();
+    const before = await checkpoint();
+    send("m1");
+    vi.spyOn(reader, "getRaw").mockRejectedValueOnce(new KindedError("settings", "the refresher answered for another mailbox"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await readMailbox()).toMatchObject({ status: "ok", captured: 0, failed: 1 });
+    expect(await db.receiptMailAtRisk.findMany()).toMatchObject([{ gmailMessageId: "m1" }]);
+    // The record moves past only because its message now waits in the retry ledger.
+    expect((await checkpoint()).historyId).not.toBe(before.historyId);
+    expect(await readMailbox()).toMatchObject({ captured: 1 });
   });
 
   it("stops part way through a record on its budget, and takes the rest of that record next run", async () => {

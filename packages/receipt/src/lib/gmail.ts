@@ -1,6 +1,6 @@
 import { KindedError, type FailureKind } from "@checkin/component-kit";
 import { z } from "zod";
-import type { MailboxReader } from "../contract";
+import { MailMessageGone, type MailboxReader } from "../contract";
 
 // Gmail API host for the receipt mailbox; the poller calls it with a gmail.readonly access token.
 export const GMAIL_API_HOST = "gmail.googleapis.com";
@@ -76,7 +76,9 @@ export function createGmailReader(mailboxAddress: string, accessToken: () => Pro
       return ids.reverse();
     },
     async getRaw(id) {
-      const { raw, internalDate } = await get(`${base}/${encodeURIComponent(id)}?format=raw`, RawSchema);
+      const res = await send(`${base}/${encodeURIComponent(id)}?format=raw`);
+      if (res.status === 404) throw new MailMessageGone();
+      const { raw, internalDate } = await read(res, RawSchema);
       return { raw: Buffer.from(raw, "base64url"), internalDate };
     },
     async history(startId, pageToken) {

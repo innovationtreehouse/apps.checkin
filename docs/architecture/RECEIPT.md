@@ -355,6 +355,7 @@ daily run cover mail.
 | New receipts | 10 | 50 |
 | Capture and processing time | 30 s, inside the scheduler's 60-second wait for the whole request | 10 minutes, after its request has answered |
 | Raw mail captured | 100 MB | 100 MB |
+| A capture in flight when the budget ends | 10 s more to finish | the same |
 | End-of-run calls (dating unread mail, alerts, acknowledgements, counting the backlog) | 15 s after the capture budget | the same |
 | Files charged to held mail | 50 files or 50 MB | the same |
 | Held and deferred items stored in total, across runs | 500; past it nothing more is stored and finance is alerted | the same |
@@ -363,9 +364,11 @@ daily run cover mail.
 of its drain, so the cron and a catch-up never overlap. Its length is the capture
 budget, the drain's 10 minutes and 10 minutes of slack: 20½ minutes for the daily
 run and 30 for a catch-up, and a crashed run blocks the next until it expires. Each
-outside call races a deadline taken from it: capture's calls end with the capture
+outside call races a deadline taken from it: processing's calls end with the capture
 budget, and the drain's 10 minutes after the drain starts, both at least 3 minutes
-before the lease ends. The daily request answers once capture and processing are
+before the lease ends. A capture started inside the budget has 10 more seconds to
+finish, so a budget that runs out mid-capture is a clean stop; a fetch or store still
+unanswered after that counts as hung and fails the run. The daily request answers once capture and processing are
 done, with their counts. The drain runs on after the answer and leaves its counts in
 the lease's last-run summary, which the mail page shows, `crashed` for a drain that
 crashed. With no mailbox bound, the daily step still runs the drain under the lease.
