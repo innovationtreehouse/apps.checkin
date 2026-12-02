@@ -98,7 +98,7 @@ however late.
 
 **Cost:** roughly 1,000 lines of server code and 150–250 lines of kiosk code
 deleted, one small database migration (three columns dropped), one kiosk
-release. Small additions, all from the model check: the nightly close is
+release. Small additions, all from the design check: the nightly close is
 always recorded, kiosk scan times are rebased on the server's clock, web edits
 that overlap an open visit are refused, the web says "syncing N scans" while
 the kiosk has a backlog, and the kiosk sends live only behind an empty queue.
@@ -110,8 +110,8 @@ for someone else. Nobody closes from the web.
 
 ## Rules this relies on or changes
 
-Register lines for attendance and check-in, by fate. Lines kept as
-they are are not listed.
+Rules for attendance and check-in, by fate. Rules kept as they are
+are not listed.
 
 **Stay (the kiosk already behaves this way):** a close is one event; only a
 keyholder closes; the kiosk's one-badge and two-badge close; nothing on the
@@ -154,7 +154,7 @@ kiosk's minimal names.
 - A visit that is still open is changed only by the kiosk or the auto-close.
   The reconciliation screen corrects visits once they are closed.
 
-**New (from the model check of this design; the app's own choices):**
+**New (from the design check; the app's own choices):**
 
 - The nightly auto-close is recorded every night, even when it ends no visit,
   so a scan from before it that arrives late is always fenced by it.
@@ -182,7 +182,7 @@ the two-minute allowance stays as a backstop.
 **Unchanged but worth restating:** the auto-close records who it checked out,
 linked to that close, as forced exits.
 
-The register edits ship with the PR that makes the code match (rollout
+The rule changes ship with the PR that makes the code match (rollout
 step 2), not before.
 
 ## End state
@@ -394,7 +394,7 @@ the fence.
   (`scanTimeUncertaintyMs`). With no usable sample, the kiosk falls back to its
   wall clock and marks the scan clock-suspect, as today. A fallback stamp is never
   earlier than the saved view's write time, and a clock-suspect close flags any
-  visit it leaves open; the model has not yet run this.
+  visit it leaves open; the design check has not yet covered this.
 - **Flag.** The server applies the scan at its time, as today, and flags it for
   review when a close's time falls within its uncertainty
   (`|closedAt − scannedAt| ≤ uncertainty`): which side of the close it belongs
@@ -536,7 +536,7 @@ correct; not part of this design.
 
 ### What it adds
 
-Small, and each closes a gap the model found:
+Small, and each closes a gap the design check found:
 
 - **Live only behind an empty queue** (`handle_scan`, one line; see "Never
   lose a scan" point 3).
@@ -556,7 +556,7 @@ kiosk no longer has to cope with them): the held-close reply, the
 
 The Board's "the kiosk manages the building" does not move the two-deep math
 or the safety display to the kiosk: they stay server-side and fail closed, as
-the register requires. The kiosk does not get a check-in-by-name screen
+the rules require. The kiosk does not get a check-in-by-name screen
 (decision Q2).
 
 ## Rollout
@@ -599,9 +599,9 @@ drain window (`docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`).
    kiosk's own screen buttons fail, which no one uses at the door. K2 needs the
    server to have stopped holding closes (PR 2) only in the sense that a held
    reply would show as an ordinary checkout, which is harmless.
-6. **Model.** The design model is re-checked (see "Checked by model"). Still
-   to do: the check-in Base and Impl without the web actions (web check-in,
-   web checkout, web close, web removal, open roster mark) on PR 2's head. The
+6. **Design check.** The design is re-checked (see "Design check"). Still
+   to do: the check-in path without the web actions (web check-in, web
+   checkout, web close, web removal, open roster mark) on PR 2's head. The
    coordinator owns this.
 
 ### What happens at cutover
@@ -660,8 +660,9 @@ gets "Welcome" rather than a wrong "Goodbye".
   that is at or after the latest 23:00 by kiosk time; otherwise it is a clock
   sample and leaves the view alone, up to a capped wait. The rest of the kiosk's
   rules are in `KIOSK_CONTAINER.md`, S1.
-- **Model.** With this time source, a fast Pi clock gives no wrong "Welcome" to
-  anyone not inside at 23:00. The all-fixes run and the wait cap are not yet proven.
+- **Design check.** With this time source, a fast Pi clock gives no wrong
+  "Welcome" to anyone not inside at 23:00. The combined fixes and the wait cap
+  are not yet proven.
 
 About 15 lines on the kiosk. It needs the server-time sample, so it ships with
 protocol 8.
@@ -684,14 +685,11 @@ visible on the reconciliation screen's "closed out by a close" list. No
 confirm step is added at the kiosk, no flag, and the server does not
 second-guess the close.
 
-## Checked by model
+## Design check
 
-The design was model-checked in TLA+ on 2026-10-27 and re-checked on the
-revised design on 2026-10-28. The model and its runs are in the coordinator's
-analysis folder, outside this repo
-(`checkin-analysis/kiosk-design/spec/KioskDesign.tla`; findings and the
-re-check in `checkin-analysis/kiosk-design/findings-2026-10-27.md`; runs in
-`spec/README.md`, Round R2). The re-check found no new gaps.
+The design was checked for the gaps below by an exhaustive search of its
+states on 2026-10-27, and the revised
+design was re-checked on 2026-10-28. The re-check found no new gaps.
 
 | Finding | Design change | Result on the revised design |
 | --- | --- | --- |
@@ -712,10 +710,10 @@ Held throughout:
   every machine departure links to the close whose time it carries.
 - Reconciliation (only the kiosk opens visits, no web step changes who is in,
   no false open, overlaps flagged): no violation in 75 million states. This
-  run is partial; it stopped at its time limit.
+  check is partial; it stopped at its time limit.
 - "Can't confirm" without a fresh heartbeat holds by construction.
 
-Not modelled: the close-log wording (`facilityCloseId` authoritative,
+Not checked: the close-log wording (`facilityCloseId` authoritative,
 `supersededCloseId` on the pull-back's log row), which is text only, and the
 kiosk clearing its own view at 23:00 by server-based time (Q4), which needs a
 variant before the kiosk release.
