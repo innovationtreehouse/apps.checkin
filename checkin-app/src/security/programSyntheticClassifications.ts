@@ -53,10 +53,46 @@
  * `viewerAdministers` says whether the caller is viewing as one of the program's
  * administrators, which opens its reservation screens; it describes the caller only.
  *
+ * ProgramCatalogRow — one program in the public catalog (GET /api/programs): the
+ * Program columns of tier `public`, each at its column's tier, and
+ * `enrollmentClosedBy`, why a new claim would be refused ("FULL", "SALE_ENDED",
+ * "CLOSED") or null. That reason is computed from public columns and the
+ * enrolled count the catalog already shows, so it is `public` too. Its
+ * `_count` gates on the real ProgramParticipant, ProgramVolunteer and Event models.
+ *
  * Hand-authored, not generated: this describes an API response, not a table.
  * This is a security-boundary artifact — changes ship in a boundary PR.
  */
 export const classifications = {
+  ProgramCatalogRow: {
+    id: "public",
+    name: "public",
+    leadMentorId: "public",
+    startAt: "public",
+    endAt: "public",
+    appliesToYear: "public",
+    phase: "public",
+    enrollmentStatus: "public",
+    offSaleAt: "public",
+    orgMemberOnly: "public",
+    publiclyVisible: "public",
+    announceOnOpen: "public",
+    minAge: "public",
+    maxAge: "public",
+    maxParticipants: "public",
+    orgMemberPriceCents: "public",
+    nonOrgMemberPriceCents: "public",
+    shopifyProductId: "public",
+    shopifyVariantId: "public",
+    claimantShopifyProductId: "public",
+    claimantShopifyVariantId: "public",
+    previousRunId: "public",
+    ongoing: "public",
+    reservationsEnabled: "public",
+    confirmationDeadline: "public",
+    confirmationReminderDays: "public",
+    enrollmentClosedBy: "public",
+  },
   EligibleCandidate: {
     id: "public",
     name: "public",
@@ -131,7 +167,13 @@ export const classifications = {
   },
 } as const;
 
-export const relations = {} as const;
+export const relations = {
+  ProgramCatalogRow: {
+    participants: { model: "ProgramParticipant", isList: true },
+    volunteers: { model: "ProgramVolunteer", isList: true },
+    events: { model: "Event", isList: true },
+  },
+} as const;
 
 // Finance marks: the fields whose presence in a response makes it a logged finance view.
 export const marks = {

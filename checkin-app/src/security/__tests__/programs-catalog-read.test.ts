@@ -5,7 +5,8 @@
  * GET /api/programs, the public program catalog (registry.ts). Requests go
  * through handler() with the real authenticateRequest; only next-auth's
  * getServerSession is stubbed (jest.setup.js mocks it). Every caller, signed in
- * or not, gets the Program columns of tier `public` and nothing else.
+ * or not, gets the Program columns of tier `public` and `enrollmentClosedBy`,
+ * as ProgramCatalogRow, and nothing else.
  */
 import type { NextRequest as NextRequestType } from 'next/server';
 import { getServerSession } from 'next-auth/next';
@@ -28,13 +29,16 @@ const CATALOG_FIELDS = [
     'previousRunId', 'ongoing', 'reservationsEnabled', 'confirmationDeadline', 'confirmationReminderDays',
 ];
 
-// A program row carrying a value for every classified column, plus the counts the route sends.
+const ROW_FIELDS = [...CATALOG_FIELDS, 'enrollmentClosedBy'];
+
+// A program row carrying a value for every classified column, the closure reason and the counts the route sends.
 function fullRow(): Record<string, unknown> {
     const row: Record<string, unknown> = {};
     for (const field of Object.keys(classifications.Program)) row[field] = `${field}-value`;
     row.id = 11;
     row.leadMentorId = 5;
     row.leadMentorNotificationSettings = { emailOnEnroll: true };
+    row.enrollmentClosedBy = 'FULL';
     row._count = { participants: 3, volunteers: 2, events: 4 };
     return row;
 }
@@ -65,7 +69,7 @@ function signIn(claims: Claims | null) {
 
 async function call(claims: Claims | null) {
     signIn(claims);
-    const impl = jest.fn(async (): Promise<ModelBag> => ({ Program: [fullRow()] }));
+    const impl = jest.fn(async (): Promise<ModelBag> => ({ ProgramCatalogRow: [fullRow()] }));
     const req = new NextRequest('http://localhost/api/programs');
     const res = await handler(ENDPOINT, impl)(req, { params: Promise.resolve({}) });
     return { res, impl };
@@ -103,6 +107,15 @@ describe(`${ENDPOINT} entry`, () => {
             .map(([field]) => field);
         expect(publicFields.sort()).toEqual([...CATALOG_FIELDS].sort());
     });
+
+    it('ProgramCatalogRow is the catalog columns at their Program tiers, plus a public enrollmentClosedBy', () => {
+        const row = classifications.ProgramCatalogRow as Record<string, unknown>;
+        expect(Object.keys(row).sort()).toEqual([...ROW_FIELDS].sort());
+        for (const field of CATALOG_FIELDS) {
+            expect(row[field]).toBe((classifications.Program as Record<string, unknown>)[field]);
+        }
+        expect(row.enrollmentClosedBy).toBe('public');
+    });
 });
 
 describe.each([
@@ -111,12 +124,13 @@ describe.each([
     ['a board member', { isBoardMember: true }],
     ['a sysadmin', { isSysadmin: true }],
 ] as const)('%s', (_label, claims) => {
-    it('gets the catalog columns and counts, and no personal or internal column', async () => {
+    it('gets the catalog columns, enrollmentClosedBy and counts, and no personal or internal column', async () => {
         const { res, impl } = await call(claims);
         expect(res.status).toBe(200);
         expect(impl).toHaveBeenCalledTimes(1);
         const [program] = (await res.json()) as Record<string, unknown>[];
-        expect(Object.keys(program).sort()).toEqual([...CATALOG_FIELDS, '_count'].sort());
+        expect(Object.keys(program).sort()).toEqual([...ROW_FIELDS, '_count'].sort());
+        expect(program.enrollmentClosedBy).toBe('FULL');
         expect(program._count).toEqual({ participants: 3, volunteers: 2, events: 4 });
         expect(program).not.toHaveProperty('leadMentorNotificationSettings');
     });
@@ -125,7 +139,7 @@ describe.each([
 describe('leadMentorNotificationSettings', () => {
     it('is visible to no view, not even the lead mentor of the program', () => {
         for (const [, tokens] of getRoute(ENDPOINT)?.orderedView ?? []) {
-            const stripped = stripValue('Program', fullRow(), tokens, ctx()) as Record<string, unknown>;
+            const stripped = stripValue('ProgramCatalogRow', fullRow(), tokens, ctx()) as Record<string, unknown>;
             expect(stripped).not.toHaveProperty('leadMentorNotificationSettings');
         }
     });
