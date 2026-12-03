@@ -71,6 +71,7 @@ const adjustInventory = adjustProgramInventory as jest.Mock;
 function order(overrides: Partial<MirrorOrder> & { legacyId: string }): MirrorOrder {
     return {
         orderGid: `gid://shopify/Order/${overrides.legacyId}`,
+        name: null,
         customerEmail: null,
         financialStatus: "PAID",
         totalCents: 5000,
