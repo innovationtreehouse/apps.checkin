@@ -461,10 +461,10 @@ model ExpenseOutcomeNotice {
   // Set only by a send made outside the email outbox; a row with it set and unfinished is never handed over.
   /// @sensitivity:internal
   claimedAt        DateTime? @map("claimed_at")
-  // Read and written by nothing; the outbox key stands in for a per-copy stamp.
+  // Set only by a send made outside the email outbox; a copy with it set is never handed over.
   /// @sensitivity:internal
   uploaderSentAt   DateTime? @map("uploader_sent_at")
-  // Read and written by nothing.
+  // Set only by a send made outside the email outbox; a copy with it set is never handed over.
   /// @sensitivity:internal
   reimburseeSentAt DateTime? @map("reimbursee_sent_at")
   // Set once every owed copy is handed to the email outbox, or at creation when nothing is owed.
