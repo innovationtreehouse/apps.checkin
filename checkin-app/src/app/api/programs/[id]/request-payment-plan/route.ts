@@ -127,7 +127,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // and reopen a resolved scholarship.
         // The request flag's false→true flip is the transition, claimed by one CAS so a
         // double-submit notifies once: the loser sees the flag already set and matches 0.
-        // The flip, the hold stamp and the -1 commit in one transaction: a Board approval
+        // The flip, the hold stamp and the -1 commit in one transaction: a finance approval
         // never sees the request flag without its hold, and the -1 is owed the moment the hold is.
         const outcome = { flipped: 0, held: 0 };
         let warning: string | undefined;

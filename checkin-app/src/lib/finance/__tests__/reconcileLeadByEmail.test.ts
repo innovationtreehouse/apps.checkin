@@ -9,7 +9,7 @@ import type { MirrorOrder } from "@/lib/shopifyRead/client";
 
 jest.mock("@/lib/prisma", () => ({ __esModule: true, default: {} }));
 jest.mock("@/lib/membership/payment", () => ({ activateByProcessId: jest.fn() }));
-jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardPaymentException: jest.fn() }));
+jest.mock("@/lib/membership/boardAlerts", () => ({ enqueueBoardPaymentException: jest.fn() }));
 jest.mock("@/lib/shopify/stock", () => ({ adjustProgramInventory: jest.fn() }));
 jest.mock("@/lib/programs/memberDiscountCode", () => ({ unentitledMemberCodeUse: jest.fn().mockResolvedValue(false) }));
 jest.mock("@/lib/programs/activateEnrollment", () => ({ activateProgramEnrollment: jest.fn() }));

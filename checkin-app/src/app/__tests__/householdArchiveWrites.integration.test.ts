@@ -78,12 +78,15 @@ async function expectArchivedRefusal(res: Response) {
     expect((await res.json()).error).toContain('archived');
 }
 
+let restoreBoardSettings: () => Promise<void> = async () => {};
+
 beforeAll(async () => {
     prisma = (await import('@/lib/prisma')).default;
     ({ withArchivedHouseholds } = await import('@/lib/household/archived'));
     ({ archiveHousehold, unarchiveHousehold } = await import('@/lib/household/archiveAction'));
     ({ setRoleFlag } = await import('@/lib/roles'));
     ({ ArchivedHouseholdError } = await import('@/lib/household/archiveGuard'));
+    restoreBoardSettings = await (await import('@/test-helpers/boardSettings')).setMembershipYearBoundary();
     const board = await prisma.person.create({
         data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
@@ -107,6 +110,7 @@ afterAll(async () => {
     await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await withArchivedHouseholds((tx) => tx.household.deleteMany({ where: { id: { in: householdIds } } }));
+    await restoreBoardSettings();
 });
 
 describe('a role grant racing an archive', () => {

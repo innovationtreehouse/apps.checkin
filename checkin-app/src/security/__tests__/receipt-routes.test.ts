@@ -85,7 +85,7 @@ const CONFIRMATION_ROUTES = ['GET /api/receipts/confirmations', 'POST /api/recei
 /** What became of reimbursements someone else uploaded: any signed-in person is admitted, and sees their own. */
 const REIMBURSED_ROUTE = 'GET /api/receipts/reimbursements';
 const REIMBURSEE_ROUTES = [...CONFIRMATION_ROUTES, REIMBURSED_ROUTE];
-/** The automatic-reading switch: sysadmin, FINANCE and BOARD (expenses.md). */
+/** The automatic-reading switch: sysadmin, FINANCE and BOARD. */
 const OCR_SWITCH = 'PUT /api/receipts/settings/ocr';
 const jsonRoutes = [...allRoutes()].map(([e]) => e).filter(e => RECEIPT.test(e));
 const fileRoutes = [...allFileRoutes()].map(([e]) => e).filter(e => RECEIPT.test(e));

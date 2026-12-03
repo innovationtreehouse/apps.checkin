@@ -9,6 +9,12 @@ export type Household = {
   lastBackgroundCheck: string | null;
   leads: Lead[];
 };
+export const STAFF_ROLE_LABEL: Record<StaffedProgram["role"], string> = {
+  LEADER: "Leader",
+  CORE_VOLUNTEER: "Core volunteer",
+  VOLUNTEER: "Volunteer",
+  ADMINISTRATOR: "Administrator",
+};
 export type PersonRow = {
   personId: number;
   name: string;
@@ -17,7 +23,11 @@ export type PersonRow = {
   programName: string | null;
   reason: string;
   lastVisitAt?: string;
+  programs?: StaffedProgram[];
+  // The membership year of the person's open individual agreement.
+  agreementYear?: number | null;
 };
+export type StaffedProgram = { programId: number; programName: string; role: "LEADER" | "CORE_VOLUNTEER" | "VOLUNTEER" | "ADMINISTRATOR" };
 export type BlanketStampedRow = {
   processId: number;
   householdId: number;

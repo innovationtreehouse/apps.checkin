@@ -28,6 +28,7 @@ import { activateByProcessId } from '@/lib/membership/payment';
 import { todoCounts } from '@/lib/nav/todoCounts';
 import type { AuthenticatedUser } from '@/types/auth';
 import prisma from '@/lib/prisma';
+import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -96,14 +97,18 @@ async function wipe() {
 describe('Membership application archive API', () => {
     let boardId: number, plainId: number;
 
+    let restoreBoardSettings: () => Promise<void> = async () => {};
+
     beforeAll(async () => {
         await wipe();
+        restoreBoardSettings = await setMembershipYearBoundary();
         boardId = (await prisma.person.create({ data: { name: 'board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `board HH ${TAG}` } } } })).id;
         plainId = (await prisma.person.create({ data: { name: 'plain', email: `plain-${TAG}@example.com`, household: { create: { name: `plain HH ${TAG}` } } } })).id;
     });
 
     afterAll(async () => {
         await wipe();
+        await restoreBoardSettings();
         await prisma.$disconnect();
     });
 

@@ -12,7 +12,7 @@ import TrustedAdultPanel from '@/components/TrustedAdultPanel';
 import TodoCard from '@/components/TodoCard';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { isOrgAccount } from '@/lib/orgAccount';
-import { pickAddress, validateAddress, type StructuredAddress, type AddressField } from '@/lib/address';
+import { formatAddress, pickAddress, validateAddress, type StructuredAddress, type AddressField } from '@/lib/address';
 import { useUnsavedGuard, shallowEqual } from '@/components/UnsavedChangesProvider';
 import { mayDeclareAges } from '@/lib/person/adultDob';
 import { PageLoader } from "@/components/ui/PageLoader";
@@ -158,6 +158,13 @@ export default function HouseholdPage() {
             </>
           )}
         </Card>
+
+        {household && !viewerIsLead && (
+          <Card withBorder radius="md" padding="lg">
+            <Title order={3} c="blue" mb="sm">Household Address</Title>
+            <Text>{formatAddress(household) || "No address on file."}</Text>
+          </Card>
+        )}
 
         {household && viewerIsLead && (
           <HouseholdAddressCard

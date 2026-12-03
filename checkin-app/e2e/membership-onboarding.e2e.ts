@@ -7,7 +7,7 @@ import { expect, test, type Locator, type Page, type Request } from "@playwright
 import { api, loginAs } from "../flow-tests/helpers";
 import { applicationAtIntake, applicationAtPayment, asViewer, newFamily, REVIEWER, review, settledFamily, signAgreement, submittedApplication } from "./support/families";
 import { persona } from "./support/kiosk";
-import { BOARD, recheckWindow, send, type Undo } from "./support/seedState";
+import { BOARD, FINANCE, recheckWindow, send, type Undo } from "./support/seedState";
 import { signIn } from "./support/session";
 
 const NEEDS_ATTENTION = "Your application needs attention.";
@@ -239,7 +239,7 @@ test.describe("membership onboarding in the browser", () => {
     });
   });
 
-  test("M6: a payment-plan request reaches the Board, and approving it activates the family", async ({ browser }) => {
+  test("M6: a payment-plan request reaches finance, and approving it activates the family", async ({ browser }) => {
     const email = await settledFamily();
     const processId = await applicationAtPayment(email);
     await review(BOARD, processId, email);
@@ -253,7 +253,7 @@ test.describe("membership onboarding in the browser", () => {
       await expect(page.getByText(/^Scholarship or payment plan requested/)).toBeVisible();
     });
 
-    await asViewer(browser, BOARD, async (page) => {
+    await asViewer(browser, FINANCE, async (page) => {
       await page.goto("/finance-ops/membership-payment-plan");
       const request = page.getByRole("row").filter({ hasText: email });
       await expect(request).toContainText("Payment plan");

@@ -10,7 +10,7 @@ import type { MirrorOrder } from "@/lib/shopifyRead/client";
 
 jest.mock("@/lib/prisma", () => ({ __esModule: true, default: {} }));
 jest.mock("@/lib/membership/payment", () => ({ activateByProcessId: jest.fn() }));
-jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardPaymentException: jest.fn() }));
+jest.mock("@/lib/membership/boardAlerts", () => ({ enqueueBoardPaymentException: jest.fn().mockResolvedValue([]) }));
 jest.mock("@/lib/shopify/stock", () => ({ adjustProgramInventory: jest.fn() }));
 jest.mock("@/lib/programs/memberDiscountCode", () => ({ unentitledMemberCodeUse: jest.fn().mockResolvedValue(false) }));
 jest.mock("@/lib/programs/activateEnrollment", () => ({ activateProgramEnrollment: jest.fn().mockResolvedValue({ activatedCount: 1 }) }));
@@ -64,6 +64,7 @@ afterAll(() => {
 beforeEach(() => {
     jest.clearAllMocks();
     Object.assign(prisma, {
+        $transaction: (fn: (tx: typeof prisma) => unknown) => fn(prisma),
         boardSettings: { findUnique: jest.fn().mockResolvedValue(null), update: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
         orgMembershipProcess: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
         programParticipant: { findFirst: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(1), findMany: jest.fn().mockResolvedValue([]) },

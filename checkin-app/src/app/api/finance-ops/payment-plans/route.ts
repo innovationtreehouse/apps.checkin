@@ -10,10 +10,10 @@ import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { ENROLLMENT_WRITES, STATES } from "@/lib/programs/enrollmentState";
 import type { Prisma } from "@/generated/prisma/client";
 
-// Two DISJOINT board queues over PENDING + isPaymentPlanRequested rows, split on
+// Two DISJOINT queues over PENDING + isPaymentPlanRequested rows, split on
 // whether a Shopify seat is actually held (inventoryHeldAt):
 //   default            → the scholarship queue: genuine held-and-awaiting requests
-//                        (inventoryHeldAt set, paymentPlanDeniedAt null). Approve/deny act here.
+//                        (inventoryHeldAt set, paymentPlanDeniedAt null). Finance approves/denies here.
 //   ?queue=holds       → the Shopify reconciliation queue: PENDING_HOLD_FAILED rows
 //                        (inventoryHeldAt null) — the apply-time -1 failed, so no seat
 //                        was ever removed. The board resolves these via manual-hold.
@@ -81,8 +81,9 @@ export const GET = handler('GET /api/finance-ops/payment-plans', async ({ req })
     return { ProgramParticipant: requests, BoardSettings: boardSettings };
 });
 
+// Finance decides a family's request; the route still refuses the decider's own household.
 export const POST = withAuth(
-    { roles: ['isBoardMember'] },
+    { roles: ['isFinance'] },
     async (req, auth) => {
         try {
             const body = await req.json();

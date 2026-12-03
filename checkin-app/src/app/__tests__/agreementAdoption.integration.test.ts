@@ -18,6 +18,8 @@ import { markContractSigned } from '@/lib/membership/external';
 import { getIntakeState } from '@/lib/membership/intake';
 import { kvaMinimumVersion } from '@/lib/membership/keyVolunteerProcess';
 import { openPersonAgreement } from '@/lib/membership/personAgreementTriggers';
+import { liveMembershipYear } from '@/lib/programYear';
+import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { readAgreementFile, readAgreementObject } from '@/lib/membership/contract/agreementVersionFile';
 import { agreementVersionChecks, checkAgreementFiles, currentAgreementFileFailures, AGREEMENT_FILE_SOURCE } from '@/lib/membership/agreementFileCheck';
 import { Client } from 'pg';
@@ -43,8 +45,13 @@ describe('adopting an agreement version', () => {
     let membershipBId: number;
     let renewalBId: number;
     let kvaVersionBefore: number;
+    let restoreBoardSettings: () => Promise<void> = async () => {};
+    // A re-sign is for a membership year: the live one, which household A has paid for.
+    let liveYear: number;
 
     beforeAll(async () => {
+        restoreBoardSettings = await setMembershipYearBoundary();
+        liveYear = liveMembershipYear(new Date('2000-09-01T00:00:00Z'), new Date()) ?? 0;
         kvaVersionBefore = (await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} })).keyVolunteerAgreementVersion;
         const person = (name: string, data: Record<string, unknown> = {}, roles: ('BOARD' | 'KEY_VOLUNTEER')[] = []) => prisma.person.create({
             data: {
@@ -69,13 +76,13 @@ describe('adopting an agreement version', () => {
         leadAId = leadA.id;
         membershipAId = (await prisma.orgMembership.create({ data: { householdId: leadA.householdId, status: 'ACTIVE' } })).id;
         await prisma.orgMembershipProcess.create({
-            data: { kind: 'RENEWAL', orgMembershipId: membershipAId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date() },
+            data: { kind: 'RENEWAL', orgMembershipId: membershipAId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
         });
         childAId = (await prisma.person.create({
             data: { email: `child-a-${TAG}@example.com`, name: 'child-a', householdId: leadA.householdId, isDeclaredAdult: true },
         })).id;
         await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: childAId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), stageEnteredAt: new Date() },
+            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: childAId, status: 'ACTIVE', agreementVersion: 7, membershipYear: liveYear, contractSignedAt: new Date(), stageEnteredAt: new Date() },
         });
 
         // Household B: signed at 7 when it joined, now mid-renewal with a request at 7.
@@ -107,6 +114,7 @@ describe('adopting an agreement version', () => {
         await prisma.orgMembership.deleteMany({ where: { id: { in: [membershipAId, membershipBId] } } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: people.map((p) => p.householdId) } } });
+        await restoreBoardSettings();
     });
 
     beforeEach(() => readFile.mockReset());
@@ -274,7 +282,7 @@ describe('adopting an agreement version', () => {
             status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: null, agreementVersion: null, signatureSource: null,
         });
         expect(await prisma.orgMembershipProcess.count({ where: { kind: 'PERSON_AGREEMENT', subjectPersonId: childAId, status: 'PENDING_EXTERNAL_ACTION' } })).toBe(1);
-        expect((await getIntakeState(childAId)).personAgreement).toEqual({ id: childAgreement.id, started: false });
+        expect((await getIntakeState(childAId)).personAgreement).toEqual({ personId: childAId, id: childAgreement.id, started: false, membershipYear: liveYear });
 
         const list = (await listAgreementResign()).filter((r) => r.householdName?.includes(TAG));
         expect(list).toEqual(expect.arrayContaining([
@@ -337,14 +345,14 @@ describe('adopting an agreement version', () => {
             data: { email: `adult-d-${TAG}@example.com`, name: 'adult-d', householdId: lead.householdId, isDeclaredAdult: true },
         })).id;
         await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, status: 'ACTIVE', agreementVersion: 10, contractSignedAt: new Date(), stageEnteredAt: new Date() },
+            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, status: 'ACTIVE', agreementVersion: 10, membershipYear: liveYear, contractSignedAt: new Date(), stageEnteredAt: new Date() },
         });
         readFile.mockResolvedValue(fileWith('m11'));
         await adoptAgreementVersion(boardId, { document: 'MEMBERSHIP', minimumVersion: 11, resignTiming: 'NEXT_RENEWAL', sha256: 'm11' });
         expect(await agreementMinimum(prisma, 'MEMBERSHIP')).toBe(11);
 
         // The nightly trigger asks again only below the highest "re-sign now" minimum (10), so this year's signature at 10 stands.
-        expect(await openPersonAgreement(adultId, new Date(), new Date(0))).toBeNull();
+        expect(await openPersonAgreement(adultId, new Date(), liveYear)).toBeNull();
         expect(await prisma.orgMembershipProcess.count({ where: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, status: 'PENDING_EXTERNAL_ACTION' } })).toBe(0);
     });
 });

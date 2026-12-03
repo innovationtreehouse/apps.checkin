@@ -58,8 +58,9 @@ export const GET = handler('GET /api/finance-ops/membership-payment-plans', asyn
     };
 });
 
+// Finance decides a family's request; the route still refuses the decider's own household.
 export const POST = withAuth(
-    { roles: ['isBoardMember'] },
+    { roles: ['isFinance'] },
     async (req, auth) => {
         try {
             const body = await req.json();

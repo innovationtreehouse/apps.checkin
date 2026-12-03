@@ -227,6 +227,8 @@ describe('Registry route admission gates', () => {
             data: {
                 name: 'Authz Other',
                 email: `other-${TAG}@example.com`,
+                // An adult, so person-or-household-lead routes admit them acting for themself.
+                isDeclaredAdult: true,
                 household: { create: { name: `Other ${TAG}` } },
             },
         });

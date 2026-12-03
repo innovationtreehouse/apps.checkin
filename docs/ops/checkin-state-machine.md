@@ -7,7 +7,7 @@ The intended behaviour of check-in, check-out and closing the building.
 assembled from the owner's rulings and signed off by the owner on 2026-10-11
 and 2026-10-12; copied here 2026-10-12 from revision 12. That doc also lists
 where the code differed at `main@1f2b2c826`; those gaps are tracked as work,
-not here. Updated for Board ruling B7/B14, 2026-10-27: nobody closes from the web, which
+not here. Updated for the Board ruling of 2026-10-27: nobody closes from the web, which
 replaces the 2026-10-11 sign-off on a web close.
 
 ## Principles
@@ -52,7 +52,7 @@ stateDiagram-v2
 6. **Scan times come from the server's clock,** as the kiosk last measured it,
    plus the time elapsed since. A queued scan with a close inside the time's
    uncertainty is applied at its time **and** flagged: which side of the close it
-   belongs on can't be known. Board ruling B7/B14, 2026-10-27; owner ruling
+   belongs on can't be known. Board ruling 2026-10-27; owner ruling
    2026-10-31.
 
 ## The building: open is derived, close is an event
@@ -114,7 +114,7 @@ flowchart TD
 
 - **Reads.** No check-in, check-out, force checkout or close. Corrections apply
   to closed visits; times are corrected on the visit edit screen. Board ruling
-  B7/B14, 2026-10-27.
+  2026-10-27.
 - **Overlaps.** A website insert or edit that overlaps the person's open visit is
   refused; one that overlaps a closed visit applies and is flagged for review.
 - **Roster marks.** A Present mark, made after the session starts and with a
@@ -126,6 +126,6 @@ flowchart TD
   open, and supervision state. No-keyholder visits are shown as such and never
   make the building look open.
 - **With scans waiting:** says it is syncing N scans instead of showing occupancy,
-  open/closed or supervision as fact. Board ruling B7/B14, 2026-10-27.
+  open/closed or supervision as fact. Board ruling 2026-10-27.
 - **Without a recent heartbeat:** says it can't confirm building state ("kiosk last seen X
   ago") instead of showing occupancy, open/closed or supervision as fact.

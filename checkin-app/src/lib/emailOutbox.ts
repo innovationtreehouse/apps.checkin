@@ -199,6 +199,15 @@ export async function deliverOutbox(ids: readonly number[]): Promise<void> {
     }
 }
 
+/**
+ * Deletes the rows no send has claimed yet, for an email a later step has replaced. A row a send
+ * already took is left to finish.
+ */
+export async function withdrawOutbox(ids: readonly number[]): Promise<void> {
+    if (ids.length === 0) return;
+    await prisma.emailOutbox.deleteMany({ where: { id: { in: [...ids] }, status: "PENDING", claimedAt: null } });
+}
+
 /** What a library hands over from its own database: the email, who it is for, and the key that makes a second hand-over a no-op. */
 export interface KeyedEmail<K extends TemplateKey> {
     key: K;
@@ -243,15 +252,6 @@ export async function emailListDecision<K extends TemplateKey>(list: EmailList, 
         await deliverOutbox([await enqueueToList(prisma, list, key, ctx)]);
     } catch (err) {
         logger.error(`[email outbox] could not write ${key} to the ${list} list:`, err);
-    }
-}
-
-/** Writes the email `key` for each lead of the household and sends them. Never rejects. */
-export async function emailHouseholdLeadsDecision<K extends TemplateKey>(householdId: number, key: K, ctx: TemplateCtx<K>): Promise<void> {
-    try {
-        await deliverOutbox(await enqueueToHouseholdLeads(prisma, householdId, key, ctx));
-    } catch (err) {
-        logger.error(`[email outbox] could not write ${key} for household ${householdId}:`, err);
     }
 }
 

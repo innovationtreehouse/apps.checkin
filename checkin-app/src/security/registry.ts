@@ -174,6 +174,20 @@ defineRoute({
     ],
 });
 
+// The public program catalog. Anonymous and signed-in callers alike get the
+// Program columns of tier `public` and why enrollment is closed; the route
+// decides which rows (drafts and hidden members-only programs) each caller sees.
+// Bag: { ProgramCatalogRow } with _count of participants, volunteers and events.
+defineRoute({
+    endpoint: 'GET /api/programs',
+    authorize: 'public',
+    envelope: null,
+    returns: ['ProgramCatalogRow'],
+    orderedView: [
+        ['anyone', ['public']],
+    ],
+});
+
 defineRoute({
     endpoint: 'GET /api/programs/[id]',
     authorize: 'public',

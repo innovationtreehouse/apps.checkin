@@ -1,95 +1,87 @@
-import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
-import { emailListDecision } from "@/lib/emailOutbox";
+import type { DbClient } from "@/lib/db-client";
+import { enqueueToList } from "@/lib/emailOutbox";
 import { config } from "@/lib/config";
-import { logger } from "@/lib/logger";
 import { leadMembersWhere } from "@/lib/household/leads";
 import { isYouth } from "@/lib/time";
 
 /**
- * Board-facing membership email alerts, each sent through the email outbox, so a failed one is a
- * stuck item on the Problems list. Kept dependency-light (prisma plus the outbox) so both the review path
- * (review.ts) and the payment path (payment.ts) can fire them without an import
- * cycle.
+ * Board-facing membership email alerts. Each writes its email to the outbox through `db`, so in
+ * the decision's transaction it commits or rolls back with the decision, and returns the outbox
+ * ids for `deliverOutbox` to send after commit. Kept dependency-light (the outbox and a few reads)
+ * so both the review path (review.ts) and the payment path (payment.ts) can call them without an
+ * import cycle.
  */
 
 /**
  * Email the Board list that a household which ALREADY PAID did not pass
- * background-check review, so a refund can be arranged out-of-band. Fires in
- * BOTH orderings — a reject after the payment landed (review.ts) and a payment
- * webhook that lands after the reject (payment.ts). (We never move money
+ * background-check review, so a refund can be arranged out-of-band. Written in
+ * BOTH orderings — a reject after the payment landed (settleHouseholdBg.ts) and a
+ * payment webhook that lands after the reject (payment.ts). (We never move money
  * automatically.)
  */
-export async function notifyBoardPaidReject(processId: number): Promise<void> {
-    await emailListDecision("board", "board.paidReject", {
+export async function notifyBoardPaidReject(db: DbClient, processId: number): Promise<number[]> {
+    return [await enqueueToList(db, "board", "board.paidReject", {
         processId: String(processId),
         actionLink: `${config.baseUrl()}/membership-ops/applications`,
-    });
+    })];
 }
 
 /**
  * Email the Board list that a household's background-check settle failed after its event and the
- * application is now stuck, waiting on a Retry from System Status. Ids only. Never throws.
+ * application is now stuck, waiting on a Retry from System Status. Ids only.
  */
-export async function notifyBoardSettleStuck(processId: number): Promise<void> {
-    await emailListDecision("board", "board.bgSettleStuck", {
+export async function notifyBoardSettleStuck(db: DbClient, processId: number): Promise<number[]> {
+    return [await enqueueToList(db, "board", "board.bgSettleStuck", {
         processId: String(processId),
         actionLink: `${config.baseUrl()}/system-status/health`,
-    });
+    })];
 }
 
 /**
  * Email the Board list that a check review was rejected where no paid application
  * was blocked: an ACTIVE household, one with no open application, or one
  * whose open application is unpaid. Nothing changes on the membership; the Board decides.
- * Never throws: it runs after the decision has committed.
  * A paid application blocked by the rejection gets `notifyBoardPaidReject` instead.
  */
-export async function notifyBoardCheckRejected(reviewId: number): Promise<void> {
-    const review = await prisma.orgMembershipProcess.findUnique({
+export async function notifyBoardCheckRejected(db: DbClient, reviewId: number): Promise<number[]> {
+    const review = await db.orgMembershipProcess.findUnique({
         where: { id: reviewId },
         select: { subjectPerson: { select: { name: true, household: { select: { name: true } } } } },
-    }).catch((error: unknown) => {
-        logger.error("Check-rejected board ping failed:", { reviewId }, error);
-        return null;
     });
     const person = review?.subjectPerson;
-    if (!person) return;
-    await emailListDecision("board", "board.checkRejected", {
+    if (!person) return [];
+    return [await enqueueToList(db, "board", "board.checkRejected", {
         personName: person.name,
         householdName: person.household.name,
         reviewId: String(reviewId),
         actionLink: `${config.baseUrl()}/membership-ops/applications`,
-    });
+    })];
 }
 
 /**
  * Email the Board list about each household lead a save has just shown to be under 18.
  * `before` is each saved person's date of birth before the save; only a lead who was
- * not a youth then is named, so re-saving the same date sends nothing. Call after the
- * save commits. Never throws.
+ * not a youth then is named, so re-saving the same date sends nothing. Call in the save's
+ * transaction, after its writes.
  */
-export async function notifyBoardOfYouthLeads(before: { id: number; dateOfBirth: Date | null }[]): Promise<void> {
+export async function notifyBoardOfYouthLeads(db: DbClient, before: { id: number; dateOfBirth: Date | null }[]): Promise<number[]> {
     const today = await orgToday();
     const newlyYouth = before.filter((p) => !isYouth(p.dateOfBirth, today)).map((p) => p.id);
-    if (newlyYouth.length === 0) return;
-    let leads;
-    try {
-        leads = await prisma.person.findMany({
-            where: { id: { in: newlyYouth }, ...leadMembersWhere() },
-            select: { name: true, dateOfBirth: true, household: { select: { id: true, name: true } } },
-        });
-    } catch (error) {
-        logger.error("Youth-lead board ping failed:", { ids: newlyYouth }, error);
-        return;
-    }
+    if (newlyYouth.length === 0) return [];
+    const leads = await db.person.findMany({
+        where: { id: { in: newlyYouth }, ...leadMembersWhere() },
+        select: { name: true, dateOfBirth: true, household: { select: { id: true, name: true } } },
+    });
+    const ids: number[] = [];
     for (const lead of leads.filter((p) => isYouth(p.dateOfBirth, today))) {
-        await emailListDecision("board", "board.youthHouseholdLead", {
+        ids.push(await enqueueToList(db, "board", "board.youthHouseholdLead", {
             personName: lead.name,
             householdName: lead.household.name,
             actionLink: `${config.baseUrl()}/membership-ops/households/${lead.household.id}`,
-        });
+        }));
     }
+    return ids;
 }
 
 /** One-line human description per payment-exception kind, for the board email. */
@@ -114,24 +106,27 @@ const EXCEPTION_BLURB: Record<string, string> = {
     CHECK_STOPPED: "the daily payment check stopped after repeated order failures — missed payments are not being recovered until the check is fixed",
 };
 
+const paymentExceptionCtx = (kind: string, exceptionId: number) => ({
+    kind,
+    blurb: EXCEPTION_BLURB[kind] ?? "a payment problem was detected",
+    exceptionId: String(exceptionId),
+    actionLink: `${config.baseUrl()}/finance-ops/payments`,
+});
+
 /**
- * Escalate a payment reconciliation problem to the board. CRITICAL (a chargeback,
- * a refund that stops an activation, or a stopped daily check) emails immediately; WARN-level problems are surfaced on the finance-ops payments
- * dashboard + the red-dot count only, so a routine refund doesn't put mail in five
- * inboxes. The reconciler that raises these runs once daily, so the dashboard is
- * itself effectively a daily digest — a separate WARN digest email would just be
- * the same list, pushed. Never throws: a failed send is a stuck item on the Problems list.
+ * Escalate a payment reconciliation problem to the board, written through `db` in the
+ * transaction that records the problem; returns the outbox ids. CRITICAL (a chargeback,
+ * a refund that stops an activation, or a stopped daily check) emails; WARN-level problems
+ * are surfaced on the finance-ops payments dashboard + the red-dot count only, so a routine
+ * refund doesn't put mail in five inboxes. The reconciler that raises these runs once daily,
+ * so the dashboard is itself effectively a daily digest.
  */
-export async function notifyBoardPaymentException(
+export async function enqueueBoardPaymentException(
+    db: DbClient,
     kind: string,
     severity: "WARN" | "CRITICAL",
     exceptionId: number,
-): Promise<void> {
-    if (severity !== "CRITICAL") return; // WARN → dashboard + red-dot only.
-    await emailListDecision("board", "board.paymentException", {
-        kind,
-        blurb: EXCEPTION_BLURB[kind] ?? "a payment problem was detected",
-        exceptionId: String(exceptionId),
-        actionLink: `${config.baseUrl()}/finance-ops/payments`,
-    });
+): Promise<number[]> {
+    if (severity !== "CRITICAL") return [];
+    return [await enqueueToList(db, "board", "board.paymentException", paymentExceptionCtx(kind, exceptionId))];
 }

@@ -7,7 +7,7 @@ import { errorMessage, HttpError, LoadError, showError, showSuccess } from '@che
 import { api, useLoad } from '@/lib/api';
 import { DataTable, type DataTableColumn } from '@/components/admin/DataTable';
 import { useRequireRole } from '@/hooks/useRequireRole';
-import { FINANCE_TOOL_ROLES } from '@/lib/nav/sections/revenueOps';
+import { PAYMENT_PLAN_ROLES } from '@/lib/nav/sections/revenueOps';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { sharesHousehold } from '@/lib/conflictOfInterest';
@@ -19,6 +19,8 @@ import { PageLoader } from "@/components/ui/PageLoader";
 // (same endpoint, ?queue=holds). The safe resolution is "Confirm manual hold":
 // the board member removes the seat in Shopify BY HAND, then confirms here, which
 // records the hold and hands the row back to the normal approve/deny flow.
+// Finance decides the request itself, so only finance sees the approve/deny
+// buttons and only the Board sees the manual-hold one.
 type HoldFailedRow = {
   programId: number;
   personId: number;
@@ -31,7 +33,9 @@ type Target = { programId: number; personId: number } | null;
 
 export default function ShopifyHoldsPage() {
   const { formatDateTime } = useOrgTime();
-  const { user: me, ready, loading: authLoading } = useRequireRole(FINANCE_TOOL_ROLES);
+  const { user: me, ready, loading: authLoading } = useRequireRole(PAYMENT_PLAN_ROLES);
+  const decides = me?.isFinance === true;
+  const holds = me?.isBoardMember === true;
   // Conflict of interest mirrors the scholarship queue: no actor may approve/deny
   // their OWN household's request (server enforces; this is UX). It does NOT gate
   // the manual-hold action — that confers no benefit.
@@ -106,25 +110,31 @@ export default function ShopifyHoldsPage() {
       align: 'right',
       render: (r) => (
         <Group justify="flex-end" gap="xs" wrap="nowrap">
-          <Button
-            size="xs" fz={15} color="red" variant="subtle"
-            disabled={ownHousehold(r) || busyKey === rowKey(r.programId, r.personId)}
-            title={ownHousehold(r) ? "You can't deny your own household's plan — someone outside your household must." : undefined}
-            onClick={() => openFor(r, 'deny')}
-          >
-            Deny request without holding a seat
-          </Button>
-          <Button
-            size="xs" fz={15} color="red" variant="subtle"
-            disabled={ownHousehold(r) || busyKey === rowKey(r.programId, r.personId)}
-            title={ownHousehold(r) ? "You can't approve your own household's plan — someone outside your household must." : undefined}
-            onClick={() => openFor(r, 'approve')}
-          >
-            Approve request without holding a seat
-          </Button>
-          <Button size="xs" fz={15} color="blue" disabled={busyKey === rowKey(r.programId, r.personId)} onClick={() => openFor(r, 'hold')}>
-            Confirm manual hold
-          </Button>
+          {decides && (
+            <>
+              <Button
+                size="xs" fz={15} color="red" variant="subtle"
+                disabled={ownHousehold(r) || busyKey === rowKey(r.programId, r.personId)}
+                title={ownHousehold(r) ? "You can't deny your own household's plan — someone outside your household must." : undefined}
+                onClick={() => openFor(r, 'deny')}
+              >
+                Deny request without holding a seat
+              </Button>
+              <Button
+                size="xs" fz={15} color="red" variant="subtle"
+                disabled={ownHousehold(r) || busyKey === rowKey(r.programId, r.personId)}
+                title={ownHousehold(r) ? "You can't approve your own household's plan — someone outside your household must." : undefined}
+                onClick={() => openFor(r, 'approve')}
+              >
+                Approve request without holding a seat
+              </Button>
+            </>
+          )}
+          {holds && (
+            <Button size="xs" fz={15} color="blue" disabled={busyKey === rowKey(r.programId, r.personId)} onClick={() => openFor(r, 'hold')}>
+              Confirm manual hold
+            </Button>
+          )}
         </Group>
       ),
     },
@@ -138,6 +148,9 @@ export default function ShopifyHoldsPage() {
         The applicant has done everything required; it is the board&apos;s job to finish placing
         the hold. Remove the seat in Shopify by hand, then use <strong>Confirm manual hold</strong>.
       </Text>
+      {!decides && (
+        <Text size="sm" c="dimmed">Finance decides whether to approve or deny a request.</Text>
+      )}
 
       {loadError ? <LoadError what="the reconciliation queue" message={loadError} onRetry={reload} /> : !data ? <PageLoader /> : (
         <DataTable

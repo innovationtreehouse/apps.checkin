@@ -65,8 +65,8 @@ registry copy and keeps it as an `EmailOutbox` row:
 - **Written with the decision.** `enqueueTemplated(tx, …)`, `enqueueToList` and
   `enqueueToHouseholdLeads` write the row through the caller's client, so inside its
   transaction the email commits or rolls back with the decision. `deliverOutbox` sends it after
-  commit. `emailListDecision` and `emailHouseholdLeadsDecision` do both for a caller with no
-  transaction of its own.
+  commit. `emailListDecision` does both for a caller with no transaction of its own.
+  `withdrawOutbox` deletes a row no send has taken yet, for an email a later step replaces.
 - **One key per email.** Each row carries a Resend `Idempotency-Key`, the same on every try.
 - **Handed over by a library.** The receipt and expense libraries keep their own databases, so
   they cannot write in the outbox's transaction. Each owes its email in its own transaction and

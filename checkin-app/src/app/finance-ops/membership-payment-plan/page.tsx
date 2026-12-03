@@ -189,7 +189,7 @@ export default function MembershipPaymentPlansPage() {
       sortBy: (req) => req.stageEnteredAt ?? '', // ISO string sorts chronologically
       render: (req) => <Text size="sm" c="dimmed">{req.stageEnteredAt ? formatDateTime(req.stageEnteredAt) : '—'}</Text>,
     },
-    ...(!me?.isBoardMember ? [] : [{
+    ...(!me?.isFinance ? [] : [{
       header: 'Actions',
       align: 'right' as const,
       render: (req: MembershipPaymentPlanRequest) => (

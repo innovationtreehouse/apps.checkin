@@ -5,7 +5,7 @@
  * adapters in runtime.ts.
  */
 import { z } from "zod";
-import type { FailureKind, OrgIdentity } from "@checkin/component-kit";
+import { KindedError, type FailureKind, type OrgIdentity } from "@checkin/component-kit";
 import { CURRENCY_CODE, MAX_LINE_QUANTITY, type CompletedReceipt, type InKindDonor } from "@checkin/receipt-types";
 import type { ReceiptLimits } from "./lib/limits";
 import { DollarsSchema, LINE_COST_RANGE, lineCostFits } from "./lib/schemas";
@@ -238,13 +238,20 @@ export interface MailMessage {
   payload: MailPart;
 }
 
+/** Gmail's 404 for one message: the mailbox no longer has it, so it was deleted and can't be lost. */
+export class MailMessageGone extends KindedError {
+  constructor() {
+    super("settings", "Gmail request failed: 404");
+  }
+}
+
 /** Read-only access to the receipt mailbox. */
 export interface MailboxReader {
   /** The mailbox's own address, from configuration. */
   address: string;
   /** Ids of messages received in the last `days` days, oldest first. Mail the mailbox sent is not listed. */
   listRecent(days: number): Promise<string[]>;
-  /** The whole message as the mailbox holds it (Gmail's `format=raw`), and when it arrived (epoch ms, as a string). */
+  /** The whole message as the mailbox holds it (Gmail's `format=raw`), and when it arrived (epoch ms, as a string). Rejects with MailMessageGone when the mailbox no longer has it. */
   getRaw(id: string): Promise<{ raw: Buffer; internalDate: string }>;
   /**
    * One page of the mailbox's change history after `startId`, records oldest first, or `expired`

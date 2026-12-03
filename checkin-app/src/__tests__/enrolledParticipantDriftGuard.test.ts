@@ -52,6 +52,9 @@ const ALLOWLIST: Record<string, string> = {
     'lib/person/merge/plan.ts': 'Person merge plan: moves every enrollment row, withdrawn ones included, so history follows the surviving person.',
     'app/api/membership-ops/people/merge/analyze/route.ts': 'Person merge analysis: shows every enrollment row the merge will move, withdrawn ones included.',
 
+    // ── reservations ──────────────────────────────────────────────────────────
+    'lib/programs/reservations.ts': 'Reservations: the carry-over list reads the previous run\'s whole roster (a withdrawn person may be ticked back in), and the reserve, confirm and decline checks read one row by its key to tell a withdrawn place from a reserved or confirmed one.',
+
     // ── dev-only tooling ──────────────────────────────────────────────────────
     'app/api/dev/shopify/orders-paid/route.ts': 'Dev-only mock-webhook firer (isDevInstance gated). Reads the rows named in the request body. No production effect.',
 };

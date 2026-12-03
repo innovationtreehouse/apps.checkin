@@ -6,9 +6,9 @@ import { ordersByLegacyIds, type MirrorOrder } from "@/lib/shopifyRead/client";
 import { archivedPeople } from "@/lib/person/archivedPeople";
 
 /**
- * GET /api/finance-ops/payments — the board's queue of reconciler-detected
- * payment problems (PaymentException) still needing action: OPEN or ACKNOWLEDGED,
- * CRITICAL before WARN, newest first.
+ * GET /api/finance-ops/payments — the reconciler-detected payment problems
+ * (PaymentException) still needing action, which the board acts on and finance
+ * reads: OPEN or ACKNOWLEDGED, CRITICAL before WARN, newest first.
  *
  * Live order amounts are NOT stored on the row (they drift): we re-read them from
  * the s-read mirror by shopifyOrderId. A mirror-less env (unconfigured) just

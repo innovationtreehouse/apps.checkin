@@ -10,18 +10,18 @@ import { checkStanding, checkValidFor, loadCheckReviews, type CheckStanding } fr
  * no interval). Age is checked separately. The server check and the leader picker both
  * read this, so they cannot disagree.
  */
-export function leaderIneligibilityReason(isActiveMember: boolean, standing: CheckStanding, threshold: Date | null): string | null {
-    if (!threshold) return "The Board must set the background-check interval before a Program Leader can be named";
-    if (!isActiveMember) return "Program Leader must be in an active Treehouse Membership";
-    if (standing !== "CLEARED") return "Program Leader must have a current background-check clearance";
+export function leaderIneligibilityReason(isActiveMember: boolean, standing: CheckStanding, threshold: Date | null, role = "Program Leader"): string | null {
+    if (!threshold) return `The Board must set the background-check interval before a ${role} can be named`;
+    if (!isActiveMember) return `${role} must be in an active Treehouse Membership`;
+    if (standing !== "CLEARED") return `${role} must have a current background-check clearance`;
     return null;
 }
 
-/** leaderIneligibilityReason for one person leading a program of membership year `year`, read from the database. */
-export async function programLeaderIneligibility(personId: number, person: { lastBackgroundCheck: Date | null }, year: number): Promise<string | null> {
+/** leaderIneligibilityReason for one person leading (or, by `role`, administering) a program of membership year `year`, read from the database. */
+export async function programLeaderIneligibility(personId: number, person: { lastBackgroundCheck: Date | null }, year: number, role?: string): Promise<string | null> {
     const threshold = await checkValidFor(year);
     const reviews = (await loadCheckReviews(prisma, [personId])).get(personId) ?? [];
-    return leaderIneligibilityReason(await isActiveOrgMember(personId), checkStanding(person.lastBackgroundCheck, reviews, threshold), threshold);
+    return leaderIneligibilityReason(await isActiveOrgMember(personId), checkStanding(person.lastBackgroundCheck, reviews, threshold), threshold, role);
 }
 
 export const LEADER_NEEDS_EMAIL = "A program leader needs an email on file. Add one first.";

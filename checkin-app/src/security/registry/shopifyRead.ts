@@ -12,7 +12,6 @@ const BOARD_VIEW: readonly OrderedViewEntry[] = [
 ];
 // Finance reads the payment queue and its last-sync line and starts a sync at month
 // end, seeing what the board sees; resolving a problem stays the board's.
-const FINANCE_OR_BOARD: Authorize = { anyRole: ['isFinance', 'isBoardMember'] };
 const FINANCE_OR_BOARD_VIEW: readonly OrderedViewEntry[] = [
     ['isBoardMember', ['everyones:internal', 'public']],
     ['isFinance', ['everyones:internal', 'public']],
@@ -26,11 +25,11 @@ const BOARD_AUDIT_VIEW: readonly OrderedViewEntry[] = [
     ['isBoardMember', ['everyones:personal', 'everyones:internal', 'public']],
 ];
 
-defineRoute({ endpoint: 'GET /api/finance-ops/payments', authorize: FINANCE_OR_BOARD, envelope: null, returns: ['PaymentQueueRow', 'PaymentQueueLiveOrder'], orderedView: QUEUE_VIEW, financeView: { records: [{ key: 'PaymentQueueRow', id: 'id', model: 'PaymentException' }] } });
-defineRoute({ endpoint: 'GET /api/finance-ops/s-read/sync', authorize: FINANCE_OR_BOARD, envelope: 'run', returns: ['SyncRun'], orderedView: FINANCE_OR_BOARD_VIEW });
-defineRoute({ endpoint: 'GET /api/finance-ops/s-read/sync/status', authorize: FINANCE_OR_BOARD, envelope: null, returns: ['SReadSyncStatus', 'SyncRun'], orderedView: FINANCE_OR_BOARD_VIEW });
-defineRoute({ endpoint: 'POST /api/finance-ops/s-read/sync', authorize: FINANCE_OR_BOARD, envelope: null, returns: ['SReadSyncTrigger'], orderedView: FINANCE_OR_BOARD_VIEW });
-defineRoute({ endpoint: 'POST /api/finance-ops/payments/reconcile', authorize: FINANCE_OR_BOARD, envelope: null, returns: ['PaymentReconcileRun'], orderedView: FINANCE_OR_BOARD_VIEW });
+defineRoute({ endpoint: 'GET /api/finance-ops/payments', authorize: 'finance-or-board', envelope: null, returns: ['PaymentQueueRow', 'PaymentQueueLiveOrder'], orderedView: QUEUE_VIEW, financeView: { records: [{ key: 'PaymentQueueRow', id: 'id', model: 'PaymentException' }] } });
+defineRoute({ endpoint: 'GET /api/finance-ops/s-read/sync', authorize: 'finance-or-board', envelope: 'run', returns: ['SyncRun'], orderedView: FINANCE_OR_BOARD_VIEW });
+defineRoute({ endpoint: 'GET /api/finance-ops/s-read/sync/status', authorize: 'finance-or-board', envelope: null, returns: ['SReadSyncStatus', 'SyncRun'], orderedView: FINANCE_OR_BOARD_VIEW });
+defineRoute({ endpoint: 'POST /api/finance-ops/s-read/sync', authorize: 'finance-or-board', envelope: null, returns: ['SReadSyncTrigger'], orderedView: FINANCE_OR_BOARD_VIEW });
+defineRoute({ endpoint: 'POST /api/finance-ops/payments/reconcile', authorize: 'finance-or-board', envelope: null, returns: ['PaymentReconcileRun'], orderedView: FINANCE_OR_BOARD_VIEW });
 defineRoute({ endpoint: 'GET /api/finance-ops/s-read/diagnose', authorize: BOARD, envelope: 'steps', returns: ['SReadDiagnoseStep'], orderedView: BOARD_VIEW });
 defineRoute({ endpoint: 'GET /api/finance-ops/s-read/match-audit', authorize: BOARD, envelope: null, returns: ['MatchAuditReport', 'MatchAuditVariantCoverage', 'MatchAuditOrderRow', 'MatchAuditMembershipRow', 'MatchAuditEnrollmentRow'], orderedView: BOARD_AUDIT_VIEW, financeView: { records: [{ key: 'MatchAuditReport', id: 'orders[].orderLegacyId', model: 'ShopOrder' }, { key: 'MatchAuditReport', id: 'memberships[].processId', model: 'OrgMembershipProcess' }, { key: 'MatchAuditReport', id: 'memberships[].membershipId', model: 'OrgMembership' }, { key: 'MatchAuditReport', id: ['enrollments[].programId', 'enrollments[].personId'], model: 'ProgramParticipant' }] } });
 defineRoute({ endpoint: 'POST /api/finance-ops/s-read/match-audit/track', authorize: BOARD, envelope: null, returns: ['MatchAuditTrackResult'], orderedView: BOARD_VIEW });

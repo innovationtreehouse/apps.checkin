@@ -13,6 +13,7 @@ import { AddContactModal } from "./AddContactModal";
 import { AssignHouseholdModal } from "./AssignHouseholdModal";
 import { EditPersonModal } from "./EditPersonModal";
 import { PeopleTable } from "./PeopleTable";
+import { AgreementYearModal } from "@/components/membership/AgreementYearModal";
 import type { EditForm, PersonRow, SortColumn } from "./participants";
 
 export default function AdminParticipantsIndex() {
@@ -143,12 +144,14 @@ export default function AdminParticipantsIndex() {
     }
   };
 
-  // The Board opens an individual agreement for any adult who isn't a household lead.
-  const openAgreement = async () => {
+  // The Board opens an individual agreement for any adult who isn't a household lead, for the year it picks.
+  const [agreementYearOpened, setAgreementYearOpened] = useState(false);
+  const openAgreement = async (year: number) => {
+    setAgreementYearOpened(false);
     if (!editingParticipant) return;
     setOpeningAgreement(true);
     try {
-      await api("/api/membership-audit/person-agreement", { method: "POST", body: JSON.stringify({ personId: editingParticipant.id }) });
+      await api("/api/membership-audit/person-agreement", { method: "POST", body: JSON.stringify({ personId: editingParticipant.id, year }) });
       showSuccess("Individual agreement opened.");
     } catch (e) {
       showError(errorMessage(e));
@@ -260,6 +263,7 @@ export default function AdminParticipantsIndex() {
       />
 
       {/* Edit participant modal */}
+      <AgreementYearModal opened={agreementYearOpened} onClose={() => setAgreementYearOpened(false)} onConfirm={openAgreement} />
       <EditPersonModal
         opened={editModalOpen}
         onClose={closeEdit}
@@ -271,7 +275,7 @@ export default function AdminParticipantsIndex() {
         saving={savingDetails}
         onSubmit={handleEditParticipant}
         openingAgreement={openingAgreement}
-        onOpenAgreement={openAgreement}
+        onOpenAgreement={() => setAgreementYearOpened(true)}
         onEditHousehold={(hid) => {
           setEditModalOpen(false);
           setEditingParticipant(null);

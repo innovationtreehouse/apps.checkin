@@ -5,7 +5,7 @@ import { Badge, Card, Group, Text } from "@mantine/core";
 import { TrustedAdultContact } from "@/components/TrustedAdultContact";
 import type { RequireRoleResult } from "@/hooks/useRequireRole";
 import { isAuthorizedApproval } from "@/lib/trusted-adult/filters";
-import { cannotConfirmNoConflict, isTrustedAdultConflict, type HouseholdContact, type TrustedAdultIdentity } from "@/lib/trusted-adult/conflict";
+import { cannotConfirmNoConflict, isTrustedAdultConflict, type TrustedAdultIdentity } from "@/lib/trusted-adult/conflict";
 import { OverrideControls } from "./OverrideControls";
 import { ReviewDecisionControls } from "./ReviewDecisionControls";
 import {
@@ -19,13 +19,14 @@ import {
 } from "./trustedAdults";
 
 export function TrustedAdultCard({
-    ta, user, ownContacts, ownContactsFailed, busyId, shared, setShared, noteChoice, setNoteChoice,
+    ta, user, serverConflict, conflictCheckFailed, busyId, shared, setShared, noteChoice, setNoteChoice,
     decide, override, openPrompt,
 }: {
     ta: TrustedAdult;
     user: RequireRoleResult["user"];
-    ownContacts: HouseholdContact[];
-    ownContactsFailed: boolean;
+    /** The server's conflict check for this link; undefined until it has one. */
+    serverConflict: boolean | undefined;
+    conflictCheckFailed: boolean;
     busyId: number | null;
     shared: Record<number, string>;
     setShared: Dispatch<SetStateAction<Record<number, string>>>;
@@ -65,17 +66,18 @@ export function TrustedAdultCard({
         prior?.decision === "APPROVE" && prior.reviewBy && latest
             ? daysBetween(latest.createdAt, prior.reviewBy)
             : null;
-    // Conflict of interest, the same rule the server enforces.
+    // Conflict of interest: the server's check against the viewer's household contacts,
+    // and the household and identity legs of the same rule, which need no contacts.
     const adult: TrustedAdultIdentity = {
         personId: ta.trustedAdultPerson?.id,
         personHouseholdId: ta.trustedAdultPerson?.householdId,
         email: ta.trustedAdultEmail,
         phone: ta.trustedAdultPhone,
     };
-    const isSelf = isTrustedAdultConflict({
+    const isSelf = serverConflict === true || isTrustedAdultConflict({
         actorParticipantId: user?.id,
         actorHouseholdId: user?.householdId,
-        actorHouseholdContacts: ownContacts,
+        actorHouseholdContacts: [],
         taHouseholdId: ta.household?.id,
         adult,
         proposed: latest ? { email: latest.proposedEmail, phone: latest.proposedPhone } : null,
@@ -84,14 +86,16 @@ export function TrustedAdultCard({
         ? null
         : cannotConfirmNoConflict(adult)
             ? "this adult has only a name on file, so the app can't tell whether they are in your household."
-            : ownContactsFailed
-                ? "your household didn't load, so the app can't check this adult against it. Reload to try again."
+            : conflictCheckFailed
+                ? "the check against your household didn't load. Reload to try again."
                 : null;
     // A live approval exists underneath this pending review (mirrors
     // /operational: an unexpired approval = still authorized). Then denying is
     // ambiguous — reject just this submission, or the adult outright — so the
     // board gets both "Deny" (approval stands) and "Deny & Revoke".
     const hasLivePriorApproval = ta.reviews.some((r) => isAuthorizedApproval(r, new Date()));
+    // No decision until the server has checked this link against the viewer's household.
+    const unchecked = serverConflict === undefined;
     return (
         <Card withBorder radius="md" padding="md">
             <Group gap="xs">
@@ -149,6 +153,7 @@ export function TrustedAdultCard({
                     needsChoice={needsChoice}
                     sharedVal={sharedVal}
                     isSelf={isSelf}
+                    unchecked={unchecked}
                     hasLivePriorApproval={hasLivePriorApproval}
                     busyId={busyId}
                     setShared={setShared}
@@ -164,6 +169,7 @@ export function TrustedAdultCard({
                     status={status}
                     resettable={resettable}
                     isSelf={isSelf}
+                    unchecked={unchecked}
                     hasLivePriorApproval={hasLivePriorApproval}
                     busyId={busyId}
                     override={override}

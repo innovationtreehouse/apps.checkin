@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
 import { db, getPrisma } from "../../db";
 import type { MailAcknowledgement, MailboxReader, MailMessage, MailPart, ReceiptConfig } from "../../contract";
-import { noticeMessageId } from "../../contract";
+import { MailMessageGone, noticeMessageId } from "../../contract";
 import { MAIL_CAP, MAIL_HELD_CEILING, readMailbox } from "../../services/mailIntake";
 import { mailQueueService } from "../../services/mailQueueService";
 import { replyKey, sendMailReplies } from "../../services/mailReplies";
 import { describeDb } from "../helpers/db";
+import { HistoryMailbox } from "../helpers/mailHistory";
 import { toRaw } from "../helpers/mime";
 import { actAs, ALICE, BOB, clearAll, configure, FINANCE, okOcr, TEST_ORG_ID } from "../helpers/setup";
 
@@ -18,7 +19,7 @@ const CONTACTS: Record<number, { email: string; name: string }> = {
   [BOB.id]: { email: "bob@example.org", name: "Bob Baker" },
 };
 
-let messages: Map<string, MailMessage>;
+let messages: HistoryMailbox<MailMessage>;
 /** Every hand-over to the host's outbox, including those that failed. */
 let sent: MailAcknowledgement[];
 let keys: string[];
@@ -27,11 +28,11 @@ let failSends: boolean;
 const reader: MailboxReader = {
   address: "receipts@example.org",
   listRecent: async () => [...messages.keys()],
-  history: async () => ({ status: "page", records: [], mailboxHistoryId: "1" }),
-  currentHistoryId: async () => "1",
+  history: async (startId, pageToken) => messages.history(startId, pageToken),
+  currentHistoryId: async () => messages.currentHistoryId(),
   getRaw: async (id) => {
     const msg = messages.get(id);
-    if (!msg) throw new Error(`no message ${id}`);
+    if (!msg) throw new MailMessageGone();
     return { raw: toRaw(msg), internalDate: msg.internalDate };
   },
 };
@@ -67,7 +68,7 @@ function mailWith(id: string, parts: MailPart[], { from = "alice@example.org", a
 
 beforeEach(async () => {
   await clearAll();
-  messages = new Map();
+  messages = new HistoryMailbox();
   sent = [];
   keys = [];
   failSends = false;
@@ -469,7 +470,7 @@ describeDb("mailed receipt acknowledgements", () => {
     expect(await readMailbox()).toMatchObject({ overCeiling: 1 });
     expect(sent).toEqual([expect.objectContaining({ receiptId: null, refused: [{ file: "m1.pdf", reason: "ceiling" }] })]);
     expect(await db.receiptMailItem.findFirstOrThrow({ where: { gmailMessageId: "m1" } })).toMatchObject({ status: "refused", fileBlob: null });
-    expect(await readMailbox()).toMatchObject({ overCeiling: 0, skipped: 1 });
+    expect(await readMailbox()).toMatchObject({ overCeiling: 0, captured: 0 });
     expect(sent).toHaveLength(1);
   });
 

@@ -12,6 +12,7 @@ import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/arch
 import { KIND_TO_FLAG, setRoleFlag, lockBoardRoles, RoleMatrixError, trustStatus } from "@/lib/roles";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { anyMergedAway } from "@/lib/person/archivedPeople";
 import { isBlankEmail, leadsUnfinishedProgram, LEADER_EMAIL_REQUIRED, LEADER_NEEDS_EMAIL } from "@/lib/programs/leaderEligibility";
@@ -253,6 +254,8 @@ function emptyTallies() {
         bucketOwners: 0,
         agreementAdoptions: 0,
         agreementMinimumChanges: 0,
+        placesReserved: 0,
+        reservationNotices: 0,
         roles: { migrated: 0, deduped: 0 },
         bgAttestationSubjects: { migrated: 0, left: 0 },
         programParticipants: { migrated: 0, left: 0 },
@@ -263,6 +266,7 @@ function emptyTallies() {
         corporationLeads: { migrated: 0, deduped: 0 },
         corporationMembers: { migrated: 0, deduped: 0 },
         bucketTreasurers: { migrated: 0, deduped: 0 },
+        programAdministrators: { migrated: 0, deduped: 0 },
         mailAliases: { migrated: [] as number[], deduped: [] as number[] },
         listSyncStates: { migrated: 0, deduped: 0 },
     };
@@ -283,7 +287,7 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
     const mergeId = merge.id;
 
     // The timeout also covers the waits in lockMergeRows.
-    const { personMergeId, lockedKeeper, recallRequestIds } = await prisma.$transaction(async (tx) => {
+    const { personMergeId, emails, recallRequestIds } = await prisma.$transaction(async (tx) => {
         await lockMergeRows(tx, keepId, mergeId, [keep.householdId, merge.householdId]);
         const live = await recheckSubjects(tx, plan, actor);
         await clearMergedIdentity(tx, mergeId);
@@ -297,6 +301,7 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
         await moveAttestations(tx, live.keep, live.merge, moved);
         await moveCorporations(tx, live.keep, live.merge, moved);
         await moveBucketTreasurers(tx, keepId, mergeId, moved);
+        await moveProgramAdministrators(tx, keepId, mergeId, moved);
         await moveMailAliases(tx, keepId, mergeId, moved);
         await moveListSyncStates(tx, keepId, mergeId, moved);
         refuseLeftRows(moved);
@@ -308,7 +313,8 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
         const archiveId = await archiveMerge(tx, keepId, live.merge);
         await deleteMergedPerson(tx, mergeId);
         await auditMerge(tx, plan, live, actor, moved);
-        return { personMergeId: archiveId, lockedKeeper: live.keep, recallRequestIds };
+        const emails = await notifyBoardOfYouthLeads(tx, [live.keep]);
+        return { personMergeId: archiveId, emails, recallRequestIds };
     }, { maxWait: 5_000, timeout: 15_000 }).catch(async (e: unknown) => {
         if (e instanceof SelfGrantMergeRefusedError) await recordSelfGrantRefusal(prisma, e.selfGrant);
         throw e;
@@ -320,7 +326,7 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
     for (const householdId of new Set([keep.householdId, merge.householdId])) {
         await settleAfterEvent(householdId, "merge", { trigger: { kind: "merge", personMergeId } }, { keepId, mergeId });
     }
-    await notifyBoardOfYouthLeads([lockedKeeper]);
+    await deliverOutbox(emails);
     await recallSigningRequests(recallRequestIds);
 
     invalidateAttendanceCache();
@@ -565,6 +571,10 @@ async function moveRemainingRelations(tx: TxClient, keepId: number, mergeId: num
     // Which Board member adopted an agreement version or changed its minimum; RESTRICT, so a row left behind blocks the delete.
     moved.agreementAdoptions = (await tx.agreementDocumentVersion.updateMany({ where: { adoptedById: mergeId }, data: { adoptedById: keepId } })).count;
     moved.agreementMinimumChanges = (await tx.agreementMinimumChange.updateMany({ where: { changedById: mergeId }, data: { changedById: keepId } })).count;
+    // Who reserved a place; SET NULL, so left behind it reads as nobody.
+    moved.placesReserved = (await tx.programParticipant.updateMany({ where: { reservedById: mergeId }, data: { reservedById: keepId } })).count;
+    // Queued nightly-summary notices; RESTRICT, so an unsent one left behind blocks the delete.
+    moved.reservationNotices = (await tx.reservationNotice.updateMany({ where: { personId: mergeId }, data: { personId: keepId } })).count;
     return kva.recallRequestIds;
 }
 
@@ -700,6 +710,24 @@ async function moveBucketTreasurers(tx: TxClient, keepId: number, mergeId: numbe
         } else {
             await tx.budgetOwnerTreasurer.update({ where, data: { personId: keepId } });
             moved.bucketTreasurers.migrated++;
+        }
+    }
+}
+
+/** Program administrators: a bare join, auto-dedupe. */
+async function moveProgramAdministrators(tx: TxClient, keepId: number, mergeId: number, moved: Tallies): Promise<void> {
+    const keepPrograms = new Set(
+        (await tx.programAdministrator.findMany({ where: { personId: keepId }, select: { programId: true } })).map(a => a.programId),
+    );
+    const mergeRows = await tx.programAdministrator.findMany({ where: { personId: mergeId }, select: { programId: true } });
+    for (const { programId } of mergeRows) {
+        const where = { programId_personId: { programId, personId: mergeId } };
+        if (keepPrograms.has(programId)) {
+            await tx.programAdministrator.delete({ where });
+            moved.programAdministrators.deduped++;
+        } else {
+            await tx.programAdministrator.update({ where, data: { personId: keepId } });
+            moved.programAdministrators.migrated++;
         }
     }
 }

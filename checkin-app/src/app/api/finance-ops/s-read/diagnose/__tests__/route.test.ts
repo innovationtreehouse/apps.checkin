@@ -25,9 +25,11 @@ jest.mock('@aws-sdk/client-lambda', () => ({
 // probe SQL itself is covered in lib/shopifyRead/__tests__/client.test.ts.
 const countSyncRunsMock = jest.fn();
 const latestSyncRunMock = jest.fn();
+const syncStatusMock = jest.fn();
 jest.mock('@/lib/shopifyRead/client', () => ({
     countSyncRuns: () => countSyncRunsMock(),
     latestSyncRun: () => latestSyncRunMock(),
+    syncStatus: () => syncStatusMock(),
 }));
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -54,11 +56,13 @@ beforeEach(() => {
     process.env.SHOPIFY_READ_DB = 'shopify_read_dev';
     process.env.S_READ_TRIGGER_FUNCTION = 's-read-dev-trigger';
     countSyncRunsMock.mockResolvedValue(3);
-    latestSyncRunMock.mockResolvedValue({
+    const healthy = {
         status: 'COMPLETED', kind: 'INCREMENTAL',
         startedAt: new Date(Date.now() - 12 * 60000), finishedAt: new Date(Date.now() - 10 * 60000),
         counts: { orders: 12 }, error: null,
-    });
+    };
+    latestSyncRunMock.mockResolvedValue(healthy);
+    syncStatusMock.mockResolvedValue({ scheduled: healthy, running: null, laterRepair: null });
     sendMock.mockResolvedValue({ StatusCode: 204 });
 });
 
@@ -165,18 +169,41 @@ describe('latest-run + clock steps', () => {
         }
     });
 
-    it("surfaces s-read's own FAILED run and error text — the answer nobody could see before", async () => {
-        latestSyncRunMock.mockResolvedValue({
-            status: 'FAILED', kind: 'INCREMENTAL',
-            startedAt: new Date(Date.now() - 30 * 60000), finishedAt: new Date(Date.now() - 29 * 60000),
-            counts: null, error: 'Shopify 429: throttled',
-        });
+    const failedDaily = {
+        status: 'FAILED', kind: 'INCREMENTAL',
+        startedAt: new Date(Date.now() - 30 * 60000), finishedAt: new Date(Date.now() - 29 * 60000),
+        counts: null, error: 'Shopify 429: throttled',
+    };
+
+    it("surfaces s-read's own FAILED daily read and its error text", async () => {
+        syncStatusMock.mockResolvedValue({ scheduled: failedDaily, running: null, laterRepair: null });
         asBoard();
         const steps = await stepsOf(await GET(req()));
         const latest = steps.get('latest-run')!;
         expect(latest.ok).toBe(false);
         expect(latest.detail).toContain('FAILED');
         expect(latest.detail).toContain('Shopify 429: throttled');
+        expect(steps.has('later-repair')).toBe(false);
+    });
+
+    it('a repair run after a failed daily read is listed apart and does not hide the failure', async () => {
+        const repair = { ...failedDaily, status: 'COMPLETED', kind: 'ADMIN', startedAt: new Date(Date.now() - 5 * 60000), finishedAt: new Date(Date.now() - 4 * 60000), error: null };
+        syncStatusMock.mockResolvedValue({ scheduled: failedDaily, running: null, laterRepair: repair });
+        latestSyncRunMock.mockResolvedValue(repair);
+        asBoard();
+        const steps = await stepsOf(await GET(req()));
+        expect(steps.get('latest-run')!.ok).toBe(false);
+        expect(steps.get('latest-run')!.detail).toContain('Shopify 429: throttled');
+        expect(steps.get('later-repair')!.ok).toBe(true);
+        expect(steps.get('later-repair')!.detail).toContain('ADMIN COMPLETED');
+    });
+
+    it('no finished daily read yet → the daily-read step fails, saying so', async () => {
+        syncStatusMock.mockResolvedValue({ scheduled: null, running: null, laterRepair: null });
+        asBoard();
+        const steps = await stepsOf(await GET(req()));
+        expect(steps.get('latest-run')!.ok).toBe(false);
+        expect(steps.get('latest-run')!.detail).toMatch(/no daily read has finished/i);
     });
 
     it('a future startedAt fails the clock step as a timezone regression', async () => {

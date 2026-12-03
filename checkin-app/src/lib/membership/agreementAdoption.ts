@@ -2,6 +2,7 @@ import type { AgreementDocument, AgreementResignTiming, OrgMembershipProcessKind
 import prisma from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { orgToday } from "@/lib/appSettings";
+import { liveMembershipYear } from "@/lib/programYear";
 import { personActor, recordAudit, type AuditActor } from "@/lib/auditActor";
 import type { TxClient } from "@/lib/db-client";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
@@ -19,7 +20,7 @@ import { householdsOwingResign, peopleOwingResign } from "@/lib/membership/agree
 import { createKva, KVA_KIND } from "@/lib/membership/keyVolunteerProcess";
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
 import { fromWhere, openProcess } from "@/lib/membership/lifecycle";
-import { currentAgreementSince, openPersonAgreement } from "@/lib/membership/personAgreementTriggers";
+import { currentAgreementSince, openPersonAgreement, personLatestPaidYear } from "@/lib/membership/personAgreementTriggers";
 
 /**
  * The Board adopts the next version of an agreement, or changes the minimum version
@@ -445,8 +446,13 @@ async function openKvasBelow(tx: TxClient, minimum: number, version: number, loc
  * `minimum`, unless one is already open or an unsigned application will collect it.
  * Only households whose membership row the caller locked are opened, so two
  * raises can't open two; one that started owing since is left to the nightly trigger.
+ * Each re-sign is for the live membership year on the org's today; with no boundary set
+ * there is no year, and none opens.
  */
 async function openHouseholdResigns(tx: TxClient, minimum: number, locked: ReadonlySet<number>, actor: AuditActor): Promise<number> {
+    const settings = await tx.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
+    const membershipYear = liveMembershipYear(settings?.orgMembershipYearBoundary, await orgToday(new Date(), tx));
+    if (membershipYear === null) return 0;
     let opened = 0;
     for (const household of await householdsOwingResign(tx, minimum)) {
         if (!locked.has(household.orgMembershipId) || household.hasOpenResign || household.hasUnsignedApplication) continue;
@@ -455,13 +461,13 @@ async function openHouseholdResigns(tx: TxClient, minimum: number, locked: Reado
         });
         if (open > 0) continue;
         const created = await tx.orgMembershipProcess.create({
-            data: { kind: "MEMBERSHIP_RESIGN", orgMembershipId: household.orgMembershipId, status: "PENDING_EXTERNAL_ACTION" },
+            data: { kind: "MEMBERSHIP_RESIGN", orgMembershipId: household.orgMembershipId, status: "PENDING_EXTERNAL_ACTION", membershipYear },
         });
         await recordAudit(tx, actor, {
             action: "CREATE",
             tableName: "OrgMembershipProcess",
             affectedEntityId: created.id,
-            newData: { kind: "MEMBERSHIP_RESIGN", status: "PENDING_EXTERNAL_ACTION", orgMembershipId: household.orgMembershipId },
+            newData: { kind: "MEMBERSHIP_RESIGN", status: "PENDING_EXTERNAL_ACTION", orgMembershipId: household.orgMembershipId, membershipYear },
         });
         opened++;
     }
@@ -480,7 +486,8 @@ async function openPersonAgreementsBelow(minimum: number, actorId: number): Prom
     for (const person of await peopleOwingResign(prisma, minimum, since)) {
         if (person.requestOpen) continue;
         try {
-            if (await openPersonAgreement(person.personId, today, since, { actorId })) opened++;
+            const year = await personLatestPaidYear(person.personId);
+            if (year !== null && await openPersonAgreement(person.personId, today, year, { actorId })) opened++;
         } catch (err) {
             logger.error(`Failed to open a membership re-sign for person ${person.personId}:`, err);
         }

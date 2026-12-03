@@ -5,7 +5,8 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 import type { TxClient } from "@/lib/db-client";
 import * as mirror from "@/lib/shopifyRead/client";
 import { recordPaymentException, type PaymentExceptionNotice } from "@/lib/finance/reconcile/exceptions";
-import { notifyBoardPaymentException } from "@/lib/membership/boardAlerts";
+import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { isPaid } from "@/lib/finance/reconcile/orderStatus";
 
@@ -161,15 +162,15 @@ export const POST = handler(
                 newData: body,
             });
         try {
-            let notice: PaymentExceptionNotice | null;
+            let emails: number[];
             try {
-                notice = await prisma.$transaction(async (tx) => {
+                emails = await prisma.$transaction(async (tx) => {
                     const raised =
                         body.kind === "order" ? await trackOrder(tx, body.shopifyOrderId)
                         : body.kind === "membership" ? await trackMembership(tx, body.processId)
                         : await trackEnrollment(tx, body.programId, body.personId);
                     await audit(tx);
-                    return raised;
+                    return raised ? enqueueBoardPaymentException(tx, raised.kind, raised.severity, raised.exceptionId) : [];
                 });
             } catch (error) {
                 if (body.kind !== "order" || !isPrismaError(error, "P2002")) throw error;
@@ -180,9 +181,9 @@ export const POST = handler(
                 });
                 if (!existing) throw error;
                 await prisma.$transaction(audit);
-                notice = null;
+                emails = [];
             }
-            if (notice) await notifyBoardPaymentException(notice.kind, notice.severity, notice.exceptionId);
+            await deliverOutbox(emails);
         } catch (error) {
             if (error instanceof ApiResponseError) throw error;
             logger.error("Failed to track match-audit gap:", error);
