@@ -16,7 +16,7 @@ const FINANCE_OR_BOARD_VIEW: readonly OrderedViewEntry[] = [
     ['isBoardMember', ['everyones:internal', 'public']],
     ['isFinance', ['everyones:internal', 'public']],
 ];
-// The queue shows the family's contact email (checkin's Person.email tier).
+// The queue shows the family's contact email and the order's buyer email (checkin's Person.email tier).
 const QUEUE_VIEW: readonly OrderedViewEntry[] = [
     ['isBoardMember', ['everyones:pii', 'everyones:internal', 'public']],
     ['isFinance', ['everyones:pii', 'everyones:internal', 'public']],
@@ -25,7 +25,7 @@ const BOARD_AUDIT_VIEW: readonly OrderedViewEntry[] = [
     ['isBoardMember', ['everyones:personal', 'everyones:internal', 'public']],
 ];
 
-defineRoute({ endpoint: 'GET /api/finance-ops/payments', authorize: 'finance-or-board', envelope: null, returns: ['PaymentQueueRow', 'PaymentQueueLiveOrder'], orderedView: QUEUE_VIEW, financeView: { records: [{ key: 'PaymentQueueRow', id: 'id', model: 'PaymentException' }] } });
+defineRoute({ endpoint: 'GET /api/finance-ops/payments', authorize: 'finance-or-board', envelope: null, returns: ['PaymentQueueRow', 'PaymentQueueLiveOrder', 'PaymentQueueOrder', 'PaymentQueueOrderAttribute', 'PaymentQueueOrderLine', 'PaymentQueueRelatedOrder'], orderedView: QUEUE_VIEW, financeView: { records: [{ key: 'PaymentQueueRow', id: 'id', model: 'PaymentException' }] } });
 defineRoute({ endpoint: 'GET /api/finance-ops/s-read/sync', authorize: 'finance-or-board', envelope: 'run', returns: ['SyncRun'], orderedView: FINANCE_OR_BOARD_VIEW });
 defineRoute({ endpoint: 'GET /api/finance-ops/s-read/sync/status', authorize: 'finance-or-board', envelope: null, returns: ['SReadSyncStatus', 'SyncRun'], orderedView: FINANCE_OR_BOARD_VIEW });
 defineRoute({ endpoint: 'POST /api/finance-ops/s-read/sync', authorize: 'finance-or-board', envelope: null, returns: ['SReadSyncTrigger'], orderedView: FINANCE_OR_BOARD_VIEW });
