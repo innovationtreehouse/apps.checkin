@@ -48,7 +48,7 @@ const newOrderId = () => String(nextOrder++);
 
 function paidOrder(legacyId: string): MirrorOrder {
     return {
-        orderGid: `gid://shopify/Order/${legacyId}`, legacyId, customerEmail: null, financialStatus: 'PAID',
+        orderGid: `gid://shopify/Order/${legacyId}`, legacyId, name: null, customerEmail: null, financialStatus: 'PAID',
         totalCents: 1000, subtotalCents: 1000, totalRefundedCents: 0, discountCents: 0, discountCodes: [],
         cancelledAt: null, processedAt: null, updatedAt: new Date(), lastSyncedAt: new Date(), noteAttributes: null,
     };
@@ -183,7 +183,7 @@ describe('enroll by hand', () => {
 
         const later: EntitlementOrder = { ...paidOrder(oid), lines: [LINE], checkoutSig: signCheckout(programId, [c.id], c.householdId) };
         const verdict = await orderEntitlesEnrollment(later, programId, [c.id]);
-        expect(verdict).toEqual({ ok: false, kind: null, personId: undefined, nothingAwaiting: true });
+        expect(verdict).toEqual({ ok: false, kind: null, personId: undefined, nothingAwaiting: true, why: { cause: 'nothing_awaiting' } });
     });
 
     it('a store order for someone already enrolled as paid outside the store IS raised as a duplicate', async () => {

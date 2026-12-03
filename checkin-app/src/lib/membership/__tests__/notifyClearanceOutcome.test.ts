@@ -79,7 +79,7 @@ describe("notifyClearanceOutcome after the clearance has committed", () => {
 
         await expect(notifyClearanceOutcome(outcome)).resolves.toBeUndefined();
 
-        expect(raisePaymentException).toHaveBeenCalledWith("REVERSED_BEFORE_ACTIVATION", { processId: 7, shopifyOrderId: "1", severity: "CRITICAL" });
+        expect(raisePaymentException).toHaveBeenCalledWith("REVERSED_BEFORE_ACTIVATION", { processId: 7, shopifyOrderId: "1", severity: "CRITICAL", reason: expect.stringMatching(/before the background check cleared/) });
         expect(logBackendError).toHaveBeenCalledWith(expect.any(Error), "clearance refunded order raise", expect.objectContaining({ processId: 7 }));
         expect(stuckSteps()).toEqual(["REFUNDED_ORDER_RAISE"]);
     });

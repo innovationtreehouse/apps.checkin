@@ -46,7 +46,7 @@ describe('a refunded order never activates a program place', () => {
     }
     /** A refunded order as the mirror shows it, its cart naming these children. */
     const refundedMirrorOrder = (oid: string, children: number[]): MirrorOrder => ({
-        orderGid: `gid://shopify/Order/${oid}`, legacyId: oid, customerEmail: null, financialStatus: 'REFUNDED',
+        orderGid: `gid://shopify/Order/${oid}`, legacyId: oid, name: null, customerEmail: null, financialStatus: 'REFUNDED',
         totalCents: 10000, subtotalCents: 10000, totalRefundedCents: 10000, discountCents: 0, discountCodes: [],
         processedAt: null, cancelledAt: null, updatedAt: new Date(), lastSyncedAt: new Date(),
         noteAttributes: [{ key: 'Program_ID', value: String(programId) }, { key: 'CheckMeIn_Account_ID', value: children.join(',') }],

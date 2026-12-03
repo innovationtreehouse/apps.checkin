@@ -110,11 +110,13 @@ async function openBoardItems(tx: TxClient, memberIds: number[]): Promise<number
 
     const opened: number[] = [];
     for (const { personId, programId } of ties.values()) {
-        const notice = await recordPaymentException(tx, DENIED_HOUSEHOLD_KIND, { personId, programId, severity: "CRITICAL" });
+        const notice = await recordPaymentException(tx, DENIED_HOUSEHOLD_KIND, { personId, programId, severity: "CRITICAL", reason: DENIED_PROGRAM_TIE });
         if (notice) opened.push(notice.exceptionId);
     }
     return opened;
 }
+
+const DENIED_PROGRAM_TIE = "The household was denied while this person still holds a place in, volunteers on or leads this program.";
 
 /**
  * Writes one board email per denial that left the board program ties to remove. Call

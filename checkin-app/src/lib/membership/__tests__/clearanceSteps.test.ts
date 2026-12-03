@@ -42,7 +42,7 @@ describe("retryClearanceStep", () => {
         await retryClearanceStep({ id: "12", step: "refunded order raise" });
 
         expect(findStuck).toHaveBeenCalledWith(expect.objectContaining({ where: { processId_step: { processId: 12, step: "REFUNDED_ORDER_RAISE" } } }));
-        expect(raisePaymentException).toHaveBeenCalledWith("REVERSED_BEFORE_ACTIVATION", { processId: 12, shopifyOrderId: "5001", severity: "CRITICAL" });
+        expect(raisePaymentException).toHaveBeenCalledWith("REVERSED_BEFORE_ACTIVATION", { processId: 12, shopifyOrderId: "5001", severity: "CRITICAL", reason: "The order was refunded, cancelled or disputed before the background check cleared, so the membership did not activate." });
         expect(openPersonBgForNewMember).not.toHaveBeenCalled();
         expect(clearStuck).toHaveBeenCalled();
     });

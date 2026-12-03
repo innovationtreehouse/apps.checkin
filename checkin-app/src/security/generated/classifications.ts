@@ -606,6 +606,7 @@ export const classifications = {
         resolutionNote: 'personal',
         detectedAt: 'internal',
         evidence: 'internal',
+        reason: 'internal',
     },
     BulkSend: {
         id: 'internal',

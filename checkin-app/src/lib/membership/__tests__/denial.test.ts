@@ -125,9 +125,9 @@ describe('applyHouseholdDenial — board items', () => {
         const outcome = await applyHouseholdDenial(client, DENIED_HH, actor);
 
         expect(recordException.mock.calls.map(([db, kind, ref]) => [db, kind, ref])).toEqual([
-            [client, 'DENIED_HOUSEHOLD_ACTIVITY', { personId: CHILD, programId: 7, severity: 'CRITICAL' }],
-            [client, 'DENIED_HOUSEHOLD_ACTIVITY', { personId: LEAD, programId: 8, severity: 'CRITICAL' }],
-            [client, 'DENIED_HOUSEHOLD_ACTIVITY', { personId: LEAD, programId: 9, severity: 'CRITICAL' }],
+            [client, 'DENIED_HOUSEHOLD_ACTIVITY', { personId: CHILD, programId: 7, severity: 'CRITICAL', reason: "The household was denied while this person still holds a place in, volunteers on or leads this program." }],
+            [client, 'DENIED_HOUSEHOLD_ACTIVITY', { personId: LEAD, programId: 8, severity: 'CRITICAL', reason: "The household was denied while this person still holds a place in, volunteers on or leads this program." }],
+            [client, 'DENIED_HOUSEHOLD_ACTIVITY', { personId: LEAD, programId: 9, severity: 'CRITICAL', reason: "The household was denied while this person still holds a place in, volunteers on or leads this program." }],
         ]);
         expect(outcome.boardItemIds).toHaveLength(3);
         for (const write of [

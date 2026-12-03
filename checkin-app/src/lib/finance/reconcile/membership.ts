@@ -10,8 +10,9 @@ import * as mirror from "@/lib/shopifyRead/client";
 import type { MirrorOrder } from "@/lib/shopifyRead/client";
 import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
-import { raisePaymentException, recordPaymentException, recordReversal, type PaymentExceptionKind } from "./exceptions";
+import { raisePaymentException, recordPaymentException, recordReversal } from "./exceptions";
 import { isPaid, isReversed } from "./orderStatus";
+import { explain, type Cause } from "./reasons";
 
 /**
  * Raise what a membership payment's outcome needs the board to see. Shared by the
@@ -26,17 +27,28 @@ export async function raiseMembershipPaymentOutcome(
     if (outcome === "nothing_due") {
         const settledBy = await howYearWasSettled(ref.processId);
         if (settledBy) {
-            await raisePaymentException("DUPLICATE_MEMBERSHIP_PAYMENT", { ...ref, evidence: DUPLICATE_MEMBERSHIP_WORDING[settledBy] });
+            const wording = DUPLICATE_MEMBERSHIP_WORDING[settledBy];
+            await raisePaymentException("DUPLICATE_MEMBERSHIP_PAYMENT", { ...ref, evidence: wording, reason: wording });
             return;
         }
-    }
-    const kind: PaymentExceptionKind | null =
-        outcome === "no_item" ? "NO_ITEM"
         // Payment after close, or before payment was due.
-        : outcome === "nothing_due" ? "UNMATCHED_ORDER"
-        : outcome === "refunded" ? "REVERSED_BEFORE_ACTIVATION"
-        : null;
-    if (kind) await raisePaymentException(kind, { ...ref, ...(outcome === "refunded" ? { severity: "CRITICAL" as const } : {}) });
+        await raisePaymentException("UNMATCHED_ORDER", { ...ref, reason: await explain(await nothingDue(ref.processId)) });
+        return;
+    }
+    if (outcome === "no_item") {
+        await raisePaymentException("NO_ITEM", { ...ref, reason: NO_MEMBERSHIP_ITEM });
+    } else if (outcome === "refunded") {
+        await raisePaymentException("REVERSED_BEFORE_ACTIVATION", { ...ref, severity: "CRITICAL", reason: REVERSED_BEFORE_MEMBERSHIP });
+    }
+}
+
+export const NO_MEMBERSHIP_ITEM = "The order is tied to a membership application but carries no membership product.";
+export const REVERSED_BEFORE_MEMBERSHIP = "The order was refunded, cancelled or disputed before the membership activated.";
+
+/** The nothing-due cause for an application, with its status now. */
+export async function nothingDue(processId: number): Promise<Cause> {
+    const process = await prisma.orgMembershipProcess.findUnique({ where: { id: processId }, select: { status: true } });
+    return { cause: "nothing_due", processId, status: process?.status ?? "UNKNOWN" };
 }
 
 /** How an application's membership year was already settled when another payment arrived. */
@@ -86,7 +98,7 @@ async function raisePaidWhileBlocked(ref: { shopifyOrderId: string | null; proce
         await tx.$queryRaw`SELECT id FROM "OrgMembershipProcess" WHERE id = ${ref.processId} FOR UPDATE`;
         const process = await tx.orgMembershipProcess.findUnique({ where: { id: ref.processId }, select: { status: true, shopifyOrderId: true } });
         if (process?.status === "ACTIVE" && !!ref.shopifyOrderId && process.shopifyOrderId === ref.shopifyOrderId) return [];
-        const notice = await recordPaymentException(tx, "PAID_WHILE_BLOCKED", ref);
+        const notice = await recordPaymentException(tx, "PAID_WHILE_BLOCKED", { ...ref, reason: "The household paid while its application was blocked; the payment is recorded and a refund is likely needed." });
         return notice ? enqueueBoardPaymentException(tx, notice.kind, notice.severity, notice.exceptionId) : [];
     });
     await deliverOutbox(emails);
@@ -117,6 +129,8 @@ export function findMembershipLine(years: Map<string, number | null>, lineVarian
     return variantId === undefined ? null : { appliesToYear: years.get(variantId) ?? null };
 }
 
+export const VOLUNTEER_CODE_UNENTITLED = "The order used the volunteer discount code, but the household is not a volunteer family.";
+
 /**
  * Volunteer-coupon entitlement check. Shopify owns the discount ARITHMETIC
  * (membership orders are never amount-gated); checkin owns the POLICY that
@@ -138,7 +152,7 @@ export function usesVolunteerCodeUnentitled(order: MirrorOrder, volunteerCode: s
     return order.discountCodes.some((c) => c.trim().toUpperCase() === vc);
 }
 
-type ResolvedProcess = { id: number; orgMembershipId: number | null; awaiting: boolean } | "none" | "ambiguous";
+export type ResolvedProcess = { id: number; orgMembershipId: number | null; awaiting: boolean } | "none" | { unmatched: Cause };
 
 /**
  * Which membership process (if any) is this order paying for?
@@ -156,17 +170,17 @@ type ResolvedProcess = { id: number; orgMembershipId: number | null; awaiting: b
  * activating. Only PENDING_PAYMENT and BLOCKED
  * processes are `awaiting`; a paid order on any other process is raised, not recovered.
  */
-async function resolveMembershipProcess(order: MirrorOrder): Promise<ResolvedProcess> {
+export async function resolveMembershipProcess(order: Pick<MirrorOrder, "noteAttributes" | "customerEmail">): Promise<ResolvedProcess> {
     const raw = mirror.orderAttr(order, "Membership_Process_ID");
     if (raw) {
         const id = parseInt(raw, 10);
-        if (isNaN(id)) return "ambiguous"; // tagged as a membership order, but unusably
+        if (isNaN(id)) return { unmatched: { cause: "membership_attr_unreadable" } }; // tagged as a membership order, but unusably
         const p = await prisma.orgMembershipProcess.findUnique({
             where: { id },
             select: { id: true, status: true, orgMembershipId: true },
         });
         // Attribute names a process that doesn't exist — forged/replayed/stale. Never guess.
-        if (!p) return "ambiguous";
+        if (!p) return { unmatched: { cause: "membership_process_missing", processId: id } };
         // BLOCKED still takes the payment (recorded, refund needed). Any other status
         // means the money landed on nothing awaiting it.
         return { id: p.id, orgMembershipId: p.orgMembershipId, awaiting: p.status === "PENDING_PAYMENT" || p.status === "BLOCKED" };
@@ -183,7 +197,8 @@ async function resolveMembershipProcess(order: MirrorOrder): Promise<ResolvedPro
         select: { id: true, orgMembershipId: true },
     });
     if (pending.length === 0) return "none"; // family has no membership awaiting payment.
-    if (pending.length > 1) return "ambiguous"; // can't safely pick which one this paid for.
+    // Can't safely pick which one this paid for.
+    if (pending.length > 1) return { unmatched: { cause: "membership_several_pending", processIds: pending.map((p) => p.id).sort((a, b) => a - b) } };
     return { ...pending[0], awaiting: true };
 }
 
@@ -215,8 +230,8 @@ export async function reconcileForwardMembership(order: MirrorOrder): Promise<bo
 
     const proc = await resolveMembershipProcess(order);
     if (proc === "none") return false; // not a membership order — a program pass may claim it.
-    if (proc === "ambiguous") {
-        await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: order.legacyId });
+    if ("unmatched" in proc) {
+        await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: order.legacyId, reason: await explain(proc.unmatched) });
         return true;
     }
     // Refunded off this process? A re-payment overwrites its shopifyOrderId, so the refund's audit row is the record.
@@ -244,7 +259,7 @@ export async function reconcileForwardMembership(order: MirrorOrder): Promise<bo
     // Paid then reversed before we ever activated — keep it PENDING, tell the board.
     if (isReversed(order)) {
         if (order.legacyId) await recordReversal(order.legacyId, "REVERSED_BEFORE_ACTIVATION");
-        await raisePaymentException("REVERSED_BEFORE_ACTIVATION", { shopifyOrderId: order.legacyId, processId: proc.id, severity: "CRITICAL" });
+        await raisePaymentException("REVERSED_BEFORE_ACTIVATION", { shopifyOrderId: order.legacyId, processId: proc.id, severity: "CRITICAL", reason: REVERSED_BEFORE_MEMBERSHIP });
         return true;
     }
     if (!isPaid(order)) return true; // pending/authorized/etc — nothing to do yet, but it IS this family's order.
@@ -262,7 +277,7 @@ export async function reconcileForwardMembership(order: MirrorOrder): Promise<bo
     if (!line) {
         // Attributed to a pending process, paid, but no membership product on it (including an
         // order of only custom or deleted products) — the webhook's NO_ITEM case.
-        await raisePaymentException("NO_ITEM", { shopifyOrderId: order.legacyId, processId: proc.id });
+        await raisePaymentException("NO_ITEM", { shopifyOrderId: order.legacyId, processId: proc.id, reason: NO_MEMBERSHIP_ITEM });
         return true;
     }
 
@@ -274,7 +289,7 @@ export async function reconcileForwardMembership(order: MirrorOrder): Promise<bo
         : null;
     if (usesVolunteerCodeUnentitled(order, settings?.volunteerFamilyDiscountCode, membership?.isVolunteerFamily ?? false)) {
         logger.warn(`[reconcile] volunteer discount code on non-volunteer order ${order.legacyId} (process ${proc.id})`);
-        await raisePaymentException("DISCOUNT_UNAUTHORIZED", { shopifyOrderId: order.legacyId, processId: proc.id });
+        await raisePaymentException("DISCOUNT_UNAUTHORIZED", { shopifyOrderId: order.legacyId, processId: proc.id, reason: VOLUNTEER_CODE_UNENTITLED });
         return true;
     }
 
