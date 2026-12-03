@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { Badge, Card, Group, Stack, Text, Title } from "@mantine/core";
 import { useOrgTime } from "@/components/TimezoneProvider";
+import { membershipYearLabel } from "@/lib/programYear";
 import { STAFF_ROLE_LABEL, type PersonRow } from "./compliance";
 
 /** Person-scoped section (bg-needed / DOB-missing). Program people may not be in a
@@ -34,7 +35,7 @@ export function PersonSection({
               <Text size="sm" c="dimmed">
                 {p.programs?.length
                   ? p.programs.map((s) => `${STAFF_ROLE_LABEL[s.role]}: ${s.programName} · `).join("")
-                  : p.programName && `Program: ${p.programName} · `}{p.lastVisitAt && `Last free-time visit: ${formatDate(p.lastVisitAt, { dateStyle: "medium" })} · `}Household #{p.householdId}
+                  : p.programName && `Program: ${p.programName} · `}{p.agreementYear != null && `Agreement for ${membershipYearLabel(p.agreementYear)} · `}{p.lastVisitAt && `Last free-time visit: ${formatDate(p.lastVisitAt, { dateStyle: "medium" })} · `}Household #{p.householdId}
               </Text>
             </div>
             <Group gap="sm">

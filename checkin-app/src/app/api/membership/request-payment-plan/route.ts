@@ -5,8 +5,7 @@ import { bodyIdField } from "@/security/access-resolvers";
 import { resolveScholarshipRecipients, notifyReviewTeam, sendScholarshipAck } from "@/lib/scholarshipEmails";
 import { config } from "@/lib/config";
 import { fromWhere } from "@/lib/membership/lifecycle";
-import { liveMembershipYear } from "@/lib/membership/renewal";
-import { orgToday } from "@/lib/appSettings";
+import { applicationYear } from "@/lib/programYear";
 import { ScholarshipRequestKind } from "@/generated/prisma/client";
 import { scholarshipRequestKindLabel } from "@/lib/scholarshipRequestKind";
 
@@ -63,9 +62,9 @@ export const POST = handler("POST /api/membership/request-payment-plan", async (
             return SUCCESS;
         }
 
-        // The request is for the year live now; approval certifies that year.
+        // The request is for the application's own year; approval certifies that year.
         const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
-        const paymentPlanYear = liveMembershipYear(settings?.orgMembershipYearBoundary, await orgToday());
+        const paymentPlanYear = applicationYear(process, settings?.orgMembershipYearBoundary);
 
         // Compare-and-set on the flag, so of two concurrent submits only one sends the emails.
         const flipped = await prisma.orgMembershipProcess.updateMany({

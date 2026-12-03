@@ -53,7 +53,7 @@ export interface IntakeState extends IntakePrefill {
   process: MembershipProcess | null;
   external: ExternalStatus | null;
   /** The caller's own unsigned individual agreement, independent of the household's. */
-  personAgreement: { id: number; started: boolean } | null;
+  personAgreement: { id: number; started: boolean; membershipYear?: number | null } | null;
   /** The household's open re-sign of a newly adopted agreement version, for a lead to sign. */
   householdResign?: { id: number; started: boolean } | null;
   /** The caller's own check and the background-check tool's link, for the Background checks panel. */
@@ -63,6 +63,8 @@ export interface IntakeState extends IntakePrefill {
 export interface MembershipPayment {
   amountCents: number;
   checkoutUrl: string | null;
+  // Why there is no link for the application's year (ended, or no product), to show the family.
+  unavailable?: string | null;
   financeContactEmail: string | null;
 }
 

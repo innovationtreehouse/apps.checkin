@@ -164,14 +164,31 @@ async function sinceLastDigest(runStartedAt: Date): Promise<EmailWindow> {
 export const SHOPIFY_READ_STALE_AFTER_MS = 26 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
-/** The Shopify reader's line: its latest scheduled read failed, or none has completed recently or ever. */
+/** Where the system status page shows the Shopify reader's diagnostics, with its latest run's full error. */
+export const SHOPIFY_READER_DIAGNOSTICS_HREF = "/system-status/health#shopify-reader";
+/** The most of s-read's error text a Problems line carries; Diagnostics shows all of it. */
+export const SHOPIFY_READ_ERROR_MAX_CHARS = 300;
+
+/** s-read's error text, cut to SHOPIFY_READ_ERROR_MAX_CHARS. */
+function readerErrorText(error: string): string {
+    return error.length > SHOPIFY_READ_ERROR_MAX_CHARS ? `${error.slice(0, SHOPIFY_READ_ERROR_MAX_CHARS)}…` : error;
+}
+
+/**
+ * The Shopify reader's line: its latest scheduled read failed or was cut off, which
+ * links to its diagnostics; or none has completed recently or ever, which links to
+ * the payments page, where a sync can be started.
+ */
 async function shopifyReaderNotices(now: Date): Promise<Notice[]> {
     const { scheduledReadState } = await import("@/lib/shopifyRead/client");
     const state = await scheduledReadState();
     if (!state) return [];
     const line = (text: string): Notice[] => [{ text, href: "/finance-ops/payments" }];
-    const { latestStatus, lastCompletedAt } = state;
-    if (latestStatus === "FAILED" || latestStatus === "ABANDONED") return line(`Shopify read failed: ${latestStatus.toLowerCase()}`);
+    const { latestStatus, latestError, lastCompletedAt } = state;
+    if (latestStatus === "FAILED" || latestStatus === "ABANDONED") {
+        const what = latestStatus === "FAILED" ? "Shopify daily read failed" : "Shopify daily read was cut off before it finished";
+        return [{ text: latestError ? `${what}: ${readerErrorText(latestError)}` : what, href: SHOPIFY_READER_DIAGNOSTICS_HREF }];
+    }
     if (!lastCompletedAt) return line("Shopify store copy has never been read");
     const age = now.getTime() - lastCompletedAt.getTime();
     return age > SHOPIFY_READ_STALE_AFTER_MS ? line(`Shopify store copy is ${Math.floor(age / HOUR_MS)} hours old`) : [];

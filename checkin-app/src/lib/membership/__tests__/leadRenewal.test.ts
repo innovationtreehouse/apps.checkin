@@ -5,7 +5,7 @@ import prisma from '@/lib/prisma';
 import { openRenewalForUser, renewalOffer } from '@/lib/membership/leadRenewal';
 import { membershipValidThrough } from '@/lib/orgMembership';
 import { raiseDeniedHouseholdActivity } from '@/lib/membership/householdStatus';
-import { liveYearVariantId } from '@/lib/membership/payment';
+import { yearVariantId } from '@/lib/membership/payment';
 import { ArchivedHouseholdError, lockLiveHouseholds } from '@/lib/household/archiveGuard';
 import { logger } from '@/lib/logger';
 
@@ -23,7 +23,7 @@ jest.mock('@/lib/prisma', () => {
 });
 jest.mock('@/lib/membership/payment', () => ({
     ...jest.requireActual('@/lib/membership/payment'),
-    liveYearVariantId: jest.fn(),
+    yearVariantId: jest.fn(),
 }));
 jest.mock('@/lib/orgMembership', () => ({
     ...jest.requireActual('@/lib/orgMembership'),
@@ -62,7 +62,7 @@ function given(opts: { lead?: boolean; sysadmin?: boolean; status?: string; lock
     jest.mocked(prisma.orgMembership.findUnique).mockResolvedValue({ id: MEMBERSHIP, status } as Membership);
     jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue({ orgMembershipYearBoundary: new Date(Date.UTC(2000, 7, 1)) } as Settings);
     jest.mocked(prisma.orgMembershipProcess.findFirst).mockResolvedValue(opts.paid ? ({ id: 31 } as Process) : null);
-    jest.mocked(liveYearVariantId).mockResolvedValue(opts.product === false ? null : 'gid://variant/live');
+    jest.mocked(yearVariantId).mockResolvedValue(opts.product === false ? null : 'gid://variant/live');
     jest.mocked(prisma.$queryRaw).mockResolvedValue([{ status: opts.lockedStatus ?? status }]);
     // The earlier-renewal lookup filters on createdAt; the open-application check does not.
     jest.mocked(prisma.orgMembershipProcess.findMany).mockImplementation(((args: { where?: { createdAt?: unknown } }) =>
@@ -87,7 +87,7 @@ describe('openRenewalForUser opens a renewal', () => {
 
         await expect(openRenewalForUser(USER)).resolves.toMatchObject({ id: 50, kind: 'RENEWAL', status: 'PENDING_RENEWAL' });
         expect(settledWhere()).toMatchObject({ orgMembershipId: MEMBERSHIP, appliesToYear: 2026 });
-        expect(prisma.orgMembershipProcess.create).toHaveBeenCalledWith({ data: { orgMembershipId: MEMBERSHIP, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } });
+        expect(prisma.orgMembershipProcess.create).toHaveBeenCalledWith({ data: { orgMembershipId: MEMBERSHIP, kind: 'RENEWAL', status: 'PENDING_RENEWAL', membershipYear: 2026 } });
         expect(lockLiveHouseholds).toHaveBeenCalledWith(prisma, [HOUSEHOLD]);
         expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ actorId: USER, action: 'CREATE', affectedEntityId: 50 }) });
     });

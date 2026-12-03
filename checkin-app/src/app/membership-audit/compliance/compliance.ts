@@ -24,6 +24,8 @@ export type PersonRow = {
   reason: string;
   lastVisitAt?: string;
   programs?: StaffedProgram[];
+  // The membership year of the person's open individual agreement.
+  agreementYear?: number | null;
 };
 export type StaffedProgram = { programId: number; programName: string; role: "LEADER" | "CORE_VOLUNTEER" | "VOLUNTEER" | "ADMINISTRATOR" };
 export type BlanketStampedRow = {

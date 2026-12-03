@@ -41,10 +41,16 @@ function describeRun(run: SyncRun): string {
   return `${relTime(run.finishedAt ?? run.startedAt)} (${run.status.toLowerCase()})`;
 }
 
-/** A running daily read's line, the last finished daily read's line, then a repair's line when one finished after it. */
+/**
+ * A running daily read's line, the last finished daily read's line, s-read's error
+ * when that read failed or was cut off, then a repair's line when one finished after it.
+ */
 export function describeSyncStatus({ scheduled, running, laterRepair }: SyncStatus): string[] {
   const lines = running ? [`Daily Shopify read running, started ${relTime(running.startedAt)}.`] : [];
   lines.push(`Last daily Shopify read: ${scheduled ? describeRun(scheduled) : 'never'}.`);
+  if (scheduled?.error && (scheduled.status === 'FAILED' || scheduled.status === 'ABANDONED')) {
+    lines.push(`It stopped with: ${scheduled.error}`);
+  }
   if (laterRepair) {
     const who = laterRepair.kind === 'BACKFILL' ? 'Backfilled' : 'Repaired by a sysadmin';
     lines.push(`${who} ${describeRun(laterRepair)}.`);

@@ -10,6 +10,7 @@ import { IN_FLIGHT_INITIAL_STATUSES } from "@/lib/membership/phases";
 import { getExternalStatus, advanceExternalIfComplete } from "@/lib/membership/external";
 import { getOwnBackgroundCheck } from "@/lib/membership/checkStarted";
 import { householdApplicationOpenOrBlockedWhere } from "@/lib/membership/renewal";
+import { liveMembershipYear, NO_MEMBERSHIP_YEAR_REFUSAL } from "@/lib/programYear";
 import { renewalOffer } from "@/lib/membership/leadRenewal";
 import { isMembershipLapsed } from "@/lib/membership/lapsed";
 import { membershipValidThrough } from "@/lib/orgMembership";
@@ -54,7 +55,7 @@ export class IntakeError extends Error {
      *                "primaryName".
      */
     constructor(
-        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "treehouse_account" | "no_adult_lead" | "own_age_unknown",
+        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "treehouse_account" | "no_adult_lead" | "own_age_unknown" | "no_boundary",
         message: string,
         public readonly fields?: string[],
     ) {
@@ -171,7 +172,7 @@ export async function getIntakeState(userId: number) {
         // Whether the household asked for a scholarship or payment plan is for its leads only.
         process: process ? { householdId, id: process.id, kind: process.kind, status: process.status, ...(isLead ? { isPaymentPlanRequested: process.isPaymentPlanRequested } : {}) } : null,
         external: external ? { householdId, ...external } : null,
-        personAgreement: ownAgreement ? { personId: userId, id: ownAgreement.id, started: !!ownAgreement.zohoEnvelopeId } : null,
+        personAgreement: ownAgreement ? { personId: userId, id: ownAgreement.id, started: !!ownAgreement.zohoEnvelopeId, membershipYear: ownAgreement.membershipYear } : null,
         householdResign: householdResign ? { householdId, id: householdResign.id, started: !!householdResign.zohoEnvelopeId } : null,
         ownBackgroundCheck: { personId: userId, ...ownBackgroundCheck },
         hasEmergencyContact: !!(contact?.name?.trim() && contact?.phone?.trim()),
@@ -201,15 +202,25 @@ export async function getIntakeState(userId: number) {
  * Refused when the household is DENIED (raised to the board), ACTIVE (renewals
  * only), has a BLOCKED application (only the board moves it on), or has an open
  * renewal (one open household application at a time; a REVOKED household
- * continues that renewal instead). A new application is also refused while no
- * lead of the household is known to be 18 or over, unless the caller has no age on
- * file: the application form asks for it, and submitting checks again.
+ * continues that renewal instead), or when no membership-year boundary is set. A new
+ * application is also refused while no lead of the household is known to be 18 or
+ * over, unless the caller has no age on file: the application form asks for it, and
+ * submitting checks again. The application is for the live year on the org's today,
+ * stamped at creation.
  *
  * Every check runs inside a transaction holding a `SELECT ... FOR UPDATE` lock on
  * the Membership row, so overlapping starts, renewal opens and status changes
  * serialize here. The partial unique index `membership_one_inflight_initial` is
  * defense-in-depth.
  */
+/** The live year on the org's today, which a new household application is for. Refused with no boundary set. */
+async function openingMembershipYear(): Promise<number> {
+    const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
+    const year = liveMembershipYear(settings?.orgMembershipYearBoundary, await orgToday());
+    if (year === null) throw new IntakeError("no_boundary", NO_MEMBERSHIP_YEAR_REFUSAL);
+    return year;
+}
+
 export async function startIntake(userId: number) {
     const user = await loadUserWithHousehold(userId);
     if (!user) throw new IntakeError("no_household", "User not found.");
@@ -217,6 +228,7 @@ export async function startIntake(userId: number) {
     assertLead(user);
     const householdId = user.householdId!;
 
+    const membershipYear = await openingMembershipYear();
     const membership = await ensureHouseholdMembership(prisma, householdId);
     const today = await orgToday();
 
@@ -238,7 +250,7 @@ export async function startIntake(userId: number) {
             if (hasKnownAge(user) && !(await householdHasAdultLead(tx, householdId, today))) return { refuse: "no_adult_lead" };
 
             const process = await tx.orgMembershipProcess.create({
-                data: { orgMembershipId: membership.id, kind: "INITIAL", status: "INTAKE" },
+                data: { orgMembershipId: membership.id, kind: "INITIAL", status: "INTAKE", membershipYear },
             });
 
             await tx.auditLog.create({
@@ -247,7 +259,7 @@ export async function startIntake(userId: number) {
                     action: "CREATE",
                     tableName: "OrgMembershipProcess",
                     affectedEntityId: process.id,
-                    newData: { orgMembershipId: membership.id, kind: "INITIAL", status: "INTAKE" },
+                    newData: { orgMembershipId: membership.id, kind: "INITIAL", status: "INTAKE", membershipYear },
                 },
             });
 

@@ -399,7 +399,8 @@ type DiagStep = { id: string; ok: boolean | null; detail: string; code?: string 
 const DIAG_LABELS: Record<string, string> = {
   "env": "Mirror env wiring",
   "mirror-read": "Mirror read (network → auth → DB → table → grant → rows)",
-  "latest-run": "Latest sync run",
+  "latest-run": "Latest daily read",
+  "later-repair": "Repair run after it",
   "clock": "Timestamp sanity",
   "trigger-env": "Sync trigger env wiring",
   "trigger-invoke": "Sync trigger invoke (dry run)",
@@ -432,7 +433,7 @@ export function SReadDiagnosticsBox() {
   };
 
   return (
-    <Card withBorder radius="md" padding="lg">
+    <Card withBorder radius="md" padding="lg" id="shopify-reader">
       <Group justify="space-between" mb="md">
         <Title order={4}>Shopify Mirror (s-read) Diagnostics</Title>
         <Button size="xs" variant="light" onClick={run} loading={running}>Run diagnostics</Button>
