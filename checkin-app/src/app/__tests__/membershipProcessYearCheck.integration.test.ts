@@ -7,7 +7,7 @@ import type { Prisma } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
 
 /**
- * Release 2's membership-year migration, run statement by statement inside a
+ * The membership-year check migration, run statement by statement inside a
  * transaction that rolls back. The constraint is dropped first so rows without a
  * year can exist, as the previous release leaves them. Asserts:
  *   - a paid household row takes the year it bought
@@ -35,7 +35,7 @@ class RollBack extends Error {}
 
 type Row = Prisma.OrgMembershipProcessUncheckedCreateInput;
 
-describe('membership year check (release 2)', () => {
+describe('membership year check migration', () => {
     const years: Record<string, number | null> = {};
     const refused: Record<string, boolean> = {};
 
