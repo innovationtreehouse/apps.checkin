@@ -14,6 +14,7 @@ import { attest, eligibleReviewProcessIds, ReviewError } from '@/lib/membership/
 import { activate } from '@/lib/membership/payment';
 import prisma from '@/lib/prisma';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 // Congrats/reviewer pings must not hit Resend.
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 
@@ -119,7 +120,7 @@ describe('PERSON_BG triggers + subject-scoped clear + gate', () => {
         await attachToProgram('joiner', joiner.id);
         const membership = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const proc = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
+            data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
         });
 
         await activate(proc.id, { via: 'manual', actorId: lead.id });
@@ -182,7 +183,7 @@ describe('PERSON_BG triggers + subject-scoped clear + gate', () => {
         await prisma.person.update({ where: { id: appLead.id }, data: { isHouseholdLead: true } });
         const appMembership = await prisma.orgMembership.create({ data: { householdId: appHh.id, status: 'NONE' } });
         const household = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: appMembership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() },
+            data: { orgMembershipId: appMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() },
         });
 
         expect(await eligibleReviewProcessIds(rev1)).not.toContain(personBg.id); // not submitted yet
@@ -210,7 +211,7 @@ describe('PERSON_BG triggers + subject-scoped clear + gate', () => {
         await attachToProgram('secondlead-program-lead', programLead.id);
         const membership = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const proc = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
+            data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
         });
 
         await activate(proc.id, { via: 'manual', actorId: named.id });

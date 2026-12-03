@@ -646,7 +646,7 @@ describe('Individual Program API Integration Tests', () => {
                                 orgMembership: {
                                     create: {
                                         status: 'NONE',
-                                        processes: { create: { kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', paidAt: paidBeforeWindow, stageEnteredAt: paidBeforeWindow, appliesToYear: boundary.getUTCFullYear() - 1 } },
+                                        processes: { create: { kind: 'INITIAL', membershipYear: boundary.getUTCFullYear() - 1, status: 'PENDING_BG_CLEARANCE', paidAt: paidBeforeWindow, stageEnteredAt: paidBeforeWindow, appliesToYear: boundary.getUTCFullYear() - 1 } },
                                     },
                                 },
                             },

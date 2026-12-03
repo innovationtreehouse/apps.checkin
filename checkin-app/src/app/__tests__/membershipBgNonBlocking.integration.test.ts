@@ -17,15 +17,16 @@ import { markLeadCheckStarted } from '@/test-helpers/checkStarted';
 import { normalizeAuditData } from '@/lib/auditPayload';
 import { attest, boardResetReview } from '@/lib/membership/review';
 import { certifyPaymentPlan, activate, activateByProcessId } from '@/lib/membership/payment';
-import { applicationYear } from '@/lib/programYear';
 import { submitIntake } from '@/lib/membership/intake';
 import { beginRenewal } from '@/lib/membership/renewal';
 import prisma from '@/lib/prisma';
+import { householdYear } from '@/lib/membership/lifecycle';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { sendEmail } from '@/lib/email';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/generated/prisma/client';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -39,11 +40,8 @@ const TAG = 'bg-nonblocking-test';
 
 /** The year an application was opened for, which a Board certify here records. */
 async function yearOf(processId: number): Promise<number> {
-    const [row, settings] = await Promise.all([
-        prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId }, select: { membershipYear: true, createdAt: true } }),
-        prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } }),
-    ]);
-    return applicationYear(row, settings?.orgMembershipYearBoundary) ?? 2026;
+    const row = await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId }, select: { id: true, kind: true, membershipYear: true } });
+    return householdYear(row);
 }
 
 async function makeReviewer(label: string): Promise<number> {
@@ -74,7 +72,7 @@ async function makeFreshRenewal() {
     });
     await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
-    const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } });
+    const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_RENEWAL' } });
     return { orgMembershipId: m.id, processId: proc.id, leadId: lead.id, leadEmail: lead.email! };
 }
 
@@ -86,7 +84,7 @@ async function makeApplicant(status: 'PENDING_EXTERNAL_ACTION', extra: { lastBac
     });
     await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
-    const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status } });
+    const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status } });
     return { householdId: hh.id, orgMembershipId: m.id, processId: proc.id, leadId: lead.id };
 }
 

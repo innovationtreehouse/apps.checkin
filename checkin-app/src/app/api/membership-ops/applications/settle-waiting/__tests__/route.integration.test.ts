@@ -10,6 +10,7 @@ import prisma from '@/lib/prisma';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { POST } from '../route';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/emailRecipients', () => ({ ...jest.requireActual('@/lib/emailRecipients'), emailList: jest.fn().mockResolvedValue(true) }));
@@ -53,7 +54,7 @@ it('moves on a waiting application whose lead holds a valid check, and audits th
     const household = await prisma.household.create({ data: { name: `${TAG} family` } });
     await prisma.person.create({ data: { name: 'Lead', email: `lead-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
     const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
-    const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
+    const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION' } });
     jest.mocked(getServerSession).mockResolvedValue({ user: { id: boardId, isBoardMember: true }, expires: '2099-01-01' });
 
     const res = await POST(new Request('http://localhost/api/membership-ops/applications/settle-waiting', { method: 'POST' }) as never);

@@ -17,6 +17,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { CRON_STALE_AFTER_MS, getCronJobStatuses } from '@/lib/cronRuns';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
@@ -65,11 +66,11 @@ describe('Nav todo-counts API', () => {
             data: { householdId: householdAId, status: 'ACTIVE' },
         });
         orgMembershipId = membership.id;
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date() } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date() } });
         // Reviewer-owned state, kind RENEWAL (not INITIAL) so it doesn't collide with
         // the membership_one_inflight_initial partial unique index above — a
         // membership can hold only one in-flight INITIAL process at a time.
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'RENEWAL', status: 'RENEWAL_PENDING_BG' } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'RENEWAL_PENDING_BG' } });
 
         // Trusted adults for the lead: one awaiting subject action, one approved and
         // expiring within the warn window.
@@ -344,13 +345,13 @@ describe('Nav todo-counts API', () => {
         // membership_one_inflight_renewal each allow only one per membership.
         const reviewerMembership = await prisma.orgMembership.create({ data: { householdId: householdBId, status: 'ACTIVE' } });
         const reviewerProcs = await prisma.$transaction([
-            prisma.orgMembershipProcess.create({ data: { orgMembershipId: reviewerMembership.id, kind: 'INITIAL', status: 'PENDING_BG_REVIEW', contractSignedAt: new Date() } }),
-            prisma.orgMembershipProcess.create({ data: { orgMembershipId: reviewerMembership.id, kind: 'RENEWAL', status: 'RENEWAL_PENDING_BG' } }),
+            prisma.orgMembershipProcess.create({ data: { orgMembershipId: reviewerMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_REVIEW', contractSignedAt: new Date() } }),
+            prisma.orgMembershipProcess.create({ data: { orgMembershipId: reviewerMembership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'RENEWAL_PENDING_BG' } }),
         ]);
         expect(await boardMembershipCount()).toBe(before);
 
         // BLOCKED is the board's one actionable state (override/reset) → +1.
-        const blocked = await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', status: 'BLOCKED' } });
+        const blocked = await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'BLOCKED' } });
         expect(await boardMembershipCount()).toBe(before + 1);
 
         await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: [...reviewerProcs.map((p) => p.id), blocked.id] } } });

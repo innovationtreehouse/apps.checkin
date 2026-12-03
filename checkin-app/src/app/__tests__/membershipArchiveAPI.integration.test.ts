@@ -31,6 +31,7 @@ import prisma from '@/lib/prisma';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const TAG = 'membership-archive-test';
@@ -68,7 +69,7 @@ async function makeProcess(
 ) {
     const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
     const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: extra.membershipStatus ?? 'NONE' } });
-    const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: extra.kind ?? 'INITIAL', status, paidAt: extra.paidAt ?? null } });
+    const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: extra.kind ?? 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status, paidAt: extra.paidAt ?? null } });
     return { householdId: hh.id, membershipId: m.id, processId: p.id };
 }
 
@@ -78,7 +79,7 @@ async function makeApplicant(label: string, status: 'INTAKE' | 'PENDING_PAYMENT'
     const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
     const lead = await prisma.person.create({ data: { name: `${label} Parent`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
     const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
-    const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status } });
+    const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status } });
     return { householdId: hh.id, membershipId: m.id, userId: lead.id, processId: p.id };
 }
 
@@ -273,7 +274,7 @@ describe('Membership application archive API', () => {
         // into it.
         const hh = await prisma.household.create({ data: { name: `LegacyRenewal ${TAG}` } });
         const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
-        const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', status: 'ARCHIVED', archivedFromStatus: 'RENEWAL_PENDING_BG' } });
+        const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'ARCHIVED', archivedFromStatus: 'RENEWAL_PENDING_BG' } });
         asBoard(boardId);
 
         const res = await UNARCHIVE(unarchiveReq({ processId: p.id }) as never);
@@ -331,7 +332,7 @@ describe('Membership application archive API', () => {
         const { processId, membershipId } = await makeProcess('BlockedSibling', 'INTAKE');
         asBoard(boardId);
         await ARCHIVE(req({ processId }) as never);
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membershipId, kind: 'RENEWAL', status: 'BLOCKED' } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membershipId, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'BLOCKED' } });
 
         const res = await UNARCHIVE(unarchiveReq({ processId }) as never);
         expect(res.status).toBe(409);
@@ -349,12 +350,12 @@ describe('Membership application archive API', () => {
     it('refuses to unarchive when a second in-flight process of the same kind now exists (409 wrong_phase)', async () => {
         const hh = await prisma.household.create({ data: { name: `Conflict ${TAG}` } });
         const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
-        const p1 = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date() } });
+        const p1 = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date() } });
         asBoard(boardId);
         await ARCHIVE(req({ processId: p1.id }) as never);
 
         // A second in-flight INITIAL process opens for the same membership while p1 sits archived.
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'INTAKE' } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'INTAKE' } });
 
         const res = await UNARCHIVE(unarchiveReq({ processId: p1.id }) as never);
         expect(res.status).toBe(409);

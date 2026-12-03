@@ -563,7 +563,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             await prisma.program.update({ where: { id: programId }, data: { appliesToYear: liveYear } });
             const membership = await prisma.orgMembership.create({ data: { householdId: h1, status: 'ACTIVE' } });
             await prisma.orgMembershipProcess.create({
-                data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'ACTIVE', appliesToYear: paidForYear, paidAt: new Date(), contractSignedAt: new Date(), bgClearedAt: new Date() },
+                data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: paidForYear, status: 'ACTIVE', appliesToYear: paidForYear, paidAt: new Date(), contractSignedAt: new Date(), bgClearedAt: new Date() },
             });
             try {
                 const body = programPayload(String(p1), PROGRAM_VARIANT_ID, [`PRG${programId}-ABCD1234`]);

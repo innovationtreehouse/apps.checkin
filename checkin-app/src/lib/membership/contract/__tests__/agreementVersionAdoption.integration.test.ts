@@ -11,6 +11,7 @@ import {
     type AdoptionResult,
 } from "@/lib/membership/contract/agreementVersionAdoption";
 
+import { TEST_MEMBERSHIP_YEAR } from "@/test-helpers/membershipYear";
 /**
  * The adoption transaction against a real Postgres. Every step runs inside one
  * transaction the test rolls back, so the worker's database is left as it was.
@@ -58,6 +59,7 @@ describe("adoptAgreementVersions (integration)", () => {
                 const subject = await person(name);
                 return tx.orgMembershipProcess.create({
                     data: {
+                        membershipYear: TEST_MEMBERSHIP_YEAR,
                         kind,
                         subjectPersonId: subject.id,
                         status: signed ? "ACTIVE" : "PENDING_EXTERNAL_ACTION",

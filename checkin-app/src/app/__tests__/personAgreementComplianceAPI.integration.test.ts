@@ -8,12 +8,13 @@
  */
 
 import { GET } from '@/app/api/membership-audit/compliance/route';
-import { membershipYearAt, UNSTAMPED_AGREEMENT_YEAR } from '@/lib/membership/personAgreementTriggers';
+import { membershipYearAt } from '@/lib/membership/personAgreementTriggers';
 import { orgToday } from '@/lib/appSettings';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const TAG = 'person-agreement-compliance-test';
@@ -109,24 +110,13 @@ describe('GET /api/membership-audit/compliance — free-time check-ins with no a
         await prisma.orgMembershipProcess.create({
             data: { kind: 'PERSON_AGREEMENT', subjectPersonId: id.signed, status: 'ACTIVE', membershipYear: paidYear, contractSignedAt: NOW, stageEnteredAt: NOW },
         });
-        // A household paid for 2026 whose adult signed with no year stored: that agreement reads as 2026.
-        const unstampedHh = await prisma.household.create({ data: { name: `${TAG} unstamped`, orgMembership: { create: { status: 'ACTIVE' } } } });
-        const unstampedMembership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: unstampedHh.id } });
-        await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: unstampedMembership.id, kind: 'RENEWAL', status: 'ACTIVE', membershipYear: UNSTAMPED_AGREEMENT_YEAR, appliesToYear: UNSTAMPED_AGREEMENT_YEAR, paidAt: NOW },
-        });
-        id.signedUnstamped = (await makePerson('signed-unstamped', unstampedHh.id, { dateOfBirth: ADULT_DOB })).id;
-        await freeTimeVisit(id.signedUnstamped);
-        await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: id.signedUnstamped, status: 'ACTIVE', membershipYear: null, contractSignedAt: NOW, stageEnteredAt: NOW },
-        });
         id.signedEarlierYear = (await makePerson('signed-earlier-year', hh.id, { dateOfBirth: ADULT_DOB })).id;
         await freeTimeVisit(id.signedEarlierYear);
         await prisma.orgMembershipProcess.create({
             data: { kind: 'PERSON_AGREEMENT', subjectPersonId: id.signedEarlierYear, status: 'ACTIVE', membershipYear: paidYear - 1, contractSignedAt: NOW, stageEnteredAt: NOW },
         });
         await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: id.awaiting, status: 'PENDING_EXTERNAL_ACTION' },
+            data: { kind: 'PERSON_AGREEMENT', membershipYear: TEST_MEMBERSHIP_YEAR, subjectPersonId: id.awaiting, status: 'PENDING_EXTERNAL_ACTION' },
         });
 
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: id.board, isBoardMember: true } });
@@ -153,7 +143,6 @@ describe('GET /api/membership-audit/compliance — free-time check-ins with no a
         expect(listed.has(id.nonMember)).toBe(false); // owes no individual agreement
         expect(listed.has(id.signed)).toBe(false); // signed for the household's paid year
         expect(listed.has(id.signedEarlierYear)).toBe(true); // a signature for an earlier year does not count
-        expect(listed.has(id.signedUnstamped)).toBe(false); // signed with no year stored, read as 2026, the year paid for
         expect(listed.has(id.awaiting)).toBe(false); // open, so on the awaiting-signature list instead
         expect(listed.has(id.lastYearOnly)).toBe(false); // no free-time visit this year
         expect(listed.has(id.atProgram)).toBe(false); // the visit was for a program session

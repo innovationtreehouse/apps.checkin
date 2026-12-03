@@ -7,7 +7,7 @@ import { disputingReviews, householdCheckStandings, householdQualifies, loadChec
 import { fromWhere, personBgOpen } from "@/lib/membership/lifecycle";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { bgFreshThreshold, personBgVerdict } from "@/lib/membership/personBgCheck";
-import { AGREEMENT_OWED_WHERE, agreementYear, householdsLatestPaidYears, membershipYearAt } from "@/lib/membership/personAgreementTriggers";
+import { AGREEMENT_OWED_WHERE, householdsLatestPaidYears, membershipYearAt } from "@/lib/membership/personAgreementTriggers";
 import { isAdultAsOf } from "@/lib/household/secondLead";
 import { LIVE_VISIT } from "@/lib/visit/filters";
 import { bgObligatedWhere, ENROLLED_PARTICIPANT, recentProgramWhere } from "@/lib/person/filters";
@@ -432,7 +432,7 @@ async function complianceAnswer(req: Request) {
         select: { subjectPersonId: true, membershipYear: true },
     }) : [];
     const signedFor = (personId: number, householdId: number) =>
-        signedAgreements.some((a) => a.subjectPersonId === personId && agreementYear(a.membershipYear) === paidYears.get(householdId));
+        signedAgreements.some((a) => a.subjectPersonId === personId && a.membershipYear === paidYears.get(householdId));
     const lastFreeVisit = new Map<number, (typeof freeTimeVisits)[number]>();
     for (const v of freeTimeVisits) {
         if (!lastFreeVisit.has(v.person.id) && isAdultAsOf(v.person, today) && !signedFor(v.person.id, v.person.householdId)) lastFreeVisit.set(v.person.id, v);

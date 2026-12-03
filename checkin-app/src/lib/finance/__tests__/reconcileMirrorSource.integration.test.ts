@@ -16,6 +16,7 @@ import { snapshotBoardSettings } from "@/test-helpers/boardSettings";
 import { runReconcile } from "@/lib/finance/reconcile";
 import { signCheckout } from "@/lib/programs/checkoutSignature";
 
+import { TEST_MEMBERSHIP_YEAR } from "@/test-helpers/membershipYear";
 jest.mock("@/lib/email", () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -88,6 +89,7 @@ async function applicant(email: string, status: "PENDING_PAYMENT" | "ACTIVE", sh
         data: {
             orgMembershipId: m.id,
             kind: "INITIAL",
+            membershipYear: TEST_MEMBERSHIP_YEAR,
             status,
             contractSignedAt: new Date(),
             bgClearedAt: new Date(),

@@ -78,14 +78,6 @@ describe('ensurePaymentLink sells the application year', () => {
         expect(link).toMatchObject({ checkoutUrl: expect.stringContaining('/cart/2025v:1'), unavailable: null });
     });
 
-    it("a row stored without a year sells the live year at its creation, never today's", async () => {
-        at(new Date(Date.UTC(2026, 6, 10, 12)));
-        jest.mocked(prisma.orgMembershipProcess.findUnique).mockResolvedValue({ ...awaiting, membershipYear: null } as never);
-        variant.mockResolvedValue({ shopifyVariantId: '2025v' });
-        await ensurePaymentLink(9);
-        expect(variant).toHaveBeenCalledWith(expect.objectContaining({ where: { membershipYear: 2025 } }));
-    });
-
     it('refuses an application whose year has ended', async () => {
         at(new Date(Date.UTC(2026, 8, 15, 12)));
         const link = await ensurePaymentLink(9);

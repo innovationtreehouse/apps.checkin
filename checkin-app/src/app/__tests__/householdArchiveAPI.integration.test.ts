@@ -13,6 +13,7 @@ import type * as ArchiveRoute from '@/app/api/membership-ops/households/[id]/arc
 import type * as Archived from '@/lib/household/archived';
 import type * as BoardSettingsHelpers from '@/test-helpers/boardSettings';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 process.env.DATABASE_URL = process.env.DML_DATABASE_URL;
@@ -230,7 +231,7 @@ describe('archive refusals', () => {
     it('refuses while an application has a payment with no recorded refund', async () => {
         const { householdId, membershipId } = await household('NONE');
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membershipId, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', paidAt: new Date() },
+            data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', paidAt: new Date() },
         });
         await expectRefused(householdId, 'payment recorded');
     });
@@ -238,7 +239,7 @@ describe('archive refusals', () => {
     it('treats a fee that bought a membership as settled', async () => {
         const { householdId, membershipId } = await household('REVOKED');
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membershipId, kind: 'INITIAL', status: 'ACTIVE', paidAt: new Date() },
+            data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'ACTIVE', paidAt: new Date() },
         });
         asBoard();
         expect((await post(householdId, { archive: true })).status).toBe(200);
@@ -248,7 +249,7 @@ describe('archive refusals', () => {
 describe('archive and unarchive', () => {
     it('closes the open blocked application, keeps the rejection, ignores per-person kinds, and unarchive leaves it closed', async () => {
         const { householdId, personId, membershipId } = await household('NONE');
-        const blocked = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membershipId, kind: 'INITIAL', status: 'BLOCKED' } });
+        const blocked = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'BLOCKED' } });
         const personBg = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', subjectPersonId: personId } });
 
         asBoard();

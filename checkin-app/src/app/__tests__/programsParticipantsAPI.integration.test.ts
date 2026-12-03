@@ -12,6 +12,7 @@ import { deleteAndReleaseHold } from '@/lib/program/capacity';
 import { checkoutVariantId } from '@/lib/programs/variants';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -706,7 +707,7 @@ describe('Program Participants API Integration Tests', () => {
                              orgMembership: {
                                  create: {
                                      status: 'NONE',
-                                     processes: { create: { kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', paidAt: new Date() } },
+                                     processes: { create: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', paidAt: new Date() } },
                                  },
                              },
                          },

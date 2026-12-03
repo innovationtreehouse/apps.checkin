@@ -129,7 +129,7 @@ describe('notifyNewProgramAnnounced recipient set (covered-member audience)', ()
             // nothing and reads as lapsed once the boundary passes.
             await prisma.orgMembershipProcess.create({
                 data: {
-                    kind: 'INITIAL', status: 'ACTIVE', paidAt: new Date(), stageEnteredAt: new Date(), appliesToYear: liveMembershipYear(AUG1, new Date()),
+                    kind: 'INITIAL', membershipYear: liveMembershipYear(AUG1, new Date()), status: 'ACTIVE', paidAt: new Date(), stageEnteredAt: new Date(), appliesToYear: liveMembershipYear(AUG1, new Date()),
                     orgMembership: { connect: { householdId: (await prisma.household.findFirstOrThrow({ where: { name: `Covered HH ${TAG}` }, select: { id: true } })).id } },
                 },
             });

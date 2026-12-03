@@ -24,6 +24,7 @@ import { readAgreementFile, readAgreementObject } from '@/lib/membership/contrac
 import { agreementVersionChecks, checkAgreementFiles, currentAgreementFileFailures, AGREEMENT_FILE_SOURCE } from '@/lib/membership/agreementFileCheck';
 import { Client } from 'pg';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/membership/contract/agreementVersionFile', () => ({
     ...jest.requireActual('@/lib/membership/contract/agreementVersionFile'),
     readAgreementFile: jest.fn(),
@@ -89,10 +90,10 @@ describe('adopting an agreement version', () => {
         const leadB = await person('lead-b', { isHouseholdLead: true });
         membershipBId = (await prisma.orgMembership.create({ data: { householdId: leadB.householdId, status: 'ACTIVE' } })).id;
         await prisma.orgMembershipProcess.create({
-            data: { kind: 'INITIAL', orgMembershipId: membershipBId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date() },
+            data: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, orgMembershipId: membershipBId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date() },
         });
         renewalBId = (await prisma.orgMembershipProcess.create({
-            data: { kind: 'RENEWAL', orgMembershipId: membershipBId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 7, zohoEnvelopeId: `renewal-env-${TAG}`, zohoActionId: 'action' },
+            data: { kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, orgMembershipId: membershipBId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 7, zohoEnvelopeId: `renewal-env-${TAG}`, zohoActionId: 'action' },
         })).id;
     });
 
@@ -182,6 +183,32 @@ describe('adopting an agreement version', () => {
             expect.objectContaining({ kind: 'HOUSEHOLD', householdName: `${TAG} lead-b`, signedVersion: 7, requestOpen: true }),
             expect.objectContaining({ kind: 'PERSON', personId: childAId, signedVersion: 7, requestOpen: true }),
         ]));
+    });
+
+    it('leaves off the list an adult whose household signed this year and then lapsed, as the fan-out asks no one there', async () => {
+        const leadC = await prisma.person.create({
+            data: { email: `lead-c-${TAG}@example.com`, name: 'lead-c', isHouseholdLead: true, household: { create: { name: `${TAG} lead-c` } } },
+        });
+        const membershipC = await prisma.orgMembership.create({ data: { householdId: leadC.householdId, status: 'ACTIVE' } });
+        try {
+            // Its paid renewal for this year was closed, so the household has no paid year.
+            await prisma.orgMembershipProcess.create({
+                data: { kind: 'RENEWAL', orgMembershipId: membershipC.id, status: 'ARCHIVED', agreementVersion: 7, contractSignedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
+            });
+            const childC = await prisma.person.create({
+                data: { email: `child-c-${TAG}@example.com`, name: 'child-c', householdId: leadC.householdId, isDeclaredAdult: true },
+            });
+            await prisma.orgMembershipProcess.create({
+                data: { kind: 'PERSON_AGREEMENT', subjectPersonId: childC.id, status: 'ACTIVE', agreementVersion: 7, membershipYear: liveYear, contractSignedAt: new Date(), stageEnteredAt: new Date() },
+            });
+
+            const people = (await listAgreementResign()).filter((r) => r.kind === 'PERSON').map((r) => r.personId);
+            expect(people).toContain(childAId);
+            expect(people).not.toContain(childC.id);
+        } finally {
+            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: membershipC.id } });
+            await prisma.orgMembership.delete({ where: { id: membershipC.id } });
+        }
     });
 
     it('a lead signing the re-sign settles it on the signature alone and drops the household from the list', async () => {

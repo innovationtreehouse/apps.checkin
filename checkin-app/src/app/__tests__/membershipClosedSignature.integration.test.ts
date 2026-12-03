@@ -18,6 +18,7 @@ import { normalizeAuditData } from '@/lib/auditPayload';
 import { createRequest, getEmbeddedSignUrl, getRequestStatus } from '@/lib/membership/contract/zohoClient';
 import prisma from '@/lib/prisma';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/contract/zohoClient', () => ({
     getAccessToken: jest.fn().mockResolvedValue('test-token'),
@@ -48,6 +49,7 @@ async function closedApplication(data: Record<string, unknown> = {}) {
         data: {
             orgMembershipId: membership.id,
             kind: 'INITIAL',
+            membershipYear: TEST_MEMBERSHIP_YEAR,
             status: 'PENDING_EXTERNAL_ACTION',
             zohoEnvelopeId: requestId,
             zohoActionId: `act-${requestId}`,
@@ -67,7 +69,7 @@ async function openApplication(data: Record<string, unknown> = {}) {
     const lead = await makePerson('lead', { householdId: household.id, isHouseholdLead: true });
     const requestId = `zoho-${crypto.randomUUID()}`;
     const process = await prisma.orgMembershipProcess.create({
-        data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: requestId, zohoActionId: `act-${requestId}`, zohoSignerPersonId: lead.id, ...data },
+        data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: requestId, zohoActionId: `act-${requestId}`, zohoSignerPersonId: lead.id, ...data },
     });
     const board = await makePerson('board');
     return { processId: process.id, requestId, leadId: lead.id, boardId: board.id, membershipId: membership.id };
@@ -200,7 +202,7 @@ describe('a signature that lands while the application is closed', () => {
         const board = await makePerson('board');
         const requestId = `zoho-${crypto.randomUUID()}`;
         const process = await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', status: 'PENDING_EXTERNAL_ACTION', subjectPersonId: subject.id, zohoEnvelopeId: requestId, zohoActionId: `act-${requestId}` },
+            data: { kind: 'PERSON_AGREEMENT', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', subjectPersonId: subject.id, zohoEnvelopeId: requestId, zohoActionId: `act-${requestId}` },
         });
         await archiveApplication(process.id, board.id);
         mockGetRequestStatus.mockResolvedValue('completed');

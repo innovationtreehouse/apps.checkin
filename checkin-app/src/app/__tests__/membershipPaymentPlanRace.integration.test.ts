@@ -11,6 +11,7 @@ import { POST as ApprovePost } from '@/app/api/finance-ops/membership-payment-pl
 import { POST as DenyPost } from '@/app/api/finance-ops/membership-payment-plans/refuse/route';
 import prisma from '@/lib/prisma';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
 
@@ -98,6 +99,7 @@ describe('payment-plan approve and deny race', () => {
             data: {
                 orgMembershipId: membership.id,
                 kind: 'INITIAL',
+                membershipYear: TEST_MEMBERSHIP_YEAR,
                 status: 'PENDING_PAYMENT',
                 contractSignedAt: new Date(),
                 bgClearedAt: bgCleared ? new Date() : null,

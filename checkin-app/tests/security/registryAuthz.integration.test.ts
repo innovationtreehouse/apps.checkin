@@ -35,6 +35,7 @@ import { configureRuntime as configureIncomeRuntime } from '@/lib/income/configu
 import '@/security/registry';
 import libraries from '../../libraries.json';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // This tier has no library databases; the qbo-posting and bucket-archive admission cases assert only the gate.
 jest.mock('@checkin/expense', () => ({
@@ -219,7 +220,7 @@ describe('Registry route admission gates', () => {
         payingLeadUser = { ...plainUser, id: payingLead.id, email: payingLead.email ?? '', householdId: payingLead.householdId };
         const payingMembership = await prisma.orgMembership.create({ data: { householdId: payingLead.householdId, status: 'NONE' } });
         payingMembershipId = payingMembership.id;
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: payingMembership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT' } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: payingMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT' } });
 
         // [personId] target outside the caller and their household, so
         // self/own-household edit guards never decide the case.

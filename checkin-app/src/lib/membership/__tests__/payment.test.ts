@@ -445,7 +445,7 @@ describe('certifyPaymentPlan checks under the row lock', () => {
     });
 
     it('reads the household status with FOR UPDATE, before the process lock', async () => {
-        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, orgMembership: { householdId: 3 } });
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'PENDING_PAYMENT', membershipYear: 2026, paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, orgMembership: { householdId: 3 } });
         await certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 });
         const sqls = prisma.$queryRaw.mock.calls.map(([sql]: [TemplateStringsArray]) => sql.join('?'));
         expect(sqls).toEqual([
@@ -494,11 +494,6 @@ describe('the year a settlement records', () => {
         expect(recordedYear()).toBe(2027);
         expect(prisma.orgMembershipProcess.updateMany.mock.calls[0][0].data).not.toHaveProperty('membershipYear');
         expect(prisma.auditLog.create.mock.calls[0][0].data.newData).toMatchObject({ appliesToYear: 2027, membershipYear: 2026, acknowledgeYearMismatch: true });
-    });
-
-    it('judges a row stored without a year by the live year at its creation', async () => {
-        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...awaiting, membershipYear: null, createdAt: new Date(Date.UTC(2027, 6, 2)) });
-        await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 })).rejects.toMatchObject({ message: expect.stringContaining('This application is for 2027-2028.') });
     });
 
     it("a board grant's year and reason go on the certify's own audit row; a certify adds no grantedYear", async () => {

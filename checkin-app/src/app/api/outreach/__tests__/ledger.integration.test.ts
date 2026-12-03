@@ -381,7 +381,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         await prisma.orgMembership.update({ where: { householdId: noted.id }, data: { notRenewingYear: year } });
         const renewedMembership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: renewed.id } });
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: renewedMembership.id, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: year },
+            data: { orgMembershipId: renewedMembership.id, kind: 'RENEWAL', membershipYear: year, status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: year },
         });
         await prisma.person.updateMany({ where: { householdId: unled.id }, data: { isHouseholdLead: false } });
 

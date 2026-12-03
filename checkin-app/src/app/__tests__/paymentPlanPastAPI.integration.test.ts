@@ -22,6 +22,7 @@ import prisma from '@/lib/prisma';
 import { PROGRAM_DECISION_AUDIT } from '@/lib/finance/paymentPlanHistory';
 import type { Prisma } from '@/generated/prisma/client';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
 
@@ -208,7 +209,7 @@ describe('membership payment plans — Past', () => {
         const hh = await prisma.household.create({ data: { name: `${label} ${seq++} ${TAG}` } });
         const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
         return (await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date(), scholarshipRequestKind: 'SCHOLARSHIP', ...data },
+            data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date(), scholarshipRequestKind: 'SCHOLARSHIP', ...data },
         })).id;
     }
 

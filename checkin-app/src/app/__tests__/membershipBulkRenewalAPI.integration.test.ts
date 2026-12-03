@@ -91,7 +91,7 @@ describe('Bulk renewal migration', () => {
         mB = await makeActive('B');
         // Already renewed for the coming year inside this window: must not be billed again.
         mHandled = await makeActive('Handled');
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: mHandled, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: liveMembershipYear(new Date(Date.now() + 30 * 86_400_000), new Date()) } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: mHandled, kind: 'RENEWAL', membershipYear: liveMembershipYear(new Date(Date.now() + 30 * 86_400_000), new Date()), status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: liveMembershipYear(new Date(Date.now() + 30 * 86_400_000), new Date()) } });
         comingYear = membershipYearCycle(await setBoundaryDaysAhead(30), new Date()).cycleStart.getUTCFullYear();
         prevComingRow = await prisma.membershipYearVariant.findUnique({ where: { membershipYear: comingYear } });
         await setComingRow();

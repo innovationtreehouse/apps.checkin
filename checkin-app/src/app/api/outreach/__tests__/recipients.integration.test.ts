@@ -12,6 +12,7 @@ import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { computeRecipientSnapshot } from '@/lib/outreach/recipients';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 const TAG = 'outreach-recipients-test';
 const BOUNDARY = new Date(Date.UTC(2000, 7, 1)); // Aug 1 (year is irrelevant — nextBoundary rolls it forward)
 const IN_SEASON_NOW = new Date(Date.UTC(2026, 6, 15)); // Jul 15 — inside the 2-month renewal window before Aug 1
@@ -80,7 +81,7 @@ describe('outreach recipient snapshot', () => {
         const applying = await makeHousehold('Applying');
         const applyingMembership = await prisma.orgMembership.create({ data: { householdId: applying.id, status: 'NONE' } });
         await makeLead(applying.id, `applying-${TAG}@example.com`);
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: applyingMembership.id, kind: 'INITIAL', status: 'INTAKE' } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: applyingMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'INTAKE' } });
 
         for (const type of ['opening', 'reminder'] as const) {
             const got = emails(await computeRecipientSnapshot(type, IN_SEASON_NOW));
@@ -123,7 +124,7 @@ describe('outreach recipient snapshot', () => {
         await makeMember('OpenUnrenewed', `open-unrenewed-${TAG}@example.com`);
         const renewedId = await makeMember('OpenRenewed', `open-renewed-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: renewedId, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: IN_SEASON_NOW, appliesToYear: 2026 },
+            data: { orgMembershipId: renewedId, kind: 'RENEWAL', membershipYear: 2026, status: 'ACTIVE', stageEnteredAt: IN_SEASON_NOW, appliesToYear: 2026 },
         });
         const hh = await prisma.orgMembership.findUniqueOrThrow({ where: { id: renewedId } });
         await prisma.person.create({ data: { name: 'Second adult', email: `open-nonlead-${TAG}@example.com`, householdId: hh.householdId, isHouseholdLead: false } });
@@ -138,11 +139,11 @@ describe('outreach recipient snapshot', () => {
         await setBoundary(BOUNDARY);
         const id = await makeMember('Renewed', `renewed-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: id, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: IN_SEASON_NOW, appliesToYear: 2026 },
+            data: { orgMembershipId: id, kind: 'RENEWAL', membershipYear: 2026, status: 'ACTIVE', stageEnteredAt: IN_SEASON_NOW, appliesToYear: 2026 },
         });
         const joinedId = await makeMember('JoinedInWindow', `joined-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: joinedId, kind: 'INITIAL', status: 'ACTIVE', stageEnteredAt: IN_SEASON_NOW, appliesToYear: 2026 },
+            data: { orgMembershipId: joinedId, kind: 'INITIAL', membershipYear: 2026, status: 'ACTIVE', stageEnteredAt: IN_SEASON_NOW, appliesToYear: 2026 },
         });
 
         const inSeason = emails(await computeRecipientSnapshot('reminder', IN_SEASON_NOW));
@@ -152,7 +153,7 @@ describe('outreach recipient snapshot', () => {
         // After the boundary the email is about 2027, which neither has renewed for.
         const nextId = await makeMember('RenewedNext', `renewed-next-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: nextId, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: PAST_BOUNDARY_NOW, appliesToYear: 2027 },
+            data: { orgMembershipId: nextId, kind: 'RENEWAL', membershipYear: 2027, status: 'ACTIVE', stageEnteredAt: PAST_BOUNDARY_NOW, appliesToYear: 2027 },
         });
         const pastBoundary = emails(await computeRecipientSnapshot('reminder', PAST_BOUNDARY_NOW));
         expect(pastBoundary).toContain(`renewed-${TAG}@example.com`);
@@ -162,15 +163,15 @@ describe('outreach recipient snapshot', () => {
     it('reminder still goes to a household whose renewal is in progress, or settled only for the prior year', async () => {
         await setBoundary(BOUNDARY);
         const openedId = await makeMember('RenewalOpened', `renewal-opened-${TAG}@example.com`);
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: openedId, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: openedId, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_RENEWAL' } });
         // Paid, waiting on the background check: renewal has not completed.
         const paidId = await makeMember('RenewalPaid', `renewal-paid-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: paidId, kind: 'RENEWAL', status: 'PENDING_BG_CLEARANCE', paidAt: IN_SEASON_NOW, appliesToYear: 2026 },
+            data: { orgMembershipId: paidId, kind: 'RENEWAL', membershipYear: 2026, status: 'PENDING_BG_CLEARANCE', paidAt: IN_SEASON_NOW, appliesToYear: 2026 },
         });
         const priorId = await makeMember('SettledPriorYear', `settled-prior-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: priorId, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: new Date(Date.UTC(2025, 6, 15)), appliesToYear: 2025 },
+            data: { orgMembershipId: priorId, kind: 'RENEWAL', membershipYear: 2025, status: 'ACTIVE', stageEnteredAt: new Date(Date.UTC(2025, 6, 15)), appliesToYear: 2025 },
         });
 
         const got = emails(await computeRecipientSnapshot('reminder', IN_SEASON_NOW));

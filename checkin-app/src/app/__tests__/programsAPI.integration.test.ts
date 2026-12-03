@@ -13,6 +13,7 @@ import { classifications } from '@/security/generated/classifications';
 import { ORG_DOMAIN } from '@/lib/config';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 // Mock NextAuth
@@ -175,7 +176,7 @@ describe('Programs API Integration Tests', () => {
                              orgMembership: {
                                  create: {
                                      status: 'NONE',
-                                     processes: { create: { kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', paidAt: new Date() } },
+                                     processes: { create: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', paidAt: new Date() } },
                                  },
                              },
                          },
