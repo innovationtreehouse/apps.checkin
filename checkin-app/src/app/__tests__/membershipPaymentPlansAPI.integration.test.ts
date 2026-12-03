@@ -17,7 +17,7 @@ import { GET as PlansGet, POST as PlansPost } from '@/app/api/finance-ops/member
 import { POST as DenyPost } from '@/app/api/finance-ops/membership-payment-plans/refuse/route';
 import { POST as RequestPost } from '@/app/api/membership/request-payment-plan/route';
 import prisma from '@/lib/prisma';
-import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
+import { setMembershipYearBoundary, snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { REGISTRY } from '@/lib/email-templates/registry';
 
@@ -60,6 +60,9 @@ describe('Membership payment-plan routes', () => {
     let leadMembershipId: number;
 
     let seq = 0;
+    let restoreBoundary: () => Promise<void> = async () => {};
+    // The year every request here is for: the live year under the 1 September boundary set below.
+    const requestYear = liveMembershipYear(new Date('2000-09-01T00:00:00Z'), new Date());
     async function makeProc(label: string, opts: { requested: boolean; status?: 'PENDING_PAYMENT' | 'PENDING_BG_REVIEW'; withLead?: boolean }) {
         const n = seq++;
         const hh = await prisma.household.create({ data: { name: `${label}-${n} ${TAG}` } });
@@ -78,6 +81,8 @@ describe('Membership payment-plan routes', () => {
                 contractSignedAt: new Date(),
                 bgClearedAt: new Date(),
                 isPaymentPlanRequested: opts.requested,
+                // Approval certifies the request's stored year and refuses one without it.
+                paymentPlanYear: opts.requested ? requestYear : null,
             },
         });
         return { householdId: hh.id, orgMembershipId: m.id, processId: p.id, personId };
@@ -97,6 +102,7 @@ describe('Membership payment-plan routes', () => {
 
     beforeAll(async () => {
         await wipe();
+        restoreBoundary = await setMembershipYearBoundary();
 
         const board = await prisma.person.create({
             data: { name: 'MPP Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `Board ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
@@ -121,6 +127,7 @@ describe('Membership payment-plan routes', () => {
 
     afterAll(async () => {
         await wipe();
+        await restoreBoundary();
         await prisma.$disconnect();
     });
 
@@ -190,8 +197,7 @@ describe('Membership payment-plan routes', () => {
             expect(proc?.isPaymentPlanRequested).toBe(false);
             expect(proc?.manualPaymentById).toBe(boardId);
             expect(proc?.certificationNote).toBe('Board approved scholarship');
-            const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
-            expect(proc?.appliesToYear).toBe(liveMembershipYear(settings?.orgMembershipYearBoundary, new Date()));
+            expect(proc?.appliesToYear).toBe(requestYear);
 
             const membership = await prisma.orgMembership.findUnique({ where: { id: leadMembershipId } });
             expect(membership?.status).toBe('ACTIVE');

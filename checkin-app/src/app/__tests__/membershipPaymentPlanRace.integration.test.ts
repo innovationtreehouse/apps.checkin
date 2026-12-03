@@ -102,6 +102,7 @@ describe('payment-plan approve and deny race', () => {
                 contractSignedAt: new Date(),
                 bgClearedAt: bgCleared ? new Date() : null,
                 isPaymentPlanRequested: true,
+                paymentPlanYear: new Date().getUTCFullYear(),
             },
         });
         return { processId: process.id, membershipId: membership.id };

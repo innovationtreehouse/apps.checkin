@@ -42,7 +42,7 @@ before the deadline; unconfirmed places are released on it.
 - **The instance tier is not for this.** `ProgramInstance` is for one workshop
   offered several times a year; rollover neither waits for it nor folds into it.
 
-Rules that shape the design (program rules in the rules register):
+Rules that shape the design (the organisation's program rules):
 
 - Enrollment is done only by the person, their household lead, the Board, a
   sysadmin, or Finance. A reservation is not an enrollment; confirming one is,

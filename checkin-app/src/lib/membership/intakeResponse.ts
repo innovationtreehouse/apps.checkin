@@ -22,6 +22,7 @@ const STATUS_FOR: Record<IntakeError["code"], number> = {
     treehouse_account: 409,
     no_adult_lead: 403,
     own_age_unknown: 400,
+    no_boundary: 409,
 };
 
 /**

@@ -5,16 +5,16 @@ import type { TxClient } from '@/lib/db-client';
 import { personActor } from '@/lib/auditActor';
 import type { DbClient } from '@/lib/db-client';
 import { applyHouseholdDenial, DENIAL_REVOKE_REASON, notifyBoardOfDenial } from '@/lib/membership/denial';
-import { notifyBoardPaymentException } from '@/lib/membership/boardAlerts';
+import { enqueueBoardPaymentException } from '@/lib/membership/boardAlerts';
 import { recordPaymentException } from '@/lib/finance/reconcile/exceptions';
 
 jest.mock('@/lib/finance/reconcile/exceptions', () => ({
     recordPaymentException: jest.fn(),
 }));
-jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaymentException: jest.fn() }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ enqueueBoardPaymentException: jest.fn() }));
 
 const recordException = recordPaymentException as jest.MockedFunction<typeof recordPaymentException>;
-const notifyBoard = notifyBoardPaymentException as jest.MockedFunction<typeof notifyBoardPaymentException>;
+const notifyBoard = enqueueBoardPaymentException as jest.MockedFunction<typeof enqueueBoardPaymentException>;
 
 const DENIED_HH = 10;
 const LEAD = 101;
@@ -168,18 +168,19 @@ describe('notifyBoardOfDenial', () => {
 
     beforeEach(() => notifyBoard.mockReset());
 
-    it('emails the board once when the denial left an open program tie', async () => {
+    it('writes the board email once, through the client it is given, when the denial left an open program tie', async () => {
+        notifyBoard.mockResolvedValue([501]);
         const client = db({ id: 77 });
-        await notifyBoardOfDenial(client as unknown as DbClient, DENIED_HH);
+        await expect(notifyBoardOfDenial(client as unknown as DbClient, DENIED_HH)).resolves.toEqual([501]);
         expect(client.paymentException.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: { kind: 'DENIED_HOUSEHOLD_ACTIVITY', programId: { not: null }, status: { not: 'RESOLVED' }, personId: { in: [LEAD, CHILD] } },
         }));
         expect(notifyBoard).toHaveBeenCalledTimes(1);
-        expect(notifyBoard).toHaveBeenCalledWith('DENIED_HOUSEHOLD_ACTIVITY', 'CRITICAL', 77);
+        expect(notifyBoard).toHaveBeenCalledWith(client, 'DENIED_HOUSEHOLD_ACTIVITY', 'CRITICAL', 77);
     });
 
     it('sends nothing when the denial left the board nothing to remove', async () => {
-        await notifyBoardOfDenial(db(null) as unknown as DbClient, DENIED_HH);
+        await expect(notifyBoardOfDenial(db(null) as unknown as DbClient, DENIED_HH)).resolves.toEqual([]);
         expect(notifyBoard).not.toHaveBeenCalled();
     });
 });

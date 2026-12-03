@@ -213,8 +213,8 @@ describe('membership payment plans — Past', () => {
     }
 
     beforeAll(async () => {
-        approvedProcess = await process('Approved', { isPaymentPlanRequested: true });
-        refusedProcess = await process('Refused', { isPaymentPlanRequested: true });
+        approvedProcess = await process('Approved', { isPaymentPlanRequested: true, paymentPlanYear: new Date().getUTCFullYear() });
+        refusedProcess = await process('Refused', { isPaymentPlanRequested: true, paymentPlanYear: new Date().getUTCFullYear() });
         // Approved before decisions were audited: the certified payment is the only record.
         stampOnlyProcess = await process('Stamped', { isPaymentPlanRequested: false, status: 'ACTIVE', manualPaymentById: boardId, paidAt: new Date('2026-02-01T00:00:00Z') });
 

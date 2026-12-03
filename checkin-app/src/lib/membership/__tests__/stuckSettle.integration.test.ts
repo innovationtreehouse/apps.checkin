@@ -7,14 +7,14 @@
  * settings change that moves the check yardstick settles every waiting application.
  */
 import prisma from '@/lib/prisma';
-import { emailListDecision as emailList } from '@/lib/emailOutbox';
+import { enqueueToList as emailList } from '@/lib/emailOutbox';
 import { checkValidForApplication } from '@/lib/membership/checkStanding';
 import { advanceExternalIfComplete } from '@/lib/membership/external';
 import { retryStuckSettle, settleAfterEvent, settleApplicationsAwaitingCheck, stuckSettles } from '@/lib/membership/settleHouseholdBg';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
-jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), emailListDecision: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), enqueueToList: jest.fn().mockResolvedValue(-1) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
     recordUnreportedReversalOnProcess: jest.fn().mockResolvedValue(undefined),
@@ -43,7 +43,7 @@ async function waitingFamily(fields: { contractSignedAt?: Date; paidAt?: Date } 
 }
 
 const row = (id: number) => prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id } });
-const stuckEmails = () => jest.mocked(emailList).mock.calls.filter(([, key]) => key === 'board.bgSettleStuck');
+const stuckEmails = () => jest.mocked(emailList).mock.calls.filter(([, , key]) => key === 'board.bgSettleStuck');
 const failNextSettle = () => jest.mocked(checkValidForApplication).mockRejectedValueOnce(new Error('database went away'));
 
 async function wipe() {
@@ -81,7 +81,7 @@ describe('a settle that fails after its event', () => {
         expect(first).toMatchObject({ status: 'PENDING_EXTERNAL_ACTION', bgClearedAt: null, bgSettleError: 'database went away' });
         expect(first.bgSettleFailedAt).not.toBeNull();
         expect(await stuckSettles()).toContainEqual({ id: String(f.appId), step: 'background-check settle', href: `/membership-ops/households/${f.householdId}`, failedAt: first.bgSettleFailedAt });
-        expect(stuckEmails()).toEqual([['board', 'board.bgSettleStuck', expect.objectContaining({ processId: String(f.appId) })]]);
+        expect(stuckEmails()).toEqual([[expect.anything(), 'board', 'board.bgSettleStuck', expect.objectContaining({ processId: String(f.appId) })]]);
 
         jest.mocked(checkValidForApplication).mockRejectedValueOnce(new Error('still down'));
         await settleAfterEvent(f.householdId, 'renewal');

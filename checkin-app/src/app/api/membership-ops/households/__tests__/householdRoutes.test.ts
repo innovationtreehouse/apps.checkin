@@ -15,7 +15,7 @@ import { PUT as participantPUT } from "@/app/api/membership-ops/people/[id]/rout
 import { POST as reassignPOST } from "@/app/api/membership-ops/people/[id]/household/route";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { householdCheckStandings } from "@/lib/membership/checkStanding";
-import { liveYearVariantId } from "@/lib/membership/payment";
+import { yearVariantId } from "@/lib/membership/payment";
 
 // The archived-household guard has its own tests; here every household is live.
 jest.mock("@/lib/household/archiveGuard", () => ({
@@ -44,7 +44,7 @@ jest.mock("@/lib/membership/checkStanding", () => ({
 }));
 jest.mock("@/lib/membership/payment", () => ({
     ...jest.requireActual("@/lib/membership/payment"),
-    liveYearVariantId: jest.fn(),
+    yearVariantId: jest.fn(),
 }));
 jest.mock("@/lib/prisma", () => {
     const household = { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() };
@@ -131,7 +131,7 @@ describe("GET /api/membership-ops/households", () => {
         expect(Object.keys(args.select).sort()).toEqual(["householdMembers", "id", "name", "orgMembership"]);
         expect(Object.keys(args.select.orgMembership.select).sort()).toEqual(["id", "memberSince", "notRenewingYear", "processes", "status"]);
         const [row] = (await res.json()).households;
-        expect(Object.keys(row).sort()).toEqual(["applicationStep", "awaitingPayment", "bgValidUntil", "householdMembers", "id", "name", "notRenewing", "orgMembership", "settledForComingYear", "validUntil"]);
+        expect(Object.keys(row).sort()).toEqual(["applicationStep", "awaitingPayment", "awaitingPaymentYear", "bgValidUntil", "householdMembers", "id", "name", "notRenewing", "orgMembership", "settledForComingYear", "validUntil"]);
         expect(row.orgMembership).toEqual({ status: "ACTIVE", memberSince: null });
         expect(row.notRenewing).toBeNull();
     });
@@ -163,7 +163,7 @@ describe("GET /api/membership-ops/households", () => {
         jest.useFakeTimers({ now: new Date(Date.UTC(2026, 9, 1)), doNotFake: ["nextTick", "setImmediate"] });
         try {
             db.boardSettings.findUnique.mockResolvedValueOnce({ orgMembershipYearBoundary: new Date(Date.UTC(2020, 8, 1)), bgRecheckMonths: 0 });
-            (liveYearVariantId as jest.Mock).mockResolvedValueOnce(variant);
+            (yearVariantId as jest.Mock).mockResolvedValueOnce(variant);
             db.household.findMany.mockResolvedValue([]);
             const body = await (await GET(request("http://localhost/api/membership-ops/households"))).json();
             expect(body.renewalProductMissing).toBe(missing);

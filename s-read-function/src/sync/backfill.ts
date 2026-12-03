@@ -24,6 +24,7 @@ import {
   logger,
 } from "@checkin/s-ingest-core";
 import type { ShopifyClient } from "../shopify/client.js";
+import { assertRequiredScopes } from "../shopify/scopes.js";
 import { syncPayouts, syncBalanceTransactions } from "./streams.js";
 import { startOrdersBackfill, getBulkOperation, downloadBulkJsonl } from "../shopify/bulk.js";
 
@@ -57,6 +58,7 @@ export async function runBackfill(
     SyncKind.BACKFILL,
     "orders(bulk)+payouts+balance_txns",
     async (runId) => {
+      await assertRequiredScopes(client);
       const ordersBulk = await stepOrdersBulk(prisma, client, storeId, cfg, runId);
       const payouts = await syncPayouts(prisma, client, storeId, cfg, EventSource.BACKFILL, runId);
       const balance = await syncBalanceTransactions(prisma, client, storeId, cfg, EventSource.BACKFILL, runId);
