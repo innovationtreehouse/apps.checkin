@@ -411,9 +411,6 @@ describe('Trusted Adults service', () => {
             });
             expect(rows).toEqual([{ status: 'FAILED' }]);
         } finally {
-            // mockReset, not mockResolvedValue: an unconsumed ...Once rejection would
-            // otherwise leak into the next test.
-            sendEmail.mockReset();
             sendEmail.mockResolvedValue(true);
         }
 
@@ -854,9 +851,14 @@ describe('runExpirySweep edge cases', () => {
     it('a month-out warning that fails to send is a stuck outbox email, stamped with the warning and never resent by the sweep', async () => {
         const now = new Date();
         const r = await seedReview('APPROVED', new Date(now.getTime() + 10 * DAY));
-        sendEmail.mockResolvedValueOnce(false);
+        // The sweep covers every review in the database, so only this lead's send fails.
+        sendEmail.mockImplementation(async (to: string) => to !== `sweeplead-${SWEEP_TAG}@ex.com`);
 
-        expect((await runExpirySweep(now)).warned).toBe(1);
+        try {
+            expect((await runExpirySweep(now)).warned).toBe(1);
+        } finally {
+            sendEmail.mockResolvedValue(true);
+        }
         expect((await prisma.trustedAdultReview.findUnique({ where: { id: r.id } }))!.expiryWarningSentAt).not.toBeNull();
         const rows = await prisma.emailOutbox.findMany({ where: { templateKey: 'trustedAdult.expiring', recipient: `sweeplead-${SWEEP_TAG}@ex.com`, createdAt: { gte: now } } });
         expect(rows).toEqual([expect.objectContaining({ status: 'FAILED', about: expect.stringContaining('Trusted-adult expiry warning') })]);
