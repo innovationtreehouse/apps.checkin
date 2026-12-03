@@ -758,7 +758,7 @@ describe("AdminMembershipPage", () => {
     it("disables Reopen on a closed application whose year the next renewal window has superseded", async () => {
         mockFetchJson({
             "/api/settings/membership": { settings: { BoardSettings: { orgMembershipYearBoundary: "2020-08-01T00:00:00.000Z" } } },
-            "/api/membership-ops/applications?archived=1": { processes: [{ ...archivedRows[0], kind: "INITIAL", createdAt: "2020-03-01T00:00:00.000Z" }] },
+            "/api/membership-ops/applications?archived=1": { processes: [{ ...archivedRows[0], kind: "INITIAL", membershipYear: 2019 }] },
             "/api/membership-ops/applications": { processes: rows },
         });
         renderPage();

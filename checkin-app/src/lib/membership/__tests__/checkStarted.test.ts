@@ -15,7 +15,7 @@ import { checkStartedRows, getOwnBackgroundCheck, markCheckStarted } from '@/lib
 import { advanceExternalIfComplete } from '@/lib/membership/external';
 import { notifyReviewers } from '@/lib/membership/review';
 import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
-import { checkValidForApplication } from '@/lib/membership/checkStanding';
+import { checkValidForApplication, checkValidForLiveYear } from '@/lib/membership/checkStanding';
 import { deliverOutbox } from '@/lib/emailOutbox';
 
 function mockMakeDb() {
@@ -36,7 +36,7 @@ jest.mock('@/lib/membership/review', () => ({ notifyReviewers: jest.fn() }));
 jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
-jest.mock('@/lib/membership/checkStanding', () => ({ checkValidForApplication: jest.fn() }));
+jest.mock('@/lib/membership/checkStanding', () => ({ checkValidForApplication: jest.fn(), checkValidForLiveYear: jest.fn() }));
 jest.mock('@/lib/membership/background-check/manual-adapter', () => ({ backgroundCheckProvider: { getConsentDeepLink: jest.fn() } }));
 
 const prisma = jest.requireMock<{ default: ReturnType<typeof mockMakeDb> }>('@/lib/prisma').default;
@@ -211,7 +211,10 @@ describe('checkStartedRows', () => {
     const me = { id: 1, name: 'Me', householdId: 10, isHouseholdLead: true, ...adult, lastBackgroundCheck: null };
     const member = (over: Record<string, unknown>) => ({ isHouseholdLead: false, ...adult, lastBackgroundCheck: null, ...over });
 
-    beforeEach(() => jest.mocked(checkValidForApplication).mockResolvedValue(new Date('2026-01-01')));
+    beforeEach(() => {
+        jest.mocked(checkValidForApplication).mockResolvedValue(new Date('2026-01-01'));
+        jest.mocked(checkValidForLiveYear).mockResolvedValue(new Date('2026-01-01'));
+    });
 
     it("returns a lead's own row and each other non-minor member, with only personId, name and state", async () => {
         person.findUnique.mockResolvedValue(me);
@@ -244,7 +247,7 @@ describe('checkStartedRows', () => {
 
     it("measures against the year of the household's open application", async () => {
         person.findUnique.mockResolvedValue({ ...me, isHouseholdLead: false });
-        const app = { appliesToYear: null, createdAt: new Date('2026-07-15') };
+        const app = { id: 4, kind: 'RENEWAL', appliesToYear: null, membershipYear: 2026 };
         process_.findFirst.mockResolvedValue(app);
         await checkStartedRows(1);
         expect(checkValidForApplication).toHaveBeenCalledWith(app);

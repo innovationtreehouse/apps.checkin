@@ -64,9 +64,9 @@ function given(opts: { lead?: boolean; sysadmin?: boolean; status?: string; lock
     jest.mocked(prisma.orgMembershipProcess.findFirst).mockResolvedValue(opts.paid ? ({ id: 31 } as Process) : null);
     jest.mocked(yearVariantId).mockResolvedValue(opts.product === false ? null : 'gid://variant/live');
     jest.mocked(prisma.$queryRaw).mockResolvedValue([{ status: opts.lockedStatus ?? status }]);
-    // The earlier-renewal lookup filters on createdAt; the open-application check does not.
-    jest.mocked(prisma.orgMembershipProcess.findMany).mockImplementation(((args: { where?: { createdAt?: unknown } }) =>
-        Promise.resolve((args.where?.createdAt ? opts.earlier ?? [] : opts.open ?? []) as Processes)) as unknown as typeof prisma.orgMembershipProcess.findMany);
+    // The earlier-renewal lookup filters on membershipYear; the open-application check does not.
+    jest.mocked(prisma.orgMembershipProcess.findMany).mockImplementation(((args: { where?: { membershipYear?: unknown } }) =>
+        Promise.resolve((args.where?.membershipYear ? opts.earlier ?? [] : opts.open ?? []) as Processes)) as unknown as typeof prisma.orgMembershipProcess.findMany);
     jest.mocked(prisma.orgMembershipProcess.updateMany).mockResolvedValue({ count: 1 });
     jest.mocked(prisma.orgMembershipProcess.create).mockResolvedValue({ id: 50, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } as Created);
 }
