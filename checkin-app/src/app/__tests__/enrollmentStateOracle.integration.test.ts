@@ -185,7 +185,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T3m manual-hold: PENDING_HOLD_FAILED → PENDING_HELD', async () => {
         await seed({ req: true, held: false, den: false }); // PENDING_HOLD_FAILED
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         const res = await ManualHoldPost(financeReq('http://localhost/api/finance-ops/payment-plans/manual-hold'));
         expect(res.status).toBe(200);
         await assertState('PENDING_HELD');
@@ -213,7 +213,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T5 approve: PENDING_HELD → ACTIVE (hold consumed, not released)', async () => {
         await seed({ req: true, held: true, den: false }); // PENDING_HELD
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         const res = await PlansPost(financeReq('http://localhost/api/finance-ops/payment-plans'));
         expect(res.status).toBe(200);
         await assertState('ACTIVE');
@@ -221,7 +221,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T6 deny: PENDING_HELD → PENDING_HELD_DENIED', async () => {
         await seed({ req: true, held: true, den: false }); // PENDING_HELD
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         const res = await RefusePost(financeReq('http://localhost/api/finance-ops/payment-plans/refuse'));
         expect(res.status).toBe(200);
         await assertState('PENDING_HELD_DENIED');
@@ -229,7 +229,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T6f deny with no hold: PENDING_HOLD_FAILED → PENDING_UNPAID, once', async () => {
         await seed({ req: true, held: false, den: false }); // PENDING_HOLD_FAILED
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         const res = await RefusePost(financeReq('http://localhost/api/finance-ops/payment-plans/refuse'));
         expect(res.status).toBe(200);
         await assertState('PENDING_UNPAID');
@@ -262,7 +262,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T5 then T11: an approved held seat is recorded, and withdrawal returns it (+1)', async () => {
         await seed({ req: true, held: true, den: false }); // PENDING_HELD
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         expect((await PlansPost(financeReq('http://localhost/api/finance-ops/payment-plans'))).status).toBe(200);
         expect(await stampOf()).not.toBeNull();
         const program = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
@@ -272,7 +272,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T11 after approving a request whose hold failed: nothing recorded, nothing returned', async () => {
         await seed({ req: true, held: false, den: false }); // PENDING_HOLD_FAILED
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         expect((await PlansPost(financeReq('http://localhost/api/finance-ops/payment-plans'))).status).toBe(200);
         await assertState('ACTIVE');
         expect(await stampOf()).toBeNull();
@@ -302,7 +302,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T12 on an approved held seat returns it (+1)', async () => {
         await seed({ req: true, held: true, den: false }); // PENDING_HELD
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         expect((await PlansPost(financeReq('http://localhost/api/finance-ops/payment-plans'))).status).toBe(200);
         const program = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
         expect((await withdrawParticipant(programId, selfId, program))?.released).toBe(true);
@@ -359,7 +359,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
         });
         const program = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
         await withdrawParticipant(programId, selfId, program);
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         const res = await EnrollPost(new Request(`http://localhost/api/programs/${programId}/participants`, {
             method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ personId: selfId, override: true }),
         }) as unknown as import('next/server').NextRequest, params());

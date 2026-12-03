@@ -8,7 +8,6 @@ import { visibleLinks } from "@/lib/nav/gates";
 import { FINANCE_NAV_LINKS, REVENUE_OPS, SHOPIFY_NAV_LINKS } from "@/lib/nav/sections/revenueOps";
 import PaymentPlanPage from "../payment-plan/page";
 import MembershipPaymentPlanPage from "../membership-payment-plan/page";
-import ShopifyHoldsPage from "../shopify-holds/page";
 import PaymentsPage from "../payments/page";
 import UnconfirmedShopifyStockPage from "../shopify-stock/page";
 
@@ -17,7 +16,6 @@ beforeEach(() => resetRtl());
 // Revenue Ops admits FINANCE, but each Board-only finance page keeps its own
 // Board gate, so a FINANCE-only user who types the URL is refused.
 describe.each([
-  ["/finance-ops/shopify-holds", ShopifyHoldsPage],
   ["/finance-ops/shopify-stock", UnconfirmedShopifyStockPage],
 ])("%s", (href, Page) => {
   it("is a Revenue Ops legacy tab", () => {
@@ -56,7 +54,7 @@ const membershipRequest = {
   orgMembership: { isVolunteerFamily: false, household: { id: 1, name: "Smith Family", householdMembers: [] } },
 };
 
-// Finance reads the payment-plan queues; the decision routes are Board-only.
+// Board and finance read the payment-plan queues; only finance decides a request.
 describe.each([
   ["/finance-ops/payment-plan", PaymentPlanPage, "/api/finance-ops/payment-plans", { ProgramParticipant: [programRequest] }, "Pat Participant"],
   ["/finance-ops/membership-payment-plan", MembershipPaymentPlanPage, "/api/finance-ops/membership-payment-plans", { OrgMembershipProcess: [membershipRequest], BoardSettings: null }, "Smith Family"],
@@ -67,8 +65,8 @@ describe.each([
     }
   });
 
-  it("shows FINANCE-only the queue with no decision controls", async () => {
-    setSession({ id: 2, isFinance: true });
+  it("shows a Board member who is not finance the queue with no decision controls", async () => {
+    setSession({ id: 1, isBoardMember: true });
     mockFetchJson({ [api]: body });
     renderWithProviders(<Page />);
     expect(await screen.findByText(rowText)).toBeInTheDocument();
@@ -77,8 +75,8 @@ describe.each([
     expect(screen.queryByRole("button", { name: /Approve|Refuse|Deny/ })).not.toBeInTheDocument();
   });
 
-  it("shows Board the queue with its decision controls", async () => {
-    setSession({ id: 1, isBoardMember: true });
+  it("shows FINANCE the queue with its decision controls", async () => {
+    setSession({ id: 2, isFinance: true });
     mockFetchJson({ [api]: body });
     renderWithProviders(<Page />);
     expect(await screen.findByText(rowText)).toBeInTheDocument();
@@ -153,8 +151,8 @@ describe("/finance-ops/payments", () => {
 });
 
 describe("Revenue Ops tabs", () => {
-  it("shows FINANCE-only the payment-plan and payment-problem tabs and Board every legacy tab", () => {
-    expect(visibleLinks(REVENUE_OPS, { isFinance: true }, null).map((t) => t.href)).toEqual(["/finance-ops/payment-plan", "/finance-ops/membership-payment-plan", "/finance-ops/payments"]);
+  it("shows FINANCE-only the payment-plan tabs and the Shopify tab, and Board every legacy tab", () => {
+    expect(visibleLinks(REVENUE_OPS, { isFinance: true }, null).map((t) => t.href)).toEqual(["/finance-ops/payment-plan", "/finance-ops/membership-payment-plan", "/finance-ops/shopify-holds"]);
     expect(visibleLinks(REVENUE_OPS, { isBoardMember: true }, null).map((t) => t.href)).toEqual([...FINANCE_NAV_LINKS.map((l) => l.href), "/income/items"]);
     expect(visibleLinks(REVENUE_OPS, { isSysadmin: true }, null)).toEqual([]);
   });

@@ -449,19 +449,26 @@ type CertifyOpts =
     | { requireRequested: true; reason?: string };
 
 /**
- * Board override: certify a payment plan and activate without a Shopify payment.
- * Rejects (403) an actor who is not a Board member (a sysadmin is not enough) and
- * the actor's own household; activate() rejects (409) under the row lock unless
- * the process is awaiting payment. Records the Board-named `year`; `grant` marks
- * it as the grant action's. `requireRequested` makes this the decision on an open
- * payment-plan request (see settle), which records the request's stored year and
- * refuses one that has none or has ended.
+ * Certify a payment plan and activate without a Shopify payment. Rejects (403) an
+ * actor without the deciding role and the actor's own household; activate()
+ * rejects (409) under the row lock unless the process is awaiting payment.
+ * Records the Board-named `year`; `grant` marks it as the grant action's.
+ * `requireRequested` makes this the decision on an open payment-plan request (see
+ * settle), which records the request's stored year and refuses one that has none or has ended.
  */
 export async function certifyPaymentPlan(processId: number, actorId: number, opts: CertifyOpts) {
-    // Only the Board certifies a payment (owner ruling 10-15). Checked here so every
-    // caller (grant, renewal grant, payment-plan approve, certify-payment) is covered.
-    const actor = await prisma.person.findUnique({ where: { id: actorId }, select: { isBoardMember: true } });
-    if (!actor?.isBoardMember) {
+    // A finance holder decides a payment-plan request; only the Board certifies any
+    // other payment (a sysadmin is not enough). Checked here so every caller (grant,
+    // renewal grant, payment-plan approve, certify-payment) is covered.
+    const actor = await prisma.person.findUnique({
+        where: { id: actorId },
+        select: { isBoardMember: true, roles: { where: { role: "FINANCE" }, select: { role: true } } },
+    });
+    if (opts.requireRequested) {
+        if (!actor || actor.roles.length === 0) {
+            throw new PaymentError("forbidden", "Only finance can decide a payment-plan request.");
+        }
+    } else if (!actor?.isBoardMember) {
         throw new PaymentError("forbidden", "Only a Board member can certify a payment.");
     }
     const process = await prisma.orgMembershipProcess.findUnique({ where: { id: processId }, select: { orgMembership: { select: { householdId: true } } } });

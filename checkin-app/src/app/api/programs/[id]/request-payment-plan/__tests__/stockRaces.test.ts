@@ -92,7 +92,7 @@ jest.mock("@/lib/prisma", () => {
     return { __esModule: true, default: root };
 });
 
-const mockUser = { id: 99, isBoardMember: true, isSysadmin: false };
+const mockUser = { id: 99, isBoardMember: true, isFinance: true, isSysadmin: false };
 jest.mock("@/lib/auth", () => ({
     withAuth: (_o: unknown, h: (req: unknown, auth: unknown, ctx: unknown) => unknown) =>
         (req: unknown, ctx: unknown) => h(req, { type: "session", user: mockUser }, ctx),

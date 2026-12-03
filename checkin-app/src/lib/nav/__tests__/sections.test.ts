@@ -246,10 +246,9 @@ describe("the Receipts split", () => {
     }
   });
 
-  it("Revenue Ops' Shopify tab shows Payment problems to FINANCE, and the Board-only Shopify tools only to the Board", () => {
+  it("Revenue Ops' Shopify tab shows Shopify Hold Reconciliation and Payment problems to FINANCE, and the Board-only Shopify tools only to the Board", () => {
     const shopify = (user: NavUser) => visibleLinks(REVENUE_OPS, user, counts).find((l) => l.name === "Shopify")?.subLinks?.map((s) => s.href) ?? [];
-    expect(shopify(PERSONAS.finance)).toContain("/finance-ops/payments");
-    expect(shopify(PERSONAS.finance)).not.toContain("/finance-ops/shopify-holds");
+    expect(shopify(PERSONAS.finance)).toEqual(expect.arrayContaining(["/finance-ops/shopify-holds", "/finance-ops/payments"]));
     expect(shopify(PERSONAS.finance)).not.toContain("/finance-ops/shopify-stock");
     expect(shopify(PERSONAS.board)).toEqual(expect.arrayContaining(["/finance-ops/shopify-holds", "/finance-ops/payments", "/finance-ops/shopify-stock"]));
     expect(sectionShown(REVENUE_OPS, PERSONAS.sysadmin, counts)).toBe(false);
@@ -288,9 +287,10 @@ describe("tab badge sources", () => {
     buildingReachable: true,
     activePrograms: 0,
     admin: {
-      membership: 1, applicationsTotal: 1, applicationsIncomplete: 0, applicationsAwaitingRefund: 1, paymentPlanPending: 1, membershipPaymentPlanPending: 1, trustedAdults: 1, householdsMissingContact: 1,
+      membership: 1, applicationsTotal: 1, applicationsIncomplete: 0, applicationsAwaitingRefund: 1, trustedAdults: 1, householdsMissingContact: 1,
       unclaimedHouseholds: 1, brokenHouseholds: 1, brokenEmails: 1, settingsMisconfig: 1, programsMisconfig: 1, openPaymentExceptions: 1,
     },
+    finance: { paymentPlanPending: 1, membershipPaymentPlanPending: 1 },
   };
 
   it("no tab or sub-tab has both a tabBadgeFor case and its own badge function", () => {

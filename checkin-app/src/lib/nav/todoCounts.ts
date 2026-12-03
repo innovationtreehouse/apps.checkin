@@ -62,7 +62,7 @@ export type TodoCounts = {
     // Member buckets are itemized so the UI can show *what* is due, not just a number.
     // `programs` = enrollments the household must still pay for (actionable, green).
     // `programsAwaitingFinance` = enrollments whose payment plan was sent to finance
-    // and not yet approved — blocked on the board, so a gray informational count, not a todo.
+    // and not yet approved — blocked on finance, so a gray informational count, not a todo.
     member: { household: TodoItem[]; programs: TodoItem[]; programsAwaitingFinance: number };
     // Informational gray badges (not action items): live building occupancy and
     // how many programs are currently running.
@@ -94,7 +94,11 @@ export type TodoCounts = {
     // `openPaymentExceptions` = reconciler-detected payment problems (OPEN or
     // ACKNOWLEDGED) awaiting board action — green pill on the Finance Ops Payment
     // problems tab. Same count as getMembershipNotifications.openPaymentExceptions.
-    admin?: { membership: number; applicationsTotal: number; applicationsIncomplete: number; applicationsAwaitingRefund: number; paymentPlanPending: number; membershipPaymentPlanPending: number; trustedAdults: number; householdsMissingContact: number; unclaimedHouseholds: number; brokenHouseholds: number; brokenEmails: number; settingsMisconfig: number; programsMisconfig: number; openPaymentExceptions: number };
+    admin?: { membership: number; applicationsTotal: number; applicationsIncomplete: number; applicationsAwaitingRefund: number; trustedAdults: number; householdsMissingContact: number; unclaimedHouseholds: number; brokenHouseholds: number; brokenEmails: number; settingsMisconfig: number; programsMisconfig: number; openPaymentExceptions: number };
+    // Finance holders' queue: open scholarship / payment-plan requests they decide,
+    // `paymentPlanPending` on a program place and `membershipPaymentPlanPending` on
+    // membership. Green pills on the Revenue Ops nav and its two payment-plan tabs.
+    finance?: { paymentPlanPending: number; membershipPaymentPlanPending: number };
     // Infra-health gaps (admins + board only). Both halves drive the ONE red System
     // Status nav badge; the full detail lives at /api/system-status/config-health.
     // `openIssues` = failing system-config checks (e.g. Zoho e-sign unconfigured) —
@@ -164,6 +168,8 @@ export async function todoCounts(user: AuthenticatedUser): Promise<TodoCounts> {
         result.admin = admin;
         result.configHealth = configHealth;
     }
+
+    if (user.isFinance === true) result.finance = await financeCounts();
 
     // canReviewBackgroundChecks: explicit reviewers + board (implicit). Returns
     // zeros for non-reviewers, so gate on the role to avoid the query entirely.
@@ -461,7 +467,7 @@ export async function liveYearVariantUnset(boundary: Date | null | undefined, to
 async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoCounts, "admin" | "configHealth">>> {
     // Finance counts are Board/Finance reads; a sysadmin off the Board gets zeros.
     const seesFinance = !!user.isBoardMember || !!user.isFinance;
-    const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, paymentPlanPending, membershipPaymentPlanPending, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs] = await Promise.all([
+    const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs] = await Promise.all([
         prisma.orgMembershipProcess.count({
             where: { status: { in: BOARD_ACTIONABLE_MEMBERSHIP } },
         }),
@@ -493,18 +499,6 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         prisma.orgMembershipProcess.count({
             where: { AND: [refundableApplication.where, { orgMembership: { status: "DENIED" } }] },
         }),
-        // Scholarship-queue count: mirror GET /api/finance-ops/payment-plans'
-        // default filter exactly so the nav badge can't over-count. Excludes
-        // PENDING_HOLD_FAILED rows (inventoryHeldAt null) — those live in the
-        // Shopify reconciliation queue, and the board is already emailed when a
-        // hold fails, so they don't need a green "approval pending" pill.
-        seesFinance
-            ? prisma.programParticipant.count({
-                  where: { status: "PENDING", isPaymentPlanRequested: true, inventoryHeldAt: { not: null }, paymentPlanDeniedAt: null },
-              })
-            : 0,
-        // Households awaiting board approval of a membership-fee payment plan.
-        seesFinance ? prisma.orgMembershipProcess.count({ where: { status: "PENDING_PAYMENT", isPaymentPlanRequested: true, orgMembership: { household: { archivedAt: null } } } }) : 0,
         prisma.trustedAdultReview.count({
             where: { status: "PENDING_BOARD_REVIEW", trustedAdult: { household: { archivedAt: null } } },
         }),
@@ -552,10 +546,24 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         (isRecheckPolicySet(boardSettings?.bgRecheckMonths) ? 0 : 1) +
         (boardSettings?.orgMembershipYearBoundary ? 0 : 1);
     return {
-        admin: { membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, paymentPlanPending, membershipPaymentPlanPending, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, settingsMisconfig, programsMisconfig, openPaymentExceptions },
+        admin: { membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, settingsMisconfig, programsMisconfig, openPaymentExceptions },
         // Env-var/deploy gaps and unset Settings → Email addresses (presence checks), cron sweeps that
         // stopped running or stopped working all fold into the single red
         // System Status pill.
         configHealth: { openIssues: openConfigIssues([...getConfigHealth(), ...emailAddressChecks(boardSettings)]), unhealthyCronJobs },
     };
+}
+
+/** Finance surface: the scholarship / payment-plan requests a finance holder decides. */
+async function financeCounts(): Promise<NonNullable<TodoCounts["finance"]>> {
+    const [paymentPlanPending, membershipPaymentPlanPending] = await Promise.all([
+        // Mirrors GET /api/finance-ops/payment-plans' default filter so the badge can't
+        // over-count. PENDING_HOLD_FAILED rows (inventoryHeldAt null) sit in the Board's
+        // Shopify reconciliation queue instead.
+        prisma.programParticipant.count({
+            where: { status: "PENDING", isPaymentPlanRequested: true, inventoryHeldAt: { not: null }, paymentPlanDeniedAt: null },
+        }),
+        prisma.orgMembershipProcess.count({ where: { status: "PENDING_PAYMENT", isPaymentPlanRequested: true, orgMembership: { household: { archivedAt: null } } } }),
+    ]);
+    return { paymentPlanPending, membershipPaymentPlanPending };
 }

@@ -525,8 +525,33 @@ describe('a payment-plan approval certifies the request year', () => {
 
     beforeEach(() => {
         prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: new Date(Date.UTC(2000, 8, 1)) });
+        prisma.person.findUnique.mockResolvedValue({ isBoardMember: false, roles: [{ role: 'FINANCE' }] });
     });
     afterEach(() => jest.useRealTimers());
+
+    it('refuses a Board member who is not finance, writing nothing', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...request, paymentPlanYear: 2026, stageEnteredAt: request.createdAt });
+        prisma.person.findUnique.mockResolvedValue({ isBoardMember: true, roles: [] });
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { reason: 'Plan agreed', requireRequested: true }))
+            .rejects.toMatchObject({ code: 'forbidden', message: 'Only finance can decide a payment-plan request.' });
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("refuses a finance holder in the household's own household, writing nothing", async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...request, paymentPlanYear: 2026, stageEnteredAt: request.createdAt, orgMembership: { householdId: 3 } });
+        hasHouseholdConflict.mockResolvedValueOnce(true);
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { reason: 'Plan agreed', requireRequested: true }))
+            .rejects.toMatchObject({ code: 'forbidden' });
+        expect(hasHouseholdConflict).toHaveBeenCalledWith(prisma, 1, 3);
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses finance a certify that is not a request decision', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...request, isPaymentPlanRequested: false });
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026, reason: 'Paid by check' }))
+            .rejects.toMatchObject({ code: 'forbidden', message: 'Only a Board member can certify a payment.' });
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
 
     it('keeps the year it was requested for when approved after the live year moves on', async () => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...request, paymentPlanYear: 2026, stageEnteredAt: request.createdAt });

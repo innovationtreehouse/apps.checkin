@@ -4,8 +4,8 @@
 /**
  * Integration tests for the membership payment-plan routes:
  *   GET  /api/finance-ops/membership-payment-plans        (board-only queue)
- *   POST /api/finance-ops/membership-payment-plans         (board approves -> certify/activate)
- *   POST /api/finance-ops/membership-payment-plans/refuse  (board denies -> clear flag, stay PENDING_PAYMENT)
+ *   POST /api/finance-ops/membership-payment-plans         (finance approves -> certify/activate)
+ *   POST /api/finance-ops/membership-payment-plans/refuse  (finance denies -> clear flag, stay PENDING_PAYMENT)
  *   POST /api/membership/request-payment-plan              (request, with IDOR guard)
  *
  * Covers auth rejections (401/403), validation (400/404), the wrong-phase gate
@@ -105,7 +105,7 @@ describe('Membership payment-plan routes', () => {
         restoreBoundary = await setMembershipYearBoundary();
 
         const board = await prisma.person.create({
-            data: { name: 'MPP Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `Board ${TAG}` } } },
+            data: { name: 'MPP Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `Board ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
         });
         boardId = board.id;
         const other = await prisma.person.create({
@@ -145,7 +145,7 @@ describe('Membership payment-plan routes', () => {
         it('returns only PENDING_PAYMENT + requested rows to a board member', async () => {
             const notRequested = await makeProc('NoiseUnrequested', { requested: false });
             const wrongPhase = await makeProc('NoiseWrongPhase', { requested: true, status: 'PENDING_BG_REVIEW' });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
             const res = await PlansGet(nextReq());
             expect(res.status).toBe(200);
@@ -162,14 +162,14 @@ describe('Membership payment-plan routes', () => {
             expect((await PlansPost(nextReq('http://localhost', { method: 'POST', body: '{}' }))).status).toBe(401);
         });
 
-        it('403 for a non-board user', async () => {
+        it('403 for a non-finance user', async () => {
             mockSession.mockResolvedValue({ user: { id: otherId } });
             const res = await PlansPost(nextReq('http://localhost', { method: 'POST', body: JSON.stringify({ processId: leadProcessId }) }));
             expect(res.status).toBe(403);
         });
 
         it('400 when reason is missing', async () => {
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             const res = await PlansPost(nextReq('http://localhost', { method: 'POST', body: JSON.stringify({ processId: leadProcessId }) }));
             expect(res.status).toBe(400);
 
@@ -182,13 +182,13 @@ describe('Membership payment-plan routes', () => {
 
         it('409 when there is no pending request for the process', async () => {
             const cleared = await makeProc('Cleared', { requested: false });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             const res = await PlansPost(nextReq('http://localhost', { method: 'POST', body: JSON.stringify({ processId: cleared.processId, reason: 'Board approved scholarship' }) }));
             expect(res.status).toBe(409);
         });
 
         it('board approval activates the membership, clears the flag, and writes an audit row', async () => {
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             const res = await PlansPost(nextReq('http://localhost', { method: 'POST', body: JSON.stringify({ processId: leadProcessId, reason: 'Board approved scholarship' }) }));
             expect(res.status).toBe(200);
 
@@ -215,17 +215,17 @@ describe('Membership payment-plan routes', () => {
         });
 
         it('404 when the process does not exist', async () => {
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             const res = await PlansPost(nextReq('http://localhost', { method: 'POST', body: JSON.stringify({ processId: 999999999, reason: 'Board approved scholarship' }) }));
             expect(res.status).toBe(404);
         });
 
-        it('403 (conflict of interest) when a board member approves their OWN household; the request is untouched', async () => {
+        it('403 (conflict of interest) when a finance holder approves their OWN household; the request is untouched', async () => {
             const own = await makeProc('ApproveCOI', { requested: true });
             const boardKin = await prisma.person.create({
-                data: { name: 'Board Kin', email: `approve-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId },
+                data: { name: 'Board Kin', email: `approve-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });
-            mockSession.mockResolvedValue({ user: { id: boardKin.id, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardKin.id, isBoardMember: true, isFinance: true } });
 
             const res = await PlansPost(nextReq('http://localhost', { method: 'POST', body: JSON.stringify({ processId: own.processId, reason: 'Board approved scholarship' }) }));
             expect(res.status).toBe(403);
@@ -243,24 +243,24 @@ describe('Membership payment-plan routes', () => {
             expect((await DenyPost(denyReq({ processId: leadProcessId }))).status).toBe(401);
         });
 
-        it('403 for a non-board user', async () => {
+        it('403 for a non-finance user', async () => {
             mockSession.mockResolvedValue({ user: { id: otherId } });
             expect((await DenyPost(denyReq({ processId: leadProcessId }))).status).toBe(403);
         });
 
         it('400 when processId is missing', async () => {
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             expect((await DenyPost(denyReq({}))).status).toBe(400);
         });
 
         it('409 when there is no pending request for the process', async () => {
             const cleared = await makeProc('DenyCleared', { requested: false });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             expect((await DenyPost(denyReq({ processId: cleared.processId }))).status).toBe(409);
         });
 
         it('board denial clears the flag, keeps the process PENDING_PAYMENT, and writes an audit row', async () => {
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             const res = await DenyPost(denyReq({ processId: leadProcessId }));
             expect(res.status).toBe(200);
 
@@ -279,22 +279,22 @@ describe('Membership payment-plan routes', () => {
         });
 
         it('a re-deny of an already-denied (flag false) process is a 409 no-op', async () => {
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             expect((await DenyPost(denyReq({ processId: leadProcessId }))).status).toBe(200);
             expect((await DenyPost(denyReq({ processId: leadProcessId }))).status).toBe(409);
         });
 
         it('404 when the process does not exist', async () => {
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             expect((await DenyPost(denyReq({ processId: 999999999 }))).status).toBe(404);
         });
 
-        it('403 (conflict of interest) when a board member denies their OWN household; the request is untouched', async () => {
+        it('403 (conflict of interest) when a finance holder denies their OWN household; the request is untouched', async () => {
             const own = await makeProc('DenyCOI', { requested: true });
             const boardKin = await prisma.person.create({
-                data: { name: 'Board Kin', email: `board-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId },
+                data: { name: 'Board Kin', email: `board-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });
-            mockSession.mockResolvedValue({ user: { id: boardKin.id, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardKin.id, isBoardMember: true, isFinance: true } });
 
             const res = await DenyPost(denyReq({ processId: own.processId }));
             expect(res.status).toBe(403);
@@ -309,9 +309,9 @@ describe('Membership payment-plan routes', () => {
         it('a board+sysadmin may NOT deny their own household either', async () => {
             const own = await makeProc('DenySysadmin', { requested: true });
             const sysKin = await prisma.person.create({
-                data: { name: 'Sys Kin', email: `sys-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId },
+                data: { name: 'Sys Kin', email: `sys-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });
-            mockSession.mockResolvedValue({ user: { id: sysKin.id, isBoardMember: true, isSysadmin: true } });
+            mockSession.mockResolvedValue({ user: { id: sysKin.id, isBoardMember: true, isFinance: true, isSysadmin: true } });
 
             const res = await DenyPost(denyReq({ processId: own.processId }));
             expect(res.status).toBe(403);
@@ -492,7 +492,7 @@ describe('Membership payment-plan routes', () => {
         // The standard activation "welcome — your membership is active" email is
         // orthogonal to the scholarship decision and IS expected here.
         it('certify (approve) sends no automatic scholarship email', async () => {
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
             __clearSentEmails();
             const res = await PlansPost(nextReq('http://localhost', { method: 'POST', body: JSON.stringify({ processId: leadProcessId, reason: 'Board approved scholarship' }) }));
@@ -510,7 +510,7 @@ describe('Membership payment-plan routes', () => {
         // "Welcome to the Treehouse" send (another test's certify/activate) rather
         // than asserting a bare zero total, so this can't be fooled by mock bleed.
         it('deny sends no automatic email', async () => {
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
             __clearSentEmails();
             const res = await DenyPost(denyReq({ processId: leadProcessId }));
@@ -521,7 +521,7 @@ describe('Membership payment-plan routes', () => {
         });
 
         it('a no-op re-deny (flag already false) sends zero emails', async () => {
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             expect((await DenyPost(denyReq({ processId: leadProcessId }))).status).toBe(200);
             __clearSentEmails();
             const res = await DenyPost(denyReq({ processId: leadProcessId }));
@@ -537,7 +537,7 @@ describe('Membership payment-plan routes', () => {
                     isHouseholdLead: true, notificationSettings: { emailScholarshipUpdates: false },
                 },
             });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
             __clearSentEmails();
             const res = await DenyPost(denyReq({ processId: fresh.processId }));
