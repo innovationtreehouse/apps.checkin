@@ -962,22 +962,6 @@ defineRoute({
 // their households, the collisions that block a merge, and the check date a
 // keeper would adopt. Sysadmin and board, the set withAuth admits today.
 defineRoute({
-    endpoint: 'GET /api/membership-ops/participants/merge/analyze',
-    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
-    envelope: null,
-    // Bag: { MergeAnalysis } with participants (MergeSubject → household
-    // MergeSubjectHousehold → orgMembership, householdMembers) and collisions
-    // (MergeCollision).
-    returns: ['MergeAnalysis', 'MergeSubject', 'MergeSubjectHousehold', 'MergeSubjectMembership', 'MergeSubjectHouseholdMember', 'MergeCollision'],
-    orderedView: [
-        ['isSysadmin',    MEMBERSHIP_OPS_TOKENS],
-        ['isBoardMember', MEMBERSHIP_OPS_TOKENS],
-    ],
-});
-
-// The same person-merge preview at its people path; the entry above serves the
-// participants path until the route moves.
-defineRoute({
     endpoint: 'GET /api/membership-ops/people/merge/analyze',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
     envelope: null,
