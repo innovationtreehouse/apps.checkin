@@ -23,6 +23,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
+import { deadlineMoveWarnings, parseReminderDays, REMINDERS_FIRST } from "@/lib/programs/reservationRules";
 
 export interface ProgramEditor {
     id: number;
@@ -51,9 +52,16 @@ export interface ProgramPatch {
     nonOrgMemberPrice?: unknown;
     shopifyProductId?: string | null;
     shopifyVariantId?: string | null;
+    reservationsEnabled?: unknown;
+    ongoing?: unknown;
+    confirmationDeadline?: unknown;
+    confirmationReminderDays?: unknown;
+    /** The editor has seen and confirmed the deadline edit's warnings. */
+    acknowledgeDeadlineWarnings?: unknown;
 }
 
-export type ProgramRefusal = "invalid" | "forbidden" | "not_found" | "conflict";
+/** "acknowledge": the save waits for the editor to confirm its warnings. */
+export type ProgramRefusal = "invalid" | "forbidden" | "not_found" | "conflict" | "acknowledge";
 
 export type ProgramEditAccess =
     | { ok: true; program: Program }
@@ -154,6 +162,8 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     const today = await orgToday();
 
     const { name, startAt, endAt, orgMemberOnly, publiclyVisible, announceOnOpen, phase, enrollmentStatus, minAge, maxAge, maxParticipants, leadMentorNotificationSettings, orgMemberPrice, nonOrgMemberPrice, shopifyProductId, shopifyVariantId } = patch;
+    const reservation = parseReservationPatch(patch, currentProgram, isSysAdminOrBoard);
+    if (!reservation.ok) return reservation;
     let leadMentorId: number | undefined;
     let namedLeader: { lastBackgroundCheck: Date | null } | undefined;
 
@@ -255,6 +265,17 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         if (eventCount === 0) {
             return refuse("invalid", "Cannot publish a program without any scheduled events");
         }
+    }
+
+    // A run taking reservations opens or publishes only once its leader has saved the reminder schedule.
+    const opens = (enrollmentStatus === 'OPEN' && currentProgram.enrollmentStatus !== 'OPEN')
+        || (phase === 'UPCOMING' && currentProgram.phase !== 'UPCOMING');
+    const effReservationsEnabled = reservation.data.reservationsEnabled ?? currentProgram.reservationsEnabled;
+    const effRemindersSetAt = reservation.data.confirmationRemindersSetAt !== undefined
+        ? reservation.data.confirmationRemindersSetAt
+        : currentProgram.confirmationRemindersSetAt;
+    if (opens && effReservationsEnabled && !effRemindersSetAt) {
+        return refuse("conflict", REMINDERS_FIRST);
     }
 
     if (startAt !== undefined && !startAt) {
@@ -416,6 +437,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         ...(newShopifyVariantId !== undefined && { shopifyVariantId: newShopifyVariantId }),
         // What was owed or in flight belongs to the old variant's stock, not the new one's.
         ...(newShopifyVariantId !== undefined && newShopifyVariantId !== currentProgram.shopifyVariantId && STOCK_BOOKKEEPING_RESET),
+        ...reservation.data,
     };
 
     const newLeader = leadMentorId !== undefined && leadMentorId !== currentProgram.leadMentorId ? leadMentorId : null;
@@ -433,6 +455,27 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
             if (before && decisionInputsDrifted(currentProgram, before)) {
                 throw new ServiceError(409, "This program changed while you were editing. Reload and try again.");
             }
+            // Counted under the lock a reservation also takes.
+            if (reservation.data.reservationsEnabled === false || reservation.deadlineMoved) {
+                const reserved = await tx.programParticipant.count({ where: { programId, status: 'RESERVED' } });
+                if (reservation.data.reservationsEnabled === false && reserved > 0) {
+                    throw new ServiceError(409, `${reserved} place${reserved === 1 ? " is" : "s are"} reserved on this run. Reservations stay on until each is confirmed, declined, removed or released.`);
+                }
+                const newDeadline = reservation.data.confirmationDeadline;
+                if (reservation.deadlineMoved && newDeadline === null && reserved > 0) {
+                    throw new ServiceError(409, `${reserved} place${reserved === 1 ? " is" : "s are"} reserved on this run, so it keeps a confirmation deadline.`);
+                }
+                if (newDeadline && patch.acknowledgeDeadlineWarnings !== true) {
+                    const warnings = deadlineMoveWarnings({
+                        newDeadline,
+                        today,
+                        reservedCount: reserved,
+                        reminderDays: reservation.data.confirmationReminderDays ?? currentProgram.confirmationReminderDays,
+                        remindersSent: currentProgram.confirmationRemindersSent,
+                    });
+                    if (warnings.length > 0) throw new DeadlineWarnings(warnings);
+                }
+            }
             // Counted under the lock a claim also takes, so a cut and a claim cannot both pass on stale counts.
             if (newCap !== null) {
                 const enrolled = await tx.programParticipant.count({ where: { programId, ...ENROLLED_PARTICIPANT } });
@@ -449,6 +492,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
             return { before, after, emails: await flagEnrollmentsNoLongerFitting(tx, before ?? currentProgram, after) };
         }));
     } catch (e) {
+        if (e instanceof DeadlineWarnings) return refuse("acknowledge", e.message);
         if (e instanceof ServiceError) return refuse(e.status === 400 ? "invalid" : "conflict", e.message);
         if (isProgramNameTaken(e)) return refuse("conflict", PROGRAM_NAME_TAKEN);
         throw e;
@@ -521,12 +565,87 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     return { ok: true, program: updatedProgram, warning, notice };
 }
 
+/** A deadline edit's warnings, each a sentence, waiting for the editor to confirm them. */
+class DeadlineWarnings extends Error {
+    constructor(warnings: readonly string[]) {
+        super(warnings.join(" "));
+        this.name = "DeadlineWarnings";
+    }
+}
+
+type ReservationData = {
+    reservationsEnabled?: boolean;
+    ongoing?: boolean;
+    confirmationDeadline?: Date | null;
+    confirmationReminderDays?: number[];
+    confirmationRemindersSetAt?: Date | null;
+    confirmationRemindersSent?: number[];
+};
+
+type ReservationPatch =
+    | { ok: true; data: ReservationData; deadlineMoved: boolean }
+    | { ok: false; refusal: ProgramRefusal; message: string };
+
+/**
+ * The reservation settings a patch changes. The switch, the deadline and the
+ * ongoing checkbox are the Board's or a sysadmin's; the reminder schedule is also
+ * the leader's. A form that resends a stored value unchanged is not refused.
+ * Saving the schedule marks it set; changing it or moving the deadline clears the
+ * reminders already sent, so reminders count back from the current settings.
+ */
+function parseReservationPatch(patch: ProgramPatch, current: Program, isSysAdminOrBoard: boolean): ReservationPatch {
+    const data: ReservationData = {};
+    const boardOnly = (field: string) => refuse("forbidden", `Forbidden: Only the Board can change ${field}`);
+
+    if (patch.reservationsEnabled !== undefined) {
+        if (typeof patch.reservationsEnabled !== "boolean") return refuse("invalid", "reservationsEnabled must be a boolean");
+        if (patch.reservationsEnabled !== current.reservationsEnabled) {
+            if (!isSysAdminOrBoard) return boardOnly("whether a run takes reservations");
+            data.reservationsEnabled = patch.reservationsEnabled;
+        }
+    }
+    if (patch.ongoing !== undefined) {
+        if (typeof patch.ongoing !== "boolean") return refuse("invalid", "ongoing must be a boolean");
+        if (patch.ongoing !== current.ongoing) {
+            if (!isSysAdminOrBoard) return boardOnly("whether a run is ongoing");
+            data.ongoing = patch.ongoing;
+        }
+    }
+    let deadlineMoved = false;
+    if (patch.confirmationDeadline !== undefined) {
+        const raw = patch.confirmationDeadline;
+        if (raw !== null && (typeof raw !== "string" || isNaN(Date.parse(raw)))) return refuse("invalid", "Invalid confirmation deadline");
+        const deadline = parseDateOnly(raw);
+        if ((deadline?.getTime() ?? null) !== (current.confirmationDeadline?.getTime() ?? null)) {
+            if (!isSysAdminOrBoard) return boardOnly("the confirmation deadline");
+            data.confirmationDeadline = deadline;
+            data.confirmationRemindersSent = [];
+            deadlineMoved = true;
+        }
+    }
+    if (patch.confirmationReminderDays !== undefined) {
+        const parsed = parseReminderDays(patch.confirmationReminderDays);
+        if (!parsed.ok) return refuse("invalid", parsed.message);
+        data.confirmationRemindersSetAt = new Date();
+        if (String(parsed.days) !== String(current.confirmationReminderDays)) {
+            data.confirmationReminderDays = parsed.days;
+            data.confirmationRemindersSent = [];
+        }
+    }
+    return { ok: true, data, deadlineMoved };
+}
+
 /** Whether a field the pre-lock refusals, re-arm or variant reset read differs between two reads of a program. */
 function decisionInputsDrifted(read: Program, locked: Program): boolean {
-    const time = (d: Date | null) => d?.getTime() ?? null;
+    const time = (d: Date | null | undefined) => d?.getTime() ?? null;
     return read.phase !== locked.phase
         || read.enrollmentStatus !== locked.enrollmentStatus
         || read.shopifyVariantId !== locked.shopifyVariantId
+        || read.reservationsEnabled !== locked.reservationsEnabled
+        || time(read.confirmationRemindersSetAt) !== time(locked.confirmationRemindersSetAt)
+        || time(read.confirmationDeadline) !== time(locked.confirmationDeadline)
+        || String(read.confirmationReminderDays) !== String(locked.confirmationReminderDays)
+        || String(read.confirmationRemindersSent) !== String(locked.confirmationRemindersSent)
         || time(read.startAt) !== time(locked.startAt)
         || time(read.endAt) !== time(locked.endAt)
         || time(read.offSaleAt) !== time(locked.offSaleAt)

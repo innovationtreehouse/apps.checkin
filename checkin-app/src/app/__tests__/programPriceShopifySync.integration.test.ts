@@ -92,7 +92,7 @@ describe('PATCH /api/programs/[id] — Shopify price sync', () => {
 
     async function patch(programId: number, body: Record<string, unknown>) {
         const req = new Request(`http://localhost:4000/api/programs/${programId}`, { method: 'PATCH', body: JSON.stringify(body) });
-        return PATCH(req as unknown as Request, { params: Promise.resolve({ id: String(programId) }) });
+        return PATCH(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(programId) }) });
     }
 
     const variantPuts = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('/variants/'));

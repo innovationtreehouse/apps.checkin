@@ -37,9 +37,10 @@ export function recentProgramWhere(today: Date): Prisma.ProgramWhereInput {
 }
 
 /**
- * Person is attached to at least one program (in any of the three roles) whose window is
- * current or ended within the lookback — the shared "who is in the building" population
- * behind the PERSON_BG obligation and the board compliance lists.
+ * Person is attached to at least one program (participant, volunteer, leader or
+ * administrator) whose window is current or ended within the lookback — the shared
+ * "who is in the building" population behind the PERSON_BG obligation and the board
+ * compliance lists.
  *
  * Lives here rather than in personBgTriggers so its other readers don't import a trigger
  * module, which sits on the renewal → payment import chain.
@@ -51,6 +52,7 @@ export function programAttachedWhere(today: Date): Prisma.PersonWhereInput {
             { programParticipants: { some: { program, ...ENROLLED_PARTICIPANT } } },
             { programVolunteers: { some: { program } } },
             { programsLed: { some: program } },
+            { programsAdministered: { some: { program } } },
         ],
     };
 }
@@ -73,9 +75,8 @@ export function positionHeldWhere(today: Date): Prisma.PersonWhereInput {
 }
 
 /**
- * Person who owes a background check of their own: program-attached, or holding a
- * position. Being a household lead adds nobody: a household needs one lead's check,
- * which its application decides.
+ * Person who owes a background check of their own: program-attached or holding a position. Being a household lead adds nobody:
+ * a household needs one lead's check, which its application decides.
  *
  * The board's compliance worklist reads it. The new-member PERSON_BG trigger opens for
  * the program-attached arm only.
@@ -83,6 +84,9 @@ export function positionHeldWhere(today: Date): Prisma.PersonWhereInput {
 export function bgObligatedWhere(today: Date): Prisma.PersonWhereInput {
     return {
         household: { archivedAt: null },
-        OR: [programAttachedWhere(today), positionHeldWhere(today)],
+        OR: [
+            programAttachedWhere(today),
+            positionHeldWhere(today),
+        ],
     };
 }
