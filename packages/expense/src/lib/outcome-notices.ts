@@ -54,7 +54,7 @@ export async function oweOutcomeNotice(tx: Tx, expenseId: string, state: string)
   });
 }
 
-/** The notice and the copies it owes. */
+/** The notice and the copies it still owes; a copy stamped sent went out before the outbox and is never handed over. */
 async function noticeOf(id: number): Promise<{ notice: OutcomeNotice; copies: Recipient[] }> {
   const row = await db.expenseOutcomeNotice.findUniqueOrThrow({ where: { id } });
   const expense = await db.expense.findUniqueOrThrow({
@@ -71,7 +71,10 @@ async function noticeOf(id: number): Promise<{ notice: OutcomeNotice; copies: Re
     receiptDate: expense.receiptDate,
   };
   const separateReimbursee = reimburseePersonId !== null && reimburseePersonId !== submitterId;
-  return { notice, copies: separateReimbursee ? ["uploader", "reimbursee"] : ["uploader"] };
+  const copies: Recipient[] = [];
+  if (!row.uploaderSentAt) copies.push("uploader");
+  if (separateReimbursee && !row.reimburseeSentAt) copies.push("reimbursee");
+  return { notice, copies };
 }
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
