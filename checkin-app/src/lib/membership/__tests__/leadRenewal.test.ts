@@ -176,8 +176,7 @@ describe('openRenewalForUser refuses', () => {
 });
 
 describe("openRenewalForUser and an earlier year's renewal", () => {
-    // Boundary Aug 1: the 2027-28 window opened Jun 1 2027, at midnight in Chicago.
-    const WINDOW_OPENED = new Date('2027-06-01T05:00:00Z');
+    // Boundary Aug 1: inside the window the live year is 2027-28, so an earlier renewal is one for a year before 2027.
     const earlierWhere = () => jest.mocked(prisma.orgMembershipProcess.findMany).mock.calls[0][0]?.where;
 
     beforeEach(() => at(IN_WINDOW));
@@ -186,7 +185,7 @@ describe("openRenewalForUser and an earlier year's renewal", () => {
         given({ earlier: [{ id: 21, status: 'PENDING_PAYMENT', paidAt: null }] });
 
         await expect(openRenewalForUser(USER)).resolves.toMatchObject({ id: 50 });
-        expect(earlierWhere()).toEqual({ orgMembershipId: MEMBERSHIP, kind: 'RENEWAL', status: { in: expect.arrayContaining(['PENDING_RENEWAL', 'PENDING_EXTERNAL_ACTION', 'PENDING_PAYMENT']) }, createdAt: { lt: WINDOW_OPENED } });
+        expect(earlierWhere()).toEqual({ orgMembershipId: MEMBERSHIP, kind: 'RENEWAL', status: { in: expect.arrayContaining(['PENDING_RENEWAL', 'PENDING_EXTERNAL_ACTION', 'PENDING_PAYMENT']) }, membershipYear: { lt: 2027 } });
         expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith({
             where: { id: 21, status: 'PENDING_PAYMENT', paidAt: null },
             data: expect.objectContaining({ status: 'ARCHIVED', archivedFromStatus: 'PENDING_PAYMENT' }),

@@ -4,7 +4,7 @@ import { orgToday } from "@/lib/appSettings";
 import { personActor } from "@/lib/auditActor";
 import { calculateAge } from "@/lib/time";
 import { backgroundCheckProvider } from "@/lib/membership/background-check/manual-adapter";
-import { checkValidForApplication } from "@/lib/membership/checkStanding";
+import { checkValidForApplication, checkValidForLiveYear } from "@/lib/membership/checkStanding";
 import { advanceExternalIfComplete, ExternalError } from "@/lib/membership/external";
 import { fromWhere, openProcess, personBgOpen } from "@/lib/membership/lifecycle";
 import { notifyReviewers } from "@/lib/membership/review";
@@ -163,10 +163,10 @@ export async function checkStartedRows(callerId: number): Promise<CheckStartedRo
     const app = caller.householdId === null ? null : await prisma.orgMembershipProcess.findFirst({
         where: { orgMembership: { householdId: caller.householdId }, kind: { in: ["INITIAL", "RENEWAL"] }, ...openProcess.where },
         orderBy: { id: "desc" },
-        select: { appliesToYear: true, membershipYear: true, createdAt: true },
+        select: { id: true, kind: true, appliesToYear: true, membershipYear: true },
     });
     const [threshold, flagged] = await Promise.all([
-        checkValidForApplication(app ?? { appliesToYear: null, membershipYear: null, createdAt: today }),
+        app ? checkValidForApplication(app) : checkValidForLiveYear(today),
         prisma.orgMembershipProcess.findMany({
             where: { kind: "PERSON_BG", ...personBgOpen.where, OR: startedReviewsWhere(people.map((p) => p.id), caller.householdId) },
             select: { subjectPersonId: true },

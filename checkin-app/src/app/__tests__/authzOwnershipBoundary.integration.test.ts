@@ -40,6 +40,7 @@ import { GET as HOUSEHOLD_INTAKE_GET } from '@/app/api/household/intake/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -154,7 +155,7 @@ describe('Ownership-boundary authorization', () => {
             data: {
                 householdId: hhA, trustedAdultName: 'Aunt May', trustedAdultPhone: '555-555-0001',
                 familyContext: 'ctx', disclosedById: leadA,
-                reviews: { create: { householdId: hhA, kind: 'INITIAL', status: 'PENDING_BOARD_REVIEW' } },
+                reviews: { create: { householdId: hhA, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BOARD_REVIEW' } },
             },
         });
         taWithdrawId = taW.id;
@@ -162,7 +163,7 @@ describe('Ownership-boundary authorization', () => {
             data: {
                 householdId: hhA, trustedAdultName: 'Uncle Ben', trustedAdultPhone: '555-555-0002',
                 familyContext: 'ctx', disclosedById: leadA,
-                reviews: { create: { householdId: hhA, kind: 'INITIAL', status: 'APPROVED' } },
+                reviews: { create: { householdId: hhA, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'APPROVED' } },
             },
         });
         taRenewId = taR.id;

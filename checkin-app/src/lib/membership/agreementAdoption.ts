@@ -20,7 +20,7 @@ import { householdsOwingResign, peopleOwingResign } from "@/lib/membership/agree
 import { createKva, KVA_KIND } from "@/lib/membership/keyVolunteerProcess";
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
 import { fromWhere, openProcess } from "@/lib/membership/lifecycle";
-import { currentAgreementSince, openPersonAgreement, personLatestPaidYear } from "@/lib/membership/personAgreementTriggers";
+import { openPersonAgreement, personLatestPaidYear } from "@/lib/membership/personAgreementTriggers";
 
 /**
  * The Board adopts the next version of an agreement, or changes the minimum version
@@ -475,15 +475,14 @@ async function openHouseholdResigns(tx: TxClient, minimum: number, locked: Reado
 }
 
 /**
- * Opens a fresh agreement for each adult whose own signature this membership year is
- * below `minimum`, through the same guard the nightly trigger uses. Runs after the
+ * Opens a fresh agreement for each adult whose own signature for their household's
+ * latest paid year is below `minimum`, through the same guard the nightly trigger uses. Runs after the
  * adoption commits; anyone it misses is opened by the nightly trigger.
  */
 async function openPersonAgreementsBelow(minimum: number, actorId: number): Promise<number> {
     const today = await orgToday(new Date());
-    const since = await currentAgreementSince(today);
     let opened = 0;
-    for (const person of await peopleOwingResign(prisma, minimum, since)) {
+    for (const person of await peopleOwingResign(prisma, minimum)) {
         if (person.requestOpen) continue;
         try {
             const year = await personLatestPaidYear(person.personId);

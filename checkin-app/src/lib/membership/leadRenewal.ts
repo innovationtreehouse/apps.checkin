@@ -4,7 +4,7 @@ import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { personActor } from "@/lib/auditActor";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
-import { closeEarlierRenewals, householdApplicationOpenOrBlockedWhere, liveRenewalWindowOpenedAt, RenewalError } from "@/lib/membership/renewal";
+import { closeEarlierRenewals, householdApplicationOpenOrBlockedWhere, RenewalError } from "@/lib/membership/renewal";
 import { liveYearRenewalBar, type RenewalBar } from "@/lib/membership/grant";
 import { isMembershipLapsed } from "@/lib/membership/lapsed";
 import { membershipValidThrough } from "@/lib/orgMembership";
@@ -62,7 +62,7 @@ export async function openRenewalForUser(userId: number): Promise<OrgMembershipP
     }
     if (liveYear === null) throw inactiveRefusal();
 
-    const outcome = await openUnderLock(membership.id, householdId, userId, liveYear, await liveRenewalWindowOpenedAt());
+    const outcome = await openUnderLock(membership.id, householdId, userId, liveYear);
     if (typeof outcome === "object") return outcome.process;
     switch (outcome) {
         case "denied":
@@ -84,17 +84,17 @@ function inactiveRefusal(): RenewalError {
 /**
  * The status, archive and open-application checks sit under the Membership row lock,
  * then the Household lock, so a concurrent deny, archive, Board open or double-click
- * either commits first and is seen here or waits for this open. A renewal from before
- * the live year's window opened is closed first. The renewal is for `membershipYear`.
+ * either commits first and is seen here or waits for this open. A renewal for an
+ * earlier year is closed first. The renewal is for `membershipYear`.
  */
-async function openUnderLock(orgMembershipId: number, householdId: number, userId: number, membershipYear: number, windowOpenedAt: Date | null): Promise<OpenOutcome> {
+async function openUnderLock(orgMembershipId: number, householdId: number, userId: number, membershipYear: number): Promise<OpenOutcome> {
     try {
         return await prisma.$transaction(async (tx): Promise<OpenOutcome> => {
             const [locked] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "OrgMembership" WHERE id = ${orgMembershipId} FOR UPDATE`;
             if (locked?.status === "DENIED") return "denied";
             if (locked?.status !== "ACTIVE") return "inactive";
             await lockLiveHouseholds(tx, [householdId]);
-            if (windowOpenedAt && !(await closeEarlierRenewals(tx, orgMembershipId, windowOpenedAt))) return "open";
+            if (!(await closeEarlierRenewals(tx, orgMembershipId, membershipYear))) return "open";
             const open = await tx.orgMembershipProcess.findMany({
                 where: { orgMembershipId, ...householdApplicationOpenOrBlockedWhere },
                 select: { status: true },

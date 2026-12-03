@@ -15,6 +15,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -43,6 +44,7 @@ async function makeApplicant(data: { membership: 'NONE' | 'DENIED'; paid: boolea
         data: {
             orgMembershipId: m.id,
             kind: 'INITIAL',
+            membershipYear: TEST_MEMBERSHIP_YEAR,
             status: data.paid ? 'PENDING_BG_CLEARANCE' : 'PENDING_PAYMENT',
             contractSignedAt: now,
             bgConsentAt: now,
