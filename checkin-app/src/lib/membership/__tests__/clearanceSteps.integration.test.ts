@@ -13,7 +13,7 @@ import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import { activate } from '@/lib/membership/payment';
 import { notifyClearanceOutcome } from '@/lib/membership/review';
 
-jest.mock('@/lib/membership/boardAlerts', () => ({ ...jest.requireActual('@/lib/membership/boardAlerts'), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ ...jest.requireActual('@/lib/membership/boardAlerts'), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/membership/payment', () => ({ ...jest.requireActual('@/lib/membership/payment'), enqueueCongrats: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/finance/reconcile/exceptions', () => {
     const actual = jest.requireActual('@/lib/finance/reconcile/exceptions');

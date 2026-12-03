@@ -27,7 +27,7 @@ jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
     recordUnreportedReversalOnProcess: jest.fn().mockResolvedValue(undefined),
 }));
-jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), notifyBoardCheckRejected: jest.fn().mockResolvedValue([-41]), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), notifyBoardCheckRejected: jest.fn().mockResolvedValue([-41]), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), withdrawOutbox: jest.fn() }));
 /** The outbox id the mocked check-rejected email returns. */
 const CHECK_REJECTED_EMAIL = -41;

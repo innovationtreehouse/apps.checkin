@@ -13,7 +13,7 @@ import { snapshotBoardSettings } from "@/test-helpers/boardSettings";
 import { runReconcile } from "@/lib/finance/reconcile";
 import { raiseReversalByOrderId, returnTestOrderStock } from "@/lib/finance/reconcile/reversals";
 import { recordPaymentException } from "@/lib/finance/reconcile/exceptions";
-import { notifyBoardPaymentException } from "@/lib/membership/boardAlerts";
+import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { refundableApplication } from "@/lib/membership/lifecycle";
 import { orderEntitlesEnrollment, type EntitlementOrder } from "@/lib/finance/reconcile/program";
 import { activateProgramEnrollment } from "@/lib/programs/activateEnrollment";
@@ -23,9 +23,9 @@ import type { IncomeMirrorLineRow, MirrorOrder } from "@/lib/shopifyRead/client"
 
 jest.mock("@/lib/membership/boardAlerts", () => {
     const actual = jest.requireActual("@/lib/membership/boardAlerts");
-    return { ...actual, notifyBoardPaymentException: jest.fn(actual.notifyBoardPaymentException) };
+    return { ...actual, enqueueBoardPaymentException: jest.fn(actual.enqueueBoardPaymentException) };
 });
-const notifyBoard = notifyBoardPaymentException as jest.Mock;
+const notifyBoard = enqueueBoardPaymentException as jest.Mock;
 
 jest.mock("@/lib/email", () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -321,7 +321,7 @@ describe("forward recovery", () => {
         notifyBoard.mockClear();
         ordersSyncedAfter.mockResolvedValue([{ ...scanned, updatedAt: new Date(), lastSyncedAt: new Date() }]);
         await runReconcile();
-        expect(notifyBoard).not.toHaveBeenCalledWith("DENIED_HOUSEHOLD_ACTIVITY", expect.anything(), raised.id);
+        expect(notifyBoard).not.toHaveBeenCalledWith(expect.anything(), "DENIED_HOUSEHOLD_ACTIVITY", expect.anything(), raised.id);
         const after = await prisma.paymentException.findUniqueOrThrow({ where: { id: raised.id } });
         expect(after.status).toBe("RESOLVED");
         expect(after.resolutionNote).toBe("Board: refunded by hand");

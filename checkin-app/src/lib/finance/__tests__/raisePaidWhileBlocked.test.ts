@@ -11,25 +11,31 @@ const tx = {
     orgMembershipProcess: { findUnique: jest.fn() },
 };
 
-jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } }));
+const transaction = jest.fn();
+jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: (fn: (t: typeof tx) => unknown) => transaction(fn) } }));
 jest.mock('@/lib/finance/reconcile/exceptions', () => ({
     raisePaymentException: jest.fn(),
     recordPaymentException: jest.fn(),
     recordReversal: jest.fn(),
 }));
-jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaymentException: jest.fn() }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ enqueueBoardPaymentException: jest.fn() }));
+jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn() }));
 
 import { raiseMembershipPaymentOutcome } from '@/lib/finance/reconcile/membership';
 import { recordPaymentException } from '@/lib/finance/reconcile/exceptions';
-import { notifyBoardPaymentException } from '@/lib/membership/boardAlerts';
+import { enqueueBoardPaymentException } from '@/lib/membership/boardAlerts';
+import { deliverOutbox } from '@/lib/emailOutbox';
 
 const record = recordPaymentException as jest.Mock;
-const notify = notifyBoardPaymentException as jest.Mock;
+const notify = enqueueBoardPaymentException as jest.Mock;
+const deliver = deliverOutbox as jest.Mock;
 const ref = { shopifyOrderId: '1001', processId: 7 };
 
 beforeEach(() => {
     jest.clearAllMocks();
+    transaction.mockImplementation((fn: (t: typeof tx) => unknown) => fn(tx));
     record.mockResolvedValue({ kind: 'PAID_WHILE_BLOCKED', severity: 'WARN', exceptionId: 3 });
+    notify.mockResolvedValue([]);
 });
 
 describe('raiseMembershipPaymentOutcome — paid_while_blocked', () => {
@@ -38,7 +44,28 @@ describe('raiseMembershipPaymentOutcome — paid_while_blocked', () => {
         await raiseMembershipPaymentOutcome('paid_while_blocked', ref);
         expect(tx.$queryRaw).toHaveBeenCalled();
         expect(record).toHaveBeenCalledWith(tx, 'PAID_WHILE_BLOCKED', ref);
-        expect(notify).toHaveBeenCalledWith('PAID_WHILE_BLOCKED', 'WARN', 3);
+        expect(notify).toHaveBeenCalledWith(tx, 'PAID_WHILE_BLOCKED', 'WARN', 3);
+    });
+
+    it('writes the Board email in the raising transaction and sends it after commit', async () => {
+        tx.orgMembershipProcess.findUnique.mockResolvedValue({ status: 'BLOCKED', shopifyOrderId: '1001' });
+        record.mockResolvedValue({ kind: 'PAID_WHILE_BLOCKED', severity: 'CRITICAL', exceptionId: 4 });
+        notify.mockResolvedValue([55]);
+        await raiseMembershipPaymentOutcome('paid_while_blocked', ref);
+        expect(notify).toHaveBeenCalledWith(tx, 'PAID_WHILE_BLOCKED', 'CRITICAL', 4);
+        expect(deliver).toHaveBeenCalledWith([55]);
+    });
+
+    it('sends nothing when the raising transaction rolls back', async () => {
+        tx.orgMembershipProcess.findUnique.mockResolvedValue({ status: 'BLOCKED', shopifyOrderId: '1001' });
+        notify.mockResolvedValue([56]);
+        transaction.mockImplementationOnce(async (fn: (t: typeof tx) => unknown) => {
+            await fn(tx);
+            throw new Error('commit failed');
+        });
+        await expect(raiseMembershipPaymentOutcome('paid_while_blocked', ref)).rejects.toThrow('commit failed');
+        expect(notify).toHaveBeenCalledWith(tx, 'PAID_WHILE_BLOCKED', 'WARN', 3);
+        expect(deliver).not.toHaveBeenCalled();
     });
 
     it('raises nothing once the application is ACTIVE on that order', async () => {

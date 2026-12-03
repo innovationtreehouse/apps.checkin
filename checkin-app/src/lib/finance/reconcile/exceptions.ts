@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
-import { notifyBoardPaymentException } from "@/lib/membership/boardAlerts";
+import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { isRootClient, type DbClient, type TxClient } from "@/lib/db-client";
 
@@ -109,12 +110,22 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
 }
 
 /**
- * Record a PaymentException and escalate it to the board (CRITICAL emails immediately;
- * WARN is surfaced on the dashboard + red-dot only — see notifyBoardPaymentException).
+ * Record a PaymentException and, in the same transaction, the board email it owes (CRITICAL
+ * only — see enqueueBoardPaymentException); the email is sent once both have committed.
  */
 export async function raisePaymentException(kind: PaymentExceptionKind, ref: ExceptionRef): Promise<void> {
-    const notice = await recordPaymentException(prisma, kind, ref);
-    if (notice) await notifyBoardPaymentException(notice.kind, notice.severity, notice.exceptionId);
+    let emails: number[];
+    try {
+        emails = await prisma.$transaction(async (tx) => {
+            const notice = await recordPaymentException(tx, kind, ref);
+            return notice ? enqueueBoardPaymentException(tx, notice.kind, notice.severity, notice.exceptionId) : [];
+        });
+    } catch (e: unknown) {
+        // Unique-index race (two runs, same order): the other run created the row and owes its email.
+        if (isPrismaError(e, "P2002")) return;
+        throw e;
+    }
+    await deliverOutbox(emails);
 }
 
 /**
