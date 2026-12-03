@@ -183,7 +183,7 @@ describe('enroll by hand', () => {
 
         const later: EntitlementOrder = { ...paidOrder(oid), lines: [LINE], checkoutSig: signCheckout(programId, [c.id], c.householdId) };
         const verdict = await orderEntitlesEnrollment(later, programId, [c.id]);
-        expect(verdict).toEqual({ ok: false, kind: null, personId: undefined, nothingAwaiting: true });
+        expect(verdict).toEqual({ ok: false, kind: null, personId: undefined, nothingAwaiting: true, why: { cause: 'nothing_awaiting' } });
     });
 
     it('a store order for someone already enrolled as paid outside the store IS raised as a duplicate', async () => {

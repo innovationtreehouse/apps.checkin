@@ -160,10 +160,17 @@ describe("diagnose — stored wording and fixed reasons", () => {
         expect(await diagnose(row({ kind: "DUPLICATE_MEMBERSHIP_PAYMENT", evidence }), order())).toEqual({ reason: evidence, asOfNow: false });
     });
 
-    it("words a refund from the order's refunded amount, not its reopen key", async () => {
+    it("words a refund from the order's refunded amount now, labelled as of now", async () => {
         const o = order({ totalRefundedCents: 2500 });
         expect(await diagnose(row({ kind: "REFUND", evidence: "refunded=2500;disputes=0;cancelled=" }), o)).toEqual({
             reason: "Shopify shows $25.00 refunded on the order after it paid for this.",
+            asOfNow: true,
+        });
+    });
+
+    it("words a refund without an amount when the Shopify copy shows none, not as of now", async () => {
+        expect(await diagnose(row({ kind: "REFUND", evidence: "refunded=0;disputes=1;cancelled=" }), null)).toEqual({
+            reason: "Shopify shows a refund on the order after it paid for this.",
             asOfNow: false,
         });
     });

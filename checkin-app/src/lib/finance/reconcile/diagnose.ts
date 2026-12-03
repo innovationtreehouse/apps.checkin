@@ -61,7 +61,12 @@ export async function diagnose(row: DiagnosedRow, order: MirrorOrder | null): Pr
     if (isWording(row.evidence)) return { reason: row.evidence, asOfNow: false };
     const cause = await causeOf(row, order);
     if (cause) return { reason: await explain(cause), asOfNow: dependsOnAppState(cause) };
-    return { reason: fixedReason(row, order), asOfNow: false };
+    return { reason: fixedReason(row, order), asOfNow: readsLiveRefund(row, order) };
+}
+
+/** A refund reason worded from the order's refunded amount now, which a later refund changes. */
+function readsLiveRefund(row: DiagnosedRow, order: MirrorOrder | null): boolean {
+    return row.kind === "REFUND" && !!order && order.totalRefundedCents > 0;
 }
 
 function fixedReason(row: DiagnosedRow, order: MirrorOrder | null): string {
