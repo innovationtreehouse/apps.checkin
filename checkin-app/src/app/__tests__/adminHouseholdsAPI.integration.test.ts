@@ -13,6 +13,7 @@ import { getServerSession } from 'next-auth/next';
 import { bgValidUntilBoundary } from '@/lib/membership/renewal';
 import { membershipYearOf } from '@/lib/programYear';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -385,7 +386,7 @@ describe('Admin Households API Integration Tests', () => {
         it('refuses a certifying grant from a sysadmin who is not on the Board (403, nothing certified)', async () => {
             const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: testHousehold2Id } });
             const renewal = await prisma.orgMembershipProcess.create({
-                data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
+                data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
             });
             (getServerSession as jest.Mock).mockResolvedValue({
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }

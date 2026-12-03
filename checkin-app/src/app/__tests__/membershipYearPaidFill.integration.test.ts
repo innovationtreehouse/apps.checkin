@@ -5,6 +5,7 @@ import prisma from '@/lib/prisma';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { membershipYearLabel } from '@/lib/programYear';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 /** Runs the migration's own fill, extracted between its markers. */
 const MIGRATION_SQL = path.join(
     __dirname,
@@ -51,7 +52,7 @@ describe('membership year fill for paid rows', () => {
     let boundaryBefore: Date | null = null;
     // One membership per row: a membership holds only one in-flight application.
     const add = async (data: Omit<Prisma.OrgMembershipProcessUncheckedCreateInput, 'orgMembershipId'>) =>
-        prisma.orgMembershipProcess.create({ data: { orgMembershipId: await newMembership(), ...data } });
+        prisma.orgMembershipProcess.create({ data: { membershipYear: TEST_MEMBERSHIP_YEAR, orgMembershipId: await newMembership(), ...data } });
     const yearOf = async (id: number) =>
         (await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id } })).appliesToYear;
 
@@ -92,6 +93,7 @@ describe('membership year fill for paid rows', () => {
             data: moments.map((paidAt) => ({
                 orgMembershipId: membershipId,
                 kind: 'RENEWAL' as const,
+                membershipYear: TEST_MEMBERSHIP_YEAR,
                 status: 'BLOCKED' as const,
                 stageEnteredAt: new Date(Date.UTC(2020, 5, 15)),
                 paidAt,

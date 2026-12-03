@@ -17,7 +17,6 @@ import {
     openPersonAgreementForNewMember,
     openPersonAgreementForBoard,
     findOpenPersonAgreement,
-    UNSTAMPED_AGREEMENT_YEAR,
     membershipYearAt,
     previousMembershipYear,
     type DayWindow,
@@ -275,21 +274,6 @@ describe('PERSON_AGREEMENT triggers', () => {
             await runPersonAgreementSweep(NOW);
 
             expect(await agreementCountFor(person.id)).toBe(0);
-        });
-
-        it('an agreement signed with no year counts as 2026, so a household paid for 2026 is not asked again', async () => {
-            const hh = await prisma.household.create({ data: { name: `${TAG} unstamped` } });
-            const membership = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
-            await payFor(membership.id, UNSTAMPED_AGREEMENT_YEAR);
-            const person = await makePerson('unstamped-child', hh.id, CHILD);
-            await attachToProgram('unstamped', person.id, IN_THIS_YEAR);
-            await prisma.orgMembershipProcess.create({
-                data: { kind: 'PERSON_AGREEMENT', subjectPersonId: person.id, status: 'ACTIVE', membershipYear: null, contractSignedAt: new Date() },
-            });
-
-            await runPersonAgreementSweep(NOW);
-
-            expect(await agreementCountFor(person.id)).toBe(1);
         });
 
         it('a signature for an earlier year does not count for the paid year', async () => {

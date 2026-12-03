@@ -56,6 +56,7 @@ jest.mock("@/lib/shopify/stock", () => ({
 }));
 import { adjustProgramInventory } from "@/lib/shopify/stock";
 
+import { TEST_MEMBERSHIP_YEAR } from "@/test-helpers/membershipYear";
 const TAG = "reconcile-matrix-test";
 // A membership variant id the board has configured; the mirror copies it onto order lines.
 const MEMBERSHIP_VARIANT = "variant-normal-1";
@@ -122,6 +123,7 @@ async function makeApplicant(opts: {
         data: {
             orgMembershipId: m.id,
             kind: "INITIAL",
+            membershipYear: TEST_MEMBERSHIP_YEAR,
             status: opts.status,
             contractSignedAt: new Date(),
             bgClearedAt: opts.bgCleared ? new Date() : null,
@@ -520,7 +522,7 @@ describe("forward recovery", () => {
         const oid = `${TAG}-111`;
         const a = await makeApplicant({ email, status: "PENDING_PAYMENT", bgCleared: true });
         const second = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: a.membershipId, kind: "RENEWAL", status: "PENDING_PAYMENT", contractSignedAt: new Date(), bgClearedAt: new Date() },
+            data: { orgMembershipId: a.membershipId, kind: "RENEWAL", membershipYear: TEST_MEMBERSHIP_YEAR, status: "PENDING_PAYMENT", contractSignedAt: new Date(), bgClearedAt: new Date() },
         });
         // Email-only would raise UNMATCHED_ORDER here; the attribute names the process.
         ordersSyncedAfter.mockResolvedValue([
@@ -549,7 +551,7 @@ describe("forward recovery", () => {
         // A second PENDING_PAYMENT process on the SAME membership (email is @unique, so
         // ambiguity comes from two live processes for one family, not two households).
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: a.membershipId, kind: "RENEWAL", status: "PENDING_PAYMENT", contractSignedAt: new Date(), bgClearedAt: new Date() },
+            data: { orgMembershipId: a.membershipId, kind: "RENEWAL", membershipYear: TEST_MEMBERSHIP_YEAR, status: "PENDING_PAYMENT", contractSignedAt: new Date(), bgClearedAt: new Date() },
         });
         ordersSyncedAfter.mockResolvedValue([order({ legacyId: oid, customerEmail: email })]);
         await runReconcile();

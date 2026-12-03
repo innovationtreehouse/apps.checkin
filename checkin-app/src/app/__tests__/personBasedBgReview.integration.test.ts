@@ -22,6 +22,7 @@ import { withdrawOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { personActor } from '@/lib/auditActor';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -55,6 +56,7 @@ async function family(status: OrgMembershipProcessStatus = 'PENDING_EXTERNAL_ACT
         data: {
             orgMembershipId: membership.id,
             kind: opts.kind ?? 'INITIAL',
+            membershipYear: TEST_MEMBERSHIP_YEAR,
             status,
             contractSignedAt: opts.signed === false ? null : new Date(),
             bgConsentAt: opts.consent ? new Date() : null,

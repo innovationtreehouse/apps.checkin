@@ -19,6 +19,7 @@ import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { sendEmail } from '@/lib/email';
 import { Client } from 'pg';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -45,6 +46,7 @@ async function makeApplicant(data: { status: 'PENDING_PAYMENT' | 'PENDING_BG_CLE
         data: {
             orgMembershipId: m.id,
             kind: 'INITIAL',
+            membershipYear: TEST_MEMBERSHIP_YEAR,
             status: data.status,
             contractSignedAt: now,
             bgConsentAt: now,
@@ -224,7 +226,7 @@ describe('a refunded order never activates', () => {
                 const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
                 const now = new Date();
                 const proc = await prisma.orgMembershipProcess.create({
-                    data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: now, bgConsentAt: now, paidAt: now, shopifyOrderId: oid },
+                    data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', contractSignedAt: now, bgConsentAt: now, paidAt: now, shopifyOrderId: oid },
                 });
                 const review = await prisma.orgMembershipProcess.create({
                     data: { kind: 'PERSON_BG', subjectPersonId: adult.id, requestedForHouseholdId: hh.id, status: 'BLOCKED', bgConsentAt: now },

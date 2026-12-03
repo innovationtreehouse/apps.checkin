@@ -373,7 +373,7 @@ describe('intake model tiers', () => {
         expect(tierOf('IntakePersonAgreement', 'personId')).toBe(tierOf('Person', 'id'));
         expect(tierOf('IntakePersonAgreement', 'id')).toBe(tierOf('OrgMembershipProcess', 'id'));
         expect(tierOf('IntakePersonAgreement', 'started')).toBe(tierOf('OrgMembershipProcess', 'zohoEnvelopeId'));
-        expect(tierOf('IntakePersonAgreement', 'membershipYear')).toBe(tierOf('OrgMembershipProcess', 'appliesToYear'));
+        expect(tierOf('IntakePersonAgreement', 'membershipYear')).toBe(tierOf('OrgMembershipProcess', 'membershipYear'));
 
         expect(tierOf('IntakeHouseholdResign', 'householdId')).toBe(tierOf('Household', 'id'));
         expect(tierOf('IntakeHouseholdResign', 'id')).toBe(tierOf('OrgMembershipProcess', 'id'));

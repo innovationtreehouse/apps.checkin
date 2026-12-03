@@ -16,6 +16,7 @@ import { membershipYearStart } from '@/lib/programYear';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
@@ -108,7 +109,7 @@ describe('GET /api/membership-audit/compliance', () => {
         validFrom.setUTCMonth(validFrom.getUTCMonth() - RECHECK_MONTHS);
         paidId = await makeHousehold('paid', new Date(validFrom.getTime() + 30 * DAY));
         const paidMembership = await prisma.orgMembership.create({ data: { householdId: paidId, status: 'ACTIVE' } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: paidMembership.id, kind: 'INITIAL', status: 'ACTIVE', appliesToYear: liveYear } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: paidMembership.id, kind: 'INITIAL', membershipYear: liveYear, status: 'ACTIVE', appliesToYear: liveYear } });
         const second = await prisma.person.create({ data: { email: `second-${TAG}@example.com`, name: 'Second lead', householdId: paidId, dateOfBirth: new Date('1980-01-01') } });
         await prisma.person.update({ where: { id: second.id }, data: { isHouseholdLead: true } });
         secondLeadId = second.id;
@@ -121,7 +122,7 @@ describe('GET /api/membership-audit/compliance', () => {
         stuckId = await makeHousehold('stuck', new Date());
         const stuckMembership = await prisma.orgMembership.create({ data: { householdId: stuckId, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: stuckMembership.id, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE' },
+            data: { orgMembershipId: stuckMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE' },
         });
     });
 

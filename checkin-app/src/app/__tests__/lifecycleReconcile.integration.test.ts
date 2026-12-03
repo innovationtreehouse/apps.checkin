@@ -32,6 +32,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { toRow, validate } from '@/lib/programs/enrollmentState';
 import { getServerSession } from 'next-auth/next';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/shopify/stock', () => ({
     __esModule: true,
@@ -266,7 +267,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         // bgClearedAt: it has no membership, no payment and no background-check gate.
         // Judging it by the membership convergence reports every adult child who signs.
         const proc = await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', status: 'ACTIVE', subjectPersonId: selfId, contractSignedAt: new Date() },
+            data: { kind: 'PERSON_AGREEMENT', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'ACTIVE', subjectPersonId: selfId, contractSignedAt: new Date() },
         });
         processIds.push(proc.id);
 

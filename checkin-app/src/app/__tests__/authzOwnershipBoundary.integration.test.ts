@@ -40,6 +40,7 @@ import { GET as HOUSEHOLD_INTAKE_GET } from '@/app/api/household/intake/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 
@@ -120,7 +121,7 @@ describe('Ownership-boundary authorization', () => {
     }
     async function mkPendingProcess(householdId: number, status: 'PENDING_PAYMENT' | 'PENDING_RENEWAL', kind: 'INITIAL' | 'RENEWAL') {
         const m = await prisma.orgMembership.create({ data: { householdId, status: 'NONE', isVolunteerFamily: false } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind, status, contractSignedAt: new Date() } });
+        await prisma.orgMembershipProcess.create({ data: { membershipYear: TEST_MEMBERSHIP_YEAR, orgMembershipId: m.id, kind, status, contractSignedAt: new Date() } });
     }
 
     beforeAll(async () => {

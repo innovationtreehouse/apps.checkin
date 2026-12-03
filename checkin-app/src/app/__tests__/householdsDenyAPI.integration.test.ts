@@ -16,6 +16,7 @@ import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/generated/prisma/client';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
@@ -184,9 +185,9 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
             data: { email: `deny-close-${status}-${TAG}@example.com`, name: 'Deny Lead', household: { create: { name: "Test HH" } } },
         });
         const membership = await prisma.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
-        const unpaid = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', status, ...extra } });
+        const unpaid = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status, ...extra } });
         const paid = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date(), paidAt: new Date() },
+            data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date(), paidAt: new Date() },
         });
         try {
             const res = await post({ householdId: lead.householdId, deny: true, reason: 'safeguarding' });
@@ -209,7 +210,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         });
         const membership = await prisma.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
         const waiting = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date() },
+            data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date() },
         });
         try {
             expect((await post({ householdId: lead.householdId, deny: true, reason: 'safeguarding' })).status).toBe(200);
@@ -228,7 +229,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         });
         const membership = await prisma.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
         const legacy = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'RENEWAL_PENDING_BG' },
+            data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'RENEWAL_PENDING_BG' },
         });
         try {
             expect((await post({ householdId: lead.householdId, deny: true, reason: 'safeguarding' })).status).toBe(200);
@@ -246,7 +247,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         });
         const membership = await prisma.orgMembership.create({ data: { householdId: lead.householdId, status: 'DENIED' } });
         const paid = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date(), paidAt: new Date() },
+            data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date(), paidAt: new Date() },
         });
         try {
             const refused = await post({ householdId: lead.householdId, deny: false, reason: 'appeal upheld' });

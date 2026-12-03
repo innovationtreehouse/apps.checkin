@@ -7,7 +7,6 @@ import { apiError } from "@/lib/api-response";
 import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { membershipYearCycle, bgValidUntilBoundary, grantableYears, lastSettledYears, validThroughShown } from "@/lib/membership/renewal";
-import { applicationYear } from "@/lib/programYear";
 import { grantableApplicationWhere, settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import { yearVariantId, PaymentError } from "@/lib/membership/payment";
 import { grantInFlightWhere, grantMembership, grantMessage } from "@/lib/membership/grant";
@@ -217,7 +216,7 @@ export const GET = handler(
                                         settledThisCycleWhere(cycle?.cycleStart.getUTCFullYear() ?? null),
                                     ],
                                 },
-                                select: { id: true, status: true, membershipYear: true, createdAt: true },
+                                select: { id: true, status: true, membershipYear: true },
                             },
                         },
                     },
@@ -261,7 +260,7 @@ export const GET = handler(
                     orgMembership: h.orgMembership ? orgMembership : null,
                     awaitingPayment,
                     // The year the application awaiting payment was opened for.
-                    awaitingPaymentYear: awaiting ? applicationYear(awaiting, settings?.orgMembershipYearBoundary) : null,
+                    awaitingPaymentYear: awaiting?.membershipYear ?? null,
                     applicationStep: (membershipId !== undefined && applicationStep.get(membershipId)) || null,
                     settledForComingYear,
                     bgValidUntil,

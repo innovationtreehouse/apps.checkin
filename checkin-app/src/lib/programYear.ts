@@ -147,16 +147,6 @@ export function liveMembershipYear(configuredBoundary: Date | null | undefined, 
     return configuredBoundary ? membershipYearCycle(configuredBoundary, day).cycleStart.getUTCFullYear() : null;
 }
 
-/**
- * The year a household application is for: its stored `membershipYear`, else, for a row
- * stored without one, the live year at its creation. Null with no boundary set.
- */
-export function applicationYear(
-    row: { membershipYear: number | null; createdAt: Date | string },
-    boundary: Date | null | undefined,
-): number | null {
-    return row.membershipYear ?? liveMembershipYear(boundary, new Date(row.createdAt));
-}
 
 /**
  * Why a closed household application for `year` can't be reopened, or null: once the

@@ -62,6 +62,18 @@ export function asHouseholdProcess<P extends { id: number; kind: ProcessKind; or
     return { ...process, orgMembershipId };
 }
 
+/**
+ * The membership year a household application is for. The database requires it on
+ * every joining application and renewal, so reaching a household-only step without
+ * one throws here.
+ */
+export function householdYear(process: { id: number; kind: string; membershipYear: number | null }): number {
+    if (process.membershipYear === null) {
+        throw new Error(`Membership process #${process.id} (${process.kind}) has no membership year.`);
+    }
+    return process.membershipYear;
+}
+
 /** Every declared status (for reachability's `unreachable` computation). */
 export const ALL_STATUSES: readonly ProcessStatus[] = [
     "INTAKE",

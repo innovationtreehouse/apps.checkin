@@ -4,8 +4,7 @@ import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@
 import { bodyIdField } from "@/security/access-resolvers";
 import { resolveScholarshipRecipients, notifyReviewTeam, sendScholarshipAck } from "@/lib/scholarshipEmails";
 import { config } from "@/lib/config";
-import { fromWhere } from "@/lib/membership/lifecycle";
-import { applicationYear } from "@/lib/programYear";
+import { fromWhere, householdYear } from "@/lib/membership/lifecycle";
 import { ScholarshipRequestKind } from "@/generated/prisma/client";
 import { scholarshipRequestKindLabel } from "@/lib/scholarshipRequestKind";
 
@@ -63,8 +62,7 @@ export const POST = handler("POST /api/membership/request-payment-plan", async (
         }
 
         // The request is for the application's own year; approval certifies that year.
-        const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
-        const paymentPlanYear = applicationYear(process, settings?.orgMembershipYearBoundary);
+        const paymentPlanYear = householdYear(process);
 
         // Compare-and-set on the flag, so of two concurrent submits only one sends the emails.
         const flipped = await prisma.orgMembershipProcess.updateMany({

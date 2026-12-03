@@ -496,11 +496,6 @@ describe('the year a settlement records', () => {
         expect(prisma.auditLog.create.mock.calls[0][0].data.newData).toMatchObject({ appliesToYear: 2027, membershipYear: 2026, acknowledgeYearMismatch: true });
     });
 
-    it('judges a row stored without a year by the live year at its creation', async () => {
-        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...awaiting, membershipYear: null, createdAt: new Date(Date.UTC(2027, 6, 2)) });
-        await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 })).rejects.toMatchObject({ message: expect.stringContaining('This application is for 2027-2028.') });
-    });
-
     it("a board grant's year and reason go on the certify's own audit row; a certify adds no grantedYear", async () => {
         await certifyPaymentPlan(PROCESS_ID, 1, { year: 2026, reason: 'Paid by check', grant: true });
         expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);

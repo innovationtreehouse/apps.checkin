@@ -4,7 +4,7 @@ import { bgFreshThreshold, personBgVerdict } from "@/lib/membership/personBgChec
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { personBgOpen } from "@/lib/membership/lifecycle";
 import { programAttachedWhere } from "@/lib/person/filters";
-import { checkValidForApplication } from "@/lib/membership/checkStanding";
+import { checkValidForApplication, checkValidForLiveYear } from "@/lib/membership/checkStanding";
 import { systemActor } from "@/lib/auditActor";
 
 /**
@@ -70,9 +70,9 @@ export async function openPersonBgForNewMember(householdId: number, asOf: Date) 
     const activated = await prisma.orgMembershipProcess.findFirst({
         where: { orgMembership: { householdId }, kind: "INITIAL", status: "ACTIVE" },
         orderBy: { id: "desc" },
-        select: { appliesToYear: true, membershipYear: true, createdAt: true },
+        select: { id: true, kind: true, appliesToYear: true, membershipYear: true },
     });
-    const threshold = (await checkValidForApplication(activated ?? { appliesToYear: null, membershipYear: null, createdAt: asOf })) ?? bgFreshThreshold(asOf, months);
+    const threshold = (await (activated ? checkValidForApplication(activated) : checkValidForLiveYear(await orgToday(asOf)))) ?? bgFreshThreshold(asOf, months);
     const people = await prisma.person.findMany({
         where: { householdId, household: { archivedAt: null }, ...programAttachedWhere(await orgToday(asOf)) },
         select: { id: true },

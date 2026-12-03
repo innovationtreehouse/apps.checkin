@@ -1,14 +1,13 @@
 import prisma from "@/lib/prisma";
-import { orgToday } from "@/lib/appSettings";
 import type { DbClient } from "@/lib/db-client";
 import { membershipResignNowFloor } from "@/lib/membership/agreementVersions";
 import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL } from "@/lib/membership/lifecycle";
-import { AGREEMENT_OWED_WHERE, currentAgreementSince } from "@/lib/membership/personAgreementTriggers";
+import { AGREEMENT_OWED_WHERE, householdsLatestPaidYears } from "@/lib/membership/personAgreementTriggers";
 
 /**
  * Who owes a membership signature now, after the Board adopted a version with
  * "re-sign now": households whose lead's signature, and adults whose own
- * agreement this membership year, is below the floor that adoption set
+ * agreement for their household's latest paid year, is below the floor that adoption set
  * (`membershipResignNowFloor`). The fan-out opens their agreements; the Board
  * follows up from the needs-to-re-sign list. Nothing here blocks anyone.
  */
@@ -38,7 +37,7 @@ export interface HouseholdOwing {
     hasUnsignedApplication: boolean;
 }
 
-/** An adult owing their own agreement again this membership year. */
+/** An adult owing their own agreement again for their household's latest paid year. */
 export interface PersonOwing {
     personId: number;
     personName: string | null;
@@ -95,27 +94,32 @@ export async function householdsOwingResign(db: DbClient, floor: number): Promis
 }
 
 /**
- * Adults who signed their own agreement since `since`, the membership year's
- * start, but none at or above `floor`.
+ * Adults who signed their own agreement for their household's latest paid year,
+ * but none for it at or above `floor`. An adult whose household has paid for no
+ * year is not listed: there is no year to re-sign for, so the fan-out opens none.
  */
-export async function peopleOwingResign(db: DbClient, floor: number, since: Date): Promise<PersonOwing[]> {
-    const settledThisYear = { kind: "PERSON_AGREEMENT" as const, status: "ACTIVE" as const, stageEnteredAt: { gte: since } };
+export async function peopleOwingResign(db: DbClient, floor: number): Promise<PersonOwing[]> {
+    const signed = { kind: "PERSON_AGREEMENT" as const, status: "ACTIVE" as const };
     const people = await db.person.findMany({
-        where: { ...AGREEMENT_OWED_WHERE, personBgProcesses: { some: settledThisYear } },
+        where: { ...AGREEMENT_OWED_WHERE, personBgProcesses: { some: signed } },
         select: {
             id: true,
             name: true,
             householdId: true,
             household: { select: { name: true } },
             personBgProcesses: {
-                where: { OR: [settledThisYear, { kind: "PERSON_AGREEMENT", status: "PENDING_EXTERNAL_ACTION" }] },
-                select: { status: true, agreementVersion: true },
+                where: { kind: "PERSON_AGREEMENT", status: { in: ["ACTIVE", "PENDING_EXTERNAL_ACTION"] } },
+                select: { status: true, agreementVersion: true, membershipYear: true },
             },
         },
         orderBy: { id: "asc" },
     });
+    const paidYears = await householdsLatestPaidYears([...new Set(people.map((p) => p.householdId))], db);
     return people.flatMap((p) => {
-        const signedVersion = highestVersion(p.personBgProcesses.filter((r) => r.status === "ACTIVE"));
+        const paidYear = paidYears.get(p.householdId);
+        const signedThisYear = p.personBgProcesses.filter((r) => r.status === "ACTIVE" && r.membershipYear === paidYear);
+        if (paidYear === undefined || signedThisYear.length === 0) return [];
+        const signedVersion = highestVersion(signedThisYear);
         if (!below(signedVersion, floor)) return [];
         return [{
             personId: p.id,
@@ -129,11 +133,10 @@ export async function peopleOwingResign(db: DbClient, floor: number, since: Date
 }
 
 /** The needs-to-re-sign list: every household and adult owing a membership signature now. Empty when no adoption asked for one. */
-export async function listAgreementResign(now = new Date()): Promise<AgreementResignRow[]> {
+export async function listAgreementResign(): Promise<AgreementResignRow[]> {
     const floor = await membershipResignNowFloor(prisma);
     if (floor === null) return [];
-    const since = await currentAgreementSince(await orgToday(now));
-    const [households, people] = await Promise.all([householdsOwingResign(prisma, floor), peopleOwingResign(prisma, floor, since)]);
+    const [households, people] = await Promise.all([householdsOwingResign(prisma, floor), peopleOwingResign(prisma, floor)]);
     return [
         ...households.map((h): AgreementResignRow => ({
             kind: "HOUSEHOLD",

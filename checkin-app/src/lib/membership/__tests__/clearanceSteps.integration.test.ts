@@ -13,6 +13,7 @@ import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import { activate } from '@/lib/membership/payment';
 import { notifyClearanceOutcome } from '@/lib/membership/review';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/membership/boardAlerts', () => ({ ...jest.requireActual('@/lib/membership/boardAlerts'), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/payment', () => ({ ...jest.requireActual('@/lib/membership/payment'), enqueueCongrats: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/finance/reconcile/exceptions', () => {
@@ -36,7 +37,7 @@ async function family(fields: { status: 'ACTIVE' | 'PENDING_BG_CLEARANCE' | 'PEN
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
     const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: fields.status === 'ACTIVE' ? 'ACTIVE' : 'NONE' } });
-    const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', ...fields } });
+    const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...fields } });
     return { householdId: household.id, appId: app.id };
 }
 

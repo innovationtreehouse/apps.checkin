@@ -8,13 +8,13 @@ import { notifyBoardPaidReject } from "@/lib/membership/boardAlerts";
 import { runClearanceStep } from "@/lib/membership/clearanceSteps";
 import { config, DEV_MOCK_MEMBERSHIP_VARIANT_ID } from "@/lib/config";
 import { systemActor, personOrSystemActor } from "@/lib/auditActor";
-import { asHouseholdProcess, fromWhere, openProcess } from "@/lib/membership/lifecycle";
+import { asHouseholdProcess, fromWhere, householdYear, openProcess } from "@/lib/membership/lifecycle";
 import { variantSaleState, type VariantSaleState } from "@/lib/shopify/products";
 import { setHouseholdStatus, raiseDeniedHouseholdActivity, type HouseholdStatus } from "@/lib/membership/householdStatus";
 import { isOrderReversed } from "@/lib/finance/reconcile/exceptions";
 import { recordUnreportedReversal } from "@/lib/finance/reconcile/liveOrder";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
-import { applicationYear, endedPaymentPlanYearRefusal, membershipYearEnded, membershipYearLabel } from "@/lib/programYear";
+import { endedPaymentPlanYearRefusal, membershipYearEnded, membershipYearLabel } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
 import { householdHasDisputedCheck } from "@/lib/membership/checkStanding";
 import type { Prisma } from "@/generated/prisma/client";
@@ -120,10 +120,10 @@ export async function membershipProductProblems(): Promise<MembershipProductProb
     const today = await orgToday();
     const unpaid = await prisma.orgMembershipProcess.findMany({
         where: { kind: { in: ["INITIAL", "RENEWAL"] }, paidAt: null, ...openProcess.where },
-        select: { membershipYear: true, createdAt: true },
+        select: { id: true, kind: true, membershipYear: true },
     });
-    const years = [...new Set(unpaid.map((p) => applicationYear(p, boundary)))]
-        .filter((y): y is number => y !== null && !membershipYearEnded(y, boundary, today))
+    const years = [...new Set(unpaid.map(householdYear))]
+        .filter((y) => !membershipYearEnded(y, boundary, today))
         .sort((a, b) => a - b);
     const problems = await Promise.all(years.map(yearProductProblem));
     return problems.filter((p): p is MembershipProductProblem => p !== null);
@@ -150,8 +150,8 @@ export async function ensurePaymentLink(processId: number): Promise<PaymentLink>
     const amountCents = membership.isVolunteerFamily ? settings?.volunteerMembershipFeeCents ?? 0 : settings?.standardMembershipFeeCents ?? 0;
 
     const boundary = settings?.orgMembershipYearBoundary;
-    const year = applicationYear(proc, boundary);
-    if (year === null || !boundary) return { amountCents, checkoutUrl: null, unavailable: null };
+    const year = householdYear(proc);
+    if (!boundary) return { amountCents, checkoutUrl: null, unavailable: null };
     if (membershipYearEnded(year, boundary, await orgToday())) {
         return { amountCents, checkoutUrl: null, unavailable: paymentUnavailableMessage(year, "ended") };
     }
@@ -253,7 +253,7 @@ async function settle(
         if (!membership) throw new PaymentError("not_found", "Membership not found.");
 
         let appliesToYear = opts.appliesToYear ?? null;
-        const appliedForYear = applicationYear(process, opts.boundary);
+        const appliedForYear = householdYear(process);
         let yearMismatch = false;
         if (opts.via === "manual") {
             if (opts.requireRequested && !(process.isPaymentPlanRequested && process.status === "PENDING_PAYMENT")) {
@@ -266,7 +266,7 @@ async function settle(
                 appliesToYear = process.paymentPlanYear;
                 const ended = endedPaymentPlanYearRefusal(process.paymentPlanYear, opts.boundary, today);
                 if (ended) throw new PaymentError("wrong_phase", ended);
-            } else if (appliesToYear !== null && appliedForYear !== null && appliesToYear !== appliedForYear) {
+            } else if (appliesToYear !== null && appliesToYear !== appliedForYear) {
                 if (!opts.acknowledgeYearMismatch) {
                     throw new PaymentError("wrong_phase", yearMismatchRefusal(appliedForYear, appliesToYear));
                 }

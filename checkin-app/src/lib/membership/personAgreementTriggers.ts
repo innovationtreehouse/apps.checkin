@@ -61,22 +61,13 @@ export const AGREEMENT_OWED_WHERE = {
 } satisfies Prisma.PersonWhereInput;
 
 /**
- * The year an agreement stored without one is for: 2026-2027, the fixed year the owner gave
- * agreements the previous release opens during this release's deploy.
- */
-export const UNSTAMPED_AGREEMENT_YEAR = 2026;
-
-/** An agreement's year, reading one stored without a year as {@link UNSTAMPED_AGREEMENT_YEAR}. */
-export const agreementYear = (membershipYear: number | null): number => membershipYear ?? UNSTAMPED_AGREEMENT_YEAR;
-
-/**
  * Already handled for membership year `year`: an obligation still in flight (from any year,
  * since an unsigned one is no reason to open a second), or one signed or closed for `year`.
  * With a re-sign-now `floor`, a signature below it is not handled. An archived agreement
  * always counts: a raise keeps a person's agreement open, so an archive is a deliberate close.
  */
 export function agreementHandledForYearWhere(personId: number, year: number, floor: number | null = null): Prisma.OrgMembershipProcessWhereInput {
-    const forYear = year === UNSTAMPED_AGREEMENT_YEAR ? { OR: [{ membershipYear: year }, { membershipYear: null }] } : { membershipYear: year };
+    const forYear = { membershipYear: year };
     return {
         kind: "PERSON_AGREEMENT",
         subjectPersonId: personId,
@@ -123,12 +114,6 @@ export async function householdsLatestPaidYears(householdIds: readonly number[],
 export async function personLatestPaidYear(personId: number): Promise<number | null> {
     const person = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } });
     return person?.householdId == null ? null : householdLatestPaidYear(person.householdId);
-}
-
-/** Where a current agreement is counted from: the membership year's start, or the epoch with no boundary set. */
-export async function currentAgreementSince(today: Date): Promise<Date> {
-    const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
-    return settings?.orgMembershipYearBoundary ? membershipYearAt(settings.orgMembershipYearBoundary, today).start : new Date(0);
 }
 
 /**

@@ -48,6 +48,7 @@ import { canReviewBackgroundChecks } from "@/lib/membership/review";
 import { executeMerge, prepareMerge } from "@/lib/person/merge/execute";
 import type { OrgMembershipProcessStatus, OrgMembershipStatus } from "@/generated/prisma/client";
 
+import { TEST_MEMBERSHIP_YEAR } from "@/test-helpers/membershipYear";
 // Base fixture participants differ on name+email by design (realistic collision
 // data for the field-picker tests below). name is a per-field conflict and both
 // sides carry a login identity (an email), so a merge needs *some* resolution for
@@ -282,7 +283,7 @@ describe("Merge Participants API", () => {
         await prisma.person.update({ where: { id: pMergeId }, data: { householdId: otherHh } });
         const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: otherHh } });
         const process = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: "INITIAL", status: "PENDING_PAYMENT", contractSignedAt: new Date(), zohoSignerPersonId: pMergeId },
+            data: { orgMembershipId: membership.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, status: "PENDING_PAYMENT", contractSignedAt: new Date(), zohoSignerPersonId: pMergeId },
         });
         createdProcessIds.push(process.id);
         let release!: () => void;
@@ -1523,7 +1524,7 @@ describe("Merge Participants API", () => {
         // SET NULL: left behind, the agreement would name nobody as its signer.
         it("moves the agreement signer (OrgMembershipProcess.zohoSignerPersonId)", async () => {
             const process = await prisma.orgMembershipProcess.create({
-                data: { kind: "PERSON_AGREEMENT", status: "ACTIVE", zohoSignerPersonId: pMergeId, contractSignedAt: new Date() },
+                data: { kind: "PERSON_AGREEMENT", membershipYear: TEST_MEMBERSHIP_YEAR, status: "ACTIVE", zohoSignerPersonId: pMergeId, contractSignedAt: new Date() },
             });
             createdProcessIds.push(process.id);
 
@@ -2180,7 +2181,7 @@ describe("Merge Participants API", () => {
 
             beforeEach(async () => {
                 const membership = await prisma.orgMembership.create({ data: { householdId, status: "NONE" } });
-                const application = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: "INITIAL", status: "BLOCKED" } });
+                const application = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, status: "BLOCKED" } });
                 createdProcessIds.push(application.id);
                 applicationId = application.id;
                 await prisma.person.update({ where: { id: pMergeId }, data: { lastBackgroundCheck: NEWER } });
@@ -2257,7 +2258,7 @@ describe("Merge Participants API", () => {
 
         async function makeApplication(status: OrgMembershipProcessStatus, extra: Record<string, unknown> = {}, orgMembershipId = membershipId) {
             const process = await prisma.orgMembershipProcess.create({
-                data: { orgMembershipId, kind: "INITIAL", status, ...extra },
+                data: { orgMembershipId, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, status, ...extra },
             });
             createdProcessIds.push(process.id);
             return process;
@@ -2418,7 +2419,7 @@ describe("Merge Participants API", () => {
 
         it("never touches a PERSON_AGREEMENT re-pointed onto the survivor", async () => {
             const agreement = await prisma.orgMembershipProcess.create({
-                data: { kind: "PERSON_AGREEMENT", subjectPersonId: pMergeId, status: "PENDING_EXTERNAL_ACTION" },
+                data: { kind: "PERSON_AGREEMENT", membershipYear: TEST_MEMBERSHIP_YEAR, subjectPersonId: pMergeId, status: "PENDING_EXTERNAL_ACTION" },
             });
             createdProcessIds.push(agreement.id);
             await makeApplication("PENDING_BG_CLEARANCE", { contractSignedAt: new Date(), bgConsentAt: new Date(), paidAt: new Date() });

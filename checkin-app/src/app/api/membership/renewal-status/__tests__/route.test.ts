@@ -29,23 +29,17 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
-const renewal = (membershipYear: number | null, createdAt: Date) =>
-    jest.mocked(prisma.orgMembershipProcess.findFirst).mockResolvedValue({ kind: "RENEWAL", membershipYear, createdAt, orgMembership: { notRenewingYear: null } } as never);
+const renewal = (membershipYear: number) =>
+    jest.mocked(prisma.orgMembershipProcess.findFirst).mockResolvedValue({ id: 9, kind: "RENEWAL", membershipYear, orgMembership: { notRenewingYear: null } } as never);
 
 it("is due at the boundary that opens the renewal's year", async () => {
     at(new Date(Date.UTC(2026, 6, 15, 12)));
-    renewal(2026, new Date(Date.UTC(2026, 6, 2)));
+    renewal(2026);
     await expect(get()).resolves.toEqual({ renewalDue: true, dueDate: "2026-09-01", wasDue: false, notRenewing: false });
 });
 
 it("says a renewal opened for the year already under way was due", async () => {
     at(new Date(Date.UTC(2026, 9, 10, 12)));
-    renewal(2026, new Date(Date.UTC(2026, 9, 5)));
+    renewal(2026);
     await expect(get()).resolves.toMatchObject({ dueDate: "2026-09-01", wasDue: true });
-});
-
-it("a renewal stored without a year is due at the next boundary after its creation", async () => {
-    at(new Date(Date.UTC(2026, 6, 15, 12)));
-    renewal(null, new Date(Date.UTC(2026, 6, 2)));
-    await expect(get()).resolves.toMatchObject({ dueDate: "2026-09-01", wasDue: false });
 });

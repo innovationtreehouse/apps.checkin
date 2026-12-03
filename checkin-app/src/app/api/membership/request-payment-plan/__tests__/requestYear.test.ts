@@ -16,7 +16,6 @@ jest.mock("@/lib/prisma", () => ({
         // Person 2 leads household 5, the application's household, so the lead gate admits them.
         person: { findUnique: jest.fn(async () => ({ householdId: 5, isHouseholdLead: true })) },
         orgMembershipProcess: { findUnique: jest.fn(), updateMany: jest.fn() },
-        boardSettings: { findUnique: jest.fn() },
     },
 }));
 jest.mock("@/lib/scholarshipEmails", () => ({
@@ -24,7 +23,7 @@ jest.mock("@/lib/scholarshipEmails", () => ({
 }));
 
 const process = {
-    id: 7, status: "PENDING_PAYMENT", isPaymentPlanRequested: false,
+    id: 7, kind: "INITIAL", status: "PENDING_PAYMENT", isPaymentPlanRequested: false,
     orgMembership: { householdId: 5, household: { householdMembers: [{ id: 2 }] } },
 };
 
@@ -43,30 +42,10 @@ afterEach(() => jest.useRealTimers());
 
 it("records the application's own year, not the year live when the family asks", async () => {
     jest.useFakeTimers({ now: new Date(Date.UTC(2027, 6, 5, 12)), doNotFake: ["nextTick", "queueMicrotask", "setImmediate", "setTimeout"] });
-    jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue({ orgMembershipYearBoundary: new Date(Date.UTC(2000, 8, 1)) } as never);
-    jest.mocked(prisma.orgMembershipProcess.findUnique).mockResolvedValue({ ...process, membershipYear: 2026, createdAt: new Date(Date.UTC(2027, 5, 20)) } as never);
+    jest.mocked(prisma.orgMembershipProcess.findUnique).mockResolvedValue({ ...process, membershipYear: 2026 } as never);
 
     expect((await post()).status).toBe(200);
     const { where, data } = jest.mocked(prisma.orgMembershipProcess.updateMany).mock.calls.at(-1)![0];
     expect(where).toMatchObject({ isPaymentPlanRequested: false });
     expect(data).toMatchObject({ isPaymentPlanRequested: true, paymentPlanYear: 2026 });
-});
-
-it.each([
-    ["the day before the renewal window opens", new Date(Date.UTC(2027, 5, 30, 12)), 2026],
-    ["the day the renewal window opens", new Date(Date.UTC(2027, 6, 1, 12)), 2027],
-])("an application stored without a year records the live year at its creation, %s", async (_label, createdAt, year) => {
-    jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue({ orgMembershipYearBoundary: new Date(Date.UTC(2000, 8, 1)) } as never);
-    jest.mocked(prisma.orgMembershipProcess.findUnique).mockResolvedValue({ ...process, membershipYear: null, createdAt } as never);
-
-    expect((await post()).status).toBe(200);
-    expect(jest.mocked(prisma.orgMembershipProcess.updateMany).mock.calls.at(-1)![0].data).toMatchObject({ paymentPlanYear: year });
-});
-
-it("records no year for a row without one when no boundary is set", async () => {
-    jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue(null);
-    jest.mocked(prisma.orgMembershipProcess.findUnique).mockResolvedValue({ ...process, membershipYear: null, createdAt: new Date() } as never);
-
-    expect((await post()).status).toBe(200);
-    expect(jest.mocked(prisma.orgMembershipProcess.updateMany).mock.calls.at(-1)![0].data).toMatchObject({ paymentPlanYear: null });
 });

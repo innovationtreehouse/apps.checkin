@@ -18,6 +18,7 @@ import { getServerSession } from 'next-auth/next';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { Client } from 'pg';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), notifyBoardCheckRejected: jest.fn().mockResolvedValue([]), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined), notifyBoardOfYouthLeads: jest.fn().mockResolvedValue([]) }));
@@ -100,7 +101,7 @@ async function fixture() {
 /** A household application at `status` on the family's membership. */
 async function application(householdId: number, status: 'BLOCKED' | 'PENDING_EXTERNAL_ACTION') {
     const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId } });
-    return (await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', status, contractSignedAt: new Date() } })).id;
+    return (await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status, contractSignedAt: new Date() } })).id;
 }
 
 function moveReq(personId: number, householdId: number) {

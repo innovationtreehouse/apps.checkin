@@ -43,6 +43,7 @@ import {
     type ProcessKind,
     type ProcessStatus,
     asHouseholdProcess,
+    householdYear,
 } from '@/lib/membership/lifecycle';
 import { assertEnumParity, reachability } from '@/lib/lifecycle';
 
@@ -345,5 +346,14 @@ describe('asHouseholdProcess', () => {
     });
     test.each(['PERSON_BG', 'PERSON_AGREEMENT', 'KEY_VOLUNTEER_AGREEMENT'] as const)('throws for a %s process', (kind) => {
         expect(() => asHouseholdProcess({ id: 9, kind, orgMembershipId: null })).toThrow(`Membership process #9 (${kind}) has no household membership.`);
+    });
+});
+
+describe('householdYear', () => {
+    test("returns a household application's stored year", () => {
+        expect(householdYear({ id: 7, kind: 'RENEWAL', membershipYear: 2026 })).toBe(2026);
+    });
+    test('throws for an application stored without one', () => {
+        expect(() => householdYear({ id: 9, kind: 'INITIAL', membershipYear: null })).toThrow('Membership process #9 (INITIAL) has no membership year.');
     });
 });
