@@ -6,7 +6,7 @@ jest.mock("@/lib/shopify/client", () => ({
     getAccessToken: jest.fn(async () => "test-token"),
 }));
 
-import { checkShopifyScopes, getShopifyScopeHealth, missingShopifyScopes, REQUIRED_SHOPIFY_SCOPES } from "@/lib/shopify/accessScopes";
+import { checkShopifyScopes, getShopifyScopeHealth, missingForStoreClose, missingShopifyScopes, REQUIRED_SHOPIFY_SCOPES } from "@/lib/shopify/accessScopes";
 import { getAccessToken } from "@/lib/shopify/client";
 
 const ALL = REQUIRED_SHOPIFY_SCOPES.map((s) => s.handle);
@@ -108,6 +108,13 @@ describe("getShopifyScopeHealth", () => {
             "Shopify: the app is missing permission write_inventory, needed to set program stock to 0 at the store switch.",
             "Shopify: the app is missing permission read_locations, needed to find the store location that holds program stock.",
         ]);
+    });
+
+    it("shows a missing read_orders, which the store close does not need", async () => {
+        answer(["write_products", "write_inventory", "read_locations"]);
+        const rows = await getShopifyScopeHealth();
+        expect(rows).toEqual([expect.objectContaining({ ok: false, detail: expect.stringContaining("missing permission read_orders") })]);
+        expect(missingForStoreClose(missingShopifyScopes(["write_products", "write_inventory", "read_locations"]))).toEqual([]);
     });
 
     it("shows a failed check as red", async () => {

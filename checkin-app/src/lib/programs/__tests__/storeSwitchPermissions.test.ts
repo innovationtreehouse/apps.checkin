@@ -24,7 +24,8 @@ import { checkShopifyScopes, REQUIRED_SHOPIFY_SCOPES } from "@/lib/shopify/acces
 import { closeProgramStore, openProgramStore, storeSwitchRefusalMessage, type StoreSwitchRefusal } from "@/lib/programs/storeSwitch";
 
 const scopes = jest.mocked(checkShopifyScopes);
-const writeInventory = REQUIRED_SHOPIFY_SCOPES.filter((s) => s.handle === "write_inventory");
+const scope = (handle: string) => REQUIRED_SHOPIFY_SCOPES.filter((s) => s.handle === handle);
+const writeInventory = scope("write_inventory");
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -37,6 +38,13 @@ describe("closeProgramStore: Shopify permissions", () => {
         const result = await closeProgramStore(7);
         expect("refused" in result).toBe(false);
         expect(switchWrite).toHaveBeenCalledWith(expect.objectContaining({ data: { programStoreClosedAt: expect.any(Date) } }));
+    });
+
+    it("closes the store when only a permission the close does not use is missing", async () => {
+        scopes.mockResolvedValue({ checked: true, missing: scope("read_orders") });
+        const result = await closeProgramStore(7);
+        expect("refused" in result).toBe(false);
+        expect(switchWrite).toHaveBeenCalled();
     });
 
     it("refuses, naming the missing permission, and leaves the switch alone", async () => {

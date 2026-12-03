@@ -6,7 +6,7 @@ import { hideEndedProducts } from "@/lib/programs/saleSweep";
 import { isSaleEnded } from "@/lib/programs/saleState";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { setProgramInventory } from "@/lib/shopify/stock";
-import { checkShopifyScopes, missingScopeLine, uncheckedScopesLine } from "@/lib/shopify/accessScopes";
+import { checkShopifyScopes, missingForStoreClose, missingScopeLine, uncheckedScopesLine } from "@/lib/shopify/accessScopes";
 import { orgToday } from "@/lib/appSettings";
 
 /** Why the Board's store switch did nothing. Each list names what a person must fix first. */
@@ -59,7 +59,7 @@ async function setSwitch(actorId: number, closedAt: Date | null): Promise<boolea
 /**
  * The Board closes the store to program seats. Refused while an unfinished
  * program with a public item has no reserved-seat item, since its families could
- * not pay, and while the Shopify app lacks a permission the switch writes with, or
+ * not pay, and while the Shopify app lacks a permission the close calls with, or
  * its permissions can't be read. Sets the switch (audited), then sets each listed capped item's stock to
  * 0, one write per program under its row lock, then hides every public item. A
  * hide Shopify does not confirm is retried by the daily sweep.
@@ -73,7 +73,8 @@ export async function closeProgramStore(actorId: number, now: Date = new Date())
     if (noReservedSeat.length > 0) return { refused: "noReservedSeatItem", programs: noReservedSeat.map((p) => p.name) };
     const scopes = await checkShopifyScopes();
     if (!scopes.checked) return { refused: "shopifyPermissionsUnchecked", reason: scopes.reason };
-    if (scopes.missing.length > 0) return { refused: "missingShopifyPermissions", missing: scopes.missing.map(missingScopeLine) };
+    const missing = missingForStoreClose(scopes.missing);
+    if (missing.length > 0) return { refused: "missingShopifyPermissions", missing: missing.map(missingScopeLine) };
     if (!(await setSwitch(actorId, now))) return { refused: "alreadyClosed" };
 
     const listed = await prisma.program.findMany({

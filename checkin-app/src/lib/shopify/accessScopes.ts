@@ -12,18 +12,20 @@ export interface RequiredShopifyScope {
     handle: string;
     /** Completes "the app is missing permission <handle>, …". */
     purpose: string;
+    /** Whether closing the store to program seats calls with it. */
+    gatesStoreClose: boolean;
 }
 
-/** The scopes the store switch, Sync to Shopify and the paid-order webhook call with. */
+/** The scopes the store switch, Sync to Shopify and the live order read call with. */
 export const REQUIRED_SHOPIFY_SCOPES: readonly RequiredShopifyScope[] = [
     // PUT products/{id}.json (status draft), POST products.json and productUpdate (UNLISTED); also covers the productVariant reads.
-    { handle: "write_products", purpose: "needed to hide program items at the store switch and to create reserved-seat items with Sync to Shopify" },
+    { handle: "write_products", purpose: "needed to hide program items at the store switch and to create reserved-seat items with Sync to Shopify", gatesStoreClose: true },
     // inventoryActivate and inventoryAdjustQuantities; also covers the inventoryItem reads.
-    { handle: "write_inventory", purpose: "needed to set program stock to 0 at the store switch" },
+    { handle: "write_inventory", purpose: "needed to set program stock to 0 at the store switch", gatesStoreClose: true },
     // The locations query in the program stock read, which picks the location the stock is held at.
-    { handle: "read_locations", purpose: "needed to find the store location that holds program stock" },
-    // The orders/paid webhook topic.
-    { handle: "read_orders", purpose: "needed to receive the paid-order webhook" },
+    { handle: "read_locations", purpose: "needed to find the store location that holds program stock", gatesStoreClose: true },
+    // The live order state read (lib/finance/reconcile/liveOrder.ts).
+    { handle: "read_orders", purpose: "needed to check whether a paid order was refunded before its enrollment or application activates", gatesStoreClose: false },
 ];
 
 /** Shopify's write_X grant includes read_X. */
@@ -87,6 +89,11 @@ export function uncheckedScopesLine(reason: string): string {
 const ID = "shopify-app-permissions";
 const LABEL = "Shopify app permissions";
 
+/** The missing scopes that closing the store calls with. */
+export function missingForStoreClose(missing: readonly RequiredShopifyScope[]): RequiredShopifyScope[] {
+    return missing.filter((s) => s.gatesStoreClose);
+}
+
 /** The System Status rows: one red row per missing scope, or one for a failed read. Read live, so they stay off the nav badge. */
 export async function getShopifyScopeHealth(): Promise<ConfigCheck[]> {
     let result: ShopifyScopeCheck;
@@ -97,7 +104,7 @@ export async function getShopifyScopeHealth(): Promise<ConfigCheck[]> {
     }
     if (!result.checked) return [{ id: ID, label: LABEL, ok: false, detail: uncheckedScopesLine(result.reason) }];
     if (result.missing.length === 0) {
-        return [{ id: ID, label: LABEL, ok: true, detail: "The app holds every permission the store switch and the reserved-seat items need." }];
+        return [{ id: ID, label: LABEL, ok: true, detail: "The app holds every permission the store switch, the reserved-seat items and the live order read need." }];
     }
     return result.missing.map((scope) => ({ id: `${ID}-${scope.handle}`, label: LABEL, ok: false, detail: missingScopeLine(scope) }));
 }
