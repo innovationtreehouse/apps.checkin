@@ -26,12 +26,14 @@ const RUN_FACTS = {
     orgMemberPriceCents: true, nonOrgMemberPriceCents: true, confirmationDeadline: true,
 } as const;
 
+const amountText = (cents: number): string => (cents === 0 ? "free" : formatCents(cents));
+
 /** The price a family would confirm at, as the program page words it. */
 export function priceText(run: Pick<Program, "orgMemberPriceCents" | "nonOrgMemberPriceCents">): string {
     if ((run.orgMemberPriceCents ?? 0) === 0 && (run.nonOrgMemberPriceCents ?? 0) === 0) return "free";
     const prices = [
-        run.orgMemberPriceCents !== null ? `${formatCents(run.orgMemberPriceCents)} for Treehouse Members` : null,
-        run.nonOrgMemberPriceCents !== null ? `${formatCents(run.nonOrgMemberPriceCents)} full price` : null,
+        run.orgMemberPriceCents !== null ? `${amountText(run.orgMemberPriceCents)} for Treehouse Members` : null,
+        run.nonOrgMemberPriceCents !== null ? `${amountText(run.nonOrgMemberPriceCents)} full price` : null,
     ];
     return prices.filter((p) => p !== null).join(", ");
 }
@@ -188,9 +190,9 @@ function byHousehold(rows: ReadonlyArray<{ person: { name: string | null; househ
 
 /**
  * Once a run's deadline has passed, every reservation still unconfirmed on it is
- * removed through the exit path. Each household is told with
- * `program.reservation.released`; the run's leader and the Board get one
- * summary per run.
+ * removed through the exit path. The household's `program.reservation.released`
+ * is written in each release's own transaction, so a released place is never
+ * left untold. The run's leader and the Board then get one summary per run.
  */
 export async function releaseExpiredReservations(today: Date): Promise<SweepStep & { released: number }> {
     const runs = await prisma.program.findMany({
@@ -205,32 +207,35 @@ export async function releaseExpiredReservations(today: Date): Promise<SweepStep
         });
         const released: typeof reserved = [];
         for (const row of reserved) {
+            const ids: number[] = [];
             try {
-                await releaseAtDeadline(run, row.personId);
-                released.push(row);
+                await releaseAtDeadline(run, row.personId, today, async (tx) => {
+                    ids.push(...await enqueueToHouseholdLeads(tx, row.person.householdId, "program.reservation.released", {
+                        programName: run.name, people: nameOf(row.person), link: programLink(run.id),
+                    }));
+                });
             } catch (err) {
-                // Confirmed or declined since the read: nothing left to release.
+                // Confirmed or declined since the read, or the deadline moved: nothing to release.
                 if (err instanceof ServiceError && err.status === 404) continue;
                 result.failed += 1;
                 logger.error(`Nightly cron: could not release the reservation of person ${row.personId} on program ${run.id}:`, err);
+                continue;
             }
+            released.push(row);
+            await deliverOutbox(ids);
+            result.sent += ids.length;
         }
         if (released.length === 0) continue;
         result.released += released.length;
         try {
             result.sent += await inOneTransaction(async (tx) => {
-                const ids: number[] = [];
-                for (const [householdId, names] of byHousehold(released)) {
-                    ids.push(...await enqueueToHouseholdLeads(tx, householdId, "program.reservation.released", {
-                        programName: run.name, people: names.join(", "), link: programLink(run.id),
-                    }));
-                }
                 const summary = {
                     programName: run.name,
                     count: String(released.length),
                     people: released.map((r) => nameOf(r.person)).join("\n"),
                     link: opsLink(run.id),
                 };
+                const ids: number[] = [];
                 const leader = run.leadMentorId === null ? null
                     : await tx.person.findUnique({ where: { id: run.leadMentorId }, select: { email: true } });
                 if (leader?.email) {
@@ -241,7 +246,8 @@ export async function releaseExpiredReservations(today: Date): Promise<SweepStep
             });
         } catch (err) {
             result.failed += 1;
-            logger.error(`Nightly cron: the release emails for program ${run.id} failed:`, err);
+            // Each release's audit row names the person; the ids here say which run's summary is missing.
+            logger.error(`Nightly cron: the release summary for program ${run.id} (people ${released.map((r) => r.personId).join(", ")}) failed:`, err);
         }
     }
     return result;

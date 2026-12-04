@@ -171,9 +171,12 @@ nothing twice. A step that fails is counted on the run and the rest still run.
    skips that day's reminder.
 3. **Release.** Once a run's deadline has passed (the deadline day itself is
    still confirmable), every `RESERVED` row on it is removed through the exit
-   path (`deleteAndReleaseHold`: audit row, future RSVPs cleared). Each household
-   gets `program.reservation.released`, saying it may still enroll if a seat is
-   left; the run's leader and the Board list get one
+   path (`deleteAndReleaseHold`: audit row, future RSVPs cleared). The delete
+   matches only while the deadline is still past under the program lock, so a
+   deadline the Board moves meanwhile releases nothing more. Each released
+   place's household gets `program.reservation.released`, written in the
+   release's own transaction and saying it may still enroll if a seat is left;
+   the run's leader and the Board list then get one
    `program.reservation.releasedSummary`.
 4. **Ongoing run with no next run.** From 30 days before an ongoing run ends,
    and weekly after, until a next run exists or the Board turns ongoing off, the

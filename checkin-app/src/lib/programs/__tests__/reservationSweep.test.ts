@@ -24,7 +24,8 @@ jest.mock('@/lib/emailOutbox', () => ({
     enqueueToHouseholdLeads: jest.fn().mockResolvedValue([50]),
     enqueueToList: jest.fn().mockResolvedValue(60),
 }));
-jest.mock('@/lib/programs/reservations', () => ({ releaseAtDeadline: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/programs/reservations', () => ({ releaseAtDeadline: jest.fn() }));
+const releaseRunsHook = async (_run: unknown, _personId: number, _today: Date, alsoInTx: (t: unknown) => Promise<void>) => alsoInTx(tx);
 
 const tx = {
     reservationNotice: { updateMany: jest.fn() },
@@ -64,6 +65,10 @@ describe('priceText', () => {
 
     it('names each price set', () => {
         expect(priceText(FALL)).toBe('$250.00 for Treehouse Members, $300.00 full price');
+    });
+
+    it('reads a zero member price as free', () => {
+        expect(priceText({ orgMemberPriceCents: 0, nonOrgMemberPriceCents: 5000 })).toBe('free for Treehouse Members, $50.00 full price');
     });
 });
 
@@ -188,29 +193,48 @@ describe('releaseExpiredReservations', () => {
             { personId: 21, person: { name: 'Sam', householdId: 5 } },
         ] as never);
         tx.person.findUnique.mockResolvedValue({ email: 'leader@example.org' });
+        jest.mocked(releaseAtDeadline).mockImplementation(releaseRunsHook as never);
     });
 
-    it('releases every unconfirmed place, tells each household, and sends the leader and the Board a summary', async () => {
+    it('releases every unconfirmed place, tells each household in the release, and sends the leader and the Board a summary', async () => {
+        const order: string[] = [];
+        jest.mocked(releaseAtDeadline).mockImplementation((async (_run: unknown, personId: number, _today: Date, alsoInTx: (t: unknown) => Promise<void>) => {
+            await alsoInTx(tx);
+            order.push(`released ${personId}`);
+        }) as never);
+        jest.mocked(enqueueToHouseholdLeads).mockImplementation((async () => { order.push('household email'); return [50]; }) as never);
+
         const result = await releaseExpiredReservations(TODAY);
 
-        expect(jest.mocked(releaseAtDeadline).mock.calls.map(([, personId]) => personId)).toEqual([20, 21]);
+        expect(jest.mocked(releaseAtDeadline).mock.calls.map(([, personId, today]) => [personId, today])).toEqual([[20, TODAY], [21, TODAY]]);
+        expect(order).toEqual(['household email', 'released 20', 'household email', 'released 21']);
         expect(jest.mocked(enqueueToHouseholdLeads).mock.calls.map(([, householdId, key]) => [householdId, key]))
             .toEqual([[4, 'program.reservation.released'], [5, 'program.reservation.released']]);
+        expect(jest.mocked(enqueueToHouseholdLeads).mock.calls[0][3]).toEqual({ programName: FALL.name, people: 'Alex', link: 'https://app.example.org/programs/11' });
         const summary = { programName: FALL.name, count: '2', people: 'Alex\nSam', link: 'https://app.example.org/program-ops/programs/11' };
         expect(enqueueTemplated).toHaveBeenCalledWith(tx, 'program.reservation.releasedSummary', 'leader@example.org', summary, expect.any(String));
         expect(enqueueToList).toHaveBeenCalledWith(tx, 'board', 'program.reservation.releasedSummary', summary);
         expect(result).toEqual({ sent: 4, failed: 0, released: 2 });
     });
 
-    it('skips a place confirmed or declined since the read, and counts any other failure', async () => {
+    it('skips a place confirmed, declined or given a later deadline since the read, and counts any other failure', async () => {
         jest.mocked(releaseAtDeadline)
             .mockRejectedValueOnce(new ServiceError(404, 'gone'))
             .mockRejectedValueOnce(new Error('lock timeout'));
 
         const result = await releaseExpiredReservations(TODAY);
 
-        expect(enqueueToHouseholdLeads).not.toHaveBeenCalled();
+        expect(enqueueToList).not.toHaveBeenCalled();
         expect(result).toEqual({ sent: 0, failed: 1, released: 0 });
+    });
+
+    it('keeps the household emails when the summary cannot be written', async () => {
+        jest.mocked(enqueueToList).mockRejectedValueOnce(new Error('outbox down'));
+
+        const result = await releaseExpiredReservations(TODAY);
+
+        expect(deliverOutbox).toHaveBeenCalledWith([50]);
+        expect(result).toEqual({ sent: 2, failed: 1, released: 2 });
     });
 
     it('sends the Board its summary when the run has no leader', async () => {

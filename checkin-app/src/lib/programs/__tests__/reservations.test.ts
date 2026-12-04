@@ -182,14 +182,21 @@ describe('unreserving', () => {
 });
 
 describe('releasing at the deadline', () => {
-    it('removes only a RESERVED row, filed as the nightly run, and queues no notice', async () => {
+    it('removes only a RESERVED row on a run still past its deadline, filed as the nightly run, with the caller\'s writes and no notice', async () => {
         (deleteAndReleaseHold as jest.Mock).mockImplementationOnce(async (_p, _person, _run, _only, { audit }) => {
             await audit(tx, { programId: run.id, personId: KID.id, status: 'RESERVED' });
             return { released: false, shopifyOk: true };
         });
-        await releaseAtDeadline(run, KID.id);
-        expect((deleteAndReleaseHold as jest.Mock).mock.calls[0][3]).toBe('RESERVED');
+        const alsoInTx = jest.fn().mockResolvedValue(undefined);
+        await releaseAtDeadline(run, KID.id, TODAY, alsoInTx);
+        expect((deleteAndReleaseHold as jest.Mock).mock.calls[0][3]).toEqual({ status: 'RESERVED', program: { confirmationDeadline: { lt: TODAY } } });
         expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ actorSystem: 'cron:nightly', action: 'DELETE' }) });
+        expect(alsoInTx).toHaveBeenCalledWith(tx);
         expect(tx.reservationNotice.create).not.toHaveBeenCalled();
+    });
+
+    it('releases nothing once the row no longer matches, a moved deadline included', async () => {
+        (deleteAndReleaseHold as jest.Mock).mockRejectedValueOnce(Object.assign(new Error('not found'), { code: 'P2025' }));
+        await expect(releaseAtDeadline(run, KID.id, TODAY, jest.fn())).rejects.toMatchObject({ status: 404 });
     });
 });
