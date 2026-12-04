@@ -7,12 +7,17 @@
  * non-fresh program participant / volunteer / lead / run leader and position holder surfaces,
  * a household lead holding no position does not, under-18 and fresh people are
  * omitted, a program volunteer with no membership still appears in the person-level
- * list, and a missing-DOB person lands in the data-hygiene bucket.
+ * list, and a missing-DOB person lands in the data-hygiene bucket. Both lists are read
+ * once through the route; the other cases call the library.
  */
 
 import { GET } from '@/app/api/membership-audit/compliance/route';
 import { liveMembershipYear, nextBoundary } from '@/lib/membership/renewal';
 import prisma from '@/lib/prisma';
+import { orgToday } from '@/lib/appSettings';
+import { loadCompliancePolicy } from '@/lib/membership/compliance/policy';
+import { peopleOwingCheck } from '@/lib/membership/compliance/people';
+import { complianceReport } from '@/lib/membership/compliance/report';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({
@@ -22,7 +27,7 @@ jest.mock('next-auth/next', () => ({
 const TAG = 'person-bg-test';
 const RECHECK_MONTHS = 12;
 const BOUNDARY_SEED = new Date('2000-06-01'); // only month/day matter to nextBoundary()
-// Age is judged as-of the boundary the route computes from the real clock, so the
+// Age is judged as-of the boundary the report computes from the real clock, so the
 // minor's DOB is derived from that same boundary — a literal year would age past
 // 18 and flip the verdict to NEEDED. 10 as of the boundary keeps clear of the
 // inclusive ≥18 edge.
@@ -54,7 +59,7 @@ async function makePerson(slug: string, data: {
     });
 }
 
-describe('GET /api/membership-audit/compliance — person BG buckets', () => {
+describe('compliance report — person BG buckets', () => {
     let boardId: number;
     let programId: number;
     let participantId: number;
@@ -161,7 +166,12 @@ describe('GET /api/membership-audit/compliance — person BG buckets', () => {
         }
     });
 
-    it('flags ≥18 non-fresh participant/volunteer/lead and omits minor + fresh', async () => {
+    const needingCheckIds = async () => {
+        const { needingCheck } = await peopleOwingCheck(prisma, await loadCompliancePolicy(prisma, await orgToday(new Date())));
+        return new Set(needingCheck.map((p) => p.personId));
+    };
+
+    it('flags ≥18 non-fresh participant/volunteer/lead and omits minor + fresh, through the route', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
 
         const res = await get();
@@ -195,10 +205,7 @@ describe('GET /api/membership-audit/compliance — person BG buckets', () => {
     });
 
     it('lists position holders, and no household lead for being a lead', async () => {
-        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-
-        const { peopleNeedingBgCheck } = await (await get()).json();
-        const needIds = new Set(peopleNeedingBgCheck.map((p: { personId: number }) => p.personId));
+        const needIds = await needingCheckIds();
         expect(needIds.has(plainLeadId)).toBe(false);
         expect(needIds.has(roleLeadId)).toBe(true);
         expect(needIds.has(ownerId)).toBe(true);
@@ -206,10 +213,8 @@ describe('GET /api/membership-audit/compliance — person BG buckets', () => {
     });
 
     it('judges a role holder at the start of the year they serve, agreeing with the positions list', async () => {
-        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-
-        const { peopleNeedingBgCheck, positionHolders } = await (await get()).json();
-        expect(peopleNeedingBgCheck.some((p: { personId: number }) => p.personId === keyholderId)).toBe(false);
-        expect(positionHolders.find((p: { personId: number }) => p.personId === keyholderId)?.standing).toBe('CURRENT');
+        expect((await needingCheckIds()).has(keyholderId)).toBe(false);
+        const { positionHolders } = await complianceReport(prisma, { today: await orgToday(new Date()), bgClearedSince: null });
+        expect(positionHolders.find((p) => p.personId === keyholderId)?.standing).toBe('CURRENT');
     });
 });

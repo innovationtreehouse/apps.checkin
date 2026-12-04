@@ -17,7 +17,9 @@
 import { submitPersonBgForReview } from '@/lib/membership/personBgSubmit';
 import { POST as SUBMIT_BG } from '@/app/api/membership-audit/person-bg/route';
 import { GET as REVIEW_QUEUE } from '@/app/api/membership/reviews/route';
-import { GET as COMPLIANCE } from '@/app/api/membership-audit/compliance/route';
+import { orgToday } from '@/lib/appSettings';
+import { loadCompliancePolicy } from '@/lib/membership/compliance/policy';
+import { peopleOwingCheck } from '@/lib/membership/compliance/people';
 import { attest, eligibleReviewProcessIds } from '@/lib/membership/review';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
@@ -233,10 +235,13 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
         const mate = await makePerson('e2e-mate', hh.id, { dateOfBirth: ADULT_DOB });
         await prisma.person.update({ where: { id: mate.id }, data: { isHouseholdLead: true } });
 
+        const needsCheck = async () => {
+            const { needingCheck } = await peopleOwingCheck(prisma, await loadCompliancePolicy(prisma, await orgToday(new Date())));
+            return needingCheck.some((p) => p.personId === subject.id);
+        };
+
         // Before: the subject is on the dashboard's PERSON_BG_NEEDED list.
-        as(board, { isBoardMember: true });
-        let compliance = await (await COMPLIANCE(getReq())).json();
-        expect(compliance.peopleNeedingBgCheck.some((p: { personId: number }) => p.personId === subject.id)).toBe(true);
+        expect(await needsCheck()).toBe(true);
 
         // Submit, then two distinct-household reviewers attest.
         await submitPersonBgForReview(subject.id, board);
@@ -254,8 +259,6 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
         expect((await prisma.person.findUnique({ where: { id: mate.id } }))?.lastBackgroundCheck).toBeNull();
 
         // After: the subject has dropped off the dashboard PERSON_BG_NEEDED list.
-        as(board, { isBoardMember: true });
-        compliance = await (await COMPLIANCE(getReq())).json();
-        expect(compliance.peopleNeedingBgCheck.some((p: { personId: number }) => p.personId === subject.id)).toBe(false);
+        expect(await needsCheck()).toBe(false);
     });
 });

@@ -1,4 +1,4 @@
-import prisma from "@/lib/prisma";
+import type { DbClient } from "@/lib/db-client";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { bgFreshThreshold, personBgVerdict } from "@/lib/membership/personBgCheck";
 import { bgObligatedWhere } from "@/lib/person/filters";
@@ -51,6 +51,7 @@ export function checkLapseDay(person: CheckedPerson, today: Date, nextStart: Dat
 
 /** The upcoming-lapses list, read as of the org's calendar day `today`. */
 export async function upcomingCheckLapses(
+    db: DbClient,
     settings: { orgMembershipYearBoundary: Date | null; bgRecheckMonths: number } | null,
     today: Date,
 ): Promise<UpcomingLapses> {
@@ -58,7 +59,7 @@ export async function upcomingCheckLapses(
     const recheckMonths = settings?.bgRecheckMonths;
     if (!boundary || !isRecheckPolicySet(recheckMonths)) return { policySet: false };
     const nextStart = nextYearStart(boundary, today);
-    const candidates = await prisma.person.findMany({
+    const candidates = await db.person.findMany({
         where: { ...bgObligatedWhere(today), lastBackgroundCheck: { not: null } },
         select: { id: true, name: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true, lastBackgroundCheck: true },
         orderBy: { name: "asc" },
