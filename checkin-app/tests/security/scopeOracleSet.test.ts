@@ -28,7 +28,6 @@ const ORACLES = [
     'active-visitors-tombstone.test.ts',
     'agreement-minimum-route.test.ts',
     'agreement-version-strip.test.ts',
-    'applications-with-no-year-route.test.ts',
     'budget-owner-strip.test.ts',
     'caller-context-no-id.integration.test.ts',
     'catalog-review-queue-admission.test.ts',

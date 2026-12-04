@@ -508,36 +508,6 @@ defineRoute({
     ],
 });
 
-// Board's temporary list of paid joining applications and renewals with no
-// appliesToYear, and the years the Board may set on one. Board only, as refund
-// and settle-waiting here: the year a payment bought is a membership decision.
-// The bag is { OrgMembershipProcess } with orgMembership (OrgMembership →
-// household Household), plus { MembershipYearVariant } for the years offered.
-// The grant stops at internal: paidAt and shopifyOrderId are internal, the
-// household's name is public, and no pii/personal field is needed. Release 2
-// of the membership-year change deletes both entries with the page.
-defineRoute({
-    endpoint: 'GET /api/membership-ops/applications-with-no-year',
-    authorize: { anyRole: ['isBoardMember'] },
-    envelope: null,
-    returns: ['OrgMembershipProcess', 'OrgMembership', 'Household', 'MembershipYearVariant'],
-    orderedView: [
-        ['isBoardMember', ['everyones:internal', 'public']],
-    ],
-});
-
-// The Board sets the year on one application from that list. Responds with the
-// application's id and new appliesToYear only.
-defineRoute({
-    endpoint: 'POST /api/membership-ops/applications-with-no-year',
-    authorize: { anyRole: ['isBoardMember'] },
-    envelope: null,
-    returns: ['OrgMembershipProcess'],
-    orderedView: [
-        ['isBoardMember', ['everyones:internal', 'public']],
-    ],
-});
-
 // Board's in-flight membership applications. Exposes every applicant household's
 // PII (parents + children names/emails), so only isSysadmin/board may see it, and
 // the field grant is explicit per role.
