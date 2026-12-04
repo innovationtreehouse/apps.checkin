@@ -216,6 +216,7 @@ describe("processPostEventEmails", () => {
             {
                 id: 12,
                 name: "No Email Event",
+                endAt: new Date(mockNow.getTime() - 2 * 60 * 60 * 1000),
                 program: {
                     leadMentorId: null,
                     volunteers: []
@@ -235,7 +236,23 @@ describe("processPostEventEmails", () => {
             data: { postEventEmailAttempts: 5, postEventEmailClaimedAt: null },
         });
         expect(prisma.integrationErrorLog.create).toHaveBeenCalledWith({
-            data: expect.objectContaining({ source: "post-event-email", message: expect.stringContaining("no lead or core volunteer with an email address"), context: { eventId: 12 } }),
+            data: { source: "post-event-email", message: expect.stringContaining("no lead or core volunteer with an email address"), context: { eventId: 12 } },
+        });
+        const { message } = (prisma.integrationErrorLog.create as jest.Mock).mock.calls[0][0].data;
+        expect(message).toContain("Give the program a lead or core volunteer with an email address.");
+        expect(message).not.toContain("Remind the program lead");
+    });
+
+    it("writes the no-recipient note already resolved for an event that ended over a week ago", async () => {
+        (prisma.event.findMany as jest.Mock).mockResolvedValueOnce([
+            { id: 17, name: "Old Event", endAt: new Date(mockNow.getTime() - 30 * 24 * 60 * 60 * 1000), program: { leadMentorId: null, volunteers: [] }, rsvps: [], visits: [] },
+        ]).mockResolvedValueOnce([]);
+
+        await processPostEventEmails();
+
+        expect(prisma.event.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { postEventEmailAttempts: 5, postEventEmailClaimedAt: null } }));
+        expect(prisma.integrationErrorLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({ source: "post-event-email", context: { eventId: 17 }, resolvedAt: expect.any(Date) }),
         });
     });
 
@@ -271,6 +288,7 @@ describe("processPostEventEmails", () => {
             {
                 id: 14,
                 name: "Lead Has No Email Event",
+                endAt: new Date(mockNow.getTime() - 2 * 60 * 60 * 1000),
                 program: { leadMentorId: 101, volunteers: [] },
                 rsvps: [],
                 visits: []

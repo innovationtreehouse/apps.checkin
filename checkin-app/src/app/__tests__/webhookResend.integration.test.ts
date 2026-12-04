@@ -7,6 +7,7 @@
  *   - email.bounced / email.complained flag the matching Person
  *   - email.delivered leaves the flag: only correcting the address or clearing it on System Status does
  *   - a send to a flagged address is skipped
+ *   - a bounce flags only the exact address when another shares its canonical form
  *   - a bounce for an address with no matching Person no-ops cleanly (200)
  *   - email.delivery_delayed logs only — never sets the flag
  *   - rate limiting precedes signature verification (mirrors webhookShopify's ordering test)
@@ -127,6 +128,21 @@ describe('POST /api/webhooks/resend', () => {
         const delivery = await deliverEmail(email.toUpperCase(), 'Checked in', '<p>hi</p>');
 
         expect(delivery.outcome).toBe('undeliverable');
+    });
+
+    it('flags only the person mailed when another address shares its canonical form', async () => {
+        const tagged = await prisma.person.create({
+            data: { name: `Resend Tagged ${TAG}`, email: `bounce-${TAG}+kid@example.com`, householdId },
+        });
+        try {
+            await prisma.person.update({ where: { id: personId }, data: { emailUndeliverableAt: null } });
+            await POST(webhookReq(resendEvent('email.bounced', `bounce-${TAG}+kid@example.com`)));
+
+            expect((await prisma.person.findUniqueOrThrow({ where: { id: tagged.id } })).emailUndeliverableAt).not.toBeNull();
+            expect((await prisma.person.findUniqueOrThrow({ where: { id: personId } })).emailUndeliverableAt).toBeNull();
+        } finally {
+            await prisma.person.deleteMany({ where: { id: tagged.id } });
+        }
     });
 
     it('acknowledges (200) but does not throw when a bounce has no matching Person', async () => {
