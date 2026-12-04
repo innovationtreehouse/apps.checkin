@@ -337,6 +337,10 @@ export const OPT_OUT_PENDING_ROUTE = new Set<string>([
     // moved stock on, not a viewer's place in it.
     'RefundRestockSettlement',
     'TestOrderStockReturn',
+    // Queued ahead of the Google Groups sync schema (#3896). Board/ops sync state and a
+    // program's external contacts are read only by staff routes, never a self view.
+    'ListSyncState',
+    'ProgramExternalContact',
 ]);
 
 /**
