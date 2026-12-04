@@ -129,7 +129,7 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
         const counts = await Promise.race([
             prisma.program.findMany({
                 where: { id: { in: staticRows.map((prg) => prg.id) } },
-                select: { id: true, _count: { select: CATALOG_COUNTS } },
+                select: { id: true, _count: { select: { participants: { where: ENROLLED_PARTICIPANT }, volunteers: true, events: true } } },
             }).catch(() => null),
             new Promise<null>((resolve) => { const t = setTimeout(() => resolve(null), 2_500); t.unref?.(); }),
         ]);
@@ -143,12 +143,10 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
     const rows = await prisma.program.findMany({
         where,
         orderBy: { startAt: 'asc' },
-        select: { ...PUBLIC_PROGRAM_SELECT, _count: { select: CATALOG_COUNTS } },
+        select: { ...PUBLIC_PROGRAM_SELECT, _count: { select: { participants: { where: ENROLLED_PARTICIPANT }, volunteers: true, events: true } } },
     });
     return rows.map((prg) => withClosedBy(prg, today));
 }
-
-const CATALOG_COUNTS = { participants: { where: ENROLLED_PARTICIPANT }, volunteers: true, events: true } as const;
 
 // saleEndedAt is internal-tier and not selected; the off-sale date alone decides, as the claim route does until the sweep runs.
 function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], 'saleEndedAt'> & { _count?: { participants: number } }>(prg: P, today: Date) {
