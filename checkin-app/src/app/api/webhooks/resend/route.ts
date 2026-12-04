@@ -69,14 +69,14 @@ async function findPersonIdsByEmail(address: string): Promise<number[]> {
 /**
  * POST /api/webhooks/resend — Resend email-deliverability events.
  *
- *   email.bounced / email.complained → stamp Person.emailUndeliverableAt (flag).
- *   email.delivered                  → clear it (self-healing: the address works again).
+ *   email.bounced / email.complained → stamp Person.emailUndeliverableAt (flag). Nothing is sent to
+ *                                      the address until it is corrected or the flag is cleared from
+ *                                      System Status (lib/emailUndeliverable.ts); a delivery report
+ *                                      never clears it, since it can arrive for an earlier send.
  *   email.delivery_delayed           → log only, no flag (a delay isn't a broken address).
  *   anything else                    → acknowledged and ignored, so Resend stops retrying.
  *
- * An address with no matching Person no-ops cleanly (still 200s). Setting/
- * clearing the same flag more than once is harmless — idempotent by design, no
- * dedupe bookkeeping needed.
+ * An address with no matching Person no-ops cleanly (still 200s). A repeat report re-stamps the flag.
  */
 export const POST = withWebhook({ provider: "resend", verify: verifyResendSignature }, async (_req, event: ResendWebhookEvent) => {
     const addresses = toAddresses(event.data);
@@ -88,14 +88,6 @@ export const POST = withWebhook({ provider: "resend", verify: verifyResendSignat
                 const ids = await findPersonIdsByEmail(address);
                 if (ids.length === 0) continue;
                 await prisma.person.updateMany({ where: { id: { in: ids } }, data: { emailUndeliverableAt: new Date() } });
-            }
-            return NextResponse.json({ ok: true });
-        }
-        case "email.delivered": {
-            for (const address of addresses) {
-                const ids = await findPersonIdsByEmail(address);
-                if (ids.length === 0) continue;
-                await prisma.person.updateMany({ where: { id: { in: ids } }, data: { emailUndeliverableAt: null } });
             }
             return NextResponse.json({ ok: true });
         }

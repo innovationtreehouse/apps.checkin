@@ -220,7 +220,7 @@ _For each loop: does the whole thing close, and can staff SEE/FIX it? These over
 ### B4. Comms / mailing-list loop  [CM]  — validated V6
 - ❌ **Entire mailing-list loop absent at all 3 levels** (no write/viewer/review) — but now **IN-DESIGN**: `docs/in-design/MEMBERSHIP_SYNC.md` v3 (#3685), gated on program rollover (`P25`), covers the engine (`CM1`), coverage-drop detection (`CM2` rescoped — warn-only, no auto re-add), ghost detection (`CM3`), boundary cleanup (`CM4` dropped: absorbed into `CM1`). Under-13 on lists: decided 13+ for now (SYNC-1). Was the weakest column; now the best-designed unbuilt one.
 - Oversight/breakage:
-  - ✅ **email deliverability/bounce (`CM7`, #928)**: Svix-verified Resend webhook stamps/clears `Person.emailUndeliverableAt` (self-healing); household broken-email badge; nav red-pill count. Gap: no proactive "fix this address" worklist; no per-message bounce history
+  - ✅ **email deliverability/bounce (`CM7`, #928)**: Svix-verified Resend webhook stamps `Person.emailUndeliverableAt`; nothing is sent to a flagged address until it is corrected or the flag is cleared from the System Status Problems list, which lists each one; household broken-email badge; nav red-pill count. Gap: no per-message bounce history
   - ✅ **email send-failure queue** — `IntegrationErrorLog` → **Link Status** panel with mark-resolved/reopen (the one mature exception-review surface)
   - ❌ **event-cancel notifies registrants (`CM11`) — silent data loss**: cancel txn `deleteMany` RSVPs + deletes event, **no email** (#472)
   - ❌ staleness auto-notification (`PL14` parked #958) — only a login-time in-app `RenewalBanner`; no nudge cron, no board digest
