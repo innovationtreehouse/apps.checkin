@@ -7,7 +7,7 @@ import { emailList } from "@/lib/emailRecipients";
 import { dismissOutboxEmail, OUTBOX_LIBRARY, outboxStuckItems, retryOutboxEmail } from "@/lib/emailOutbox";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { unreadLine } from "@/lib/problemsLines";
+import { shopifyReadErrorText, unreadLine } from "@/lib/problemsLines";
 import { currentPostingWarnings } from "@/lib/finance/postingRuns";
 import { checkEmailStuckItems, retryCheckEmail } from "@/lib/membership/positionCheck";
 import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
@@ -166,14 +166,6 @@ const HOUR_MS = 60 * 60 * 1000;
 
 /** Where the system status page shows the Shopify reader's diagnostics, with its latest run's full error. */
 export const SHOPIFY_READER_DIAGNOSTICS_HREF = "/system-status/health#shopify-reader";
-/** The most of s-read's error text a Problems line carries; Diagnostics shows all of it. */
-export const SHOPIFY_READ_ERROR_MAX_CHARS = 300;
-
-/** s-read's error text, cut to SHOPIFY_READ_ERROR_MAX_CHARS. */
-function readerErrorText(error: string): string {
-    return error.length > SHOPIFY_READ_ERROR_MAX_CHARS ? `${error.slice(0, SHOPIFY_READ_ERROR_MAX_CHARS)}…` : error;
-}
-
 /**
  * The Shopify reader's line: its latest scheduled read failed or was cut off, which
  * links to its diagnostics; or none has completed recently or ever, which links to
@@ -187,7 +179,7 @@ async function shopifyReaderNotices(now: Date): Promise<Notice[]> {
     const { latestStatus, latestError, lastCompletedAt } = state;
     if (latestStatus === "FAILED" || latestStatus === "ABANDONED") {
         const what = latestStatus === "FAILED" ? "Shopify daily read failed" : "Shopify daily read was cut off before it finished";
-        return [{ text: latestError ? `${what}: ${readerErrorText(latestError)}` : what, href: SHOPIFY_READER_DIAGNOSTICS_HREF }];
+        return [{ text: latestError ? `${what}: ${shopifyReadErrorText(latestError)}` : what, href: SHOPIFY_READER_DIAGNOSTICS_HREF }];
     }
     if (!lastCompletedAt) return line("Shopify store copy has never been read");
     const age = now.getTime() - lastCompletedAt.getTime();
