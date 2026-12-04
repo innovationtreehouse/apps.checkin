@@ -114,6 +114,8 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
             }
             updateData.emailVerified = null;
             updateData.googleId = null;
+            // A corrected address is sent to again.
+            updateData.emailUndeliverableAt = null;
         }
 
         // A new address gets its own first sign-in, and a youth stays where they were added:

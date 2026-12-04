@@ -60,7 +60,7 @@ Status: **ALL 7 chips folded (V1–V7).** Every step tagged vs live code at base
 3. ✅ Set capacity/fee/dates (create form + PATCH; `Program.orgMemberPriceCents`/`nonOrgMemberPriceCents`)
 4. ⛔ Assign keyholder per event (manual by design)
 5. ✅ Assign 2nd volunteer (`ProgramVolunteer` join) — recruitment/comms itself is AT domain
-6. 🟡 Enrollment mgmt — lead can **remove** ✅, **cannot add** (`"Program leads cannot manually add participants"`, by design; only self/household-lead/board/sysadmin)
+6. ✅ Enrollment mgmt — lead can **remove**, and **reserve** a place the family then confirms (`docs/architecture/PROGRAM_ROLLOVER.md`); only self/household-lead/board/sysadmin complete an enrollment
 7. 🟡 Attendance **inbox** ✅ (`programs-i-lead/attendance`, bare `/programs-i-lead` lands here) — full **roster+contact+CSV** read surface ❌ (`P20`, parked PR #964)
 8. 🟡 Volunteer hours = residual present-but-not-enrolled, **not** derived from `VolunteerDesignation` (`AT4`); no leader hour surface
 9. ❓ Approve expenses (household-COI flag) — finance domain, deferred to V5
@@ -75,7 +75,7 @@ _Extraction adds (2026-07-22):_
 17. ❌ "Requires waiver" enrollment gate (`P28`)
 18. ❌ Budget-vs-actual per-program view (`FE8`)
 19. ❌ Publish to public Google Calendar w/ cancellation/move display rules (`P14`)
-20. 🟡 Team year-over-year rollover — auto-carryover + first-dibs window + board reprices (`P25`, being built)
+20. ✅ Team year-over-year rollover — leader carries over the previous run, families confirm by a shared deadline, board prices the next run (`docs/architecture/PROGRAM_ROLLOVER.md`)
 
 ### A5. Volunteer  [bucket AT]  — validated V3
 1. 🟡 Designated (`VolunteerDesignation` model exists but **not consulted for hours**)
@@ -218,9 +218,9 @@ _For each loop: does the whole thing close, and can staff SEE/FIX it? These over
   - ✅ hygiene: synthetic (SYSTEM) visits excluded from building-hours, so lead "mark present" doesn't inflate measured hours
 
 ### B4. Comms / mailing-list loop  [CM]  — validated V6
-- ❌ **Entire mailing-list loop absent at all 3 levels** (no write/viewer/review) — but now **IN-DESIGN**: `docs/in-design/MEMBERSHIP_SYNC.md` v3 (#3685), gated on program rollover (`P25`), covers the engine (`CM1`), coverage-drop detection (`CM2` rescoped — warn-only, no auto re-add), ghost detection (`CM3`), boundary cleanup (`CM4` dropped: absorbed into `CM1`). Under-13 on lists: decided 13+ for now (SYNC-1). Was the weakest column; now the best-designed unbuilt one.
+- ❌ **Entire mailing-list loop absent at all 3 levels** (no write/viewer/review) — but now **IN-DESIGN**: `docs/in-design/MEMBERSHIP_SYNC.md` v3 (#3685), covers the engine (`CM1`), coverage-drop detection (`CM2` rescoped — warn-only, no auto re-add), ghost detection (`CM3`), boundary cleanup (`CM4` dropped: absorbed into `CM1`). Under-13 on lists: decided 13+ for now (SYNC-1). Was the weakest column; now the best-designed unbuilt one.
 - Oversight/breakage:
-  - ✅ **email deliverability/bounce (`CM7`, #928)**: Svix-verified Resend webhook stamps/clears `Person.emailUndeliverableAt` (self-healing); household broken-email badge; nav red-pill count. Gap: no proactive "fix this address" worklist; no per-message bounce history
+  - ✅ **email deliverability/bounce (`CM7`, #928)**: Svix-verified Resend webhook stamps `Person.emailUndeliverableAt`; nothing is sent to a flagged address until it is corrected or the flag is cleared from the System Status Problems list, which lists each one; household broken-email badge; nav red-pill count. Gap: no per-message bounce history
   - ✅ **email send-failure queue** — `IntegrationErrorLog` → **Link Status** panel with mark-resolved/reopen (the one mature exception-review surface)
   - ❌ **event-cancel notifies registrants (`CM11`) — silent data loss**: cancel txn `deleteMany` RSVPs + deletes event, **no email** (#472)
   - ❌ staleness auto-notification (`PL14` parked #958) — only a login-time in-app `RenewalBanner`; no nudge cron, no board digest

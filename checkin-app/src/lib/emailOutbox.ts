@@ -46,6 +46,11 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "board.programAgeMisfit": "Program-age-misfit email",
     "board.youthHouseholdLead": "Under-18-lead email",
     "board.notRenewing": "Not-renewing email",
+    "program.reservation.changes": "Reservation-changes email",
+    "program.reservation.reminder": "Reservation reminder",
+    "program.reservation.released": "Reservation-released email",
+    "program.reservation.releasedSummary": "Released-reservations summary",
+    "program.ongoingNoNextRun": "Ongoing-run-without-next-run email",
     "receipt.rejected": "Receipt-rejected email",
     "expense.lineRejected": "Expense-line-rejected email",
     "expense.reimbursementComplete": "Reimbursement-complete email",
@@ -63,6 +68,26 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "trustedAdult.expired": "Trusted-adult expired email",
     "outreach.opening": "Renewal-opening outreach email",
     "outreach.reminder": "Renewal-reminder outreach email",
+    "participant.pendingWarning.day1": "Unpaid-place day-1 warning",
+    "participant.pendingWarning.day3": "Unpaid-place day-3 warning",
+    "participant.pendingWarning.day6": "Unpaid-place day-6 warning",
+    "scholarship.membershipReview": "Membership payment-plan request email",
+    "scholarship.programReview": "Program payment-plan request email",
+    "scholarship.ackMembership": "Payment-plan request acknowledgement",
+    "scholarship.ackProgram": "Payment-plan request acknowledgement",
+    "scholarship.ackProgramHoldFailed": "Payment-plan request acknowledgement",
+    "shopify.error": "Shopify store-write failure alert",
+    "lifecycle.driftDigest": "Lifecycle drift digest",
+    "finance.receiptMailCeiling": "Mailed-receipt hold ceiling alert",
+    "finance.receiptMailAgeing": "Mailed-receipt ageing alert",
+    "finance.expensePaymentAccount": "Expense payment-account alert",
+    "finance.expenseSweepIncomplete": "Expense orphan-check alert",
+    "finance.donationDepositHandOver": "Donation deposit hand-over alert",
+    "finance.inKindSweepIncomplete": "In-kind orphan-check alert",
+    "finance.incomePostCap": "Income posting-cap alert",
+    "finance.incomeBucketUnusable": "Income bucket alert",
+    "finance.incomeSweepIncomplete": "Income orphan-check alert",
+    "finance.bucketClassUnusable": "Budget bucket Class alert",
 };
 
 const label = (key: TemplateKey): string => LABELS[key] ?? `"${key}" email`;
@@ -132,7 +157,12 @@ export async function enqueueToHouseholdLeads<K extends TemplateKey>(db: DbClien
         householdLeadAddresses(householdId, db),
         db.household.findUnique({ where: { id: householdId }, select: { name: true } }),
     ]);
-    const about = `${label(key)} to the ${household?.name ?? `#${householdId}`} household leads`;
+    return enqueueToEach(db, addresses, key, ctx, `the ${household?.name ?? `#${householdId}`} household leads`);
+}
+
+/** Writes the email `key` once per address through `db`; `whom` follows its name on the Problems list. */
+export async function enqueueToEach<K extends TemplateKey>(db: DbClient, addresses: readonly string[], key: K, ctx: TemplateCtx<K>, whom: string): Promise<number[]> {
+    const about = `${label(key)} to ${whom}`;
     const ids: number[] = [];
     for (const to of addresses) ids.push(await enqueueTemplated(db, key, to, ctx, about));
     return ids;
@@ -157,6 +187,7 @@ async function record(id: number, row: Row, claim: Date, delivery: Delivery): Pr
         case "body_mismatch":
             logger.error(`[email outbox] Resend refused row ${id}: its idempotency key was reused with a different body`);
         // falls through: the row is stuck as failed
+        case "undeliverable":
         case "failed":
             await prisma.emailOutbox.updateMany({
                 where: { id, claimedAt: claim },
@@ -277,6 +308,15 @@ export async function outboxStatesByKey(keys: readonly string[], now = new Date(
         states.set(r.idempotencyKey, state);
     }
     return states;
+}
+
+/**
+ * Writes the alert `key` to a role list and sends it. It resolves once the row is written, so the
+ * caller may record the alert as raised: from then a failed send is the outbox's stuck item.
+ * Rejects only when the row could not be written.
+ */
+export async function postToList<K extends TemplateKey>(list: EmailList, key: K, ctx: TemplateCtx<K>): Promise<void> {
+    await deliverOutbox([await enqueueToList(prisma, list, key, ctx)]);
 }
 
 /** Writes the email `key` to a role list and sends it. Never rejects. */

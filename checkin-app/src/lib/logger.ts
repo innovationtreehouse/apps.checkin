@@ -46,9 +46,27 @@ export async function logBackendError(error: unknown, route?: string, context?: 
     }
 }
 
+/** The Link Status sources a failed email is logged under. */
+export const EMAIL_FAILURE_SOURCES = ["email", "post-event-email"] as const;
+
+/**
+ * Deletes Link Status rows older than 90 days, except a failed email no person has marked
+ * resolved: that stays until someone deals with it.
+ */
+export async function purgeOldIntegrationErrors(now = new Date()): Promise<void> {
+    const ninetyDaysAgo = new Date(now);
+    ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
+    await prisma.integrationErrorLog.deleteMany({
+        where: {
+            timestamp: { lt: ninetyDaysAgo },
+            NOT: { source: { in: [...EMAIL_FAILURE_SOURCES] }, resolvedAt: null },
+        },
+    });
+}
+
 /**
  * Persists an external-integration / link failure (Shopify, etc.) for the
- * System Status > Link Status tab, then purges rows older than 90 days.
+ * System Status > Link Status tab, then purges old rows (purgeOldIntegrationErrors).
  *
  * @param source Short integration label, e.g. "shopify" or "shopify-webhook"
  * @param error  Error object or string
@@ -66,12 +84,8 @@ export async function logIntegrationError(source: string, error: unknown, contex
             },
         });
 
-        // 90-day TTL purge. ponytail: cheap to run on each (rare) write; no cron needed.
-        const ninetyDaysAgo = new Date();
-        ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
-        await prisma.integrationErrorLog.deleteMany({
-            where: { timestamp: { lt: ninetyDaysAgo } },
-        });
+        // ponytail: cheap to run on each (rare) write; no cron needed.
+        await purgeOldIntegrationErrors();
     } catch (loggingError) {
         console.error("Failed to log integration error to database:", loggingError);
         console.error("Original error:", error);

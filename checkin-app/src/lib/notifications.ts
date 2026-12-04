@@ -6,6 +6,7 @@ import { resolveDisplayTimezone } from "./appSettings";
 import { sourceLine, type VisitSource } from "./email-templates/base";
 import { sendTemplated } from "./email-templates/send";
 import { config } from "./config";
+import { logIntegrationError } from "./logger";
 import {
     ACTIVE_ORG_MEMBER_PERSON_WHERE,
     isActiveOrgMemberThrough,
@@ -126,7 +127,8 @@ export async function notifyNewProgramAnnounced(
 }
 
 /**
- * Send check-in/out notifications based on user & household preferences.
+ * Send check-in/out notifications based on user & household preferences. A lookup that fails
+ * before the send is logged as a failed email on System Status > Link Status; the email is not retried.
  * 
  * Handles two notification settings:
  * - emailCheckinReceipts: send to the participant themselves
@@ -222,5 +224,8 @@ export async function sendCheckinNotifications(participantId: number, type: 'che
 
     } catch (error) {
         console.error("Failed to send checkin notifications:", error);
+        const what = type === 'checkin' ? 'Check-in' : 'Check-out';
+        const reason = error instanceof Error ? error.message : String(error);
+        await logIntegrationError('email', `${what} email for person ${participantId} not sent: ${reason}`, { personId: participantId, type });
     }
 }

@@ -13,7 +13,7 @@
  */
 import prisma from "@/lib/prisma";
 import { config } from "@/lib/config";
-import { emailList } from "@/lib/emailRecipients";
+import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
 import { logger, logIntegrationError } from "@/lib/logger";
 import {
     toRow as toEnrollmentRow,
@@ -114,7 +114,7 @@ export type ReconcileSummary = {
     healed: number;
     /** Off-diagram rows in a digest that reached someone. */
     reported: number;
-    /** Off-diagram rows not in any earlier delivered digest. */
+    /** Off-diagram rows not in any earlier digest. */
     newViolations: number;
     /** Heals that threw, plus one if a digest reached nobody. Read by `withCron`. */
     failed: number;
@@ -208,17 +208,18 @@ const driftLines = (rows: LifecycleViolation[]) =>
 /**
  * Send one digest of the off-diagram rows, split by LifecycleDriftReport into new
  * and still present, and sync that record. A row that leaves the set loses its
- * record, so its return counts as new. A row joins the record only once a digest
- * reached someone, so a digest nobody received leaves it new for the next run.
+ * record, so its return counts as new. The digest is written to the outbox in the
+ * transaction that records its new rows, so a failed send is a stuck item and the
+ * next run reports those rows as still present.
  */
-async function reportDrift(violations: LifecycleViolation[]): Promise<{ newViolations: number; delivered: boolean }> {
+async function reportDrift(violations: LifecycleViolation[]): Promise<{ newViolations: number; written: boolean }> {
     const known = await prisma.lifecycleDriftReport.findMany({ select: { id: true, model: true, key: true, invariant: true } });
     const knownIdentities = new Set(known.map(driftIdentity));
     const currentIdentities = new Set(violations.map(driftIdentity));
 
     const left = known.filter((r) => !currentIdentities.has(driftIdentity(r))).map((r) => r.id);
     if (left.length > 0) await prisma.lifecycleDriftReport.deleteMany({ where: { id: { in: left } } });
-    if (violations.length === 0) return { newViolations: 0, delivered: true };
+    if (violations.length === 0) return { newViolations: 0, written: true };
 
     const fresh = violations.filter((v) => !knownIdentities.has(driftIdentity(v)));
     const stillPresent = violations.filter((v) => knownIdentities.has(driftIdentity(v)));
@@ -226,20 +227,29 @@ async function reportDrift(violations: LifecycleViolation[]): Promise<{ newViola
     if (fresh.length > 0) {
         await logIntegrationError(DRIFT_SOURCE, `${fresh.length} new off-diagram lifecycle row(s)`, { rows: fresh });
     }
-    const delivered = await emailList("sysadmin", "lifecycle.driftDigest", {
-        newCount: String(fresh.length),
-        stillPresentCount: String(stillPresent.length),
-        newList: driftLines(fresh),
-        stillPresentList: driftLines(stillPresent),
-        actionLink: `${config.baseUrl()}/system-status/lifecycle`,
-    });
-    if (delivered && fresh.length > 0) {
-        await prisma.lifecycleDriftReport.createMany({
-            data: fresh.map(({ model, key, invariant }) => ({ model, key, invariant })),
-            skipDuplicates: true,
+    let digest: number;
+    try {
+        digest = await prisma.$transaction(async (tx) => {
+            if (fresh.length > 0) {
+                await tx.lifecycleDriftReport.createMany({
+                    data: fresh.map(({ model, key, invariant }) => ({ model, key, invariant })),
+                    skipDuplicates: true,
+                });
+            }
+            return enqueueToList(tx, "sysadmin", "lifecycle.driftDigest", {
+                newCount: String(fresh.length),
+                stillPresentCount: String(stillPresent.length),
+                newList: driftLines(fresh),
+                stillPresentList: driftLines(stillPresent),
+                actionLink: `${config.baseUrl()}/system-status/lifecycle`,
+            });
         });
+    } catch (error) {
+        logger.error("[lifecycle-reconcile] drift digest could not be written:", error);
+        return { newViolations: fresh.length, written: false };
     }
-    return { newViolations: fresh.length, delivered };
+    await deliverOutbox([digest]);
+    return { newViolations: fresh.length, written: true };
 }
 
 /**
@@ -252,14 +262,14 @@ export async function runLifecycleReconcile(): Promise<ReconcileSummary> {
     const { healed, failed: healFailures } = await healEnrollmentI1();
 
     const { violations, scanned } = await scanLifecycleViolations();
-    const { newViolations, delivered } = await reportDrift(violations);
+    const { newViolations, written } = await reportDrift(violations);
 
     return {
         scanned,
         violations: healed + violations.length,
         healed,
-        reported: delivered ? violations.length : 0,
+        reported: written ? violations.length : 0,
         newViolations,
-        failed: healFailures + (delivered ? 0 : 1),
+        failed: healFailures + (written ? 0 : 1),
     };
 }

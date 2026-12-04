@@ -28,8 +28,9 @@ const listQuickBooksAccounts = jest.fn();
 jest.mock("@/lib/finance/booksMap", () => ({ listQuickBooksAccounts: () => listQuickBooksAccounts() }));
 const listQuickBooksClasses = jest.fn();
 jest.mock("@/lib/finance/budgetOwners", () => ({ listQuickBooksClasses: () => listQuickBooksClasses() }));
-const emailAlert = jest.fn().mockResolvedValue(true);
-jest.mock("@/lib/emailRecipients", () => ({ emailAlert }));
+const postToList = jest.fn().mockResolvedValue(undefined);
+const emailListDecision = jest.fn().mockResolvedValue(undefined);
+jest.mock("@/lib/emailOutbox", () => ({ postToList, emailListDecision }));
 
 async function config(): Promise<IncomeConfig> {
   await jest.isolateModulesAsync(async () => {
@@ -159,13 +160,20 @@ describe("income QuickBooks account list binding", () => {
 });
 
 describe("income alerts", () => {
-  it("sends each alert to the alert address", async () => {
+  it("writes each alert to the finance list through the outbox", async () => {
     const { alerts } = await config();
     await alerts!.postCapReached({ orgId: "org", cap: "count", created: 5, createdCents: 500, remaining: 2 });
-    await alerts!.bucketUnusable({ orgId: "org", budgetOwnerId: 3, bucketName: null, issue: "archived", itemCount: 4 });
+    await expect(alerts!.bucketUnusable({ orgId: "org", budgetOwnerId: 3, bucketName: null, issue: "archived", itemCount: 4 })).resolves.toBe(true);
     await alerts!.sweepIncomplete({ orgId: "org", since: new Date("2026-10-01T08:00:00Z") });
-    expect(emailAlert.mock.calls.map((c) => c[0])).toEqual(["finance.incomePostCap", "finance.incomeBucketUnusable", "finance.incomeSweepIncomplete"]);
-    expect(emailAlert.mock.calls[1][1]).toMatchObject({ bucketName: "#3", itemCount: "4" });
-    expect(emailAlert.mock.calls[2][1].since).toBe("2026-10-01");
+    expect(emailListDecision.mock.calls.map((c) => c.slice(0, 2))).toEqual([["finance", "finance.incomePostCap"], ["finance", "finance.incomeSweepIncomplete"]]);
+    expect(emailListDecision.mock.calls[1][2].since).toBe("2026-10-01");
+    expect(postToList.mock.calls[0].slice(0, 2)).toEqual(["finance", "finance.incomeBucketUnusable"]);
+    expect(postToList.mock.calls[0][2]).toMatchObject({ bucketName: "#3", itemCount: "4" });
+  });
+
+  it("rejects the bucket alert when it could not be written, so the next run alerts again", async () => {
+    const { alerts } = await config();
+    postToList.mockRejectedValueOnce(new Error("db down"));
+    await expect(alerts!.bucketUnusable({ orgId: "org", budgetOwnerId: 3, bucketName: "Bikes", issue: "archived", itemCount: 1 })).rejects.toThrow("db down");
   });
 });

@@ -6,7 +6,7 @@
  */
 import type { Program } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
-import { confirmReservation, declineReservation, reservePlaces, unreservePlace } from '@/lib/programs/reservations';
+import { confirmReservation, declineReservation, releaseAtDeadline, reservePlaces, unreservePlace } from '@/lib/programs/reservations';
 import { REMINDERS_FIRST } from '@/lib/programs/reservationRules';
 import { deleteAndReleaseHold, ProgramCapacityError } from '@/lib/program/capacity';
 import { isMembershipFeeSettledThrough } from '@/lib/orgMembership';
@@ -178,5 +178,25 @@ describe('unreserving', () => {
         await unreservePlace(run.id, KID.id, LEAD.id);
         expect((deleteAndReleaseHold as jest.Mock).mock.calls[0][3]).toBe('RESERVED');
         expect(tx.reservationNotice.create).toHaveBeenCalledWith({ data: { personId: KID.id, programId: run.id, kind: 'RELEASED' } });
+    });
+});
+
+describe('releasing at the deadline', () => {
+    it('removes only a RESERVED row on a run still past its deadline, filed as the nightly run, with the caller\'s writes and no notice', async () => {
+        (deleteAndReleaseHold as jest.Mock).mockImplementationOnce(async (_p, _person, _run, _only, { audit }) => {
+            await audit(tx, { programId: run.id, personId: KID.id, status: 'RESERVED' });
+            return { released: false, shopifyOk: true };
+        });
+        const alsoInTx = jest.fn().mockResolvedValue(undefined);
+        await releaseAtDeadline(run, KID.id, TODAY, alsoInTx);
+        expect((deleteAndReleaseHold as jest.Mock).mock.calls[0][3]).toEqual({ status: 'RESERVED', program: { confirmationDeadline: { lt: TODAY } } });
+        expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ actorSystem: 'cron:nightly', action: 'DELETE' }) });
+        expect(alsoInTx).toHaveBeenCalledWith(tx);
+        expect(tx.reservationNotice.create).not.toHaveBeenCalled();
+    });
+
+    it('releases nothing once the row no longer matches, a moved deadline included', async () => {
+        (deleteAndReleaseHold as jest.Mock).mockRejectedValueOnce(Object.assign(new Error('not found'), { code: 'P2025' }));
+        await expect(releaseAtDeadline(run, KID.id, TODAY, jest.fn())).rejects.toMatchObject({ status: 404 });
     });
 });

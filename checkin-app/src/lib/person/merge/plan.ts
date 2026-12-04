@@ -19,7 +19,8 @@ export const IDENTITY_CHOICE_KEY = 'identity';
 const VALID_CHOICE_KEYS: readonly string[] = [...CONFLICT_FIELDS, IDENTITY_CHOICE_KEY];
 
 /** The Person fields the keeper-update decisions read. */
-export type MergeFields = Pick<Person, "name" | "phone" | "dateOfBirth" | "image" | "email" | "googleId" | "emailVerified" | "lastBackgroundCheck" | "lastWaiverSign">;
+export type MergeFields = Pick<Person, "name" | "phone" | "dateOfBirth" | "image" | "email" | "googleId" | "emailVerified" | "lastBackgroundCheck" | "lastWaiverSign">
+    & Partial<Pick<Person, "emailUndeliverableAt">>;
 export type FieldChoices = Partial<Record<string, 'keep' | 'merge'>>;
 export type Collision = { type: string; message: string };
 export type MergeRefusal = { status: 400 | 403 | 404 | 409; error: string; collisions?: Collision[] };
@@ -173,6 +174,8 @@ export function resolveKeeperUpdate(keep: MergeFields, merge: MergeFields, choic
         data.email = merge.email;
         data.googleId = merge.googleId;
         data.emailVerified = merge.emailVerified;
+        // The address keeps its bounce flag.
+        data.emailUndeliverableAt = merge.emailUndeliverableAt ?? null;
     }
     // Only-keeper-has-identity (or 'keep' choice, or neither side) -> no write:
     // the keeper's address stands.

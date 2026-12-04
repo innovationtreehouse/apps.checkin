@@ -4,12 +4,14 @@
 /**
  * Integration test for the Board's free-time concern on GET /api/membership-audit/compliance:
  * adults in member households who aren't a lead and checked in outside any program this membership
- * year with no agreement signed this year and none open.
+ * year with no agreement signed this year and none open. The list is read once through
+ * the route; the empty-policy case calls the library.
  */
 
 import { GET } from '@/app/api/membership-audit/compliance/route';
 import { membershipYearAt, UNSTAMPED_AGREEMENT_YEAR } from '@/lib/membership/personAgreementTriggers';
 import { orgToday } from '@/lib/appSettings';
+import { complianceReport } from '@/lib/membership/compliance/report';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
@@ -165,8 +167,8 @@ describe('GET /api/membership-audit/compliance — free-time check-ins with no a
 
     it('is empty with no membership-year boundary, as the yearly pass does nothing then', async () => {
         await prisma.boardSettings.update({ where: { id: 1 }, data: { orgMembershipYearBoundary: null } });
-        const body = await (await get()).json();
+        const report = await complianceReport(prisma, { today: await orgToday(NOW), bgClearedSince: null });
         await prisma.boardSettings.update({ where: { id: 1 }, data: { orgMembershipYearBoundary: BOUNDARY_SEED } });
-        expect(body.peopleFreeTimeWithoutAgreement).toEqual([]);
+        expect(report.peopleFreeTimeWithoutAgreement).toEqual([]);
     });
 });

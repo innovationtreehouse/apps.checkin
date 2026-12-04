@@ -8,11 +8,22 @@ import { runPersonAgreementSweep } from '@/lib/membership/personAgreementTrigger
 import { sendProblemsDigest } from '@/lib/problems';
 import { checkAgreementFiles } from '@/lib/membership/agreementFileCheck';
 import { inRun, newRun } from '@/lib/finishRun';
+import {
+    releaseExpiredReservations,
+    remindOngoingWithoutNextRun,
+    sendReservationReminders,
+    sendReservationSummaries,
+} from '@/lib/programs/reservationSweep';
 import { GET } from '../route';
 
 jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: jest.fn() } }));
 
 jest.mock('@/lib/cronAuth', () => ({ withCron: (handler: () => unknown) => handler }));
+jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn().mockResolvedValue(new Date('2026-01-01T00:00:00Z')) }));
+jest.mock('@/lib/programs/reservationSweep', () => {
+    const none = () => jest.fn().mockResolvedValue({ sent: 0, failed: 0 });
+    return { sendReservationSummaries: none(), sendReservationReminders: none(), releaseExpiredReservations: none(), remindOngoingWithoutNextRun: none() };
+});
 jest.mock('@/lib/emailOutbox', () => ({ sweepEmailOutbox: jest.fn().mockResolvedValue({ unconfirmed: 0, sent: 0, failed: 0 }) }));
 jest.mock('@/lib/attendance/nightlyClose', () => ({ duringNightlyRun: (run: () => unknown) => run() }));
 jest.mock('@/lib/attendance/close', () => ({ executePendingCloses: jest.fn(), logCloseDepartures: jest.fn() }));
@@ -92,5 +103,20 @@ describe('nightly cron failures', () => {
 
         expect(await res.json()).toMatchObject({ failed: 1, agreementFiles: null });
         expect(sendProblemsDigest).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends the reservation summary before the release, and a step that throws leaves the rest to run', async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(sendReservationReminders).mockRejectedValueOnce(new Error('reminders failed'));
+        jest.mocked(releaseExpiredReservations).mockResolvedValueOnce({ sent: 2, failed: 1, released: 3 });
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        const res = await GET(new Request('http://localhost/api/cron/nightly'));
+
+        const order = (fn: jest.Mock) => fn.mock.invocationCallOrder.at(-1) ?? 0;
+        expect(order(jest.mocked(sendReservationSummaries))).toBeLessThan(order(jest.mocked(releaseExpiredReservations)));
+        expect(remindOngoingWithoutNextRun).toHaveBeenCalled();
+        expect(await res.json()).toMatchObject({ failed: 2, reservations: { failed: 2, released: { released: 3 } } });
     });
 });

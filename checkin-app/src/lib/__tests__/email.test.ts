@@ -20,14 +20,54 @@ jest.mock('../emailIdentity', () => ({
 jest.mock('../logger', () => ({
     logIntegrationError: (...args: unknown[]) => mockLogIntegrationError(...args),
 }));
+const mockFindFlagged = jest.fn().mockResolvedValue(null);
+jest.mock('../prisma', () => ({
+    __esModule: true,
+    default: { person: { findFirst: (...args: unknown[]) => mockFindFlagged(...args) } },
+}));
 
 import { sendEmail } from '../email';
+import { deliverEmail } from '../emailTransport';
 import { createSendGate, maskRecipient, runPaced } from '../email';
 
 // process.env.NODE_ENV is typed read-only; tests need to vary it at runtime
 const setNodeEnv = (value: string | undefined) => {
     Object.defineProperty(process.env, 'NODE_ENV', { value, configurable: true });
 };
+
+describe('a flagged address', () => {
+    beforeEach(() => {
+        mockDevToolsActive = true;
+        mockCapture.mockReset().mockResolvedValue(true);
+        mockLogIntegrationError.mockReset();
+        mockFindFlagged.mockReset();
+        jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        mockFindFlagged.mockReset().mockResolvedValue(null);
+        jest.restoreAllMocks();
+    });
+
+    it('is not sent to, and is not logged as a failure', async () => {
+        mockFindFlagged.mockResolvedValue({ id: 3 });
+
+        const delivery = await deliverEmail(' Gone@Example.org ', 'Checked in', '<p>hi</p>');
+
+        expect(delivery.outcome).toBe('undeliverable');
+        expect(mockFindFlagged).toHaveBeenCalledWith({ where: { email: { in: ['gone@example.org'] }, emailUndeliverableAt: { not: null } }, select: { id: true } });
+        expect(mockCapture).not.toHaveBeenCalled();
+        expect(mockLogIntegrationError).not.toHaveBeenCalled();
+    });
+
+    it('sends anyway when the flag cannot be read', async () => {
+        mockFindFlagged.mockRejectedValue(new Error('db down'));
+        jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+        expect((await deliverEmail('jane@example.org', 'Checked in', '<p>hi</p>')).outcome).toBe('sent');
+        expect(mockCapture).toHaveBeenCalled();
+    });
+});
 
 describe('maskRecipient', () => {
     it('keeps the first character and domain of each address', () => {

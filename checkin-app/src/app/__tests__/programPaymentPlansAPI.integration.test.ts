@@ -11,6 +11,7 @@
  * (an unrelated authenticated user requesting on someone else's enrollment),
  * and the successful state transitions.
  */
+import { sentMail } from '@/test-helpers/sentMail';
 import { GET as PlansGet, POST as PlansPost } from '@/app/api/finance-ops/payment-plans/route';
 import { POST as RefusePost } from '@/app/api/finance-ops/payment-plans/refuse/route';
 import { POST as ManualHoldPost } from '@/app/api/finance-ops/payment-plans/manual-hold/route';
@@ -40,12 +41,10 @@ jest.mock('@/lib/email');
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const mockSession = require('next-auth/next').getServerSession;
-// `@/lib/email`'s real module has no __getSentEmails/__clearSentEmails — those
-// only exist on the manual mock (src/lib/__mocks__/email.ts) that jest.mock
-// above swaps in. jest.requireMock (not a direct import) fetches that swapped
-// instance so this typechecks against the mock's own shape.
-const { __getSentEmails, __clearSentEmails } =
-    jest.requireMock<typeof import('@/lib/__mocks__/email')>('@/lib/email');
+// The manual mock (src/lib/__mocks__/email.ts) records direct sends; the scholarship
+// emails go through the email outbox. `mail` reads both. jest.requireMock fetches the
+// swapped-in mock so this typechecks against its own shape.
+const mail = sentMail(jest.requireMock<typeof import('@/lib/__mocks__/email')>('@/lib/email'));
 
 const TAG = 'payment-plans-test';
 
@@ -142,12 +141,13 @@ describe('Program payment-plan routes', () => {
         householdIds.push(member.householdId);
     });
 
-    beforeEach(() => {
+    beforeEach(async () => {
         jest.clearAllMocks();
-        __clearSentEmails();
+        await mail.clear();
     });
 
     afterAll(async () => {
+        await mail.discard();
         await prisma.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         await prisma.person.deleteMany({
@@ -1198,7 +1198,7 @@ describe('Program payment-plan routes', () => {
             const res = await RequestPost(requestReq({ personId: participant.id }), params(emailProgramId));
             expect(res.status).toBe(200);
 
-            const sent = __getSentEmails();
+            const sent = (await mail.sent());
             const review = sent.filter((e) => e.subject.startsWith('New scholarship / payment-plan request'));
             expect(review.map((e) => e.to).sort()).toEqual(REVIEW_TEAM_EMAILS);
             const ack = sent.filter((e) => e.subject === 'We received your scholarship / payment-plan request');
@@ -1219,7 +1219,7 @@ describe('Program payment-plan routes', () => {
             ]);
             expect([a.status, b.status]).toEqual([200, 200]);
 
-            const sent = __getSentEmails();
+            const sent = (await mail.sent());
             const review = sent.filter((e) => e.subject.startsWith('New scholarship / payment-plan request'));
             expect(review.map((e) => e.to).sort()).toEqual(REVIEW_TEAM_EMAILS);
             const ack = sent.filter((e) => e.subject === 'We received your scholarship / payment-plan request');
@@ -1236,7 +1236,7 @@ describe('Program payment-plan routes', () => {
 
             const res = await RequestPost(requestReq({ personId: participant.id }), params(emailProgramId));
             expect(res.status).toBe(200);
-            expect(__getSentEmails()).toHaveLength(0);
+            expect((await mail.sent())).toHaveLength(0);
         });
 
         it('a refused re-request after denial sends zero emails', async () => {
@@ -1253,7 +1253,7 @@ describe('Program payment-plan routes', () => {
 
             const res = await RequestPost(requestReq({ personId: participant.id }), params(emailProgramId));
             expect(res.status).toBe(409);
-            expect(__getSentEmails()).toHaveLength(0);
+            expect((await mail.sent())).toHaveLength(0);
         });
 
         // User decision: an applicant receives EXACTLY ONE automatic email (the
@@ -1269,14 +1269,14 @@ describe('Program payment-plan routes', () => {
             });
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
-            __clearSentEmails();
+            await mail.clear();
             const res = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
                 body: JSON.stringify({ programId: emailProgramId, personId: participant.id }),
             }));
             expect(res.status).toBe(200);
 
-            expect(__getSentEmails()).toHaveLength(0);
+            expect((await mail.sent())).toHaveLength(0);
         });
 
         it('deny sends no automatic email', async () => {
@@ -1288,11 +1288,11 @@ describe('Program payment-plan routes', () => {
             });
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
-            __clearSentEmails();
+            await mail.clear();
             const res = await RefusePost(refuseReq({ programId: emailProgramId, personId: participant.id }));
             expect(res.status).toBe(200);
 
-            expect(__getSentEmails()).toHaveLength(0);
+            expect((await mail.sent())).toHaveLength(0);
         });
     });
 
@@ -1315,7 +1315,7 @@ describe('Program payment-plan routes', () => {
             const res = await RequestPost(requestReq({ personId: selfId }), params(programId));
             expect(res.status).toBe(200);
 
-            const ack = __getSentEmails().find((e) => e.subject === 'Custom Program ACK Subject');
+            const ack = (await mail.sent()).find((e) => e.subject === 'Custom Program ACK Subject');
             expect(ack).toBeTruthy();
             expect(ack!.html).toContain(`<p>Thanks for applying to ${PROGRAM_NAME}!</p>`);
         });
@@ -1327,7 +1327,7 @@ describe('Program payment-plan routes', () => {
             const res = await RequestPost(requestReq({ personId: otherId }), params(programId));
             expect(res.status).toBe(200);
 
-            const ack = __getSentEmails().find((e) => e.subject === REGISTRY['scholarship.ackProgram'].defaultSubject);
+            const ack = (await mail.sent()).find((e) => e.subject === REGISTRY['scholarship.ackProgram'].defaultSubject);
             expect(ack).toBeTruthy();
             expect(ack!.html).toContain(`request for ${PROGRAM_NAME}. The Scholarship Review Team`);
         });
@@ -1361,10 +1361,10 @@ describe('Program payment-plan routes', () => {
                 const body = await res.json();
                 expect(body.warning).toMatch(/board/i); // the hard-coded operational-incident copy
 
-                const ack = __getSentEmails().find((e) => e.subject === 'Custom Failure Subject');
+                const ack = (await mail.sent()).find((e) => e.subject === 'Custom Failure Subject');
                 expect(ack).toBeTruthy();
                 expect(ack!.html).toContain('<p>Your request is recorded; a board member will finish the seat hold.</p>');
-                expect(__getSentEmails().some((e) => e.html.includes('must NOT appear'))).toBe(false);
+                expect((await mail.sent()).some((e) => e.html.includes('must NOT appear'))).toBe(false);
             } finally {
                 await prisma.programParticipant.deleteMany({ where: { programId: p.id } });
                 await prisma.program.delete({ where: { id: p.id } });

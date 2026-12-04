@@ -2,15 +2,19 @@
  * @jest-environment node
  */
 /**
- * Integration tests for the read-only Membership Compliance dashboard
- * (GET /api/membership-audit/compliance). Asserts each out-of-compliance
- * bucket surfaces with the right reason tag, a fresh ACTIVE household does not,
- * a household is judged at the start of the year its application paid for, and a
- * non-board user is forbidden.
+ * Integration tests for the read-only Membership Compliance dashboard. Asserts each
+ * out-of-compliance bucket surfaces with the right reason tag, a fresh ACTIVE household
+ * does not, a household is judged at the start of the year its application paid for,
+ * and a non-board user is forbidden. The household and disputed-check lists are read
+ * once through GET /api/membership-audit/compliance; the other cases call the library.
  */
 
 import { GET } from '@/app/api/membership-audit/compliance/route';
 import prisma from '@/lib/prisma';
+import { orgToday } from '@/lib/appSettings';
+import { loadCompliancePolicy } from '@/lib/membership/compliance/policy';
+import { peopleOwingCheck } from '@/lib/membership/compliance/people';
+import { complianceReport } from '@/lib/membership/compliance/report';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { membershipYearStart } from '@/lib/programYear';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
@@ -47,7 +51,7 @@ async function makeHousehold(slug: string, lastBackgroundCheck: Date | null) {
     return household.id;
 }
 
-describe('GET /api/membership-audit/compliance', () => {
+describe('membership compliance report', () => {
     let boardId: number;
     let staleId: number;
     let freshId: number;
@@ -149,12 +153,12 @@ describe('GET /api/membership-audit/compliance', () => {
     });
 
     it('covers a household by one lead checked for the year it paid for, and lists neither lead', async () => {
-        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-
-        const { households, peopleNeedingBgCheck } = await (await get()).json();
-        expect(households.some((h: { id: number }) => h.id === paidId)).toBe(false);
-        expect(peopleNeedingBgCheck.some((p: { householdId: number }) => p.householdId === paidId)).toBe(false);
-        expect(peopleNeedingBgCheck.some((p: { personId: number }) => p.personId === secondLeadId)).toBe(false);
+        const today = await orgToday(new Date());
+        const { households } = await complianceReport(prisma, { today, bgClearedSince: null });
+        const { needingCheck } = await peopleOwingCheck(prisma, await loadCompliancePolicy(prisma, today));
+        expect(households.some((h) => h.id === paidId)).toBe(false);
+        expect(needingCheck.some((p) => p.householdId === paidId)).toBe(false);
+        expect(needingCheck.some((p) => p.personId === secondLeadId)).toBe(false);
     });
 
     it('lists a person whose check is disputed under BG_DISPUTED, and nobody undisputed', async () => {

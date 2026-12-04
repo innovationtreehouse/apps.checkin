@@ -2,7 +2,7 @@
 // the pinned API versions, and the shared failure report.
 // Tokens expire after 24 hours and are cached in-memory.
 
-import { emailList } from "@/lib/emailRecipients";
+import { emailListDecision } from "@/lib/emailOutbox";
 import { logIntegrationError } from "@/lib/logger";
 import { redactSecrets } from "@checkin/utils";
 import { config } from "@/lib/config";
@@ -101,9 +101,9 @@ export const SHOPIFY_INVENTORY_API_VERSION = "2026-04";
 
 /**
  * Shared failure path for Shopify write operations: log to IntegrationErrorLog
- * (System Status > Link Status) and best-effort email the sysadmin list, with the
- * error text redacted (redactSecrets) since it leaves the app. Never
- * throws — callers return false/null regardless of whether this succeeds.
+ * (System Status > Link Status) and email the sysadmin list through the outbox, with
+ * the error text redacted (redactSecrets) since it leaves the app. A failed send is
+ * the outbox's stuck item. Never throws: callers return false/null regardless.
  */
 export async function reportShopifyFailure(
     operation: string,
@@ -113,7 +113,7 @@ export async function reportShopifyFailure(
 ): Promise<void> {
     await logIntegrationError("shopify", error, { operation, ...context });
 
-    await emailList("sysadmin", "shopify.error", {
+    await emailListDecision("sysadmin", "shopify.error", {
         intro: emailIntro,
         errorDetail: redactSecrets(error instanceof Error ? error.message : String(error)),
     });

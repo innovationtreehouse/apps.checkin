@@ -2,13 +2,16 @@ import { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { config } from "@/lib/config";
 import { sendTemplated } from "@/lib/email-templates/send";
-import { logger } from "@/lib/logger";
+import { logIntegrationError, logger } from "@/lib/logger";
 
 /** Failed sends of one event's email before the runs give up and tell the Board. */
 export const POST_EVENT_EMAIL_MAX_ATTEMPTS = 5;
 
 /** A claim this old belongs to a run that died mid-send; it stays claimed, since the email may have gone. */
 const CLAIM_STALE_AFTER_MS = 15 * 60_000;
+
+/** Who a post-event email goes to. */
+type Recipient = { email: string | null; emailUndeliverableAt: Date | null };
 
 interface ProcessPostEventEmailsOptions {
     /**
@@ -22,19 +25,36 @@ interface ProcessPostEventEmailsOptions {
     batchSize?: number;
 }
 
+/** The closing sentence of a Link Status note for an email that was tried. */
+const REMIND_LEAD = "Remind the program lead to confirm attendance.";
+
 /**
- * Clears a capped event's claim and notes the Board in one transaction. A claim still set
- * at the cap means no note yet, so only the run whose clear lands writes one.
+ * A no-recipient note for an event that ended longer ago than this is written already resolved:
+ * it records the event without counting on the Problems page, so old events never shown there
+ * do not flood it.
  */
-async function giveUp(event: { id: number; name: string }, where: Prisma.EventWhereInput, why: string, data: Prisma.EventUpdateManyMutationInput = {}) {
+const NO_RECIPIENT_COUNTS_FOR_MS = 7 * 24 * 60 * 60_000;
+
+/**
+ * Ends the tries of an event's email and notes it on Link Status in one transaction, where
+ * `where` still matches. A claim still set at the cap means no note yet, so only the run whose
+ * write lands writes one. `resolved` writes the note already marked resolved.
+ */
+async function giveUp(
+    event: { id: number; name: string },
+    where: Prisma.EventWhereInput,
+    why: string,
+    { data = {}, closing = REMIND_LEAD, resolved = false }: { data?: Prisma.EventUpdateManyMutationInput; closing?: string; resolved?: boolean } = {},
+) {
     await prisma.$transaction(async (tx) => {
         const cleared = await tx.event.updateMany({ where, data: { ...data, postEventEmailClaimedAt: null } });
         if (cleared.count !== 1) return;
         await tx.integrationErrorLog.create({
             data: {
                 source: "post-event-email",
-                message: `Post-event email for "${event.name}" (event ${event.id}) ${why}; no more attempts. Remind the program lead to confirm attendance.`,
+                message: `Post-event email for "${event.name}" (event ${event.id}) ${why}; no more attempts. ${closing}`,
                 context: { eventId: event.id },
+                ...(resolved && { resolvedAt: new Date() }),
             },
         });
     });
@@ -43,9 +63,20 @@ async function giveUp(event: { id: number; name: string }, where: Prisma.EventWh
 /**
  * Sweeps the database for finished events that haven't had their confirmation emails sent
  * to the program lead. By default, it waits 1 hour after the event ends to ensure all
- * attendance data has settled.
+ * attendance data has settled. A run that fails is logged as a failed email on System Status
+ * > Link Status, and rejects.
  */
 export async function processPostEventEmails(options: ProcessPostEventEmailsOptions = {}) {
+    try {
+        return await sweepPostEventEmails(options);
+    } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        await logIntegrationError("post-event-email", `Post-event emails stopped before they were all sent: ${reason}`);
+        throw err;
+    }
+}
+
+async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
     const { forceImmediate = false, batchSize = 50 } = options;
     const now = new Date();
     
@@ -97,7 +128,7 @@ export async function processPostEventEmails(options: ProcessPostEventEmailsOpti
         ));
 
         // Batch fetch all lead mentors at once
-        const leadMentorsMap = new Map<number, string | null>();
+        const leadMentorsMap = new Map<number, Recipient>();
         if (leadMentorIds.length > 0) {
             const leadMentors = await prisma.person.findMany({
                 where: {
@@ -105,11 +136,12 @@ export async function processPostEventEmails(options: ProcessPostEventEmailsOpti
                 },
                 select: {
                     id: true,
-                    email: true
+                    email: true,
+                    emailUndeliverableAt: true,
                 }
             });
             for (const lead of leadMentors) {
-                leadMentorsMap.set(lead.id, lead.email);
+                leadMentorsMap.set(lead.id, lead);
             }
         }
 
@@ -119,20 +151,25 @@ export async function processPostEventEmails(options: ProcessPostEventEmailsOpti
             if (!program) continue;
 
             const leadMentorId = program.leadMentorId;
-            let recipientEmail: string | null | undefined = null;
-
-            if (leadMentorId) {
-                recipientEmail = leadMentorsMap.get(leadMentorId);
-            } else {
-                // Try to fallback to a core volunteer
-                const coreVolunteer = program.volunteers[0]?.person;
-                recipientEmail = coreVolunteer?.email;
-            }
+            // With no lead, the first core volunteer.
+            const recipient = leadMentorId ? leadMentorsMap.get(leadMentorId) : program.volunteers[0]?.person;
+            const recipientEmail = recipient?.email;
 
             if (!recipientEmail) {
-                console.log(`No recipient found for post-event email for event ${event.id}`);
-                continue; // Can't send email if we don't know who to send it to
+                await giveUp(
+                    event,
+                    { id: event.id, postEventEmailSent: false, attendanceConfirmedAt: null, postEventEmailClaimedAt: null, postEventEmailAttempts: { lt: POST_EVENT_EMAIL_MAX_ATTEMPTS } },
+                    "was not sent: the program has no lead or core volunteer with an email address",
+                    {
+                        data: { postEventEmailAttempts: POST_EVENT_EMAIL_MAX_ATTEMPTS },
+                        closing: "Give the program a lead or core volunteer with an email address.",
+                        resolved: event.endAt.getTime() < now.getTime() - NO_RECIPIENT_COUNTS_FOR_MS,
+                    },
+                );
+                continue;
             }
+            // System Status lists the flagged address; the email goes once it is corrected or cleared.
+            if (recipient?.emailUndeliverableAt) continue;
 
             const attendingRsvps = event.rsvps.filter(r => r.status === 'ATTENDING').length;
             const actualVisits = event.visits.length;
@@ -185,7 +222,7 @@ export async function processPostEventEmails(options: ProcessPostEventEmailsOpti
                 where: { ...mine, postEventEmailAttempts: { lt: POST_EVENT_EMAIL_MAX_ATTEMPTS - 1 } },
                 data: { postEventEmailClaimedAt: null, ...counted },
             });
-            if (released.count === 0) await giveUp(event, mine, `failed ${POST_EVENT_EMAIL_MAX_ATTEMPTS} times`, counted);
+            if (released.count === 0) await giveUp(event, mine, `failed ${POST_EVENT_EMAIL_MAX_ATTEMPTS} times`, { data: counted });
         }
 
         // Update cursor to the last fetched event ID

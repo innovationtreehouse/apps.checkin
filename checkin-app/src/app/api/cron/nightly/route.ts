@@ -17,9 +17,40 @@ import { sweepEmailOutbox } from "@/lib/emailOutbox";
 import { traceOnCommit } from "@/lib/specTrace";
 import { reportTo } from "@/lib/finishRun";
 import { kindOf } from "@checkin/component-kit";
+import { orgToday } from "@/lib/appSettings";
+import {
+    releaseExpiredReservations,
+    remindOngoingWithoutNextRun,
+    sendReservationReminders,
+    sendReservationSummaries,
+} from "@/lib/programs/reservationSweep";
 
 /** A nightly run this soon after the last one is a retry of the same night. */
 const SAME_NIGHT_MS = 12 * 60 * 60 * 1000;
+
+/** The reservation steps in order; one that throws is counted and the rest still run. */
+async function runReservationSteps(now: Date) {
+    const today = await orgToday(now);
+    const steps = {
+        summaries: () => sendReservationSummaries(),
+        reminders: () => sendReservationReminders(today),
+        released: () => releaseExpiredReservations(today),
+        ongoingReminders: () => remindOngoingWithoutNextRun(today, now),
+    };
+    const results: Record<string, unknown> = {};
+    let failed = 0;
+    for (const [name, step] of Object.entries(steps)) {
+        try {
+            const result = await step();
+            failed += result.failed;
+            results[name] = result;
+        } catch (err) {
+            failed += 1;
+            logger.error(`Nightly cron: the reservation ${name} step failed:`, err);
+        }
+    }
+    return { ...results, failed };
+}
 
 export const GET = withCron(() => duringNightlyRun(async () => {
     const runStartedAt = new Date();
@@ -199,7 +230,12 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             logger.info(`Nightly cron: opened ${personAgreements.opened} individual membership agreement(s).`);
         }
 
-        // 5. Mark outbox sends with no answer as unconfirmed, and send rows no after-commit send took.
+        // 5. Program reservations. The summary of the day's changes goes out before the
+        // release, so a family hears what was reserved before it hears what was released.
+        const reservations = await runReservationSteps(now);
+        failed += reservations.failed;
+
+        // 6. Mark outbox sends with no answer as unconfirmed, and send rows no after-commit send took.
         // Before the daily Problems email, so it lists what this leaves stuck.
         let emailOutbox: Awaited<ReturnType<typeof sweepEmailOutbox>> | null = null;
         try {
@@ -209,7 +245,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             logger.error("Nightly cron: the email outbox sweep failed:", err);
         }
 
-        // 6. Compare every adopted agreement file with its fingerprint. A failing file is a
+        // 7. Compare every adopted agreement file with its fingerprint. A failing file is a
         // Problems notice, not a failed run; a check that can't run at all is.
         let agreementFiles: Awaited<ReturnType<typeof checkAgreementFiles>> | null = null;
         try {
@@ -232,6 +268,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             postEvents: emailResult,
             adultDobPurged,
             personAgreements,
+            reservations,
             emailOutbox,
             agreementFiles
         });

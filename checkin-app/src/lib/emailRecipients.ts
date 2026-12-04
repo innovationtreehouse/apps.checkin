@@ -134,8 +134,3 @@ export async function emailList<K extends TemplateKey>(list: EmailList, key: K, 
         return false;
     }
 }
-
-/** Send one finance alert to the finance list. */
-export function emailAlert<K extends TemplateKey>(key: K, ctx: TemplateCtx<K>): Promise<boolean> {
-    return emailList("finance", key, ctx);
-}
