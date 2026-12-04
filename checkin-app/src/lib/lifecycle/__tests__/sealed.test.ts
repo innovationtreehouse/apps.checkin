@@ -170,6 +170,11 @@ export type _DelegateUpdateOk = Expect<Equal<Assignable<{ where: { id: 1 }; data
 export type _NoAndReturn = Expect<Equal<"updateManyAndReturn" extends keyof Delegate ? true : false, false>>;
 export type _ReadsUnchanged = Expect<Equal<Delegate["findUnique"], PrismaClient["orgMembership"]["findUnique"]>>;
 
+// Neither client can build an extended client, which would carry Prisma's full delegates.
+export type _NoExtendsOnClient = Expect<Equal<"$extends" extends keyof SealedClient ? true : false, false>>;
+export type _NoExtendsOnTx = Expect<Equal<"$extends" extends keyof SealedTx ? true : false, false>>;
+export type _NoExtendsSealed = Expect<Equal<"$extends" extends keyof Client ? true : false, false>>;
+
 // A sealed client cannot be handed to code typed with Prisma's full client.
 export type _TxNotFull = Expect<Equal<Assignable<Tx, Prisma.TransactionClient>, false>>;
 export type _ClientNotFull = Expect<Equal<Assignable<Client, PrismaClient>, false>>;

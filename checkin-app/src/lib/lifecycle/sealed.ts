@@ -3,8 +3,9 @@
  * removed from the data of every model write method, nested writes included. A
  * machine's columns are written only by `apply` and `create` in `./machine.ts`;
  * anywhere else, setting one through a model method is a compile error naming
- * {@link WrittenOnlyByItsMachine}. Raw SQL (`$executeRaw`, `$executeRawUnsafe`)
- * and a client built with `$extends` keep Prisma's types and can still write one.
+ * {@link WrittenOnlyByItsMachine}. `$extends`, which would return a client with
+ * Prisma's full delegates, is absent. Raw SQL (`$executeRaw`, `$executeRawUnsafe`)
+ * keeps Prisma's types and can still write one.
  *
  * Type-only. The registry {@link Governed} names each machine's columns. A
  * model from which no chain of nested writes reaches a governed model keeps
@@ -130,7 +131,7 @@ export type SealedDelegate<N extends ModelName, D, G extends Registry> = Omit<D,
     upsert: <T extends SealedWriteArgs<N, G>["upsert"]>(args: Prisma.SelectSubset<T, SealedWriteArgs<N, G>["upsert"]>) => Returning<N, T, "upsert">;
 };
 
-type Seal<C, G extends Registry> = Omit<C, Uncapitalize<SealedModels<G>>> & {
+type Seal<C, G extends Registry> = Omit<C, Uncapitalize<SealedModels<G>> | "$extends"> & {
     [N in SealedModels<G> as Uncapitalize<N>]: SealedDelegate<N, C[Uncapitalize<N> & keyof C], G>;
 };
 
