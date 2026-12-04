@@ -11,6 +11,11 @@ jest.mock('@/lib/prisma', () => ({
     default: { $transaction: jest.fn(), person: { findMany: jest.fn() }, auditLog: { create: jest.fn() } },
 }));
 jest.mock('@/lib/cronAuth', () => ({ withCron: (handler: () => unknown) => handler }));
+jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn().mockResolvedValue(new Date('2026-01-01T00:00:00Z')) }));
+jest.mock('@/lib/programs/reservationSweep', () => {
+    const none = () => jest.fn().mockResolvedValue({ sent: 0, failed: 0 });
+    return { sendReservationSummaries: none(), sendReservationReminders: none(), releaseExpiredReservations: none(), remindOngoingWithoutNextRun: none() };
+});
 jest.mock('@/lib/emailOutbox', () => ({ sweepEmailOutbox: jest.fn().mockResolvedValue({ unconfirmed: 0, sent: 0, failed: 0 }) }));
 jest.mock('@/lib/attendance/nightlyClose', () => ({ duringNightlyRun: (run: () => unknown) => run() }));
 jest.mock('@/lib/attendance/close', () => ({ executePendingCloses: jest.fn(), logCloseDepartures: jest.fn() }));

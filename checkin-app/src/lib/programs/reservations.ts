@@ -3,7 +3,7 @@ import type { TxClient } from "@/lib/db-client";
 import type { Program, ProgramParticipant, ProgramParticipantStatus } from "@/generated/prisma/client";
 import { ServiceError } from "@checkin/component-kit";
 import { orgToday } from "@/lib/appSettings";
-import { personActor, recordAudit } from "@/lib/auditActor";
+import { type AuditActor, personActor, recordAudit, systemActor } from "@/lib/auditActor";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { householdHasAdultLead, householdLeadsWhere } from "@/lib/household/leads";
@@ -181,17 +181,44 @@ export async function reservePlaces(programId: number, personIds: readonly numbe
 /** Remove a reservation (a RESERVED row only), queuing a notice for the household's nightly summary. */
 export async function unreservePlace(programId: number, personId: number, actorId: number): Promise<void> {
     const run = await loadRun(programId);
-    await removeReservation(run, personId, actorId, async (tx) => {
-        await tx.reservationNotice.create({ data: { personId, programId, kind: "RELEASED" } });
+    await removeReservation(run, personId, {
+        actor: personActor(actorId),
+        inRequest: true,
+        alsoInTx: async (tx) => {
+            await tx.reservationNotice.create({ data: { personId, programId, kind: "RELEASED" } });
+        },
     });
 }
 
-async function removeReservation(run: Program, personId: number, actorId: number, alsoInTx?: (tx: TxClient) => Promise<void>): Promise<void> {
+/**
+ * The nightly sweep releases an unconfirmed reservation on a run whose deadline is
+ * still before `today` under the program lock, so a deadline moved meanwhile
+ * releases nothing (404). `alsoInTx` commits with the release.
+ */
+export async function releaseAtDeadline(run: Program, personId: number, today: Date, alsoInTx: (tx: TxClient) => Promise<void>): Promise<void> {
+    await removeReservation(run, personId, {
+        actor: systemActor("cron:nightly"),
+        inRequest: false,
+        deadlineBefore: today,
+        alsoInTx,
+    });
+}
+
+type RemoveOptions = {
+    actor: AuditActor;
+    inRequest: boolean;
+    /** Remove the row only while the run's deadline is before this day. */
+    deadlineBefore?: Date;
+    alsoInTx?: (tx: TxClient) => Promise<void>;
+};
+
+async function removeReservation(run: Program, personId: number, { actor, inRequest, deadlineBefore, alsoInTx }: RemoveOptions): Promise<void> {
+    const only = deadlineBefore ? { status: "RESERVED" as const, program: { confirmationDeadline: { lt: deadlineBefore } } } : "RESERVED" as const;
     try {
-        await deleteAndReleaseHold(run.id, personId, run, "RESERVED", {
-            inRequest: true,
+        await deleteAndReleaseHold(run.id, personId, run, only, {
+            inRequest,
             audit: async (tx, enrollment: ProgramParticipant) => {
-                await recordAudit(tx, personActor(actorId), {
+                await recordAudit(tx, actor, {
                     action: "DELETE",
                     tableName: "ProgramParticipant",
                     affectedEntityId: personId,
@@ -292,5 +319,5 @@ export async function declineReservation(programId: number, personId: number, ac
     const run = await loadRun(programId);
     await assertActsForFamily(actor, personId, await orgToday());
     await reservedRow(programId, personId);
-    await removeReservation(run, personId, actor.id);
+    await removeReservation(run, personId, { actor: personActor(actor.id), inRequest: true });
 }

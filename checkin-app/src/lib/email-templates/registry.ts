@@ -88,6 +88,44 @@ export const REGISTRY = {
         defaultSubject: "New program: {{programName}}",
         defaultBody: "Hi {{name}}, a new program \"{{programName}}\" is now open for enrollment.",
     },
+    "program.reservation.changes": {
+        allowedTokens: { changes: text, link: link("Confirm or decline") },
+        sampleCtx: {
+            changes: "Alex Rivera: reserved on Robotics — Fall Training 2027 ($250.00 for Treehouse Members, $300.00 full price; confirm by Aug 15, 2027)",
+            link: SAMPLE_URL,
+        },
+        defaultSubject: "Changes to your household's reserved program places",
+        defaultBody: "The program's leader has changed the places held for your household:\n\n{{changes}}\n\n"
+            + "A reserved place holds a seat and owes nothing until you confirm it. Confirm or decline each one by its deadline; a place not confirmed by then is released.\n\n"
+            + "{{link}}",
+    },
+    "program.reservation.reminder": {
+        allowedTokens: { programName: text, people: text, price: text, deadline: text, daysLeft: text, link: link("Confirm or decline") },
+        sampleCtx: { programName: "Robotics — Fall Training 2027", people: "Alex Rivera", price: "$250.00 for Treehouse Members, $300.00 full price", deadline: "Aug 15, 2027", daysLeft: "14", link: SAMPLE_URL },
+        defaultSubject: "Reminder: confirm your place on {{programName}} by {{deadline}}",
+        defaultBody: "A place on {{programName}} is still reserved for {{people}}, and it needs your confirmation.\n\n"
+            + "Price: {{price}}\nConfirm by: {{deadline}} ({{daysLeft}} days left)\n\n"
+            + "A place not confirmed by the deadline is released.\n\n{{link}}",
+    },
+    "program.reservation.released": {
+        allowedTokens: { programName: text, people: text, link: link("Open the program") },
+        sampleCtx: { programName: "Robotics — Fall Training 2027", people: "Alex Rivera", link: SAMPLE_URL },
+        defaultSubject: "Your reserved place on {{programName}} was released",
+        defaultBody: "The confirmation deadline for {{programName}} has passed, so the place reserved for {{people}} was released.\n\n"
+            + "You may still enroll if a seat is left.\n\n{{link}}",
+    },
+    "program.reservation.releasedSummary": {
+        allowedTokens: { programName: text, count: text, people: text, link: link("Open the program") },
+        sampleCtx: { programName: "Robotics — Fall Training 2027", count: "2", people: "Alex Rivera\nSam Lee", link: SAMPLE_URL },
+        defaultSubject: "{{programName}}: {{count}} unconfirmed places released",
+        defaultBody: "The confirmation deadline for {{programName}} has passed. These reserved places were never confirmed and have been released; each household has been told it may still enroll if a seat is left:\n{{people}}\n\n{{link}}",
+    },
+    "program.ongoingNoNextRun": {
+        allowedTokens: { programName: text, endDate: text, link: link("Open the program") },
+        sampleCtx: { programName: "Robotics — Summer 2026", endDate: "Aug 31, 2026", link: SAMPLE_URL },
+        defaultSubject: "{{programName}} is ongoing and has no next run",
+        defaultBody: "{{programName}} is ongoing, ends {{endDate}} and has no next run. Start it, or turn off ongoing.\n\n{{link}}",
+    },
     "event.postEvent": {
         allowedTokens: { eventName: text, rsvpCount: text, checkinCount: text, actionLink: link("Review & Confirm Attendance") },
         sampleCtx: { eventName: "Robotics Club — Week 3", rsvpCount: "12", checkinCount: "10", actionLink: SAMPLE_URL },
