@@ -399,7 +399,7 @@ each in its own `try/catch` and each returning counts only. None retries a faile
 | `sweepInterruptedOcr` | `auto_upload` older than ten minutes to `ocr_failed` | 50 |
 | `sweepStuckUploaded` | `uploaded` idle for over an hour to `flow_error` | 50 |
 | `takeInMailbox` | captures and processes the mailbox, and answers once that is done; the reading drain (`drainOcrQueue`) then reads `ocr_queued` receipts under the mail lease after the request answers, with or without a mailbox bound | see [Mail](#mail) and [OCR](#ocr) |
-| `sweepOutcomeNotices` | hands the outcome emails still owed to a receipt's uploader and the person reimbursed to checkin's email outbox; a failed send is the outbox's stuck item, never resent by the sweep | 50 |
+| `sweepOutcomeNotices` | hands the outcome emails still owed to a receipt's uploader and the person reimbursed to checkin's email outbox, oldest first. A failed send is the outbox's stuck item; the sweep never resends one. A hand-over that fails leaves the notice stuck on the Problems list (`outcome email`, with Retry) and counts toward the run's failures; the sweep never hands a stuck notice over again | 50 |
 | `discardUnclaimedHeldMail` | a `held` mail item 90 days after it was held to `discarded`, audited as a finance discard is, with no actor; deletes its object | 50 |
 | `sweepExpiredFiles` | deletes a receipt's object once its retention has ended and clears `file_key`; clears a discarded mail item's `file_key` 30 days after the discard, once its restore window has closed. Each is audited | 50 of each |
 
@@ -415,6 +415,13 @@ Problems list with no error text, timed by `firstFailedAt`, or failing that by t
 runs the step once ("flow" or "push to mapping"), and nothing retries by itself. It answers 404
 for a receipt not stuck in that step and 409 when the receipt is still stuck afterwards. Finance sees
 `lastError` on the receipt's own page.
+
+`stuckItems()` also lists each outcome email whose hand-over to the email outbox failed, as
+step "outcome email", timed by the notice's `firstFailedAt` and linking to the receipt's page.
+The failure's text is kept in `failureReason`. `retryStuckItem` runs step "outcome email" by
+handing the notice's copies over once; their fixed outbox keys make a repeat safe. It answers
+404 for a notice not stuck, 503 when outcome emails are not set up, and 409 when the hand-over
+fails again, leaving the notice stuck.
 
 `stuckItems()` also lists each captured email still unprocessed more than 25 hours after
 capture (`WAITING_NOTICE_MS`), so the next daily run failed it too, as step "mail message",

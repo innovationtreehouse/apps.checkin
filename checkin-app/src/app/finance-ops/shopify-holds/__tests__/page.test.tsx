@@ -69,6 +69,7 @@ describe("finance-ops/shopify-holds page", () => {
     renderWithProviders(<ShopifyHoldsPage />);
     await screen.findByText("Pat Participant");
     expect(screen.getByRole("button", { name: "Confirm manual hold" })).toBeInTheDocument();
+    expect(screen.getByText(/Remove the seat in Shopify by hand, then use/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /request without holding a seat/ })).not.toBeInTheDocument();
     expect(screen.getByText("Finance decides whether to approve or deny a request.")).toBeInTheDocument();
   });
@@ -85,9 +86,11 @@ describe("finance-ops/shopify-holds page", () => {
     expect(screen.queryByRole("button", { name: "Confirm manual hold" })).not.toBeInTheDocument();
     expect(screen.queryByText("Finance decides whether to approve or deny a request.")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Deny request without holding a seat" })).toBeInTheDocument();
+    expect(screen.getByText(/A Board member removes the seat in Shopify by hand, then confirms the manual hold here/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Approve request without holding a seat" }));
     const modal = await screen.findByRole("dialog", { name: "Approve without a held seat?" });
+    expect(within(modal).getByText(/for the Board to confirm a manual hold/)).toBeInTheDocument();
     fireEvent.click(within(modal).getByRole("button", { name: "Approve request without holding a seat" }));
 
     expect(await screen.findByText("No failed seat holds to reconcile.")).toBeInTheDocument();

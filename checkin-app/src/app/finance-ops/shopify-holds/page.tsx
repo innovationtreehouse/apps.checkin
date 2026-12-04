@@ -146,7 +146,10 @@ export default function ShopifyHoldsPage() {
         These scholarship / payment-plan requests were recorded, but the automatic Shopify
         seat reservation failed — <strong>no seat has been removed from Shopify yet</strong>.
         The applicant has done everything required; it is the board&apos;s job to finish placing
-        the hold. Remove the seat in Shopify by hand, then use <strong>Confirm manual hold</strong>.
+        the hold.{' '}
+        {holds
+          ? <>Remove the seat in Shopify by hand, then use <strong>Confirm manual hold</strong>.</>
+          : <>A Board member removes the seat in Shopify by hand, then confirms the manual hold here.</>}
       </Text>
       {!decides && (
         <Text size="sm" c="dimmed">Finance decides whether to approve or deny a request.</Text>
@@ -196,9 +199,14 @@ export default function ShopifyHoldsPage() {
           taken out of Shopify — the program can then oversell.
         </Alert>
         <Text mb="lg">
-          The correct fix is <strong>Confirm manual hold</strong> on this Shopify Hold Reconciliation
-          queue first (remove the seat in Shopify, then record it), which returns the request to the
-          normal approval flow. Do this only if you deliberately intend to comp this seat.
+          {holds
+            ? <>The correct fix is <strong>Confirm manual hold</strong> on this Shopify Hold Reconciliation
+              queue first (remove the seat in Shopify, then record it), which returns the request to the
+              normal approval flow.</>
+            : <>The correct fix is for the Board to confirm a manual hold on this Shopify Hold Reconciliation
+              queue first (remove the seat in Shopify, then record it), which returns the request to the
+              normal approval flow.</>}{' '}
+          Do this only if you deliberately intend to comp this seat.
         </Text>
         <Group justify="flex-end">
           <Button variant="default" onClick={closeApprove}>Go back</Button>
@@ -221,9 +229,12 @@ export default function ShopifyHoldsPage() {
           paying normally.
         </Alert>
         <Text mb="lg">
-          Prefer <strong>Confirm manual hold</strong> on this Shopify Hold Reconciliation queue so the
-          request can be judged on the normal payment-plan queue. Do this only if you intend to deny
-          the request outright.
+          {holds
+            ? <>Prefer <strong>Confirm manual hold</strong> on this Shopify Hold Reconciliation queue so the
+              request can be judged on the normal payment-plan queue.</>
+            : <>Prefer asking the Board to confirm a manual hold on this Shopify Hold Reconciliation queue so
+              the request can be judged on the normal payment-plan queue.</>}{' '}
+          Do this only if you intend to deny the request outright.
         </Text>
         <Group justify="flex-end">
           <Button variant="default" onClick={closeDeny}>Go back</Button>
