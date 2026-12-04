@@ -20,6 +20,7 @@ import { sendEmail } from '@/lib/email';
 import { deliverEmail } from '@/lib/emailTransport';
 import { dismissOutboxEmail, FAILED_STEP, retryOutboxEmail } from '@/lib/emailOutbox';
 import { outreachOutboxKey } from '@/lib/outreach/outbox';
+import { retryProblem } from '@/lib/problems';
 import { notRenewingTargetYear } from '@/lib/membership/notRenewing';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -84,6 +85,7 @@ async function wipeHouseholds() {
 const delivered = () => (deliverEmail as jest.Mock).mock.calls.map(([to]) => to as string);
 
 async function wipeLedger() {
+    await prisma.problemDismissal.deleteMany({ where: { library: 'email outbox' } });
     await prisma.emailOutbox.deleteMany({ where: { idempotencyKey: { startsWith: 'outreach-item-' } } });
     await prisma.bulkSendItem.deleteMany({});
     await prisma.bulkSend.deleteMany({});
@@ -251,6 +253,29 @@ describe('outreach ledger (send / process-batch / status)', () => {
         expect(delivered().filter((to) => to === `failing-${TAG}@example.com`)).toHaveLength(2);
         const after = await (await STATUS_GET(req('GET'))).json();
         expect(after.lastCompleted.counts).toMatchObject({ stuck: 0, sent: created.counts.queued });
+    });
+
+    it('a Retry from the Problems list dismisses, not sends, a message whose household was denied since', async () => {
+        const hh = await makeMemberLead('DeniedSince', `deniedsince-${TAG}@example.com`);
+        asBoard(boardId);
+        (deliverEmail as jest.Mock).mockResolvedValue({ outcome: 'failed', reason: 'rate limited' });
+
+        const created = await (await SEND(req('POST', { emailType: 'opening' }))).json();
+        await PROCESS_BATCH(req('POST', { bulkSendId: created.bulkSend.id }));
+        const item = await prisma.bulkSendItem.findFirstOrThrow({ where: { bulkSendId: created.bulkSend.id, email: `deniedsince-${TAG}@example.com` } });
+        const row = await prisma.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey: outreachOutboxKey(item.id) } });
+        await prisma.orgMembership.update({ where: { householdId: hh.id }, data: { status: 'DENIED' } });
+        (deliverEmail as jest.Mock).mockClear();
+        (deliverEmail as jest.Mock).mockResolvedValue({ outcome: 'sent', messageId: null });
+
+        await expect(retryProblem({ library: 'email outbox', step: FAILED_STEP, id: String(row.id) }, { userId: boardId, username: 'Board' }))
+            .rejects.toMatchObject({ status: 409 });
+
+        expect(delivered()).not.toContain(`deniedsince-${TAG}@example.com`);
+        expect((await prisma.emailOutbox.findUniqueOrThrow({ where: { id: row.id } })).status).toBe('DISMISSED');
+        expect(await prisma.problemDismissal.count({ where: { library: 'email outbox', itemId: String(row.id), dismissedById: boardId } })).toBe(1);
+        const status = await (await STATUS_GET(req('GET'))).json();
+        expect(status.lastCompleted.counts).toMatchObject({ dismissed: 1, stuck: 0 });
     });
 
     it('a dismissed message counts as dismissed, not failed', async () => {

@@ -2318,11 +2318,15 @@ model BulkSendItem {
   /// "renew"; older rows may hold "join" from before outreach was renewal-only.
   /// @sensitivity:internal
   variant    String
-  /// "queued" | "sending" | "sent" | "failed" | "skipped_denied" | "skipped_not_member" | "skipped_not_audience"
+  /// "queued" | "sending" | "sent" | "failed" | "skipped_denied" | "skipped_not_member" | "skipped_not_audience".
+  /// A "sending" item has handed its message to the email outbox and counts by its outbox row
+  /// (key "outreach-item-<id>"); "sent" and "failed" are only on items from before the outbox.
   /// @sensitivity:internal
   status     String
+  /// Set only on items from before the outbox; the outbox row records when a message went.
   /// @sensitivity:internal
   sentAt     DateTime?
+  /// Set only on items from before the outbox; the outbox row records why a message failed.
   /// @sensitivity:internal
   error      String?
 

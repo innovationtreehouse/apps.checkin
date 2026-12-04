@@ -4,30 +4,14 @@ import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { deliverOutbox, enqueueKeyed } from "@/lib/emailOutbox";
 import { outreachCtx, OUTREACH_KEY, resolveBoundary, BoundaryNotSetError, type EmailType } from "@/lib/outreach/render";
-import { outreachOutboxKey } from "@/lib/outreach/outbox";
+import { outreachOutboxKey, outreachRecipient } from "@/lib/outreach/outbox";
 import { outreachAudienceAt } from "@/lib/outreach/recipients";
-import type { Prisma } from "@/generated/prisma/client";
 import type { BusinessRole } from "@/types/auth";
 
 export const dynamic = "force-dynamic";
 
 const ROLES: BusinessRole[] = ["isBoardMember", "isSysadmin", "isOperations"];
 const BATCH_SIZE = 40; // within the spec's ~25-50/round
-
-type Skip = "skipped_denied" | "skipped_not_member" | "skipped_not_audience";
-
-/** The recipient's name, or why the item is skipped: outreach is member-only at send too, and the snapshot may predate a denial, an archive, a revocation, a note, a renewal or a change of lead. */
-async function recipient(personId: number, audience: Prisma.PersonWhereInput): Promise<{ name: string } | { skip: Skip }> {
-    const person = await prisma.person.findUnique({
-        where: { id: personId },
-        select: { name: true, household: { select: { orgMembership: { select: { status: true } } } } },
-    });
-    const membershipStatus = person?.household?.orgMembership?.status;
-    if (!person?.household || membershipStatus === "DENIED") return { skip: "skipped_denied" };
-    if (membershipStatus !== "ACTIVE") return { skip: "skipped_not_member" };
-    if ((await prisma.person.count({ where: { AND: [{ id: personId }, audience] } })) === 0) return { skip: "skipped_not_audience" };
-    return { name: person.name };
-}
 
 /**
  * POST /api/outreach/process-batch — drain one batch of a BulkSend's `queued` items. The
@@ -71,7 +55,7 @@ export const POST = withAuth({ roles: ROLES }, async (req) => {
 
     let processed = 0;
     for (const item of candidates) {
-        const to = await recipient(item.personId, audience);
+        const to = await outreachRecipient(item.personId, audience);
         if ("skip" in to) {
             await prisma.bulkSendItem.updateMany({ where: { id: item.id, status: "queued" }, data: { status: to.skip } });
             continue;

@@ -12,6 +12,7 @@ import { shopifyReadErrorText, unreadLine } from "@/lib/problemsLines";
 import { currentPostingWarnings } from "@/lib/finance/postingRuns";
 import { checkEmailStuckItems, retryCheckEmail } from "@/lib/membership/positionCheck";
 import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
+import { outreachNotOwed } from "@/lib/outreach/outbox";
 import { inLapseWarningWindow, nextYearStart, upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
 import { formatDate, formatDateOnly, formatDateTime } from "@/lib/time";
 
@@ -42,6 +43,19 @@ type Dismiss = (tx: TxClient, item: { id: string; step: string; failedAt: Date }
  * has them; one with no database configured is not read. A source with no `env` lives in the app's
  * own database and is always read.
  */
+/**
+ * Resends one stuck outbox email. An outreach message whose recipient now fails the send-time checks
+ * is dismissed in the name of the person who pressed Retry, not sent.
+ */
+async function retryOutbox(item: { id: string; step: string }, by: ProblemRetrier): Promise<void> {
+    const notOwed = await outreachNotOwed(item.id);
+    if (notOwed) {
+        await dismissProblem({ library: OUTBOX_LIBRARY, ...item }, { userId: by.userId });
+        throw new ServiceError(409, `${notOwed}; the email is dismissed, not sent`);
+    }
+    await retryOutboxEmail(item);
+}
+
 const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem & { detail?: string; alert?: true })[]>; retry: Retry; dismiss?: Dismiss; notices?: () => Promise<Notice[]> }[] = [
     {
         library: RECEIPT_LIBRARY,
@@ -99,7 +113,7 @@ const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem &
     {
         library: OUTBOX_LIBRARY,
         read: () => outboxStuckItems(),
-        retry: (item) => retryOutboxEmail(item),
+        retry: retryOutbox,
         dismiss: (tx, item) => dismissOutboxEmail(tx, item),
     },
     {
