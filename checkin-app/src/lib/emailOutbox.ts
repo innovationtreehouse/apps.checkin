@@ -185,6 +185,7 @@ async function record(id: number, row: Row, claim: Date, delivery: Delivery): Pr
         case "body_mismatch":
             logger.error(`[email outbox] Resend refused row ${id}: its idempotency key was reused with a different body`);
         // falls through: the row is stuck as failed
+        case "undeliverable":
         case "failed":
             await prisma.emailOutbox.updateMany({
                 where: { id, claimedAt: claim },

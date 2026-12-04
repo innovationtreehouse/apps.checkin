@@ -65,7 +65,9 @@ const createDismissals = jest.fn().mockImplementation(async ({ data }: { data: D
     return { count: fresh.length };
 });
 const auditCreate = jest.fn();
-const tx = { problemDismissal: { createMany: createDismissals }, auditLog: { create: auditCreate } };
+const findFlaggedPeople = jest.fn();
+const clearFlag = jest.fn();
+const tx = { problemDismissal: { createMany: createDismissals }, auditLog: { create: auditCreate }, person: { updateMany: clearFlag } };
 const digestCtx = () => jest.mocked(sendTemplated).mock.calls[0][2] as TemplateCtx<"ops.problemsDigest">;
 
 beforeEach(() => {
@@ -90,6 +92,9 @@ beforeEach(() => {
     prisma.orgMembershipProcess.findMany = jest.fn().mockResolvedValue([]);
     prisma.clearanceStepFailure.findMany = jest.fn().mockResolvedValue([]);
     countEmailFailures.mockResolvedValue(0);
+    prisma.person.findMany = findFlaggedPeople;
+    findFlaggedPeople.mockResolvedValue([]);
+    clearFlag.mockResolvedValue({ count: 1 });
     findSettings.mockResolvedValue({ financeAlertEmailAddress: "finance@example.org", sysadminEmailAddress: "sysadmins@example.org", boardEmailAddress: "board@example.org" });
     jest.mocked(getCronJobStatuses).mockResolvedValue([{ job: "nightly", lastSuccessAt: hoursAgo(1), stale: false }]);
     jest.mocked(sendTemplated).mockResolvedValue(true);
@@ -241,8 +246,35 @@ describe("dismissProblem", () => {
         expect((await getProblems()).items).toEqual([{ ...item, library: "email outbox" }]);
 
         await dismissProblem({ library: "email outbox", step: "failed email", id: "12" }, BY);
-        expect(outbox.dismissOutboxEmail).toHaveBeenCalledWith(tx, { step: "failed email", id: "12" });
+        expect(outbox.dismissOutboxEmail).toHaveBeenCalledWith(tx, { step: "failed email", id: "12", failedAt: hoursAgo(30) });
         expect(dismissals).toEqual([{ library: "email outbox", step: "failed email", itemId: "12", failedAt: hoursAgo(30), dismissedById: 5 }]);
+    });
+
+    describe("an address the mail provider flagged", () => {
+        const flaggedAt = hoursAgo(50);
+
+        beforeEach(() => {
+            findFlaggedPeople.mockResolvedValue([{ id: 31, name: "Jane Doe", email: "jane@example.org", emailUndeliverableAt: flaggedAt }]);
+        });
+
+        it("is listed as an alert naming the person and the masked address", async () => {
+            const { items } = await getProblems(NOW);
+
+            expect(items).toEqual([expect.objectContaining({ library: "email addresses", step: "undeliverable address", id: "31", failedAt: flaggedAt, alert: true })]);
+            expect(items[0].detail).toContain("Jane Doe (j***@example.org)");
+            expect(items[0].detail).not.toContain("jane@example.org");
+        });
+
+        it("clears the flag it was listed with when dismissed, in the dismissal's transaction", async () => {
+            await dismissProblem({ library: "email addresses", step: "undeliverable address", id: "31" }, BY);
+
+            expect(clearFlag).toHaveBeenCalledWith({ where: { id: 31, emailUndeliverableAt: flaggedAt }, data: { emailUndeliverableAt: null } });
+            expect(dismissals).toEqual([{ library: "email addresses", step: "undeliverable address", itemId: "31", failedAt: flaggedAt, dismissedById: 5 }]);
+        });
+
+        it("has nothing to retry", async () => {
+            await expect(retryProblem({ library: "email addresses", step: "undeliverable address", id: "31" }, { userId: 5, username: null })).rejects.toMatchObject({ status: 409 });
+        });
     });
 
     describe("a mail intake alert", () => {
@@ -346,9 +378,18 @@ describe("getProblems", () => {
 
         const { notices } = await getProblems(NOW);
 
-        expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: "email", timestamp: { gt: hoursAgo(24), lte: NOW } } });
+        expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: hoursAgo(24), lte: NOW } } });
         expect(notices).toEqual([{ text: "Emails failed to send: 1 in the last day", href: "/system-status/links" }]);
         expect(JSON.stringify(notices)).not.toMatch(/@|subject/i);
+    });
+
+    it("on the page, counts every failed email not marked resolved, a day old or more included", async () => {
+        countEmailFailures.mockImplementation(async ({ where }: { where: { resolvedAt?: null; timestamp?: unknown } }) => (where.resolvedAt === null && !where.timestamp ? 3 : 0));
+
+        const { notices } = await getProblems(NOW, { forPage: true });
+
+        expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, resolvedAt: null } });
+        expect(notices).toContainEqual({ text: "Emails failed to send and not yet marked resolved: 3", href: "/system-status/links" });
     });
 
     it("names each agreement file that failed the nightly check, linking to System status", async () => {
@@ -522,7 +563,8 @@ describe("the upcoming check lapses line", () => {
 
     beforeEach(() => {
         findSettings.mockResolvedValue(lapseSettings);
-        prisma.person.findMany = findPeople;
+        // The flagged-address source reads people too; it finds none here.
+        prisma.person.findMany = jest.fn().mockImplementation((args: { where?: { emailUndeliverableAt?: unknown } }) => (args.where?.emailUndeliverableAt ? Promise.resolve([]) : findPeople(args)));
         findPeople.mockResolvedValue([
             { id: 1, name: "A", householdId: 10, ...adult, lastBackgroundCheck: day("2025-07-10") },
             { id: 2, name: "B", householdId: 11, ...adult, lastBackgroundCheck: day("2025-08-31") },
@@ -813,7 +855,7 @@ describe("sendProblemsDigest", () => {
             await sendProblemsDigest(NOW, [], runStartedAt);
 
             expect(findPreviousRun).toHaveBeenCalledWith(expect.objectContaining({ where: { job: "nightly", startedAt: { lt: runStartedAt } } }));
-            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: "email", timestamp: { gt: previousStart, lte: runStartedAt } } });
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: previousStart, lte: runStartedAt } } });
             expect(digestCtx().items).toBe("Emails failed to send: 2 since the last daily email");
         });
 
@@ -822,7 +864,7 @@ describe("sendProblemsDigest", () => {
 
             await sendProblemsDigest(NOW, [], runStartedAt);
 
-            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: "email", timestamp: { gt: new Date(runStartedAt.getTime() - 24 * 3600_000), lte: runStartedAt } } });
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: new Date(runStartedAt.getTime() - 24 * 3600_000), lte: runStartedAt } } });
             expect(digestCtx().items).toBe("Emails failed to send: 1 in the last day");
         });
 
@@ -834,12 +876,6 @@ describe("sendProblemsDigest", () => {
             await sendProblemsDigest(NOW, [], runStartedAt);
 
             expect(digestCtx().items).toBe("Emails failed to send: 1 in the last day");
-        });
-
-        it("on the Problems page, still counts the day before now", async () => {
-            await getProblems(NOW, { forPage: true });
-
-            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: "email", timestamp: { gt: hoursAgo(24), lte: NOW } } });
         });
     });
 

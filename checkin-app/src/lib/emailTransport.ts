@@ -3,6 +3,8 @@ import { config } from './config';
 import { captureSentEmail } from './dev/sentMail';
 import { getEmailSenderIdentity } from './emailIdentity';
 import { logIntegrationError } from './logger';
+import prisma from './prisma';
+import { normalizeEmail } from './prismaEmailNormalize';
 
 const resend = config.resendApiKey()
     ? new Resend(config.resendApiKey()!)
@@ -56,7 +58,32 @@ export type Delivery =
     /** Resend's 409 concurrent_idempotent_requests: a send under the same key is still being processed. */
     | { outcome: "in_flight" }
     /** Resend's 409 invalid_idempotent_request: the same key arrived with a different body, which is a bug. */
-    | { outcome: "body_mismatch"; reason: string };
+    | { outcome: "body_mismatch"; reason: string }
+    /** Not sent: the mail provider reported the address as bounced or a spam complaint. */
+    | { outcome: "undeliverable"; reason: string };
+
+/** Why a send to a flagged address is not made; the outbox shows it on a stuck email. */
+export const UNDELIVERABLE_REASON =
+    "The mail provider reported this address as bounced or marked as spam, so nothing is sent to it until the address is corrected or the flag is cleared on System Status";
+
+/**
+ * Whether any address in `to` belongs to a person the mail provider reported as bounced or
+ * complained. A failed read sends anyway: the flag stops mail to a dead address, and a missed
+ * check costs at most one more bounce.
+ */
+async function flaggedRecipient(to: string): Promise<boolean> {
+    const addresses = to.split(',').map(normalizeEmail).filter(Boolean);
+    try {
+        const flagged = await prisma.person.findFirst({
+            where: { email: { in: addresses }, emailUndeliverableAt: { not: null } },
+            select: { id: true },
+        });
+        return Boolean(flagged);
+    } catch (err) {
+        console.error(`[Email] Could not read whether ${maskRecipient(to)} is flagged undeliverable; sending anyway:`, err);
+        return false;
+    }
+}
 
 export interface DeliverOptions {
     headers?: Record<string, string>;
@@ -67,8 +94,10 @@ export interface DeliverOptions {
 }
 
 /**
- * Send an email via Resend and say how it went. Never rejects. Without an API key or a From
- * address nothing is sent: dev captures it at /dev/sent-mail and answers sent, prod answers failed.
+ * Send an email via Resend and say how it went. Never rejects. An address the mail provider
+ * reported as bounced or complained is not sent to, and not logged: System Status lists the flag.
+ * Without an API key or a From address nothing is sent: dev captures it at /dev/sent-mail and
+ * answers sent, prod answers failed.
  *
  * The From (and optional Reply-To) come from getEmailSenderIdentity(): the board
  * can override the EMAIL_FROM env value and set a Reply-To in Settings → Email.
@@ -83,6 +112,10 @@ export async function deliverEmail(to: string, rawSubject: string, html: string,
     };
 
     try {
+        if (await flaggedRecipient(to)) {
+            console.log(`[Email Skipped] To: ${maskRecipient(to)} is flagged undeliverable | Subject: ${subject}`);
+            return { outcome: "undeliverable", reason: UNDELIVERABLE_REASON };
+        }
         const { from, replyTo } = await getEmailSenderIdentity();
 
         // Nothing can be delivered without a key, and nothing may be sent without a

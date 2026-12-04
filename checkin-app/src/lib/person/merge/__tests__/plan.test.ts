@@ -65,11 +65,13 @@ describe("resolveKeeperUpdate", () => {
     it("moves the whole login identity as one unit", () => {
         const verified = new Date("2024-05-01");
         const keep = fields({ email: "old@example.com", googleId: "g-keep" });
-        const merge = fields({ email: "new@example.com", googleId: null, emailVerified: verified });
+        const bounced = new Date("2024-06-01");
+        const merge = fields({ email: "new@example.com", googleId: null, emailVerified: verified, emailUndeliverableAt: bounced });
         expect(resolveKeeperUpdate(keep, merge, { identity: "merge" })).toEqual({
             email: "new@example.com",
             googleId: null,
             emailVerified: verified,
+            emailUndeliverableAt: bounced,
         });
         expect(resolveKeeperUpdate(keep, merge, { identity: "keep" })).toEqual({});
     });

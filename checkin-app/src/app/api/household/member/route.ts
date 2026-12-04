@@ -26,6 +26,7 @@ import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
+import { clearFlagOnNewAddress } from "@/lib/emailUndeliverable";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
@@ -135,6 +136,7 @@ export const PATCH = withAuth(
                         name: nameWrite(name),
                         nickname: nicknameWrite(nickname),
                         email: email !== undefined && !holdsGrant ? (email === "" ? null : normalizeEmail(email)) : undefined,
+                        ...(email !== undefined && !holdsGrant && clearFlagOnNewAddress(targetHouseholdMember.email, email)),
                         phone: phone !== undefined ? (phone === "" ? null : formatPhone(phone)) : undefined,
                         ...age,
                         allergies: allergies !== undefined ? (allergies === "" ? null : allergies) : undefined,

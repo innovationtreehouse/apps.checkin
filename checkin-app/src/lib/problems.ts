@@ -5,7 +5,8 @@ import { getCronJobStatuses, type CronJobStatus } from "@/lib/cronRuns";
 import type { TxClient } from "@/lib/db-client";
 import { emailList } from "@/lib/emailRecipients";
 import { dismissOutboxEmail, OUTBOX_LIBRARY, outboxStuckItems, retryOutboxEmail } from "@/lib/emailOutbox";
-import { logger } from "@/lib/logger";
+import { clearUndeliverableAddress, retryUndeliverableAddress, UNDELIVERABLE_LIBRARY, undeliverableAddressItems } from "@/lib/emailUndeliverable";
+import { EMAIL_FAILURE_SOURCES, logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { shopifyReadErrorText, unreadLine } from "@/lib/problemsLines";
 import { currentPostingWarnings } from "@/lib/finance/postingRuns";
@@ -34,7 +35,7 @@ type ProblemRetrier = { userId: number; username: string | null };
 type Retry = (item: { id: string; step: string }, by: ProblemRetrier) => Promise<void>;
 
 /** A library's own record of a dismissal, written in the dismissal's transaction, or in its own database as its last write. */
-type Dismiss = (tx: TxClient, item: { id: string; step: string }) => Promise<void>;
+type Dismiss = (tx: TxClient, item: { id: string; step: string; failedAt: Date }) => Promise<void>;
 
 /**
  * Each receipt-flow library's "stuck items" and "retry" ports, and its own Problems lines where it
@@ -47,7 +48,7 @@ const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem &
         env: "RECEIPT_DATABASE_URL",
         read: async () => (await import("@checkin/receipt")).stuckItems(),
         retry: async (item, by) => (await import("@checkin/receipt")).retryStuckItem(item, by),
-        dismiss: async (_tx, item) => (await import("@checkin/receipt")).dismissStuckItem(item),
+        dismiss: async (_tx, { id, step }) => (await import("@checkin/receipt")).dismissStuckItem({ id, step }),
         notices: async () => (await (await import("@checkin/receipt")).problemNotices()).map((text) => ({ text, href: null })),
     },
     {
@@ -101,6 +102,12 @@ const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem &
         retry: (item) => retryOutboxEmail(item),
         dismiss: (tx, item) => dismissOutboxEmail(tx, item),
     },
+    {
+        library: UNDELIVERABLE_LIBRARY,
+        read: undeliverableAddressItems,
+        retry: retryUndeliverableAddress,
+        dismiss: clearUndeliverableAddress,
+    },
 ];
 
 const isWired = (s: { env?: string }): boolean => !s.env || Boolean(process.env[s.env]);
@@ -141,9 +148,17 @@ export interface EmailWindow {
 
 const lastDay = (now: Date): EmailWindow => ({ from: new Date(now.getTime() - DAY_MS), to: now, label: "in the last day" });
 
-/** Email sends logged as failed (lib/email.ts) in `window`, as a count only. */
-async function emailFailureNotices(window: EmailWindow): Promise<Notice[]> {
-    const failed = await prisma.integrationErrorLog.count({ where: { source: "email", timestamp: { gt: window.from, lte: window.to } } });
+/**
+ * Email sends logged as failed (lib/emailTransport.ts, lib/notifications.ts, lib/postEventEmails.ts), as a count
+ * only: those in `window`, or with no window every one not yet marked resolved on Link Status, whatever its age.
+ */
+async function emailFailureNotices(window: EmailWindow | null): Promise<Notice[]> {
+    const source = { in: [...EMAIL_FAILURE_SOURCES] };
+    if (!window) {
+        const open = await prisma.integrationErrorLog.count({ where: { source, resolvedAt: null } });
+        return open > 0 ? [{ text: `Emails failed to send and not yet marked resolved: ${open}`, href: "/system-status/links" }] : [];
+    }
+    const failed = await prisma.integrationErrorLog.count({ where: { source, timestamp: { gt: window.from, lte: window.to } } });
     return failed > 0 ? [{ text: `Emails failed to send: ${failed} ${window.label}`, href: "/system-status/links" }] : [];
 }
 
@@ -206,7 +221,7 @@ async function unpaidPayoutNotices(now: Date): Promise<Notice[]> {
 }
 
 /** The count lines read outside the libraries, each named by `library` in `unread` when its read fails. */
-const COUNT_SOURCES: { library: string; notices: (now: Date, emailWindow: EmailWindow) => Promise<Notice[]> }[] = [
+const COUNT_SOURCES: { library: string; notices: (now: Date, emailWindow: EmailWindow | null) => Promise<Notice[]> }[] = [
     { library: "email", notices: (_now, emailWindow) => emailFailureNotices(emailWindow) },
     { library: "Shopify reader", notices: shopifyReaderNotices },
     { library: "Shopify payouts", notices: unpaidPayoutNotices },
@@ -274,7 +289,7 @@ export async function dismissProblem({ library, step, id }: { library: string; s
             newData: { library, step, id },
         });
         // Last, so a library writing to its own database does so only after every write that can still roll back.
-        await source.dismiss?.(tx, { step, id });
+        await source.dismiss?.(tx, { step, id, failedAt: item.failedAt });
     });
 }
 
@@ -295,8 +310,8 @@ export async function withoutDismissed<T extends DismissalKey>(items: T[]): Prom
 
 /**
  * Every stuck item across the receipt flow and membership that no person has dismissed, oldest first, and the
- * count lines (`notices`): the libraries' own, failed email sends in `emailWindow` (the day before `now` unless
- * given), the Shopify reader's, unpaid Shopify payouts, and agreement files failing the nightly check, plus the
+ * count lines (`notices`): the libraries' own, failed email sends (with `forPage`, every one not marked resolved;
+ * otherwise those in `emailWindow`, the day before `now` unless given), the Shopify reader's, unpaid Shopify payouts, and agreement files failing the nightly check, plus the
  * page-only lines when `forPage` is set. A source whose read fails is named in `unread`.
  */
 export async function getProblems(
@@ -310,7 +325,7 @@ export async function getProblems(
             items: await s.read(),
             notices: s.notices ? await s.notices() : [],
         })),
-        ...countSources.map(async (c) => ({ items: [], notices: await c.notices(now, emailWindow) })),
+        ...countSources.map(async (c) => ({ items: [], notices: await c.notices(now, forPage ? null : emailWindow) })),
     ]);
     const items: Problem[] = [];
     const unread: string[] = [];

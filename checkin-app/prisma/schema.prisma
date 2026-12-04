@@ -148,9 +148,10 @@ model Person {
   /// @sensitivity:internal
   lastBackgroundCheck  DateTime? @db.Date
   /// Set when Resend reports a bounce/complaint for this person's address
-  /// (webhooks/resend); cleared on a later `email.delivered` for the same
-  /// address (self-healing). Role/audit metadata about deliverability, not the
-  /// address itself. @sensitivity:internal
+  /// (webhooks/resend); nothing is sent to it while set. Cleared only by a
+  /// corrected address or a Dismiss on the System Status Problems list.
+  /// Role/audit metadata about deliverability, not the address itself.
+  /// @sensitivity:internal
   emailUndeliverableAt DateTime?
   /// @sensitivity:personal
   notificationSettings Json?

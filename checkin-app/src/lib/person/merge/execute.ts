@@ -396,6 +396,7 @@ async function clearMergedIdentity(tx: TxClient, mergeId: number): Promise<void>
         data: {
             googleId: null,
             email: `merged-${mergeId}@deleted.invalid`,
+            emailUndeliverableAt: null,
             // Null the verified stamp with the identity, so the sentinel
             // address never carries a "verified" mark.
             emailVerified: null,

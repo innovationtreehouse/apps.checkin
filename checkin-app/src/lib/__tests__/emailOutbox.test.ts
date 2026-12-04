@@ -190,6 +190,19 @@ describe("enqueue and send", () => {
         expect(mockDeliver).toHaveBeenCalledTimes(1);
     });
 
+    it("leaves an email to an address the mail provider flagged as a stuck item with the reason, unsent", async () => {
+        const id = await enqueue();
+        const reason = "The mail provider reported this address as bounced or marked as spam";
+        mockDeliver.mockResolvedValue({ outcome: "undeliverable", reason });
+        await deliverOutbox([id]);
+
+        expect(row(id)).toMatchObject({ status: "FAILED", failureReason: reason, claimedAt: null });
+        const [item] = await outboxStuckItems();
+        expect(item).toMatchObject({ id: String(id), step: FAILED_STEP });
+        expect(item.detail).toContain(reason);
+        await expect(retryOutboxEmail({ id: String(id), step: FAILED_STEP })).rejects.toMatchObject({ status: 409 });
+    });
+
     it("marks a send Resend says is still in flight (409 concurrent_idempotent_requests) unconfirmed", async () => {
         const id = await enqueue();
         mockDeliver.mockResolvedValue({ outcome: "in_flight" });
