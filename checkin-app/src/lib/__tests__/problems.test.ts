@@ -8,7 +8,8 @@ import type { TemplateCtx } from "@/lib/email-templates/registry";
 import { sendTemplated } from "@/lib/email-templates/send";
 import prisma from "@/lib/prisma";
 import { upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
-import { dismissProblem, getProblems, LIBRARY_DB_VARS, retryProblem, sendProblemsDigest, SHOPIFY_READ_ERROR_MAX_CHARS, SHOPIFY_READ_STALE_AFTER_MS, SHOPIFY_READER_DIAGNOSTICS_HREF, UNPAID_PAYOUT_LINES_MAX, UPCOMING_LAPSES_HREF } from "../problems";
+import { dismissProblem, getProblems, LIBRARY_DB_VARS, retryProblem, sendProblemsDigest, SHOPIFY_READ_STALE_AFTER_MS, SHOPIFY_READER_DIAGNOSTICS_HREF, UNPAID_PAYOUT_LINES_MAX, UPCOMING_LAPSES_HREF } from "../problems";
+import { SHOPIFY_READ_ERROR_MAX_CHARS } from "../problemsLines";
 
 // Model objects made on first use and open to assignment, $transaction included, which the shared mock does not take.
 jest.mock("@/lib/prisma", () => ({
