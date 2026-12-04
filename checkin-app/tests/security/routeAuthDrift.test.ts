@@ -510,7 +510,7 @@ const FIX_3 =
 // anonymous visitor, which is exactly the intended "public read" happy path in
 // prod/dev. On ops-stg that collapse is wrong for a route whose data is real
 // prod-copied content: "undefined" must ALSO mean "deny", not "serve the
-// public view" (see programs/route.ts, attendance/route.ts). Scoped to actual
+// public view" (see attendance/route.ts). Scoped to actual
 // CALLS of getOptionalSessionUser specifically — not authenticateRequest,
 // which programs/[id]/route.ts also calls but only to ADD viewer-only fields
 // on top of an already-registry-gated response (resolveAccess gates it

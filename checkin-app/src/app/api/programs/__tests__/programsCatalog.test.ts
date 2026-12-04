@@ -12,6 +12,8 @@ import prisma from "@/lib/prisma";
 import { isMembershipFeeSettled } from "@/lib/orgMembership";
 import { GET } from "@/app/api/programs/route";
 
+jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
+jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: { program: { findMany: jest.fn() } },
@@ -95,7 +97,7 @@ function signIn(user: Record<string, unknown> | null) {
 
 async function catalog(user: Record<string, unknown> | null) {
     signIn(user);
-    const res = await GET(new NextRequest("http://localhost/api/programs?active=true"));
+    const res = await GET(new NextRequest("http://localhost/api/programs"));
     return { status: res.status, body: (await res.json()) as Record<string, unknown>[] };
 }
 
