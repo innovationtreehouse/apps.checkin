@@ -21,14 +21,6 @@ import { GET } from '@/app/api/cron/pending-participants/route';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
-jest.mock('@/lib/email');
-// `@/lib/email`'s real module has no __getSentEmails/__clearSentEmails — those
-// only exist on the manual mock (src/lib/__mocks__/email.ts) that jest.mock
-// above swaps in. jest.requireMock (not a direct import) fetches that swapped
-// instance so this typechecks against the mock's own shape.
-const { __getSentEmails, __clearSentEmails } =
-    jest.requireMock<typeof import('@/lib/__mocks__/email')>('@/lib/email');
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Half-day offset puts each row safely inside its target day so floor() is stable.
 const daysAgo = (now: number, d: number) => new Date(now - d * DAY_MS - DAY_MS / 2);
@@ -46,7 +38,7 @@ beforeAll(async () => {
     await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: BOARD_LIST }, create: { id: 1, boardEmailAddress: BOARD_LIST } });
 });
 afterAll(async () => {
-    await prisma.emailOutbox.deleteMany({ where: { recipient: BOARD_LIST } });
+    await prisma.emailOutbox.deleteMany({ where: { OR: [{ recipient: BOARD_LIST }, { recipient: { contains: 'pending-cron' } }] } });
     await restoreBoardSettings();
 });
 
@@ -55,8 +47,12 @@ const boardDigests = async (since: Date) =>
     (await prisma.emailOutbox.findMany({ where: { templateKey: 'board.pendingDigest', recipient: BOARD_LIST, createdAt: { gte: since } } }))
         .map((r) => ({ to: r.recipient, subject: r.subject, html: r.html, status: r.status }));
 
+/** Every email written to the outbox since `since`; the household warnings are sent through it. */
+const outboxSince = async (since: Date) =>
+    (await prisma.emailOutbox.findMany({ where: { createdAt: { gte: since } }, orderBy: { id: 'asc' } }))
+        .map((r) => ({ to: r.recipient, subject: r.subject, html: r.html, status: r.status, about: r.about }));
+
 describe('Cron Pending-Participants API Integration Tests', () => {
-    beforeEach(() => __clearSentEmails());
 
     describe('auth', () => {
         it('returns 401 when the Authorization header is missing', async () => {
@@ -301,10 +297,11 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
         it('sends real warning emails, once per rule, only for live rows, and never a removal email', async () => {
             process.env.CRON_SECRET = 'test-secret';
+            const since = new Date();
             const res = await GET(mkReq('Bearer test-secret'));
             expect(res.status).toBe(200);
 
-            const sent = __getSentEmails();
+            const sent = await outboxSince(since);
 
             // day-6 FINAL WARNING -> household lead AND the participant, both have email.
             const finalWarning = sent.filter((e) => e.subject === 'FINAL WARNING: 24 hours left to pay for Pending Cron Email Test Program');
@@ -314,6 +311,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             ]);
             expect(finalWarning[0].html).toContain('Pending Cron Email Test Program');
             expect(finalWarning[0].html).toContain('may be released by the board');
+            expect(finalWarning[0].about).toBe('Unpaid-place day-6 warning to the household of Day6 Child for Pending Cron Email Test Program');
 
             // day-3 reminder for the null-email child -> only the lead is resolved; no throw.
             const day3Warning = sent.filter((e) => e.subject === 'Please pay for Pending Cron Email Test Program within 4 days');
@@ -336,7 +334,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             const res = await GET(mkReq('Bearer test-secret'));
             expect(res.status).toBe(200);
 
-            const sent = __getSentEmails();
+            const sent = await outboxSince(since);
             const digest = await boardDigests(since);
             expect(digest).toHaveLength(1);
             expect(digest[0]).toMatchObject({ to: BOARD_LIST, status: 'SENT' });
@@ -376,10 +374,11 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
         it('sends the family no payment reminder', async () => {
             process.env.CRON_SECRET = 'test-secret';
+            const since = new Date();
             const res = await GET(mkReq('Bearer test-secret'));
             expect(res.status).toBe(200);
 
-            const sent = __getSentEmails();
+            const sent = await outboxSince(since);
             expect(sent.filter((e) => e.subject.includes('Pending Cron Ended Test Program'))).toHaveLength(0);
         });
     });

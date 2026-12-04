@@ -102,7 +102,7 @@ const outbox = {
 const mockPrisma = {
     emailOutbox: outbox,
     emailTemplate: { findUnique: jest.fn(async () => null) },
-    boardSettings: { findUnique: jest.fn(async () => ({ boardEmailAddress: boardAddress })) },
+    boardSettings: { findUnique: jest.fn(async () => ({ boardEmailAddress: boardAddress, financeAlertEmailAddress: "finance@example.org" })) },
     person: { findMany: jest.fn(async () => [{ email: "lead@example.org" }, { email: "LEAD@example.org" }, { email: "other@example.org" }]) },
     household: { findUnique: jest.fn(async () => ({ name: "Smith" })) },
 };
@@ -130,11 +130,13 @@ import {
     dismissOutboxEmail,
     emailListDecision,
     enqueueTemplated,
+    enqueueToEach,
     enqueueToHouseholdLeads,
     enqueueToList,
     FAILED_STEP,
     outboxStuckItems,
     postKeyed,
+    postToList,
     retryOutboxEmail,
     sweepEmailOutbox,
     UNCONFIRMED_STEP,
@@ -278,6 +280,56 @@ describe("a library's hand-over", () => {
         expect(rows).toHaveLength(1);
         expect(mockDeliver).toHaveBeenCalledWith("pat@example.org", "s", "h", expect.anything());
         expect(rows[0].status).toBe("SENT");
+    });
+});
+
+describe("an alert to a role list", () => {
+    const alert = () => postToList("finance", "finance.bucketClassUnusable", { bucketName: "Robotics", issue: "Robotics's Class is inactive.", actionLink: "https://example.org/budgets" });
+
+    it("resolves once written; a failed send is a stuck item with its error and when it first failed", async () => {
+        mockDeliver.mockResolvedValue({ outcome: "failed", reason: "Resend is down" });
+        await expect(alert()).resolves.toBeUndefined();
+
+        expect(rows[0]).toMatchObject({ recipient: "finance@example.org", list: "finance", status: "FAILED", failureReason: "Resend is down" });
+        expect(await outboxStuckItems()).toEqual([expect.objectContaining({
+            id: "1",
+            step: FAILED_STEP,
+            failedAt: rows[0].firstFailedAt,
+            detail: "Budget bucket Class alert to the finance alert address. Resend is down",
+        })]);
+    });
+
+    it("is sent once by Retry, and never again by a later send or the sweep", async () => {
+        mockDeliver.mockResolvedValueOnce({ outcome: "failed", reason: "Resend is down" });
+        await alert();
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_9" });
+
+        await retryOutboxEmail({ id: "1", step: FAILED_STEP });
+        await deliverOutbox([1]);
+        await sweepEmailOutbox();
+
+        expect(mockDeliver).toHaveBeenCalledTimes(2);
+        expect(mockDeliver.mock.calls[1][3].idempotencyKey).toBe(mockDeliver.mock.calls[0][3].idempotencyKey);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].status).toBe("SENT");
+        expect(await outboxStuckItems()).toEqual([]);
+    });
+
+    it("rejects, sending nothing, when the row cannot be written", async () => {
+        outbox.create.mockRejectedValueOnce(new Error("db down"));
+        await expect(alert()).rejects.toThrow("db down");
+        expect(mockDeliver).not.toHaveBeenCalled();
+    });
+});
+
+describe("an email to a list of addresses", () => {
+    it("writes one row per address, named for whom it is to", async () => {
+        const ids = await enqueueToEach(db, ["a@example.org", "b@example.org"], "participant.pendingWarning.day6", { programName: "Robotics" }, "the household of Sam for Robotics");
+        expect(ids).toEqual([1, 2]);
+        expect(rows.map((r) => [r.recipient, r.about, r.status])).toEqual([
+            ["a@example.org", "Unpaid-place day-6 warning to the household of Sam for Robotics", "PENDING"],
+            ["b@example.org", "Unpaid-place day-6 warning to the household of Sam for Robotics", "PENDING"],
+        ]);
     });
 });
 

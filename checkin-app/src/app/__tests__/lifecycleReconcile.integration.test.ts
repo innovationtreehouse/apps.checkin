@@ -12,7 +12,7 @@
  *  - report-only: a non-I1 violation (membership `paidAt` on an INTAKE process)
  *    is reported in the drift digest but NEVER mutated.
  *  - digest: one email per run for many rows, split into new and still present,
- *    nothing through the Shopify failure channel.
+ *    written to the email outbox, nothing through the Shopify failure channel.
  *  - job history: a thrown heal records a failed item on the cron run.
  *  - clean: a row that validates clean produces no violation.
  *  - authz: the System Status GET rejects anon (401) and a plain user (403) —
@@ -23,7 +23,7 @@
  */
 import { reportShopifyFailure } from '@/lib/shopify/client';
 import { adjustProgramInventory, changeProgramStockWith } from '@/lib/shopify/stock';
-import { sendTemplated } from '@/lib/email-templates/send';
+import { renderTemplated } from '@/lib/email-templates/send';
 import { GET as CRON_GET } from '@/app/api/cron/lifecycle-reconcile/route';
 import { runLifecycleReconcile, scanLifecycleViolations } from '@/lib/lifecycleDrift';
 import { GET as LIFECYCLE_GET } from '@/app/api/system-status/lifecycle/route';
@@ -43,22 +43,22 @@ jest.mock('@/lib/shopify/client', () => ({
     reportShopifyFailure: jest.fn(),
 }));
 
-jest.mock('@/lib/email-templates/send', () => ({
-    __esModule: true,
-    sendTemplated: jest.fn(),
-}));
+jest.mock('@/lib/email-templates/send', () => {
+    const actual = jest.requireActual<typeof import('@/lib/email-templates/send')>('@/lib/email-templates/send');
+    return { __esModule: true, ...actual, renderTemplated: jest.fn(actual.renderTemplated) };
+});
 
 const adjustSpy = adjustProgramInventory as jest.Mock;
 const reportSpy = reportShopifyFailure as jest.Mock;
-const sendSpy = sendTemplated as jest.Mock;
+const renderSpy = renderTemplated as jest.Mock;
 
 const TAG = 'lifecycle-reconcile-test';
 const VARIANT = `dev-mock-variant-${TAG}`;
 const ADMIN_EMAIL = `self-${TAG}@example.com`;
 
-/** The digests the sysadmin list received in this test. */
-const digests = () => sendSpy.mock.calls
-    .filter((c) => c[0] === 'lifecycle.driftDigest' && c[1] === ADMIN_EMAIL)
+/** The digests written for the sysadmin list in this test, by their tokens. */
+const digests = () => renderSpy.mock.calls
+    .filter((c) => c[1] === 'lifecycle.driftDigest')
     .map((c) => c[2] as { newList: string; stillPresentList: string });
 
 describe('lifecycle reconciler — invariant-driven sweep over a real DB', () => {
@@ -87,6 +87,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         await prisma.auditLog.deleteMany({ where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: programId } });
         await prisma.integrationErrorLog.deleteMany({ where: { source: 'lifecycle-drift' } });
         await prisma.cronRunLog.deleteMany({ where: { job: 'lifecycle-reconcile' } });
+        await prisma.emailOutbox.deleteMany({ where: { templateKey: 'lifecycle.driftDigest' } });
         await prisma.program.delete({ where: { id: programId } });
         const person = await prisma.person.findUnique({ where: { id: selfId }, select: { householdId: true } });
         await prisma.person.delete({ where: { id: selfId } });
@@ -98,7 +99,6 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         // Default: no network, calls succeed. Individual specs assert against these.
         adjustSpy.mockResolvedValue(true);
         reportSpy.mockResolvedValue(undefined);
-        sendSpy.mockResolvedValue(true);
     });
 
     afterEach(async () => {
@@ -204,7 +204,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         const first = await offDiagramProcess();
         await runLifecycleReconcile();
         const second = await offDiagramProcess();
-        sendSpy.mockClear();
+        renderSpy.mockClear();
 
         await runLifecycleReconcile();
 
@@ -223,21 +223,27 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         expect(await prisma.lifecycleDriftReport.count({ where: { key: `process ${id}` } })).toBe(0);
 
         await prisma.orgMembershipProcess.update({ where: { id }, data: { paidAt: new Date() } });
-        sendSpy.mockClear();
+        renderSpy.mockClear();
         await runLifecycleReconcile();
 
         expect(digests()[0].newList).toContain(`process ${id}:`);
     });
 
-    it('a digest nobody received fails the run and stays new', async () => {
+    it('a digest that cannot be sent is a stuck outbox item, and its rows are reported', async () => {
         const id = await offDiagramProcess();
-        sendSpy.mockResolvedValue(false);
+        await prisma.boardSettings.update({ where: { id: 1 }, data: { sysadminEmailAddress: null } });
+        try {
+            const since = new Date();
+            const summary = await runLifecycleReconcile();
 
-        const summary = await runLifecycleReconcile();
-
-        expect(summary.failed).toBe(1);
-        expect(summary.reported).toBe(0);
-        expect(await prisma.lifecycleDriftReport.count({ where: { key: `process ${id}` } })).toBe(0);
+            expect(summary.failed).toBe(0);
+            expect(await prisma.lifecycleDriftReport.count({ where: { key: `process ${id}` } })).toBe(1);
+            const [row] = await prisma.emailOutbox.findMany({ where: { templateKey: 'lifecycle.driftDigest', createdAt: { gte: since } } });
+            expect(row).toMatchObject({ status: 'FAILED', list: 'sysadmin' });
+            expect(row.firstFailedAt).not.toBeNull();
+        } finally {
+            await prisma.boardSettings.update({ where: { id: 1 }, data: { sysadminEmailAddress: ADMIN_EMAIL } });
+        }
     });
 
     it('a thrown heal is a failed item on the job history, and the row stays in the digest', async () => {

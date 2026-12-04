@@ -59,8 +59,8 @@ jest.mock("@/lib/orgMembership", () => ({
 jest.mock("@/lib/notifications", () => ({ sendNotification: jest.fn() }));
 jest.mock("@/lib/scholarshipEmails", () => ({
     resolveScholarshipRecipients: jest.fn().mockResolvedValue([]),
-    notifyReviewTeam: jest.fn(),
-    sendScholarshipAck: jest.fn(),
+    enqueueReviewTeam: jest.fn().mockResolvedValue([]),
+    enqueueScholarshipAck: jest.fn().mockResolvedValue([]),
 }));
 jest.mock("@/lib/logger", () => ({
     logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
