@@ -1,7 +1,7 @@
 import prisma from "@/lib/prisma";
 import { sendTemplated } from "@/lib/email-templates/send";
 import { logBackendError } from "@/lib/logger";
-import { emailAlert, emailList, type EmailList } from "@/lib/emailRecipients";
+import { emailList, type EmailList } from "@/lib/emailRecipients";
 
 jest.mock("@/lib/prisma", () => ({ __esModule: true, default: { person: { findMany: jest.fn() }, boardSettings: { findUnique: jest.fn() } } }));
 jest.mock("@/lib/email-templates/send", () => ({ sendTemplated: jest.fn() }));
@@ -69,23 +69,5 @@ describe("emailList", () => {
         await expect(emailList("board", "board.unpaidClaims", CTX)).resolves.toBe(false);
         expect(send).not.toHaveBeenCalled();
         logged.mockRestore();
-    });
-});
-
-describe("emailAlert", () => {
-    const ALERT_CTX = { since: "2026-10-01", actionLink: "https://example.com/income" };
-
-    it("sends to the finance list", async () => {
-        findSettings.mockResolvedValue(ALL_LISTS);
-        send.mockResolvedValue(true);
-        await expect(emailAlert("finance.incomeSweepIncomplete", ALERT_CTX)).resolves.toBe(true);
-        expect(send).toHaveBeenCalledWith("finance.incomeSweepIncomplete", "finance@example.com", ALERT_CTX);
-    });
-
-    it("sends nothing when the finance list is unset", async () => {
-        findSettings.mockResolvedValue({ ...ALL_LISTS, financeAlertEmailAddress: null });
-        await expect(emailAlert("finance.incomeSweepIncomplete", ALERT_CTX)).resolves.toBe(false);
-        expect(send).not.toHaveBeenCalled();
-        expect(logBackendError).toHaveBeenCalledWith(expect.any(Error), "emailList", { list: "finance", key: "finance.incomeSweepIncomplete" });
     });
 });

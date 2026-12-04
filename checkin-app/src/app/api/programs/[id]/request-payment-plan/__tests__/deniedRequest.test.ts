@@ -23,7 +23,7 @@ jest.mock("@/lib/prisma", () => ({
 }));
 jest.mock("@/lib/shopify/stock", () => ({ changeProgramStockWith: jest.fn(), StockNotRecordedError: class extends Error {} }));
 jest.mock("@/lib/scholarshipEmails", () => ({
-    resolveScholarshipRecipients: jest.fn(), notifyReviewTeam: jest.fn(), sendScholarshipAck: jest.fn(),
+    resolveScholarshipRecipients: jest.fn(), enqueueReviewTeam: jest.fn().mockResolvedValue([]), enqueueScholarshipAck: jest.fn().mockResolvedValue([]),
 }));
 jest.mock("@/lib/emergencyContacts/service", () => ({ householdMayEnrol: jest.fn().mockResolvedValue(true), NO_EMERGENCY_CONTACT_TO_ENROL: "" }));
 

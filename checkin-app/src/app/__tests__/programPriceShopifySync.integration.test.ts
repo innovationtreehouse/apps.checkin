@@ -11,15 +11,16 @@ import { PATCH } from '@/app/api/programs/[id]/route';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { resetTokenCache } from '@/lib/shopify/client';
-import { sendEmail } from '@/lib/email';
+import { deliverEmail } from '@/lib/emailTransport';
 import { logIntegrationError } from '@/lib/logger';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
-jest.mock('@/lib/email', () => ({
-    sendEmail: jest.fn().mockResolvedValue(true),
+jest.mock('@/lib/emailTransport', () => ({
+    ...jest.requireActual('@/lib/emailTransport'),
+    deliverEmail: jest.fn().mockResolvedValue({ outcome: 'sent', messageId: 'test' }),
 }));
 jest.mock('@/lib/logger', () => ({
     ...jest.requireActual('@/lib/logger'),
@@ -62,6 +63,7 @@ describe('PATCH /api/programs/[id] — Shopify price sync', () => {
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
+        await prisma.emailOutbox.deleteMany({ where: { recipient: SYSADMIN_LIST } });
     });
 
     beforeEach(() => {
@@ -132,8 +134,9 @@ describe('PATCH /api/programs/[id] — Shopify price sync', () => {
         expect((await res.json()).warning).toContain('Shopify price is out of date');
         expect(fetchMock).not.toHaveBeenCalled();
         expect(logIntegrationError).toHaveBeenCalledWith('shopify', expect.any(Error), expect.objectContaining({ operation: 'syncProgramPrice', programId: program.id }));
-        expect(sendEmail).toHaveBeenCalledWith(SYSADMIN_LIST, 'Shopify Integration Error', expect.stringContaining('out of date'));
-        expect(sendEmail).not.toHaveBeenCalledWith('admin-price-shopify-sync-test@example.com', expect.anything(), expect.anything());
+        expect(deliverEmail).toHaveBeenCalledWith(SYSADMIN_LIST, 'Shopify Integration Error', expect.stringContaining('out of date'), expect.anything());
+        expect(deliverEmail).not.toHaveBeenCalledWith('admin-price-shopify-sync-test@example.com', expect.anything(), expect.anything(), expect.anything());
+        expect(await prisma.emailOutbox.count({ where: { templateKey: 'shopify.error', recipient: SYSADMIN_LIST, status: 'SENT' } })).toBeGreaterThan(0);
         expect((await prisma.program.findUniqueOrThrow({ where: { id: program.id } })).nonOrgMemberPriceCents).toBe(0);
     });
 

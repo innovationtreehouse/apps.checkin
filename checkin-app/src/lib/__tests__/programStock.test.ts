@@ -1,13 +1,17 @@
 import { resetTokenCache, SHOPIFY_INVENTORY_API_VERSION } from '../shopify/client';
 import { adjustProgramInventory, changeProgramStock, changeProgramStockWith, healProgramStock, listUnconfirmedStock, programStockTiming, setProgramInventory, settleUnconfirmedStock, STOCK_BOOKKEEPING_RESET } from '../shopify/stock';
-import { sendEmail } from '../email';
+import { emailListDecision } from '../emailOutbox';
 import prisma from '../prisma';
 import crypto from 'crypto';
 import { LEAK, outboundLeak } from '@/test-helpers/outboundLeak';
 
 jest.mock('@/security/outbound', () =>
     jest.requireActual<typeof import('@/test-helpers/outboundLeak')>('@/test-helpers/outboundLeak').leakingOutboundModule());
-jest.mock('../email', () => ({ sendEmail: jest.fn().mockResolvedValue(true) }));
+// The sysadmin alert goes through the email outbox; its text is the intro and the error detail.
+jest.mock('../emailOutbox', () => ({ emailListDecision: jest.fn().mockResolvedValue(undefined) }));
+const alerts = () => jest.mocked(emailListDecision).mock.calls
+    .filter(([list, key]) => list === 'sysadmin' && key === 'shopify.error')
+    .map(([, , ctx]) => { const c = ctx as { intro: string; errorDetail: string }; return `${c.intro}\n${c.errorDetail}`; });
 jest.mock('../logger', () => ({ logIntegrationError: jest.fn().mockResolvedValue(undefined) }));
 // One in-memory Program row with Prisma's increment / where semantics, so tests
 // assert the bookkeeping the writer leaves behind rather than call shapes.
@@ -130,7 +134,7 @@ function after() {
     };
 }
 const clean = { carry: 0, unconfirmed: 0, parked: [], pending: null, flagged: false, leased: false };
-const emailed = (text: string) => expect(sendEmail).toHaveBeenCalledWith('admin@test.com', 'Shopify Integration Error', expect.stringContaining(text));
+const emailed = (text: string) => expect(alerts()).toContainEqual(expect.stringContaining(text));
 const pendingWrite = (over: Record<string, unknown> = {}) => JSON.stringify({
     key: 'program-42-comp-old', reason: 'comp', delta: -1, owedPart: -1, inventoryItemId: ITEM, locationId: LOC,
     sentAt: new Date().toISOString(), ...over,
@@ -174,7 +178,7 @@ describe('adjustProgramInventory (the one program-stock writer)', () => {
         expect(adjust.variables.input!.changes[0]).toEqual({ inventoryItemId: ITEM, locationId: LOC, delta: -1, changeFromQuantity: null });
         expect(adjust.variables.idempotencyKey).toMatch(/^program-42-comp-[0-9a-f-]{36}$/);
         expect(after()).toEqual(clean);
-        expect(sendEmail).not.toHaveBeenCalled();
+        expect(emailListDecision).not.toHaveBeenCalled();
     });
 
     it('resends the SAME request after a timeout, a 5xx and IDEMPOTENCY_CONCURRENT_REQUEST; the key dedupes it', async () => {
@@ -290,7 +294,7 @@ describe('adjustProgramInventory (the one program-stock writer)', () => {
 
         expect(s.adjusts()).toHaveLength(0);
         expect(after()).toEqual({ ...clean, carry: -1, flagged: true });
-        expect(sendEmail).not.toHaveBeenCalled();
+        expect(emailListDecision).not.toHaveBeenCalled();
     });
 
     it('over capacity: once the shortfall is paid, the rest goes on sale and the flag clears', async () => {
@@ -345,7 +349,7 @@ describe('adjustProgramInventory (the one program-stock writer)', () => {
 
         expect(fetchMock).not.toHaveBeenCalled();
         expect(after()).toMatchObject({ carry: -1, flagged: true });
-        expect(sendEmail).toHaveBeenCalled();
+        expect(alerts()).not.toHaveLength(0);
     });
 
     it('changeProgramStock: a push that fails after recording is recorded but not landed', async () => {
@@ -512,7 +516,7 @@ describe('adjustProgramInventory (the one program-stock writer)', () => {
 
         expect(s.adjusts()).toHaveLength(1);
         expect(after()).toMatchObject({ carry: 0, pending: null, leased: false });
-        expect(sendEmail).not.toHaveBeenCalled();
+        expect(emailListDecision).not.toHaveBeenCalled();
     });
 
     it('stops at the top of the loop once the cap has passed, leaving the rest owed', async () => {
@@ -600,7 +604,7 @@ describe('while the Board has closed the store to program seats', () => {
         shopify({ ProgramStockRead: [readReply(0)] });
         expect(await adjustProgramInventory(program, -1, 'hold')).toBe(true);
         expect(after()).toEqual({ ...clean, carry: -1, flagged: true });
-        expect(sendEmail).not.toHaveBeenCalled();
+        expect(emailListDecision).not.toHaveBeenCalled();
     });
 
     it('a raise owed from before the switch is dropped by heal, not sent', async () => {
@@ -617,7 +621,7 @@ describe('while the Board has closed the store to program seats', () => {
         await healProgramStock();
         expect(s.adjusts()).toHaveLength(0);
         expect(after()).toMatchObject({ carry: 0, pending: null, parked: [['program-42-release', 1]] });
-        expect(sendEmail).not.toHaveBeenCalled();
+        expect(emailListDecision).not.toHaveBeenCalled();
     });
 
     it('a pending lowering write is still resent', async () => {
@@ -746,7 +750,7 @@ describe('parked (unconfirmed) stock writes', () => {
         expect(await setProgramInventory(program, async () => 4, 're-arm')).toBe(true);
 
         expect(after()).toEqual(clean);
-        expect(sendEmail).not.toHaveBeenCalled();
+        expect(emailListDecision).not.toHaveBeenCalled();
     });
 
     it('two writes parked in the same millisecond still get distinct parked-at times', async () => {
