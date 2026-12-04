@@ -12,7 +12,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { recordAudit, type AuditActor } from "@/lib/auditActor";
 import { withTx, type DbClient, type TxClient } from "@/lib/db-client";
-import type { ModelName, Scalars } from "./sealed";
+import type { ModelName, Scalars, SealedClient, SealedTx } from "./sealed";
 import { fromStatusWhere } from "./stateSet";
 import type { Transition } from "./transitions";
 
@@ -62,10 +62,11 @@ export type AllStates<N extends MachineModel, S extends string> = [Exclude<Statu
 
 /**
  * Declares a machine; the identity function, there to infer its states and
- * events. A machine that leaves out a value of its status enum does not compile.
+ * events. Only `states` infers the state union, so a machine that leaves out a
+ * value of its status enum does not compile, even when an event names it.
  */
 export function defineMachine<N extends MachineModel, const S extends StatusOf<N>, const E extends string, K extends IntColumn<N> = never>(
-    machine: Machine<N, S, E, K> & { readonly states: AllStates<N, S> },
+    machine: Machine<N, NoInfer<S>, E, K> & { readonly states: readonly S[] & AllStates<N, S> },
 ): Machine<N, S, E, K> {
     return machine;
 }
@@ -110,7 +111,14 @@ export type ApplyOptions<N extends MachineModel> = {
     audit?: Record<string, Prisma.InputJsonValue>;
 };
 
-export type Applied<S extends string> = { applied: true; from: S; to: S } | { applied: false; at: S | null };
+/**
+ * What `apply` did. `moved: false` is the no-op: the row was already at the
+ * destination, so nothing was written and `opts.where` was not checked.
+ */
+export type Applied<S extends string> = { applied: true; moved: boolean; from: S; to: S } | { applied: false; at: S | null };
+
+/** Any client the engine accepts: Prisma's, or the sealed one the app holds. */
+export type EngineClient = DbClient | SealedClient | SealedTx;
 
 /** The operations the engine runs on a machine's table, typed for any model. */
 type MachineTable = {
@@ -120,12 +128,15 @@ type MachineTable = {
 };
 
 /**
- * The delegate for `model` on `tx`. Prisma's delegates are typed per model, so
- * reaching one by a model name held in a type parameter takes this one cast.
+ * Runs `fn` in a transaction on `db` with the delegate for `model`. The only
+ * place the engine leaves the sealed types: a sealed client's writes cannot set
+ * a machine column, and Prisma's delegates are typed per model, so reaching one
+ * by a model name held in a type parameter takes a cast. Prisma names every
+ * delegate after its model with a lower-case first letter.
  */
-function tableOf(tx: TxClient, model: ModelName): MachineTable {
+function withTable<T>(db: EngineClient, model: ModelName, fn: (tx: TxClient, table: MachineTable) => Promise<T>): Promise<T> {
     const key = model.charAt(0).toLowerCase() + model.slice(1);
-    return (tx as unknown as Record<string, MachineTable>)[key];
+    return withTx(db as unknown as DbClient, (tx) => fn(tx, (tx as unknown as Record<string, MachineTable>)[key]));
 }
 
 /** The state of a row the engine read, or null when there is no row. */
@@ -137,25 +148,26 @@ function stateOf<S extends string>(machine: { states: readonly S[] }, row: Recor
  * Moves row `id` by `event`, inside one transaction (a savepoint when `db` is
  * already one). Refuses, with the state it found, only when the row is not in
  * one of the event's source states or a concurrent write won the compare-and-set.
- * A row already at the destination is a successful no-op: nothing is written,
- * `opts.where` is not checked and no hook runs.
+ * A row already at the destination is a successful no-op (`moved: false`):
+ * nothing is written, `opts.where` is not checked and no hook runs.
  */
-export function apply<N extends MachineModel, S extends StatusOf<N>, E extends string, K extends IntColumn<N>>(
-    db: DbClient,
+export async function apply<N extends MachineModel, S extends StatusOf<N>, E extends string, K extends IntColumn<N>>(
+    db: EngineClient,
     machine: Machine<N, S, E, K>,
     id: number,
     event: NoInfer<E>,
     opts: ApplyOptions<N>,
 ): Promise<Applied<S>> {
-    const { from, to } = machine.events[event];
+    const spec: EventSpec<S> | undefined = machine.events[event];
+    if (!spec) throw new Error(`${machine.model} has no event "${event}"`);
+    const { from, to } = spec;
     const secondary = machine.secondary;
-    return withTx(db, async (tx) => {
-        const table = tableOf(tx, machine.model);
+    return withTable(db, machine.model, async (tx, table) => {
         const select: Record<string, true> = secondary ? { status: true, [secondary]: true } : { status: true };
         const row = await table.findUnique({ where: { id }, select });
         const at = stateOf(machine, row);
         if (at === null || !from.includes(at)) return { applied: false, at };
-        if (at === to) return { applied: true, from: at, to };
+        if (at === to) return { applied: true, moved: false, from: at, to };
 
         const { count } = await table.updateMany({
             where: { id, ...fromStatusWhere<Record<string, unknown>>([at]), AND: [opts.where ?? {}] },
@@ -180,17 +192,17 @@ export function apply<N extends MachineModel, S extends StatusOf<N>, E extends s
             const hookRow = (secondary ? { id, [secondary]: secondaryId } : { id }) as MachineRow<N, K>;
             await hook(tx, hookRow, opts.actor);
         }
-        return { applied: true, from: at, to };
+        return { applied: true, moved: true, from: at, to };
     });
 }
 
 /** Creates a row of the machine's model in its create state. Writes no audit row. */
 export function create<N extends MachineModel, S extends StatusOf<N>, E extends string, K extends IntColumn<N>>(
-    db: DbClient,
+    db: EngineClient,
     machine: Machine<N, S, E, K>,
     data: MachineData<N, "create">,
 ): Promise<{ id: number }> {
-    return withTx(db, (tx) =>
-        tableOf(tx, machine.model).create({ data: { ...data, status: machine.create.to }, select: { id: true } }),
+    return withTable(db, machine.model, (_tx, table) =>
+        table.create({ data: { ...data, status: machine.create.to }, select: { id: true } }),
     );
 }

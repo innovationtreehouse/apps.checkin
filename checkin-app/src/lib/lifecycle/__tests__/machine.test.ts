@@ -8,6 +8,7 @@ import type { OrgMembershipStatus } from "@/generated/prisma/client";
 import { systemActor } from "@/lib/auditActor";
 import type { DbClient } from "@/lib/db-client";
 import type { Equal, Expect } from "..";
+import type { SealedClient, SealedTx } from "../sealed";
 import { apply, create, defineMachine, transitionsOf, type AllStates } from "../machine";
 
 type Status = OrgMembershipStatus;
@@ -70,6 +71,10 @@ export type _FullMachineAccepted = Expect<
         true
     >
 >;
+
+// The engine takes the sealed clients the app holds.
+export type _ApplyTakesSealedTx = Expect<Equal<Assignable<SealedTx, Parameters<typeof apply>[0]>, true>>;
+export type _CreateTakesSealedClient = Expect<Equal<Assignable<SealedClient, Parameters<typeof create>[0]>, true>>;
 
 const actor = systemActor("system:dev-seed");
 
@@ -148,10 +153,10 @@ describe("apply", () => {
             expect(rows[0].status).toBe(state);
             expect(audit).toHaveLength(0);
         } else if (state === to) {
-            expect(result).toEqual({ applied: true, from: state, to });
+            expect(result).toEqual({ applied: true, moved: false, from: state, to });
             expect(audit).toHaveLength(0);
         } else {
-            expect(result).toEqual({ applied: true, from: state, to });
+            expect(result).toEqual({ applied: true, moved: true, from: state, to });
             expect(rows[0].status).toBe(to);
             expect(audit).toHaveLength(1);
         }
@@ -160,9 +165,15 @@ describe("apply", () => {
     it("is a no-op success when the row is already at the destination", async () => {
         const { db, rows, audit } = fakeDb([{ id: 1, status: "ACTIVE", householdId: 9, isVolunteerFamily: false }]);
         const result = await apply(db, GATE, 1, "open", { actor, reason: "renewal", with: { isVolunteerFamily: true } });
-        expect(result).toEqual({ applied: true, from: "ACTIVE", to: "ACTIVE" });
+        expect(result).toEqual({ applied: true, moved: false, from: "ACTIVE", to: "ACTIVE" });
         expect(rows[0].isVolunteerFamily).toBe(false);
         expect(audit).toHaveLength(0);
+    });
+
+    it("throws on an event the machine does not declare", async () => {
+        const { db } = fakeDb([{ id: 1, status: "NONE", householdId: 9, isVolunteerFamily: false }]);
+        const undeclared: string = "reopen";
+        await expect(apply(db, GATE, 1, undeclared as GateEvent, { actor, reason: "x" })).rejects.toThrow('OrgMembership has no event "reopen"');
     });
 
     it("refuses a missing row", async () => {

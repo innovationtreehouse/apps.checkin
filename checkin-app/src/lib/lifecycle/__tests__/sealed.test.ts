@@ -39,6 +39,10 @@ export type _EmptyDelegateUnchanged = Expect<Equal<SealedClient["orgMembership"]
 export type _OwnColumn = Expect<Equal<OwnColumns<"OrgMembership", TestRegistry>, "status">>;
 export type _ModelsSealed = Expect<Equal<Assignable<"OrgMembership" | "Household" | "Person" | "Visit", SealedModels<TestRegistry>>, true>>;
 
+export type _SeveralColumns = Expect<
+    Equal<OwnColumns<"ProgramParticipant", { ProgramParticipant: "status" | "inventoryHeldAt" }>, "status" | "inventoryHeldAt">
+>;
+
 // The column accepts only the brand, in every arm of the data union.
 type UpdateData = SealData<"OrgMembership", Prisma.OrgMembershipUpdateArgs["data"], TestRegistry>;
 export type _BrandOnly = Expect<Equal<UpdateData["status"], WrittenOnlyByItsMachine | undefined>>;

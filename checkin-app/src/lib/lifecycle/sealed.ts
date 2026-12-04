@@ -1,8 +1,10 @@
 /**
  * The sealed client type: the Prisma client with each state machine's columns
- * removed from every write. A machine's columns are written only by
- * `apply` and `create` in `./machine.ts`; anywhere else, setting one is a
- * compile error naming {@link WrittenOnlyByItsMachine}.
+ * removed from the data of every model write method, nested writes included. A
+ * machine's columns are written only by `apply` and `create` in `./machine.ts`;
+ * anywhere else, setting one through a model method is a compile error naming
+ * {@link WrittenOnlyByItsMachine}. Raw SQL (`$executeRaw`, `$executeRawUnsafe`)
+ * and a client built with `$extends` keep Prisma's types and can still write one.
  *
  * Type-only. The registry {@link Governed} names each machine's columns. A
  * model from which no chain of nested writes reaches a governed model keeps
