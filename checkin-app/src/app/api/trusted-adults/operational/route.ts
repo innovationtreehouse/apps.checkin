@@ -10,9 +10,9 @@ export const dynamic = "force-dynamic";
  * GET /api/trusted-adults/operational — approved trusted adults with the board's
  * shared note, for the people who act on them: keyholders (global) and program
  * leads (the households whose children are in their programs). Board/isSysadmin see
- * all, with each adult's origin. The registry view strips familyContext (pii), origin
- * and internal notes for everyone else; this handler additionally restricts WHICH
- * rows are returned so existence isn't leaked.
+ * all. The registry view strips familyContext (pii) and internal notes for everyone
+ * else; this handler additionally restricts WHICH rows are returned so existence
+ * isn't leaked.
  */
 export const GET = handler("GET /api/trusted-adults/operational", async ({ auth }) => {
     if (auth.type !== "session") throw unauthorized();
@@ -48,7 +48,6 @@ export const GET = handler("GET /api/trusted-adults/operational", async ({ auth 
             trustedAdultName: true,
             trustedAdultPhone: true,
             trustedAdultEmail: true,
-            origin: true,
             household: { select: { id: true, name: true } },
             reviews: {
                 where: authorized,

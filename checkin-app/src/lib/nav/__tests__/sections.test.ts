@@ -108,8 +108,8 @@ const TABS: Record<string, string[][]> = {
     ["/facility-ops/corrections"],
   ],
   "membership-ops": [
-    ["/membership-ops/participants"],
-    ["/membership-ops/participants/merge"],
+    ["/membership-ops/people"],
+    ["/membership-ops/people/merge"],
     ["/membership-ops/households"],
     ["/membership-ops/volunteer-memberships"],
     ["/membership-ops/applications"],
@@ -246,6 +246,14 @@ describe("the Receipts split", () => {
     }
   });
 
+  it("Revenue Ops' Shopify tab shows Shopify Hold Reconciliation and Payment problems to FINANCE, and the Board-only Shopify tools only to the Board", () => {
+    const shopify = (user: NavUser) => visibleLinks(REVENUE_OPS, user, counts).find((l) => l.name === "Shopify")?.subLinks?.map((s) => s.href) ?? [];
+    expect(shopify(PERSONAS.finance)).toEqual(expect.arrayContaining(["/finance-ops/shopify-holds", "/finance-ops/payments"]));
+    expect(shopify(PERSONAS.finance)).not.toContain("/finance-ops/shopify-stock");
+    expect(shopify(PERSONAS.board)).toEqual(expect.arrayContaining(["/finance-ops/shopify-holds", "/finance-ops/payments", "/finance-ops/shopify-stock"]));
+    expect(sectionShown(REVENUE_OPS, PERSONAS.sysadmin, counts)).toBe(false);
+  });
+
   it("Finance review carries a green pill for the receipts that wait on FINANCE", () => {
     const review = FINANCE.links.find((l) => l.href === "/finance/review");
     expect(review?.badge?.({ ...counts, libraries: { receipt: { awaitingFinance: 1 } } })).toEqual({
@@ -279,9 +287,10 @@ describe("tab badge sources", () => {
     buildingReachable: true,
     activePrograms: 0,
     admin: {
-      membership: 1, applicationsTotal: 1, applicationsIncomplete: 0, applicationsAwaitingRefund: 1, paymentPlanPending: 1, membershipPaymentPlanPending: 1, trustedAdults: 1, householdsMissingContact: 1,
+      membership: 1, applicationsTotal: 1, applicationsIncomplete: 0, applicationsAwaitingRefund: 1, trustedAdults: 1, householdsMissingContact: 1,
       unclaimedHouseholds: 1, brokenHouseholds: 1, brokenEmails: 1, settingsMisconfig: 1, programsMisconfig: 1, openPaymentExceptions: 1,
     },
+    finance: { paymentPlanPending: 1, membershipPaymentPlanPending: 1 },
   };
 
   it("no tab or sub-tab has both a tabBadgeFor case and its own badge function", () => {

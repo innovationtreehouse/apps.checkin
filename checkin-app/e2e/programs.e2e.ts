@@ -7,7 +7,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { addYouth, asViewer } from "./support/families";
 import { adultFamily, claim, inDays, LEADER, newProgram, newSession, paidYouth, PROGRAM_DATES } from "./support/programs";
-import { BOARD, recheckWindow, type Undo } from "./support/seedState";
+import { BOARD, FINANCE, recheckWindow, type Undo } from "./support/seedState";
 
 const REASON = "The family moved away.";
 
@@ -139,7 +139,7 @@ test.describe("programs in the browser", () => {
       await expect(await myPrograms(page, program.name)).toContainText("Awaiting finance approval");
     });
 
-    await asViewer(browser, BOARD, async (page) => {
+    await asViewer(browser, FINANCE, async (page) => {
       await page.goto("/finance-ops/payment-plan");
       await request(page).getByRole("button", { name: "Refuse" }).click();
       await dialog(page).getByRole("button", { name: "Refuse" }).click();
@@ -336,7 +336,7 @@ test.describe("programs in the browser", () => {
       await expect(await myPrograms(page, program.name)).toContainText("Awaiting finance approval");
     });
 
-    await asViewer(browser, BOARD, async (page) => {
+    await asViewer(browser, FINANCE, async (page) => {
       await page.goto("/finance-ops/payment-plan");
       await request(page).getByRole("button", { name: "Approve & Mark Active" }).click();
       await dialog(page).getByRole("button", { name: "Approve & Mark Active" }).click();

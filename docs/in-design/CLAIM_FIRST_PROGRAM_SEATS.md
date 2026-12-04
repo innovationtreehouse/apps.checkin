@@ -36,7 +36,7 @@ Redirects by hand avoid a new Shopify permission, and the count of live programs
 
 **To confirm on the dev store:** Shopify documents a redirect target as a full outside URL. I found nothing that says a redirect fires on a draft item's path. If it doesn't, the menu link is the only route and an old link shows the store's "not found" page. The design still works.
 
-**The hidden item is not locked.** Anyone with the link can buy it, and its id is in the public program list (owner accepted, 2026-10-12). So "nothing is bought first in the store" is true for shoppers, not for someone deliberately using the link. Such an order seats nobody and goes to a person, as the rules already say (`programs.md:297-301`). It no longer costs a seat, because no stock exists to take.
+**The hidden item is not locked.** Anyone with the link can buy it, and its id is in the public program list (owner accepted, 2026-10-12). So "nothing is bought first in the store" is true for shoppers, not for someone deliberately using the link. Such an order seats nobody and goes to a person, as the rules already say. It no longer costs a seat, because no stock exists to take.
 
 ## 2. Who owns the count
 
@@ -73,7 +73,7 @@ Nothing that worked is lost for walk-up buyers: a store purchase has never enrol
 
 **One fix is needed.** An anonymous shopper who presses Enroll is sent to `/` and loses the program (`useProgramEnrollment.ts:181`, also `:202` and `:257`). They must go to `/signin?callbackUrl=/programs/<id>`, which the sign-in page already honors. Without this fix the redirect from the store is a dead end. Open PR #2804 changes first sign-in, so it may need rebasing.
 
-**How long a claim lasts: with no automatic end (owner ruling: people talk to people).** Automating it may come someday, not soon. The owner confirmed on 2026-11-01 that production runs no grace period and no automation removes a family, so the grace sweep does nothing there; its code goes after a keep. A family denied after a failed hold goes back on the unpaid reminders and the Board digest, which makes the scheduling check below more important. The rules say overdue is a classification, not an action (`programs.md:164`), and the warnings at days 1, 3 and 6, the Board digest and the off-sale reminder all stay. Check that `cron/pending-participants` is actually scheduled: its schedule lives outside this repo, and an earlier note says only two jobs were scheduled. If it isn't, nobody is being warned, which matters more under this design.
+**How long a claim lasts: with no automatic end (owner ruling: people talk to people).** Automating it may come someday, not soon. The owner confirmed on 2026-11-01 that production runs no grace period and no automation removes a family, so the grace sweep does nothing there; its code goes after a keep. A family denied after a failed hold goes back on the unpaid reminders and the Board digest, which makes the scheduling check below more important. The rules say overdue is a classification, not an action, and the warnings at days 1, 3 and 6, the Board digest and the off-sale reminder all stay. Check that `cron/pending-participants` is actually scheduled: its schedule lives outside this repo, and an earlier note says only two jobs were scheduled. If it isn't, nobody is being warned, which matters more under this design.
 
 The new cost is that an unpaid claim now really does block the last seat from everyone, where before a store buyer could overtake it. That is the point of the decision, and section 6 measures it.
 
@@ -85,7 +85,7 @@ One predicate has to change. `isProgramCheckoutBroken` (`programCheckout.ts:30`)
 
 Before the switch, in order:
 
-1. **Confirm the hidden item works by cart link.** #2023 left this to an owner test plan, and I found no recorded result. Real paid orders on a reserved-seat variant in production would prove it. If it fails, the fallback is a draft-order invoice per claim (recommendation.md §9, option B), and this design stops until that is built.
+1. **Confirm the hidden item works by cart link.** #2023 left this to an owner test plan, and I found no recorded result. Real paid orders on a reserved-seat variant in production would prove it. If it fails, the fallback is a draft-order invoice per claim, and this design stops until that is built.
 2. **Give every unfinished paid program a reserved-seat item**, using the existing **Sync to Shopify** button. The switch refuses to hide an item without one, as the sale sweep does.
 3. **Clear store buyers who hold no row.** They hold money and a store unit, but the app counts no seat for them, so the app could sell that seat twice. The Board runs the match audit (`finance/matchAudit.ts`) and gives each unclaimed paid order a place or a refund. This is the one piece of cutover that needs people.
 
@@ -124,7 +124,7 @@ That proposal's step 0 and step 2 here are the same work, done once.
 
 The new rule: **every refund, chargeback and cancellation is raised for the Board and removes nobody.** Only the Board removes a paid place, with a written reason (existing rule).
 
-**This ships first, on its own.** The smallest change is in `removeRefundedEnrollment` (`finance/reconcile/reversals.ts:325`). The branch for an ACTIVE row deletes nothing and returns 1, so the restocked seat is taken back off sale by the code already below it (`:296`). While the store is open the seat stays off sale, and the child who still holds it can't be oversold. The rules at `revenue.md:110-127` and transition T10 change with it.
+**This ships first, on its own.** The smallest change is in `removeRefundedEnrollment` (`finance/reconcile/reversals.ts:325`). The branch for an ACTIVE row deletes nothing and returns 1, so the restocked seat is taken back off sale by the code already below it (`:296`). While the store is open the seat stays off sale, and the child who still holds it can't be oversold. The matching revenue rule and the refund transition change with it.
 
 The refunded child keeps the seat until the Board acts, which can block a full program. The ruling accepts that. A family who wants to stay after a refund is removed and re-enrolled; I added no "keep the place, pay again" path.
 
@@ -139,7 +139,7 @@ The refunded child keeps the seat until the Board acts, which can block a full p
 | Test-order give-back and its refund | Runs, writes no stock | Gone. A test order still activates nobody |
 | Refund nudge against a shortfall | Does nothing | Gone |
 
-**A rule that changes (owner ruling).** When the Board removes a paid place, the seat goes back on sale: the row leaving makes it claimable in the app at once. The Board member doing the removal is the person deciding, and can lower capacity in the same visit. This replaces `programs.md:190` while the store is closed. Outside the window the store-open behaviour is unchanged, and the re-count at turn-off gives that seat back to the store anyway.
+**A rule that changes (owner ruling).** When the Board removes a paid place, the seat goes back on sale: the row leaving makes it claimable in the app at once. The Board member doing the removal is the person deciding, and can lower capacity in the same visit. This replaces the rule on returning seats while the store is closed. Outside the window the store-open behaviour is unchanged, and the re-count at turn-off gives that seat back to the store anyway.
 
 **What goes away, by construction, once stock is gone:**
 
@@ -181,7 +181,7 @@ The trial is all programs, in a narrow window with a set end date. A person turn
 
 1. A Board member clears the switch. Stock writes resume. The action is refused while any public item's hide is unconfirmed (it retries the hides first), and while the match audit lists a paid program order nothing claims, or cannot run (Inventory ruling, 2026-11-15; model gaps C4 and the skipped clearing). Clearing what the audit lists is the people step before turn-off.
 2. The same action re-counts each program whose sale has not ended, using `setProgramInventory`: capacity minus seats taken. This path already exists; it settles any pending write and clears parked ones. It reports each program, and it clears `productHiddenAt` on that program so the later off-sale sweep hides the item again once it is re-listed. That clearing is new, and it happens only when Shopify confirms the re-count. The re-count reads Shopify only after it holds the Program row lock, and the switch's zero write takes the same lock, so a stale read can't leave stock at 0 with seats free (model gap C6).
-3. Only after a program's re-count is confirmed, a person re-lists its public item in Shopify. Stock is right before the item can sell. The rules already make re-listing a hand step (`programs.md:346`).
+3. Only after a program's re-count is confirmed, a person re-lists its public item in Shopify. Stock is right before the item can sell. The rules already make re-listing a hand step.
 4. A person removes the menu link and any redirects.
 
 No data migration is needed, and the refund rule stays on, as the Board decided it separately.
@@ -236,11 +236,11 @@ Per `docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`. Each line is one PR unle
 |---|---|---|---|
 | 1 | Refund flags only, with the rule text | none | No schema |
 | 2 | Sign-in returns to the program | none | No schema |
-| 2a | Hold-failed deny fix with its own rule text (`programs.md:368-379`). Shipped as #2927 | none | Landed before the switch, so nobody clears the queue with the old deny |
+| 2a | Hold-failed deny fix with its own rule text. Shipped as #2927 | none | Landed before the switch, so nobody clears the queue with the old deny |
 | 3 | Add `programStoreClosedAt` with its `@sensitivity` tag | 1, expand | Inert. If the settings route's grant must change, that goes first in its own boundary PR |
 | 4 | Guard, checkout predicate, draft on create, zero-then-hide and re-count actions, sweep selecting programs while the switch is set | 2 | Off until the switch. The dated rule notes go in at step 5, not here |
 | — | Dev-store checks; section 4's three steps on production | | People |
-| 5 | **Switch on for the window.** A short dated note goes in `programs.md` and `revenue.md`: which rules are paused and until when | | Board |
+| 5 | **Switch on for the window.** A short dated note records which program and revenue rules are paused and until when | | Board |
 | — | Window ends: turn off and re-count (section 6). Note removed | | Board and a person; expected |
 | — | Board review, then a separate decision | | Steps below only on a keep |
 | 5a | Keep only: switch on for good, with rule text and `PROGRAM_CAPACITY_AND_SCHOLARSHIPS.md` rewritten | | Board |
@@ -270,9 +270,17 @@ Per `docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`. Each line is one PR unle
 
 **`docs/in-design/PROGRAM_INSTANCE_RESTRUCTURE.md` (on hold).** This design doesn't depend on it, and the two conflict in one place. Its §2 and §2a move the stock columns to the instance and call for one public item and one stock writer per instance. If this trial is kept, those rows disappear and that plan gets smaller. If that work resumes during the trial, it should not copy the stock columns until the Board decides. The reserved-seat item per instance and the capacity lock moving to the instance are unaffected.
 
-**Rules that change if the design is kept.** During the window a dated note covers them. The hold-failed deny ruling changes `programs.md:368-379` on its own, whatever happens to this design, and ships with its fix (rollout step 2a). All are Decision tier, none Policy: `programs.md:190-198` (returning seats), `:290-295` (fallback to the public item), `:303-309`, `:315-328`, `:330-349`, `:354-379`; `revenue.md:110-127`.
+**Rules that change if the design is kept.** During the window a dated note covers them. The hold-failed deny ruling changes its rule on its own, whatever happens to this design, and ships with its fix (rollout step 2a). All are decisions, none is policy:
 
-**Board doc wording.** It says the Board's policy needs each purchase matched to a checked Member and a completed background check before joining a program. The register says a public workshop needs no agreement. This design doesn't change either, and claims apply the same checks as today.
+- Returning seats: a paid place that is removed or withdrawn returns nothing to sale, and a comped or approved one puts its seat back on sale.
+- The fallback to the public item: a program without a reserved-seat item sells through its public one.
+- Store stock: every filled place takes exactly one unit of the public item's stock, and a refund on the reserved-seat item puts nothing back on sale.
+- The public item's counted stock, the places still owed when the app holds more than the store has, and never resending a stock change the store can't confirm.
+- The off-sale date: new claims stop, the public item is hidden, and no seat goes back on sale after it; automatic changes only reduce visibility.
+- Scholarship and payment-plan holds: a request takes its seat when made, a held seat comes back exactly once, a denial keeps the seat and starts the grace clock, and a request whose hold failed waits for a board member.
+- Program refunds: a refund that puts seats back on sale removes only the people it refunds, and returned seats the app can't tie to a person are taken off sale for the board to decide.
+
+**Board doc wording.** It says the Board's policy needs each purchase matched to a checked Member and a completed background check before joining a program. The program rules say a public workshop needs no agreement. This design doesn't change either, and claims apply the same checks as today.
 
 ## What I skipped
 

@@ -7,6 +7,7 @@ import { processVisitCheckout } from "@/lib/attendanceTransitions";
 import { type DepartureChange, executePendingCloses, logCloseDepartures } from "@/lib/attendance/close";
 import { LIVE_KEYHOLDER, LIVE_VISIT } from "@/lib/visit/filters";
 import { runPersonAgreementSweep } from "@/lib/membership/personAgreementTriggers";
+import { checkAgreementFiles } from "@/lib/membership/agreementFileCheck";
 import { systemActor } from "@/lib/auditActor";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { lockFacility } from "@/lib/facilityLock";
@@ -184,12 +185,16 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             logger.info(`Nightly cron: purged DoB for ${adultDobPurged} member(s) now over 25 (#1165).`);
         }
 
-        // 4. Open individual membership agreements for adult children (18-25,
-        // non-lead, program-attached, in a member household). Runs nightly rather than
-        // at the membership-year boundary because an annual pass misses everyone who
-        // starts qualifying after it fires. Idempotent — one per person per cycle.
+        // 4. Close individual membership agreements whose year ended unsigned, then open
+        // them for adult non-leads who take part, in a member household, for its latest
+        // paid year. Runs nightly rather than at the membership-year boundary because an
+        // annual pass misses everyone who starts qualifying after it fires. Idempotent —
+        // one per person per year.
         const personAgreements = await runPersonAgreementSweep(now);
-        failed += personAgreements.failed;
+        failed += personAgreements.failed + personAgreements.closeFailed;
+        if (personAgreements.closedAtYearEnd > 0) {
+            logger.info(`Nightly cron: closed ${personAgreements.closedAtYearEnd} unsigned individual membership agreement(s) at their year's end.`);
+        }
         if (personAgreements.opened > 0) {
             logger.info(`Nightly cron: opened ${personAgreements.opened} individual membership agreement(s).`);
         }
@@ -202,6 +207,16 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         } catch (err) {
             failed += 1;
             logger.error("Nightly cron: the email outbox sweep failed:", err);
+        }
+
+        // 6. Compare every adopted agreement file with its fingerprint. A failing file is a
+        // Problems notice, not a failed run; a check that can't run at all is.
+        let agreementFiles: Awaited<ReturnType<typeof checkAgreementFiles>> | null = null;
+        try {
+            agreementFiles = await checkAgreementFiles();
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: the agreement file check could not run:", err);
         }
 
         return NextResponse.json({
@@ -217,7 +232,8 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             postEvents: emailResult,
             adultDobPurged,
             personAgreements,
-            emailOutbox
+            emailOutbox,
+            agreementFiles
         });
     } finally {
         // The daily Problems email goes out even when a step above throws.

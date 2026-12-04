@@ -1,18 +1,18 @@
 import prisma from "@/lib/prisma";
 import { logger } from "@/lib/logger";
-import { systemActor, type SystemActorName } from "@/lib/auditActor";
+import { systemActor } from "@/lib/auditActor";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import { programVariantIds } from "@/lib/programs/variants";
 import { adjustProgramInventory } from "@/lib/shopify/stock";
 import { isSaleEnded, type SaleRow } from "@/lib/programs/saleState";
 import * as mirror from "@/lib/shopifyRead/client";
 import type { MirrorOrder } from "@/lib/shopifyRead/client";
-import type { Prisma } from "@/generated/prisma/client";
 import { recordDeniedStoreRefund } from "@/lib/membership/refund";
 import { refundableApplication } from "@/lib/membership/lifecycle";
 import { raisePaymentException, recordReversal, recordSettledPaymentException, type PaymentExceptionKind } from "./exceptions";
 import { isFullyRefunded, isReversed } from "./orderStatus";
-import { membershipVariantYears, usesVolunteerCodeUnentitled } from "./membership";
+import { membershipVariantYears, usesVolunteerCodeUnentitled, VOLUNTEER_CODE_UNENTITLED } from "./membership";
+import { formatCents } from "@checkin/money";
 import { orgToday } from "@/lib/appSettings";
 
 function classifyReversal(o: MirrorOrder, disputed: boolean): PaymentExceptionKind | null {
@@ -25,6 +25,14 @@ function classifyReversal(o: MirrorOrder, disputed: boolean): PaymentExceptionKi
 /** The same string for every reversal kind, so a further refund on a cancelled or disputed order still reads as new. */
 function reversalEvidence(o: MirrorOrder, disputes: number): string {
     return `refunded=${o.totalRefundedCents};disputes=${disputes};cancelled=${o.cancelledAt?.toISOString() ?? ""}`;
+}
+
+/** What the Board reads on a reversal; `o` is the mirror's order when the raiser has it. */
+export function reversalReason(kind: PaymentExceptionKind, o?: MirrorOrder, disputes = 0): string {
+    if (kind === "CANCELLED") return "Shopify shows the order cancelled after it paid for this.";
+    if (kind === "CHARGEBACK") return `The buyer disputed the payment with their bank${disputes > 1 ? ` (${disputes} disputes)` : ""}.`;
+    if (o && o.totalRefundedCents > 0) return `Shopify shows ${formatCents(o.totalRefundedCents)} refunded on the order after it paid for this.`;
+    return "Shopify shows a refund on the order after it paid for this.";
 }
 
 /** A refunded order line Shopify put back in stock (refund_line_items with a restock_type other than no_restock). */
@@ -62,12 +70,12 @@ export async function raiseReversalByOrderId(
     let matched = false;
     const proc = await prisma.orgMembershipProcess.findFirst({ where: { shopifyOrderId: orderLegacyId }, select: { id: true, status: true, paidAt: true } });
     if (proc && kind === "REFUND" && (await mirrorShowsFullRefund(orderLegacyId)) && (await recordDeniedStoreRefund(proc.id, orderLegacyId))) {
-        await recordSettledPaymentException("REFUND", { shopifyOrderId: orderLegacyId, processId: proc.id }, DENIED_REFUND_NOTE);
+        await recordSettledPaymentException("REFUND", { shopifyOrderId: orderLegacyId, processId: proc.id, reason: DENIED_REFUND_NOTE }, DENIED_REFUND_NOTE);
         matched = true;
     } else if (proc) {
         // Paid and still waiting on its check: it must not activate, so the Board hears now.
         const waiting = !!proc.paidAt && (proc.status === "PENDING_BG_CLEARANCE" || proc.status === "PENDING_BG_REVIEW");
-        await raisePaymentException(kind, { shopifyOrderId: orderLegacyId, processId: proc.id, ...(waiting ? { severity: "CRITICAL" as const } : {}) });
+        await raisePaymentException(kind, { shopifyOrderId: orderLegacyId, processId: proc.id, reason: reversalReason(kind), ...(waiting ? { severity: "CRITICAL" as const } : {}) });
         matched = true;
     }
     const enrolls = await prisma.programParticipant.findMany({
@@ -75,14 +83,14 @@ export async function raiseReversalByOrderId(
         select: { programId: true, personId: true, program: { select: { shopifyVariantId: true, claimantShopifyVariantId: true, startAt: true, offSaleAt: true, saleEndedAt: true } } },
     });
     for (const e of enrolls) {
-        await raisePaymentException(kind, { shopifyOrderId: orderLegacyId, programId: e.programId, personId: e.personId });
+        await raisePaymentException(kind, { shopifyOrderId: orderLegacyId, programId: e.programId, personId: e.personId, reason: reversalReason(kind) });
         matched = true;
     }
     if (kind === "REFUND" && refundId) {
         const programIds = new Set(enrolls.map((e) => e.programId));
         for (const programId of programIds) {
             const onProgram = enrolls.filter((e) => e.programId === programId);
-            if (!(await claimRefundSettlement(refundId, orderLegacyId, programId))) continue;
+            if (!(await claimRefundSettlement(refundId, programId))) continue;
             await settleRestockedSeats(orderLegacyId, programId, onProgram[0].program, onProgram.map((e) => e.personId), restocked);
         }
         await settleUnrecordedRestock(orderLegacyId, refundId, programIds, restocked);
@@ -111,7 +119,7 @@ async function settleUnrecordedRestock(orderLegacyId: string, refundId: string, 
     for (const program of programs) {
         const testOrder = await testOrderStockReturned(orderLegacyId, program.id);
         if (!testOrder && !isSaleEnded(program, today)) continue;
-        if (!(await claimRefundSettlement(refundId, orderLegacyId, program.id))) continue;
+        if (!(await claimRefundSettlement(refundId, program.id))) continue;
         const k = publicSeats(program, restocked);
         if (testOrder) {
             logger.info(`[reconcile] refund on test order ${orderLegacyId} restocked ${k} seat(s) of program ${program.id} already given back: taking them back off sale`);
@@ -127,17 +135,10 @@ async function takeBackAfterSale(orderLegacyId: string, program: { id: number; s
     await adjustProgramInventory(program, -k, "refund-after-sale", { deferred: true });
 }
 
-const testOrderKey = (orderLegacyId: string, programId: number) => `test-order:${orderLegacyId}:${programId}`;
-
 /** Whether returnTestOrderStock gave back this order's seats on this program. */
 async function testOrderStockReturned(orderLegacyId: string, programId: number): Promise<boolean> {
     const returned = await prisma.testOrderStockReturn.findUnique({ where: { orderLegacyId_programId: { orderLegacyId, programId } }, select: { programId: true } });
-    if (returned) return true;
-    const claim = await prisma.auditLog.findFirst({
-        where: { tableName: TEST_ORDER_STOCK_TABLE, secondaryAffectedEntity: programId, newData: { path: ["key"], equals: testOrderKey(orderLegacyId, programId) } },
-        select: { id: true },
-    });
-    return claim !== null;
+    return returned !== null;
 }
 
 /**
@@ -155,24 +156,12 @@ export async function returnTestOrderStock(orderLegacyId: string, lines: { varia
     for (const program of programs) {
         const k = publicSeats(program, lines);
         if (k === 0) continue;
-        const note = { tableName: TEST_ORDER_STOCK_TABLE, actor: "webhook:shopify-order", key: testOrderKey(orderLegacyId, program.id), programId: program.id, data: { orderLegacyId, programId: program.id } } as const;
-        if (!(await claimOnce(note, (tx) => insertTestOrderStockReturn(tx, orderLegacyId, program.id)))) continue;
+        if (!(await insertTestOrderStockReturn(prisma, orderLegacyId, program.id))) continue;
         const owed = k - await claimRecordedRestocks(orderLegacyId, program);
         logger.info(`[reconcile] test order ${orderLegacyId} took ${k} seat(s) of program ${program.id}: giving back ${owed}`);
         if (owed > 0) await adjustProgramInventory(program, owed, "test-order", { deferred: true });
     }
 }
-
-/**
- * Audit-log notes of each once-only fact. Code from the previous release locks
- * and searches only these notes, so they are still read and written beside the
- * fact tables, under the same locks.
- */
-const REFUND_SETTLEMENT_TABLE = "ShopifyRefundSettlement";
-const TEST_ORDER_STOCK_TABLE = "ShopifyTestOrderStock";
-const REFUND_RESTOCK_TABLE = "ShopifyRefundRestock";
-/** Two-argument advisory-lock class, apart from per-person 1-arg locks and FACILITY_ADVISORY_CLASS. */
-export const REFUND_SETTLEMENT_ADVISORY_CLASS = 2;
 
 /** Claim a refund's restocked seats for a program; true when this call inserted the claim. */
 export async function insertRefundSettlement(db: DbClient, refundId: string, programId: number): Promise<boolean> {
@@ -200,51 +189,12 @@ export async function insertRestock(tx: TxClient, refundId: string, orderLegacyI
 /**
  * Record that this refund's restock is being settled for this program; false when
  * an earlier delivery already did.
+ *
+ * ponytail: claimed before settling, so a crash mid-settlement never changes stock
+ * twice but loses the settlement. A recorded enrollment still has its REFUND flag;
+ * an unrecorded order or a test order leaves no flag.
  */
-function claimRefundSettlement(refundId: string, orderLegacyId: string, programId: number): Promise<boolean> {
-    const note = { tableName: REFUND_SETTLEMENT_TABLE, actor: "webhook:shopify-refund", key: `${refundId}:${programId}`, programId, data: { refundId, orderLegacyId, programId } } as const;
-    return claimOnce(note, (tx) => insertRefundSettlement(tx, refundId, programId));
-}
-
-interface ClaimNote {
-    tableName: string;
-    actor: SystemActorName;
-    key: string;
-    programId: number;
-    data: Record<string, string | number>;
-}
-
-/**
- * Take a one-time stock settlement; false when an earlier delivery already did. The
- * claim is won by `insert` adding the fact's row. An audit note already under `key`
- * also counts as taken.
- */
-async function claimOnce(note: ClaimNote, insert: (tx: TxClient) => Promise<boolean>): Promise<boolean> {
-    const { tableName, actor, key, programId, data } = note;
-    return prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REFUND_SETTLEMENT_ADVISORY_CLASS}::int, hashtext(${key}))`;
-        const seen = await tx.auditLog.findFirst({
-            where: { tableName, secondaryAffectedEntity: programId, newData: { path: ["key"], equals: key } },
-            select: { id: true },
-        });
-        if (seen) return false;
-        // ponytail: claimed before settling, so a crash mid-settlement never changes stock
-        // twice but loses the settlement. A recorded enrollment still has its REFUND flag;
-        // an unrecorded order or a test order leaves no flag.
-        if (!(await insert(tx))) return false;
-        await tx.auditLog.create({
-            data: {
-                ...systemActor(actor),
-                action: "CREATE",
-                tableName,
-                affectedEntityId: programId,
-                secondaryAffectedEntity: programId,
-                newData: { key, ...data },
-            },
-        });
-        return true;
-    });
-}
+const claimRefundSettlement = (refundId: string, programId: number) => insertRefundSettlement(prisma, refundId, programId);
 
 /**
  * Remember what a refund put back in stock, once per refund, so an activation that
@@ -252,58 +202,28 @@ async function claimOnce(note: ClaimNote, insert: (tx: TxClient) => Promise<bool
  */
 async function recordRestock(refundId: string, orderLegacyId: string, restocked: RestockedLine[]): Promise<void> {
     if (restocked.length === 0) return;
-    const key = `restock:${refundId}`;
-    await prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REFUND_SETTLEMENT_ADVISORY_CLASS}::int, hashtext(${key}))`;
-        const seen = await tx.auditLog.findFirst({ where: { tableName: REFUND_RESTOCK_TABLE, newData: { path: ["refundId"], equals: refundId } }, select: { id: true } });
-        if (seen) return;
-        if (!(await insertRestock(tx, refundId, orderLegacyId, restocked))) return;
-        await tx.auditLog.createMany({
-            data: restocked.map((l) => ({
-                ...systemActor("webhook:shopify-refund"),
-                action: "CREATE",
-                tableName: REFUND_RESTOCK_TABLE,
-                affectedEntityId: 0,
-                newData: { refundId, orderLegacyId, variantId: l.variantId, quantity: l.quantity },
-            })),
-        });
-    });
-}
-
-function restockRow(data: Prisma.JsonValue): { refundId: string; variantId: string; quantity: number } | null {
-    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-    const { refundId, variantId, quantity } = data;
-    return typeof refundId === "string" && typeof variantId === "string" && typeof quantity === "number" ? { refundId, variantId, quantity } : null;
+    await prisma.$transaction((tx) => insertRestock(tx, refundId, orderLegacyId, restocked));
 }
 
 /**
  * Claim this order's recorded refunds not yet settled on `program` and return the
  * public seats they restocked. Each refund is settled once per program, shared with
- * settleRestockedSeats. A refund recorded only as audit notes counts too; one in
- * both places counts once, from RefundRestock.
+ * settleRestockedSeats.
  */
 async function claimRecordedRestocks(orderLegacyId: string, program: { id: number; shopifyVariantId: string | null }): Promise<number> {
-    const byRefund = new Map<string, number>();
-    const add = (refundId: string, variantId: string, quantity: number) => {
-        if (variantId === program.shopifyVariantId) byRefund.set(refundId, (byRefund.get(refundId) ?? 0) + quantity);
-    };
     const recorded = await prisma.refundRestock.findMany({
         where: { orderLegacyId },
         select: { refundId: true, lines: { select: { variantId: true, quantity: true } } },
     });
-    for (const refund of recorded) for (const l of refund.lines) add(refund.refundId, l.variantId, l.quantity);
-    const known = new Set(recorded.map((r) => r.refundId));
-    const notes = await prisma.auditLog.findMany({
-        where: { tableName: REFUND_RESTOCK_TABLE, newData: { path: ["orderLegacyId"], equals: orderLegacyId } },
-        select: { newData: true },
-    });
-    for (const note of notes) {
-        const r = restockRow(note.newData);
-        if (r && !known.has(r.refundId)) add(r.refundId, r.variantId, r.quantity);
+    const byRefund = new Map<string, number>();
+    for (const refund of recorded) {
+        for (const l of refund.lines) {
+            if (l.variantId === program.shopifyVariantId) byRefund.set(refund.refundId, (byRefund.get(refund.refundId) ?? 0) + l.quantity);
+        }
     }
     let k = 0;
     for (const [refundId, seats] of byRefund) {
-        if (await claimRefundSettlement(refundId, orderLegacyId, program.id)) k += seats;
+        if (await claimRefundSettlement(refundId, program.id)) k += seats;
     }
     return k;
 }
@@ -433,13 +353,14 @@ async function recordDeniedStoreRefunds(): Promise<number> {
         const o = byLegacy.get(proc.shopifyOrderId!);
         if (!o || classifyReversal(o, disputes.has(o.orderGid)) !== "REFUND") continue;
         const ref = { shopifyOrderId: proc.shopifyOrderId!, processId: proc.id, evidence: reversalEvidence(o, disputes.get(o.orderGid) ?? 0) };
+        const reason = reversalReason("REFUND", o);
         await recordReversal(proc.shopifyOrderId!, "REFUND");
         if (isFullyRefunded(o)) {
             // False when the Board recorded it first: nothing is left to raise.
-            if (await recordDeniedStoreRefund(proc.id, proc.shopifyOrderId!)) await recordSettledPaymentException("REFUND", ref, DENIED_REFUND_NOTE);
+            if (await recordDeniedStoreRefund(proc.id, proc.shopifyOrderId!)) await recordSettledPaymentException("REFUND", { ...ref, reason: DENIED_REFUND_NOTE }, DENIED_REFUND_NOTE);
         } else if (proc.status !== "PENDING_BG_CLEARANCE") {
             // A partial refund the main pass below does not read goes to the Board here.
-            await raisePaymentException("REFUND", { ...ref, ...(proc.status === "PENDING_BG_REVIEW" ? { severity: "CRITICAL" as const } : {}) });
+            await raisePaymentException("REFUND", { ...ref, reason, ...(proc.status === "PENDING_BG_REVIEW" ? { severity: "CRITICAL" as const } : {}) });
             raised++;
         }
     }
@@ -510,7 +431,10 @@ export async function reconcileReversals(): Promise<number> {
             if (reversed) await recordReversal(proc.shopifyOrderId!, kind);
             const waiting = reversed && proc.status === "PENDING_BG_CLEARANCE";
             const evidence = reversed ? reversalEvidence(o, disputes.get(o.orderGid) ?? 0) : undefined;
-            await raisePaymentException(kind, { shopifyOrderId: proc.shopifyOrderId, processId: proc.id, evidence, ...(waiting ? { severity: "CRITICAL" as const } : {}) });
+            const reason = kind === "AMOUNT_MISMATCH" ? MEMBERSHIP_LINE_DROPPED
+                : kind === "DISCOUNT_UNAUTHORIZED" ? VOLUNTEER_CODE_UNENTITLED
+                : reversalReason(kind, o, disputes.get(o.orderGid) ?? 0);
+            await raisePaymentException(kind, { shopifyOrderId: proc.shopifyOrderId, processId: proc.id, evidence, reason, ...(waiting ? { severity: "CRITICAL" as const } : {}) });
             raised++;
         }
     }
@@ -524,7 +448,8 @@ export async function reconcileReversals(): Promise<number> {
         // every past member-priced order the morning after an ordinary deactivation.
         const kind = classifyReversal(o, disputes.has(o.orderGid));
         if (kind) {
-            await raisePaymentException(kind, { shopifyOrderId: e.shopifyOrderId, programId: e.programId, personId: e.personId, evidence: reversalEvidence(o, disputes.get(o.orderGid) ?? 0) });
+            const count = disputes.get(o.orderGid) ?? 0;
+            await raisePaymentException(kind, { shopifyOrderId: e.shopifyOrderId, programId: e.programId, personId: e.personId, evidence: reversalEvidence(o, count), reason: reversalReason(kind, o, count) });
             raised++;
         } else {
             unreversed.set(e.shopifyOrderId!, o);
@@ -533,6 +458,8 @@ export async function reconcileReversals(): Promise<number> {
     raised += await raiseUnderSeatedOrders(enrolls.filter((e) => e.status === "ACTIVE" && unreversed.has(e.shopifyOrderId!)), unreversed);
     return raised;
 }
+
+const MEMBERSHIP_LINE_DROPPED = "An edit took the membership product off this order after it paid for the membership.";
 
 /**
  * Orders whose membership line an edit removed or took to zero: the mirror shows a
@@ -594,7 +521,8 @@ async function raiseUnderSeatedOrders(
         const seats = orderLines.filter((l) => variants.has(l.variantId)).reduce((n, l) => n + l.currentQuantity, 0);
         if (seats >= personIds.length) continue;
         logger.warn(`[reconcile] program order ${orderId} pays for ${seats} seat(s) of program ${programId} but ${personIds.length} people hold them — raised, nobody removed`);
-        await raisePaymentException("AMOUNT_MISMATCH", { shopifyOrderId: orderId, programId, personId: Math.min(...personIds), evidence: `seats=${seats}` });
+        const reason = `The order now pays for ${seats} seat${seats === 1 ? "" : "s"}, but ${personIds.length} people hold seats on it; nobody was removed.`;
+        await raisePaymentException("AMOUNT_MISMATCH", { shopifyOrderId: orderId, programId, personId: Math.min(...personIds), evidence: `seats=${seats}`, reason });
         raised++;
     }
     return raised;

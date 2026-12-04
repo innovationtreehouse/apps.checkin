@@ -347,7 +347,7 @@ class TestBackendClient(unittest.TestCase):
         self.assertTrue(hasattr(client, "_headers"), "BackendClient is missing _headers method")
 
 class TestPostScanReplayFlag(unittest.TestCase):
-    """The live attempt carries clientEventId (D4 try-first) but no replay
+    """The live attempt carries clientEventId (a scan tries the server before queueing) but no replay
     flag -- the server's replay-only guards must not fire on it."""
 
     def _payload(self, **kwargs):

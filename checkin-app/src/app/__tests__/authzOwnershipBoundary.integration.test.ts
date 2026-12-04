@@ -398,7 +398,7 @@ describe('Ownership-boundary authorization', () => {
             expect((await GET(req())).status).toBe(401);
         });
         it("the lead gets their own household's details, and no other household's", async () => {
-            as(leadA, { householdId: hhA });
+            as(leadA, { householdId: hhA, householdLead: true });
             const res = await GET(req());
             expect(res.status).toBe(200);
             const body = await res.json();
@@ -417,16 +417,16 @@ describe('Ownership-boundary authorization', () => {
             expect(body.hasHousehold).toBe(true);
             expect(body.isLead).toBe(false);
             expect(body.hasEmergencyContact).toBe(true);
-            expect(body.household).toEqual(expect.objectContaining({
-                emergencyContactName: null, emergencyContactPhone: null, emergencyContactEmail: null,
-            }));
+            for (const field of ['emergencyContactName', 'emergencyContactPhone', 'emergencyContactEmail']) {
+                expect(body.household).not.toHaveProperty(field);
+            }
             const people = [body.primaryParent, body.secondaryParent, ...body.children].filter(Boolean);
             expect(people.map((p: { id: number }) => p.id).sort()).toEqual([leadA, memberA].sort());
-            for (const p of people) expect(p).toEqual(expect.objectContaining({ email: null, dob: null, over25: false, allergies: null }));
+            for (const p of people) expect(Object.keys(p).sort()).toEqual(['id', 'name']);
             expect(JSON.stringify(body)).not.toMatch(/Contact (One|Two)|555-555-|peanuts|1980-01-01|@example\.com/);
         });
         it("another household's lead sees none of HH_A", async () => {
-            as(leadB, { householdId: hhB });
+            as(leadB, { householdId: hhB, householdLead: true });
             const body = await (await GET(req())).json();
             expect(body.primaryParent.id).toBe(leadB);
             expect(JSON.stringify(body)).not.toMatch(/LeadA|MemberA|Contact (One|Two)/);

@@ -44,6 +44,7 @@ function order(overrides: Partial<MirrorOrder> = {}): MirrorOrder {
     return {
         orderGid: GID,
         legacyId: "700",
+        name: null,
         customerEmail: null,
         financialStatus: "PAID",
         totalCents: 5000,
@@ -94,7 +95,7 @@ it.each<[string, IncomeMirrorLineRow[]]>([
     ordersByLegacyIds.mockResolvedValue([order()]);
     incomeOrderLines.mockResolvedValue(lines);
     await expect(reconcileReversals()).resolves.toBe(1);
-    expect(raisePaymentException).toHaveBeenCalledWith("AMOUNT_MISMATCH", { shopifyOrderId: "700", processId: 1 });
+    expect(raisePaymentException).toHaveBeenCalledWith("AMOUNT_MISMATCH", { shopifyOrderId: "700", processId: 1, reason: "An edit took the membership product off this order after it paid for the membership." });
 });
 
 it("does not judge an order the mirror never showed a membership line on", async () => {

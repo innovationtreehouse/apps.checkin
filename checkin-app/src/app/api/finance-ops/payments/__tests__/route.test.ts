@@ -3,9 +3,9 @@
  */
 /**
  * Unit tests for GET /api/finance-ops/payments through the REAL handler(): the
- * board-only gate, the response shape (one row per open exception, with the live
- * mirror amounts), and that the mirror's buyer columns never reach the wire even
- * when a mirror row carries them.
+ * finance-or-board gate, the response shape (one row per open exception, with the live
+ * mirror amounts, the order's name, its reason and its panel), and that the mirror's
+ * buyer columns never reach the wire even when a mirror row carries them.
  */
 import type { NextRequest } from 'next/server';
 import { GET } from '../route';
@@ -37,6 +37,23 @@ jest.mock('@/lib/shopifyRead/client', () => ({
     ordersByLegacyIds: (...a: unknown[]) => ordersByLegacyIdsMock(...a),
 }));
 
+const diagnoseMock = jest.fn();
+jest.mock('@/lib/finance/reconcile/diagnose', () => ({
+    diagnose: (...a: unknown[]) => diagnoseMock(...a),
+}));
+const orderPanelsMock = jest.fn();
+jest.mock('@/lib/finance/reconcile/orderPanel', () => ({
+    orderPanels: (...a: unknown[]) => orderPanelsMock(...a),
+}));
+
+const panel = {
+    customerEmail: 'buyer@example.com',
+    processedAt: null,
+    attributes: [{ key: 'Program_ID', value: '3' }, { key: 'CheckMeIn_Checkout_Sig', value: null }],
+    lines: [{ title: 'Robotics', quantity: 1, currentQuantity: 1, variantId: '555', sellsAs: 'Robotics' }],
+    relatedOrders: [],
+};
+
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const mockSession = require('next-auth/next').getServerSession;
 
@@ -47,14 +64,16 @@ const detectedAt = new Date('2026-10-01T12:00:00Z');
 beforeEach(() => {
     jest.clearAllMocks();
     prismaMock.paymentException.findMany.mockResolvedValue([
-        { id: 1, kind: 'ORDER_REFUNDED', severity: 'WARN', status: 'OPEN', shopifyOrderId: '900', processId: null, programId: 3, personId: 4, detectedAt, resolutionNote: 'internal note' },
+        { id: 1, kind: 'REFUND', severity: 'WARN', status: 'OPEN', shopifyOrderId: '900', processId: null, programId: 3, personId: 4, detectedAt, resolutionNote: 'internal note', evidence: 'refunded=5000;disputes=0;cancelled=', reason: 'Shopify shows $50.00 refunded on the order after it paid for this.' },
     ]);
+    diagnoseMock.mockResolvedValue({ reason: 'worked out now', asOfNow: true });
+    orderPanelsMock.mockImplementation(async (orders: { legacyId: string }[]) => new Map(orders.map((o) => [o.legacyId, panel])));
     prismaMock.orgMembershipProcess.findMany.mockResolvedValue([]);
     prismaMock.person.findMany.mockResolvedValue([{ id: 4, name: 'Pat', email: 'pat@example.com' }]);
     prismaMock.program.findMany.mockResolvedValue([{ id: 3, name: 'Robotics' }]);
     ordersByLegacyIdsMock.mockResolvedValue([
         {
-            orderGid: 'gid://shopify/Order/900', legacyId: '900', customerEmail: 'buyer@example.com',
+            orderGid: 'gid://shopify/Order/900', legacyId: '900', name: '#1042', customerEmail: 'buyer@example.com',
             financialStatus: 'REFUNDED', totalCents: 5000, subtotalCents: 5000, totalRefundedCents: 5000,
             discountCents: 0, discountCodes: [], cancelledAt: null, updatedAt: detectedAt, noteAttributes: null,
         },
@@ -70,7 +89,6 @@ it('401 when unauthenticated, without reading anything', async () => {
 it.each([
     ['a plain member', { isSysadmin: false, isBoardMember: false }],
     ['a sysadmin', { isSysadmin: true, isBoardMember: false }],
-    ['finance', { isFinance: true, isBoardMember: false }],
 ])('403 for %s, without reading anything', async (_who, flags) => {
     mockSession.mockResolvedValue({ user: { id: 5, ...flags } });
     expect((await GET(req())).status).toBe(403);
@@ -85,7 +103,7 @@ it('returns the queue with live mirror amounts for a board member, and no buyer 
     expect(await res.json()).toEqual([
         {
             id: 1,
-            kind: 'ORDER_REFUNDED',
+            kind: 'REFUND',
             severity: 'WARN',
             status: 'OPEN',
             shopifyOrderId: '900',
@@ -96,20 +114,53 @@ it('returns the queue with live mirror amounts for a board member, and no buyer 
             familyName: 'Pat',
             familyEmail: 'pat@example.com',
             programName: 'Robotics',
-            detail: null,
+            orderName: '#1042',
+            reason: 'Shopify shows $50.00 refunded on the order after it paid for this.',
+            reasonAsOfNow: false,
+            order: panel,
             live: { financialStatus: 'REFUNDED', totalCents: 5000, totalRefundedCents: 5000, cancelledAt: null },
         },
     ]);
+    expect(diagnoseMock).not.toHaveBeenCalled();
 });
 
-it('shows a duplicate membership payment with its wording, and no other kind\'s evidence', async () => {
+it('returns the same queue to finance', async () => {
+    mockSession.mockResolvedValue({ user: { id: 5, isBoardMember: true } });
+    const board = await (await GET(req())).json();
+    mockSession.mockResolvedValue({ user: { id: 6, isFinance: true, isBoardMember: false } });
+    const res = await GET(req());
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(board);
+    expect(board[0].familyEmail).toBe('pat@example.com');
+});
+
+it('works out a reason, labelled as of now, only for a row stored without one, and never sends the evidence', async () => {
+    mockSession.mockResolvedValue({ user: { id: 5, isBoardMember: true } });
+    const stored = { id: 1, kind: 'UNMATCHED_ORDER', severity: 'WARN', status: 'OPEN', shopifyOrderId: '900', processId: null, programId: null, personId: null, detectedAt, evidence: null, reason: 'The order has no checkout signature.' };
+    const unstored = { ...stored, id: 2, shopifyOrderId: '901', reason: null, evidence: 'refunded=0;disputes=0;cancelled=' };
+    prismaMock.paymentException.findMany.mockResolvedValue([stored, unstored]);
+    const rows = await (await GET(req())).json();
+    expect(rows.map((r: { reason: string; reasonAsOfNow: boolean }) => [r.reason, r.reasonAsOfNow])).toEqual([
+        ['The order has no checkout signature.', false],
+        ['worked out now', true],
+    ]);
+    expect(diagnoseMock).toHaveBeenCalledTimes(1);
+    expect(diagnoseMock).toHaveBeenCalledWith(unstored, null);
+    expect(rows.every((r: object) => !('evidence' in r) && !('detail' in r))).toBe(true);
+    expect(rows[1].order).toBeNull();
+});
+
+it('lists the row with no reason when working one out fails', async () => {
     mockSession.mockResolvedValue({ user: { id: 5, isBoardMember: true } });
     prismaMock.paymentException.findMany.mockResolvedValue([
-        { id: 1, kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', severity: 'WARN', status: 'OPEN', shopifyOrderId: '900', processId: null, programId: null, personId: null, detectedAt, evidence: 'the household paid twice in the store for the same year: a refund may be needed' },
-        { id: 2, kind: 'REFUND', severity: 'WARN', status: 'OPEN', shopifyOrderId: '900', processId: null, programId: null, personId: null, detectedAt, evidence: 'refunded=5000;disputes=0;cancelled=' },
+        { id: 2, kind: 'UNMATCHED_ORDER', severity: 'WARN', status: 'OPEN', shopifyOrderId: '900', processId: null, programId: null, personId: null, detectedAt, evidence: null, reason: null },
     ]);
-    const rows = await (await GET(req())).json();
-    expect(rows.map((r: { detail: string | null }) => r.detail)).toEqual(['the household paid twice in the store for the same year: a refund may be needed', null]);
+    diagnoseMock.mockRejectedValue(new Error('db down'));
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const [row] = await (await GET(req())).json();
+    expect([row.reason, row.reasonAsOfNow, row.orderName]).toEqual([null, false, '#1042']);
+    errorSpy.mockRestore();
 });
 
 it('lists the row without a live block when the mirror read fails', async () => {
@@ -118,6 +169,7 @@ it('lists the row without a live block when the mirror read fails', async () => 
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
     const [row] = await (await GET(req())).json();
     expect(row.live).toBeNull();
+    expect(row.order).toBeNull();
     expect(errorSpy).toHaveBeenCalledWith('Failed to hydrate payment-exception order amounts:', expect.any(Error));
     errorSpy.mockRestore();
 });

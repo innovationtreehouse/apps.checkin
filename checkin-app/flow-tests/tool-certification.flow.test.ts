@@ -6,8 +6,8 @@
  * seed: a tool's certifier certifies a member on it, the member's own certifications list and the
  * tool's roster show it, and the certifier then lowers the level. Refused along the way: a member
  * who is not a certifier, a certifier on a tool they don't certify, a certifier minting another
- * certifier, a certifier certifying their own household, and a target outside any active member
- * household.
+ * certifier, a certifier certifying their own household, and raising a target outside any active
+ * member household. Lowering that target's level is allowed.
  *
  * Personas: tool.certifier@example.com (MAY_CERTIFY_OTHERS on Table Saw only, solo ACTIVE member
  * household), member.pricing@example.com (lead of an ACTIVE member household, no certifications)
@@ -68,11 +68,16 @@ describe("flow: certify a member on a tool", () => {
         expect(self.json.error).toMatch(/your own household/);
         expect(await levelOn(certifier, tableSaw)).toBe("MAY_CERTIFY_OTHERS");
 
-        // A target outside any active member household is refused, and keeps their level.
-        const outsider = await certify(certifier, nonCertifier.personaId, tableSaw, "BASIC");
-        expect(outsider.status).toBe(403);
-        expect(outsider.json.error).toMatch(/target must belong to an active Treehouse Member household/);
+        // Raising a target outside any active member household is refused, and they keep their level.
+        const raise = await certify(certifier, nonCertifier.personaId, tableSaw, "DOF");
+        expect(raise.status).toBe(403);
+        expect(raise.json.error).toMatch(/target must belong to an active Treehouse Member household/);
         expect(await levelOn(nonCertifier, tableSaw)).toBe("CERTIFIED");
+
+        // Lowering that target's level is allowed whatever their household's standing.
+        const lower = await certify(certifier, nonCertifier.personaId, tableSaw, "BASIC");
+        expect(lower.status).toBe(200);
+        expect(await levelOn(nonCertifier, tableSaw)).toBe("BASIC");
 
         // The refusals left the member uncertified.
         expect(await ownList(member)).toEqual([]);

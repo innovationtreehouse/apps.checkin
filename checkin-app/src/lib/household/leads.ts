@@ -11,20 +11,19 @@ import { hasAdultLead } from "@/lib/household/adultLead";
 
 /**
  * Shared household-lead ownership check: the person's household and whether they
- * lead it. Household rights go by `isLead` alone. `canManage` also counts a sysadmin
- * and is read only by the security layer's led_households roster. Returns null when
+ * lead it. A sysadmin who is not a lead gets `isLead: false`. Returns null when
  * the user has no household. Callers own the error strings (they differ per route),
  * so this returns facts, not responses.
  */
 export async function householdLeadship(
     userId: number,
-): Promise<{ householdId: number; isLead: boolean; canManage: boolean } | null> {
+): Promise<{ householdId: number; isLead: boolean } | null> {
     const user = await prisma.person.findUnique({
         where: { id: userId },
-        select: { householdId: true, isHouseholdLead: true, isSysadmin: true },
+        select: { householdId: true, isHouseholdLead: true },
     });
     if (!user?.householdId) return null;
-    return { householdId: user.householdId, isLead: user.isHouseholdLead, canManage: user.isHouseholdLead || user.isSysadmin };
+    return { householdId: user.householdId, isLead: user.isHouseholdLead };
 }
 
 /**

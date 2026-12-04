@@ -6,7 +6,7 @@
 **Progress:** P1 (table + backfill, no readers) merged in September 2026 (issue #1361). P2–P5 remain. The `ProgramInstance` table stays; it is not to be dropped.
 **Baseline:** today's `main` (2026-10-16). Member pricing is a minted single-use discount code per household checkout (§2a). `Fee`/`FeePayment` were dropped with issue #354 and are not part of this plan.
 
-**Naming.** This doc says **program leader** for the person who runs a program, matching the rules register. The schema still says `leadMentor` (`Program.leadMentorId`, `ProgramInstance.leadMentorId`, the `programsLed` claim, the `program-lead-mentor` resolver). The architectural review's WI 4.5 renames "lead mentor" to "program leader" in code; that review is not on `main` yet. The two pieces of work touch the same files — see open question Q6. No step of this plan renames a leader column or claim in place.
+**Naming.** This doc says **program leader** for the person who runs a program, matching the organisation's rules. The schema still says `leadMentor` (`Program.leadMentorId`, `ProgramInstance.leadMentorId`, the `programsLed` claim, the `program-lead-mentor` resolver). A separate planned change renames "lead mentor" to "program leader" in code; it is not on `main` yet. The two pieces of work touch the same files — see open question Q6. No step of this plan renames a leader column or claim in place.
 
 ---
 
@@ -38,7 +38,7 @@ Locked names: model **`ProgramInstance`**, FK column **`instanceId`**, UI copy *
 - Migration `checkin-app/prisma/migrations/20260910120000_program_instances_phase1/migration.sql` (the only migration that mentions the table). It creates `ProgramInstance`, adds nullable `Event.instanceId` (FK, `ON DELETE SET NULL`), and runs a one-off backfill between `>>> BACKFILL START` / `>>> BACKFILL END` markers: one instance per program with `id = Program.id` (id-aliased), `Event.instanceId = Event.programId`, and the id sequence bumped to `MAX(id) + 1`. The backfill is idempotent; `programInstanceBackfill.integration.test.ts` extracts it between the markers and runs it twice.
 - `ProgramInstance` columns: `id`, `programId`, `name`, `leadMentorId`, `startDate`, `endDate` (`@db.Date`, columns `startAt`/`endAt`), `phase`, `enrollmentStatus`, `maxParticipants`, `minAge`, `maxAge`, `orgMemberOnly` (the three nullable narrowing overrides, left NULL), `shopifyProductId`, `shopifyVariantId`. Relations: `program`, `leadMentor` (`"InstanceLeadMentor"`), `events`.
 - Not copied in P1: `leadMentorNotificationSettings`, and every column added to `Program` since (listed in §2).
-- Nothing reads instances. The only writer is the person-merge route (`api/membership-ops/participants/merge/route.ts`), which repoints `ProgramInstance.leadMentorId` alongside `Program.leadMentorId`. Program create, program PATCH, event create and the seed write no instance.
+- Nothing reads instances. The only writer is the person-merge route (`api/membership-ops/people/merge/route.ts`), which repoints `ProgramInstance.leadMentorId` alongside `Program.leadMentorId`. Program create, program PATCH, event create and the seed write no instance.
 
 ### Finding P33: the copy has drifted
 
@@ -285,7 +285,7 @@ Keeps: only the Board and sysadmins set a price or a store variant; the off-sale
 
 1. [sec] Remove `programsLed`/`programsCoreVolIn` and the `programId` bindings (§5 step 4).
 2. [app] Stop minting `programsLed`; grep-to-zero the old fields across `src` and all three test roots.
-3. [mig] In a later release: drop `Program`'s operational columns (§2, keep prices and whatever Q2–Q4 leave), the two `@ignore` legacy variant columns, child `programId`s and `Event.programId`; set child `instanceId` NOT NULL; swap the composite PKs to `[instanceId, personId]`. Hand-written SQL. No leader-column rename here: renaming `ProgramInstance.leadMentorId` in the release that ships readers of the new name breaks deploy rule 3 (draining old tasks fail on the missing column). That rename belongs to WI 4.5 (Q6).
+3. [mig] In a later release: drop `Program`'s operational columns (§2, keep prices and whatever Q2–Q4 leave), the two `@ignore` legacy variant columns, child `programId`s and `Event.programId`; set child `instanceId` NOT NULL; swap the composite PKs to `[instanceId, personId]`. Hand-written SQL. No leader-column rename here: renaming `ProgramInstance.leadMentorId` in the release that ships readers of the new name breaks deploy rule 3 (draining old tasks fail on the missing column). That rename belongs to the separate leader rename (Q6).
 
 Keeps: every rule above, on the contracted schema.
 
@@ -321,4 +321,4 @@ Keeps: every rule above, on the contracted schema.
 - **Q3 — Announce on open.** Today it fires once in a program's life and never again. With several runs: once per definition, or once per run?
 - **Q4 — Program budget (`BudgetOwner.programId`).** Does a budget, and its QuickBooks class, belong to the definition or to each run? Policy says every sponsored program has a budget and a leader identified in writing; the leader is moving to the run.
 - **Q5 — Member discount code.** Should a minted code name the instance (so a code from one run is never evidence for another) rather than the program? Aliased ids keep live codes valid across the switch.
-- **Q6 — Leader rename ordering.** The architectural review's WI 4.5 renames "lead mentor" to "program leader" in code; P3–P5 touch the same claim, resolver and columns. This plan never renames in place, and WI 4.5 must not either: it adds the new column, dual-writes, moves readers, and drops the old column in a later release. Which lands first — WI 4.5, so this plan's remaining steps use the new names, or this plan, with WI 4.5 following on the instance columns? (The coordinator recommends WI 4.5 first.)
+- **Q6 — Leader rename ordering.** A separate planned change renames "lead mentor" to "program leader" in code; P3–P5 touch the same claim, resolver and columns. This plan never renames in place, and the rename must not either: it adds the new column, dual-writes, moves readers, and drops the old column in a later release. Which lands first — the rename, so this plan's remaining steps use the new names, or this plan, with the rename following on the instance columns? (The coordinator recommends the rename first.)

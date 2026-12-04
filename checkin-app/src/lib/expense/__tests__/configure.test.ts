@@ -32,8 +32,8 @@ const booksMapAccounts = jest.fn();
 jest.mock("@/lib/finance/booksMap", () => ({ booksMap: { accounts: booksMapAccounts } }));
 const emailAlert = jest.fn().mockResolvedValue(true);
 jest.mock("@/lib/emailRecipients", () => ({ emailAlert }));
-const sendPurchaseOutcome = jest.fn();
-jest.mock("@/lib/purchaseOutcomeMail", () => ({ sendPurchaseOutcome }));
+const postPurchaseOutcome = jest.fn();
+jest.mock("@/lib/purchaseOutcomeMail", () => ({ postPurchaseOutcome }));
 
 const NOT_DENIED = { household: { archivedAt: null }, NOT: { household: { orgMembership: { status: "DENIED" } } } };
 
@@ -55,16 +55,16 @@ it("binds the library's outbound port to checkin's gateway", async () => {
   expect(configureExpense.mock.calls.at(-1)![0].outbound).toBe(gateway);
 });
 
-it("hands each outcome email copy to the host's purchase outcome mail and passes on whether it is done", async () => {
+it("hands each outcome email copy, with its key, to the host's purchase outcome mail and passes on a failed hand-over", async () => {
   await jest.isolateModulesAsync(async () => {
     (await import("../configure")).configureRuntime();
   });
   const mail = configureExpense.mock.calls.at(-1)![0].outcomeMail;
   const notice = { receiptId: "r-1", outcome: "reimbursement_complete" as const, uploaderPersonId: 7, reimburseePersonId: 8, retailer: "Acme", receiptDate: "2026-10-02" };
-  sendPurchaseOutcome.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-  expect(await mail.send(notice, "uploader")).toBe(true);
-  expect(await mail.send(notice, "reimbursee")).toBe(false);
-  expect(sendPurchaseOutcome.mock.calls).toEqual([[notice, "uploader"], [notice, "reimbursee"]]);
+  postPurchaseOutcome.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("db down"));
+  await expect(mail.post(notice, "uploader", "k-u")).resolves.toBeUndefined();
+  await expect(mail.post(notice, "reimbursee", "k-r")).rejects.toThrow("db down");
+  expect(postPurchaseOutcome.mock.calls).toEqual([[notice, "uploader", "k-u"], [notice, "reimbursee", "k-r"]]);
 });
 
 describe("expense signer directory excludes people in a DENIED household", () => {

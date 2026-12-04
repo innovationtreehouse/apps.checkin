@@ -6,7 +6,8 @@ import { useDisclosure } from '@mantine/hooks';
 import { clearError, errorMessage, HttpError, LoadError, showError, showSuccess } from '@checkin/component-ui';
 import { api } from '@/lib/api';
 import { useRequireRole } from '@/hooks/useRequireRole';
-import { FINANCE_TOOL_ROLES } from '@/lib/nav/sections/revenueOps';
+import { hasAnyRole } from '@/lib/nav/gates';
+import { PAYMENT_PROBLEM_ROLES } from '@/lib/nav/sections/revenueOps';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { PageLoader } from "@/components/ui/PageLoader";
 import { MatchAuditPanel } from "@/components/admin/MatchAuditPanel";
@@ -45,7 +46,9 @@ const CHECK_HELD_KEY = 'payment-check-held';
 const LOAD_FAILED_KEY = 'payment-problems-load-failed';
 
 export default function PaymentProblemsPage() {
-  const { ready, loading: authLoading } = useRequireRole(FINANCE_TOOL_ROLES);
+  const { user, ready, loading: authLoading } = useRequireRole(PAYMENT_PROBLEM_ROLES);
+  // Finance reads the problems and syncs Shopify; only the board acts on a problem or runs the match audit.
+  const isBoard = hasAnyRole(user, ['isBoardMember']);
 
   const [rows, setRows] = useState<PaymentException[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,7 +58,7 @@ export default function PaymentProblemsPage() {
   const [pendingResolve, setPendingResolve] = useState<PaymentException | null>(null);
   const [note, setNote] = useState("");
   const [syncing, setSyncing] = useState(false);
-  // The daily check held the lease after a sync, so this page still owes the board a check.
+  // The daily check held the lease after a sync, so this page still owes a check.
   const [checkOwed, setCheckOwed] = useState(false);
   const [checking, setChecking] = useState(false);
   // The problem whose write is in flight; its buttons stay disabled so a second click can't send again.
@@ -261,6 +264,7 @@ export default function PaymentProblemsPage() {
         checking={checking}
         syncing={syncing}
         syncStatus={syncStatus}
+        canResolve={isBoard}
         onRunCheck={refreshProblems}
         onSync={triggerSync}
       />
@@ -271,21 +275,24 @@ export default function PaymentProblemsPage() {
         <PaymentProblemsTable
           rows={rows}
           busyId={busyId}
-          onAcknowledge={(id) => patch(id, 'acknowledge')}
-          onResolve={handleResolve}
+          actions={isBoard ? { onAcknowledge: (id) => patch(id, 'acknowledge'), onResolve: handleResolve } : null}
         />
       )}
 
-      <MatchAuditPanel />
+      {isBoard && (
+        <>
+          <MatchAuditPanel />
 
-      <ResolveProblemModal
-        opened={resolveOpened}
-        onClose={closeResolve}
-        problemKind={pendingResolve?.kind}
-        note={note}
-        onNoteChange={setNote}
-        onConfirm={confirmResolve}
-      />
+          <ResolveProblemModal
+            opened={resolveOpened}
+            onClose={closeResolve}
+            problemKind={pendingResolve?.kind}
+            note={note}
+            onNoteChange={setNote}
+            onConfirm={confirmResolve}
+          />
+        </>
+      )}
     </Stack>
   );
 }

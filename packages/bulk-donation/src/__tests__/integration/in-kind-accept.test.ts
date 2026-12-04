@@ -697,7 +697,11 @@ describeDb("capital review", () => {
       ["IN_KIND_CAPITAL_PERIOD_SET", `u${FINANCE}`],
       ["IN_KIND_CAPITAL_REGISTERED", "system:in-kind-drain"],
     ]);
-    expect(JSON.parse(events[3].payload!)).toEqual({ lineId: lineIds[1], assetNumbers: [`ITFA${lineIds[1]}`] });
+    const payloads = events.map((e) => JSON.parse(e.payload!) as Record<string, unknown>);
+    expect(payloads.find((p) => p.lineId === lineIds[1])).toMatchObject({ isCapital: true, budgetOwnerId: 2 });
+    expect(payloads[2]).toMatchObject({ lineId: lineIds[1], budgetOwnerId: 1, depreciationYears: 7 });
+    expect(payloads.filter((p) => "ownerId" in p)).toEqual([]);
+    expect(payloads[3]).toEqual({ lineId: lineIds[1], assetNumbers: [`ITFA${lineIds[1]}`] });
   });
 
   it("a failed registration is on the Problems list until a run registers the line, which clears it", async () => {

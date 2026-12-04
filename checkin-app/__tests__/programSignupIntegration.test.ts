@@ -67,7 +67,12 @@ jest.mock('@/lib/prisma', () => {
     program: {
       create: jest.fn(),
       findUnique: jest.fn(),
+      // The program edit's admission reads the caller's led and core-volunteer programs.
+      findMany: jest.fn().mockResolvedValue([]),
       update: jest.fn(),
+    },
+    programVolunteer: {
+      findMany: jest.fn().mockResolvedValue([]),
     },
     event: {
       create: jest.fn(),

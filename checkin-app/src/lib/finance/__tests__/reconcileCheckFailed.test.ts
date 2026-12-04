@@ -93,7 +93,7 @@ describe("reconcile CHECK_FAILED budget", () => {
         batch([3]);
 
         expect(await runReconcile()).toMatchObject({ failed: 1 });
-        expect(raisePaymentException).toHaveBeenCalledWith("CHECK_FAILED", { shopifyOrderId: "3", evidence: "StuckOrderError P2028" });
+        expect(raisePaymentException).toHaveBeenCalledWith("CHECK_FAILED", { shopifyOrderId: "3", evidence: "StuckOrderError P2028", reason: "The check could not process this order (StuckOrderError P2028)." });
         expect(raised("CHECK_STOPPED")).toHaveLength(0);
         expect(writtenCursor()).toBe("gid://shopify/Order/3");
     });
@@ -114,7 +114,7 @@ describe("reconcile CHECK_FAILED budget", () => {
 
         expect(await runReconcile()).toMatchObject({ failed: 2, reversalsRaised: 0 });
         expect(raised("CHECK_FAILED")).toEqual([["CHECK_FAILED", expect.objectContaining({ shopifyOrderId: "1" })]]);
-        expect(raised("CHECK_STOPPED")).toEqual([["CHECK_STOPPED", { shopifyOrderId: "2", evidence: "StuckOrderError P2028", reopen: true }]]);
+        expect(raised("CHECK_STOPPED")).toEqual([["CHECK_STOPPED", { shopifyOrderId: "2", evidence: "StuckOrderError P2028", reopen: true, reason: "The check failed on 3 orders within a week (here: StuckOrderError P2028), so it stopped at this order until it is fixed." }]]);
         expect(reconcileForwardMembership).toHaveBeenCalledTimes(2);
         expect(reconcileReversals).not.toHaveBeenCalled();
         expect(writtenCursor()).toBe("gid://shopify/Order/1");

@@ -10,7 +10,7 @@
 
 import { PATCH as HOUSEHOLD_PATCH } from '@/app/api/membership-ops/households/[id]/route';
 import { POST as DESIG_POST } from '@/app/api/settings/membership/volunteer-designations/route';
-import { PUT as PARTICIPANT_PUT } from '@/app/api/membership-ops/participants/[id]/route';
+import { PUT as PARTICIPANT_PUT } from '@/app/api/membership-ops/people/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';

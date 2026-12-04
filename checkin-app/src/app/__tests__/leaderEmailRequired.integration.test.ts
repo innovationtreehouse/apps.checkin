@@ -8,7 +8,7 @@
  */
 import { POST as createProgram } from '@/app/api/programs/route';
 import { PATCH as editProgram } from '@/app/api/programs/[id]/route';
-import { PUT as boardEdit } from '@/app/api/membership-ops/participants/[id]/route';
+import { PUT as boardEdit } from '@/app/api/membership-ops/people/[id]/route';
 import { PATCH as memberEdit } from '@/app/api/household/member/route';
 import { POST as answerQuestion } from '@/app/api/profile/household-question/route';
 import { prepareMerge } from '@/lib/person/merge/execute';
@@ -107,7 +107,7 @@ describe('naming a program leader', () => {
 
 describe('the Board clearing an email', () => {
     const put = (id: number, body: unknown) =>
-        boardEdit(json(`http://localhost/api/membership-ops/participants/${id}`, 'PUT', body), { params: Promise.resolve({ id: String(id) }) });
+        boardEdit(json(`http://localhost/api/membership-ops/people/${id}`, 'PUT', body), { params: Promise.resolve({ id: String(id) }) });
 
     it('is refused while they lead an unfinished program', async () => {
         const leader = await person(await household());

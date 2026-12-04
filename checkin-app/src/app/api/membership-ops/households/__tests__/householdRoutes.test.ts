@@ -11,11 +11,11 @@ import prisma from "@/lib/prisma";
 import { GET } from "@/app/api/membership-ops/households/route";
 import { PATCH as settingsPATCH } from "@/app/api/household/settings/route";
 import { PATCH as householdPATCH } from "@/app/api/membership-ops/households/[id]/route";
-import { PUT as participantPUT } from "@/app/api/membership-ops/participants/[id]/route";
-import { POST as reassignPOST } from "@/app/api/membership-ops/participants/[id]/household/route";
+import { PUT as participantPUT } from "@/app/api/membership-ops/people/[id]/route";
+import { POST as reassignPOST } from "@/app/api/membership-ops/people/[id]/household/route";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { householdCheckStandings } from "@/lib/membership/checkStanding";
-import { liveYearVariantId } from "@/lib/membership/payment";
+import { yearVariantId } from "@/lib/membership/payment";
 
 // The archived-household guard has its own tests; here every household is live.
 jest.mock("@/lib/household/archiveGuard", () => ({
@@ -44,7 +44,7 @@ jest.mock("@/lib/membership/checkStanding", () => ({
 }));
 jest.mock("@/lib/membership/payment", () => ({
     ...jest.requireActual("@/lib/membership/payment"),
-    liveYearVariantId: jest.fn(),
+    yearVariantId: jest.fn(),
 }));
 jest.mock("@/lib/prisma", () => {
     const household = { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() };
@@ -131,7 +131,7 @@ describe("GET /api/membership-ops/households", () => {
         expect(Object.keys(args.select).sort()).toEqual(["householdMembers", "id", "name", "orgMembership"]);
         expect(Object.keys(args.select.orgMembership.select).sort()).toEqual(["id", "memberSince", "notRenewingYear", "processes", "status"]);
         const [row] = (await res.json()).households;
-        expect(Object.keys(row).sort()).toEqual(["applicationStep", "awaitingPayment", "bgValidUntil", "householdMembers", "id", "name", "notRenewing", "orgMembership", "settledForComingYear", "validUntil"]);
+        expect(Object.keys(row).sort()).toEqual(["applicationStep", "awaitingPayment", "awaitingPaymentYear", "bgValidUntil", "householdMembers", "id", "name", "notRenewing", "orgMembership", "settledForComingYear", "validUntil"]);
         expect(row.orgMembership).toEqual({ status: "ACTIVE", memberSince: null });
         expect(row.notRenewing).toBeNull();
     });
@@ -163,7 +163,7 @@ describe("GET /api/membership-ops/households", () => {
         jest.useFakeTimers({ now: new Date(Date.UTC(2026, 9, 1)), doNotFake: ["nextTick", "setImmediate"] });
         try {
             db.boardSettings.findUnique.mockResolvedValueOnce({ orgMembershipYearBoundary: new Date(Date.UTC(2020, 8, 1)), bgRecheckMonths: 0 });
-            (liveYearVariantId as jest.Mock).mockResolvedValueOnce(variant);
+            (yearVariantId as jest.Mock).mockResolvedValueOnce(variant);
             db.household.findMany.mockResolvedValue([]);
             const body = await (await GET(request("http://localhost/api/membership-ops/households"))).json();
             expect(body.renewalProductMissing).toBe(missing);
@@ -261,36 +261,36 @@ describe("admin routes returning a Household row", () => {
         expect(db.household.update).not.toHaveBeenCalled();
     });
 
-    it("PUT /api/membership-ops/participants/[id]", async () => {
+    it("PUT /api/membership-ops/people/[id]", async () => {
         signIn(SYSADMIN_ONLY);
         db.person.findUnique.mockResolvedValue({ name: "Old", nickname: null, email: null, phone: null, dateOfBirth: null, isDeclaredAdult: true, lastBackgroundCheck: null, householdId: 10, isHouseholdLead: true });
         db.tx.person.update.mockResolvedValue({ id: 5, name: "New", household: HOUSEHOLD });
-        const res = await participantPUT(request("http://localhost/api/membership-ops/participants/5", "PUT", { name: "New" }), { params: Promise.resolve({ id: "5" }) });
+        const res = await participantPUT(request("http://localhost/api/membership-ops/people/5", "PUT", { name: "New" }), { params: Promise.resolve({ id: "5" }) });
         expect(res.status).toBe(200);
         const { participant } = await res.json();
         expect(participant.household.id).toBe(10);
     });
 
-    it("POST /api/membership-ops/participants/[id]/household", async () => {
+    it("POST /api/membership-ops/people/[id]/household", async () => {
         signIn(SYSADMIN_ONLY);
         db.person.findUnique.mockResolvedValue({ id: 5, name: "Mover", householdId: 20 });
         db.household.findUnique.mockResolvedValue(HOUSEHOLD);
         db.tx.person.findUnique.mockResolvedValue({ householdId: 20, isHouseholdLead: false });
         db.tx.person.updateMany.mockResolvedValue({ count: 1 });
         db.tx.person.findUniqueOrThrow.mockResolvedValue({ id: 5, name: "Mover", householdId: 10, isHouseholdLead: false, household: HOUSEHOLD });
-        const res = await reassignPOST(request("http://localhost/api/membership-ops/participants/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
+        const res = await reassignPOST(request("http://localhost/api/membership-ops/people/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
         expect(res.status).toBe(200);
         const { participant } = await res.json();
         expect(participant.household.id).toBe(10);
     });
 
-    it("POST /api/membership-ops/participants/[id]/household refuses moving the household's only lead", async () => {
+    it("POST /api/membership-ops/people/[id]/household refuses moving the household's only lead", async () => {
         signIn(SYSADMIN_ONLY);
         db.person.findUnique.mockResolvedValue({ id: 5, name: "Mover", householdId: 20 });
         db.household.findUnique.mockResolvedValue(HOUSEHOLD);
         db.tx.person.findUnique.mockResolvedValue({ householdId: 20, isHouseholdLead: true });
         db.tx.person.count.mockResolvedValue(1);
-        const res = await reassignPOST(request("http://localhost/api/membership-ops/participants/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
+        const res = await reassignPOST(request("http://localhost/api/membership-ops/people/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
         expect(res.status).toBe(409);
         expect(db.tx.person.updateMany).not.toHaveBeenCalled();
         expect(db.tx.person.update).not.toHaveBeenCalled();
@@ -308,19 +308,19 @@ describe("an archived household refuses the change", () => {
         expect(db.household.update).not.toHaveBeenCalled();
     });
 
-    it("PUT /api/membership-ops/participants/[id]", async () => {
+    it("PUT /api/membership-ops/people/[id]", async () => {
         signIn(SYSADMIN_ONLY);
         db.person.findUnique.mockResolvedValue({ name: "Old", nickname: null, email: null, phone: null, dateOfBirth: null, isDeclaredAdult: true, lastBackgroundCheck: null, householdId: 10, isHouseholdLead: true });
-        const res = await participantPUT(request("http://localhost/api/membership-ops/participants/5", "PUT", { name: "New" }), { params: Promise.resolve({ id: "5" }) });
+        const res = await participantPUT(request("http://localhost/api/membership-ops/people/5", "PUT", { name: "New" }), { params: Promise.resolve({ id: "5" }) });
         expect(res.status).toBe(409);
         expect(db.tx.person.update).not.toHaveBeenCalled();
     });
 
-    it("POST /api/membership-ops/participants/[id]/household, into or out of it", async () => {
+    it("POST /api/membership-ops/people/[id]/household, into or out of it", async () => {
         signIn(SYSADMIN_ONLY);
         db.person.findUnique.mockResolvedValue({ id: 5, name: "Mover", householdId: 20 });
         db.household.findUnique.mockResolvedValue(HOUSEHOLD);
-        const res = await reassignPOST(request("http://localhost/api/membership-ops/participants/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
+        const res = await reassignPOST(request("http://localhost/api/membership-ops/people/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
         expect(res.status).toBe(409);
         expect(lockLiveHouseholds).toHaveBeenCalledWith(expect.anything(), [20, 10]);
         expect(db.tx.person.updateMany).not.toHaveBeenCalled();

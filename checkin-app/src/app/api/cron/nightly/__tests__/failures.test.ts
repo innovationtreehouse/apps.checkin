@@ -6,6 +6,7 @@ import prisma from '@/lib/prisma';
 import { processVisitCheckout } from '@/lib/attendanceTransitions';
 import { runPersonAgreementSweep } from '@/lib/membership/personAgreementTriggers';
 import { sendProblemsDigest } from '@/lib/problems';
+import { checkAgreementFiles } from '@/lib/membership/agreementFileCheck';
 import { inRun, newRun } from '@/lib/finishRun';
 import { GET } from '../route';
 
@@ -20,6 +21,7 @@ jest.mock('@/lib/specTrace', () => ({ traceOnCommit: (run: () => unknown) => run
 jest.mock('@/lib/postEventEmails', () => ({ processPostEventEmails: jest.fn().mockResolvedValue({}) }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({ runPersonAgreementSweep: jest.fn() }));
 jest.mock('@/lib/problems', () => ({ sendProblemsDigest: jest.fn() }));
+jest.mock('@/lib/membership/agreementFileCheck', () => ({ checkAgreementFiles: jest.fn().mockResolvedValue({ checked: 0, failures: 0 }) }));
 jest.mock('@/lib/facilityLock', () => ({ lockFacility: jest.fn() }));
 jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
 
@@ -43,7 +45,7 @@ describe('nightly cron failures', () => {
     it('logs a failed checkout by person id, not email, and counts agreement failures', async () => {
         jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn(makeTx())) as never);
         jest.mocked(processVisitCheckout).mockRejectedValue(new Error('lock timeout'));
-        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 2, yearStart: '' });
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 2, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
         const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
 
         const res = await GET(new Request('http://localhost/api/cron/nightly'));
@@ -64,7 +66,7 @@ describe('nightly cron failures', () => {
         jest.mocked(processVisitCheckout).mockReset()
             .mockRejectedValueOnce(new Error('lock timeout'))
             .mockResolvedValueOnce([]);
-        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, yearStart: '' });
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
         jest.spyOn(console, 'error').mockImplementation(() => {});
         const run = newRun();
 
@@ -77,5 +79,18 @@ describe('nightly cron failures', () => {
         const [sentAt, , runStartedAt] = jest.mocked(sendProblemsDigest).mock.calls.at(-1) ?? [];
         expect(runStartedAt).toBeInstanceOf(Date);
         expect(Number(runStartedAt) <= Number(sentAt)).toBe(true);
+    });
+
+    it('counts an agreement file check that cannot run as a failure, and still sends the digest', async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(checkAgreementFiles).mockRejectedValueOnce(new Error('bucket unreachable'));
+        jest.mocked(sendProblemsDigest).mockClear();
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        const res = await GET(new Request('http://localhost/api/cron/nightly'));
+
+        expect(await res.json()).toMatchObject({ failed: 1, agreementFiles: null });
+        expect(sendProblemsDigest).toHaveBeenCalledTimes(1);
     });
 });

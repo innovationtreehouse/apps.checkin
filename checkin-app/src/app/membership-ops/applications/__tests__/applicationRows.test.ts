@@ -10,6 +10,7 @@ const base: ProcessRow = {
   bgConsentAt: null,
   bgClearedAt: null,
   paidAt: null,
+  membershipYear: null,
   attestations: [],
   requestedForHouseholdId: null,
   requestedForHousehold: null,

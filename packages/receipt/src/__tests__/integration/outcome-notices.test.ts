@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { db } from "../../db";
 import type { OutcomeNotice } from "../../contract";
-import { oweOutcomeNotice, retryOutcomeNotice, SEND_FAILED_AGAIN, sweepOutcomeNotices } from "../../services/outcomeNotices";
+import { oweOutcomeNotice, sweepOutcomeNotices } from "../../services/outcomeNotices";
 import { receiptService } from "../../services/receiptService";
 import { retryStuckItem, stuckItems } from "../../stuckItems";
 import { describeDb } from "../helpers/db";
@@ -12,19 +12,20 @@ vi.mock("../../services/outcomeNotices", async (importOriginal) => {
   return { ...real, oweOutcomeNotice: vi.fn(real.oweOutcomeNotice) };
 });
 
-type Sent = { notice: OutcomeNotice; to: "uploader" | "reimbursee" };
+type Sent = { notice: OutcomeNotice; to: "uploader" | "reimbursee"; key: string };
 
+/** What the host's outbox holds: one row per key, however often a copy is handed over. */
 let sent: Sent[];
-let failSends: boolean;
+let failHandOver: boolean;
 
 function setup(bound = true): void {
   configure({
     receiptSink: recordingPorts().receiptSink,
     outcomeMail: bound
       ? {
-          send: async (notice, to) => {
-            sent.push({ notice, to });
-            return !failSends;
+          post: async (notice, to, key) => {
+            if (failHandOver) throw new Error("outbox down");
+            if (!sent.some((s) => s.key === key)) sent.push({ notice, to, key });
           },
         }
       : undefined,
@@ -34,7 +35,7 @@ function setup(bound = true): void {
 beforeEach(async () => {
   await clearAll();
   sent = [];
-  failSends = false;
+  failHandOver = false;
   setup();
 });
 
@@ -50,27 +51,31 @@ async function aliceReceiptIn(state: string, reimburseePersonId: number | null =
 const notices = (receiptId: string) => db.receiptOutcomeNotice.findMany({ where: { receiptId } });
 
 describeDb("receipt outcome notices", () => {
-  it("owes one notice when finance rejects, and emails the uploader right after", async () => {
+  it("owes one notice when finance rejects, and hands the uploader's copy to the outbox right after", async () => {
     const id = await aliceReceiptIn("financial_review");
     actAs(FINANCE);
     await receiptService.rejectFinancial(id, "not a club purchase");
 
-    expect(await notices(id)).toEqual([expect.objectContaining({ orgId: TEST_ORG_ID, event: "receipt_rejected", uploaderSentAt: expect.any(Date), reimburseeSentAt: null, doneAt: expect.any(Date) })]);
+    expect(await notices(id)).toEqual([expect.objectContaining({ orgId: TEST_ORG_ID, event: "receipt_rejected", doneAt: expect.any(Date) })]);
     expect(sent).toEqual([
-      { to: "uploader", notice: { receiptId: id, outcome: "receipt_rejected", uploaderPersonId: ALICE.id, reimburseePersonId: null, retailer: "Acme Hardware", receiptDate: "2026-10-02" } },
+      {
+        to: "uploader",
+        key: `receipt-outcome-${id}-receipt_rejected-uploader`,
+        notice: { receiptId: id, outcome: "receipt_rejected", uploaderPersonId: ALICE.id, reimburseePersonId: null, retailer: "Acme Hardware", receiptDate: "2026-10-02" },
+      },
     ]);
   });
 
-  it("emails the person reimbursed separately when that is someone else", async () => {
+  it("hands over a separate copy for the person reimbursed when that is someone else", async () => {
     const id = await aliceReceiptIn("submitter_review", BOB.id);
     actAs(FINANCE);
     await receiptService.rejectFinancial(id, "personal purchase");
 
     expect(sent.map((s) => s.to)).toEqual(["uploader", "reimbursee"]);
-    expect(await notices(id)).toEqual([expect.objectContaining({ uploaderSentAt: expect.any(Date), reimburseeSentAt: expect.any(Date), doneAt: expect.any(Date) })]);
+    expect(await notices(id)).toEqual([expect.objectContaining({ doneAt: expect.any(Date) })]);
   });
 
-  it("sends one copy when the uploader is the person reimbursed", async () => {
+  it("hands over one copy when the uploader is the person reimbursed", async () => {
     const id = await aliceReceiptIn("submitter_review", ALICE.id);
     actAs(FINANCE);
     await receiptService.rejectFinancial(id, "personal purchase");
@@ -136,96 +141,81 @@ describeDb("receipt outcome notices", () => {
     expect(await notices(id)).toHaveLength(1);
   });
 
-  it("keeps the notice owed while the host's mail out is unbound, and the sweep sends it once bound", async () => {
+  it("keeps the notice owed while the host's mail out is unbound, and the sweep hands it over once bound", async () => {
     setup(false);
     const id = await aliceReceiptIn("financial_review", BOB.id);
     actAs(FINANCE);
     await receiptService.rejectFinancial(id, "late");
-    expect(await sweepOutcomeNotices()).toEqual({ sent: 0, failed: 0 });
-    expect(await notices(id)).toEqual([expect.objectContaining({ doneAt: null, firstFailedAt: null })]);
+    expect(await sweepOutcomeNotices()).toEqual({ handedOver: 0, failed: 0 });
+    expect(await notices(id)).toEqual([expect.objectContaining({ doneAt: null })]);
 
     setup();
-    expect(await sweepOutcomeNotices()).toEqual({ sent: 2, failed: 0 });
-    expect(await sweepOutcomeNotices()).toEqual({ sent: 0, failed: 0 });
+    expect(await sweepOutcomeNotices()).toEqual({ handedOver: 1, failed: 0 });
+    expect(await sweepOutcomeNotices()).toEqual({ handedOver: 0, failed: 0 });
     expect(sent.map((s) => s.to)).toEqual(["uploader", "reimbursee"]);
   });
 
-  it("a failed copy leaves the notice stuck with its error; the sweep never retries it", async () => {
+  it("a hand-over that fails leaves the notice stuck on the Problems list; the sweep skips it and Retry hands both copies over under the same keys", async () => {
+    failHandOver = true;
     const id = await aliceReceiptIn("financial_review", BOB.id);
-    configure({
-      receiptSink: recordingPorts().receiptSink,
-      outcomeMail: { send: async (notice, to) => (sent.push({ notice, to }), to === "uploader") },
-    });
     actAs(FINANCE);
     await receiptService.rejectFinancial(id, "late");
     const [row] = await notices(id);
-    expect(row).toMatchObject({ reimburseeSentAt: null, claimedAt: null, doneAt: null, failureReason: "To the reimbursee: the mail out reported failure" });
-    expect(row.uploaderSentAt).not.toBeNull();
+    expect(row).toMatchObject({ doneAt: null, claimedAt: null, failureReason: "Not handed to the email outbox: outbox down" });
     expect(row.firstFailedAt).not.toBeNull();
-
-    setup();
-    sent = [];
-    expect(await sweepOutcomeNotices()).toEqual({ sent: 0, failed: 0 });
-    expect(sent).toEqual([]);
     expect(await stuckItems()).toEqual([{ id: String(row.id), step: "outcome email", href: `/receipts/${id}`, failedAt: row.firstFailedAt }]);
-  });
 
-  it("a send that throws records its error text", async () => {
-    const id = await aliceReceiptIn("financial_review");
-    configure({
-      receiptSink: recordingPorts().receiptSink,
-      outcomeMail: {
-        send: async () => {
-          throw new Error("provider down");
-        },
-      },
-    });
-    actAs(FINANCE);
-    await receiptService.rejectFinancial(id, "late");
-    expect(await notices(id)).toEqual([expect.objectContaining({ doneAt: null, failureReason: "To the uploader: provider down" })]);
-  });
+    failHandOver = false;
+    expect(await sweepOutcomeNotices()).toEqual({ handedOver: 0, failed: 0 });
+    expect(sent).toEqual([]);
 
-  it("a person's Retry sends only the copy still owed, keeps the first failure time, and finishes the notice", async () => {
-    const id = await aliceReceiptIn("financial_review", BOB.id);
-    configure({
-      receiptSink: recordingPorts().receiptSink,
-      outcomeMail: { send: async (notice, to) => (sent.push({ notice, to }), to === "uploader") },
-    });
-    actAs(FINANCE);
-    await receiptService.rejectFinancial(id, "late");
-    const [failed] = await notices(id);
-
-    await expect(retryOutcomeNotice(failed.id)).rejects.toMatchObject({ status: 409, message: SEND_FAILED_AGAIN });
-    const [again] = await notices(id);
-    expect(again.firstFailedAt).toEqual(failed.firstFailedAt);
-    expect(again).toMatchObject({ doneAt: null, claimedAt: null });
-
-    setup();
-    sent = [];
-    await retryStuckItem({ id: String(failed.id), step: "outcome email" });
-    expect(sent.map((s) => s.to)).toEqual(["reimbursee"]);
-    expect(await notices(id)).toEqual([expect.objectContaining({ doneAt: expect.any(Date) })]);
+    await retryStuckItem({ id: String(row.id), step: "outcome email" });
+    expect(sent.map((s) => s.key)).toEqual([`receipt-outcome-${id}-receipt_rejected-uploader`, `receipt-outcome-${id}-receipt_rejected-reimbursee`]);
+    expect((await notices(id))[0].doneAt).not.toBeNull();
     expect(await stuckItems()).toEqual([]);
   });
 
-  it("a Retry answers 404 for a notice not stuck and 503 while the mail out is unbound", async () => {
-    const sentId = await aliceReceiptIn("financial_review");
-    actAs(FINANCE);
-    await receiptService.rejectFinancial(sentId, "late");
-    const [done] = await notices(sentId);
-    await expect(retryOutcomeNotice(done.id)).rejects.toMatchObject({ status: 404 });
-    await expect(retryStuckItem({ id: "not-a-number", step: "outcome email" })).rejects.toMatchObject({ status: 404 });
-
-    failSends = true;
-    const stuckId = await aliceReceiptIn("financial_review");
-    actAs(FINANCE);
-    await receiptService.rejectFinancial(stuckId, "late");
-    const [stuck] = await notices(stuckId);
+  it("the sweep counts a hand-over that fails, and a Retry that fails again answers 409 and keeps the first failure time", async () => {
     setup(false);
-    await expect(retryOutcomeNotice(stuck.id)).rejects.toMatchObject({ status: 503 });
+    const id = await aliceReceiptIn("financial_review");
+    actAs(FINANCE);
+    await receiptService.rejectFinancial(id, "late");
+    setup();
+    failHandOver = true;
+
+    expect(await sweepOutcomeNotices()).toEqual({ handedOver: 0, failed: 1 });
+    const [first] = await notices(id);
+
+    await expect(retryStuckItem({ id: String(first.id), step: "outcome email" })).rejects.toMatchObject({ status: 409 });
+    expect((await notices(id))[0]).toMatchObject({ doneAt: null, firstFailedAt: first.firstFailedAt });
+    await expect(retryStuckItem({ id: "999999", step: "outcome email" })).rejects.toMatchObject({ status: 404 });
   });
 
-  it("never sends from a claimed row, as after a crash between send and stamp", async () => {
+  it("a notice handed over again after a crash before its stamp adds nothing to the outbox", async () => {
+    const id = await aliceReceiptIn("financial_review");
+    actAs(FINANCE);
+    await receiptService.rejectFinancial(id, "late");
+    await db.receiptOutcomeNotice.updateMany({ where: { receiptId: id }, data: { doneAt: null } });
+
+    expect(await sweepOutcomeNotices()).toEqual({ handedOver: 1, failed: 0 });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("Retry hands over only the copy a send outside the outbox left unsent", async () => {
+    setup(false);
+    const id = await aliceReceiptIn("financial_review", BOB.id);
+    actAs(FINANCE);
+    await receiptService.rejectFinancial(id, "late");
+    await db.receiptOutcomeNotice.updateMany({ where: { receiptId: id }, data: { uploaderSentAt: new Date(), firstFailedAt: new Date(), failureReason: "To the reimbursee: smtp down" } });
+    const [row] = await notices(id);
+
+    setup();
+    await retryStuckItem({ id: String(row.id), step: "outcome email" });
+    expect(sent.map((s) => s.key)).toEqual([`receipt-outcome-${id}-receipt_rejected-reimbursee`]);
+    expect((await notices(id))[0].doneAt).not.toBeNull();
+  });
+
+  it("never hands over a notice a send outside the outbox claimed", async () => {
     setup(false);
     const id = await aliceReceiptIn("financial_review");
     actAs(FINANCE);
@@ -233,7 +223,8 @@ describeDb("receipt outcome notices", () => {
     await db.receiptOutcomeNotice.updateMany({ where: { receiptId: id }, data: { claimedAt: new Date() } });
 
     setup();
-    expect(await sweepOutcomeNotices()).toEqual({ sent: 0, failed: 0 });
+    expect(await sweepOutcomeNotices()).toEqual({ handedOver: 0, failed: 0 });
     expect(sent).toEqual([]);
+    expect(await stuckItems()).toEqual([]);
   });
 });

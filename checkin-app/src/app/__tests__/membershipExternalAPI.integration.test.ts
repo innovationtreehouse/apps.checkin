@@ -24,8 +24,12 @@ const SECRET = 'zoho-test-secret';
 function asBoard(id: number) {
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id, isSysadmin: false, isBoardMember: true } });
 }
+// A real session's household claims are re-read from the person on every request.
 function asUser(id: number) {
-    (getServerSession as jest.Mock).mockResolvedValue({ user: { id, isSysadmin: false, isBoardMember: false } });
+    (getServerSession as jest.Mock).mockImplementation(async () => {
+        const person = await prisma.person.findUnique({ where: { id }, select: { householdId: true, isHouseholdLead: true } });
+        return { user: { id, isSysadmin: false, isBoardMember: false, householdId: person?.householdId, householdLead: !!person?.isHouseholdLead } };
+    });
 }
 
 function boardReq(body: unknown) {

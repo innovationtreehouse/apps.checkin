@@ -4,7 +4,7 @@
 /**
  * Integration tests for the payment-plan routes:
  *   GET  /api/finance-ops/payment-plans               (board-only queue)
- *   POST /api/finance-ops/payment-plans               (board approves → ACTIVE)
+ *   POST /api/finance-ops/payment-plans               (finance approves → ACTIVE)
  *   POST /api/programs/[id]/request-payment-plan   (request, with IDOR guard)
  *
  * Covers auth rejections (401/403), validation (400/404), the IDOR path
@@ -198,7 +198,7 @@ describe('Program payment-plan routes', () => {
         it('returns only PENDING + isPaymentPlanRequested rows to a board member', async () => {
             await enroll(selfId, { requested: true });   // should appear
             await enroll(noiseId, { requested: false });  // should NOT appear
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
             const res = await PlansGet(nextReq());
             expect(res.status).toBe(200);
@@ -211,7 +211,7 @@ describe('Program payment-plan routes', () => {
         it('includes each participant\'s CURRENT household org-membership status (live, for the board to decide)', async () => {
             await enroll(memberId, { requested: true });
             await enroll(selfId, { requested: true }); // selfId's household has no OrgMembership row
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
             const res = await PlansGet(nextReq());
             expect(res.status).toBe(200);
@@ -232,7 +232,7 @@ describe('Program payment-plan routes', () => {
             const startAt = new Date('2999-10-01T00:00:00Z');
             await prisma.program.update({ where: { id: programId }, data: { startAt } });
             await enroll(selfId, { requested: true });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
             const res = await PlansGet(nextReq());
             expect(res.status).toBe(200);
@@ -250,7 +250,7 @@ describe('Program payment-plan routes', () => {
             expect(res.status).toBe(401);
         });
 
-        it('403 for a non-board user', async () => {
+        it('403 for a non-finance user', async () => {
             mockSession.mockResolvedValue({ user: { id: selfId } });
             const res = await PlansPost(nextReq('http://localhost', { method: 'POST', body: JSON.stringify({ programId, personId: selfId }) }));
             expect(res.status).toBe(403);
@@ -258,7 +258,7 @@ describe('Program payment-plan routes', () => {
 
         it('board approval flips the enrollment to ACTIVE and clears the request flags', async () => {
             await enroll(selfId, { requested: true });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
             const res = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
@@ -308,7 +308,7 @@ describe('Program payment-plan routes', () => {
                     update: { status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt },
                     create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt },
                 });
-                mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+                mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
                 const res = await PlansPost(nextReq('http://localhost', {
                     method: 'POST',
@@ -348,7 +348,7 @@ describe('Program payment-plan routes', () => {
 
         it('stamps wasOrgMemberAtApproval=true approving a participant from an ACTIVE-membership household', async () => {
             await enroll(memberId, { requested: true });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
             const res = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
@@ -364,7 +364,7 @@ describe('Program payment-plan routes', () => {
 
         it('stamps wasOrgMemberAtApproval=false approving a participant from a non-member household', async () => {
             await enroll(selfId, { requested: true }); // selfId's household has no OrgMembership row
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
             const res = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
@@ -380,7 +380,7 @@ describe('Program payment-plan routes', () => {
 
         it("refuses to approve a plan for the board member's OWN household (conflict of interest); another board member is the remedy", async () => {
             await enroll(boardKinId, { requested: true });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             const res = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
                 body: JSON.stringify({ programId, personId: boardKinId }),
@@ -405,7 +405,7 @@ describe('Program payment-plan routes', () => {
             expect(row?.status).toBe('PENDING'); // still unchanged
 
             // A second board member, from a different household, has no conflict.
-            mockSession.mockResolvedValue({ user: { id: board2Id, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: board2Id, isBoardMember: true, isFinance: true } });
             const ok = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
                 body: JSON.stringify({ programId, personId: boardKinId }),
@@ -441,7 +441,7 @@ describe('Program payment-plan routes', () => {
 
         it('404 when the participant is not enrolled in the program', async () => {
             await prisma.programParticipant.deleteMany({ where: { programId, personId: otherId } });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             const res = await RequestPost(requestReq({ personId: otherId }), params(programId));
             expect(res.status).toBe(404);
         });
@@ -682,7 +682,7 @@ describe('Program payment-plan routes', () => {
             expect(res.status).toBe(401);
         });
 
-        it('403 for a non-board user', async () => {
+        it('403 for a non-finance user', async () => {
             mockSession.mockResolvedValue({ user: { id: selfId } });
             const res = await RefusePost(refuseReq({ programId, personId: selfId }));
             expect(res.status).toBe(403);
@@ -690,14 +690,14 @@ describe('Program payment-plan routes', () => {
 
         it('409 when there is no pending payment-plan request', async () => {
             await enroll(otherId, { requested: false });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             const res = await RefusePost(refuseReq({ programId, personId: otherId }));
             expect(res.status).toBe(409);
         });
 
         it("refuses to refuse a plan for the board member's OWN household (conflict of interest)", async () => {
             await enroll(boardKinId, { requested: true });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             const res = await RefusePost(refuseReq({ programId, personId: boardKinId }));
             expect(res.status).toBe(403);
 
@@ -719,7 +719,7 @@ describe('Program payment-plan routes', () => {
                     update: { status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
                     create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
                 });
-                mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+                mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
                 const res = await RefusePost(refuseReq({ programId: shopifyProgram.id, personId: selfId }));
                 expect(res.status).toBe(200);
@@ -768,7 +768,7 @@ describe('Program payment-plan routes', () => {
                 });
 
                 // Deny -> no Shopify op, hold persists, deniedAt stamped.
-                mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+                mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
                 const refuseRes = await RefusePost(refuseReq({ programId: shopifyProgram.id, personId: selfId }));
                 expect(refuseRes.status).toBe(200);
                 expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('Would adjust inventory'));
@@ -854,7 +854,7 @@ describe('Program payment-plan routes', () => {
                 expect(requestRes.status).toBe(200);
 
                 // 3. Board approves via finance-ops — no Shopify checkout involved.
-                mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+                mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
                 const approveRes = await PlansPost(
                     new Request('http://localhost', {
                         method: 'POST',
@@ -981,7 +981,7 @@ describe('Program payment-plan routes', () => {
         it('the two queues return DISJOINT sets: scholarship = held, reconciliation = hold-failed', async () => {
             await enroll(selfId, { requested: true, held: true });    // PENDING_HELD → scholarship queue
             await enroll(otherId, { requested: true, held: false });  // PENDING_HOLD_FAILED → reconciliation queue
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
             const scholarship = await (await PlansGet(nextReq())).json();
             const holds = await (await PlansGet(nextReq('http://localhost/api/finance-ops/payment-plans?queue=holds'))).json();
@@ -998,7 +998,7 @@ describe('Program payment-plan routes', () => {
             const fetchSpy = jest.spyOn(global, 'fetch');
             try {
                 await enroll(selfId, { requested: true, held: false }); // PENDING_HOLD_FAILED
-                mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+                mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
                 const res = await ManualHoldPost(holdReq({ programId, personId: selfId }));
                 expect(res.status).toBe(200);
@@ -1025,7 +1025,7 @@ describe('Program payment-plan routes', () => {
 
         it('manual-hold 409s on a genuine held request (nothing to reconcile)', async () => {
             await enroll(selfId, { requested: true, held: true }); // already PENDING_HELD
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             const res = await ManualHoldPost(holdReq({ programId, personId: selfId }));
             expect(res.status).toBe(409);
         });
@@ -1044,7 +1044,7 @@ describe('Program payment-plan routes', () => {
 
         it('approve override works on a hold-failed row (phantom comp — the gated path)', async () => {
             await enroll(selfId, { requested: true, held: false }); // PENDING_HOLD_FAILED
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             const res = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
                 body: JSON.stringify({ programId, personId: selfId }),
@@ -1059,7 +1059,7 @@ describe('Program payment-plan routes', () => {
 
         it('denying a hold-failed row returns it to unpaid and keeps the denial in the audit log', async () => {
             await enroll(selfId, { requested: true, held: false }); // PENDING_HOLD_FAILED
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             const res = await RefusePost(new Request('http://localhost/api/finance-ops/payment-plans/refuse', {
                 method: 'POST',
                 headers: { cookie: 'session=test' },
@@ -1096,7 +1096,7 @@ describe('Program payment-plan routes', () => {
                      WHERE "programId" = $1 AND "personId" = $2 AND status = 'PENDING' AND "inventoryHeldAt" IS NULL AND "isPaymentPlanRequested"`,
                     [programId, selfId],
                 );
-                mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+                mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
                 deny = RefusePost(new Request('http://localhost/api/finance-ops/payment-plans/refuse', {
                     method: 'POST',
                     headers: { cookie: 'session=test' },
@@ -1267,7 +1267,7 @@ describe('Program payment-plan routes', () => {
             await prisma.programParticipant.create({
                 data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
             });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
             __clearSentEmails();
             const res = await PlansPost(nextReq('http://localhost', {
@@ -1286,7 +1286,7 @@ describe('Program payment-plan routes', () => {
             await prisma.programParticipant.create({
                 data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
             });
-            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
             __clearSentEmails();
             const res = await RefusePost(refuseReq({ programId: emailProgramId, personId: participant.id }));

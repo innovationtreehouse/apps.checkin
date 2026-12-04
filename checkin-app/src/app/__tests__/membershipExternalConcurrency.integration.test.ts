@@ -25,7 +25,7 @@ jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>
 // throws a TDZ ReferenceError. external.ts and checkStarted.ts only need these two symbols here;
 // the real applyVolunteerFamilyStatus behavior is covered by membershipBgNonBlocking.
 jest.mock('@/lib/membership/review', () => ({
-    notifyReviewers: jest.fn().mockResolvedValue(undefined),
+    notifyReviewers: jest.fn().mockResolvedValue([]),
     applyVolunteerFamilyStatus: jest.fn().mockResolvedValue(undefined),
 }));
 
