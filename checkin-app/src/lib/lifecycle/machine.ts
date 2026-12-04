@@ -12,7 +12,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { recordAudit, type AuditActor } from "@/lib/auditActor";
 import { withTx, type DbClient, type TxClient } from "@/lib/db-client";
-import type { ModelName, Scalars, SealData } from "./sealed";
+import type { ModelName, Scalars } from "./sealed";
 import { fromStatusWhere } from "./stateSet";
 import type { Transition } from "./transitions";
 
@@ -55,9 +55,17 @@ export type Machine<N extends MachineModel, S extends StatusOf<N>, E extends str
 /** The pseudo-state a row is in before `create`. */
 export type Origin = "∅";
 
-/** Declares a machine; the identity function, there to infer its states and events. */
+/** The states list a machine must give: every value of its model's status enum. */
+export type AllStates<N extends MachineModel, S extends string> = [Exclude<StatusOf<N>, S>] extends [never]
+    ? readonly S[]
+    : { readonly missingStates: Exclude<StatusOf<N>, S> };
+
+/**
+ * Declares a machine; the identity function, there to infer its states and
+ * events. A machine that leaves out a value of its status enum does not compile.
+ */
 export function defineMachine<N extends MachineModel, const S extends StatusOf<N>, const E extends string, K extends IntColumn<N> = never>(
-    machine: Machine<N, S, E, K>,
+    machine: Machine<N, S, E, K> & { readonly states: AllStates<N, S> },
 ): Machine<N, S, E, K> {
     return machine;
 }
@@ -86,8 +94,10 @@ type Op = "create" | "updateMany";
 type ArgsOf<N extends ModelName, O extends Op> = Prisma.TypeMap["model"][N]["operations"][O] extends { args: infer A } ? A : never;
 type DataOf<N extends ModelName, O extends Op> = ArgsOf<N, O> extends { data: infer D } ? D : never;
 
+type WithoutStatus<D> = D extends unknown ? Omit<D, "status"> & { status?: undefined } : never;
+
 /** Write data for a machine's row, without the `status` the engine sets. */
-export type MachineData<N extends MachineModel, O extends Op> = SealData<Exclude<DataOf<N, O>, readonly unknown[]>, "status">;
+export type MachineData<N extends MachineModel, O extends Op> = WithoutStatus<Exclude<DataOf<N, O>, readonly unknown[]>>;
 
 export type ApplyOptions<N extends MachineModel> = {
     actor: AuditActor;
@@ -118,7 +128,7 @@ function tableOf(tx: TxClient, model: ModelName): MachineTable {
     return (tx as unknown as Record<string, MachineTable>)[key];
 }
 
-/** The machine state a row read by the engine is in, or null when there is no row. */
+/** The state of a row the engine read, or null when there is no row. */
 function stateOf<S extends string>(machine: { states: readonly S[] }, row: Record<string, unknown> | null): S | null {
     return machine.states.find((state) => state === row?.status) ?? null;
 }

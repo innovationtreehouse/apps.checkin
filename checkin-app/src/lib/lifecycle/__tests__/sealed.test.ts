@@ -6,10 +6,10 @@ import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import type { Equal, Expect } from "..";
 import type {
     Governed,
+    OwnColumns,
     SealData,
     SealedClient,
     SealedClientOf,
-    SealedFields,
     SealedModels,
     SealedTx,
     SealedTxOf,
@@ -23,8 +23,10 @@ type Assignable<A, B> = [A] extends [B] ? true : false;
 type TestRegistry = { OrgMembership: "status" };
 type Tx = SealedTxOf<TestRegistry>;
 type Client = SealedClientOf<TestRegistry>;
-type Args = SealedWriteArgs<"OrgMembership", "status">;
-type HouseholdArgs = SealedWriteArgs<"Household", SealedFields<"Household", TestRegistry>>;
+type Args = SealedWriteArgs<"OrgMembership", TestRegistry>;
+type HouseholdArgs = SealedWriteArgs<"Household", TestRegistry>;
+type PersonArgs = SealedWriteArgs<"Person", TestRegistry>;
+type VisitArgs = SealedWriteArgs<"Visit", TestRegistry>;
 
 // The app's registry is empty: nothing is sealed, and its clients stand in for Prisma's.
 export type _GovernedEmpty = Expect<Equal<keyof Governed, never>>;
@@ -33,14 +35,12 @@ export type _EmptyTxIsFull = Expect<Equal<Assignable<SealedTx, Prisma.Transactio
 export type _FullTxIsEmptySealed = Expect<Equal<Assignable<Prisma.TransactionClient, SealedTx>, true>>;
 export type _EmptyDelegateUnchanged = Expect<Equal<SealedClient["orgMembership"], PrismaClient["orgMembership"]>>;
 
-// A registered column, and every relation leading to its model, is sealed.
-export type _OwnColumn = Expect<Equal<SealedFields<"OrgMembership", TestRegistry>, "status">>;
-export type _RelationSealed = Expect<Equal<SealedFields<"Household", TestRegistry>, "orgMembership">>;
-export type _UnrelatedUntouched = Expect<Equal<SealedFields<"Program", TestRegistry>, never>>;
-export type _ModelsSealed = Expect<Equal<Assignable<"OrgMembership" | "Household", SealedModels<TestRegistry>>, true>>;
+// The governed model, and every model a chain of nested writes reaches it from, is sealed.
+export type _OwnColumn = Expect<Equal<OwnColumns<"OrgMembership", TestRegistry>, "status">>;
+export type _ModelsSealed = Expect<Equal<Assignable<"OrgMembership" | "Household" | "Person" | "Visit", SealedModels<TestRegistry>>, true>>;
 
 // The column accepts only the brand, in every arm of the data union.
-type UpdateData = SealData<Prisma.OrgMembershipUpdateArgs["data"], "status">;
+type UpdateData = SealData<"OrgMembership", Prisma.OrgMembershipUpdateArgs["data"], TestRegistry>;
 export type _BrandOnly = Expect<Equal<UpdateData["status"], WrittenOnlyByItsMachine | undefined>>;
 
 // Each write method refuses the column and accepts the others.
@@ -63,14 +63,101 @@ export type _UpsertAccepts = Expect<
     Equal<Assignable<{ where: { householdId: 1 }; update: { isVolunteerFamily: true }; create: { householdId: 1 } }, Args["upsert"]>, true>
 >;
 
-// A nested write through a relation to the governed model is refused; the model's other fields are not.
+// A nested write that sets the column is refused at any depth; other nested writes are not.
 export type _NestedUpdateRefuses = Expect<
     Equal<Assignable<{ where: { id: 1 }; data: { orgMembership: { update: { status: "ACTIVE" } } } }, HouseholdArgs["update"]>, false>
 >;
 export type _NestedCreateRefuses = Expect<
     Equal<Assignable<{ data: { name: "x"; orgMembership: { create: { status: "ACTIVE" } } } }, HouseholdArgs["create"]>, false>
 >;
+export type _NestedUpsertRefuses = Expect<
+    Equal<
+        Assignable<
+            { where: { id: 1 }; data: { orgMembership: { upsert: { create: { isVolunteerFamily: true }; update: { status: "ACTIVE" } } } } },
+            HouseholdArgs["update"]
+        >,
+        false
+    >
+>;
+export type _NestedOtherFieldAccepts = Expect<
+    Equal<Assignable<{ where: { id: 1 }; data: { orgMembership: { update: { isVolunteerFamily: true } } } }, HouseholdArgs["update"]>, true>
+>;
+export type _NestedConnectAccepts = Expect<
+    Equal<Assignable<{ data: { name: "x"; orgMembership: { connect: { id: 1 } } } }, HouseholdArgs["create"]>, true>
+>;
 export type _HouseholdAccepts = Expect<Equal<Assignable<{ where: { id: 1 }; data: { name: "x" } }, HouseholdArgs["update"]>, true>>;
+
+export type _TwoHopRefuses = Expect<
+    Equal<
+        Assignable<
+            { where: { id: 1 }; data: { household: { update: { orgMembership: { update: { status: "ACTIVE" } } } } } },
+            PersonArgs["update"]
+        >,
+        false
+    >
+>;
+export type _TwoHopAccepts = Expect<
+    Equal<
+        Assignable<
+            { where: { id: 1 }; data: { household: { update: { orgMembership: { update: { notRenewingYear: 2027 } } } } } },
+            PersonArgs["update"]
+        >,
+        true
+    >
+>;
+export type _ThreeHopRefuses = Expect<
+    Equal<
+        Assignable<
+            {
+                where: { id: 1 };
+                data: { person: { update: { household: { update: { orgMembership: { create: { status: "ACTIVE" } } } } } } };
+            },
+            VisitArgs["update"]
+        >,
+        false
+    >
+>;
+export type _ConnectOrCreateRefuses = Expect<
+    Equal<
+        Assignable<
+            {
+                where: { id: 1 };
+                data: {
+                    person: {
+                        connectOrCreate: {
+                            where: { id: 2 };
+                            create: { name: "x"; household: { create: { name: "x"; orgMembership: { create: { status: "ACTIVE" } } } } };
+                        };
+                    };
+                };
+            },
+            VisitArgs["update"]
+        >,
+        false
+    >
+>;
+export type _ConnectOrCreateAccepts = Expect<
+    Equal<
+        Assignable<
+            {
+                where: { id: 1 };
+                data: {
+                    person: {
+                        connectOrCreate: {
+                            where: { id: 2 };
+                            create: { name: "x"; household: { create: { name: "x"; orgMembership: { create: { isVolunteerFamily: true } } } } };
+                        };
+                    };
+                };
+            },
+            VisitArgs["update"]
+        >,
+        true
+    >
+>;
+export type _ThreeHopConnectAccepts = Expect<
+    Equal<Assignable<{ where: { id: 1 }; data: { person: { connect: { id: 2 } } } }, VisitArgs["update"]>, true>
+>;
 
 // The delegate's methods take the sealed arguments, and the `…AndReturn` writes are gone.
 type Delegate = Tx["orgMembership"];

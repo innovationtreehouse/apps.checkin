@@ -8,7 +8,7 @@ import type { OrgMembershipStatus } from "@/generated/prisma/client";
 import { systemActor } from "@/lib/auditActor";
 import type { DbClient } from "@/lib/db-client";
 import type { Equal, Expect } from "..";
-import { apply, create, defineMachine, transitionsOf } from "../machine";
+import { apply, create, defineMachine, transitionsOf, type AllStates } from "../machine";
 
 type Status = OrgMembershipStatus;
 type Row = { id: number; status: Status; householdId: number; isVolunteerFamily: boolean };
@@ -35,6 +35,41 @@ const GATE = defineMachine({
 
 type GateEvent = keyof typeof GATE.events;
 export type _EventsInferred = Expect<Equal<GateEvent, "open" | "close" | "bar" | "lift">>;
+
+type Assignable<A, B> = [A] extends [B] ? true : false;
+
+// A machine must list every value of its model's status enum.
+export type _AllStatesListed = Expect<Equal<AllStates<"OrgMembership", Status>, readonly Status[]>>;
+type PartialSpec = Parameters<typeof defineMachine<"OrgMembership", "NONE" | "ACTIVE", "go">>[0];
+export type _PartialMachineRejected = Expect<
+    Equal<
+        Assignable<
+            {
+                model: "OrgMembership";
+                states: readonly ("NONE" | "ACTIVE")[];
+                create: { to: "NONE"; actor: "system" };
+                events: { go: { from: readonly "NONE"[]; to: "ACTIVE"; actor: "system" } };
+            },
+            PartialSpec
+        >,
+        false
+    >
+>;
+type FullSpec = Parameters<typeof defineMachine<"OrgMembership", Status, "go">>[0];
+export type _FullMachineAccepted = Expect<
+    Equal<
+        Assignable<
+            {
+                model: "OrgMembership";
+                states: readonly Status[];
+                create: { to: "NONE"; actor: "system" };
+                events: { go: { from: readonly "NONE"[]; to: "ACTIVE"; actor: "system" } };
+            },
+            FullSpec
+        >,
+        true
+    >
+>;
 
 const actor = systemActor("system:dev-seed");
 
