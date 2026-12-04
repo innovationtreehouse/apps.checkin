@@ -532,7 +532,7 @@ describe("the upcoming check lapses line", () => {
     it("counts the adults the compliance page lists, linking to that list, with no names", async () => {
         const today = day("2027-06-15");
         orgToday.mockResolvedValue(today);
-        const view = await upcomingCheckLapses(lapseSettings, today);
+        const view = await upcomingCheckLapses(prisma, lapseSettings, today);
 
         expect(view.policySet && view.people.length).toBe(2);
         expect(await lapseLines()).toEqual([{ text: "2 adults' background checks lapse before Sep 1, 2027", href: UPCOMING_LAPSES_HREF }]);

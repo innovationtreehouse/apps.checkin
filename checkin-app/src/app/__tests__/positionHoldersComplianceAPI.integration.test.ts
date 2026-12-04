@@ -4,11 +4,14 @@
 /**
  * The compliance page's list of position holders: everyone holding a volunteer,
  * program-leader, bucket or role position, one row per person, judged against the
- * start of the membership year they serve in.
+ * start of the membership year they serve in. The list is read once through
+ * GET /api/membership-audit/compliance; the other cases call the library.
  */
 
 import { GET } from '@/app/api/membership-audit/compliance/route';
 import prisma from '@/lib/prisma';
+import { orgToday } from '@/lib/appSettings';
+import { complianceReport } from '@/lib/membership/compliance/report';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { checkValidFromForYear, type PositionHolderRow } from '@/lib/membership/positionHolders';
 import { liveMembershipYear } from '@/lib/programYear';
@@ -26,7 +29,7 @@ const DAY = 24 * 60 * 60 * 1000;
 
 const get = () => GET(new Request('http://localhost:4000/api/membership-audit/compliance') as unknown as import('next/server').NextRequest);
 
-describe('GET /api/membership-audit/compliance: positionHolders', () => {
+describe('compliance report: positionHolders', () => {
     const liveYear = liveMembershipYear(BOUNDARY, new Date())!;
     const validFrom = checkValidFromForYear(BOUNDARY, RECHECK_MONTHS, liveYear);
     let householdId: number;
@@ -92,16 +95,24 @@ describe('GET /api/membership-audit/compliance: positionHolders', () => {
         await restoreBoardSettings();
     });
 
+    const ours = (positionHolders: PositionHolderRow[]) =>
+        new Map(positionHolders.filter((r) => r.householdId === householdId).map((r) => [r.personId, r]));
+
     const rows = async () => {
+        const report = await complianceReport(prisma, { today: await orgToday(new Date()), bgClearedSince: null });
+        return ours(report.positionHolders);
+    };
+
+    const routeRows = async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const res = await get();
         expect(res.status).toBe(200);
         const { positionHolders } = (await res.json()) as { positionHolders: PositionHolderRow[] };
-        return new Map(positionHolders.filter((r) => r.householdId === householdId).map((r) => [r.personId, r]));
+        return ours(positionHolders);
     };
 
-    it('lists every position kind', async () => {
-        const kinds = new Set([...(await rows()).values()].flatMap((r) => r.positions.map((p) => p.kind)));
+    it('lists every position kind through the route', async () => {
+        const kinds = new Set([...(await routeRows()).values()].flatMap((r) => r.positions.map((p) => p.kind)));
         expect([...kinds].sort()).toEqual(['VOLUNTEER', 'CORE_VOLUNTEER', 'PROGRAM_LEADER', 'RUN_LEADER', 'BUCKET_OWNER', 'BUCKET_TREASURER', ...ROLES].sort());
     });
 

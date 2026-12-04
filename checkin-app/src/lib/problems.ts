@@ -232,7 +232,7 @@ async function upcomingLapseNotices(now: Date): Promise<Notice[]> {
     ]);
     const boundary = settings?.orgMembershipYearBoundary;
     if (!boundary || !inLapseWarningWindow(today, nextYearStart(boundary, today))) return [];
-    const lapses = await upcomingCheckLapses(settings, today);
+    const lapses = await upcomingCheckLapses(prisma, settings, today);
     if (!lapses.policySet || lapses.people.length === 0) return [];
     const n = lapses.people.length;
     const before = formatDateOnly(lapses.boundary, { dateStyle: "medium" });
