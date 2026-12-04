@@ -1,7 +1,7 @@
 import type { DbClient, TxClient } from "@/lib/db-client";
 import type { AuditActor } from "@/lib/auditActor";
 import { fromWhere } from "@/lib/membership/lifecycle";
-import { currentAgreementVersion } from "@/lib/membership/agreementVersions";
+import { agreementMinimum, currentAgreementVersion } from "@/lib/membership/agreementVersions";
 
 /**
  * The Key Volunteer Agreement (KVA) process rows: which version is current,
@@ -13,12 +13,13 @@ import { currentAgreementVersion } from "@/lib/membership/agreementVersions";
 export const KVA_KIND = "KEY_VOLUNTEER_AGREEMENT" as const;
 
 /**
- * The adopted version and its minimum. Before any version is adopted (a freshly
- * seeded local database) both fall back to the BoardSettings counter.
+ * The adopted version and the minimum in force, which a Board raise without a new file
+ * may have set. Before any version is adopted (a freshly seeded local database) both
+ * fall back to the BoardSettings counter.
  */
 async function adoptedKva(db: DbClient): Promise<{ version: number; minimumVersion: number }> {
     const adopted = await currentAgreementVersion(db, "KEY_VOLUNTEER");
-    if (adopted) return adopted;
+    if (adopted) return { version: adopted.version, minimumVersion: (await agreementMinimum(db, "KEY_VOLUNTEER")) ?? adopted.minimumVersion };
     const settings = await db.boardSettings.findUnique({ where: { id: 1 }, select: { keyVolunteerAgreementVersion: true } });
     const counter = settings?.keyVolunteerAgreementVersion ?? 1;
     return { version: counter, minimumVersion: counter };

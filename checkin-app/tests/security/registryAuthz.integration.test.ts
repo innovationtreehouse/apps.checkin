@@ -227,6 +227,8 @@ describe('Registry route admission gates', () => {
             data: {
                 name: 'Authz Other',
                 email: `other-${TAG}@example.com`,
+                // An adult, so person-or-household-lead routes admit them acting for themself.
+                isDeclaredAdult: true,
                 household: { create: { name: `Other ${TAG}` } },
             },
         });
@@ -291,7 +293,7 @@ describe('Registry route admission gates', () => {
         );
         const valueFor = (name: string) => (name === 'personId' ? String(otherPersonId) : idValue);
         // The merge preview answers 400 without the two people it compares.
-        const query = plan.endpoint === 'GET /api/membership-ops/participants/merge/analyze' ? `?a=${plainUser.id}&b=${otherPersonId}` : '';
+        const query = plan.endpoint === 'GET /api/membership-ops/people/merge/analyze' ? `?a=${plainUser.id}&b=${otherPersonId}` : '';
         const url = `http://localhost${plan.routePath.replace(/\[(\w+)\]/g, (_, name: string) => valueFor(name))}${query}`;
         const hasParams = /\[(\w+)\]/.test(plan.routePath);
         const ctx = hasParams

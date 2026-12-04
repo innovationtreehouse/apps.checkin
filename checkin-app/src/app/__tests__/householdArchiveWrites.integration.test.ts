@@ -78,12 +78,15 @@ async function expectArchivedRefusal(res: Response) {
     expect((await res.json()).error).toContain('archived');
 }
 
+let restoreBoardSettings: () => Promise<void> = async () => {};
+
 beforeAll(async () => {
     prisma = (await import('@/lib/prisma')).default;
     ({ withArchivedHouseholds } = await import('@/lib/household/archived'));
     ({ archiveHousehold, unarchiveHousehold } = await import('@/lib/household/archiveAction'));
     ({ setRoleFlag } = await import('@/lib/roles'));
     ({ ArchivedHouseholdError } = await import('@/lib/household/archiveGuard'));
+    restoreBoardSettings = await (await import('@/test-helpers/boardSettings')).setMembershipYearBoundary();
     const board = await prisma.person.create({
         data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
@@ -107,6 +110,7 @@ afterAll(async () => {
     await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await withArchivedHouseholds((tx) => tx.household.deleteMany({ where: { id: { in: householdIds } } }));
+    await restoreBoardSettings();
 });
 
 describe('a role grant racing an archive', () => {
@@ -172,17 +176,17 @@ describe('writes to an archived household answer 409', () => {
         await expectArchivedRefusal(await PATCH(request('/api/roles', 'PATCH', { targetUserId: personId, isKeyholder: true })));
     });
 
-    it('POST /api/membership-ops/participants: adding someone to it', async () => {
-        const { POST } = await import('@/app/api/membership-ops/participants/route');
+    it('POST /api/membership-ops/people: adding someone to it', async () => {
+        const { POST } = await import('@/app/api/membership-ops/people/route');
         const { householdId } = await archivedHousehold();
-        await expectArchivedRefusal(await POST(request('/api/membership-ops/participants', 'POST', { name: `Added ${TAG}`, householdId, over25: true })));
+        await expectArchivedRefusal(await POST(request('/api/membership-ops/people', 'POST', { name: `Added ${TAG}`, householdId, over25: true })));
         expect(await prisma.person.count({ where: { householdId } })).toBe(1);
     });
 
-    it('POST /api/membership-ops/participants/[id]/household: moving a member out', async () => {
-        const { POST } = await import('@/app/api/membership-ops/participants/[id]/household/route');
+    it('POST /api/membership-ops/people/[id]/household: moving a member out', async () => {
+        const { POST } = await import('@/app/api/membership-ops/people/[id]/household/route');
         const { householdId, personId } = await archivedHousehold();
-        const res = await POST(request(`/api/membership-ops/participants/${personId}/household`, 'POST', { createNew: true }), { params: Promise.resolve({ id: String(personId) }) });
+        const res = await POST(request(`/api/membership-ops/people/${personId}/household`, 'POST', { createNew: true }), { params: Promise.resolve({ id: String(personId) }) });
         await expectArchivedRefusal(res);
         expect((await prisma.person.findUniqueOrThrow({ where: { id: personId } })).householdId).toBe(householdId);
     });

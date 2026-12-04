@@ -1,6 +1,14 @@
 const mockSendEmail = jest.fn();
 const mockFindFirst = jest.fn();
-jest.mock('@/lib/email', () => ({ sendEmail: (...args: unknown[]) => mockSendEmail(...args) }));
+jest.mock('@/lib/email', () => ({ sendEmail: jest.fn() }));
+// The outbox stand-in renders the copy as the outbox would and records it as sent.
+jest.mock('@/lib/emailOutbox', () => ({
+    postKeyed: async (email: KeyedEmail<TemplateKey>) => {
+        const { renderTemplated } = jest.requireActual('@/lib/email-templates/send');
+        const { subject, html } = await renderTemplated(jest.requireMock('@/lib/prisma').default, email.key, email.ctx, email.appendix);
+        return mockSendEmail(email.to, subject, html, email);
+    },
+}));
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
@@ -10,8 +18,11 @@ jest.mock('@/lib/prisma', () => ({
 }));
 jest.mock('@/lib/config', () => ({ config: { baseUrl: () => 'https://app.example.org' } }));
 
-import { REGISTRY } from '@/lib/email-templates/registry';
-import { sendPurchaseOutcome, type PurchaseOutcome, type PurchaseOutcomeNotice } from '../purchaseOutcomeMail';
+import { REGISTRY, type TemplateKey } from '@/lib/email-templates/registry';
+import type { KeyedEmail } from '@/lib/emailOutbox';
+import { postPurchaseOutcome, type OutcomeRecipient, type PurchaseOutcome, type PurchaseOutcomeNotice } from '../purchaseOutcomeMail';
+
+const post = (n: PurchaseOutcomeNotice, to: OutcomeRecipient) => postPurchaseOutcome(n, to, `key-${to}`);
 
 const UPLOADER = 7;
 const REIMBURSEE = 9;
@@ -31,7 +42,7 @@ const notice = (over: Partial<PurchaseOutcomeNotice> = {}): PurchaseOutcomeNotic
 });
 
 beforeEach(() => {
-    mockSendEmail.mockReset().mockResolvedValue(true);
+    mockSendEmail.mockReset().mockResolvedValue(undefined);
     mockFindFirst.mockReset().mockImplementation(async ({ where }: { where: { id: number } }) => PEOPLE[where.id] ?? null);
 });
 
@@ -39,61 +50,66 @@ const sentTo = () => mockSendEmail.mock.calls.map((c) => c[0]);
 const html = () => mockSendEmail.mock.calls[0][2] as string;
 
 describe('recipients', () => {
-    it('sends the uploader and a different person reimbursed one copy each', async () => {
-        expect(await sendPurchaseOutcome(notice(), 'uploader')).toBe(true);
-        expect(await sendPurchaseOutcome(notice(), 'reimbursee')).toBe(true);
+    it('hands the uploader and a different person reimbursed one copy each, under the key given', async () => {
+        await post(notice(), 'uploader');
+        await post(notice(), 'reimbursee');
         expect(sentTo()).toEqual(['pat@example.org', 'robin@example.org']);
+        expect(mockSendEmail.mock.calls.map((c) => c[3].idempotencyKey)).toEqual(['key-uploader', 'key-reimbursee']);
+    });
+
+    it('names the copy on the Problems list without naming the person', async () => {
+        await post(notice(), 'reimbursee');
+        expect(mockSendEmail.mock.calls[0][3].about).toBe('to the person reimbursed of receipt r-1');
     });
 
     it('owes no reimbursee copy when the uploader is the person reimbursed', async () => {
         const mine = notice({ reimburseePersonId: UPLOADER });
-        expect(await sendPurchaseOutcome(mine, 'uploader')).toBe(true);
-        expect(await sendPurchaseOutcome(mine, 'reimbursee')).toBe(true);
+        await post(mine, 'uploader');
+        await post(mine, 'reimbursee');
         expect(sentTo()).toEqual(['pat@example.org']);
     });
 
     it('owes no reimbursee copy when nobody is reimbursed', async () => {
-        expect(await sendPurchaseOutcome(notice({ reimburseePersonId: null }), 'reimbursee')).toBe(true);
+        await post(notice({ reimburseePersonId: null }), 'reimbursee');
         expect(mockFindFirst).not.toHaveBeenCalled();
         expect(mockSendEmail).not.toHaveBeenCalled();
     });
 
     it('looks up only a live, sign-in-verified person', async () => {
-        await sendPurchaseOutcome(notice(), 'reimbursee');
+        await post(notice(), 'reimbursee');
         expect(mockFindFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: { id: REIMBURSEE, accounts: { some: {} } },
         }));
     });
 
-    it('treats a person with no verified address as done, without sending', async () => {
+    it('writes nothing for a person with no verified address', async () => {
         mockFindFirst.mockResolvedValueOnce(null);
-        expect(await sendPurchaseOutcome(notice(), 'reimbursee')).toBe(true);
+        await post(notice(), 'reimbursee');
         mockFindFirst.mockResolvedValueOnce({ ...PEOPLE[UPLOADER], email: null });
-        expect(await sendPurchaseOutcome(notice(), 'uploader')).toBe(true);
+        await post(notice(), 'uploader');
         expect(mockSendEmail).not.toHaveBeenCalled();
     });
 
-    it('treats a person who turned off these emails as done, without sending', async () => {
+    it('writes nothing for a person who turned off these emails', async () => {
         mockFindFirst.mockResolvedValueOnce({ ...PEOPLE[UPLOADER], notificationSettings: { emailPurchaseOutcomes: false } });
-        expect(await sendPurchaseOutcome(notice(), 'uploader')).toBe(true);
+        await post(notice(), 'uploader');
         expect(mockSendEmail).not.toHaveBeenCalled();
     });
 
-    it('sends despite a stored all-email switch, which no longer exists', async () => {
+    it('hands over despite a stored all-email switch, which no longer exists', async () => {
         mockFindFirst.mockResolvedValueOnce({ ...PEOPLE[UPLOADER], notificationSettings: { email: false } });
-        expect(await sendPurchaseOutcome(notice(), 'uploader')).toBe(true);
+        await post(notice(), 'uploader');
         expect(mockSendEmail).toHaveBeenCalledTimes(1);
     });
 
-    it('asks for a retry when the send fails', async () => {
-        mockSendEmail.mockResolvedValueOnce(false);
-        expect(await sendPurchaseOutcome(notice(), 'uploader')).toBe(false);
+    it('rejects when the outbox write fails, so the library hands it over again', async () => {
+        mockSendEmail.mockRejectedValueOnce(new Error('db down'));
+        await expect(post(notice(), 'uploader')).rejects.toThrow('db down');
     });
 
-    it('asks for a retry, without sending, when the lookup fails', async () => {
+    it('rejects, writing nothing, when the lookup fails', async () => {
         mockFindFirst.mockRejectedValueOnce(new Error('db down'));
-        jest.spyOn(console, 'error').mockImplementationOnce(() => {});
-        expect(await sendPurchaseOutcome(notice(), 'uploader')).toBe(false);
+        await expect(post(notice(), 'uploader')).rejects.toThrow('db down');
         expect(mockSendEmail).not.toHaveBeenCalled();
     });
 });
@@ -106,7 +122,7 @@ describe('content', () => {
     ];
 
     it.each(outcomes)('%s names only the recipient, the purchase and the link', async (outcome, subject) => {
-        await sendPurchaseOutcome(notice({ outcome }), 'reimbursee');
+        await post(notice({ outcome }), 'reimbursee');
         expect(mockSendEmail.mock.calls[0][1]).toBe(subject);
         expect(html()).toContain('Robin Reimbursed');
         expect(html()).toContain('a receipt for your reimbursement');
@@ -117,14 +133,14 @@ describe('content', () => {
     });
 
     it.each(outcomes)('%s to the uploader does not name the person reimbursed', async (outcome) => {
-        await sendPurchaseOutcome(notice({ outcome }), 'uploader');
+        await post(notice({ outcome }), 'uploader');
         expect(html()).toContain('your receipt');
         expect(html()).not.toContain('Robin Reimbursed');
     });
 
     it('shows a dash for a missing retailer or date and an unparsed date as stored', async () => {
-        await sendPurchaseOutcome(notice({ retailer: null, receiptDate: null }), 'uploader');
-        await sendPurchaseOutcome(notice({ receiptDate: '10/27/2026' }), 'uploader');
+        await post(notice({ retailer: null, receiptDate: null }), 'uploader');
+        await post(notice({ receiptDate: '10/27/2026' }), 'uploader');
         expect(mockSendEmail.mock.calls[0][2]).toContain('Retailer: —');
         expect(mockSendEmail.mock.calls[0][2]).toContain('Date: —');
         expect(mockSendEmail.mock.calls[1][2]).toContain('Date: 10/27/2026');

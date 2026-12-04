@@ -4,7 +4,6 @@ import { Card, Center, Group, Loader, Stack, Text, Title } from "@mantine/core";
 import { LoadError } from "@checkin/component-ui";
 import { TrustedAdultContact } from "@/components/TrustedAdultContact";
 import { useLoad } from "@/lib/api";
-import { label } from "../trusted-adults/trustedAdults";
 
 interface Review {
     id: number;
@@ -18,8 +17,6 @@ interface TrustedAdult {
     trustedAdultName: string | null;
     trustedAdultPhone: string | null;
     trustedAdultEmail: string | null;
-    /** Board and sysadmin only; stripped for everyone else. */
-    origin?: string;
     household: { id: number; name: string | null } | null;
     reviews: Review[];
 }
@@ -70,7 +67,6 @@ export default function TrustedAdultPickupPage() {
                         {latest?.reviewBy && (
                             <Text size="xs" c="dimmed" mt={2}>Approved through {latest.reviewBy.slice(0, 10)}</Text>
                         )}
-                        {ta.origin && <Text size="xs" c="dimmed" mt={2}>{label(ta.origin)}</Text>}
                     </Card>
                 );
             })}

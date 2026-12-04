@@ -2,7 +2,7 @@ import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { logger } from "@/lib/logger";
 import { handler } from "@/security/handler";
 import { config } from "@/lib/config";
-import { countSyncRuns, latestSyncRun } from "@/lib/shopifyRead/client";
+import { countSyncRuns, latestSyncRun, syncStatus, type MirrorSyncRun } from "@/lib/shopifyRead/client";
 import { relTime } from "@/lib/time";
 
 /**
@@ -34,7 +34,7 @@ import { relTime } from "@/lib/time";
  */
 
 export type DiagStep = {
-    /** Stable slug: env | mirror-read | latest-run | clock | trigger-env | trigger-invoke. */
+    /** Stable slug: env | mirror-read | latest-run | later-repair | clock | trigger-env | trigger-invoke. */
     id: string;
     /** null = skipped because an earlier step already failed. */
     ok: boolean | null;
@@ -90,6 +90,16 @@ function classifyMirrorError(err: unknown, dbName: string): { detail: string; co
 
 const skipped = (id: string): DiagStep => ({ id, ok: null, detail: "Skipped — an earlier step already failed." });
 
+/** "INCREMENTAL FAILED, started 3 min ago, finished 3 min ago — s-read error: …." */
+function describeRun(run: MirrorSyncRun): string {
+    return (
+        `${run.kind} ${run.status}, started ${relTime(run.startedAt)}` +
+        (run.finishedAt ? `, finished ${relTime(run.finishedAt)}` : "") +
+        (run.error ? ` — s-read error: ${run.error}` : "") +
+        `.`
+    );
+}
+
 export const GET = handler(
     "GET /api/finance-ops/s-read/diagnose",
     async () => {
@@ -137,20 +147,27 @@ export const GET = handler(
             steps.push(skipped("latest-run"), skipped("clock"));
         } else {
             try {
+                // The daily read is the run the Problems list reports on; a later
+                // replay or backfill is listed apart, never in its place.
+                const status = await syncStatus();
+                const daily = status?.scheduled ?? null;
+                steps.push(
+                    daily
+                        ? {
+                              id: "latest-run",
+                              // FAILED/ABANDONED is s-read's own reported outcome — a real answer,
+                              // surfaced red so the operator reads s-read's error text.
+                              ok: daily.status !== "FAILED" && daily.status !== "ABANDONED",
+                              detail: describeRun(daily),
+                          }
+                        : { id: "latest-run", ok: false, detail: "No daily read has finished yet — only repair or backfill runs are recorded." },
+                );
+                if (status?.laterRepair) {
+                    steps.push({ id: "later-repair", ok: true, detail: describeRun(status.laterRepair) });
+                }
                 // Non-null: runs > 0 was just observed, and this endpoint is a
                 // human-paced click — no concurrent writer deletes sync runs.
                 const run = (await latestSyncRun())!;
-                steps.push({
-                    id: "latest-run",
-                    // FAILED/ABANDONED is s-read's own reported outcome — a real answer,
-                    // surfaced red so the operator reads s-read's error text.
-                    ok: run.status === "FAILED" || run.status === "ABANDONED" ? false : true,
-                    detail:
-                        `${run.kind} ${run.status}, started ${relTime(run.startedAt)}` +
-                        (run.finishedAt ? `, finished ${relTime(run.finishedAt)}` : "") +
-                        (run.error ? ` — s-read error: ${run.error}` : "") +
-                        `.`,
-                });
                 const ageMs = Date.now() - run.startedAt.getTime();
                 steps.push(
                     ageMs < 0

@@ -468,6 +468,44 @@ describe("ProblemsBox", () => {
     expect(retryBodies(fetchFn)).toEqual([{ library: "receipt", step: "flow", id: "r9" }]);
   });
 
+  it("shows a mail intake alert's line in red, with Dismiss and no Retry, and leaves it out of Retry all", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const line = "Receipt mail: at least 120 emails are waiting to be taken in, up from 80 after the last run. Run a catch-up from the mail page, or check the daily run is finishing.";
+    const alert = { library: "receipt", id: "4", step: "mail backlog growing", href: "/receipts/mail", failedAt: "2026-11-03T12:00:00.000Z", alert: true, detail: line };
+    const fetchFn = mockFetchJson({
+      "/api/system-status/config-health": { problems: { items: [alert, stuck[2]], unread: [], notices: [] }, cronJobs: [] },
+      "/api/system-status/problems/retry": { results: [{ ok: true }] },
+    });
+    renderWithProviders(<ProblemsBox />);
+
+    const row = (await screen.findByText("4")).closest("li") as HTMLElement;
+    expect(row).toHaveTextContent(line);
+    expect(row).toHaveTextContent(/Raised/);
+    expect(row).not.toHaveTextContent("expired, can't be replayed");
+    expect(row.querySelectorAll("button")).toHaveLength(1);
+    expect(row).toContainElement(screen.getAllByRole("button", { name: "Dismiss" })[0]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry all" }));
+    expect(await screen.findByText("1 of 1 retried; 0 still stuck.")).toBeInTheDocument();
+    expect(retryBodies(fetchFn)).toEqual([{ library: "receipt", step: "flow", id: "r9" }]);
+  });
+
+  it("dismisses a mail intake alert through the Problems list's dismiss", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const alert = { library: "receipt", id: "4", step: "mail history expired", href: "/receipts/mail", failedAt: "2026-11-03T12:00:00.000Z", alert: true, detail: "line" };
+    const fetchFn = mockFetchJson({
+      "/api/system-status/config-health": { problems: { items: [alert], unread: [], notices: [] }, cronJobs: [] },
+      "/api/system-status/problems/dismiss": { results: [{ step: "mail history expired", id: "4", ok: true }] },
+    });
+    renderWithProviders(<ProblemsBox />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+
+    await act(async () => {});
+    expect(dismissBodies(fetchFn)).toEqual([{ library: "receipt", step: "mail history expired", id: "4" }]);
+    expect(notificationsStore.getState().notifications).toEqual([]);
+  });
+
   it("shows a failed Dismiss as a red chip that stays, naming the item and why", async () => {
     setSession({ id: 1, isBoardMember: true });
     const fetchFn = mockFetchJson({ "/api/system-status/config-health": { problems: { items: [stuck[2]], unread: [], notices: [] }, cronJobs: [] } });

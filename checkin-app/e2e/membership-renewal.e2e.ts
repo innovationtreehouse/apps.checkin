@@ -101,6 +101,8 @@ test.describe("membership renewal in the browser", () => {
       householdId: json.household.id,
       year: yearInProgress.year,
       reason: "Paid for the year in progress.",
+      // The application opened inside the renewal window, so it is for the coming year.
+      acknowledgeYearMismatch: true,
     });
     expect(granted.status).toBe(200);
 

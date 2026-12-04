@@ -4,6 +4,7 @@ import prisma from "@/lib/prisma";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import { personActor, recordAudit, systemActor } from "@/lib/auditActor";
 import { logBackendError } from "@/lib/logger";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { isOrderReversed } from "@/lib/finance/reconcile/exceptions";
 import { recordUnreportedReversalOnProcess } from "@/lib/finance/reconcile/liveOrder";
 import { notifyBoardPaidReject, notifyBoardSettleStuck } from "@/lib/membership/boardAlerts";
@@ -16,11 +17,12 @@ import { SETTLE_BLOCKABLE_STATUSES, fromWhere, openProcess, personBgOpen, type P
 import {
     applyVolunteerFamilyStatus,
     blockedResetStatus,
+    clearanceEmails,
     notifyClearanceOutcome,
-    notifyPaymentOpenOnExistingCheck,
     notifyReviewers,
     ReviewError,
     type ClearanceOutcome,
+    type PaymentOpenNotice,
 } from "@/lib/membership/review";
 import { refuseSelfGrant, type GrantSubject } from "@/lib/membership/selfGrantGuard";
 
@@ -56,33 +58,45 @@ export async function settleHouseholdBg(householdId: number, opts: SettleOptions
     const app = await prisma.orgMembershipProcess.findFirst({
         where: openApplicationOf(householdId),
         orderBy: { id: "desc" },
-        select: { id: true, status: true, appliesToYear: true, createdAt: true, bgSettleFailedAt: true },
+        select: { id: true, status: true, appliesToYear: true, membershipYear: true, createdAt: true, bgSettleFailedAt: true },
     });
     if (!app) return [];
     const failuresBefore = settleFailures;
     if (CONVERGES.includes(app.status)) await recordUnreportedReversalOnProcess(app.id);
     const threshold = await checkValidForApplication(app);
 
-    let result = await prisma.$transaction((tx) => settleInTx(tx, app.id, householdId, threshold, opts.trigger, false));
+    const paymentOpen: PaymentOpenNotice = opts.reviewJustCleared ? "membership.paymentOpen" : "membership.paymentOpenExistingCheck";
+    const settle = async (tx: TxClient, orderRead: boolean) => {
+        const settled = await settleInTx(tx, app.id, householdId, threshold, opts.trigger, orderRead);
+        return { ...settled, emails: await settleEmails(tx, app.id, settled, paymentOpen) };
+    };
+    let result = await prisma.$transaction((tx) => settle(tx, false));
     if (result.needsOrderRead) {
         // A lifted block on a paid application may converge in the same pass, so Shopify is asked first, outside the transaction.
         await recordUnreportedReversalOnProcess(app.id);
-        result = await prisma.$transaction((tx) => settleInTx(tx, app.id, householdId, threshold, opts.trigger, true));
+        result = await prisma.$transaction((tx) => settle(tx, true));
     }
 
-    if (result.steps.includes("opened")) await notifyReviewers();
-    if (result.steps.includes("paidReject")) await notifyBoardPaidReject(app.id);
+    await deliverOutbox(result.emails);
     // A stuck application may have been stamped before its advance failed, so its settle runs the advance again.
     if (result.advanceExternal || (app.bgSettleFailedAt && app.status === "PENDING_EXTERNAL_ACTION")) await advanceExternalIfComplete(app.id);
-    if (result.clearance) {
-        await notifyClearanceOutcome(result.clearance, opts.reviewJustCleared ? undefined : { paymentOpenNotice: notifyPaymentOpenOnExistingCheck });
-    }
+    if (result.clearance) await notifyClearanceOutcome(result.clearance);
     // A nested settle (a paid application's advance) records its own failure; that keeps the mark.
     if (app.bgSettleFailedAt && settleFailures === failuresBefore) await prisma.orgMembershipProcess.update({ where: { id: app.id }, data: { bgSettleFailedAt: null, bgSettleError: null } });
     return result.steps;
 }
 
 type SettleOptions = { reviewJustCleared?: boolean; trigger?: SettleTrigger };
+
+/** The emails a settle owes, written in its transaction: the reviewer ping, the Board's paid-reject and the clearance's own. */
+async function settleEmails(tx: TxClient, processId: number, settled: Settled, paymentOpen: PaymentOpenNotice): Promise<number[]> {
+    if (settled.needsOrderRead) return [];
+    const emails: number[] = [];
+    if (settled.steps.includes("opened")) emails.push(...await notifyReviewers(tx));
+    if (settled.steps.includes("paidReject")) emails.push(...await notifyBoardPaidReject(tx, processId));
+    if (settled.clearance) emails.push(...await clearanceEmails(tx, settled.clearance, paymentOpen));
+    return emails;
+}
 
 const openApplicationOf = (householdId: number) => ({ orgMembership: { householdId }, kind: { in: ["INITIAL" as const, "RENEWAL" as const] }, ...openProcess.where });
 
@@ -119,12 +133,15 @@ async function recordStuckSettle(householdId: number, error: unknown): Promise<v
     settleFailures++;
     const app = await prisma.orgMembershipProcess.findFirst({ where: openApplicationOf(householdId), orderBy: { id: "desc" }, select: { id: true } });
     if (!app) return;
-    const first = await prisma.orgMembershipProcess.updateMany({ where: { id: app.id, bgSettleFailedAt: null }, data: { bgSettleFailedAt: new Date(), bgSettleError: errorText(error) } });
-    if (first.count === 0) {
-        await prisma.orgMembershipProcess.update({ where: { id: app.id }, data: { bgSettleError: errorText(error) } });
-        return;
-    }
-    await notifyBoardSettleStuck(app.id);
+    const emails = await prisma.$transaction(async (tx) => {
+        const first = await tx.orgMembershipProcess.updateMany({ where: { id: app.id, bgSettleFailedAt: null }, data: { bgSettleFailedAt: new Date(), bgSettleError: errorText(error) } });
+        if (first.count === 0) {
+            await tx.orgMembershipProcess.update({ where: { id: app.id }, data: { bgSettleError: errorText(error) } });
+            return [];
+        }
+        return notifyBoardSettleStuck(tx, app.id);
+    });
+    await deliverOutbox(emails);
 }
 
 /** Open applications whose settle failed after its event, each named by its application id and timed by its first failure. */

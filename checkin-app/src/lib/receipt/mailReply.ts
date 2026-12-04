@@ -4,7 +4,7 @@
  * is also told which of the message's files were refused and why.
  */
 import { noticeMessageId, type MailAcknowledgement, type MailRefusalReason } from "@checkin/receipt";
-import { sendTemplated } from "@/lib/email-templates/send";
+import { postKeyed } from "@/lib/emailOutbox";
 import { config } from "@/lib/config";
 
 const REFUSAL_TEXT: Record<MailRefusalReason, string> = {
@@ -34,20 +34,29 @@ function refusedText(ack: MailAcknowledgement): string | undefined {
   return `We could not accept these files from your email of ${day(ack.receivedAt)}:\n${lines.join("\n")}`;
 }
 
-/** Sends one acknowledgement or refusal notice. Never mails the receipt mailbox itself, so intake never reads its own reply. */
-export async function sendMailReply(ack: MailAcknowledgement, mailboxAddress: string | undefined): Promise<boolean> {
-  if (mailboxAddress && ack.to.toLowerCase() === mailboxAddress.toLowerCase()) return true;
+/**
+ * Hands one acknowledgement or refusal notice to the email outbox under `idempotencyKey`, which sends
+ * it. Never mails the receipt mailbox itself, so intake never reads its own reply. Rejects when the
+ * write failed, so the library hands it over again.
+ */
+export async function postMailReply(ack: MailAcknowledgement, mailboxAddress: string | undefined, idempotencyKey: string): Promise<void> {
+  if (mailboxAddress && ack.to.toLowerCase() === mailboxAddress.toLowerCase()) return;
   const headers = mailboxAddress ? { ...AUTO_REPLY_HEADERS, "Message-ID": noticeMessageId(ack.noticeId, mailboxAddress) } : AUTO_REPLY_HEADERS;
   const when = day(ack.receivedAt);
-  const refused = refusedText(ack);
-  if (ack.receiptId === null) return sendTemplated("receipt.mailRefused", ack.to, { when }, headers, refused);
+  const appendix = refusedText(ack);
+  const common = { to: ack.to, headers, appendix, idempotencyKey, about: `for the email received ${when}` };
+  if (ack.receiptId === null) return postKeyed({ ...common, key: "receipt.mailRefused", ctx: { when } });
   if (!ack.mine) {
-    return sendTemplated("receipt.mailReplySender", ack.to, { when, creditedName: ack.creditedName || "a Treehouse member" }, headers, refused);
+    return postKeyed({ ...common, key: "receipt.mailReplySender", ctx: { when, creditedName: ack.creditedName || "a Treehouse member" } });
   }
-  return sendTemplated("receipt.mailReplyCredited", ack.to, {
-    creditedName: ack.creditedName ?? "",
-    from: ack.to.toLowerCase() === ack.senderAddress ? "you emailed" : `emailed from ${ack.senderAddress}`,
-    when,
-    actionLink: `${config.baseUrl()}/receipts/${encodeURIComponent(ack.receiptId)}`,
-  }, headers, refused);
+  return postKeyed({
+    ...common,
+    key: "receipt.mailReplyCredited",
+    ctx: {
+      creditedName: ack.creditedName ?? "",
+      from: ack.to.toLowerCase() === ack.senderAddress ? "you emailed" : `emailed from ${ack.senderAddress}`,
+      when,
+      actionLink: `${config.baseUrl()}/receipts/${encodeURIComponent(ack.receiptId)}`,
+    },
+  });
 }

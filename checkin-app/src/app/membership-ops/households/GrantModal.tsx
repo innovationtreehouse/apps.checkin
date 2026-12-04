@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Group, Modal, Text, Textarea } from '@mantine/core';
+import { YearMismatchWarning, yearMismatchUnacknowledged } from '@/app/membership-ops/applications/CertifyDialog';
 import { EFFECT_VERB, type PendingGrant } from './households';
 
 const modalBody = ({ effect, year }: PendingGrant) =>
@@ -8,14 +9,18 @@ const modalBody = ({ effect, year }: PendingGrant) =>
     ? `Mark this household's application as paid for ${year.label} without a Shopify payment. The membership becomes active once its background check clears.`
     : `Open ${effect === "openRenewal" ? "a renewal" : "a joining application"} for the family to complete. No payment is recorded; grant ${year.label} once it reaches payment.`;
 
-export function GrantModal({ opened, onClose, pendingGrant, reason, setReason, onConfirm }: {
+export function GrantModal({ opened, onClose, pendingGrant, reason, setReason, acknowledged, onAcknowledge, onConfirm }: {
   opened: boolean;
   onClose: () => void;
   pendingGrant: PendingGrant | null;
   reason: string;
   setReason: (reason: string) => void;
+  acknowledged: boolean;
+  onAcknowledge: (acknowledged: boolean) => void;
   onConfirm: () => void;
 }) {
+  const appliedFor = pendingGrant?.effect === "grant" ? pendingGrant.appliedFor ?? null : null;
+  const paidFor = pendingGrant?.year.year ?? null;
   return (
     <Modal
       opened={opened}
@@ -24,6 +29,7 @@ export function GrantModal({ opened, onClose, pendingGrant, reason, setReason, o
       centered
     >
       {pendingGrant && <Text mb="sm">{modalBody(pendingGrant)}</Text>}
+      <YearMismatchWarning appliedFor={appliedFor} paidFor={paidFor} acknowledged={acknowledged} onAcknowledge={onAcknowledge} />
       <Textarea
         value={reason}
         onChange={(e) => setReason(e.currentTarget.value)}
@@ -36,7 +42,7 @@ export function GrantModal({ opened, onClose, pendingGrant, reason, setReason, o
       />
       <Group justify="flex-end">
         <Button variant="default" onClick={onClose}>Cancel</Button>
-        <Button onClick={onConfirm} disabled={!reason.trim()}>{pendingGrant ? EFFECT_VERB[pendingGrant.effect] : "Grant"}</Button>
+        <Button onClick={onConfirm} disabled={!reason.trim() || yearMismatchUnacknowledged(appliedFor, paidFor, acknowledged)}>{pendingGrant ? EFFECT_VERB[pendingGrant.effect] : "Grant"}</Button>
       </Group>
     </Modal>
   );

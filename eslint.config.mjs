@@ -79,7 +79,7 @@ const rawFetchProperties = ["window", "globalThis", "self"].map((object) => ({
 
 // Files that still call fetch, one reason each.
 const rawFetchExemptions = [
-  // Each read is billed when it wakes the database, so it runs only from a button.
+  // Reads the payments and sync status on load; only the sync-run lookup, billed per wake, runs from a button.
   "checkin-app/src/app/finance-ops/payments/page.tsx",
   // Billed diagnostics behind buttons, plus public GitHub calls outside the app's routes.
   "checkin-app/src/components/admin/SystemHealthPanels.tsx",

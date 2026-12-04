@@ -36,7 +36,7 @@ const patch = (id: number, body: Record<string, unknown>) =>
         new Request(`http://localhost:4000/api/programs/${id}`, {
             method: 'PATCH',
             body: JSON.stringify(body),
-        }) as unknown as Request,
+        }) as unknown as import("next/server").NextRequest,
         { params: Promise.resolve({ id: String(id) }) },
     );
 

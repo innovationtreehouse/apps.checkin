@@ -45,12 +45,23 @@ interface GraphQLResponse<T> {
   extensions?: { cost?: QueryCost };
 }
 
+/**
+ * Shopify's error messages, each given once, in first-seen order, with "(×n)" when
+ * it repeats. Shopify sends one error per field it refused, so a refused field on
+ * every line of a page repeats the same message once per line.
+ */
+export function distinctMessages(messages: string[]): string {
+  const counts = new Map<string, number>();
+  for (const m of messages) counts.set(m, (counts.get(m) ?? 0) + 1);
+  return [...counts].map(([m, n]) => (n > 1 ? `${m} (×${n})` : m)).join("; ");
+}
+
 /** A non-throttle GraphQL error: Shopify answered, but rejected the request. */
 export class ShopifyGraphQLError extends Error {
   /** Each error's `extensions.code`, where Shopify gave one. */
   readonly codes: string[];
   constructor(errors: Array<{ message: string; extensions?: { code?: string } }>) {
-    super(`Shopify GraphQL error: ${errors.map((e) => e.message).join("; ")}`);
+    super(`Shopify GraphQL error: ${distinctMessages(errors.map((e) => e.message))}`);
     this.name = "ShopifyGraphQLError";
     this.codes = errors.flatMap((e) => (e.extensions?.code ? [e.extensions.code] : []));
   }

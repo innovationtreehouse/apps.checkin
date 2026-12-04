@@ -18,6 +18,8 @@ jest.mock('@/lib/quickbooks/health', () => ({
 
 jest.mock('@/lib/receipt/mailboxHealth', () => ({ getReceiptMailboxHealth: async () => [] }));
 
+jest.mock('@/lib/shopify/accessScopes', () => ({ getShopifyScopeHealth: async () => [] }));
+
 jest.mock('@/lib/membership/legacyCheckFlagHealth', () => ({
     legacyCheckFlagCheck: async () => ({ id: 'membership-legacy-check-flag', label: 'Applications on the old household check flag', ok: true, detail: '0.' }),
 }));

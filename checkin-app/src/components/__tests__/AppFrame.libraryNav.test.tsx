@@ -129,6 +129,7 @@ describe("AppFrame library nav slots", () => {
     ["FINANCE", "/income/exclusions", { id: 2, isFinance: true }],
     ["Board", "/income/payouts", { id: 1, isBoardMember: true }],
     ["Board", "/finance-ops/payments", { id: 1, isBoardMember: true }],
+    ["FINANCE", "/finance-ops/payments", { id: 2, isFinance: true }],
   ])("%s: highlights Revenue Ops on a grouped tab's sub-page %s", (_who, pathname, user) => {
     setSession(user);
     setPathname(pathname);

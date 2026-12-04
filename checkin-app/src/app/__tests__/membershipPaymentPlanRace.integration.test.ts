@@ -102,6 +102,7 @@ describe('payment-plan approve and deny race', () => {
                 contractSignedAt: new Date(),
                 bgClearedAt: bgCleared ? new Date() : null,
                 isPaymentPlanRequested: true,
+                paymentPlanYear: new Date().getUTCFullYear(),
             },
         });
         return { processId: process.id, membershipId: membership.id };
@@ -135,7 +136,7 @@ describe('payment-plan approve and deny race', () => {
         await wipe();
         const make = (label: string) =>
             prisma.person.create({
-                data: { name: label, email: `${label}-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `${label} ${TAG}` } } },
+                data: { name: label, email: `${label}-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `${label} ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
             });
         boardX = (await make('board-x')).id;
         boardY = (await make('board-y')).id;
@@ -156,11 +157,11 @@ describe('payment-plan approve and deny race', () => {
         const gate = makeGate();
         mockBeforeLockGate = gate;
 
-        mockSession.mockResolvedValueOnce({ user: { id: boardX, isBoardMember: true } });
+        mockSession.mockResolvedValueOnce({ user: { id: boardX, isBoardMember: true, isFinance: true } });
         const approve = ApprovePost(approveReq(processId));
         await gate.reached;
 
-        mockSession.mockResolvedValueOnce({ user: { id: boardY, isBoardMember: true } });
+        mockSession.mockResolvedValueOnce({ user: { id: boardY, isBoardMember: true, isFinance: true } });
         expect((await DenyPost(denyReq(processId))).status).toBe(200);
 
         gate.release();
@@ -186,7 +187,7 @@ describe('payment-plan approve and deny race', () => {
                     newData: { paymentPlanDenied: true, isPaymentPlanRequested: false },
                 },
             });
-            mockSession.mockResolvedValueOnce({ user: { id: boardX, isBoardMember: true } });
+            mockSession.mockResolvedValueOnce({ user: { id: boardX, isBoardMember: true, isFinance: true } });
             approve = ApprovePost(approveReq(processId));
             await waitForBlockedBackend(tx);
         }, { timeout: 15000 });
@@ -200,12 +201,12 @@ describe('payment-plan approve and deny race', () => {
         const gate = makeGate();
         mockAfterCommitGate = gate;
 
-        mockSession.mockResolvedValueOnce({ user: { id: boardX, isBoardMember: true } });
+        mockSession.mockResolvedValueOnce({ user: { id: boardX, isBoardMember: true, isFinance: true } });
         const approve = ApprovePost(approveReq(processId));
         await gate.reached;
 
         try {
-            mockSession.mockResolvedValueOnce({ user: { id: boardY, isBoardMember: true } });
+            mockSession.mockResolvedValueOnce({ user: { id: boardY, isBoardMember: true, isFinance: true } });
             expect((await DenyPost(denyReq(processId))).status).toBe(409);
 
             const process = await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } });

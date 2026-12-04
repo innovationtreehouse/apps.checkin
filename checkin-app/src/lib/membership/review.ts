@@ -2,9 +2,8 @@ import { Prisma, type OrgMembershipProcess, type OrgMembershipProcessStatus } fr
 import prisma from "@/lib/prisma";
 import { ServiceError } from "@checkin/component-kit";
 import { REVIEW_ERROR_STATUS } from "@/lib/domainErrorResponse";
-import { emailHouseholdLeadsDecision, emailListDecision } from "@/lib/emailOutbox";
-import { logBackendError, logger } from "@/lib/logger";
-import { sendCongrats } from "@/lib/membership/payment";
+import { deliverOutbox, enqueueToHouseholdLeads, enqueueToList, withdrawOutbox } from "@/lib/emailOutbox";
+import { enqueueCongrats } from "@/lib/membership/payment";
 import { notifyBoardCheckRejected } from "@/lib/membership/boardAlerts";
 import type { SettleStep } from "@/lib/membership/settleHouseholdBg";
 import { config } from "@/lib/config";
@@ -92,9 +91,9 @@ export async function reviewTransaction<T>(fn: (tx: TxClient) => Promise<T>): Pr
     }
 }
 
-/** Email the background-check reviewer list that an application awaits review. */
-export async function notifyReviewers(): Promise<void> {
-    await emailListDecision("bgReviewer", "membership.reviewNeeded", { actionLink: `${config.baseUrl()}/membership-ops/review` });
+/** Writes the email to the background-check reviewer list that an application awaits review; returns its outbox id. */
+export async function notifyReviewers(db: DbClient): Promise<number[]> {
+    return [await enqueueToList(db, "bgReviewer", "membership.reviewNeeded", { actionLink: `${config.baseUrl()}/membership-ops/review` })];
 }
 
 async function loadReviewer(reviewerId: number) {
@@ -252,7 +251,7 @@ export async function attest(reviewerId: number, processId: number, input: Attes
     const lockedHouseholds = await reviewHouseholds(prisma, { ...before, subjectPersonId: lockedSubject });
 
     type AttestOutcome = { status: OrgMembershipProcessStatus; approvals?: number; reopened?: true; rejected?: true; clearance?: ClearanceOutcome; households: number[] };
-    const result = await reviewTransaction<AttestOutcome>(async (tx) => {
+    const decide = async (tx: TxClient): Promise<AttestOutcome> => {
         await lockReview(tx, lockedHouseholds, [lockedSubject], processId);
 
         const process = await tx.orgMembershipProcess.findUnique({
@@ -307,14 +306,23 @@ export async function attest(reviewerId: number, processId: number, input: Attes
         if (dependent) throw new ReviewError("same_household_reviewer", "An earlier approver is now in this person's household, so this review cannot clear. Ask the board to reset it.");
         const clearance = await clearBackgroundCheck(tx, processId, reviewerId, awaitingBgReview);
         return { status: clearance.status, clearance, households };
+    };
+    const reviewerEmails: number[] = [];
+    const rejectedEmails: number[] = [];
+    const result = await reviewTransaction(async (tx) => {
+        const outcome = await decide(tx);
+        if (outcome.reopened) reviewerEmails.push(...await notifyReviewers(tx));
+        if (outcome.rejected) rejectedEmails.push(...await notifyBoardCheckRejected(tx, processId));
+        return outcome;
     });
 
     // Side effects outside the transaction (a slow/failed send must not roll it back).
     if (result.clearance) await notifyClearanceOutcome(result.clearance);
-    if (result.reopened) await notifyReviewers();
+    await deliverOutbox(reviewerEmails);
     const settled = await settleAfterReview(result.households, { reviewJustCleared: !!result.clearance });
-    // One Board email per rejection: settle sends the paid-application one, this covers every other case.
-    if (result.rejected && !settled.includes("paidReject")) await notifyBoardCheckRejected(processId);
+    // One Board email per rejection: settle's paid-application email replaces this one.
+    if (settled.includes("paidReject")) await withdrawOutbox(rejectedEmails);
+    else await deliverOutbox(rejectedEmails);
 
     return result.approvals !== undefined ? { status: result.status, approvals: result.approvals } : { status: result.status };
 }
@@ -604,46 +612,44 @@ export type ClearanceOutcome = {
 };
 
 /**
- * Runs an email whose failure must not change what the clearance reports: it has
- * committed, and retrying the attestation is refused, so a throw would only tell the
- * reviewer a saved clearance failed.
+ * The email a clearance owes its household, written through `db` in the clearance's
+ * transaction: congrats on activation, else the payment-open notice (`paymentOpen` picks
+ * which). A refunded order, or a check review with no household, emails no one.
  */
-async function afterClearanceCommitted(step: string, outcome: ClearanceOutcome, run: () => Promise<unknown>): Promise<void> {
-    try {
-        await run();
-    } catch (error) {
-        const context = { householdId: outcome.householdId, processId: outcome.processId };
-        logger.error(`clearance ${step} failed:`, context, error);
-        await logBackendError(error, `clearance ${step}`, context);
-    }
+export async function clearanceEmails(db: DbClient, outcome: ClearanceOutcome, paymentOpen: PaymentOpenNotice): Promise<number[]> {
+    const { refunded, householdId } = outcome;
+    if (refunded || !householdId) return [];
+    if (outcome.activated) return enqueueCongrats(db, householdId, outcome.isInitial);
+    // Household process cleared into PENDING_PAYMENT — tell the family payment is open.
+    return enqueueToHouseholdLeads(db, householdId, paymentOpen, { actionLink: `${config.baseUrl()}/membership` });
 }
 
 /**
- * The steps every clearance owes after it commits: the board item for a refunded
- * order, congrats + the new-member triggers on activation, else the payment-open
- * notice. Never throws. A failed raise or trigger becomes a stuck item on the
- * Problems list (runClearanceStep), as does a failed email (lib/emailOutbox.ts).
+ * Which payment-open notice a clearance sends: `membership.paymentOpen` when a review
+ * completed, `membership.paymentOpenExistingCheck` when a check the household already held
+ * was recognised and no reviewer read anything.
  */
-export async function notifyClearanceOutcome(outcome: ClearanceOutcome, opts?: { paymentOpenNotice?: (householdId: number) => Promise<void> }) {
+export type PaymentOpenNotice = "membership.paymentOpen" | "membership.paymentOpenExistingCheck";
+
+/**
+ * The steps every clearance owes after it commits: the board item for a refunded
+ * order, else the new-member triggers on an INITIAL activation. Never throws. A failed
+ * raise or trigger becomes a stuck item on the Problems list (runClearanceStep). Its
+ * email is written with the clearance (`clearanceEmails`).
+ */
+export async function notifyClearanceOutcome(outcome: ClearanceOutcome) {
     const { refunded, processId, householdId } = outcome;
     const asOf = new Date();
     if (refunded) {
         await runClearanceStep("REFUNDED_ORDER_RAISE", { processId, householdId, shopifyOrderId: refunded.shopifyOrderId, asOf });
         return;
     }
-    if (outcome.activated && householdId) {
-        await afterClearanceCommitted("congrats email", outcome, () => sendCongrats(householdId, outcome.isInitial));
-        // Trigger C: a brand-new (INITIAL) member just activated — open PERSON_BG
-        // for any program-attached ≥18 person in the household, and the agreement
-        // side, where an adult child signs their own.
-        if (outcome.isInitial) {
-            await runClearanceStep("PERSON_BG_TRIGGER", { processId, householdId, shopifyOrderId: null, asOf });
-            await runClearanceStep("PERSON_AGREEMENT_TRIGGER", { processId, householdId, shopifyOrderId: null, asOf });
-        }
-    } else if (householdId) {
-        // Household process cleared into PENDING_PAYMENT (a PERSON_BG has no
-        // household/payment) — tell the family payment is open.
-        await afterClearanceCommitted("payment-open notice", outcome, () => (opts?.paymentOpenNotice ?? notifyPaymentOpen)(householdId));
+    // Trigger C: a brand-new (INITIAL) member just activated — open PERSON_BG
+    // for any program-attached ≥18 person in the household, and the agreement
+    // side, where an adult child signs their own.
+    if (outcome.activated && householdId && outcome.isInitial) {
+        await runClearanceStep("PERSON_BG_TRIGGER", { processId, householdId, shopifyOrderId: null, asOf });
+        await runClearanceStep("PERSON_AGREEMENT_TRIGGER", { processId, householdId, shopifyOrderId: null, asOf });
     }
 }
 
@@ -709,6 +715,7 @@ export async function boardResetReview(processId: number, actorId: number, opts:
 
     const households = await boardReviewHouseholds(process, actorId, "reset");
 
+    const emails: number[] = [];
     const status = await reviewTransaction(async (tx) => {
         // The process lock is attest()'s: without it a concurrent second attestation could
         // clear the check between the phase test and the delete, leaving a cleared process
@@ -740,9 +747,10 @@ export async function boardResetReview(processId: number, actorId: number, opts:
             { status: fresh.status, attestations, ...(clearsSubject ? { subjectPersonId: fresh.subjectPersonId } : {}) },
             { status: reviewStatus, action: "board reset", reason: opts.reason, ...(clearsSubject ? { subjectPersonId: null } : {}) },
         );
+        emails.push(...await notifyReviewers(tx));
         return reviewStatus;
     });
-    await notifyReviewers();
+    await deliverOutbox(emails);
     await settleAfterReview(households);
     return { status };
 }
@@ -943,19 +951,6 @@ export function blockedResetStatus(process: BlockedResetRow, checkStarted: boole
         : process.paidAt && process.contractSignedAt ? "PENDING_BG_CLEARANCE"
         : !checkStarted || !process.contractSignedAt ? "PENDING_EXTERNAL_ACTION"
         : "PENDING_PAYMENT";
-}
-
-/**
- * Payment opened because a check the household already held was recognised, not
- * because anyone reviewed one. The notice above would tell a family a review
- * completed when no reviewer read anything.
- */
-export async function notifyPaymentOpenOnExistingCheck(householdId: number) {
-    await emailHouseholdLeadsDecision(householdId, "membership.paymentOpenExistingCheck", { actionLink: `${config.baseUrl()}/membership` });
-}
-
-async function notifyPaymentOpen(householdId: number) {
-    await emailHouseholdLeadsDecision(householdId, "membership.paymentOpen", { actionLink: `${config.baseUrl()}/membership` });
 }
 
 function audit(db: DbClient, actor: AuditActor, processId: number, oldData: object, newData: object) {

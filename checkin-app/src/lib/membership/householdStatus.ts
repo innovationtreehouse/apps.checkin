@@ -176,5 +176,6 @@ export async function raiseDeniedHouseholdActivity(ref: {
         processId: ref.processId ?? null,
         personId,
         severity: "CRITICAL",
+        reason: `The household is denied, and this reached it: ${ref.what}.`,
     });
 }

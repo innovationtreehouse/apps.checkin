@@ -8,7 +8,7 @@
  * and donations, joined here). Mail intake is bound only on a deployed
  * instance with both the token refresher and the mailbox configured; each mailed receipt is
  * acknowledged by email (mailReply.ts). A receipt finance rejects is emailed to its uploader and
- * the person reimbursed (purchaseOutcomeMail.ts).
+ * the person reimbursed (purchaseOutcomeMail.ts). Both go through the email outbox.
  */
 import type { JWT } from "next-auth/jwt";
 import { expenseOutcomes, reimbursementStatus, submitterConfirmations } from "@checkin/expense";
@@ -229,9 +229,9 @@ async function contactOf(personId: number): Promise<{ email: string; name: strin
 
 const replies: ReceiptReplies = {
   contactOf,
-  async send(ack) {
-    const { sendMailReply } = await import("@/lib/receipt/mailReply");
-    return sendMailReply(ack, process.env.RECEIPT_MAILBOX_ADDRESS);
+  async post(ack, idempotencyKey) {
+    const { postMailReply } = await import("@/lib/receipt/mailReply");
+    return postMailReply(ack, process.env.RECEIPT_MAILBOX_ADDRESS, idempotencyKey);
   },
 };
 
@@ -244,15 +244,21 @@ async function storedIdsOf(personId: number): Promise<number[]> {
 }
 
 const outcomeMail: OutcomeMail = {
-  async send(notice, to) {
-    const { sendPurchaseOutcome } = await import("@/lib/purchaseOutcomeMail");
-    return sendPurchaseOutcome(notice, to);
+  async post(notice, to, idempotencyKey) {
+    const { postPurchaseOutcome } = await import("@/lib/purchaseOutcomeMail");
+    return postPurchaseOutcome(notice, to, idempotencyKey);
   },
 };
 
 async function rememberMailAlias<T>(input: { actorId: number; personId: number; address: string; mailItemId: number }, assign: () => Promise<T>): Promise<T> {
   const aliases = await import("@/lib/receipt/mailAliases");
   return aliases.rememberMailAlias(input, assign);
+}
+
+/** The day `at` falls on in the org's display time zone, as the app writes a date. */
+async function orgDay(at: Date): Promise<string> {
+  const [{ formatDate }, { resolveDisplayTimezone }] = await Promise.all([import("@/lib/time"), import("@/lib/appSettings")]);
+  return formatDate(at, { timeZone: await resolveDisplayTimezone(), dateStyle: "medium" });
 }
 
 export function configureRuntime(): void {
@@ -264,6 +270,7 @@ export function configureRuntime(): void {
     people: { submitterByEmail, rememberMailAlias },
     personNames: { namesOf: personNames },
     problemDismissals: { withoutDismissed },
+    orgDates: { day: orgDay },
     reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: reimburseesWithoutAccount, addNonMemberAdult: addNonMemberReimbursee },
     alerts,
     mailbox: receiptMailbox(),

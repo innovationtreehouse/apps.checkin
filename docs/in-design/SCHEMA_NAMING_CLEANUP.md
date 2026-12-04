@@ -35,10 +35,10 @@ might mislead, a schema note says what it holds.
 
 | Item | Decision | Migration? | Releases |
 |---|---|---|---|
-| Program dates (I8) | Rename the dates on the program run (`ProgramInstance`), which is where they are moving. The program's own copies keep their names until the restructure drops them | No | 1 |
-| Bucket "owner" (I7) | Rename the code names in the donation library, then in the expense library; keep the column names | No | 1 each |
-| "Staff" (I14) | Fix the schema notes. Remove the path that writes `STAFF_ENTERED`; the value stays in the enum with no writer | No | 1 |
-| Sign-in "participant" (I3) | No rename. A schema note on each column says what it holds | No | 1 |
+| Program dates | Rename the dates on the program run (`ProgramInstance`), which is where they are moving. The program's own copies keep their names until the restructure drops them | No | 1 |
+| Bucket "owner" | Rename the code names in the donation library, then in the expense library; keep the column names | No | 1 each |
+| "Staff" | Fix the schema notes. Remove the path that writes `STAFF_ENTERED`; the value stays in the enum with no writer | No | 1 |
+| Sign-in "participant" | No rename. A schema note on each column says what it holds | No | 1 |
 
 For members and families nothing changes. A household could only ever name its
 own trusted adults through a screen. After this, the API agrees: the Board and
@@ -59,7 +59,7 @@ names. The cost is five small pull requests and no migration.
 - **An enum value rename** is a real migration, and old code both reads and
   writes the value. This plan renames none.
 
-## I8 — program dates
+## Program dates
 
 **Fields.** `ProgramInstance.startAt` and `ProgramInstance.endAt`, both
 `@db.Date`. `Event.startAt`/`endAt` are real times and keep their names.
@@ -92,7 +92,7 @@ the columns do not change.
 `startAt`/`endAt`/`offSaleAt`. Whichever lands second updates that doc's
 column names.
 
-## I7 — the bucket "owner" in the finance libraries
+## The bucket "owner" in the finance libraries
 
 ### Donation library (`packages/bulk-donation`)
 
@@ -138,7 +138,7 @@ re-checks the field list against `main`.
   reads the old key until it reloads. Finance users are few, and the libraries
   hold no production financial data yet.
 
-## I14 — "staff"
+## "Staff"
 
 **Retired word.** The dictionary says "there is no 'staff'".
 
@@ -196,7 +196,7 @@ so the entry is true when it merges.
 the dictionary marks as `isTreehouseAccount`. It touches no schema and goes to a
 follow-up.
 
-## I3 — "participant" in the sign-in tables
+## "Participant" in the sign-in tables
 
 **Decision.** No column, key or index rename. The names
 `Account.userId @map("participant_id")`, `Session.userId @map("participant_id")`,
@@ -224,11 +224,11 @@ follow-up.
 
 | PR | Contents | Migration | Order |
 |---|---|---|---|
-| A | Schema notes: I14's four "staff" notes, I3's notes on `Account.userId` and `Session.userId`, and the index note | No | Any time |
+| A | Schema notes: the four "staff" notes, the sign-in notes on `Account.userId` and `Session.userId`, and the index note | No | Any time |
 | B | Trusted-adult route: remove the cross-household path, narrow the service's `origin`, update tests and the dictionary entry | No | Any time |
-| C | I8: `ProgramInstance` date renames with `@map`, readers and tests | No | Any time |
-| D | I7, donation library: field renames with `@map`, tests, generated classifications | No | Any time |
-| E | I7, expense library: the same rename | No | After D merges |
+| C | Program dates: `ProgramInstance` date renames with `@map`, readers and tests | No | Any time |
+| D | Bucket "owner", donation library: field renames with `@map`, tests, generated classifications | No | Any time |
+| E | Bucket "owner", expense library: the same rename | No | After D merges |
 
 A to D are independent and can land in any order or in the same release. B is
 a behaviour change and is kept apart from the comment-only PR A so it is
@@ -242,16 +242,16 @@ owner's prod check, not to this plan.
 
 | # | Question | Decision |
 |---|---|---|
-| Q1 | I8: rename the dates only on `ProgramInstance`, or also on `Program`? | Instance only. `Program`'s fields keep their names until the restructure drops them |
-| Q2 | I8: the date names | `startDate` / `endDate` / `offSaleDate` |
-| Q3 | I7: the donation library's bucket field names | `budgetOwnerId`, `budgetOwnerAssignedAt`, `budgetOwnerAssignedByUserId` |
-| Q4 | I7: does the expense library get the same rename? | Yes, in its own PR after the donation library's |
-| Q5 | I14: rename `STAFF_ENTERED` or keep it? | Superseded. The cross-household entry path is removed from `POST /api/trusted-adults`. `STAFF_ENTERED` stays in the enum with no writer. No rename, no migration |
-| Q6 | I14: the label wording | No new wording. The card keeps the raw label until the owner's prod check is done; a follow-up then drops it |
-| Q7 | I3: rename the sign-in column, keys or index? | No rename. A schema note on `Account.userId` and `Session.userId` says the column is `participant_id` and holds the Person id |
+| Q1 | Program dates: rename the dates only on `ProgramInstance`, or also on `Program`? | Instance only. `Program`'s fields keep their names until the restructure drops them |
+| Q2 | Program dates: the date names | `startDate` / `endDate` / `offSaleDate` |
+| Q3 | Bucket "owner": the donation library's bucket field names | `budgetOwnerId`, `budgetOwnerAssignedAt`, `budgetOwnerAssignedByUserId` |
+| Q4 | Bucket "owner": does the expense library get the same rename? | Yes, in its own PR after the donation library's |
+| Q5 | "Staff": rename `STAFF_ENTERED` or keep it? | Superseded. The cross-household entry path is removed from `POST /api/trusted-adults`. `STAFF_ENTERED` stays in the enum with no writer. No rename, no migration |
+| Q6 | "Staff": the label wording | No new wording. The card keeps the raw label until the owner's prod check is done; a follow-up then drops it |
+| Q7 | Sign-in tables: rename the sign-in column, keys or index? | No rename. A schema note on `Account.userId` and `Session.userId` says the column is `participant_id` and holds the Person id |
 
 ## Appendix — provenance
 
-Findings I3, I7, I8 and I14 of the architectural review, checked against
+The four findings, checked against
 `origin/main` on 2026-11-30. Counts come from `git grep` on that tree, with
 migrations excluded.

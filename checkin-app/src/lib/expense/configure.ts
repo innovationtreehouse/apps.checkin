@@ -252,9 +252,9 @@ export async function expensePostingMissing(): Promise<string[]> {
 }
 
 const outcomeMail: OutcomeMail = {
-  async send(notice, to) {
-    const { sendPurchaseOutcome } = await import("@/lib/purchaseOutcomeMail");
-    return sendPurchaseOutcome(notice, to);
+  async post(notice, to, idempotencyKey) {
+    const { postPurchaseOutcome } = await import("@/lib/purchaseOutcomeMail");
+    return postPurchaseOutcome(notice, to, idempotencyKey);
   },
 };
 

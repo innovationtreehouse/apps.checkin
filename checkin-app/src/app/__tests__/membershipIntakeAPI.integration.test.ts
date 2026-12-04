@@ -11,6 +11,7 @@ import { PATCH } from '@/app/api/membership/intake/route';
 import { POST as SUBMIT } from '@/app/api/membership/intake/submit/route';
 import { createRenewalProcess, beginRenewal } from '@/lib/membership/renewal';
 import prisma from '@/lib/prisma';
+import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
 
@@ -20,8 +21,12 @@ jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>
 
 const TAG = 'membership-intake-test';
 
+// A real session's household claims are re-read from the person on every request.
 function asUser(id: number) {
-    (getServerSession as jest.Mock).mockResolvedValue({ user: { id, isSysadmin: false, isBoardMember: false } });
+    (getServerSession as jest.Mock).mockImplementation(async () => {
+        const person = await prisma.person.findUnique({ where: { id }, select: { householdId: true, isHouseholdLead: true } });
+        return { user: { id, isSysadmin: false, isBoardMember: false, householdId: person?.householdId, householdLead: !!person?.isHouseholdLead } };
+    });
 }
 function req(body?: unknown) {
     return new Request('http://localhost:4000/api/membership', {
@@ -51,8 +56,11 @@ describe('Membership Intake API', () => {
         await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
     }
 
+    let restoreBoardSettings: () => Promise<void> = async () => {};
+
     beforeAll(async () => {
         await wipe();
+        restoreBoardSettings = await setMembershipYearBoundary();
 
         const lead = await prisma.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'Lead Parent', household: { create: { name: 'Intake Flow HH' } } },
@@ -79,6 +87,7 @@ describe('Membership Intake API', () => {
 
     afterAll(async () => {
         await wipe();
+        await restoreBoardSettings();
         await prisma.$disconnect();
     });
 
@@ -222,12 +231,14 @@ describe('Membership Intake API', () => {
         const householdId = owner.householdId!;
         const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId } });
 
-        const proc = await createRenewalProcess(membership.id);
+        const proc = await createRenewalProcess(membership.id, 2026);
         expect(proc).not.toBeNull();
+        expect(proc!.membershipYear).toBe(2026);
 
         const createLog = await expectAuditRow(prisma, { action: 'CREATE', tableName: 'OrgMembershipProcess', affectedEntityId: proc!.id });
         expect(createLog.actorId).toBe(0); // SYSTEM_ACTOR — cron, not a person
         expect(auditJson(createLog.newData).status).toBe('PENDING_RENEWAL');
+        expect(auditJson(createLog.newData).membershipYear).toBe(2026);
 
         const begun = await beginRenewal(proc!.id, owner.id);
         expect(begun.status).not.toBe('PENDING_RENEWAL');

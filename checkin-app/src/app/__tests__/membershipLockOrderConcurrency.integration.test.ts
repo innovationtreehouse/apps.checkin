@@ -7,8 +7,8 @@
  * A holder transaction on an outside connection keeps a row locked until both racers
  * wait, so each interleaving here is fixed rather than left to timing.
  */
-import { POST as movePerson } from '@/app/api/membership-ops/participants/[id]/household/route';
-import { POST as mergePeople } from '@/app/api/membership-ops/participants/merge/route';
+import { POST as movePerson } from '@/app/api/membership-ops/people/[id]/household/route';
+import { POST as mergePeople } from '@/app/api/membership-ops/people/merge/route';
 import { attest, boardReopenWrongPersonClose, boardResetReview } from '@/lib/membership/review';
 import { settleHouseholdBg } from '@/lib/membership/settleHouseholdBg';
 import { archiveHousehold } from '@/lib/household/archiveAction';
@@ -20,7 +20,7 @@ import { Client } from 'pg';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
-jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue(undefined), notifyBoardCheckRejected: jest.fn().mockResolvedValue(undefined), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined), notifyBoardOfYouthLeads: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), notifyBoardCheckRejected: jest.fn().mockResolvedValue([]), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]), notifyBoardOfYouthLeads: jest.fn().mockResolvedValue([]) }));
 
 const TAG = 'review-lock-order-test';
 let seq = 0;
@@ -104,7 +104,7 @@ async function application(householdId: number, status: 'BLOCKED' | 'PENDING_EXT
 }
 
 function moveReq(personId: number, householdId: number) {
-    return new Request(`http://localhost:4000/api/membership-ops/participants/${personId}/household`, {
+    return new Request(`http://localhost:4000/api/membership-ops/people/${personId}/household`, {
         method: 'POST',
         body: JSON.stringify({ householdId }),
     }) as unknown as import('next/server').NextRequest;
@@ -235,7 +235,7 @@ describe('A person merge against a Board act on a review of a merged person', ()
         const [reset, merged] = await race(
             holdMembership(f.homeId),
             () => boardResetReview(f.reviewId, board, { reason: 'start over' }),
-            () => mergePeople(new Request('http://localhost:4000/api/membership-ops/participants/merge', {
+            () => mergePeople(new Request('http://localhost:4000/api/membership-ops/people/merge', {
                 method: 'POST',
                 body: JSON.stringify({ keepId: f.leadId, mergeId: f.subjectId, fieldChoices: { name: 'keep', identity: 'keep' } }),
             }) as never),
@@ -285,7 +285,7 @@ describe('An actor who joins the subject household while the action waits on its
         const f = await fixture();
         const actor = await joiner();
 
-        const res = await joinWhileWaiting(f.homeId, actor, () => mergePeople(new Request('http://localhost:4000/api/membership-ops/participants/merge', {
+        const res = await joinWhileWaiting(f.homeId, actor, () => mergePeople(new Request('http://localhost:4000/api/membership-ops/people/merge', {
             method: 'POST',
             body: JSON.stringify({ keepId: f.leadId, mergeId: f.subjectId, fieldChoices: { name: 'keep', identity: 'keep' } }),
         }) as never));
