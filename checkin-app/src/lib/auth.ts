@@ -100,7 +100,7 @@ export async function authenticateRequest(
 
 /**
  * Read the OPTIONAL web session for routes that legitimately serve anonymous
- * callers (the public program catalog, kiosk-tolerant attendance reads) and so
+ * callers (kiosk-tolerant attendance reads) and so
  * cannot use withAuth — which 401s anonymous.
  *
  * Built on authenticateRequest so there is ONE denied gate, not a parallel

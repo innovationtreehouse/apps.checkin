@@ -1,0 +1,172 @@
+/**
+ * @jest-environment node
+ */
+/**
+ * GET /api/programs serves the public catalog through handler(): an anonymous
+ * caller, a session the handler refuses and a signed-in member all get the same
+ * rows and columns, and leadMentorNotificationSettings never leaves the server.
+ */
+import type { NextRequest as NextRequestType } from "next/server";
+import { getServerSession } from "next-auth/next";
+import prisma from "@/lib/prisma";
+import { isMembershipFeeSettled } from "@/lib/orgMembership";
+import { GET } from "@/app/api/programs/route";
+
+jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
+jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
+jest.mock("@/lib/prisma", () => ({
+    __esModule: true,
+    default: { program: { findMany: jest.fn() } },
+}));
+jest.mock("@/lib/orgMembership", () => ({
+    ...jest.requireActual("@/lib/orgMembership"),
+    isMembershipFeeSettled: jest.fn(),
+}));
+jest.mock("@/lib/appSettings", () => ({
+    ...jest.requireActual("@/lib/appSettings"),
+    orgToday: jest.fn(async () => new Date("2026-06-01T00:00:00Z")),
+}));
+jest.mock("@/lib/staleCache", () => ({
+    staleWhileRevalidate: jest.fn(async (_key: string, _ttl: number, load: () => Promise<unknown>) => ({ value: await load() })),
+}));
+jest.mock("@/lib/logger", () => ({
+    ...jest.requireActual("@/lib/logger"),
+    logBackendError: jest.fn(),
+}));
+
+const { NextRequest } = jest.requireActual<{ NextRequest: typeof NextRequestType }>("next/server");
+const mockSession = getServerSession as jest.MockedFunction<typeof getServerSession>;
+const findMany = prisma.program.findMany as unknown as jest.Mock;
+
+const CATALOG_FIELDS = [
+    "id", "name", "leadMentorId", "startAt", "endAt", "appliesToYear", "phase",
+    "enrollmentStatus", "offSaleAt", "orgMemberOnly", "publiclyVisible", "announceOnOpen",
+    "minAge", "maxAge", "maxParticipants", "orgMemberPriceCents", "nonOrgMemberPriceCents",
+    "shopifyProductId", "shopifyVariantId", "claimantShopifyProductId", "claimantShopifyVariantId",
+    "previousRunId", "ongoing", "reservationsEnabled", "confirmationDeadline", "confirmationReminderDays",
+];
+
+const COUNTS = { participants: 2, volunteers: 1, events: 3 };
+
+// A row as the database would hand it back, with the personal column the stripper must drop.
+function dbRow(): Record<string, unknown> {
+    return {
+        id: 11,
+        name: "Robotics",
+        leadMentorId: 5,
+        startAt: new Date("2026-07-01T00:00:00Z"),
+        endAt: new Date("2026-08-01T00:00:00Z"),
+        appliesToYear: 2026,
+        phase: "ENROLLMENT",
+        enrollmentStatus: "OPEN",
+        offSaleAt: null,
+        orgMemberOnly: false,
+        publiclyVisible: false,
+        announceOnOpen: false,
+        minAge: 8,
+        maxAge: 14,
+        maxParticipants: 2,
+        orgMemberPriceCents: 5000,
+        nonOrgMemberPriceCents: 7000,
+        shopifyProductId: "p1",
+        shopifyVariantId: "v1",
+        claimantShopifyProductId: "p2",
+        claimantShopifyVariantId: "v2",
+        previousRunId: null,
+        ongoing: false,
+        reservationsEnabled: false,
+        confirmationDeadline: null,
+        confirmationReminderDays: null,
+        leadMentorNotificationSettings: { emailOnEnroll: true },
+    };
+}
+
+type Select = { select?: { name?: unknown; _count?: unknown } };
+
+// The anonymous path reads rows and counts in two queries; a session reads both in one.
+function serveRows() {
+    findMany.mockImplementation(async ({ select }: Select) => {
+        if (select?._count && !select.name) return [{ id: 11, _count: COUNTS }];
+        return [select?._count ? { ...dbRow(), _count: COUNTS } : dbRow()];
+    });
+}
+
+function signIn(user: Record<string, unknown> | null) {
+    mockSession.mockResolvedValue(user ? { user: { householdId: 7, isSysadmin: false, isBoardMember: false, ...user }, expires: "2099-01-01" } : null);
+}
+
+async function catalog(user: Record<string, unknown> | null) {
+    signIn(user);
+    const res = await GET(new NextRequest("http://localhost/api/programs"));
+    return { status: res.status, body: (await res.json()) as Record<string, unknown>[] };
+}
+
+function whereOf(call: number) {
+    return (findMany.mock.calls[call][0] as { where: unknown }).where;
+}
+
+beforeEach(() => {
+    jest.clearAllMocks();
+    mockSession.mockReset();
+    jest.mocked(isMembershipFeeSettled).mockResolvedValue(false);
+    serveRows();
+});
+
+describe("GET /api/programs", () => {
+    it("gives an anonymous caller the catalog columns, counts and enrollmentClosedBy only", async () => {
+        const { status, body } = await catalog(null);
+        expect(status).toBe(200);
+        expect(body).toHaveLength(1);
+        expect(Object.keys(body[0]).sort()).toEqual([...CATALOG_FIELDS, "enrollmentClosedBy", "_count"].sort());
+        expect(body[0]._count).toEqual(COUNTS);
+        expect(body[0].enrollmentClosedBy).toBe("FULL");
+        expect(body[0]).not.toHaveProperty("leadMentorNotificationSettings");
+    });
+
+    it.each([
+        ["a denied household", { id: 5, denied: true }],
+        ["an open household question", { id: 5, householdJoinPending: true }],
+        ["no person behind the session", { id: 0, isBoardMember: true }],
+    ])("treats a session refused for %s as anonymous", async (_label, user) => {
+        const anonymous = await catalog(null);
+        const anonymousWhere = whereOf(0);
+        findMany.mockClear();
+
+        const refused = await catalog(user);
+        expect(refused).toEqual(anonymous);
+        expect(whereOf(0)).toEqual(anonymousWhere);
+        expect(isMembershipFeeSettled).not.toHaveBeenCalled();
+    });
+
+    it("gives a signed-in member the same catalog an anonymous caller gets", async () => {
+        const anonymous = await catalog(null);
+        const member = await catalog({ id: 5 });
+        expect(member).toEqual(anonymous);
+        expect(member.body[0]).not.toHaveProperty("leadMentorNotificationSettings");
+        expect(isMembershipFeeSettled).toHaveBeenCalledWith(5);
+    });
+
+    it("never sends leadMentorNotificationSettings to the Board", async () => {
+        const { status, body } = await catalog({ id: 5, isBoardMember: true });
+        expect(status).toBe(200);
+        expect(Object.keys(body[0]).sort()).toEqual([...CATALOG_FIELDS, "enrollmentClosedBy", "_count"].sort());
+    });
+
+    it("leaves _count off when the live counts do not answer", async () => {
+        findMany.mockImplementation(async ({ select }: Select) => {
+            if (select?._count) throw new Error("timeout");
+            return [dbRow()];
+        });
+        const { status, body } = await catalog(null);
+        expect(status).toBe(200);
+        expect(body[0]).not.toHaveProperty("_count");
+        expect(body[0].enrollmentClosedBy).toBeNull();
+    });
+
+    it("answers a failed read with its own message", async () => {
+        findMany.mockRejectedValue(new Error("db down"));
+        const { status, body } = await catalog({ id: 5 });
+        expect(status).toBe(500);
+        expect(body).toEqual({ error: "Failed to fetch programs" });
+    });
+});
