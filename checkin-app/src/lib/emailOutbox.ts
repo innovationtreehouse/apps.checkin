@@ -66,6 +66,8 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "trustedAdult.overrideDecided": "Trusted-adult revoked email",
     "trustedAdult.expiring": "Trusted-adult expiry warning",
     "trustedAdult.expired": "Trusted-adult expired email",
+    "outreach.opening": "Renewal-opening outreach email",
+    "outreach.reminder": "Renewal-reminder outreach email",
     "participant.pendingWarning.day1": "Unpaid-place day-1 warning",
     "participant.pendingWarning.day3": "Unpaid-place day-3 warning",
     "participant.pendingWarning.day6": "Unpaid-place day-6 warning",
@@ -239,7 +241,7 @@ export async function withdrawOutbox(ids: readonly number[]): Promise<void> {
     await prisma.emailOutbox.deleteMany({ where: { id: { in: [...ids] }, status: "PENDING", claimedAt: null } });
 }
 
-/** What a library hands over from its own database: the email, who it is for, and the key that makes a second hand-over a no-op. */
+/** An email under a key its caller fixes: the email, who it is for, and the key that makes a second write a no-op. */
 export interface KeyedEmail<K extends TemplateKey> {
     key: K;
     to: string;
@@ -260,8 +262,16 @@ export interface KeyedEmail<K extends TemplateKey> {
  * nothing and sends only a row still pending. Rejects only when the row could not be written.
  */
 export async function postKeyed<K extends TemplateKey>(email: KeyedEmail<K>): Promise<void> {
-    const { subject, html } = await renderTemplated(prisma, email.key, email.ctx, email.appendix);
-    await prisma.emailOutbox.createMany({
+    await deliverOutbox([await enqueueKeyed(prisma, email)]);
+}
+
+/**
+ * Writes an email under the key its caller fixes, through `db`, and returns the row's id; send it
+ * with `deliverOutbox` after commit. A row already under `idempotencyKey` is kept as it is.
+ */
+export async function enqueueKeyed<K extends TemplateKey>(db: DbClient, email: KeyedEmail<K>): Promise<number> {
+    const { subject, html } = await renderTemplated(db, email.key, email.ctx, email.appendix);
+    await db.emailOutbox.createMany({
         data: [{
             templateKey: email.key,
             recipient: email.to,
@@ -273,8 +283,31 @@ export async function postKeyed<K extends TemplateKey>(email: KeyedEmail<K>): Pr
         }],
         skipDuplicates: true,
     });
-    const row = await prisma.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey: email.idempotencyKey }, select: { id: true } });
-    await deliverOutbox([row.id]);
+    const row = await db.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey: email.idempotencyKey }, select: { id: true } });
+    return row.id;
+}
+
+/** What a person sees of an outbox email: still sending, sent, stuck on the Problems list, or dismissed there. */
+export type OutboxState = "sending" | "sent" | "stuck" | "dismissed";
+
+/** The state of the row under each of `keys`; a key with no row is left out. */
+export async function outboxStatesByKey(keys: readonly string[], now = new Date()): Promise<Map<string, OutboxState>> {
+    const states = new Map<string, OutboxState>();
+    if (keys.length === 0) return states;
+    const rows = await prisma.emailOutbox.findMany({
+        where: { idempotencyKey: { in: [...keys] } },
+        select: { idempotencyKey: true, status: true, claimedAt: true },
+    });
+    const staleBefore = now.getTime() - UNCONFIRMED_AFTER_MS;
+    for (const r of rows) {
+        const state: OutboxState =
+            r.status === "SENT" ? "sent"
+            : r.status === "DISMISSED" ? "dismissed"
+            : r.status === "PENDING" && !(r.claimedAt && r.claimedAt.getTime() < staleBefore) ? "sending"
+            : "stuck";
+        states.set(r.idempotencyKey, state);
+    }
+    return states;
 }
 
 /**

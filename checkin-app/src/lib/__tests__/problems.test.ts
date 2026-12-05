@@ -33,6 +33,7 @@ jest.mock("@checkin/local-inventory", () => ({ stuckItems: jest.fn(), retryStuck
 jest.mock("@/lib/finance/postingRuns", () => ({ currentPostingWarnings: jest.fn() }));
 jest.mock("@/lib/membership/positionCheck", () => ({ checkEmailStuckItems: jest.fn(), retryCheckEmail: jest.fn() }));
 jest.mock("@/lib/emailOutbox", () => ({ OUTBOX_LIBRARY: "email outbox", outboxStuckItems: jest.fn(), retryOutboxEmail: jest.fn(), dismissOutboxEmail: jest.fn() }));
+jest.mock("@/lib/outreach/outbox", () => ({ outreachNotOwed: jest.fn() }));
 jest.mock("@/lib/shopifyRead/client", () => ({ scheduledReadState: jest.fn(), unpaidPayoutsPastRereadWindow: jest.fn(), PAYOUT_REREAD_WINDOW_DAYS: 30 }));
 jest.mock("@/lib/appSettings", () => ({ resolveDisplayTimezone: jest.fn(), orgToday: jest.fn() }));
 
@@ -44,6 +45,7 @@ const inventory = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest
 const { currentPostingWarnings } = jest.requireMock<{ currentPostingWarnings: jest.Mock }>("@/lib/finance/postingRuns");
 const positionCheck = jest.requireMock<{ checkEmailStuckItems: jest.Mock; retryCheckEmail: jest.Mock }>("@/lib/membership/positionCheck");
 const outbox = jest.requireMock<{ outboxStuckItems: jest.Mock; retryOutboxEmail: jest.Mock; dismissOutboxEmail: jest.Mock }>("@/lib/emailOutbox");
+const { outreachNotOwed } = jest.requireMock<{ outreachNotOwed: jest.Mock }>("@/lib/outreach/outbox");
 const { scheduledReadState, unpaidPayoutsPastRereadWindow } = jest.requireMock<{ scheduledReadState: jest.Mock; unpaidPayoutsPastRereadWindow: jest.Mock }>("@/lib/shopifyRead/client");
 const { resolveDisplayTimezone, orgToday } = jest.requireMock<{ resolveDisplayTimezone: jest.Mock; orgToday: jest.Mock }>("@/lib/appSettings");
 
@@ -125,6 +127,18 @@ describe("retryProblem", () => {
         await retryProblem({ library: "email outbox", step: "failed email", id: "12" }, BY);
 
         expect(outbox.retryOutboxEmail).toHaveBeenCalledWith({ id: "12", step: "failed email" });
+    });
+
+    it("dismisses, in the presser's name, an outreach message whose recipient now fails the send-time checks, and sends nothing", async () => {
+        outreachNotOwed.mockResolvedValue("The household was denied");
+        outbox.outboxStuckItems.mockResolvedValue([{ id: "12", step: "failed email", href: null, failedAt: hoursAgo(3), detail: "Renewal-opening outreach email to Lee" }]);
+
+        await expect(retryProblem({ library: "email outbox", step: "failed email", id: "12" }, BY)).rejects.toMatchObject({ status: 409 });
+
+        expect(outreachNotOwed).toHaveBeenCalledWith("12");
+        expect(outbox.retryOutboxEmail).not.toHaveBeenCalled();
+        expect(outbox.dismissOutboxEmail).toHaveBeenCalledWith(tx, { step: "failed email", id: "12", failedAt: hoursAgo(3) });
+        expect(dismissals).toEqual([{ library: "email outbox", step: "failed email", itemId: "12", failedAt: hoursAgo(3), dismissedById: 5 }]);
     });
 
     it("hands the expense library the person who pressed Retry", async () => {

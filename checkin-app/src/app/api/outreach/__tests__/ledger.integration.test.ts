@@ -3,7 +3,8 @@
  */
 /**
  * Integration tests for the client-driven chunked drain: create (snapshot + 409 guard),
- * process-batch (claim + send + no-double-send), resume, retry-failed, and test-send.
+ * process-batch (claim + outbox write + no-double-send), resume, stuck and retried messages,
+ * the retry of failed items from before the outbox, and test-send.
  * Audience semantics (member-only, the reminder's renewed-household skip, archived and
  * denied households) are covered in recipients.integration.test.ts — this file only needs
  * enough real recipients to drive the ledger's own lifecycle.
@@ -16,10 +17,15 @@ import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
+import { deliverEmail } from '@/lib/emailTransport';
+import { dismissOutboxEmail, FAILED_STEP, retryOutboxEmail } from '@/lib/emailOutbox';
+import { outreachOutboxKey } from '@/lib/outreach/outbox';
+import { retryProblem } from '@/lib/problems';
 import { notRenewingTargetYear } from '@/lib/membership/notRenewing';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn() }));
+jest.mock('@/lib/emailTransport', () => ({ deliverEmail: jest.fn() }));
 // config.nextAuthSecret() throws when unset, and CI has no .env. Same partial-mock pattern
 // as auth-options-jwt.test.ts: keep every other config read (render.ts's baseUrl(), etc.)
 // via requireActual and stub only the secret.
@@ -76,7 +82,11 @@ async function wipeHouseholds() {
     }
 }
 
+const delivered = () => (deliverEmail as jest.Mock).mock.calls.map(([to]) => to as string);
+
 async function wipeLedger() {
+    await prisma.problemDismissal.deleteMany({ where: { library: 'email outbox' } });
+    await prisma.emailOutbox.deleteMany({ where: { idempotencyKey: { startsWith: 'outreach-item-' } } });
     await prisma.bulkSendItem.deleteMany({});
     await prisma.bulkSend.deleteMany({});
 }
@@ -100,6 +110,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
     beforeEach(async () => {
         jest.clearAllMocks();
         (sendEmail as jest.Mock).mockResolvedValue(true);
+        (deliverEmail as jest.Mock).mockResolvedValue({ outcome: 'sent', messageId: null });
         await wipeLedger();
         // The opening goes to every member-household lead — without re-wiping
         // households between tests, an earlier test's fixtures would still be in scope
@@ -150,8 +161,12 @@ describe('outreach ledger (send / process-batch / status)', () => {
         const bulkSend = await prisma.bulkSend.findUniqueOrThrow({ where: { id: bulkSendId } });
         expect(bulkSend.completedAt).not.toBeNull();
         const items = await prisma.bulkSendItem.findMany({ where: { bulkSendId } });
-        expect(items.every((i) => i.status === 'sent')).toBe(true);
-        expect(sendEmail).toHaveBeenCalledTimes(items.length);
+        const rows = await prisma.emailOutbox.findMany({ where: { idempotencyKey: { in: items.map((i) => outreachOutboxKey(i.id)) } } });
+        expect(rows).toHaveLength(items.length);
+        expect(rows.every((r) => r.status === 'SENT')).toBe(true);
+        expect(deliverEmail).toHaveBeenCalledTimes(items.length);
+        const status = await (await STATUS_GET(req('GET'))).json();
+        expect(status.lastCompleted.counts).toMatchObject({ sent: items.length, sending: 0, stuck: 0 });
     });
 
     it('409s a concurrent create while one send is already in flight', async () => {
@@ -208,49 +223,121 @@ describe('outreach ledger (send / process-batch / status)', () => {
         expect(finalStatus.lastCompleted.counts.sent).toBeGreaterThanOrEqual(RECIPIENT_COUNT);
     });
 
-    it('retry-failed re-queues failed items and lets the drain finish them', async () => {
+    it('a failed send is a stuck item, retried once from the Problems list and never sent again by the drain', async () => {
         await makeMemberLead('Failing', `failing-${TAG}@example.com`);
         await makeMemberLead('Passing', `passing-${TAG}@example.com`);
         asBoard(boardId);
 
-        (sendEmail as jest.Mock).mockImplementation(async (to: string) => !to.startsWith('failing-'));
+        (deliverEmail as jest.Mock).mockImplementation(async (to: string) =>
+            to.startsWith('failing-') ? { outcome: 'failed', reason: 'rate limited' } : { outcome: 'sent', messageId: null });
 
-        const createRes = await SEND(req('POST', { emailType: 'opening' }));
-        const created = await createRes.json();
+        const created = await (await SEND(req('POST', { emailType: 'opening' }))).json();
         const bulkSendId = created.bulkSend.id;
-
         await PROCESS_BATCH(req('POST', { bulkSendId }));
-        const midway = await prisma.bulkSendItem.findMany({ where: { bulkSendId } });
-        expect(midway.some((i) => i.status === 'failed')).toBe(true);
-        const completedAfterFirstDrain = await prisma.bulkSend.findUniqueOrThrow({ where: { id: bulkSendId } });
-        expect(completedAfterFirstDrain.completedAt).not.toBeNull(); // 0 queued remain (1 sent, 1 failed)
 
-        (sendEmail as jest.Mock).mockResolvedValue(true); // "fix" the problem before retrying
+        const status = await (await STATUS_GET(req('GET'))).json();
+        expect(status.lastCompleted.counts).toMatchObject({ stuck: 1, failed: 0 });
+        expect(status.lastCompleted.counts.sent).toBe(created.counts.queued - 1);
+        const failingItem = await prisma.bulkSendItem.findFirstOrThrow({ where: { bulkSendId, email: `failing-${TAG}@example.com` } });
+        const row = await prisma.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey: outreachOutboxKey(failingItem.id) } });
+        expect(row.status).toBe('FAILED');
+
+        // The page's Retry re-queues no outbox message.
+        expect((await STATUS_POST(req('POST', { action: 'retry', bulkSendId }))).status).toBe(200);
+        expect(await prisma.bulkSendItem.count({ where: { bulkSendId, status: 'queued' } })).toBe(0);
+
+        (deliverEmail as jest.Mock).mockResolvedValue({ outcome: 'sent', messageId: null });
+        await retryOutboxEmail({ id: String(row.id), step: FAILED_STEP });
+        await PROCESS_BATCH(req('POST', { bulkSendId }));
+
+        expect(delivered().filter((to) => to === `failing-${TAG}@example.com`)).toHaveLength(2);
+        const after = await (await STATUS_GET(req('GET'))).json();
+        expect(after.lastCompleted.counts).toMatchObject({ stuck: 0, sent: created.counts.queued });
+    });
+
+    it('a Retry from the Problems list dismisses, not sends, a message whose household was denied since', async () => {
+        const hh = await makeMemberLead('DeniedSince', `deniedsince-${TAG}@example.com`);
+        asBoard(boardId);
+        (deliverEmail as jest.Mock).mockResolvedValue({ outcome: 'failed', reason: 'rate limited' });
+
+        const created = await (await SEND(req('POST', { emailType: 'opening' }))).json();
+        await PROCESS_BATCH(req('POST', { bulkSendId: created.bulkSend.id }));
+        const item = await prisma.bulkSendItem.findFirstOrThrow({ where: { bulkSendId: created.bulkSend.id, email: `deniedsince-${TAG}@example.com` } });
+        const row = await prisma.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey: outreachOutboxKey(item.id) } });
+        await prisma.orgMembership.update({ where: { householdId: hh.id }, data: { status: 'DENIED' } });
+        (deliverEmail as jest.Mock).mockClear();
+        (deliverEmail as jest.Mock).mockResolvedValue({ outcome: 'sent', messageId: null });
+
+        await expect(retryProblem({ library: 'email outbox', step: FAILED_STEP, id: String(row.id) }, { userId: boardId, username: 'Board' }))
+            .rejects.toMatchObject({ status: 409 });
+
+        expect(delivered()).not.toContain(`deniedsince-${TAG}@example.com`);
+        expect((await prisma.emailOutbox.findUniqueOrThrow({ where: { id: row.id } })).status).toBe('DISMISSED');
+        expect(await prisma.problemDismissal.count({ where: { library: 'email outbox', itemId: String(row.id), dismissedById: boardId } })).toBe(1);
+        const status = await (await STATUS_GET(req('GET'))).json();
+        expect(status.lastCompleted.counts).toMatchObject({ dismissed: 1, stuck: 0 });
+    });
+
+    it('a dismissed message counts as dismissed, not failed', async () => {
+        await makeMemberLead('Dismissed', `dismissed-${TAG}@example.com`);
+        asBoard(boardId);
+        (deliverEmail as jest.Mock).mockResolvedValue({ outcome: 'failed', reason: 'rate limited' });
+
+        const created = await (await SEND(req('POST', { emailType: 'opening' }))).json();
+        await PROCESS_BATCH(req('POST', { bulkSendId: created.bulkSend.id }));
+        const item = await prisma.bulkSendItem.findFirstOrThrow({ where: { bulkSendId: created.bulkSend.id, email: `dismissed-${TAG}@example.com` } });
+        const row = await prisma.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey: outreachOutboxKey(item.id) } });
+        await prisma.$transaction((tx) => dismissOutboxEmail(tx, { id: String(row.id), step: FAILED_STEP }));
+
+        const status = await (await STATUS_GET(req('GET'))).json();
+        expect(status.lastCompleted.counts).toMatchObject({ dismissed: 1, failed: 0 });
+    });
+
+    it('a message cut off mid-send shows as stuck once 15 minutes pass with no answer', async () => {
+        await makeMemberLead('CutOff', `cutoff-${TAG}@example.com`);
+        asBoard(boardId);
+        const created = await (await SEND(req('POST', { emailType: 'opening' }))).json();
+        await PROCESS_BATCH(req('POST', { bulkSendId: created.bulkSend.id }));
+        const item = await prisma.bulkSendItem.findFirstOrThrow({ where: { bulkSendId: created.bulkSend.id, email: `cutoff-${TAG}@example.com` } });
+        // The process stopped after claiming the send: the row is still pending under a claim with no answer.
+        await prisma.emailOutbox.update({
+            where: { idempotencyKey: outreachOutboxKey(item.id) },
+            data: { status: 'PENDING', sentAt: null, claimedAt: new Date(Date.now() - 20 * 60 * 1000) },
+        });
+
+        const status = await (await STATUS_GET(req('GET'))).json();
+        expect(status.lastCompleted.counts).toMatchObject({ stuck: 1, sending: 0 });
+    });
+
+    it('retry-failed re-queues failed items from before the outbox and lets the drain send them through it', async () => {
+        await makeMemberLead('Legacy', `legacyfailed-${TAG}@example.com`);
+        asBoard(boardId);
+        const created = await (await SEND(req('POST', { emailType: 'opening' }))).json();
+        const bulkSendId = created.bulkSend.id;
+        await prisma.bulkSendItem.updateMany({ where: { bulkSendId }, data: { status: 'failed', error: 'sendEmail failed' } });
+        await prisma.bulkSend.update({ where: { id: bulkSendId }, data: { completedAt: new Date() } });
+
         const retryRes = await STATUS_POST(req('POST', { action: 'retry', bulkSendId }));
         expect(retryRes.status).toBe(200);
-        const retryData = await retryRes.json();
-        expect(retryData.bulkSend.completedAt).toBeNull(); // reopened
+        expect((await retryRes.json()).bulkSend.completedAt).toBeNull();
 
         await PROCESS_BATCH(req('POST', { bulkSendId }));
-        const final = await prisma.bulkSendItem.findMany({ where: { bulkSendId } });
-        expect(final.every((i) => i.status === 'sent')).toBe(true);
-        const finalBulkSend = await prisma.bulkSend.findUniqueOrThrow({ where: { id: bulkSendId } });
-        expect(finalBulkSend.completedAt).not.toBeNull();
+        expect(delivered()).toContain(`legacyfailed-${TAG}@example.com`);
+        const status = await (await STATUS_GET(req('GET'))).json();
+        expect(status.lastCompleted.counts).toMatchObject({ failed: 0, sent: created.counts.queued });
     });
 
     it('retry 409s when another send is already in flight (protects the one-in-flight invariant)', async () => {
         await makeMemberLead('RetryGuard', `retryguard-${TAG}@example.com`);
         asBoard(boardId);
 
-        // Send A: force a failure so it completes with a failed item (0 queued → completedAt set).
-        (sendEmail as jest.Mock).mockResolvedValue(false);
+        // Send A: completed with a failed item from before the outbox.
         const aRes = await SEND(req('POST', { emailType: 'opening' }));
         const a = await aRes.json();
-        await PROCESS_BATCH(req('POST', { bulkSendId: a.bulkSend.id }));
-        expect((await prisma.bulkSend.findUniqueOrThrow({ where: { id: a.bulkSend.id } })).completedAt).not.toBeNull();
+        await prisma.bulkSendItem.updateMany({ where: { bulkSendId: a.bulkSend.id }, data: { status: 'failed' } });
+        await prisma.bulkSend.update({ where: { id: a.bulkSend.id }, data: { completedAt: new Date() } });
 
         // Send B: created after A completed, left un-drained so it is genuinely in flight.
-        (sendEmail as jest.Mock).mockResolvedValue(true);
         const bRes = await SEND(req('POST', { emailType: 'reminder' }));
         expect(bRes.status).toBe(201);
 
@@ -258,7 +345,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         const retry = await STATUS_POST(req('POST', { action: 'retry', bulkSendId: a.bulkSend.id }));
         expect(retry.status).toBe(409);
         expect((await prisma.bulkSend.findUniqueOrThrow({ where: { id: a.bulkSend.id } })).completedAt).not.toBeNull();
-        expect(await prisma.bulkSendItem.count({ where: { bulkSendId: a.bulkSend.id, status: 'failed' } })).toBe(1);
+        expect(await prisma.bulkSendItem.count({ where: { bulkSendId: a.bulkSend.id, status: 'failed' } })).toBe(a.counts.queued);
     });
 
     it('no double-send: two concurrent process-batch calls on the same send never send an item twice', async () => {
@@ -283,7 +370,9 @@ describe('outreach ledger (send / process-batch / status)', () => {
         // Every queued item was claimed by exactly one of the two overlapping calls —
         // never both (the guarded per-item claim), and never neither (nothing left queued).
         expect(aData.processed + bData.processed).toBe(totalQueued);
-        expect(sendEmail).toHaveBeenCalledTimes(totalQueued);
+        expect(deliverEmail).toHaveBeenCalledTimes(totalQueued);
+        expect(new Set(delivered()).size).toBe(totalQueued);
+        expect(await prisma.emailOutbox.count({ where: { idempotencyKey: { startsWith: 'outreach-item-' } } })).toBe(totalQueued);
         const remaining = await prisma.bulkSendItem.count({ where: { bulkSendId, status: 'queued' } });
         expect(remaining).toBe(0);
 
@@ -321,7 +410,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         }
 
         expect((await prisma.bulkSendItem.findUniqueOrThrow({ where: { id: item.id } })).status).toBe('skipped_denied');
-        expect((sendEmail as jest.Mock).mock.calls.some(([to]) => to === `latedeny-${TAG}@example.com`)).toBe(false);
+        expect(delivered()).not.toContain(`latedeny-${TAG}@example.com`);
     });
 
     it('drain skips a household that stops being a member after the snapshot, and a legacy join item to a non-member', async () => {
@@ -349,7 +438,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
 
         expect((await prisma.bulkSendItem.findUniqueOrThrow({ where: { id: item.id } })).status).toBe('skipped_not_member');
         expect((await prisma.bulkSendItem.findUniqueOrThrow({ where: { id: legacyItem.id } })).status).toBe('skipped_not_member');
-        const sentTo = (sendEmail as jest.Mock).mock.calls.map(([to]) => to);
+        const sentTo = delivered();
         expect(sentTo).not.toContain(`laterevoke-${TAG}@example.com`);
         expect(sentTo).not.toContain(`legacyjoin-${TAG}@example.com`);
     });
@@ -390,8 +479,8 @@ describe('outreach ledger (send / process-batch / status)', () => {
         for (const item of [items.noted, items.renewed, items.unled]) {
             expect((await prisma.bulkSendItem.findUniqueOrThrow({ where: { id: item.id } })).status).toBe('skipped_not_audience');
         }
-        expect((await prisma.bulkSendItem.findUniqueOrThrow({ where: { id: items.kept.id } })).status).toBe('sent');
-        const sentTo = (sendEmail as jest.Mock).mock.calls.map(([to]) => to);
+        expect((await prisma.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey: outreachOutboxKey(items.kept.id) } })).status).toBe('SENT');
+        const sentTo = delivered();
         expect(sentTo).toEqual(expect.not.arrayContaining([`latenote-${TAG}@example.com`, `laterenew-${TAG}@example.com`, `lateunlead-${TAG}@example.com`]));
         expect(sentTo).toContain(`stillin-${TAG}@example.com`);
 
@@ -415,8 +504,8 @@ describe('outreach ledger (send / process-batch / status)', () => {
 
         await PROCESS_BATCH(req('POST', { bulkSendId: bulkSend.id }));
 
-        expect((await prisma.bulkSendItem.findUniqueOrThrow({ where: { id: bulkSend.items[0].id } })).status).toBe('sent');
-        const call = (sendEmail as jest.Mock).mock.calls.find(([to]) => to === `legacyjoinmember-${TAG}@example.com`);
+        expect((await prisma.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey: outreachOutboxKey(bulkSend.items[0].id) } })).status).toBe('SENT');
+        const call = (deliverEmail as jest.Mock).mock.calls.find(([to]) => to === `legacyjoinmember-${TAG}@example.com`);
         expect(call?.[1]).toBe('Time to renew');
     });
 
@@ -455,7 +544,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
 
         await PROCESS_BATCH(req('POST', { bulkSendId: bulkSend.id }));
 
-        const call = (sendEmail as jest.Mock).mock.calls.find(([to]) => to === `defaultreminder-${TAG}@example.com`);
+        const call = (deliverEmail as jest.Mock).mock.calls.find(([to]) => to === `defaultreminder-${TAG}@example.com`);
         expect(call?.[1]).toMatch(/^Reminder: renew by \d{4}-\d{2}-\d{2}$/);
         expect(call?.[2]).toContain('Hi DefaultReminder,');
     });

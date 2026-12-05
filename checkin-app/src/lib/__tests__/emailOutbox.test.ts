@@ -129,11 +129,13 @@ import {
     deliverOutbox,
     dismissOutboxEmail,
     emailListDecision,
+    enqueueKeyed,
     enqueueTemplated,
     enqueueToEach,
     enqueueToHouseholdLeads,
     enqueueToList,
     FAILED_STEP,
+    outboxStatesByKey,
     outboxStuckItems,
     postKeyed,
     postToList,
@@ -293,6 +295,67 @@ describe("a library's hand-over", () => {
         expect(rows).toHaveLength(1);
         expect(mockDeliver).toHaveBeenCalledWith("pat@example.org", "s", "h", expect.anything());
         expect(rows[0].status).toBe("SENT");
+    });
+});
+
+describe("an email under a key its caller fixes", () => {
+    const write = () => enqueueKeyed(mockPrisma as unknown as TxClient, {
+        key: "outreach.opening",
+        to: "lee@example.org",
+        ctx: { name: "Lee", deadline: "2027-08-01", actionLink: "https://example.org/membership" },
+        about: "to Lee",
+        idempotencyKey: "outreach-item-7",
+    });
+
+    it("writes it pending in the caller's client, named for its recipient, and keeps the row when written again", async () => {
+        const id = await write();
+        expect(row(id)).toMatchObject({ status: "PENDING", recipient: "lee@example.org", about: "Renewal-opening outreach email to Lee", idempotencyKey: "outreach-item-7" });
+        expect(await write()).toBe(id);
+        expect(rows).toHaveLength(1);
+        expect(mockDeliver).not.toHaveBeenCalled();
+    });
+
+    it("is never sent twice once retried from the Problems list, whatever writes or sends it again", async () => {
+        mockDeliver.mockResolvedValueOnce({ outcome: "failed", reason: "rate limited" });
+        const id = await write();
+        await deliverOutbox([id]);
+        expect(row(id).status).toBe("FAILED");
+
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_1" });
+        await retryOutboxEmail({ id: String(id), step: FAILED_STEP });
+        await deliverOutbox([await write()]);
+        await sweepEmailOutbox();
+
+        expect(mockDeliver.mock.calls.map(([to, , , opts]) => [to, opts.idempotencyKey])).toEqual([
+            ["lee@example.org", "outreach-item-7"],
+            ["lee@example.org", "outreach-item-7"],
+        ]);
+        expect(row(id).status).toBe("SENT");
+    });
+});
+
+describe("states by key", () => {
+    const at = (status: string, claimedAt: Date | null = null) => outbox.create({ data: { idempotencyKey: `k-${nextId}`, status, claimedAt } });
+
+    it("reads each row as sending, sent, stuck or dismissed, a claim with no answer for 15 minutes as stuck, and leaves out a key with no row", async () => {
+        const now = new Date();
+        await at("PENDING");
+        await at("PENDING", new Date(now.getTime() - 5 * MIN));
+        await at("PENDING", new Date(now.getTime() - 16 * MIN));
+        await at("SENT");
+        await at("FAILED");
+        await at("UNCONFIRMED");
+        await at("DISMISSED");
+        const states = await outboxStatesByKey(["k-1", "k-2", "k-3", "k-4", "k-5", "k-6", "k-7", "k-none"], now);
+        expect(Object.fromEntries(states)).toEqual({
+            "k-1": "sending", "k-2": "sending", "k-3": "stuck", "k-4": "sent", "k-5": "stuck", "k-6": "stuck", "k-7": "dismissed",
+        });
+    });
+
+    it("reads nothing for no keys", async () => {
+        outbox.findMany.mockClear();
+        expect((await outboxStatesByKey([])).size).toBe(0);
+        expect(outbox.findMany).not.toHaveBeenCalled();
     });
 });
 
