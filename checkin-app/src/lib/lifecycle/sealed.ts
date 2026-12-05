@@ -143,7 +143,10 @@ export type SealedTransaction<Tx> = {
     <R>(fn: (tx: Tx) => Promise<R>, options?: TransactionOptions): Promise<R>;
 };
 
-export type SealedTxOf<G extends Registry> = Seal<Prisma.TransactionClient, G>;
+/** Prisma's transaction client keeps `$transaction`, which would hand its callback the full client, so it is sealed too. */
+export type SealedTxOf<G extends Registry> = Omit<Seal<Prisma.TransactionClient, G>, "$transaction"> & {
+    $transaction: SealedTransaction<SealedTxOf<G>>;
+};
 export type SealedClientOf<G extends Registry> = Omit<Seal<PrismaClient, G>, "$transaction"> & {
     $transaction: SealedTransaction<SealedTxOf<G>>;
 };

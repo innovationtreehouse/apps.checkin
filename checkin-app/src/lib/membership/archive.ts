@@ -1,4 +1,4 @@
-import type { Prisma, OrgMembershipProcess } from "@/generated/prisma/client";
+import type { OrgMembershipProcess } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { ReviewError, applicantHousehold, reviewHouseholds, wrongPersonClosedAt } from "@/lib/membership/review";
@@ -178,7 +178,7 @@ export async function closeHouseholdApplications(
  * second joining application; a household application is reopened only within its
  * own membership year. Person-scoped kinds allow one open item per subject.
  */
-async function reopenRefusal(tx: Prisma.TransactionClient, process: OrgMembershipProcess, householdId: number | null, boundary: Date | null | undefined, today: Date): Promise<string | null> {
+async function reopenRefusal(tx: TxClient, process: OrgMembershipProcess, householdId: number | null, boundary: Date | null | undefined, today: Date): Promise<string | null> {
     const yearRefusal = process.kind === "PERSON_AGREEMENT"
         ? agreementYearRefusal(process.membershipYear, boundary, today)
         : reopenYearRefusal(process.kind, applicationYear(process, boundary), boundary, today);
@@ -215,7 +215,7 @@ function agreementYearRefusal(year: number | null, boundary: Date | null | undef
  * since. Zoho gives no signing time, so a signature found at Reopen may have been
  * made during that denial.
  */
-async function deniedSinceClose(tx: Prisma.TransactionClient, processId: number, householdId: number): Promise<boolean> {
+async function deniedSinceClose(tx: TxClient, processId: number, householdId: number): Promise<boolean> {
     const close = await tx.auditLog.findFirst({
         where: { tableName: "OrgMembershipProcess", affectedEntityId: processId, newData: { path: ["status"], equals: "ARCHIVED" } },
         orderBy: { id: "desc" },

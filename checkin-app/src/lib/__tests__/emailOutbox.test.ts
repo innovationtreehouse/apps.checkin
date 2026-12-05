@@ -145,9 +145,9 @@ import {
     withdrawOutbox,
 } from "@/lib/emailOutbox";
 import type { TxClient } from "@/lib/db-client";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { SealedClient } from "@/lib/lifecycle/sealed";
 
-const db = mockPrisma as unknown as PrismaClient;
+const db = mockPrisma as unknown as SealedClient;
 const MIN = 60 * 1000;
 const ctx = { actionLink: "https://example.org/membership" };
 

@@ -19,7 +19,7 @@
 import { PATCH } from '@/app/api/events/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
-import type { Prisma } from '@/generated/prisma/client';
+import type { TxClient } from "@/lib/db-client";
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -100,7 +100,7 @@ describe('PATCH /api/events/[id] cancel — transaction rollback on partial fail
         return event.id;
     }
 
-    type TxWork = (tx: Prisma.TransactionClient) => Promise<unknown>;
+    type TxWork = (tx: TxClient) => Promise<unknown>;
 
     /** Runs the next transaction with an event delete that fails at the DB. */
     function failNextEventDelete() {

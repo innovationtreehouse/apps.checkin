@@ -8,8 +8,8 @@
 
 import { PATCH } from '@/app/api/finance-ops/payments/[id]/route';
 import prisma from '@/lib/prisma';
-import type { Prisma } from '@/generated/prisma/client';
 import { getServerSession } from 'next-auth/next';
+import type { TxClient } from "@/lib/db-client";
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -28,8 +28,8 @@ const resolve = (id: number) =>
 function breakAuditWrites() {
     const fail = () => Promise.reject(new Error('forced audit failure'));
     const root = jest.spyOn(prisma.auditLog, 'create').mockImplementation(fail as unknown as typeof prisma.auditLog.create);
-    const realTransaction = prisma.$transaction.bind(prisma) as (fn: (tx: Prisma.TransactionClient) => unknown) => unknown;
-    const tx = jest.spyOn(prisma, '$transaction').mockImplementation(((fn: (tx: Prisma.TransactionClient) => unknown) =>
+    const realTransaction = prisma.$transaction.bind(prisma) as (fn: (tx: TxClient) => unknown) => unknown;
+    const tx = jest.spyOn(prisma, '$transaction').mockImplementation(((fn: (tx: TxClient) => unknown) =>
         realTransaction((client) =>
             fn(new Proxy(client, { get: (target, prop) => (prop === 'auditLog' ? { create: fail } : Reflect.get(target, prop)) })),
         )) as unknown as typeof prisma.$transaction);
