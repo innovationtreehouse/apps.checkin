@@ -6,6 +6,7 @@
  * timed by its first failure; Retry re-runs only that step, and a repeated run raises once.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { raisePaymentException } from '@/lib/finance/reconcile/exceptions';
 import { retryClearanceStep, stuckClearanceSteps } from '@/lib/membership/clearanceSteps';
 import { openPersonAgreementForNewMember } from '@/lib/membership/personAgreementTriggers';
@@ -35,7 +36,7 @@ async function family(fields: { status: 'ACTIVE' | 'PENDING_BG_CLEARANCE' | 'PEN
     const n = seq++;
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: fields.status === 'ACTIVE' ? 'ACTIVE' : 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: fields.status === 'ACTIVE' ? 'ACTIVE' : 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', ...fields } });
     return { householdId: household.id, appId: app.id };
 }

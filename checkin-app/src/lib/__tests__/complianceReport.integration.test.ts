@@ -6,6 +6,7 @@
  * fixed org day and no session.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { peopleAwaitingAgreement, peopleFreeTimeWithoutAgreement } from '@/lib/membership/compliance/agreements';
 import { complianceHouseholds, householdReasons, revokedOrDeniedHouseholds, staleCheckHouseholds, stuckAtClearanceHouseholds } from '@/lib/membership/compliance/households';
 import { peopleOwingCheck, peopleWithDisputedCheck } from '@/lib/membership/compliance/people';
@@ -23,7 +24,7 @@ const CLEARED_AT = new Date('2026-07-15T12:00:00.000Z');
 
 async function makeHousehold(slug: string, status?: 'ACTIVE' | 'REVOKED' | 'NONE') {
     const household = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
-    const membership = status ? await prisma.orgMembership.create({ data: { householdId: household.id, status } }) : null;
+    const membership = status ? await fixtureClient.orgMembership.create({ data: { householdId: household.id, status } }) : null;
     return { householdId: household.id, membershipId: membership?.id ?? null };
 }
 

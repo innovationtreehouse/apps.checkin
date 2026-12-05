@@ -11,6 +11,7 @@
  */
 import { POST } from '@/app/api/programs/[id]/discount-code/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import * as shopify from '@/lib/shopify/discounts';
@@ -93,7 +94,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
 
         // Unsettled member: ACTIVE membership, no renewal process — valid only
         // through the upcoming boundary.
-        const unsettled = await prisma.person.create({
+        const unsettled = await fixtureClient.person.create({
             data: {
                 email: `unsettled-${TAG}@example.com`, name: 'Unsettled Member', isHouseholdLead: true,
                 household: { create: { name: `Unsettled HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } },
@@ -105,7 +106,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
 
         // Settled member: ACTIVE membership + a terminal ACTIVE process stamped
         // inside the current renewal window — valid one boundary further.
-        const settled = await prisma.person.create({
+        const settled = await fixtureClient.person.create({
             data: {
                 email: `settled-${TAG}@example.com`, name: 'Settled Member', isHouseholdLead: true,
                 household: { create: { name: `Settled HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } },

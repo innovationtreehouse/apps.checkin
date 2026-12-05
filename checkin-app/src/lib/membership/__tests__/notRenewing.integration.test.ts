@@ -6,6 +6,7 @@
  * note is set with its audit row, and confirming clears it in the same step.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { clearNotRenewing, markNotRenewing, notRenewingTargetYear } from '@/lib/membership/notRenewing';
 import { beginRenewal } from '@/lib/membership/renewal';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
@@ -20,7 +21,7 @@ async function renewingFamily() {
     const lead = await prisma.person.create({
         data: { name: 'Lead', email: `lead-${TAG}-${household.id}@example.com`, householdId: household.id, isHouseholdLead: true, dateOfBirth: new Date('1980-01-01T00:00:00Z') },
     });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'ACTIVE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'ACTIVE' } });
     const renewal = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } });
     return { leadId: lead.id, orgMembershipId: membership.id, renewalId: renewal.id };
 }

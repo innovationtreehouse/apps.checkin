@@ -28,6 +28,7 @@ import * as path from 'path';
 import { allRoutes, authorizeBodyField, CRON_SECRET_ENV, getRoute, type Authorize, type SessionFlagRole } from '@/security/core';
 import type { AuthenticatedUser } from '@/types/auth';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { REGISTERED_BEFORE_HANDLER } from './registeredBeforeHandler';
 import { configureRuntime as configureBulkDonationRuntime } from '@/lib/bulkDonation/configure';
 import { configureRuntime as configureExpenseRuntime } from '@/lib/expense/configure';
@@ -217,7 +218,7 @@ describe('Registry route admission gates', () => {
         participantIds.push(payingLead.id);
         householdIds.push(payingLead.householdId);
         payingLeadUser = { ...plainUser, id: payingLead.id, email: payingLead.email ?? '', householdId: payingLead.householdId };
-        const payingMembership = await prisma.orgMembership.create({ data: { householdId: payingLead.householdId, status: 'NONE' } });
+        const payingMembership = await fixtureClient.orgMembership.create({ data: { householdId: payingLead.householdId, status: 'NONE' } });
         payingMembershipId = payingMembership.id;
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: payingMembership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT' } });
 

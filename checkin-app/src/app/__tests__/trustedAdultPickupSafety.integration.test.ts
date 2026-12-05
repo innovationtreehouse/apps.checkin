@@ -21,6 +21,7 @@ import {
     answerInfoRequest,
 } from '@/lib/trusted-adult/service';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -258,7 +259,7 @@ describe('trusted-adult pickup list safety', () => {
         it('reset refuses when the household is denied', async () => {
             const ta = await disclose();
             await decideReview(ta.reviews[0].id, boardId, { decision: 'DENY' });
-            await prisma.orgMembership.create({ data: { householdId, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { householdId, status: 'DENIED' } });
 
             await expect(resetReview(ta.reviews[0].id, boardId, 'Second look.')).rejects.toMatchObject({ code: 'wrong_phase' });
 
@@ -269,7 +270,7 @@ describe('trusted-adult pickup list safety', () => {
 
     describe('denied household', () => {
         it('naming a trusted adult is refused when the household is denied', async () => {
-            await prisma.orgMembership.create({ data: { householdId, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { householdId, status: 'DENIED' } });
 
             await expect(disclose()).rejects.toMatchObject({ code: 'wrong_phase' });
 
@@ -279,7 +280,7 @@ describe('trusted-adult pickup list safety', () => {
         it("naming a trusted adult is refused when the adult's own household is denied", async () => {
             const adultHh = await prisma.household.create({ data: { name: `Adult HH ${TAG}` } });
             const adult = await prisma.person.create({ data: { name: 'Denied Gran', householdId: adultHh.id } });
-            await prisma.orgMembership.create({ data: { householdId: adultHh.id, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { householdId: adultHh.id, status: 'DENIED' } });
 
             await expect(createTrustedAdult({
                 householdId,
@@ -295,7 +296,7 @@ describe('trusted-adult pickup list safety', () => {
 
         it('the Board cannot approve a review once the household is denied', async () => {
             const ta = await disclose();
-            await prisma.orgMembership.create({ data: { householdId, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { householdId, status: 'DENIED' } });
 
             await expect(decideReview(ta.reviews[0].id, boardId, { decision: 'APPROVE', sharedNote: SHARED }))
                 .rejects.toMatchObject({ code: 'wrong_phase' });
@@ -315,7 +316,7 @@ describe('trusted-adult pickup list safety', () => {
                 familyContext: 'May collect the kids.',
                 disclosedById: leadId,
             });
-            await prisma.orgMembership.create({ data: { householdId: adultHh.id, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { householdId: adultHh.id, status: 'DENIED' } });
 
             await expect(decideReview(ta.reviews[0].id, boardId, { decision: 'APPROVE', sharedNote: SHARED }))
                 .rejects.toMatchObject({ code: 'wrong_phase' });
@@ -327,7 +328,7 @@ describe('trusted-adult pickup list safety', () => {
             const { taId } = await discloseApproved();
             await intoRenewalWindow(taId);
             const renewal = await renewTrustedAdult(taId, leadId);
-            await prisma.orgMembership.create({ data: { householdId, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { householdId, status: 'DENIED' } });
 
             await expect(decideReview(renewal.id, boardId, { decision: 'APPROVE', sharedNote: SHARED }))
                 .rejects.toMatchObject({ code: 'wrong_phase' });
@@ -342,7 +343,7 @@ describe('trusted-adult pickup list safety', () => {
                 trustedAdultEmail: 'jane@example.com',
                 familyContext: 'Our nanny; may collect the kids.',
             });
-            await prisma.orgMembership.create({ data: { householdId, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { householdId, status: 'DENIED' } });
 
             await expect(decideReview(change.id, boardId, { decision: 'APPROVE', sharedNote: SHARED }))
                 .rejects.toMatchObject({ code: 'wrong_phase' });
@@ -354,7 +355,7 @@ describe('trusted-adult pickup list safety', () => {
         it('a renewal is refused once the household is denied', async () => {
             const { taId } = await discloseApproved();
             await intoRenewalWindow(taId);
-            await prisma.orgMembership.create({ data: { householdId, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { householdId, status: 'DENIED' } });
 
             await expect(renewTrustedAdult(taId, leadId)).rejects.toMatchObject({ code: 'wrong_phase' });
 
@@ -373,7 +374,7 @@ describe('trusted-adult pickup list safety', () => {
                 disclosedById: leadId,
             });
             await decideReview(ta.reviews[0].id, boardId, { decision: 'APPROVE', sharedNote: SHARED });
-            await prisma.orgMembership.create({ data: { householdId: adultHh.id, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { householdId: adultHh.id, status: 'DENIED' } });
 
             await expect(resubmitWithChanges(ta.id, leadId, {
                 trustedAdultName: 'Gran Renamed',
@@ -387,7 +388,7 @@ describe('trusted-adult pickup list safety', () => {
         it("the family's answer to a Board question is refused once the household is denied", async () => {
             const ta = await disclose();
             await decideReview(ta.reviews[0].id, boardId, { decision: 'REQUEST_INFO', note: 'Need dates.' });
-            await prisma.orgMembership.create({ data: { householdId, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { householdId, status: 'DENIED' } });
 
             await expect(answerInfoRequest(ta.id, leadId, {
                 trustedAdultName: 'Jane External',
@@ -400,7 +401,7 @@ describe('trusted-adult pickup list safety', () => {
         });
 
         it('a household with an active membership names and gets approval as before', async () => {
-            await prisma.orgMembership.create({ data: { householdId, status: 'ACTIVE' } });
+            await fixtureClient.orgMembership.create({ data: { householdId, status: 'ACTIVE' } });
 
             const { taId } = await discloseApproved();
 

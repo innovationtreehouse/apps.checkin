@@ -8,6 +8,7 @@
 
 import { GET, POST } from '@/app/api/programs/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { classifications } from '@/security/generated/classifications';
 import { ORG_DOMAIN } from '@/lib/config';
@@ -165,7 +166,7 @@ describe('Programs API Integration Tests', () => {
         // Membership fee paid, background check still with the board — the catalog
         // shows them members-only programs, same as an ACTIVE household.
         it('reveals member-only programs to a household that has paid but is awaiting background clearance', async () => {
-             const paidPending = await prisma.person.create({
+             const paidPending = await fixtureClient.person.create({
                  data: {
                      email: 'paid-pending-programs-api-test@example.com',
                      name: 'Paid Pending',

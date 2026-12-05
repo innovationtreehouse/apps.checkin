@@ -13,6 +13,7 @@ import { GET as SearchGet } from '@/app/api/people/search/route';
 import { GET as DevPersonasGet } from '@/app/api/auth/dev-personas/route';
 import { GET as CertsGet } from '@/app/api/kioskdisplay/certifications/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -45,7 +46,7 @@ describe('Sensitive route authorization', () => {
         plainId = plain.id;
         householdIds.push(plain.householdId);
 
-        const target = await prisma.person.create({
+        const target = await fixtureClient.person.create({
             data: {
                 name: `ZZTarget ${TAG}`, email: `target-${TAG}@example.com`, phone: '555-0101',
                 lastBackgroundCheck: new Date('2026-01-01'),

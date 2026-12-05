@@ -8,6 +8,7 @@
 
 import { GET, POST } from '@/app/api/membership-ops/households/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { bgValidUntilBoundary } from '@/lib/membership/renewal';
@@ -109,7 +110,7 @@ describe('Admin Households API Integration Tests', () => {
         testUserId = user.id;
 
         // Create an existing active membership for household 2
-        await prisma.orgMembership.create({
+        await fixtureClient.orgMembership.create({
             data: {
                 householdId: testHousehold2Id,
                 status: 'ACTIVE'

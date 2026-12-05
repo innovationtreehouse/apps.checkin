@@ -18,6 +18,7 @@ import { GET as PlansGet, POST as PlansPost } from '@/app/api/finance-ops/member
 import { POST as DenyPost } from '@/app/api/finance-ops/membership-payment-plans/refuse/route';
 import { POST as RequestPost } from '@/app/api/membership/request-payment-plan/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setMembershipYearBoundary, snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { REGISTRY } from '@/lib/email-templates/registry';
@@ -71,7 +72,7 @@ describe('Membership payment-plan routes', () => {
             await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
             personId = lead.id;
         }
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
         const p = await prisma.orgMembershipProcess.create({
             data: {
                 orgMembershipId: m.id,

@@ -12,6 +12,7 @@ import { attest } from '@/lib/membership/review';
 import { notifyBoardCheckRejected, notifyBoardPaidReject } from '@/lib/membership/boardAlerts';
 import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 
 jest.mock('@/lib/email', () => ({
@@ -36,7 +37,7 @@ async function makeReviewer(label: string) {
 async function makeApplicant(data: { membership: 'NONE' | 'DENIED'; paid: boolean }) {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG} ${Math.random()}` } });
     const lead = await prisma.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: true } });
-    const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: data.membership } });
+    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: data.membership } });
     const now = new Date();
     const proc = await prisma.orgMembershipProcess.create({
         data: {
