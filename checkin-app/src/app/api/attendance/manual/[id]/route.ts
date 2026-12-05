@@ -1,6 +1,7 @@
 import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
 import prisma from "@/lib/prisma";
-import type { Prisma, Visit } from "@/generated/prisma/client";
+import type { Visit } from "@/generated/prisma/client";
+import type { TxClient } from "@/lib/db-client";
 import { OPEN_VISIT_REFUSAL, parseVisitTime, departureAfterArrival, withinMaxDuration, isUnchangedTime } from "@/lib/visitTimes";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { correctCloseTime } from "@/lib/attendance/close";
@@ -30,7 +31,7 @@ async function loadEditableVisit(id: number, actorId: number) {
 }
 
 /** Writes the Board's flag for a significant correction in the correction's own transaction. */
-function flagBoard(tx: Prisma.TransactionClient, kind: "edit" | "delete", visitId: number, actorName: string, byProxy: boolean, score: number, detail: string): Promise<number> {
+function flagBoard(tx: TxClient, kind: "edit" | "delete", visitId: number, actorName: string, byProxy: boolean, score: number, detail: string): Promise<number> {
     return enqueueToList(tx, "board", "attendance.selfCorrectionFlag", {
         scope: byProxy ? "household" : "self",
         change: kind,
@@ -95,7 +96,7 @@ export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]'
     // is keyed on the visit's PERSON, not the actor — that is the key the
     // one-open-visit invariant is per, so a lead's edit serializes against
     // the member's own kiosk scan.
-    const updated = await prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<{ openSince: Date } | { edited: Visit; flag: number | null } | null> => {
+    const updated = await prisma.$transaction(async (tx: TxClient): Promise<{ openSince: Date } | { edited: Visit; flag: number | null } | null> => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${Number(visit.personId)})`;
         // Scope and liveness re-asserted under the lock: a DELETE that
         // landed since the pre-check must not have its tombstone overwritten.
@@ -189,7 +190,7 @@ export const DELETE = handler<{ id: string }>('DELETE /api/attendance/manual/[id
     // and reversible by clearing deletedAt. Same advisory lock as above, and
     // scope/liveness re-asserted inside it so a racing second delete is
     // a 404 rather than a re-stamped deletedAt.
-    const flag = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const flag = await prisma.$transaction(async (tx: TxClient) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${Number(visit.personId)})`;
         const live = await tx.visit.findFirst({
             where: { id: visitId, personId: visit.personId, deletedAt: null },

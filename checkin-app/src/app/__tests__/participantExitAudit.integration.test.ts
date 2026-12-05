@@ -9,10 +9,10 @@
 
 import { deleteAndReleaseHold, withdrawParticipant } from '@/lib/program/capacity';
 import prisma from '@/lib/prisma';
-import type { Prisma } from '@/generated/prisma/client';
 import { systemActor } from '@/lib/auditActor';
 import { DELETE } from '@/app/api/programs/[id]/participants/route';
 import { getServerSession } from 'next-auth/next';
+import type { TxClient } from "@/lib/db-client";
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -80,8 +80,8 @@ describe('participant exit and its audit commit together', () => {
         /** Make the audit write inside every transaction throw. */
         function breakTransactionAudits() {
             const fail = () => Promise.reject(new Error('audit write failed'));
-            const realTransaction = prisma.$transaction.bind(prisma) as (fn: (tx: Prisma.TransactionClient) => unknown, options?: unknown) => unknown;
-            const spy = jest.spyOn(prisma, '$transaction').mockImplementation(((fn: (tx: Prisma.TransactionClient) => unknown, options?: unknown) =>
+            const realTransaction = prisma.$transaction.bind(prisma) as (fn: (tx: TxClient) => unknown, options?: unknown) => unknown;
+            const spy = jest.spyOn(prisma, '$transaction').mockImplementation(((fn: (tx: TxClient) => unknown, options?: unknown) =>
                 realTransaction((client) =>
                     fn(new Proxy(client, { get: (target, prop) => (prop === 'auditLog' ? { create: fail } : Reflect.get(target, prop)) })),
                 options)) as unknown as typeof prisma.$transaction);

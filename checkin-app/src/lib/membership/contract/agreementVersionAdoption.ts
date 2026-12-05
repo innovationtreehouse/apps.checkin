@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { PDFDocument } from "pdf-lib";
-import { Prisma, type AgreementDocument, type AgreementSignatureSource, type PrismaClient } from "@/generated/prisma/client";
+import { Prisma, type AgreementDocument, type AgreementSignatureSource } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
+import type { SealedClient } from "@/lib/lifecycle/sealed";
 import { personActor, systemActor } from "@/lib/auditActor";
 import { config } from "@/lib/config";
 import { AgreementUnavailableError, readAgreementObject } from "@/lib/membership/contract/agreementDocument";
@@ -306,7 +307,7 @@ function readFirstVersion(file: FirstVersion): Promise<Buffer> {
 
 /** Reads and fingerprints both files, then adopts them in one transaction. */
 export async function runAgreementVersionAdoption(
-    db: PrismaClient,
+    db: SealedClient,
     adoptedById: number,
     deps: Partial<AdoptionDeps> = {},
 ): Promise<AdoptionResult> {

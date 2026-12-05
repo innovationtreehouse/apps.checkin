@@ -6,7 +6,7 @@
  */
 
 import { registerRootClient, type TxClient } from "@/lib/db-client";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { SealedClient } from "@/lib/lifecycle/sealed";
 import { ArchivedHouseholdError, lockLiveHouseholds, lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
 
@@ -33,7 +33,7 @@ describe("lockLiveHouseholds", () => {
 
     it("refuses a root client, whose lock would not outlive the statement", async () => {
         const { db } = client({ 3: { archivedAt: null } });
-        registerRootClient(db as unknown as PrismaClient);
+        registerRootClient(db as unknown as SealedClient);
         await expect(lockLiveHouseholds(db, [3])).rejects.toThrow("inside a transaction");
     });
 

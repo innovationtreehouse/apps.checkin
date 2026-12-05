@@ -182,6 +182,11 @@ export type _ClientNotFull = Expect<Equal<Assignable<Client, PrismaClient>, fals
 // Both forms of $transaction: the callback receives the sealed client, the array form unwraps its promises.
 type CallbackTx = Parameters<Parameters<Client["$transaction"]>[0]>[0];
 export type _CallbackSealed = Expect<Equal<Assignable<Tx, CallbackTx>, true>>;
+// A savepoint opened from a transaction hands over the sealed client too, not Prisma's full one.
+type SavepointTx = Parameters<Parameters<Tx["$transaction"]>[0]>[0];
+export type _SavepointSealed = Expect<Equal<SavepointTx, Tx>>;
+// The root client stands in wherever a transaction client is taken.
+export type _ClientIsTx = Expect<Equal<Assignable<Client, Tx>, true>>;
 declare const client: Client;
 declare const countA: Prisma.PrismaPromise<number>;
 declare const nameB: Prisma.PrismaPromise<string>;

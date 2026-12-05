@@ -1,5 +1,5 @@
 import prisma from "@/lib/prisma";
-import type { Prisma } from "@/generated/prisma/client";
+import type { TxClient } from "@/lib/db-client";
 import { config } from "@/lib/config";
 import { refreshQuickBooksLists } from "@/lib/finance/quickBooksLists";
 import { listQuickBooksClasses } from "@/lib/finance/budgetOwners";
@@ -16,7 +16,7 @@ export class DevLinkError extends Error {}
 
 export const RUN_SETUP_SCRIPTS = "Run the dev sandbox and dev-store setup scripts to create what is missing, then reset again.";
 
-type Write = (tx: Prisma.TransactionClient) => Promise<unknown>;
+type Write = (tx: TxClient) => Promise<unknown>;
 
 /**
  * After the reseed, finds the QuickBooks Classes and accounts and the Shopify products and variants

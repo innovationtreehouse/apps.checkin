@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
-import type { Prisma } from "@/generated/prisma/client";
+import type { TxClient } from "@/lib/db-client";
 import { badRequest, forbidden, notFound, ApiResponseError } from "@/security/handler";
 import { personActor } from "@/lib/auditActor";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
@@ -202,13 +202,13 @@ export async function archiveBudgetOwner(actorId: number, id: number) {
 const ORG_LEVEL_HAS_NO_APPROVERS = "An org-level bucket has no owner or treasurers.";
 
 /** Locks the bucket row, so a change to its org-level flag and a change to its approvers run one at a time. */
-async function lockBucket(tx: Prisma.TransactionClient, budgetOwnerId: number): Promise<{ isOrgLevel: boolean } | undefined> {
+async function lockBucket(tx: TxClient, budgetOwnerId: number): Promise<{ isOrgLevel: boolean } | undefined> {
     const [bucket] = await tx.$queryRaw<{ isOrgLevel: boolean }[]>`SELECT "isOrgLevel" FROM "BudgetOwner" WHERE id = ${budgetOwnerId} FOR UPDATE`;
     return bucket;
 }
 
 /** Locks the bucket and refuses once it is org-level, which it may have become since the caller checked. */
-async function lockProgramBucket(tx: Prisma.TransactionClient, budgetOwnerId: number): Promise<void> {
+async function lockProgramBucket(tx: TxClient, budgetOwnerId: number): Promise<void> {
     if ((await lockBucket(tx, budgetOwnerId))?.isOrgLevel) throw new ApiResponseError(409, ORG_LEVEL_HAS_NO_APPROVERS);
 }
 
@@ -250,7 +250,7 @@ async function assertMayName(actorId: number, budgetOwnerId: number, personId: n
 }
 
 /** Nobody in an archived household is named an approver. */
-async function lockLiveOrRefuse(tx: Prisma.TransactionClient, personId: number) {
+async function lockLiveOrRefuse(tx: TxClient, personId: number) {
     try {
         await lockLiveHouseholdsOf(tx, [personId]);
     } catch (e) {
@@ -260,7 +260,7 @@ async function lockLiveOrRefuse(tx: Prisma.TransactionClient, personId: number) 
 }
 
 /** Runs the background-check gate for naming `personId`, answering its 409 with the code the picker acknowledges. */
-async function gateCheck(tx: Prisma.TransactionClient, personId: number, position: Position, actorId: number, acknowledged: boolean, today: Date) {
+async function gateCheck(tx: TxClient, personId: number, position: Position, actorId: number, acknowledged: boolean, today: Date) {
     try {
         return await gatePositionCheck(tx, { personId, position, actorId, acknowledged, today });
     } catch (e) {

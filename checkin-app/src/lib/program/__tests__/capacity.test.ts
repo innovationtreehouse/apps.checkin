@@ -1,5 +1,5 @@
 import { lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, ProgramCapacityError } from "@/lib/program/capacity";
-import type { Prisma } from "@/generated/prisma/client";
+import type { TxClient } from "@/lib/db-client";
 
 /**
  * A minimal TransactionClient: the FOR UPDATE lock is recorded, the program row
@@ -13,7 +13,7 @@ function mockTx(count: number, program: { phase: string; maxParticipants: number
         program: { findUnique: jest.fn(async () => { order.push("read"); return program; }) },
         programParticipant: { count: jest.fn(async () => { order.push("count"); return count; }) },
     };
-    return { tx: tx as unknown as Prisma.TransactionClient, mocks: tx, order };
+    return { tx: tx as unknown as TxClient, mocks: tx, order };
 }
 
 const running = (maxParticipants: number | null) => ({ phase: "RUNNING", maxParticipants });

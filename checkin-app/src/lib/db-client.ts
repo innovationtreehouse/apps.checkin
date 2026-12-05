@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@/generated/prisma/client";
+import type { SealedClient, SealedTx } from "@/lib/lifecycle/sealed";
 
 /**
  * Shared root-or-tx client types. A transaction client exposes `$transaction`
@@ -6,26 +6,19 @@ import type { Prisma, PrismaClient } from "@/generated/prisma/client";
  * by identity: a root client is one passed to {@link registerRootClient}
  * (the `@/lib/prisma` singleton registers itself).
  */
-export type TxClient = Prisma.TransactionClient;
-export type DbClient = PrismaClient | TxClient;
+export type TxClient = SealedTx;
+export type DbClient = SealedClient | TxClient;
 
 const rootClients = new WeakSet<object>();
 
 /** Mark a standalone client (the prisma singleton, the seed script's own) as a root client. */
-export function registerRootClient<T extends PrismaClient>(client: T): T {
+export function registerRootClient<T extends SealedClient>(client: T): T {
     rootClients.add(client);
     return client;
 }
 
-export function isRootClient(db: DbClient): db is PrismaClient {
+export function isRootClient(db: DbClient): db is SealedClient {
     return rootClients.has(db);
-}
-
-/** A tx client's runtime `$transaction`, which the generated TransactionClient type omits. */
-type NestableTxClient = TxClient & Pick<PrismaClient, "$transaction">;
-
-function isNestable(db: DbClient): db is NestableTxClient {
-    return "$transaction" in db;
 }
 
 /**
@@ -35,5 +28,5 @@ function isNestable(db: DbClient): db is NestableTxClient {
  * failure the caller catches rolls back only the inner writes.
  */
 export function withTx<T>(db: DbClient, fn: (tx: TxClient) => Promise<T>): Promise<T> {
-    return isNestable(db) ? db.$transaction(fn) : fn(db);
+    return "$transaction" in db ? db.$transaction(fn) : fn(db);
 }

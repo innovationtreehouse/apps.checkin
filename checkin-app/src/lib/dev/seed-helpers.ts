@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { SealedClient } from "@/lib/lifecycle/sealed";
 import { addFoundingHouseholdLead, addHouseholdLead } from "@/lib/household/leads";
 import { KEY_VOLUNTEER_GATED_FLAGS, setRoleFlag, type RoleFlag } from "@/lib/roles";
 import { systemActor } from "@/lib/auditActor";
@@ -22,8 +22,8 @@ import { householdHasValidContact } from "@/lib/emergencyContacts/valid";
  * fresh, uniquely-named rows so testers can stack scenarios; only the reset is destructive.
  */
 
-// Structural subset of PrismaClient — enough for these helpers, accepts both client flavors.
-type Db = PrismaClient;
+// The root client: the app's singleton or the seed script's own.
+type Db = SealedClient;
 
 /** Short unique tag so stacked macro calls never collide on unique columns (e.g. email). */
 function uid(): string {

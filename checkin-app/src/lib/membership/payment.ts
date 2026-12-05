@@ -17,9 +17,8 @@ import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { applicationYear, endedPaymentPlanYearRefusal, membershipYearEnded, membershipYearLabel } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
 import { householdHasDisputedCheck } from "@/lib/membership/checkStanding";
-import type { Prisma } from "@/generated/prisma/client";
 import { lockProcessRows } from "@/lib/lockOrder";
-import type { DbClient } from "@/lib/db-client";
+import type { DbClient, TxClient } from "@/lib/db-client";
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
 const settleModule = () => import("@/lib/membership/settleHouseholdBg");
@@ -417,7 +416,7 @@ async function settle(
     return result;
 }
 
-async function auditNoItem(tx: Prisma.TransactionClient, processId: number, status: "BLOCKED" | "PENDING_PAYMENT", shopifyOrderId?: string) {
+async function auditNoItem(tx: TxClient, processId: number, status: "BLOCKED" | "PENDING_PAYMENT", shopifyOrderId?: string) {
     await tx.auditLog.create({
         data: {
             ...systemActor("webhook:shopify-order"),
