@@ -38,7 +38,8 @@ const NO_RECIPIENT_COUNTS_FOR_MS = 7 * 24 * 60 * 60_000;
 /**
  * Ends the tries of an event's email and notes it on Link Status in one transaction, where
  * `where` still matches. A claim still set at the cap means no note yet, so only the run whose
- * write lands writes one. `resolved` writes the note already marked resolved.
+ * write lands writes one. `resolved` writes the note already marked resolved, its `resolvedAt`
+ * equal to its `timestamp`, which keeps it out of the daily Problems email's count.
  */
 async function giveUp(
     event: { id: number; name: string },
@@ -49,12 +50,13 @@ async function giveUp(
     await prisma.$transaction(async (tx) => {
         const cleared = await tx.event.updateMany({ where, data: { ...data, postEventEmailClaimedAt: null } });
         if (cleared.count !== 1) return;
+        const writtenAt = new Date();
         await tx.integrationErrorLog.create({
             data: {
                 source: "post-event-email",
                 message: `Post-event email for "${event.name}" (event ${event.id}) ${why}; no more attempts. ${closing}`,
                 context: { eventId: event.id },
-                ...(resolved && { resolvedAt: new Date() }),
+                ...(resolved && { timestamp: writtenAt, resolvedAt: writtenAt }),
             },
         });
     });

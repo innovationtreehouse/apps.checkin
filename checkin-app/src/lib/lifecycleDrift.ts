@@ -112,11 +112,11 @@ export type ReconcileSummary = {
     scanned: number;
     violations: number;
     healed: number;
-    /** Off-diagram rows in a digest that reached someone. */
+    /** Off-diagram rows in a digest written to the outbox. */
     reported: number;
     /** Off-diagram rows not in any earlier digest. */
     newViolations: number;
-    /** Heals that threw, plus one if a digest reached nobody. Read by `withCron`. */
+    /** Heals that threw, plus one if a digest could not be written. Read by `withCron`. */
     failed: number;
 };
 
