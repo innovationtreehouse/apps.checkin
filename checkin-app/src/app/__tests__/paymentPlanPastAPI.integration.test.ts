@@ -19,6 +19,7 @@ import { POST as MembershipRefuse } from '@/app/api/finance-ops/membership-payme
 import { GET as MembershipPast } from '@/app/api/finance-ops/membership-payment-plans/past/route';
 import { DELETE as ParticipantExit } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { PROGRAM_DECISION_AUDIT } from '@/lib/finance/paymentPlanHistory';
 import type { Prisma } from '@/generated/prisma/client';
 
@@ -206,7 +207,7 @@ describe('membership payment plans — Past', () => {
 
     async function process(label: string, data: Record<string, unknown>) {
         const hh = await prisma.household.create({ data: { name: `${label} ${seq++} ${TAG}` } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
         return (await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date(), scholarshipRequestKind: 'SCHOLARSHIP', ...data },
         })).id;

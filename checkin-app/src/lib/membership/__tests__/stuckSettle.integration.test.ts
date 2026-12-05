@@ -7,6 +7,7 @@
  * settings change that moves the check yardstick settles every waiting application.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { enqueueToList as emailList } from '@/lib/emailOutbox';
 import { checkValidForApplication } from '@/lib/membership/checkStanding';
 import { advanceExternalIfComplete } from '@/lib/membership/external';
@@ -37,7 +38,7 @@ async function waitingFamily(fields: { contractSignedAt?: Date; paidAt?: Date } 
     const n = seq++;
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', ...fields } });
     return { householdId: household.id, appId: app.id };
 }

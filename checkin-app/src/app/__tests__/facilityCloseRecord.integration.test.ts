@@ -12,6 +12,7 @@ import { PATCH as manualPATCH, DELETE as manualDELETE } from '@/app/api/attendan
 import { GET as nightlyGET } from '@/app/api/cron/nightly/route';
 import { PATCH as staffPATCH } from '@/app/api/facility/visits/route';
 import prisma from '@/lib/prisma';
+import { asFixtureClient, fixtureClient } from '@/lib/dev/fixtureClient';
 import { authenticateRequest } from '@/lib/auth';
 import { getServerSession } from 'next-auth/next';
 import type { FacilityCloseVia, Person, Visit } from '@/generated/prisma/client';
@@ -39,7 +40,7 @@ jest.mock('@/lib/postEventEmails', () => ({
 }));
 
 // The test's own held transaction runs on this connection, so the app's single connection waits on the lock, not on the pool.
-const holder = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+const holder = asFixtureClient(new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) }));
 afterAll(() => holder.$disconnect());
 
 const TAG = 'facility-close-record-test';
@@ -264,7 +265,7 @@ describe('facility close record and departure log (real DB)', () => {
 
         it.each(['DENIED', 'REVOKED'] as const)('a keyholder whose household is %s cannot close: the scan is an ordinary checkout', async (status) => {
             asKiosk();
-            const denial = await prisma.orgMembership.create({ data: { householdId: keyholder2.householdId, status } });
+            const denial = await fixtureClient.orgMembership.create({ data: { householdId: keyholder2.householdId, status } });
             try {
                 await open(keyholder2);
                 await open(member);

@@ -7,6 +7,7 @@
  */
 import { getServerSession } from 'next-auth/next';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { POST } from '../route';
 
@@ -52,7 +53,7 @@ afterAll(async () => {
 it('moves on a waiting application whose lead holds a valid check, and audits the call', async () => {
     const household = await prisma.household.create({ data: { name: `${TAG} family` } });
     await prisma.person.create({ data: { name: 'Lead', email: `lead-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
     jest.mocked(getServerSession).mockResolvedValue({ user: { id: boardId, isBoardMember: true }, expires: '2099-01-01' });
 

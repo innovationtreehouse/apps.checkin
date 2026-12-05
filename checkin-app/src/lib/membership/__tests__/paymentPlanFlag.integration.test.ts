@@ -8,6 +8,7 @@
  */
 import { GET as queueGet } from '@/app/api/finance-ops/membership-payment-plans/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { activateByProcessId } from '@/lib/membership/payment';
 import { grantMembership } from '@/lib/membership/grant';
 import { recordRefund } from '@/lib/membership/refund';
@@ -36,7 +37,7 @@ describe('payment-plan request ends when the application moves on', () => {
         const household = await prisma.household.create({ data: { name: `Family ${seq++} ${TAG}` } });
         const adult = await prisma.person.create({ data: { name: 'Adult', email: `adult-${seq}-${TAG}@example.com`, householdId: household.id } });
         await prisma.person.update({ where: { id: adult.id }, data: { isHouseholdLead: true } });
-        const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE', isVolunteerFamily: false } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE', isVolunteerFamily: false } });
         const process = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), isPaymentPlanRequested: true, ...fields },
         });

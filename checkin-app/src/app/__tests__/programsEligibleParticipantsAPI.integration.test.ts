@@ -8,6 +8,7 @@
 
 import { GET } from '@/app/api/programs/[id]/eligible-participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -83,7 +84,7 @@ describe('Eligible Participants API Integration Tests', () => {
         commonId = commonUser.id;
 
         // Create Active Member — membership lives on the household (status ACTIVE).
-        const activeMember = await prisma.person.create({
+        const activeMember = await fixtureClient.person.create({
             data: {
                 email: 'active-member-elig-api-test@example.com',
                 name: 'Active Member Candidate',
@@ -103,7 +104,7 @@ describe('Eligible Participants API Integration Tests', () => {
         activeMemberId = activeMember.id;
 
         // Create Household Member (indirect membership) — membership held by the household.
-        const household = await prisma.household.create({
+        const household = await fixtureClient.household.create({
             data: {
                 name: 'Elig API Test Household',
                 orgMembership: {
