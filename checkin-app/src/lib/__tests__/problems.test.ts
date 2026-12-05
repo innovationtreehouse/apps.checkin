@@ -53,6 +53,8 @@ const NOW = new Date("2026-11-08T08:00:00Z");
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3600_000);
 const findSettings = jest.fn();
 const countEmailFailures = jest.fn();
+const TIMESTAMP_FIELD = { modelName: "IntegrationErrorLog", name: "timestamp" };
+const NOT_WRITTEN_RESOLVED = [{ resolvedAt: null }, { resolvedAt: { gt: TIMESTAMP_FIELD } }];
 const findAgreementFileFailures = jest.fn();
 const findPreviousRun = jest.fn();
 const firstRuns = jest.fn();
@@ -81,6 +83,7 @@ beforeEach(() => {
     mapping.problemNotices.mockResolvedValue([]);
     prisma.boardSettings.findUnique = findSettings;
     prisma.integrationErrorLog.count = countEmailFailures;
+    Object.assign(prisma.integrationErrorLog, { fields: { timestamp: TIMESTAMP_FIELD } });
     prisma.integrationErrorLog.findMany = findAgreementFileFailures;
     findAgreementFileFailures.mockResolvedValue([]);
     prisma.cronRunLog.findFirst = findPreviousRun;
@@ -392,9 +395,25 @@ describe("getProblems", () => {
 
         const { notices } = await getProblems(NOW);
 
-        expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: hoursAgo(24), lte: NOW } } });
+        expect(countEmailFailures).toHaveBeenCalledWith({
+            where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: hoursAgo(24), lte: NOW }, OR: NOT_WRITTEN_RESOLVED },
+        });
         expect(notices).toEqual([{ text: "Emails failed to send: 1 in the last day", href: "/system-status/links" }]);
         expect(JSON.stringify(notices)).not.toMatch(/@|subject/i);
+    });
+
+    it("leaves a note written already resolved out of the failed-email count", async () => {
+        const rows = [
+            { timestamp: hoursAgo(2), resolvedAt: null },
+            { timestamp: hoursAgo(3), resolvedAt: hoursAgo(1) },
+            { timestamp: hoursAgo(4), resolvedAt: hoursAgo(4) },
+        ];
+        countEmailFailures.mockImplementation(async ({ where }: { where: { OR?: unknown } }) =>
+            where.OR === undefined ? rows.length : rows.filter((r) => r.resolvedAt === null || r.resolvedAt > r.timestamp).length);
+
+        const { notices } = await getProblems(NOW);
+
+        expect(notices).toEqual([{ text: "Emails failed to send: 2 in the last day", href: "/system-status/links" }]);
     });
 
     it("on the page, counts every failed email not marked resolved, a day old or more included", async () => {
@@ -869,7 +888,7 @@ describe("sendProblemsDigest", () => {
             await sendProblemsDigest(NOW, [], runStartedAt);
 
             expect(findPreviousRun).toHaveBeenCalledWith(expect.objectContaining({ where: { job: "nightly", startedAt: { lt: runStartedAt } } }));
-            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: previousStart, lte: runStartedAt } } });
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: previousStart, lte: runStartedAt }, OR: NOT_WRITTEN_RESOLVED } });
             expect(digestCtx().items).toBe("Emails failed to send: 2 since the last daily email");
         });
 
@@ -878,7 +897,7 @@ describe("sendProblemsDigest", () => {
 
             await sendProblemsDigest(NOW, [], runStartedAt);
 
-            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: new Date(runStartedAt.getTime() - 24 * 3600_000), lte: runStartedAt } } });
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: new Date(runStartedAt.getTime() - 24 * 3600_000), lte: runStartedAt }, OR: NOT_WRITTEN_RESOLVED } });
             expect(digestCtx().items).toBe("Emails failed to send: 1 in the last day");
         });
 

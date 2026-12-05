@@ -2,7 +2,7 @@ type Rtl = typeof import("@/test-helpers/rtl");
 jest.mock("next/navigation", () => jest.requireActual<Rtl>("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => jest.requireActual<Rtl>("@/test-helpers/rtl").authMock());
 
-import { screen, fireEvent, within } from "@testing-library/react";
+import { screen, fireEvent, within, waitFor } from "@testing-library/react";
 import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
 import { readsOf, reconnectAfterDedupe, unrelatedWrite } from "@/test-helpers/loadReads";
 import ShopifyHoldsPage from "../page";
@@ -87,6 +87,12 @@ describe("finance-ops/shopify-holds page", () => {
     expect(screen.queryByText("Finance decides whether to approve or deny a request.")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Deny request without holding a seat" })).toBeInTheDocument();
     expect(screen.getByText(/A Board member removes the seat in Shopify by hand, then confirms the manual hold here/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Deny request without holding a seat" }));
+    const denyModal = await screen.findByRole("dialog", { name: "Deny without a held seat?" });
+    expect(within(denyModal).getByText(/asking the Board/)).toBeInTheDocument();
+    fireEvent.click(within(denyModal).getByRole("button", { name: "Go back" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Deny without a held seat?" })).not.toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: "Approve request without holding a seat" }));
     const modal = await screen.findByRole("dialog", { name: "Approve without a held seat?" });

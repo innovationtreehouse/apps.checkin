@@ -164,7 +164,8 @@ const lastDay = (now: Date): EmailWindow => ({ from: new Date(now.getTime() - DA
 
 /**
  * Email sends logged as failed (lib/emailTransport.ts, lib/notifications.ts, lib/postEventEmails.ts), as a count
- * only: those in `window`, or with no window every one not yet marked resolved on Link Status, whatever its age.
+ * only: those in `window` except a note written already resolved, or with no window every one not yet marked
+ * resolved on Link Status, whatever its age.
  */
 async function emailFailureNotices(window: EmailWindow | null): Promise<Notice[]> {
     const source = { in: [...EMAIL_FAILURE_SOURCES] };
@@ -172,7 +173,13 @@ async function emailFailureNotices(window: EmailWindow | null): Promise<Notice[]
         const open = await prisma.integrationErrorLog.count({ where: { source, resolvedAt: null } });
         return open > 0 ? [{ text: `Emails failed to send and not yet marked resolved: ${open}`, href: "/system-status/links" }] : [];
     }
-    const failed = await prisma.integrationErrorLog.count({ where: { source, timestamp: { gt: window.from, lte: window.to } } });
+    const failed = await prisma.integrationErrorLog.count({
+        where: {
+            source,
+            timestamp: { gt: window.from, lte: window.to },
+            OR: [{ resolvedAt: null }, { resolvedAt: { gt: prisma.integrationErrorLog.fields.timestamp } }],
+        },
+    });
     return failed > 0 ? [{ text: `Emails failed to send: ${failed} ${window.label}`, href: "/system-status/links" }] : [];
 }
 
