@@ -254,6 +254,8 @@ describe("processPostEventEmails", () => {
         expect(prisma.integrationErrorLog.create).toHaveBeenCalledWith({
             data: expect.objectContaining({ source: "post-event-email", context: { eventId: 17 }, resolvedAt: expect.any(Date) }),
         });
+        const { timestamp, resolvedAt } = (prisma.integrationErrorLog.create as jest.Mock).mock.calls[0][0].data;
+        expect(resolvedAt).toBe(timestamp);
     });
 
     it("skips a lead whose address the mail provider flagged, without counting a try", async () => {

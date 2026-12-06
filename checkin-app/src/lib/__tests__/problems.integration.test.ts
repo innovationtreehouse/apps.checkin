@@ -51,4 +51,17 @@ describe('getProblems email failure line', () => {
         expect(notices).toEqual([{ text: 'Emails failed to send: 2 in the last day', href: '/system-status/links' }]);
         expect(JSON.stringify(notices)).not.toMatch(/example\.org|Your receipt/);
     });
+
+    it('leaves out a note written already resolved, and counts one a person resolved later', async () => {
+        await prisma.integrationErrorLog.createMany({
+            data: [
+                { source: 'post-event-email', message: TAG, timestamp: at(2), resolvedAt: at(2) },
+                { source: 'post-event-email', message: TAG, timestamp: at(3), resolvedAt: at(1) },
+            ],
+        });
+
+        const { notices } = await getProblems(NOW);
+
+        expect(notices).toEqual([{ text: 'Emails failed to send: 1 in the last day', href: '/system-status/links' }]);
+    });
 });
