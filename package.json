@@ -34,7 +34,7 @@
     "prepare": "husky"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "lint-staged": {
     "checkin-app/**/*.{js,jsx,ts,tsx}": [

@@ -82,7 +82,7 @@ Inputs: `name`, `handler`, `schedule_expression`, `environment` (map), `secret_a
 
 It should provision, per function:
 
-- **`aws_lambda_function`** — `nodejs22.x` runtime, `handler = "src/handler.handler"` (after
+- **`aws_lambda_function`** — `nodejs24.x` runtime, `handler = "src/handler.handler"` (after
   `npm run build`), packaged from `dist/` + `node_modules`.
 - **`aws_cloudwatch_log_group`** — name `/aws/lambda/${name}`, **`retention_in_days = 30`**.
   Lambda's implicit log group never expires; log *ingestion* is the dominant cost (PRD §7),
