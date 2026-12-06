@@ -8,6 +8,7 @@
 import { GET as SETTINGS_GET, PUT as SETTINGS_PUT } from '@/app/api/settings/membership/route';
 import { GET as DESIG_GET, POST as DESIG_POST, DELETE as DESIG_DELETE } from '@/app/api/settings/membership/volunteer-designations/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { variantSlotYears } from '@/lib/programYear';
 import { orgToday } from '@/lib/appSettings';
@@ -51,12 +52,12 @@ describe('Membership settings + volunteer designations API', () => {
         plainId = (await prisma.person.create({ data: { email: `plain-${TAG}@example.com`, name: 'Plain', household: { create: { name: `Plain HH ${TAG}` } } } })).id;
 
         // A full-price active member who has signed in, for the designation confirm flow.
-        const fullMember = await prisma.person.create({
+        const fullMember = await fixtureClient.person.create({
             data: { email: `fullmember-${TAG}@example.com`, name: 'Full', household: { create: { name: `Full HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE', isVolunteerFamily: false } } } } },
         });
         await prisma.account.create({ data: { userId: fullMember.id, type: 'oauth', provider: 'google', providerAccountId: `${TAG}-${fullMember.id}` } });
         // A member of another household who has never signed in, holding an address before the Board designates it.
-        await prisma.person.create({
+        await fixtureClient.person.create({
             data: { email: `preclaimed-${TAG}@example.com`, name: 'Preclaim', household: { create: { name: `Preclaim HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE', isVolunteerFamily: false } } } } },
         });
     });

@@ -10,6 +10,7 @@
 
 import { POST as BULK } from '@/app/api/settings/membership/bulk-open-renewals/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
@@ -63,7 +64,7 @@ describe('Bulk renewal migration', () => {
 
     async function makeActive(label: string) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
         return m.id;
     }
 

@@ -10,6 +10,7 @@
 
 import { POST } from '@/app/api/membership-ops/households/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { DENIAL_REVOKE_REASON } from '@/lib/membership/denial';
 
@@ -169,7 +170,7 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
         const lead = await person('Revoked Lead', { isHouseholdLead: true });
         const truster = await person('Revoked Truster', { isHouseholdLead: true });
         personIds.push(lead.id, truster.id);
-        await prisma.orgMembership.create({ data: { householdId: lead.householdId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'ACTIVE' } });
         const own = await approvedTrustedAdult(lead.householdId, lead.id, null, 'Grandpa');
         const elsewhere = await approvedTrustedAdult(truster.householdId, truster.id, lead.id, 'Revoked Lead');
         await prisma.programParticipant.create({ data: { programId, personId: lead.id, status: 'ACTIVE' } });

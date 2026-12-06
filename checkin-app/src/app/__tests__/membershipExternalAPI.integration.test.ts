@@ -12,6 +12,7 @@ import { POST as BOARD_MARK_STARTED } from '@/app/api/membership-audit/person-bg
 import { GET as ADMIN_LIST } from '@/app/api/membership-ops/applications/route';
 import { GET as MEMBERSHIP_GET } from '@/app/api/membership/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -69,7 +70,7 @@ describe('Membership EXTERNAL phase API', () => {
     async function makeProcess(name: string, envelopeId: string) {
         const hh = await prisma.household.create({ data: { name } });
         const lead = await prisma.person.create({ data: { name: `Lead ${name}`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const p = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: envelopeId },
         });
@@ -340,7 +341,7 @@ describe('Membership EXTERNAL phase — background-check step', () => {
         const hh = await prisma.household.create({ data: { name: `Applicant ${TAG2}` } });
         const applicant = await prisma.person.create({ data: { email: `applicant-${TAG2}@example.com`, name: 'Applicant', householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
         applicantId = applicant.id;
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const p = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', contractSignedAt: new Date() },
         });

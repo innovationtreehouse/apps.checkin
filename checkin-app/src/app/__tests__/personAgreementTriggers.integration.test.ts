@@ -26,6 +26,7 @@ import { orgToday } from '@/lib/appSettings';
 import { addHouseholdLead } from '@/lib/household/leads';
 import { markContractSigned } from '@/lib/membership/external';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -54,7 +55,7 @@ let TWO_YEARS_AGO: Span;
 
 async function makeMemberHousehold(slug: string, membershipStatus: 'ACTIVE' | 'NONE' = 'ACTIVE') {
     const hh = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: hh.id, status: membershipStatus } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: membershipStatus } });
     if (membershipStatus === 'ACTIVE') await payFor(membership.id, PAID_YEAR);
     return hh;
 }
@@ -268,7 +269,7 @@ describe('PERSON_AGREEMENT triggers', () => {
 
         it('opens nothing for a member household that has paid for no year', async () => {
             const hh = await prisma.household.create({ data: { name: `${TAG} unpaid` } });
-            await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+            await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
             const person = await makePerson('unpaid-child', hh.id, CHILD);
             await attachToProgram('unpaid', person.id);
 
@@ -279,7 +280,7 @@ describe('PERSON_AGREEMENT triggers', () => {
 
         it('an agreement signed with no year counts as 2026, so a household paid for 2026 is not asked again', async () => {
             const hh = await prisma.household.create({ data: { name: `${TAG} unstamped` } });
-            const membership = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+            const membership = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
             await payFor(membership.id, UNSTAMPED_AGREEMENT_YEAR);
             const person = await makePerson('unstamped-child', hh.id, CHILD);
             await attachToProgram('unstamped', person.id, IN_THIS_YEAR);

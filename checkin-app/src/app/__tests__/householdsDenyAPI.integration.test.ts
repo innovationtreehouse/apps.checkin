@@ -10,6 +10,7 @@
 import { POST } from '@/app/api/membership-ops/households/route';
 import { authenticateRequest } from '@/lib/auth';
 import prisma from '@/lib/prisma';
+import { asFixtureClient, fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { setRoleFlag } from '@/lib/roles';
 import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
@@ -21,7 +22,7 @@ jest.mock('next-auth/next', () => ({
 }));
 
 // The test's own held transaction runs on this connection, so the app's single connection waits on the lock, not on the pool.
-const holder = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+const holder = asFixtureClient(new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) }));
 afterAll(() => holder.$disconnect());
 
 const TAG = 'deny-api-test';
@@ -115,7 +116,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
             data: { email: `grantee-${TAG}@example.com`, name: 'Grantee', household: { create: { name: "Test HH" } } },
         });
 
-        await seedSignedKeyVolunteer(prisma, grantee.id);
+        await seedSignedKeyVolunteer(fixtureClient, grantee.id);
 
         let deny: ReturnType<typeof post> | undefined;
         await holder.$transaction(async (tx) => {
@@ -183,7 +184,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         const lead = await prisma.person.create({
             data: { email: `deny-close-${status}-${TAG}@example.com`, name: 'Deny Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await prisma.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
         const unpaid = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', status, ...extra } });
         const paid = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date(), paidAt: new Date() },
@@ -207,7 +208,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         const lead = await prisma.person.create({
             data: { email: `deny-clearance-${TAG}@example.com`, name: 'Clearance Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await prisma.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
         const waiting = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date() },
         });
@@ -226,7 +227,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         const lead = await prisma.person.create({
             data: { email: `deny-legacy-${TAG}@example.com`, name: 'Legacy Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await prisma.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
         const legacy = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'RENEWAL_PENDING_BG' },
         });
@@ -244,7 +245,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         const lead = await prisma.person.create({
             data: { email: `restore-${TAG}@example.com`, name: 'Restore Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await prisma.orgMembership.create({ data: { householdId: lead.householdId, status: 'DENIED' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'DENIED' } });
         const paid = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date(), paidAt: new Date() },
         });
@@ -267,7 +268,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
 
     it('restore is undeny only: it never moves an ACTIVE household to NONE', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        await prisma.orgMembership.update({ where: { householdId: plainHouseholdId }, data: { status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.update({ where: { householdId: plainHouseholdId }, data: { status: 'ACTIVE' } });
 
         const res = await post({ householdId: plainHouseholdId, deny: false, reason: 'appeal upheld' });
         expect(res.status).toBe(409);

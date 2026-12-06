@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Client } from "pg";
 import prisma from "@/lib/prisma";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { snapshotBoardSettings } from "@/test-helpers/boardSettings";
 import { runReconcile } from "@/lib/finance/reconcile";
 import { signCheckout } from "@/lib/programs/checkoutSignature";
@@ -83,7 +84,7 @@ async function mirrorOrder(opts: {
 async function applicant(email: string, status: "PENDING_PAYMENT" | "ACTIVE", shopifyOrderId?: string) {
     const hh = await prisma.household.create({ data: { name: `HH ${TAG} ${email}` } });
     await prisma.person.create({ data: { email, name: `Lead ${email}`, isHouseholdLead: true, householdId: hh.id } });
-    const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: status === "ACTIVE" ? "ACTIVE" : "NONE" } });
+    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: status === "ACTIVE" ? "ACTIVE" : "NONE" } });
     const proc = await prisma.orgMembershipProcess.create({
         data: {
             orgMembershipId: m.id,

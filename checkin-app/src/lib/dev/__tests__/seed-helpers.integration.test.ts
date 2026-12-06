@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 import {
     seedBaseline,
     createFamily,
@@ -32,7 +33,7 @@ async function truncateAll() {
 describe("dev seed-helpers (integration)", () => {
     beforeAll(async () => {
         await truncateAll();
-        await seedBaseline(prisma);
+        await seedBaseline(fixtureClient);
     });
 
     afterAll(async () => {
@@ -67,7 +68,7 @@ describe("dev seed-helpers (integration)", () => {
             })).toBe(1);
         }
         // Re-seeding opens nothing new.
-        await seedBaseline(prisma);
+        await seedBaseline(fixtureClient);
         expect(await prisma.orgMembershipProcess.count({ where: { kind: "KEY_VOLUNTEER_AGREEMENT", status: { not: "ACTIVE" } } })).toBe(0);
     });
 
@@ -159,7 +160,7 @@ describe("dev seed-helpers (integration)", () => {
         });
 
         it("reseeding creates no duplicates", async () => {
-            await seedBaseline(prisma);
+            await seedBaseline(fixtureClient);
             const seeded = await prisma.program.groupBy({
                 by: ["name"],
                 where: { OR: [{ name: { startsWith: "Seed: " } }, { name: "Woodworking 101" }] },
@@ -178,20 +179,20 @@ describe("dev seed-helpers (integration)", () => {
             try {
                 await dropFixture();
                 await prisma.$executeRawUnsafe(`ALTER TABLE "Event" ADD CONSTRAINT seed_spread_fail CHECK (name <> 'Seed: upcoming session')`);
-                await expect(seedBaseline(prisma)).rejects.toThrow();
+                await expect(seedBaseline(fixtureClient)).rejects.toThrow();
             } finally {
                 await dropFixture();
             }
             expect(await prisma.program.findFirst({ where: { name } })).toBeNull();
 
-            await seedBaseline(prisma);
+            await seedBaseline(fixtureClient);
             expect((await byName(name)).events).toHaveLength(1);
         });
     });
 
     it("+ Family adds a household with a lead, a partner, and a youth", async () => {
         const before = await prisma.person.count();
-        const summary = await createFamily(prisma);
+        const summary = await createFamily(fixtureClient);
         expect(summary).toMatch(/Test Family/);
         expect(await prisma.person.count()).toBe(before + 3);
         // The created household has exactly one lead.
@@ -205,7 +206,7 @@ describe("dev seed-helpers (integration)", () => {
     });
 
     it("+ Program adds a program with two participants", async () => {
-        const summary = await createProgram(prisma);
+        const summary = await createProgram(fixtureClient);
         expect(summary).toMatch(/Test Program/);
         const program = await prisma.program.findFirst({
             where: { name: { startsWith: "Test Program" } },
@@ -216,7 +217,7 @@ describe("dev seed-helpers (integration)", () => {
     });
 
     it("+ Event adds an event with RSVPs", async () => {
-        const summary = await createEvent(prisma);
+        const summary = await createEvent(fixtureClient);
         expect(summary).toMatch(/Test Event/);
         const event = await prisma.event.findFirst({
             where: { name: { startsWith: "Test Event" } },
@@ -228,7 +229,7 @@ describe("dev seed-helpers (integration)", () => {
 
     it("+ Check-ins adds visits and badge events", async () => {
         const visitsBefore = await prisma.visit.count();
-        const summary = await createCheckins(prisma);
+        const summary = await createCheckins(fixtureClient);
         expect(summary).toMatch(/check-ins/);
         expect(await prisma.visit.count()).toBeGreaterThan(visitsBefore);
         expect(await prisma.rawBadgeLog.count()).toBeGreaterThan(0);
@@ -245,9 +246,9 @@ describe("dev seed-helpers (integration)", () => {
         const originalEnv = process.env.CHECKIN_ENV;
         process.env.CHECKIN_ENV = "local";
         try {
-            await truncateDevDatabases(prisma, () => seedBaseline(prisma), []);
-            await truncateDevDatabases(prisma, () => seedBaseline(prisma), []);
-            await seedBaseline(prisma);
+            await truncateDevDatabases(prisma, () => seedBaseline(fixtureClient), []);
+            await truncateDevDatabases(prisma, () => seedBaseline(fixtureClient), []);
+            await seedBaseline(fixtureClient);
         } finally {
             process.env.CHECKIN_ENV = originalEnv;
         }

@@ -38,6 +38,7 @@ import { GET as RENEWAL_STATUS_GET } from '@/app/api/membership/renewal-status/r
 import { GET as MEMBERSHIP_GET } from '@/app/api/membership/route';
 import { GET as HOUSEHOLD_INTAKE_GET } from '@/app/api/household/intake/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -119,7 +120,7 @@ describe('Ownership-boundary authorization', () => {
         return p.id;
     }
     async function mkPendingProcess(householdId: number, status: 'PENDING_PAYMENT' | 'PENDING_RENEWAL', kind: 'INITIAL' | 'RENEWAL') {
-        const m = await prisma.orgMembership.create({ data: { householdId, status: 'NONE', isVolunteerFamily: false } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'NONE', isVolunteerFamily: false } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind, status, contractSignedAt: new Date() } });
     }
 

@@ -16,6 +16,7 @@ import { normalizeAuditData } from '@/lib/auditPayload';
 import { POST as SYNC_ROUTE } from '@/app/api/membership/contract/sync/route';
 import { getRequestStatus } from '@/lib/membership/contract/zohoClient';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -42,7 +43,7 @@ const TAG = 'contract-sync-test';
  */
 async function makeApplicant(data: Record<string, unknown> = {}): Promise<{ userId: number; processId: number }> {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
-    const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const proc = await prisma.orgMembershipProcess.create({
         data: {
             orgMembershipId: m.id,

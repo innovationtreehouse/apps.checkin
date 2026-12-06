@@ -8,6 +8,7 @@
 
 import { POST, DELETE } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteAndReleaseHold } from '@/lib/program/capacity';
 import { checkoutVariantId } from '@/lib/programs/variants';
 import { getServerSession } from 'next-auth/next';
@@ -227,7 +228,7 @@ describe('Program Participants API Integration Tests', () => {
 
         // Treehouse Member (household carries the ACTIVE OrgMembership) + the
         // members-only program they are the only eligible enroller for.
-        const memberHousehold = await prisma.household.create({
+        const memberHousehold = await fixtureClient.household.create({
             data: { name: "Test HH", orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT }
         });
         memberHouseholdId = memberHousehold.id;
@@ -693,7 +694,7 @@ describe('Program Participants API Integration Tests', () => {
         // program to — a household whose membership fee is paid and whose background check
         // is still with the board sees this program, so it must be able to enroll.
         it('should allow a household that has paid but is awaiting background clearance', async () => {
-             const paidPending = await prisma.person.create({
+             const paidPending = await fixtureClient.person.create({
                  data: {
                      email: 'paid-pending-partic-api-test@example.com',
                      name: 'Paid Pending',

@@ -11,6 +11,7 @@
  */
 import type { OrgMembershipProcessStatus } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { advanceExternalIfComplete } from '@/lib/membership/external';
 import { attest, boardReopenWrongPersonClose, boardResetReview, eligibleReviewProcessIds, undoOwnApproval } from '@/lib/membership/review';
 import { activate } from '@/lib/membership/payment';
@@ -50,7 +51,7 @@ async function family(status: OrgMembershipProcessStatus = 'PENDING_EXTERNAL_ACT
     const lead = await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: opts.leadCheck ?? null } });
     const lead2 = await prisma.person.create({ data: { name: `Lead2 ${n}`, email: `lead2-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true } });
     const adult = await prisma.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: opts.membership ?? 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: opts.membership ?? 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
         data: {
             orgMembershipId: membership.id,
@@ -428,7 +429,7 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
         await expect(close(own, board, '  ')).rejects.toMatchObject({ code: 'invalid_input' });
         await prisma.person.update({ where: { id: f.lead2Id }, data: { isBoardMember: true } });
         await expect(close(own, f.lead2Id)).rejects.toMatchObject({ code: 'same_household_applicant' });
-        await prisma.orgMembership.update({ where: { id: f.orgMembershipId }, data: { status: 'DENIED' } });
+        await fixtureClient.orgMembership.update({ where: { id: f.orgMembershipId }, data: { status: 'DENIED' } });
         await expect(close(own)).rejects.toMatchObject({ code: 'wrong_phase' });
         expect((await row(own)).status).toBe('BLOCKED');
     });

@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import prisma from "@/lib/prisma";
+import { fixtureClient, type FixtureClient } from "@/lib/dev/fixtureClient";
 import { assertDevActor } from "@/lib/dev/guard";
 import { truncateDevDatabases } from "@/lib/dev/reset";
 import { recordLedger, recentActivity, type LedgerEntry } from "@/lib/dev/ledger";
@@ -27,9 +27,9 @@ export type ActionResult = { ok: true; summary: string };
 export type ResetResult = ActionResult | { ok: false; error: string };
 
 // ── Macros (additive scenario seeders) ─────────────────────────────────────
-async function runMacro(kind: string, fn: (db: typeof prisma) => Promise<string>): Promise<ActionResult> {
+async function runMacro(kind: string, fn: (db: FixtureClient) => Promise<string>): Promise<ActionResult> {
     const real = await assertDevActor();
-    const summary = await fn(prisma);
+    const summary = await fn(fixtureClient);
     await recordLedger(`macro:${kind}`, real, summary);
     revalidatePath("/", "layout");
     return { ok: true, summary };
@@ -54,7 +54,7 @@ export async function resetDevInstance(): Promise<ResetResult> {
 
     let detail: string | null = null;
     try {
-        const { skipped } = await truncateDevDatabases(prisma, () => seedBaseline(prisma));
+        const { skipped } = await truncateDevDatabases(fixtureClient, () => seedBaseline(fixtureClient));
         if (skipped.length) detail = `not configured: ${skipped.join(", ")}`;
     } catch (e) {
         await recordLedger("reset", real, `failed: ${e instanceof Error ? e.message : String(e)}`);

@@ -17,6 +17,7 @@
 import crypto from 'crypto';
 import { POST } from '@/app/api/webhooks/shopify/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { activateByProcessId } from '@/lib/membership/payment';
 import { DEV_MOCK_SHOPIFY_WEBHOOK_SECRET } from '@/lib/config';
@@ -495,7 +496,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             data: { name: 'Settled Outsider', email: `outsider-${TAG}@example.com`, household: { create: { name: 'Settled HH' } } },
         });
         try {
-            await prisma.orgMembership.create({ data: { householdId: outsider.householdId, status: 'ACTIVE' } });
+            await fixtureClient.orgMembership.create({ data: { householdId: outsider.householdId, status: 'ACTIVE' } });
             const body = programPayload(`${p1},${outsider.id}`, PROGRAM_VARIANT_ID, [`PRG${programId}-ABCD1234`]);
             const res = await POST(webhookReq(body, sign(body)));
             expect(res.status).toBe(200);
@@ -517,7 +518,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         // The entitled half of the same judgement: the code is only evidence when the
         // paying family has no membership behind it.
         await setPending(p1);
-        const membership = await prisma.orgMembership.create({ data: { householdId: h1, status: 'ACTIVE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: h1, status: 'ACTIVE' } });
         const body = programPayload(String(p1), PROGRAM_VARIANT_ID, [`PRG${programId}-ABCD1234`]);
         try {
             const res = await POST(webhookReq(body, sign(body)));
@@ -561,7 +562,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             const { appliesToYear: fixtureYear } = await prisma.program.findUniqueOrThrow({ where: { id: programId }, select: { appliesToYear: true } });
             await prisma.boardSettings.update({ where: { id: 1 }, data: { orgMembershipYearBoundary: BOUNDARY } });
             await prisma.program.update({ where: { id: programId }, data: { appliesToYear: liveYear } });
-            const membership = await prisma.orgMembership.create({ data: { householdId: h1, status: 'ACTIVE' } });
+            const membership = await fixtureClient.orgMembership.create({ data: { householdId: h1, status: 'ACTIVE' } });
             await prisma.orgMembershipProcess.create({
                 data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'ACTIVE', appliesToYear: paidForYear, paidAt: new Date(), contractSignedAt: new Date(), bgClearedAt: new Date() },
             });
@@ -591,7 +592,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
 
     it('activates with a member code minted for this household when it is fee-settled', async () => {
         await setPending(p1);
-        const membership = await prisma.orgMembership.create({ data: { householdId: h1, status: 'ACTIVE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: h1, status: 'ACTIVE' } });
         const body = programPayload(String(p1), PROGRAM_VARIANT_ID, [`PRG${programId}-H${h1}-ABCD1234`]);
         try {
             await POST(webhookReq(body, sign(body)));
@@ -605,7 +606,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
 
     it('flags DISCOUNT_UNAUTHORIZED when a settled household pays with a member code minted for another household', async () => {
         await setPending(p1);
-        const membership = await prisma.orgMembership.create({ data: { householdId: h1, status: 'ACTIVE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: h1, status: 'ACTIVE' } });
         const body = programPayload(String(p1), PROGRAM_VARIANT_ID, [`PRG${programId}-H${h1 + 100000}-ABCD1234`]);
         try {
             await POST(webhookReq(body, sign(body)));

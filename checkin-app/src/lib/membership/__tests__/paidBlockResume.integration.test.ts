@@ -8,6 +8,7 @@
  * step, and the clearance then activates it, or holds it and raises the refund.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { settleHouseholdBg } from '@/lib/membership/settleHouseholdBg';
 import { householdCheckStarted } from '@/lib/membership/checkStanding';
 import { recordReversal } from '@/lib/finance/reconcile/exceptions';
@@ -32,7 +33,7 @@ async function blockedPaidFamily() {
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     const lead = await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true } });
     const other = await prisma.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
         data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: now, paidAt: now, shopifyOrderId },
     });

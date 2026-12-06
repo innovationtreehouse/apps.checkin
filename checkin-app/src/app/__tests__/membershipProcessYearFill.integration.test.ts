@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import type { Prisma } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
 /**
@@ -59,7 +60,7 @@ describe('membership year fill (release 1)', () => {
 
         const household = await prisma.household.create({ data: { name: `${TAG} household` } });
         householdId = household.id;
-        const membership = await prisma.orgMembership.create({ data: { householdId, status: 'ACTIVE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId, status: 'ACTIVE' } });
         personId = (await prisma.person.create({ data: { name: `${TAG} adult`, email: `adult-${TAG}@example.com`, householdId } })).id;
 
         type Row = Prisma.OrgMembershipProcessUncheckedCreateInput;

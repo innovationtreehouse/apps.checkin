@@ -14,6 +14,7 @@
 import { GET } from '@/app/api/membership-audit/compliance/route';
 import { liveMembershipYear, nextBoundary } from '@/lib/membership/renewal';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { orgToday } from '@/lib/appSettings';
 import { loadCompliancePolicy } from '@/lib/membership/compliance/policy';
 import { peopleOwingCheck } from '@/lib/membership/compliance/people';
@@ -137,7 +138,7 @@ describe('compliance report — person BG buckets', () => {
         const lead = async (slug: string) => {
             const p = await makePerson(slug, { dateOfBirth: new Date('1982-01-01') });
             await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
-            await prisma.orgMembership.create({ data: { householdId: p.householdId, status: 'ACTIVE' } });
+            await fixtureClient.orgMembership.create({ data: { householdId: p.householdId, status: 'ACTIVE' } });
             return p.id;
         };
         plainLeadId = await lead('plainlead');

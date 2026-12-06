@@ -17,6 +17,7 @@ import { SYSTEM_ACTOR, personActor } from '@/lib/auditActor';
 import { normalizeAuditData } from '@/lib/auditPayload';
 import { createRequest, getEmbeddedSignUrl, getRequestStatus } from '@/lib/membership/contract/zohoClient';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/contract/zohoClient', () => ({
@@ -41,7 +42,7 @@ async function makePerson(role: string, data: { householdId?: number; isHousehol
 /** A household whose lead has an open signing request, closed by a board member from outside it. */
 async function closedApplication(data: Record<string, unknown> = {}) {
     const household = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const lead = await makePerson('lead', { householdId: household.id, isHouseholdLead: true });
     const requestId = `zoho-${crypto.randomUUID()}`;
     const process = await prisma.orgMembershipProcess.create({
@@ -63,7 +64,7 @@ async function closedApplication(data: Record<string, unknown> = {}) {
 /** Like closedApplication, but left open: the board's denial is what closes it. */
 async function openApplication(data: Record<string, unknown> = {}) {
     const household = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const lead = await makePerson('lead', { householdId: household.id, isHouseholdLead: true });
     const requestId = `zoho-${crypto.randomUUID()}`;
     const process = await prisma.orgMembershipProcess.create({

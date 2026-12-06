@@ -11,6 +11,7 @@
  * The file read is mocked; S3 is not reached.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { adoptAgreementVersion, AgreementAdoptionError, changeAgreementMinimum } from '@/lib/membership/agreementAdoption';
 import { agreementMinimum } from '@/lib/membership/agreementVersions';
 import { listAgreementResign } from '@/lib/membership/agreementResign';
@@ -74,7 +75,7 @@ describe('adopting an agreement version', () => {
         // Household A: signed its renewal at 7; an adult child signed their own at 7.
         const leadA = await person('lead-a', { isHouseholdLead: true });
         leadAId = leadA.id;
-        membershipAId = (await prisma.orgMembership.create({ data: { householdId: leadA.householdId, status: 'ACTIVE' } })).id;
+        membershipAId = (await fixtureClient.orgMembership.create({ data: { householdId: leadA.householdId, status: 'ACTIVE' } })).id;
         await prisma.orgMembershipProcess.create({
             data: { kind: 'RENEWAL', orgMembershipId: membershipAId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
         });
@@ -87,7 +88,7 @@ describe('adopting an agreement version', () => {
 
         // Household B: signed at 7 when it joined, now mid-renewal with a request at 7.
         const leadB = await person('lead-b', { isHouseholdLead: true });
-        membershipBId = (await prisma.orgMembership.create({ data: { householdId: leadB.householdId, status: 'ACTIVE' } })).id;
+        membershipBId = (await fixtureClient.orgMembership.create({ data: { householdId: leadB.householdId, status: 'ACTIVE' } })).id;
         await prisma.orgMembershipProcess.create({
             data: { kind: 'INITIAL', orgMembershipId: membershipBId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date() },
         });
