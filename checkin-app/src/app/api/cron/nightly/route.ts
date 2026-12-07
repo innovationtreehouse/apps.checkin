@@ -54,8 +54,8 @@ async function runReservationSteps(now: Date) {
 
 export const GET = withCron(() => duringNightlyRun(async () => {
     const runStartedAt = new Date();
-    // Each one stays open until the next run departs it, so tonight's email names it.
-    const failedCheckouts: string[] = [];
+    // Lines for tonight's Problems email: failed checkouts and abandoned keyholders.
+    const tonight: string[] = [];
     try {
         // A keyholder's recorded close whose sweep never ran departs people at
         // the keyholder's time, so it runs before this sweep stamps them at now.
@@ -97,8 +97,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         let failed = 0;
         const forceClosed: typeof abandonedVisits = [];
         const stillOpen: typeof abandonedVisits = [];
-        // "Notified" means a SYSTEM_NOTIFY audit row + log line; nothing emails the board.
-        let boardNotified = false;
+        let abandonedKeyholders = 0;
 
         if (close && abandonedVisits.length > 0) {
             const closeId = close.id;
@@ -137,7 +136,8 @@ export const GET = withCron(() => duringNightlyRun(async () => {
                     logger.error(`Failed to check out visit ${visit.id} (person ${visit.personId}):`, err);
                     const detail = `visit ${visit.id}, person ${visit.personId}`;
                     reportTo("attendance")({ lane: "nightly-close", kind: kindOf(err), detail });
-                    failedCheckouts.push(`Nightly close could not check out ${detail}; it stays open until the next run`);
+                    // It stays open until the next run departs it.
+                    tonight.push(`Nightly close could not check out ${detail}; it stays open until the next run`);
                 }
             }
             // After every per-visit transaction commits: the checkout's own
@@ -145,25 +145,28 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             // could refill the cache from the still-open rows.
             invalidateAttendanceCache();
 
-            // Every visit the sweep closed is a missed badge-out the board should see.
-            // An abandoned keyholder means the facility was left open, so it is
-            // reported even when its own checkout failed — but not when someone
-            // else departed the visit before the sweep took the lock. The flag alone
-            // is not authority: only those the shared keyholder filter keeps are named.
+            // Every visit the sweep closed is a missed badge-out, recorded in the
+            // SYSTEM_NOTIFY audit row. An abandoned keyholder means the facility may
+            // have been left open, so it also goes in tonight's Problems email, even
+            // when its own checkout failed — but not when someone else departed the
+            // visit before the sweep took the lock. The flag alone is not authority:
+            // only those the shared keyholder filter keeps are named.
             const nameOf = (v: (typeof abandonedVisits)[number]) => v.person.name || v.person.email;
             const flagged = [...forceClosed, ...stillOpen].filter(v => v.person.isKeyholder);
             const liveIds = new Set(flagged.length === 0 ? [] : (await prisma.person.findMany({
                 where: { id: { in: flagged.map(v => v.personId) }, ...LIVE_KEYHOLDER },
                 select: { id: true },
             })).map(p => p.id));
-            const keyholderNames = flagged.filter(v => liveIds.has(v.personId)).map(nameOf).join(', ');
+            const keyholders = flagged.filter(v => liveIds.has(v.personId));
+            abandonedKeyholders = keyholders.length;
+            if (abandonedKeyholders > 0) {
+                const who = keyholders.map(v => `person ${v.personId} (visit ${v.id})`).join(', ');
+                tonight.push(`Nightly close found keyholders still checked in, so the facility may have been left open: ${who}`);
+            }
+            const keyholderNames = keyholders.map(nameOf).join(', ');
             const closedNames = forceClosed.map(nameOf).join(', ');
 
             if (closedNames || keyholderNames) {
-                const boardMembers = await prisma.person.findMany({
-                    where: { isBoardMember: true },
-                    select: { email: true }
-                });
                 const message = `Auto-closed facility at midnight. Force-closed visits: ${closedNames || 'none'}.`
                     + (keyholderNames ? ` Abandoned keyholders: ${keyholderNames}.` : '');
 
@@ -176,9 +179,6 @@ export const GET = withCron(() => duringNightlyRun(async () => {
                         newData: { message } as unknown as never
                     }
                 });
-
-                logger.info(`NOTIFICATION TO BOARD MEMBERS (${boardMembers.map(m => m.email).join(', ')}): ${message}`);
-                boardNotified = true;
             }
         }
 
@@ -263,7 +263,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             failed,
             facilityClose: {
                 checkedOutCount: forceClosed.length,
-                boardNotified
+                abandonedKeyholders
             },
             postEvents: emailResult,
             adultDobPurged,
@@ -274,6 +274,6 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         });
     } finally {
         // The daily Problems email goes out even when a step above throws.
-        await sendProblemsDigest(new Date(), failedCheckouts, runStartedAt);
+        await sendProblemsDigest(new Date(), tonight, runStartedAt);
     }
 }));
