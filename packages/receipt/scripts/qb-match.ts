@@ -1,6 +1,7 @@
 // Operator script: ties each read receipt to the QuickBooks transaction it was booked as, and writes
 // import batches that pass the import route's checks, plus a review list of everything left out.
 // Run by hand: npx tsx packages/receipt/scripts/qb-match.ts --prep <dir> --qb <ground-truth.json> [--max-days N]
+// Dry run, with no QuickBooks call: --qb-csv <report.csv> in place of --qb; it writes the review list and no batches.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -14,6 +15,7 @@ import { MAX_IMPORT_BATCH, type ImportReceiptSchema } from "../src/lib/schemas";
 import { MAX_UPLOAD_BODY_BYTES } from "../src/routes/_shared";
 import { readOcrRecord } from "./ocr-batch";
 import { readManifest, type PrepUnit } from "./prep-files";
+import { readReportCsv, type ReportRow } from "./qb-report-csv";
 
 type ImportRow = z.input<typeof ImportReceiptSchema>;
 
@@ -231,30 +233,120 @@ export function readQbRows(path: string): QbRow[] {
   return parsed.data;
 }
 
+const BATCH_FILE = /^batch-\d+\.json$/;
+
+/** Writes `<prepDir>/review.json` and returns its path. */
+export function writeReview(prepDir: string, review: readonly ReviewItem[]): string {
+  const path = join(prepDir, "review.json");
+  writeFileSync(path, JSON.stringify(review, null, 2));
+  return path;
+}
+
 /** Replaces `<prepDir>/batches/` with the new batches and writes `review.json`. */
 export function writeResult(prepDir: string, result: MatchResult): string {
   const dir = join(prepDir, "batches");
-  if (existsSync(dir)) for (const f of readdirSync(dir).filter((x) => /^batch-\d+\.json$/.test(x))) rmSync(join(dir, f));
+  if (existsSync(dir)) for (const f of readdirSync(dir).filter((x) => BATCH_FILE.test(x))) rmSync(join(dir, f));
   mkdirSync(dir, { recursive: true });
   result.batches.forEach((batch, i) => writeFileSync(join(dir, `batch-${String(i + 1).padStart(3, "0")}.json`), JSON.stringify(batch)));
-  writeFileSync(join(prepDir, "review.json"), JSON.stringify(result.review, null, 2));
+  writeReview(prepDir, result.review);
   return dir;
 }
+
+/** A review reason with its unit ids, counts and error text taken out, so like reasons count together. */
+export function reasonGroup(reason: string): string {
+  if (reason.startsWith("the same purchase as ")) return "the same purchase as another unit of its message";
+  return reason.split(": ")[0].replace(/^\d+ QuickBooks transactions/, "several QuickBooks transactions");
+}
+
+export interface DryRunSummary {
+  matched: number;
+  review: number;
+  reviewByReason: Record<string, number>;
+  transactions: number;
+  unmatchedTransactions: number;
+}
+
+/** Counts a dry run's matches, its review list by reason, and the report rows no receipt matched. */
+export function summarizeDryRun(result: MatchResult, reportRows: readonly QbRow[]): DryRunSummary {
+  const matchedIds = new Set(result.batches.flat().map((r) => r.qbTxnId));
+  const reviewByReason: Record<string, number> = {};
+  for (const r of result.review) {
+    const key = reasonGroup(r.reason);
+    reviewByReason[key] = (reviewByReason[key] ?? 0) + 1;
+  }
+  return {
+    matched: matchedIds.size,
+    review: result.review.length,
+    reviewByReason,
+    transactions: reportRows.length,
+    unmatchedTransactions: reportRows.filter((r) => !matchedIds.has(r.qbId)).length,
+  };
+}
+
+const csvCell = (v: string | number | null | undefined): string => {
+  const s = v === null || v === undefined ? "" : String(v);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+/** One CSV line per matched receipt, beside the report row it matched, for a person to read. */
+export function matchedCsv(result: MatchResult, reportRows: readonly ReportRow[]): string {
+  const byId = new Map(reportRows.map((r) => [r.qbId, r]));
+  const head = ["unitId", "retailer", "receiptDate", "receiptTotal", "reportRow", "date", "type", "num", "name", "memo", "account", "amount"];
+  const lines = result.batches.flat().map((row) => {
+    const r = byId.get(row.qbTxnId);
+    return [row.importSourceId, row.retailer, row.receiptDate, (row.receiptTotalCents / 100).toFixed(2), r?.reportRow, r?.date, r?.type, r?.num, r?.name, r?.memo, r?.account, r?.amount.toFixed(2)].map(csvCell).join(",");
+  });
+  return [head.join(","), ...lines].join("\n") + "\n";
+}
+
+/**
+ * Matches against a QuickBooks report export and writes `review.json` and `dry-run-matched.csv`. It
+ * writes no batches: the report has no QuickBooks transaction ids, so batches need the `--qb` pull.
+ */
+export function dryRunFromReport(prepDir: string, units: readonly PrepUnit[], reportRows: readonly ReportRow[], maxDays: number): { summary: DryRunSummary; reviewPath: string; matchedPath: string } {
+  const result = matchAll(prepDir, units, reportRows, maxDays);
+  const reviewPath = writeReview(prepDir, result.review);
+  const matchedPath = join(prepDir, "dry-run-matched.csv");
+  writeFileSync(matchedPath, matchedCsv(result, reportRows));
+  return { summary: summarizeDryRun(result, reportRows), reviewPath, matchedPath };
+}
+
+const USAGE = "usage: qb-match.ts --prep <dir> (--qb <ground-truth.json> | --qb-csv <report.csv>) [--max-days N]";
 
 async function main(argv: string[]) {
   const { values } = parseArgs({
     args: argv,
-    options: { prep: { type: "string" }, qb: { type: "string" }, "max-days": { type: "string" } },
+    options: { prep: { type: "string" }, qb: { type: "string" }, "qb-csv": { type: "string" }, "max-days": { type: "string" } },
   });
-  if (!values.prep || !values.qb) throw new Error("usage: qb-match.ts --prep <dir> --qb <ground-truth.json> [--max-days N]");
+  const { prep, qb } = values;
+  const csvPath = values["qb-csv"];
+  if (!prep || Boolean(qb) === Boolean(csvPath)) throw new Error(USAGE);
   const maxDays = Number(values["max-days"] ?? 10);
   if (!Number.isInteger(maxDays) || maxDays < 0) throw new Error("--max-days must be a whole number of days");
+  const units = readManifest(prep).units;
 
-  const result = matchAll(values.prep, readManifest(values.prep).units, readQbRows(values.qb), maxDays);
-  const dir = writeResult(values.prep, result);
+  if (csvPath) {
+    const report = readReportCsv(readFileSync(csvPath, "utf-8"));
+    for (const [type, n] of Object.entries(report.dropped).sort()) console.log(`dropped from the report: ${n} ${type}`);
+    const { summary, reviewPath, matchedPath } = dryRunFromReport(prep, units, report.rows, maxDays);
+    console.log(`dry run against ${csvPath}: no QuickBooks calls, no batches written`);
+    console.log(`matched: ${summary.matched} → ${matchedPath}`);
+    console.log(`for review: ${summary.review} → ${reviewPath}`);
+    for (const [reason, n] of Object.entries(summary.reviewByReason).sort((a, b) => b[1] - a[1])) console.log(`  ${n}  ${reason}`);
+    console.log(`transactions left unmatched: ${summary.unmatchedTransactions} of ${summary.transactions}`);
+    if (existsSync(join(prep, "batches")) && readdirSync(join(prep, "batches")).some((f) => BATCH_FILE.test(f))) {
+      console.log(`batches already in ${join(prep, "batches")} are from an earlier --qb run and were left as they were`);
+    }
+    console.log("to build the import batches, pull QuickBooks once and run again with --qb");
+    return;
+  }
+  if (!qb) throw new Error(USAGE);
+
+  const result = matchAll(prep, units, readQbRows(qb), maxDays);
+  const dir = writeResult(prep, result);
   const rows = result.batches.reduce((n, b) => n + b.length, 0);
   console.log(`ready: ${rows} receipts in ${result.batches.length} batches → ${dir}`);
-  console.log(`for review: ${result.review.length} → ${join(values.prep, "review.json")}`);
+  console.log(`for review: ${result.review.length} → ${join(prep, "review.json")}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
