@@ -97,8 +97,7 @@ function rowsFailed(outcome: object): number {
  * that could not read the mailbox counts toward the top-level `failed`, so the cron run records it.
  *
  * Then it hands the receipt outcome emails never tried to the email outbox (sweepOutcomeNotices). Isolated the same
- * way; counts only. A hand-over that fails leaves the notice stuck on the Problems list with Retry and counts toward
- * the top-level `failed`.
+ * way; counts only. A hand-over that fails leaves the notice stuck on the Problems list with Retry.
  *
  * Last, the receipt retention steps: held mail nobody acted on for 90 days is discarded
  * (discardUnclaimedHeldMail), and stored files past their retention date are deleted
@@ -106,10 +105,10 @@ function rowsFailed(outcome: object): number {
  *
  * The Shopify reconcile and the sale sweep run isolated too. The top-level `failed`, which the cron
  * run records, counts only what shows on no Problems item: every step or expense part that crashed,
- * every row a step reports as failed (reconcile orders, receipt sweeps, outcome emails, retention
- * deletes), a catalog catch-up that could not read the catalog's events, and a mailbox that could not
- * be read. A catalog event, provisional or stuck apply that failed is its library's Problems item, so
- * it is not counted again here. Income's reconcile runs in one transaction, so it fails whole or not at all.
+ * every row a step reports as failed (reconcile orders, receipt sweeps, retention deletes), a catalog
+ * catch-up that could not read the catalog's events, and a mailbox that could not be read. A catalog
+ * event, provisional, stuck apply or outcome email that failed is its library's Problems item, so it is
+ * not counted again here. Income's reconcile runs in one transaction, so it fails whole or not at all.
  */
 export const GET = withCron(async () => {
     const result = await isolated("shopify", "Shopify reconcile", runReconcile);
@@ -130,7 +129,7 @@ export const GET = withCron(async () => {
     const expenseParts = "intake" in expense ? [expense.intake, expense.catalogEvents] : [];
     const catalogCatchUps = [inventoryEvents, workflowEvents, ...("catalogEvents" in expense ? [expense.catalogEvents] : [])];
     const failed = [...steps, ...expenseParts].filter(crashed).length
-        + [result, receipt, receiptStuck, receiptOutcomes, receiptHeldDiscard, receiptRetention].reduce((sum, step) => sum + rowsFailed(step), 0)
+        + [result, receipt, receiptStuck, receiptHeldDiscard, receiptRetention].reduce((sum, step) => sum + rowsFailed(step), 0)
         + catalogCatchUps.filter((step) => "unreadable" in step && step.unreadable).length
         + (receiptMail.status === "listing_failed" ? 1 : 0);
     const reconciled = "configured" in result ? result : { reconcile: result };

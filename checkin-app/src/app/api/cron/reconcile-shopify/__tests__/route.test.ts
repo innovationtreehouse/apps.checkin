@@ -295,13 +295,12 @@ describe('GET /api/cron/reconcile-shopify — expense catch-up step', () => {
         expect(prisma.cronRunLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ success: true, error: '1 item(s) failed' }) });
     });
 
-    it('records the cron run as failed for outcome email failures', async () => {
+    it('leaves outcome emails the hand-over could not hand over to the Problems list', async () => {
         jest.mocked(sweepOutcomeNotices).mockResolvedValue({ ...RECEIPT_OUTCOMES, failed: 3 });
 
         const body = await (await GET(req())).json();
 
-        expect(body).toMatchObject({ success: true, failed: 3 });
-        expect(prisma.cronRunLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ success: true, error: '3 item(s) failed' }) });
+        expect(body).toMatchObject({ success: true, failed: 0 });
     });
 
     it('records the cron run as failed for mail items and files the retention steps could not handle', async () => {
