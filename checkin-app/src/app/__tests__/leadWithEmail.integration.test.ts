@@ -83,7 +83,7 @@ afterAll(async () => {
     await prisma.household.deleteMany({ where: { id: { in: households } } });
 });
 
-describe('the Board clearing a lead\'s email', () => {
+describe('the Board clearing a lead\'s email (HOUSEHOLD.8-d13, HOUSEHOLD.3-d10)', () => {
     const put = (id: number, body: unknown) => boardEdit(json(`http://localhost/api/membership-ops/people/${id}`, 'PUT', body), idParams(id));
 
     it('is refused for the only lead with an email', async () => {
@@ -112,7 +112,7 @@ describe('the Board clearing a lead\'s email', () => {
     });
 });
 
-describe('a household edit clearing a lead\'s email', () => {
+describe('a household edit clearing a lead\'s email (HOUSEHOLD.8-d13, HOUSEHOLD.3-d9)', () => {
     const patch = (body: unknown) => memberEdit(json('http://localhost/api/household/member', 'PATCH', body), { params: Promise.resolve({}) });
 
     it('is refused for the only lead with an email', async () => {
@@ -132,7 +132,7 @@ describe('a household edit clearing a lead\'s email', () => {
     });
 });
 
-describe('demoting a lead', () => {
+describe('demoting a lead (HOUSEHOLD.3-d8)', () => {
     it('is refused for the only lead with an email', async () => {
         const { reachable, unreachable } = await oneReachableLead();
         signedInAs(unreachable.id);
@@ -150,7 +150,7 @@ describe('demoting a lead', () => {
     });
 });
 
-describe('the Board moving a lead out', () => {
+describe('the Board moving a lead out (HOUSEHOLD.3-d8)', () => {
     it('is refused for the only lead with an email', async () => {
         const { reachable } = await oneReachableLead();
         asBoard();
@@ -161,7 +161,7 @@ describe('the Board moving a lead out', () => {
     });
 });
 
-describe('a merge', () => {
+describe('a merge (HOUSEHOLD.8-d13)', () => {
     const board = () => ({ id: boardId, isSysadmin: false, isBoardMember: true }) as AuthenticatedUser;
 
     it('is refused when the household\'s only lead with an email takes an email-less identity', async () => {
@@ -172,7 +172,7 @@ describe('a merge', () => {
     });
 });
 
-describe('answering no to the household question', () => {
+describe('answering no to the household question (HOUSEHOLD.8-d13)', () => {
     it('is refused for the only lead with an email', async () => {
         const householdId = await household();
         await person(householdId, { isHouseholdLead: true, email: null });
@@ -185,7 +185,7 @@ describe('answering no to the household question', () => {
     });
 });
 
-describe('an archived household', () => {
+describe('an archived household (HOUSEHOLD.3-d11)', () => {
     it('is left alone when its only lead with an email loses it', async () => {
         const { householdId, reachable } = await oneReachableLead();
         await prisma.household.update({ where: { id: householdId }, data: { archivedAt: new Date() } });
@@ -194,7 +194,7 @@ describe('an archived household', () => {
     });
 });
 
-describe('starting the next run', () => {
+describe('starting the next run (EMAIL.9-d10)', () => {
     it('refuses to copy a leader with no email', async () => {
         const leader = await person(await household(), { email: null });
         const previous = await prisma.program.create({

@@ -22,7 +22,7 @@ function db(leads: { id: number; email: string | null }[], target?: { isHousehol
     return { person } as unknown as DbClient & TxClient & { person: typeof person };
 }
 
-describe("leavesNoLeadWithEmail", () => {
+describe("leavesNoLeadWithEmail (HOUSEHOLD.3-d8, HOUSEHOLD.3-d10, HOUSEHOLD.8-d13)", () => {
     it.each([
         ["clearing the only lead email", [{ id: 1, email: "a@x.org" }, { id: 2, email: null }], 1, { email: null }, true],
         ["blanking it to whitespace", [{ id: 1, email: "a@x.org" }], 1, { email: "  " }, true],
@@ -37,7 +37,7 @@ describe("leavesNoLeadWithEmail", () => {
     });
 });
 
-describe("removeHouseholdLead", () => {
+describe("removeHouseholdLead (HOUSEHOLD.3-d8)", () => {
     it("refuses to demote the only lead with an email", async () => {
         const client = db([{ id: 1, email: "a@x.org" }, { id: 2, email: null }], { isHouseholdLead: true });
 

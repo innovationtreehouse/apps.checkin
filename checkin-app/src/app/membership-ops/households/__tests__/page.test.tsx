@@ -333,7 +333,7 @@ describe("membership-ops/households page", () => {
     expect(screen.getAllByText("✉ Broken email")).toHaveLength(1);
   });
 
-  it("flags a member household none of whose leads has an email", async () => {
+  it("flags a member household none of whose leads has an email (HOUSEHOLD.3-d12, HOUSEHOLD.6-d4)", async () => {
     setSession({ id: 1, isSysadmin: true });
     const lead = (id: number, email: string | null) => ({ id, name: `Lead ${id}`, email, isBoardMember: false, isHouseholdLead: true });
     mockFetchJson({
