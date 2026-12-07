@@ -355,7 +355,7 @@ async function settle(
                 reason: `application #${processId} paid (${opts.via}) with background check cleared`,
             });
             if (!converged.applied) return { outcome: "denied" as const, householdId: membership.householdId };
-            await stampMemberSinceOnJoin(tx, process.orgMembershipId, converged, process.createdAt);
+            await stampMemberSinceOnJoin(tx, process.orgMembershipId, converged, process, actor);
         }
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere("PENDING_PAYMENT"), paidAt: null, ...(closesRequest ? { isPaymentPlanRequested: true } : {}) },

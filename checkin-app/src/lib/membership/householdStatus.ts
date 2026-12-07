@@ -17,6 +17,7 @@
  * and the writers take the client as a parameter.
  */
 import type { OrgMembershipStatus } from "@/generated/prisma/client";
+import { recordAudit, type AuditActor } from "@/lib/auditActor";
 import { withTx, type DbClient, type TxClient } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import type { Expect, Equal } from "@/lib/lifecycle";
@@ -75,14 +76,36 @@ export async function ensureHouseholdMembership(client: DbClient, householdId: n
 }
 
 /**
- * After a `converge`: on a household's first activation (from NONE), memberSince becomes
- * the org's day the joining application was started, the date the household recognizes.
- * A renewal, or a REVOKED household returning, keeps the date it has.
+ * After a `converge`: on a household's first activation, memberSince becomes the org's day
+ * the joining application was started, the date the household recognizes. A household that
+ * was active before keeps its date: a renewal, a REVOKED household returning, and a denied
+ * member restored to NONE, whose earlier application stays ACTIVE.
  */
-export async function stampMemberSinceOnJoin(tx: TxClient, orgMembershipId: number, converged: Applied<HouseholdStatus>, applicationCreatedAt: Date): Promise<void> {
+export async function stampMemberSinceOnJoin(
+    tx: TxClient,
+    orgMembershipId: number,
+    converged: Applied<HouseholdStatus>,
+    application: { id: number; createdAt: Date },
+    actor: AuditActor,
+): Promise<void> {
     if (!converged.applied || converged.from !== "NONE") return;
+    const wasActive = await tx.orgMembershipProcess.findFirst({
+        where: { orgMembershipId, id: { not: application.id }, status: "ACTIVE" },
+        select: { id: true },
+    });
+    if (wasActive) return;
     const { orgToday } = await import("@/lib/appSettings");
-    await tx.orgMembership.update({ where: { id: orgMembershipId }, data: { memberSince: await orgToday(applicationCreatedAt, tx) } });
+    const memberSince = await orgToday(application.createdAt, tx);
+    const { memberSince: old } = await tx.orgMembership.findUniqueOrThrow({ where: { id: orgMembershipId }, select: { memberSince: true } });
+    if (old.getTime() === memberSince.getTime()) return;
+    await tx.orgMembership.update({ where: { id: orgMembershipId }, data: { memberSince } });
+    await recordAudit(tx, actor, {
+        action: "EDIT",
+        tableName: "OrgMembership",
+        affectedEntityId: orgMembershipId,
+        oldData: { memberSince: old },
+        newData: { memberSince, reason: `joining application #${application.id} activated` },
+    });
 }
 
 /**

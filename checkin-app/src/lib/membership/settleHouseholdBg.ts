@@ -305,7 +305,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     if (!count) return { steps };
     if (to === "ACTIVE") {
         const converged = await apply(tx, HOUSEHOLD, orgMembershipId, "converge", { actor: ACTOR, reason: "background check settled on a paid application" });
-        await stampMemberSinceOnJoin(tx, orgMembershipId, converged, process.createdAt);
+        await stampMemberSinceOnJoin(tx, orgMembershipId, converged, process, ACTOR);
         if (process.shopifyOrderId) await resolvePaidWhileBlocked(tx, processId, process.shopifyOrderId);
         // A joining application's activation makes the household a member again, which takes back a "won't renew" note.
         if (process.kind === "INITIAL") await clearNotRenewingInTx(tx, orgMembershipId, ACTOR, `joining application #${processId} activated`);
