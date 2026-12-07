@@ -514,6 +514,25 @@ describe('the submitter view', () => {
     });
 });
 
+describe("why a receipt's outcome email is stuck, on its single-receipt read", () => {
+    const DETAIL = 'GET /api/receipts/[id]';
+    const views = new Map(getRoute(DETAIL)!.orderedView);
+    const notice = { failureReason: 'Not handed to the email outbox: connection refused' };
+
+    it('is returned by the detail route', () => {
+        expect(getRoute(DETAIL)?.returns).toContain('ReceiptOutcomeNoticeView');
+    });
+
+    it.each(['isFinance', 'isBoardMember'] as const)('reaches the %s view', role => {
+        expect(stripValue('ReceiptOutcomeNoticeView', notice, views.get(role)!, { selfId: 7 } as CallerContext)).toEqual(notice);
+    });
+
+    it('is stripped from the uploader: the notice binds no their_own', () => {
+        expect(scopesHeld('ReceiptOutcomeNoticeView', { uploadedByUserId: 7 }, { selfId: 7 } as CallerContext).has('their_own')).toBe(false);
+        expect(stripValue('ReceiptOutcomeNoticeView', { ...notice, uploadedByUserId: 7 }, views.get('authenticated')!, { selfId: 7 } as CallerContext)).toEqual({});
+    });
+});
+
 describe('receipt file routes', () => {
     const BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
     const RECEIPT_FILE = 'GET /api/receipts/[id]/file';
