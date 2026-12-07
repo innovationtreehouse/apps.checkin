@@ -9,6 +9,7 @@ import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { ensureHouseholdMembership, type HouseholdStatus } from "@/lib/membership/householdStatus";
 import { householdApplicationOpenOrBlockedWhere, createRenewalProcess, liveMembershipYear } from "@/lib/membership/renewal";
 import { orgToday } from "@/lib/appSettings";
+import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from "@/lib/household/leads";
 import { membershipYearLabel, NO_MEMBERSHIP_YEAR_REFUSAL } from "@/lib/programYear";
 
 /**
@@ -30,6 +31,7 @@ import { membershipYearLabel, NO_MEMBERSHIP_YEAR_REFUSAL } from "@/lib/programYe
  *   household gets an INITIAL at INTAKE.
  * - A BLOCKED application: refused. Only a board reset or override moves it on.
  * - DENIED: refused.
+ * - No lead of the household has an email on file: refused.
  * - No membership-year boundary set: opening is refused, since an application
  *   never opens without its year.
  */
@@ -71,6 +73,7 @@ export async function grantMembership(
     acknowledgeYearMismatch = false,
 ): Promise<GrantResult> {
     await refuseGrantIfDenied(householdId);
+    if (!(await hasLeadWithEmail(prisma, householdId))) throw new PaymentError("wrong_phase", GRANT_NEEDS_LEAD_EMAIL);
     const membership = await ensureHouseholdMembership(prisma, householdId);
 
     const existing = await prisma.orgMembershipProcess.findFirst({

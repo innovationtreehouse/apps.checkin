@@ -14,7 +14,7 @@ import { PUT as boardMove } from '@/app/api/membership-ops/people/[id]/household
 import { POST as answerQuestion } from '@/app/api/profile/household-question/route';
 import { prepareMerge } from '@/lib/person/merge/execute';
 import { startNextRun } from '@/lib/programs/nextRun';
-import { LEAD_WITH_EMAIL_REQUIRED } from '@/lib/household/leads';
+import { GRANT_NEEDS_LEAD_EMAIL, LEAD_WITH_EMAIL_REQUIRED } from '@/lib/household/leads';
 import { LEADER_NEEDS_EMAIL } from '@/lib/programs/leaderEligibility';
 import type { AuthenticatedUser } from '@/types/auth';
 import type { NextRequest } from 'next/server';
@@ -182,6 +182,16 @@ describe('answering no to the household question (HOUSEHOLD.8-d13)', () => {
         const res = await answerQuestion(json('http://localhost/api/profile/household-question', 'POST', { join: false }));
         expect(res.status).toBe(409);
         expect(await storedEmail(added.id)).toBe(added.email);
+    });
+});
+
+describe('granting membership (HOUSEHOLD.3-d13, HOUSEHOLD.6-d4)', () => {
+    it('is refused while no lead has an email, a name-only household included', async () => {
+        const householdId = await household();
+        await person(householdId, { isHouseholdLead: true, email: null });
+        const { grantMembership } = await import('@/lib/membership/grant');
+        await expect(grantMembership(householdId, { actorId: boardId, reason: 'Comp' }, 2099)).rejects.toThrow(GRANT_NEEDS_LEAD_EMAIL);
+        expect(await prisma.orgMembership.count({ where: { householdId } })).toBe(0);
     });
 });
 

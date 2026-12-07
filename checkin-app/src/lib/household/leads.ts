@@ -269,6 +269,14 @@ export async function leavesNoLeadWithEmail(
         : after.isLead !== false && hasEmail(after.email === undefined ? l.email : after.email));
 }
 
+export const GRANT_NEEDS_LEAD_EMAIL = "A lead of this household needs an email on file before membership can be granted. Add one first.";
+
+/** Whether any lead of the household has an email on file. */
+export async function hasLeadWithEmail(db: DbClient, householdId: number): Promise<boolean> {
+    const leads = await db.person.findMany({ where: householdLeadsWhere(householdId), select: { email: true } });
+    return leads.some((l) => hasEmail(l.email));
+}
+
 /** Throws {@link HouseholdLeadEmailError} when {@link leavesNoLeadWithEmail}. */
 export async function refuseLeavingNoLeadWithEmail(db: DbClient, householdId: number, personId: number, after: { email?: unknown; isLead?: boolean }): Promise<void> {
     if (await leavesNoLeadWithEmail(db, householdId, personId, after)) throw new HouseholdLeadEmailError();

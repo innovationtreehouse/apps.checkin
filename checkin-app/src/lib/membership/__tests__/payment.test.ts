@@ -17,6 +17,7 @@ import { logBackendError } from '@/lib/logger';
 import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import { openPersonAgreementForNewMember } from '@/lib/membership/personAgreementTriggers';
 import { householdHasDisputedCheck } from '@/lib/membership/checkStanding';
+import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from '@/lib/household/leads';
 import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
 import { apply } from '@/lib/lifecycle/machine';
 
@@ -45,6 +46,7 @@ jest.mock('@/lib/membership/personAgreementTriggers', () => ({ openPersonAgreeme
 jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([71]) }));
 jest.mock('@/lib/emailOutbox', () => ({ enqueueToHouseholdLeads: jest.fn().mockResolvedValue([81, 82]), deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
+jest.mock('@/lib/household/leads', () => ({ ...jest.requireActual('@/lib/household/leads'), hasLeadWithEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/checkStanding', () => ({ householdHasDisputedCheck: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/membership/householdStatus', () => ({
@@ -83,6 +85,7 @@ beforeEach(() => {
     prisma.orgMembershipProcess.findFirst.mockResolvedValue({ id: 1 });
     hasHouseholdConflict.mockResolvedValue(false);
     jest.mocked(householdHasDisputedCheck).mockResolvedValue(false);
+    jest.mocked(hasLeadWithEmail).mockResolvedValue(true);
 });
 
 it('holds a cleared payment unactivated, unstamped, when someone in the household is disputed, then settles the household', async () => {
@@ -503,6 +506,14 @@ describe('certifyPaymentPlan checks under the row lock', () => {
             expect.stringMatching(/FROM "OrgMembership" WHERE id = \? FOR UPDATE/),
             expect.stringMatching(/FROM "OrgMembershipProcess" WHERE id = \? FOR UPDATE/),
         ]);
+    });
+
+    it('refuses a household with no lead who has an email (HOUSEHOLD.3-d13)', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, orgMembership: { householdId: 3 } });
+        jest.mocked(hasLeadWithEmail).mockResolvedValue(false);
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 })).rejects.toMatchObject({ code: 'wrong_phase', message: GRANT_NEEDS_LEAD_EMAIL });
+        expect(hasLeadWithEmail).toHaveBeenCalledWith(prisma, 3);
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
     });
 
     it('refuses a DENIED household', async () => {
