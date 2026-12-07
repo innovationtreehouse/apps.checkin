@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { OcrData, OcrProvider, OcrResult } from "../../contract";
+import type { OcrData, OcrResult } from "../../contract";
 import { checkImportBatch } from "../../lib/importBatch";
 import { messageIdOf, messagesOf, splitMbox, stableIdOf } from "../../../scripts/mbox-split";
 import { bodyHasContent, prepMailDir, prepMessage, repeatedImages, sniffType, type PrepUnit } from "../../../scripts/prep-files";
+import type { ReadReceiptFile } from "../../../scripts/claude-ocr";
 import { ocrPathOf, readOcrRecord, runOcrBatch } from "../../../scripts/ocr-batch";
 import { candidatesFor, dryRunFromReport, indexByTotal, matchAll, packBatches, reasonGroup, reconciles, readQbRows, unreadyReason, writeResult } from "../../../scripts/qb-match";
 import { KEPT_REPORT_TYPES, parseCsv, parseReportAmount, parseReportDate, readReportCsv } from "../../../scripts/qb-report-csv";
@@ -182,19 +183,19 @@ describe("ocr-batch", () => {
       { success: false, kind: "data", error: "no line items were found" },
       { success: false, kind: "system", error: "the reading service did not answer" },
     ];
-    const extract = vi.fn<OcrProvider["extract"]>(async () => answers.shift() ?? { success: true, data: reading() });
-    const first = await runOcrBatch(dir, units, { extract });
+    const read = vi.fn<ReadReceiptFile>(async () => answers.shift() ?? { success: true, data: reading() });
+    const first = await runOcrBatch(dir, units, read);
     expect(first).toEqual({ read: 1, failed: 1, cached: 0, stoppedBy: "c:1: the reading service did not answer" });
     expect(readOcrRecord(dir, "a:1")?.result.success).toBe(true);
     expect(readOcrRecord(dir, "b:1")?.result.success).toBe(false);
     expect(existsSync(ocrPathOf(dir, "c:1"))).toBe(false);
-    expect(extract).toHaveBeenCalledWith(PNG, "image/png");
+    expect(read).toHaveBeenCalledWith(join(dir, units[0].path));
 
-    const second = await runOcrBatch(dir, units, { extract });
+    const second = await runOcrBatch(dir, units, read);
     expect(second).toEqual({ read: 2, failed: 0, cached: 2 });
-    expect(extract).toHaveBeenCalledTimes(5);
+    expect(read).toHaveBeenCalledTimes(5);
 
-    expect((await runOcrBatch(dir, units.slice(0, 1), { extract }, { force: true })).read).toBe(1);
+    expect((await runOcrBatch(dir, units.slice(0, 1), read, { force: true })).read).toBe(1);
   });
 });
 
