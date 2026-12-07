@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import { ServiceError } from "@checkin/component-kit";
+import { leaderEmailRefusal } from "@/lib/programs/leaderEligibility";
 import { dollarsToCentsOrNull } from "@checkin/money";
 import { orgToday } from "@/lib/appSettings";
 import { personActor, recordAudit } from "@/lib/auditActor";
@@ -74,7 +75,9 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
 
     // Nobody hands themself or their household a place on the staff, the copy included.
     const leader = previous.leadMentorId === null ? null
-        : await prisma.person.findUnique({ where: { id: previous.leadMentorId }, select: { id: true, householdId: true } });
+        : await prisma.person.findUnique({ where: { id: previous.leadMentorId }, select: { id: true, householdId: true, email: true } });
+    const leaderNoEmail = leader && leaderEmailRefusal(leader);
+    if (leaderNoEmail) throw new ServiceError(400, leaderNoEmail);
     const granted = [
         ...(leader ? [{ personId: leader.id, householdId: leader.householdId, table: "Program" as const }] : []),
         ...administrators.map((a) => ({ personId: a.personId, householdId: a.person.householdId, table: "ProgramAdministrator" as const })),

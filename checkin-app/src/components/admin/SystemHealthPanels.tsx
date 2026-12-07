@@ -646,3 +646,33 @@ export function BadgeScanChart() {
     </Card>
   );
 }
+
+/** How many member households have no lead with an email, and unfinished programs a leader with none. */
+export function LeadEmailBox() {
+  const { data, error, reload } = useLoad<{ leadEmail?: { households: number; programs: number } }>("/api/system-status/health");
+  const counts = data?.leadEmail;
+  const row = (label: string, n: number) => (
+    <List.Item>
+      <Group justify="space-between">
+        <span>{label}</span>
+        <Text c={n === 0 ? "green" : "red"} fw={700}>{n}</Text>
+      </Group>
+    </List.Item>
+  );
+
+  return (
+    <Card withBorder radius="md" padding="lg">
+      <Title order={4} mb="md">Leads without an email</Title>
+      {error ? (
+        <LoadError what="lead email counts" message={error} onRetry={reload} />
+      ) : !counts ? (
+        <Text c="dimmed">Counting…</Text>
+      ) : (
+        <List spacing="xs" listStyleType="none">
+          {row("Member households with no lead who has an email", counts.households)}
+          {row("Unfinished programs whose leader has no email", counts.programs)}
+        </List>
+      )}
+    </Card>
+  );
+}

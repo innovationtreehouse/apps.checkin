@@ -4,7 +4,7 @@ import { withAuth } from "@/lib/auth";
 import { logBackendError, logger } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
-import { addHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadMismatchError, HouseholdLeadYouthError, removeHouseholdLead } from "@/lib/household/leads";
+import { addHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadEmailError, HouseholdLeadLimitError, HouseholdLeadMismatchError, HouseholdLeadYouthError, removeHouseholdLead } from "@/lib/household/leads";
 import type { DbClient } from "@/lib/db-client";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { lockBoardRoles } from "@/lib/roles";
@@ -135,6 +135,7 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
             if (participant.householdId !== targetHouseholdId) {
                 const demoted = await removeHouseholdLead(tx, participant.householdId, personId);
                 if (!demoted.removed && demoted.reason === "last_lead") throw new LastLeadMoveError();
+                if (!demoted.removed && demoted.reason === "last_lead_with_email") throw new HouseholdLeadEmailError();
                 leadCleared = demoted.removed;
             }
 
@@ -189,6 +190,7 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
         if (error instanceof LastLeadMoveError) {
             return apiError("This person is the household's only lead. Make someone else a lead first, then move them.", 409);
         }
+        if (error instanceof HouseholdLeadEmailError) return apiError(error.message, error.status);
         if (error instanceof StaleSourceHouseholdError || error instanceof HouseholdLeadMismatchError) {
             return apiError("This person was moved to another household while you were working. Reload and try again.", 409);
         }

@@ -8,10 +8,11 @@ import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { personActor } from "@/lib/auditActor";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { isYouth } from "@/lib/time";
-import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { lockHouseholdRows, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { leadsUnfinishedProgram } from "@/lib/programs/leaderEligibility";
+import { leavesNoLeadWithEmail } from "@/lib/household/leads";
 
-export type JoinRefusal = "not_pending" | "youth" | "denied" | "leads_program";
+export type JoinRefusal = "not_pending" | "youth" | "denied" | "leads_program" | "lead_email";
 
 export class JoinQuestionError extends Error {
     constructor(public readonly refusal: JoinRefusal) {
@@ -100,8 +101,10 @@ export async function answerHouseholdQuestion(personId: number, join: boolean): 
             return;
         }
 
-        // A no takes the address off this record, and a sitting program leader keeps one.
+        // A no takes the address off this record; a sitting program leader, and a household's only lead with an email, keep one.
         if (await leadsUnfinishedProgram(tx, [personId])) throw new JoinQuestionError("leads_program");
+        await lockHouseholdRows(tx, [person.householdId]);
+        if (await leavesNoLeadWithEmail(tx, person.householdId, personId, { email: null })) throw new JoinQuestionError("lead_email");
         const account = await tx.account.findFirst({ where: { userId: personId }, select: { id_token: true } });
         // Cleared first: Person.email is unique and the new person takes it.
         await close({ email: null, emailVerified: null, googleId: null, image: null });

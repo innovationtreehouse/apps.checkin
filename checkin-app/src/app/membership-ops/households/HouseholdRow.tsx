@@ -52,6 +52,9 @@ export function HouseholdRow({
   const ownHouseholdConflict = sharesHousehold(meHouseholdId, household.id);
   const ownHouseholdTitle = "You can't change your own household's membership — someone outside your household must.";
   const hasBrokenEmail = household.householdMembers?.some((p) => p.emailUndeliverableAt) ?? false;
+  // A member household whose leads all lack an email: no household notice reaches it.
+  const leads = household.householdMembers?.filter((p) => p.isHouseholdLead) ?? [];
+  const noLeadWithEmail = !!household.orgMembership && leads.length > 0 && !leads.some((p) => p.email?.trim());
   // Staff households aren't program families: block adding participants and
   // granting membership. Revoke stays allowed.
   const isStaffHousehold = household.householdMembers?.some((p) => isOrgAccount({ email: p.email })) ?? false;
@@ -81,6 +84,13 @@ export function HouseholdRow({
             <Tooltip label="A household member's email is undeliverable — update their address">
               <Badge color="red" variant="filled" size="sm" style={{ cursor: "default" }}>
                 ✉ Broken email
+              </Badge>
+            </Tooltip>
+          )}
+          {noLeadWithEmail && (
+            <Tooltip label="No lead of this household has an email — add one to a lead">
+              <Badge color="orange" variant="filled" size="sm" style={{ cursor: "default" }}>
+                ✉ No lead with email
               </Badge>
             </Tooltip>
           )}
