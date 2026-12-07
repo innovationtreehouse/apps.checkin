@@ -221,6 +221,9 @@ export type Authorize =
     // A lead of the household whose membership application (OrgMembershipProcess)
     // id is the named field of the JSON request body. No sysadmin or board admit.
     | { householdLeadOnly: { application: { body: string } } }
+    // 'program-reservation-staff' on program params.id and also on the program
+    // whose id is the named field of the JSON request body.
+    | { programReservationStaff: { andProgram: { body: string } } }
     | 'kiosk'
     // A scheduled job holding the named machine secret (CRON_SECRET_ENV). Only
     // `Authorization: Bearer <secret>` admits; a session never does.
@@ -238,7 +241,10 @@ export type CronSecretName = keyof typeof CRON_SECRET_ENV;
 
 /** The JSON body field a gate reads its target id from, or null when the gate reads no body. */
 export function authorizeBodyField(authorize: Authorize): string | null {
-    return typeof authorize === 'object' && 'householdLeadOnly' in authorize ? authorize.householdLeadOnly.application.body : null;
+    if (typeof authorize !== 'object') return null;
+    if ('householdLeadOnly' in authorize) return authorize.householdLeadOnly.application.body;
+    if ('programReservationStaff' in authorize) return authorize.programReservationStaff.andProgram.body;
+    return null;
 }
 
 /**
@@ -428,7 +434,9 @@ function roleNeeds(role: Role): Partial<CtxNeeds> {
 
 function authorizeNeeds(authorize: Authorize): Partial<CtxNeeds> {
     // anyRole reads session flags; cronSecret reads a header; householdLeadOnly reads the database.
-    if (typeof authorize !== 'string') return {};
+    if (typeof authorize !== 'string') {
+        return 'programReservationStaff' in authorize ? { programs: true, administeredPrograms: true } : {};
+    }
     switch (authorize) {
         case 'public':
         case 'authenticated':
