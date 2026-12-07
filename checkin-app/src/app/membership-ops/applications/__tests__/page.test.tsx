@@ -420,10 +420,11 @@ describe("AdminMembershipPage", () => {
     });
 
     it("shows a household application waiting on its check review", async () => {
-        mockFetchJson({ "/api/membership-ops/applications": { processes: rows } });
+        const leadReview = { ...reviewRow, attestations: [], subjectPerson: { id: 1, name: "Lead One", householdId: 2 } };
+        mockFetchJson({ "/api/membership-ops/applications": { processes: [...rows, leadReview] } });
         renderPage();
-        await screen.findByText("Payment Family");
-        expect(screen.getByText(/waiting on the household's check review/)).toBeInTheDocument();
+        await screen.findAllByText("Payment Family");
+        expect(screen.getAllByText(/waiting on Lead One's review/).length).toBeGreaterThan(0);
     });
 
     describe("cross-links between a household application and its check review", () => {
@@ -445,7 +446,6 @@ describe("AdminMembershipPage", () => {
                 "Background check — waiting on Person 1's review, #7 (1 of 2 approvals).",
             );
             expect(lineOf(screen.getByRole("link", { name: "#1" }))).toHaveTextContent("For: New membership, Awaiting Family, #1");
-            expect(screen.queryByText(/waiting on the household's check review/)).not.toBeInTheDocument();
         });
 
         it("says an unnamed review waits for a reviewer to name the person", async () => {
