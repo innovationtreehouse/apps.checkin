@@ -16,7 +16,6 @@ import { useOrgTime } from "@/components/TimezoneProvider";
 import { NOT_RENEWING, processLabel, statusLabel, type ProcessRow } from "./applicationRows";
 import { ApplicationCard, applicationAnchor, type ApplicationActions } from "./ApplicationCard";
 import { ApplicationsLegend } from "./ApplicationsLegend";
-import { SettleWaitingButton } from "./SettleWaitingButton";
 import { CertifyDialog } from "./CertifyDialog";
 import { RefundDialog } from "./RefundDialog";
 import { MembershipProductChips } from "@/components/membership/MembershipProductChips";
@@ -176,8 +175,6 @@ function ApplicationsBoard() {
         or to mark a lead&apos;s background check started. (The contract is also confirmed
         automatically once the Zoho webhook is configured.)
       </Text>
-
-      <SettleWaitingButton shown={!!me?.isBoardMember && !showArchived} reload={reload} />
 
       <Switch
         label="Show closed applications"
