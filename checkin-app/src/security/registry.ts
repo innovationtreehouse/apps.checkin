@@ -504,24 +504,9 @@ defineRoute({
     ],
 });
 
-// Board runs the waiting-application settle sweep once: every household
-// application waiting on its background check is settled, as the bg-settle cron
-// does. Board-only, as refund here and review-override's withAuth gate: settling
-// moves membership state. The bag is { ApplicationSettleCounts }, three counts,
-// sent unwrapped.
-defineRoute({
-    endpoint: 'POST /api/membership-ops/applications/settle-waiting',
-    authorize: { anyRole: ['isBoardMember'] },
-    envelope: null,
-    returns: ['ApplicationSettleCounts'],
-    orderedView: [
-        ['isBoardMember', ['everyones:internal', 'public']],
-    ],
-});
-
 // Board's temporary list of paid joining applications and renewals with no
 // appliesToYear, and the years the Board may set on one. Board only, as refund
-// and settle-waiting here: the year a payment bought is a membership decision.
+// here: the year a payment bought is a membership decision.
 // The bag is { OrgMembershipProcess } with orgMembership (OrgMembership →
 // household Household), plus { MembershipYearVariant } for the years offered.
 // The grant stops at internal: paidAt and shopifyOrderId are internal, the
@@ -1276,16 +1261,6 @@ defineRoute({
 defineRoute({
     endpoint: 'GET /api/cron/qbo-posting',
     authorize: { cronSecret: 'qbo-posting' },
-    envelope: null,
-    orderedView: [],
-});
-
-// Daily household background-check catch-up (opens a check review where one is
-// due, settles applications waiting on their check). It writes membership state,
-// so it answers only to its own secret. Admission gate only: counts, no rows.
-defineRoute({
-    endpoint: 'GET /api/cron/bg-settle',
-    authorize: { cronSecret: 'bg-settle' },
     envelope: null,
     orderedView: [],
 });
