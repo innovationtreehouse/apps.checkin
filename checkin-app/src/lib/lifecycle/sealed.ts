@@ -24,7 +24,7 @@ export type Scalars<N extends ModelName> = Payload<N>["scalars"];
 export type Registry = { readonly [N in ModelName]?: keyof Scalars<N> & string };
 
 /** The machine registry the app's client is sealed by. */
-export type Governed = Record<never, never>;
+export type Governed = { OrgMembership: "status" };
 
 declare const sealed: unique symbol;
 /** What a sealed column accepts outside its machine: nothing a caller can construct. */

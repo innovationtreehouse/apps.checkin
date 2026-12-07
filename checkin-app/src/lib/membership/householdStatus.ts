@@ -1,11 +1,8 @@
 /**
- * OrgMembership.status — the household's status machine, declared once.
- *
- * Same shape as `lifecycle.ts` (the application machine): the states, the
- * transition table, and `fromWhere`. Unlike that module it also owns the ONE
- * runtime writer of the column, `setHouseholdStatus`, plus the ∅→NONE create
- * `ensureHouseholdMembership`. `noRawStatusWrites.test.ts` fails CI on any other
- * status write under src/.
+ * OrgMembership.status — the household's status machine, declared once: its
+ * events, the transition table derived from them, and the ∅→NONE create
+ * `ensureHouseholdMembership`. The engine's `apply` is the one runtime writer of
+ * the column; the sealed client refuses a status write anywhere else.
  *
  * Rules (owner, 2026-10-12):
  *   - only an application converging (paid + check cleared) makes a household ACTIVE;
@@ -19,44 +16,45 @@
  * Client-safe apart from the lazily-imported raise and denial: Prisma is `import type` only,
  * and the writers take the client as a parameter.
  */
-import type { Prisma, OrgMembershipStatus } from "@/generated/prisma/client";
+import type { OrgMembershipStatus } from "@/generated/prisma/client";
 import { withTx, type DbClient, type TxClient } from "@/lib/db-client";
-import type { AuditActor } from "@/lib/auditActor";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { fromStatusWhere, isLegalTransition, type Transition, type Expect, type Equal } from "@/lib/lifecycle";
+import type { Expect, Equal } from "@/lib/lifecycle";
+import { defineMachine, transitionsOf } from "@/lib/lifecycle/machine";
 
 export type HouseholdStatus = "NONE" | "ACTIVE" | "REVOKED" | "DENIED";
 
 /** Type-only enum parity: fails to compile if the schema enum drifts from the union. */
 export type _StatusParity = Expect<Equal<HouseholdStatus, OrgMembershipStatus>>;
 
-export const STATES: readonly HouseholdStatus[] = ["NONE", "ACTIVE", "REVOKED", "DENIED"];
+/** The household machine. Each event's source states are the ones its command accepts. */
+export const HOUSEHOLD = defineMachine({
+    model: "OrgMembership",
+    states: ["NONE", "ACTIVE", "REVOKED", "DENIED"],
+    create: { to: "NONE", actor: "applicant/board/system" },
+    events: {
+        /** A paid application's check clears; an ACTIVE household's renewal stays ACTIVE. */
+        converge: { from: ["NONE", "REVOKED", "ACTIVE"], to: "ACTIVE", actor: "system" },
+        revoke: { from: ["ACTIVE"], to: "REVOKED", actor: "board" },
+        deny: { from: ["NONE", "ACTIVE", "REVOKED"], to: "DENIED", actor: "board" },
+        /** Undeny: DENIED's one exit. */
+        restore: { from: ["DENIED"], to: "NONE", actor: "board" },
+    },
+    secondary: "householdId",
+    onEnter: {
+        // Lazy, so this definition stays importable from pages and the generator CLI.
+        DENIED: async (tx, row, actor) => {
+            const { applyHouseholdDenial } = await import("@/lib/membership/denial");
+            await applyHouseholdDenial(tx, row.householdId, actor);
+        },
+    },
+});
 
-/** The origin pseudo-state: no OrgMembership row yet. */
-export type OriginState = "∅";
-type TState = HouseholdStatus | OriginState;
+export const STATES: readonly HouseholdStatus[] = HOUSEHOLD.states;
 
-const ROUTE = "membership-ops/households/route.ts";
-
-export const TRANSITIONS: readonly Transition<TState>[] = [
-    { from: "∅", to: "NONE", event: "ensureHouseholdMembership", actor: "applicant/board/system", guardSite: "householdStatus.ts insert by householdId skipping duplicates (create only, never sets status)" },
-    { from: "NONE", to: "ACTIVE", event: "application converges (paid + check cleared)", actor: "system", guardSite: "payment.ts settle / settleHouseholdBg.ts settleInTx:setHouseholdStatus from [NONE, REVOKED, ACTIVE] under OrgMembership FOR UPDATE" },
-    { from: "REVOKED", to: "ACTIVE", event: "application converges (paid + check cleared)", actor: "system", guardSite: "payment.ts settle / settleHouseholdBg.ts settleInTx:setHouseholdStatus from [NONE, REVOKED, ACTIVE] under OrgMembership FOR UPDATE" },
-    { from: "ACTIVE", to: "REVOKED", event: "revoke", actor: "board", guardSite: `${ROUTE} setHouseholdStatus from [ACTIVE] + COI` },
-    { from: "NONE", to: "DENIED", event: "deny", actor: "board", guardSite: `${ROUTE} setHouseholdStatus + COI + no board member, probed under the BOARD role lock` },
-    { from: "ACTIVE", to: "DENIED", event: "deny", actor: "board", guardSite: `${ROUTE} setHouseholdStatus + COI + no board member, probed under the BOARD role lock` },
-    { from: "REVOKED", to: "DENIED", event: "deny", actor: "board", guardSite: `${ROUTE} setHouseholdStatus + COI + no board member, probed under the BOARD role lock` },
-    { from: "DENIED", to: "NONE", event: "restore (undeny)", actor: "board", guardSite: `${ROUTE} setHouseholdStatus from [DENIED] + COI` },
-];
+export const TRANSITIONS = transitionsOf(HOUSEHOLD);
 
 export const INITIAL_STATES: readonly HouseholdStatus[] = ["NONE"];
-
-type Where = Prisma.OrgMembershipWhereInput;
-
-/** The CAS `status` clause for one or more from-states. */
-export function fromWhere(from: HouseholdStatus | readonly HouseholdStatus[]): Where {
-    return fromStatusWhere<Where>(typeof from === "string" ? [from] : from);
-}
 
 /**
  * ∅→NONE: the household's membership row, created at NONE if missing. Never changes an
@@ -71,57 +69,6 @@ export async function ensureHouseholdMembership(client: DbClient, householdId: n
         // violation would abort a caller's transaction, leaving it unable to read the winner.
         await db.orgMembership.createMany({ data: { householdId }, skipDuplicates: true });
         return db.orgMembership.findUniqueOrThrow({ where: { householdId }, select: { id: true, status: true } });
-    });
-}
-
-/**
- * The one writer of OrgMembership.status. Moves the row to `to` only if its status
- * is still one of `from` (compare-and-set), writes the audit row in the same
- * transaction (a savepoint when `db` is already a tx), and returns whether it
- * applied. A row already at `to` with `to` listed in `from` is a no-op success (an
- * ACTIVE household's renewal converging). Throws on an edge the table doesn't
- * declare — a programming error, not a race.
- */
-export async function setHouseholdStatus(
-    db: DbClient,
-    membershipId: number,
-    opts: { from: readonly HouseholdStatus[]; to: HouseholdStatus; actor: AuditActor; reason: string },
-): Promise<boolean> {
-    const { from, to, actor, reason } = opts;
-    for (const f of from) {
-        if (f !== to && !isLegalTransition(TRANSITIONS, f, to)) {
-            throw new Error(`Household status ${f} → ${to} is not a declared transition`);
-        }
-    }
-    return withTx(db, async (tx) => {
-        const row = await tx.orgMembership.findUnique({ where: { id: membershipId }, select: { status: true, householdId: true } });
-        if (!row || !from.includes(row.status)) return false;
-        if (row.status === to) return true;
-
-        // CAS on the status just read, so the audit's oldData is exact and a concurrent
-        // write in between (a deny landing before a revoke) makes this one miss.
-        const { count } = await tx.orgMembership.updateMany({
-            where: { id: membershipId, ...fromWhere(row.status) },
-            data: { status: to },
-        });
-        if (count !== 1) return false;
-        await tx.auditLog.create({
-            data: {
-                ...actor,
-                action: "EDIT",
-                tableName: "OrgMembership",
-                affectedEntityId: membershipId,
-                secondaryAffectedEntity: row.householdId,
-                oldData: { status: row.status },
-                newData: { status: to, reason },
-            },
-        });
-        // A denial's trusted-adult revocations and board items commit with it, whichever path denies.
-        if (to === "DENIED") {
-            const { applyHouseholdDenial } = await import("@/lib/membership/denial");
-            await applyHouseholdDenial(tx, row.householdId, actor);
-        }
-        return true;
     });
 }
 

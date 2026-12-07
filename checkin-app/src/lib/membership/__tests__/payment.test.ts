@@ -18,6 +18,7 @@ import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import { openPersonAgreementForNewMember } from '@/lib/membership/personAgreementTriggers';
 import { householdHasDisputedCheck } from '@/lib/membership/checkStanding';
 import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
+import { apply } from '@/lib/lifecycle/machine';
 
 jest.mock('@/lib/prisma', () => {
     const mock = {
@@ -46,9 +47,10 @@ jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().m
 jest.mock('@/lib/membership/checkStanding', () => ({ householdHasDisputedCheck: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/membership/householdStatus', () => ({
-    setHouseholdStatus: jest.fn().mockResolvedValue(true),
+    ...jest.requireActual('@/lib/membership/householdStatus'),
     raiseDeniedHouseholdActivity: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('@/lib/lifecycle/machine', () => ({ ...jest.requireActual('@/lib/lifecycle/machine'), apply: jest.fn() }));
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const prisma = require('@/lib/prisma').default;
@@ -57,10 +59,11 @@ const { notifyBoardPaidReject } = require('@/lib/membership/boardAlerts');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { enqueueToHouseholdLeads: emailHouseholdLeads, deliverOutbox } = require('@/lib/emailOutbox');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { setHouseholdStatus, raiseDeniedHouseholdActivity } = require('@/lib/membership/householdStatus');
+const { HOUSEHOLD, raiseDeniedHouseholdActivity } = require('@/lib/membership/householdStatus');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { hasHouseholdConflict } = require('@/lib/conflictOfInterest');
 
+const householdMove = jest.mocked(apply);
 const PROCESS_ID = 5;
 let household: { householdId: number; status: string };
 const MEMBERSHIP_ID = 9;
@@ -74,7 +77,7 @@ beforeEach(() => {
         Promise.resolve(sql.join('?').includes('FROM "OrgMembership"') ? [household] : []));
     prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
     prisma.orgMembership.updateMany.mockResolvedValue({ count: 0 });
-    setHouseholdStatus.mockResolvedValue(true);
+    householdMove.mockResolvedValue({ applied: true, moved: true, from: 'NONE', to: 'ACTIVE' });
     hasHouseholdConflict.mockResolvedValue(false);
     jest.mocked(householdHasDisputedCheck).mockResolvedValue(false);
 });
@@ -92,7 +95,7 @@ it('holds a cleared payment unactivated, unstamped, when someone in the househol
     expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ status: 'PENDING_BG_CLEARANCE', bgClearedAt: null }) }),
     );
-    expect(setHouseholdStatus).not.toHaveBeenCalled();
+    expect(householdMove).not.toHaveBeenCalled();
     expect(prisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
         data: expect.objectContaining({ newData: expect.objectContaining({ status: 'PENDING_BG_CLEARANCE', bgCleared: false, reason: expect.stringContaining('disputed') }) }),
     }));
@@ -107,7 +110,7 @@ it('holds a cleared, unsigned payment at the agreement step instead of activatin
     const { outcome } = await activateByProcessId(PROCESS_ID, 'order-unsigned', { appliesToYear: 2026 });
 
     expect(outcome).toBe('held');
-    expect(setHouseholdStatus).not.toHaveBeenCalled();
+    expect(householdMove).not.toHaveBeenCalled();
     expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ status: 'PENDING_EXTERNAL_ACTION' }) }),
     );
@@ -138,7 +141,7 @@ it('does NOT activate a PENDING_PAYMENT process when the order has no membership
 
     expect(outcome).toBe('no_item');
     expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
-    expect(setHouseholdStatus).not.toHaveBeenCalled();
+    expect(householdMove).not.toHaveBeenCalled();
     expect(prisma.auditLog.create).toHaveBeenCalledWith(
         expect.objectContaining({
             data: expect.objectContaining({
@@ -162,9 +165,7 @@ it('activates a PENDING_PAYMENT process when the order contains the membership i
             data: expect.objectContaining({ status: 'ACTIVE' }),
         }),
     );
-    expect(setHouseholdStatus).toHaveBeenCalledWith(
-        prisma, MEMBERSHIP_ID, expect.objectContaining({ from: ['NONE', 'REVOKED', 'ACTIVE'], to: 'ACTIVE' }),
-    );
+    expect(householdMove).toHaveBeenCalledWith(prisma, HOUSEHOLD, MEMBERSHIP_ID, 'converge', expect.objectContaining({ actor: expect.anything() }));
     expect(notifyBoardPaidReject).not.toHaveBeenCalled();
 });
 
@@ -353,7 +354,7 @@ describe('payments that land on nothing awaiting them', () => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue(proc(over));
         expect((await activateByProcessId(PROCESS_ID, 'order-2', { appliesToYear: 2026 })).outcome).toBe('nothing_due');
         expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
-        expect(setHouseholdStatus).not.toHaveBeenCalled();
+        expect(householdMove).not.toHaveBeenCalled();
     });
 
     it('a DENIED household changes nothing and raises the board item', async () => {
@@ -382,7 +383,7 @@ describe('payments that land on nothing awaiting them', () => {
 
     it('a deny that lands before the household write leaves the process untouched', async () => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue(proc({}));
-        setHouseholdStatus.mockResolvedValue(false);
+        householdMove.mockResolvedValue({ applied: false, at: 'DENIED' });
         expect((await activateByProcessId(PROCESS_ID, 'order-2', { appliesToYear: 2026 })).outcome).toBe('denied');
         expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
         expect(raiseDeniedHouseholdActivity).toHaveBeenCalled();
