@@ -9,6 +9,7 @@ import { clearUndeliverableAddress, retryUndeliverableAddress, UNDELIVERABLE_LIB
 import { EMAIL_FAILURE_SOURCES, logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { shopifyReadErrorText, unreadLine } from "@/lib/problemsLines";
+import { RetryDismissed } from "@/lib/problemRetryDismissed";
 import { currentPostingWarnings } from "@/lib/finance/postingRuns";
 import { checkEmailStuckItems, retryCheckEmail } from "@/lib/membership/positionCheck";
 import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
@@ -39,11 +40,6 @@ type Retry = (item: { id: string; step: string }, by: ProblemRetrier) => Promise
 type Dismiss = (tx: TxClient, item: { id: string; step: string; failedAt: Date }) => Promise<void>;
 
 /**
- * Each receipt-flow library's "stuck items" and "retry" ports, and its own Problems lines where it
- * has them; one with no database configured is not read. A source with no `env` lives in the app's
- * own database and is always read.
- */
-/**
  * Resends one stuck outbox email. An outreach message whose recipient now fails the send-time checks
  * is dismissed in the name of the person who pressed Retry, not sent.
  */
@@ -51,11 +47,16 @@ async function retryOutbox(item: { id: string; step: string }, by: ProblemRetrie
     const notOwed = await outreachNotOwed(item.id);
     if (notOwed) {
         await dismissProblem({ library: OUTBOX_LIBRARY, ...item }, { userId: by.userId });
-        throw new ServiceError(409, `${notOwed}; the email is dismissed, not sent`);
+        throw new RetryDismissed(notOwed);
     }
     await retryOutboxEmail(item);
 }
 
+/**
+ * Each receipt-flow library's "stuck items" and "retry" ports, and its own Problems lines where it
+ * has them; one with no database configured is not read. A source with no `env` lives in the app's
+ * own database and is always read.
+ */
 const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem & { detail?: string; alert?: true })[]>; retry: Retry; dismiss?: Dismiss; notices?: () => Promise<Notice[]> }[] = [
     {
         library: RECEIPT_LIBRARY,

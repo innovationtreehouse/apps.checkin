@@ -136,7 +136,7 @@ describe("retryProblem", () => {
         outreachNotOwed.mockResolvedValue("The household was denied");
         outbox.outboxStuckItems.mockResolvedValue([{ id: "12", step: "failed email", href: null, failedAt: hoursAgo(3), detail: "Renewal-opening outreach email to Lee" }]);
 
-        await expect(retryProblem({ library: "email outbox", step: "failed email", id: "12" }, BY)).rejects.toMatchObject({ status: 409 });
+        await expect(retryProblem({ library: "email outbox", step: "failed email", id: "12" }, BY)).rejects.toMatchObject({ status: 409, reason: "The household was denied" });
 
         expect(outreachNotOwed).toHaveBeenCalledWith("12");
         expect(outbox.retryOutboxEmail).not.toHaveBeenCalled();

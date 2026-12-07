@@ -151,7 +151,8 @@ type ProblemsPayload = { problems?: { items?: unknown; unread?: unknown; notices
  * with a link to its own page (which shows the error) or a line saying what it is and why, when it failed and its Retry and Dismiss buttons, then every scheduled job
  * that has not run on time or whose latest run reported failures (without the run's error text). From GET
  * /api/system-status/config-health; Retry and Retry all POST /api/system-status/problems/retry, Dismiss POST
- * /api/system-status/problems/dismiss. An expired item offers Dismiss only, and so does an alert, whose line is red.
+ * /api/system-status/problems/dismiss. An expired item offers Dismiss only, and so does an alert, whose line is red. An item
+ * Retry dismissed unsent, because it is no longer owed, gets an information line saying why.
  */
 export function ProblemsBox() {
   const [data, setData] = useState<{ items: StuckItem[]; unread: string[]; notices: Notice[]; staleJobs: CronJob[]; failingJobs: CronJob[] } | null>(null);
@@ -159,7 +160,7 @@ export function ProblemsBox() {
 
   const viewer = useSession().data?.user;
   const [retrying, setRetrying] = useState<{ done: number; total: number } | null>(null);
-  const [retried, setRetried] = useState<string | null>(null);
+  const [retried, setRetried] = useState<{ summary: string; dismissed: string[] } | null>(null);
   const [dismissing, setDismissing] = useState<string | null>(null);
 
   const load = useCallback(() =>
@@ -183,8 +184,10 @@ export function ProblemsBox() {
   }, [load]);
 
   // One item at a time, in list order; a failed item stays listed after the refresh, and so does a 403 one, which stale session roles can still cause.
+  // An item Retry dismissed unsent leaves the list, with a line saying why.
   const retry = async (items: StuckItem[]) => {
     let ok = 0;
+    const dismissed: string[] = [];
     for (const [n, i] of items.entries()) {
       setRetrying({ done: n, total: items.length });
       const res = await fetch('/api/system-status/problems/retry', {
@@ -192,10 +195,14 @@ export function ProblemsBox() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ library: i.library, step: i.step, id: i.id }),
       }).catch(() => null);
-      const body: { results?: { ok?: unknown }[] } | null = res ? await res.json().catch(() => null) : null;
-      if (body?.results?.[0]?.ok === true) ok += 1;
+      const body: { results?: { ok?: unknown; dismissed?: unknown }[] } | null = res ? await res.json().catch(() => null) : null;
+      const result = body?.results?.[0];
+      if (result?.ok === true) ok += 1;
+      else if (typeof result?.dismissed === 'string') dismissed.push(`Dismissed, not sent: ${result.dismissed} (${i.library}, ${i.step}: ${i.id})`);
     }
-    setRetried(`${ok} of ${items.length} retried; ${items.length - ok} still stuck.`);
+    const stillStuck = items.length - ok - dismissed.length;
+    const dismissedPart = dismissed.length > 0 ? ` ${dismissed.length} dismissed, not sent;` : '';
+    setRetried({ summary: `${ok} of ${items.length} retried;${dismissedPart} ${stillStuck} still stuck.`, dismissed });
     setRetrying(null);
     await load();
   };
@@ -242,7 +249,7 @@ export function ProblemsBox() {
             {retrying ? (
               <Text size="sm" c="dimmed">Retrying {retrying.done + 1} of {retrying.total}…</Text>
             ) : retried && (
-              <Text size="sm" c="dimmed">{retried}</Text>
+              <Text size="sm" c="dimmed">{retried.summary}</Text>
             )}
           </Group>
         )}
@@ -300,6 +307,9 @@ export function ProblemsBox() {
         </List>
         </Stack>
       )}
+      {!retrying && retried?.dismissed.map((line) => (
+        <Text key={line} size="sm" c="blue" mt="sm">{line}</Text>
+      ))}
     </Card>
   );
 }
