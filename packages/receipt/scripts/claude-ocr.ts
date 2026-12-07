@@ -68,22 +68,28 @@ function objectEnd(text: string, start: number): number {
   return -1;
 }
 
-/** The first JSON object in an answer's text, looking inside a fenced block first. */
+/**
+ * The receipt in an answer's text, looking inside a fenced block first: the first JSON object with a
+ * `lineItems` array, else the first JSON object.
+ */
 function jsonInText(text: string): Record<string, unknown> | null {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  let first: Record<string, unknown> | null = null;
   for (const body of fenced ? [fenced[1], text] : [text]) {
     for (let start = body.indexOf("{"); start !== -1; start = body.indexOf("{", start + 1)) {
       const end = objectEnd(body, start);
       if (end === -1) continue;
       try {
         const parsed: unknown = JSON.parse(body.slice(start, end + 1));
-        if (isRecord(parsed)) return parsed;
+        if (!isRecord(parsed)) continue;
+        if (Array.isArray(parsed.lineItems)) return parsed;
+        first ??= parsed;
       } catch {
         // Not JSON from this brace; try the next one.
       }
     }
   }
-  return null;
+  return first;
 }
 
 /** The CLI's `--output-format json` result, as the same reading the library's own OCR call gives. */

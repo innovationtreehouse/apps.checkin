@@ -53,6 +53,11 @@ describe("parseClaudeOutput", () => {
     expect(result).toMatchObject({ success: true, data: { retailer: "A {brace} shop" } });
   });
 
+  it("prefers the object with line items over an earlier JSON object", () => {
+    const result = parseClaudeOutput(envelope({ result: `Checked: {"pages":1}. Receipt: ${JSON.stringify(raw)}` }));
+    expect(result).toMatchObject({ success: true, data: { retailer: "Acme Hardware" } });
+  });
+
   it("reads the answer's text when the structured output is not an object", () => {
     expect(parseClaudeOutput(envelope({ structured_output: [raw], result: JSON.stringify(raw) })).success).toBe(true);
     expect(parseClaudeOutput(envelope({ structured_output: "text", result: "no receipt here" }))).toEqual({ success: false, kind: "data", error: "the reader's answer could not be understood" });
