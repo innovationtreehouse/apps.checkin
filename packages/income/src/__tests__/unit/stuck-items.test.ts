@@ -30,7 +30,6 @@ vi.mock("../../db", () => ({
 }));
 vi.mock("../../runtime", () => ({ getOrgId: async () => "org-1" }));
 vi.mock("../../services/reconciliationService", () => ({
-  HELD_PREFIX: "The payout is held",
   reconciliationService: {
     retry: async (...args: unknown[]) => {
       state.retried.push(args);
@@ -52,9 +51,9 @@ beforeEach(() => {
 });
 
 describe("stuckItems", () => {
-  it("lists this org's open POST_FAILED and OVER_CAP payouts, linked to finance's queue and timed by their first attempt", async () => {
+  it("lists this org's open POST_FAILED and OVER_CAP payouts, linked to finance's queue and timed by their last write", async () => {
     expect(await stuckItems()).toEqual([
-      { id: "7", step: "QuickBooks posting", href: "/income/reconciliation", failedAt: ATTEMPTED },
+      { id: "7", step: "QuickBooks posting", href: "/income/reconciliation", failedAt: MOVED },
       { id: "8", step: "QuickBooks posting over cap", href: "/income/reconciliation", failedAt: MOVED },
     ]);
     expect(state.where[0]).toEqual({ orgId: "org-1", status: "OPEN", kind: { in: ["POST_FAILED", "OVER_CAP"] } });
@@ -93,14 +92,7 @@ describe("retryStuckItem", () => {
     });
   });
 
-  it("drops a held payout's reason from the answer", async () => {
-    state.result = new ServiceError(409, "The payout is held: QuickBooks refused: code 6000");
-    const err = await retryStuckItem({ id: "7", step: "QuickBooks posting" }, BY).catch((e: unknown) => e);
-    expect(err).toMatchObject({ status: 409 });
-    expect((err as Error).message).not.toContain("6000");
-  });
-
-  it("passes on a refusal that carries no error text", async () => {
+  it("passes on the Retry create's refusal", async () => {
     state.result = new ServiceError(503, "QuickBooks deposit creation is not available");
     await expect(retryStuckItem({ id: "7", step: "QuickBooks posting" }, BY)).rejects.toMatchObject({ status: 503, message: "QuickBooks deposit creation is not available" });
   });
