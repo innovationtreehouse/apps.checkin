@@ -144,7 +144,8 @@ describe('a signature that lands while the application is closed', () => {
     });
 
     it('is recorded at reopen and advances the application, naming the signer and not the board member', async () => {
-        const { processId, requestId, leadId, boardId } = await closedApplication({ bgConsentAt: new Date() });
+        const { processId, requestId, leadId, boardId } = await closedApplication();
+        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: leadId, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } });
         expect(await findProcessByEnvelope(requestId)).toBeNull();
         mockGetRequestStatus.mockResolvedValue('completed');
 

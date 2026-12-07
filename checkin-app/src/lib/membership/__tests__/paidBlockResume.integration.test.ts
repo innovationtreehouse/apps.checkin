@@ -52,7 +52,7 @@ type Family = Awaited<ReturnType<typeof blockedPaidFamily>>;
 /** The lead's review is withdrawn, so the household's check no longer counts as started. */
 async function withdrawLeadReview(f: Family) {
     await prisma.orgMembershipProcess.update({ where: { id: f.leadReviewId }, data: { status: 'ARCHIVED' } });
-    expect(await householdCheckStarted(prisma, f.householdId, { bgConsentAt: null })).toBe(false);
+    expect(await householdCheckStarted(prisma, f.householdId)).toBe(false);
 }
 
 /** The Board resets the rejection; the block lifts on the next settle. */

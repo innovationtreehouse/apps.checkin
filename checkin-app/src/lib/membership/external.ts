@@ -95,10 +95,10 @@ export async function getExternalStatus(process: {
 }
 
 /** `householdCheckStarted` for the household a household application belongs to. */
-async function applicationCheckStarted(process: { orgMembershipId: number | null; bgConsentAt: Date | null }): Promise<boolean> {
+async function applicationCheckStarted(process: { orgMembershipId: number | null }): Promise<boolean> {
     if (process.orgMembershipId === null) return false;
     const membership = await prisma.orgMembership.findUnique({ where: { id: process.orgMembershipId }, select: { householdId: true } });
-    return !!membership && householdCheckStarted(prisma, membership.householdId, process);
+    return !!membership && householdCheckStarted(prisma, membership.householdId);
 }
 
 /**

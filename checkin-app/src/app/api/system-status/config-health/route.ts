@@ -5,7 +5,6 @@ import prisma from "@/lib/prisma";
 import { emailAddressChecks, getConfigHealth, REQUIRED_EMAIL_SELECT } from "@/lib/configHealth";
 import { getCronJobStatuses } from "@/lib/cronRuns";
 import { getProblems } from "@/lib/problems";
-import { legacyCheckFlagCheck } from "@/lib/membership/legacyCheckFlagHealth";
 import { agreementVersionChecks } from "@/lib/membership/agreementFileCheck";
 import { getQuickBooksHealth } from "@/lib/quickbooks/health";
 import { getReceiptMailboxHealth } from "@/lib/receipt/mailboxHealth";
@@ -22,8 +21,7 @@ export const dynamic = "force-dynamic";
  * only the counts; this is the detail view):
  *   - `checks`   — static env/config presence (lib/configHealth.ts), the Settings → Email addresses, then
  *                  the receipt mailbox and QuickBooks rows (lib/receipt/mailboxHealth.ts,
- *                  lib/quickbooks/health.ts), the Shopify app's permissions (lib/shopify/accessScopes.ts) and the legacy check-flag count
- *                  (lib/membership/legacyCheckFlagHealth.ts) and one row per agreement's versions
+ *                  lib/quickbooks/health.ts), the Shopify app's permissions (lib/shopify/accessScopes.ts) and one row per agreement's versions
  *                  (lib/membership/agreementFileCheck.ts), which read live and so stay off the badge.
  *   - `cronJobs` — last successful run per cron sweep (lib/cronRuns.ts). Rides on this
  *                  route rather than its own: same page, same gate, same question, and a
@@ -34,15 +32,14 @@ export const dynamic = "force-dynamic";
  */
 export const GET = withAuth({}, async (_req, auth) => {
     if (!(auth.user.isSysadmin || auth.user.isBoardMember)) return apiError("Forbidden", 403);
-    const [settings, quickBooks, mailbox, shopifyScopes, legacyCheckFlag, agreementVersions, cronJobs, problems] = await Promise.all([
+    const [settings, quickBooks, mailbox, shopifyScopes, agreementVersions, cronJobs, problems] = await Promise.all([
         prisma.boardSettings.findUnique({ where: { id: 1 }, select: REQUIRED_EMAIL_SELECT }),
         getQuickBooksHealth(),
         getReceiptMailboxHealth(),
         getShopifyScopeHealth(),
-        legacyCheckFlagCheck(),
         agreementVersionChecks(),
         getCronJobStatuses(),
         getProblems(new Date(), { forPage: true }),
     ]);
-    return NextResponse.json({ checks: [...getConfigHealth(), ...emailAddressChecks(settings), ...mailbox, ...quickBooks, ...shopifyScopes, legacyCheckFlag, ...agreementVersions], cronJobs, problems });
+    return NextResponse.json({ checks: [...getConfigHealth(), ...emailAddressChecks(settings), ...mailbox, ...quickBooks, ...shopifyScopes, ...agreementVersions], cronJobs, problems });
 });

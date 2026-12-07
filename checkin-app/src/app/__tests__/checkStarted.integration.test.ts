@@ -6,7 +6,7 @@
  *   - the advance to payment passes on a lead's check started or a review the
  *     household asked for still waiting to be named, never on another adult's;
  *   - a lifted block resumes by the same derived input;
- *   - settle opens no review naming nobody for an application without the legacy flag;
+ *   - the application's own bgConsentAt neither passes the gate nor makes settle open a review;
  *   - a second lead marks their own check while the agreement is unsigned (renewal);
  *   - dismissCheckStarted: when it is allowed and refused, what it closes or clears,
  *     who may call it, and that it decides nothing.
@@ -115,17 +115,19 @@ describe('the advance gate reads the household from its people', () => {
         expect((await row(f.appId)).status).toBe('PENDING_PAYMENT');
     });
 
-    it('the legacy household flag still passes', async () => {
+    it("does not pass on the application's own bgConsentAt", async () => {
         const f = await family();
         await prisma.orgMembershipProcess.update({ where: { id: f.appId }, data: { bgConsentAt: new Date() } });
         await advanceExternalIfComplete(f.appId);
-        expect((await row(f.appId)).status).toBe('PENDING_PAYMENT');
+        expect((await row(f.appId)).status).toBe('PENDING_EXTERNAL_ACTION');
     });
 });
 
 describe('settle', () => {
-    it('opens no review naming nobody for an application without the legacy flag', async () => {
+    it("opens no review naming nobody, with or without the application's own bgConsentAt", async () => {
         const f = await family();
+        await settleHouseholdBg(f.householdId);
+        await prisma.orgMembershipProcess.update({ where: { id: f.appId }, data: { bgConsentAt: new Date() } });
         await settleHouseholdBg(f.householdId);
         expect(await prisma.orgMembershipProcess.count({ where: { kind: 'PERSON_BG', requestedForHouseholdId: f.householdId } })).toBe(0);
     });
