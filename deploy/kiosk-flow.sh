@@ -9,8 +9,8 @@ set -euo pipefail
 TIER="${1:-flow}"
 cd "$(dirname "$0")/.."
 
-# The old image: the first commit with client/Dockerfile, from before the saved view's table.
-OLD_IMAGE_COMMIT=c7415d82f
+# The old image: the newest release the commit under test does not already contain.
+OLD_IMAGE_TAG="$(git tag -l 'v*' --sort=-v:refname --no-contains HEAD | head -n1)"
 
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-kiosk-flow-$(basename "$PWD" | tr A-Z a-z | tr -cd a-z0-9_-)}"
 compose() { docker compose -f deploy/docker-compose.flow.yml -f deploy/docker-compose.flow-kiosk.yml "$@"; }
@@ -22,7 +22,9 @@ else
   docker build -q -t $COMPOSE_PROJECT_NAME:new client/
 fi
 if [ "$TIER" = flow ]; then
-  git archive "$OLD_IMAGE_COMMIT:client" | docker build -q -t $COMPOSE_PROJECT_NAME:old -
+  [ -n "$OLD_IMAGE_TAG" ] || { echo "no release tag to build the old image from" >&2; exit 1; }
+  echo "old image: $OLD_IMAGE_TAG"
+  git archive "$OLD_IMAGE_TAG:client" | docker build -q -t $COMPOSE_PROJECT_NAME:old -
 fi
 
 keys="$(docker run --rm --entrypoint python $COMPOSE_PROJECT_NAME:new -c \

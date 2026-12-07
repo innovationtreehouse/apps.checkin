@@ -395,7 +395,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           ref: ${{ github.event.release.tag_name }}
-          fetch-depth: 0   # the flow tier builds its old image from a pinned commit
+          fetch-depth: 0   # the flow tier builds its old image from the previous release tag
 
       # One login serves the push and the flow stack's public base-image pulls.
       - name: Configure AWS credentials (OIDC)

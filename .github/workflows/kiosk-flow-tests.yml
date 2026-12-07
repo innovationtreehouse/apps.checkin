@@ -41,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          # The old image is built from a pinned commit.
+          # The old image is built from the previous release tag.
           fetch-depth: 0
 
       - name: Log in to Amazon ECR Public
