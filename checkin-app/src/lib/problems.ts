@@ -86,6 +86,12 @@ const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem &
         retry: async (item) => (await import("@checkin/bulk-donation")).retryStuckItem(item),
     },
     {
+        library: "income",
+        env: "INCOME_DATABASE_URL",
+        read: async () => (await import("@checkin/income")).stuckItems(),
+        retry: async (item, by) => (await import("@checkin/income")).retryStuckItem(item, by),
+    },
+    {
         library: "membership",
         read: async () => [
             ...(await (await import("@/lib/membership/settleHouseholdBg")).stuckSettles()),

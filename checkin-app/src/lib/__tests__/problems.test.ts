@@ -28,6 +28,7 @@ jest.mock("@/lib/logger", () => ({ ...jest.requireActual("@/lib/logger"), logBac
 jest.mock("@checkin/receipt", () => ({ stuckItems: jest.fn(), problemNotices: jest.fn(), retryStuckItem: jest.fn(), dismissStuckItem: jest.fn() }));
 jest.mock("@checkin/expense", () => ({ stuckItems: jest.fn(), retryStuckItem: jest.fn() }));
 jest.mock("@checkin/bulk-donation", () => ({ stuckItems: jest.fn(), retryStuckItem: jest.fn(), getOrgId: jest.fn(), manualInKindService: { loadInventory: jest.fn() } }));
+jest.mock("@checkin/income", () => ({ stuckItems: jest.fn(), retryStuckItem: jest.fn() }));
 jest.mock("@checkin/workflow-mapping", () => ({ stuckItems: jest.fn(), problemNotices: jest.fn(), retryStuckItem: jest.fn() }));
 jest.mock("@checkin/local-inventory", () => ({ stuckItems: jest.fn(), retryStuckItem: jest.fn() }));
 jest.mock("@/lib/finance/postingRuns", () => ({ currentPostingWarnings: jest.fn() }));
@@ -40,6 +41,7 @@ jest.mock("@/lib/appSettings", () => ({ resolveDisplayTimezone: jest.fn(), orgTo
 const receipt = jest.requireMock<{ stuckItems: jest.Mock; problemNotices: jest.Mock; retryStuckItem: jest.Mock; dismissStuckItem: jest.Mock }>("@checkin/receipt");
 const expense = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/expense");
 const gifts = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest.Mock; getOrgId: jest.Mock; manualInKindService: { loadInventory: jest.Mock } }>("@checkin/bulk-donation");
+const income = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/income");
 const mapping = jest.requireMock<{ stuckItems: jest.Mock; problemNotices: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/workflow-mapping");
 const inventory = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/local-inventory");
 const { currentPostingWarnings } = jest.requireMock<{ currentPostingWarnings: jest.Mock }>("@/lib/finance/postingRuns");
@@ -78,7 +80,7 @@ beforeEach(() => {
     jest.restoreAllMocks();
     jest.clearAllMocks();
     for (const name of LIBRARY_DB_VARS) process.env[name] = "postgres://test";
-    for (const lib of [receipt, expense, gifts, mapping, inventory]) lib.stuckItems.mockResolvedValue([]);
+    for (const lib of [receipt, expense, gifts, income, mapping, inventory]) lib.stuckItems.mockResolvedValue([]);
     receipt.problemNotices.mockResolvedValue([]);
     mapping.problemNotices.mockResolvedValue([]);
     prisma.boardSettings.findUnique = findSettings;
@@ -148,6 +150,12 @@ describe("retryProblem", () => {
         await retryProblem({ library: "expense", step: "QuickBooks posting", id: "e1" }, BY);
 
         expect(expense.retryStuckItem).toHaveBeenCalledWith({ id: "e1", step: "QuickBooks posting" }, BY);
+    });
+
+    it("hands the income library the person who pressed Retry", async () => {
+        await retryProblem({ library: "income", step: "QuickBooks posting over cap", id: "7" }, BY);
+
+        expect(income.retryStuckItem).toHaveBeenCalledWith({ id: "7", step: "QuickBooks posting over cap" }, BY);
     });
 
     it("runs the step through the library the item is listed under", async () => {
