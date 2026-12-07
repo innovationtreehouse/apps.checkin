@@ -65,9 +65,11 @@ export async function ensureHouseholdMembership(client: DbClient, householdId: n
     return withTx(client, async (db) => {
         await db.$queryRaw`SELECT id FROM "OrgMembership" WHERE "householdId" = ${householdId} FOR UPDATE`;
         await lockLiveHouseholds(db, [householdId]);
+        const { orgToday } = await import("@/lib/appSettings");
+        const memberSince = await orgToday(new Date(), db);
         // ON CONFLICT DO NOTHING waits out a concurrent insert without raising: a unique
         // violation would abort a caller's transaction, leaving it unable to read the winner.
-        await db.orgMembership.createMany({ data: { householdId }, skipDuplicates: true });
+        await db.orgMembership.createMany({ data: { householdId, memberSince }, skipDuplicates: true });
         return db.orgMembership.findUniqueOrThrow({ where: { householdId }, select: { id: true, status: true } });
     });
 }
