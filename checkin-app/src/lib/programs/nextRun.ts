@@ -54,6 +54,10 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
     });
     if (!previous) throw new ServiceError(404, "Program not found");
     if (previous.nextRun) throw new ServiceError(409, "This run already has a next run.");
+    const leader = previous.leadMentorId === null ? null
+        : await prisma.person.findUnique({ where: { id: previous.leadMentorId }, select: { id: true, householdId: true, email: true } });
+    const leaderNoEmail = leader && leaderEmailRefusal(leader);
+    if (leaderNoEmail) throw new ServiceError(400, leaderNoEmail);
 
     const parsedName = parseProgramName(form.name ?? previous.name);
     if (!parsedName.ok) throw new ServiceError(400, parsedName.message);
@@ -74,10 +78,6 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
     const skippedAdministrators = previous.administrators.length - administrators.length;
 
     // Nobody hands themself or their household a place on the staff, the copy included.
-    const leader = previous.leadMentorId === null ? null
-        : await prisma.person.findUnique({ where: { id: previous.leadMentorId }, select: { id: true, householdId: true, email: true } });
-    const leaderNoEmail = leader && leaderEmailRefusal(leader);
-    if (leaderNoEmail) throw new ServiceError(400, leaderNoEmail);
     const granted = [
         ...(leader ? [{ personId: leader.id, householdId: leader.householdId, table: "Program" as const }] : []),
         ...administrators.map((a) => ({ personId: a.personId, householdId: a.person.householdId, table: "ProgramAdministrator" as const })),
