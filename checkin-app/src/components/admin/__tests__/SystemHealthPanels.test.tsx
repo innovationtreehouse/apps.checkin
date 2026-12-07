@@ -419,6 +419,39 @@ describe("ProblemsBox", () => {
     expect(fetchFn.mock.calls.filter(([url]) => String(url).includes("config-health"))).toHaveLength(2);
   });
 
+  it("Retry on an email no longer owed says it was dismissed, not sent, and why, without an error", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const outreach = { library: "email outbox", id: "12", step: "failed email", href: null, failedAt: "2026-11-04T12:00:00.000Z" };
+    const lists = [[stuck[2], outreach], [stuck[2]]];
+    mockFetchJson({
+      "/api/system-status/config-health": () => ({ problems: { items: lists.shift() ?? [stuck[2]], unread: [], notices: [] }, cronJobs: [] }),
+      "/api/system-status/problems/retry": { results: [{ step: "failed email", id: "12", ok: false, dismissed: "The household was denied" }] },
+    });
+    renderWithProviders(<ProblemsBox />);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Retry" }))[1]);
+
+    expect(await screen.findByText("Dismissed, not sent: The household was denied (email outbox, failed email: 12)")).toBeInTheDocument();
+    expect(screen.getByText("0 of 1 retried; 1 dismissed, not sent; 0 still stuck.")).toBeInTheDocument();
+    expect(notificationsStore.getState().notifications).toEqual([]);
+  });
+
+  it("keeps the dismissed line when the list it leaves is empty", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const outreach = { library: "email outbox", id: "12", step: "failed email", href: null, failedAt: "2026-11-04T12:00:00.000Z" };
+    const lists = [[outreach], []];
+    mockFetchJson({
+      "/api/system-status/config-health": () => ({ problems: { items: lists.shift() ?? [], unread: [], notices: [] }, cronJobs: [] }),
+      "/api/system-status/problems/retry": { results: [{ step: "failed email", id: "12", ok: false, dismissed: "The recipient has left this send's audience" }] },
+    });
+    renderWithProviders(<ProblemsBox />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("Nothing is stuck.")).toBeInTheDocument();
+    expect(screen.getByText("Dismissed, not sent: The recipient has left this send's audience (email outbox, failed email: 12)")).toBeInTheDocument();
+  });
+
   const dismissBodies = (fetchFn: jest.Mock) =>
     fetchFn.mock.calls
       .filter(([url]) => String(url).includes("/problems/dismiss"))

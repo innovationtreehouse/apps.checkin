@@ -12,6 +12,7 @@ import { getServerSession } from 'next-auth/next';
 import { ServiceError } from '@checkin/component-kit';
 import prisma from '@/lib/prisma';
 import { retryProblem } from '@/lib/problems';
+import { RetryDismissed } from '@/lib/problemRetryDismissed';
 import { POST } from '../route';
 
 jest.mock('@/lib/problems', () => ({ retryProblem: jest.fn() }));
@@ -127,6 +128,16 @@ describe('POST /api/system-status/problems/retry', () => {
         const text = await res.text();
         expect(JSON.parse(text)).toEqual({ results: [{ step: 'flow', id: 'r1', ok: false }] });
         expect(text).not.toMatch(/Pat|posted/);
+    });
+
+    it('answers 409 with the reason when Retry dismissed the item unsent', async () => {
+        signIn({ isBoardMember: true });
+        retry.mockRejectedValue(new RetryDismissed('The household was denied'));
+
+        const res = await press({ library: 'email outbox', step: 'failed email', id: '12' });
+
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ results: [{ step: 'failed email', id: '12', ok: false, dismissed: 'The household was denied' }] });
     });
 
     it('records who pressed, the item and the outcome', async () => {
