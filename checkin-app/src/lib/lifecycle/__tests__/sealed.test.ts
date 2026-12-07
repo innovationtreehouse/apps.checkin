@@ -7,6 +7,8 @@ import type { Equal, Expect } from "..";
 import type {
     Governed,
     OwnColumns,
+    Removed,
+    RemovedOnlyByItsMachine,
     SealData,
     SealedClient,
     SealedClientOf,
@@ -41,6 +43,31 @@ export type _AppUpdateAccepts = Expect<
     Equal<Assignable<{ where: { id: 1 }; data: { notRenewingYear: null } }, Parameters<AppMembership["update"]>[0]>, true>
 >;
 export type _UnrelatedDelegateUnchanged = Expect<Equal<SealedClient["boardSettings"], PrismaClient["boardSettings"]>>;
+export type _NothingRemovedYet = Expect<Equal<Removed, never>>;
+export type _AppDeletes = Expect<Equal<Assignable<{ where: { id: 1 } }, Parameters<SealedTx["orgMembership"]["delete"]>[0]>, true>>;
+
+// A removed model's delegate cannot delete, at the top level or through a nested relation write.
+type RemovedTx = SealedTxOf<Record<never, never>, "ProgramParticipant">;
+type RemovedPersonArgs = SealedWriteArgs<"Person", Record<never, never>, "ProgramParticipant">;
+export type _RemovedSealed = Expect<Equal<Assignable<"ProgramParticipant" | "Person" | "Program", SealedModels<Record<never, never>, "ProgramParticipant">>, true>>;
+export type _RemovedNoDelete = Expect<Equal<"delete" extends keyof RemovedTx["programParticipant"] ? true : false, false>>;
+export type _RemovedNoDeleteMany = Expect<Equal<"deleteMany" extends keyof RemovedTx["programParticipant"] ? true : false, false>>;
+export type _RemovedStillUpdates = Expect<
+    Equal<Assignable<{ where: { programId_personId: { programId: 1; personId: 2 } }; data: { status: "ACTIVE" } }, Parameters<RemovedTx["programParticipant"]["update"]>[0]>, true>
+>;
+export type _NestedDeleteManyRefuses = Expect<
+    Equal<Assignable<{ where: { id: 1 }; data: { programParticipants: { deleteMany: { programId: 1 } } } }, RemovedPersonArgs["update"]>, false>
+>;
+export type _NestedDeleteRefuses = Expect<
+    Equal<Assignable<{ where: { id: 1 }; data: { programParticipants: { delete: { programId_personId: { programId: 1; personId: 1 } } } } }, RemovedPersonArgs["update"]>, false>
+>;
+export type _NestedBrandOnly = Expect<
+    Equal<NonNullable<RemovedPersonArgs["update"]["data"]["programParticipants"]>["deleteMany"], RemovedOnlyByItsMachine | undefined>
+>;
+export type _NestedOtherWritesAccepted = Expect<
+    Equal<Assignable<{ where: { id: 1 }; data: { programParticipants: { updateMany: { where: { programId: 1 }; data: { endedAt: null } } } } }, RemovedPersonArgs["update"]>, true>
+>;
+export type _OtherModelDeletes = Expect<Equal<"delete" extends keyof RemovedTx["visit"] ? true : false, true>>;
 
 // The governed model, and every model a chain of nested writes reaches it from, is sealed.
 export type _OwnColumn = Expect<Equal<OwnColumns<"OrgMembership", TestRegistry>, "status">>;
