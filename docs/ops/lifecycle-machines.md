@@ -15,8 +15,10 @@ legal states and its transition table:
   NONE, which closes nothing and is refused while a refund is owed.
   Its four events (`converge`, `revoke`, `deny`, `restore`) are declared once
   and applied by the shared engine (`apply` in `src/lib/lifecycle/machine.ts`).
-  The app's sealed database client makes a status write anywhere else a compile
-  error.
+  The app's sealed database client makes a status write through a model method
+  anywhere else a compile error. Raw SQL through `$executeRaw` still compiles;
+  the raw-SQL scan in `noRawStatusWrites.test.ts` catches an `UPDATE` of the
+  table instead.
 - **Program sale** (`Program.phase`, `enrollmentStatus` and the start, off-sale and
   sale-ended dates): a program's time on sale — NOT_ON_SALE, ON_SALE,
   SALE_ENDED, then FINISHED. `classify` reads those columns: phase FINISHED
