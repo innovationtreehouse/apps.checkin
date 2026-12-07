@@ -58,7 +58,7 @@ const NOT_WRITTEN_RESOLVED = [{ resolvedAt: null }, { resolvedAt: { gt: TIMESTAM
 const findAgreementFileFailures = jest.fn();
 const findPreviousRun = jest.fn();
 const firstRuns = jest.fn();
-type Dismissal = { library: string; step: string; itemId: string; failedAt: Date; dismissedById: number };
+type Dismissal = { library: string; step: string; itemId: string; failedAt: Date; dismissedById: number; note?: string };
 let dismissals: Dismissal[] = [];
 type Wanted = { library: string; step: string; itemId: string; failedAt: Date };
 const findDismissals = jest.fn().mockImplementation(async ({ where }: { where: { OR: Wanted[] } }) =>
@@ -96,6 +96,7 @@ beforeEach(() => {
     prisma.$transaction = jest.fn().mockImplementation(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx));
     prisma.orgMembershipProcess.findMany = jest.fn().mockResolvedValue([]);
     prisma.clearanceStepFailure.findMany = jest.fn().mockResolvedValue([]);
+    prisma.lifecycleDriftReport.findMany = jest.fn().mockResolvedValue([]);
     countEmailFailures.mockResolvedValue(0);
     prisma.person.findMany = findFlaggedPeople;
     findFlaggedPeople.mockResolvedValue([]);
@@ -255,6 +256,39 @@ describe("dismissProblem", () => {
             newData: { library: "expense", step: "intake", id: "e1" },
         });
         expect((await getProblems()).items).toEqual([]);
+    });
+
+    it("keeps the note with the dismissal and its audit row", async () => {
+        expense.stuckItems.mockResolvedValue(stuck(hoursAgo(30)));
+        await dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY, "Paid by hand");
+        expect(dismissals).toEqual([{ library: "expense", step: "intake", itemId: "e1", failedAt: hoursAgo(30), dismissedById: 5, note: "Paid by hand" }]);
+        expect(auditCreate.mock.calls[0][0].data.newData).toEqual({ library: "expense", step: "intake", id: "e1", note: "Paid by hand" });
+    });
+
+    describe("an off-diagram lifecycle row", () => {
+        const reportedAt = hoursAgo(400);
+
+        beforeEach(() => {
+            prisma.lifecycleDriftReport.findMany = jest.fn().mockResolvedValue([{ model: "OrgMembershipProcess", key: "process 12", invariant: "intake-is-unpaid", firstReportedAt: reportedAt }]);
+        });
+
+        it("is listed as an alert from when it was first reported, linking to the Lifecycle tab", async () => {
+            const { items } = await getProblems(NOW);
+
+            expect(items).toEqual([expect.objectContaining({ library: "lifecycle", step: "intake-is-unpaid", id: "process 12", failedAt: reportedAt, alert: true, href: "/system-status/lifecycle" })]);
+            expect(items[0].detail).toContain("OrgMembershipProcess process 12 breaks invariant intake-is-unpaid");
+        });
+
+        it("is in the daily email's lines, and sends the Board copy after two weeks", async () => {
+            await sendProblemsDigest(NOW);
+
+            expect(digestCtx().items).toContain("Lifecycle drift: OrgMembershipProcess process 12");
+            expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
+        });
+
+        it("has nothing to retry", async () => {
+            await expect(retryProblem({ library: "lifecycle", step: "intake-is-unpaid", id: "process 12" }, { userId: 5, username: null })).rejects.toMatchObject({ status: 409 });
+        });
     });
 
     it("marks a dismissed outbox email dismissed in the dismissal's transaction, and lists its detail line", async () => {

@@ -11,3 +11,6 @@ export const SHOPIFY_READ_ERROR_MAX_CHARS = 300;
 /** s-read's error text, cut to SHOPIFY_READ_ERROR_MAX_CHARS. */
 export const shopifyReadErrorText = (error: string): string =>
     error.length > SHOPIFY_READ_ERROR_MAX_CHARS ? `${error.slice(0, SHOPIFY_READ_ERROR_MAX_CHARS)}…` : error;
+
+/** The longest note a Problems Dismiss keeps. */
+export const DISMISS_NOTE_MAX = 500;

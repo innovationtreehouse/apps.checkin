@@ -12,6 +12,7 @@ import { shopifyReadErrorText, unreadLine } from "@/lib/problemsLines";
 import { RetryDismissed } from "@/lib/problemRetryDismissed";
 import { currentPostingWarnings } from "@/lib/finance/postingRuns";
 import { checkEmailStuckItems, retryCheckEmail } from "@/lib/membership/positionCheck";
+import { DRIFT_LIBRARY, driftProblemItems, retryDrift } from "@/lib/lifecycleDrift";
 import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
 import { outreachNotOwed } from "@/lib/outreach/outbox";
 import { inLapseWarningWindow, nextYearStart, upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
@@ -122,6 +123,11 @@ const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem &
         read: undeliverableAddressItems,
         retry: retryUndeliverableAddress,
         dismiss: clearUndeliverableAddress,
+    },
+    {
+        library: DRIFT_LIBRARY,
+        read: driftProblemItems,
+        retry: retryDrift,
     },
 ];
 
@@ -288,18 +294,18 @@ export async function retryProblem({ library, step, id }: { library: string; ste
 type ProblemDismisser = { userId: number };
 
 /**
- * Takes one listed item off the Problems list until it fails again: the dismissal is kept against the item's
- * current `failedAt`, with its PROBLEM_DISMISS audit row in the same transaction. An item not listed now,
- * already dismissed included, answers 404.
+ * Takes one listed item off the Problems list until it fails again: the dismissal, with the optional note, is kept
+ * against the item's current `failedAt`, with its PROBLEM_DISMISS audit row in the same transaction. An item not
+ * listed now, already dismissed included, answers 404.
  */
-export async function dismissProblem({ library, step, id }: { library: string; step: string; id: string }, by: ProblemDismisser): Promise<void> {
+export async function dismissProblem({ library, step, id }: { library: string; step: string; id: string }, by: ProblemDismisser, note?: string): Promise<void> {
     const source = SOURCES.find((s) => s.library === library && isWired(s));
     if (!source) throw new ServiceError(404, "No such library on the Problems list");
     const [item] = await withoutDismissed((await source.read()).filter((i) => i.step === step && i.id === id).map((i) => ({ ...i, library })));
     if (!item) throw new ServiceError(404, "No such item on the Problems list");
     await prisma.$transaction(async (tx) => {
         const { count } = await tx.problemDismissal.createMany({
-            data: [{ library, step, itemId: id, failedAt: item.failedAt, dismissedById: by.userId }],
+            data: [{ library, step, itemId: id, failedAt: item.failedAt, dismissedById: by.userId, note }],
             skipDuplicates: true,
         });
         // A concurrent press dismissed it first, and wrote the audit row.
@@ -308,7 +314,7 @@ export async function dismissProblem({ library, step, id }: { library: string; s
             action: "CREATE",
             tableName: "PROBLEM_DISMISS",
             affectedEntityId: 0,
-            newData: { library, step, id },
+            newData: { library, step, id, note },
         });
         // Last, so a library writing to its own database does so only after every write that can still roll back.
         await source.dismiss?.(tx, { step, id, failedAt: item.failedAt });

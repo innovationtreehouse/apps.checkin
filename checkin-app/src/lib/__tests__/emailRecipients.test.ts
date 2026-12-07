@@ -44,10 +44,10 @@ describe("emailList", () => {
 
     it.each([[null], ["  "], [undefined]])("sends nothing, to no one else, and logs when the list is unset (%p)", async (value) => {
         findSettings.mockResolvedValue({ ...ALL_LISTS, sysadminEmailAddress: value });
-        await expect(emailList("sysadmin", "lifecycle.driftDigest", { newCount: "1", stillPresentCount: "0", newList: "x", stillPresentList: "", actionLink: "l" })).resolves.toBe(false);
+        await expect(emailList("sysadmin", "ops.problemsDigest", { count: "1", items: "x", actionLink: "l" })).resolves.toBe(false);
         expect(send).not.toHaveBeenCalled();
         expect(findPeople).not.toHaveBeenCalled();
-        expect(logBackendError).toHaveBeenCalledWith(expect.any(Error), "emailList", { list: "sysadmin", key: "lifecycle.driftDigest" });
+        expect(logBackendError).toHaveBeenCalledWith(expect.any(Error), "emailList", { list: "sysadmin", key: "ops.problemsDigest" });
     });
 
     it("sends nothing and logs when there is no settings row", async () => {

@@ -2469,6 +2469,9 @@ model ProblemDismissal {
   dismissedById Int
   /// @sensitivity:internal
   dismissedAt   DateTime @default(now())
+  /// What the person who pressed Dismiss wrote, if anything.
+  /// @sensitivity:internal
+  note          String?
 
   @@unique([library, step, itemId, failedAt])
 }
