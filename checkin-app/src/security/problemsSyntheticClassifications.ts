@@ -4,9 +4,10 @@
  *
  * ProblemRetryResult — one item's outcome from Retry or Retry all (POST
  * /api/system-status/problems/retry): the step, the stuck row's id as the
- * caller sent it, and whether the step ran. All `internal`. No error text: a
- * library's error can be `personal`, and the item's own page shows it under
- * that page's access.
+ * caller sent it, whether the step ran, and, when Retry dismissed the item
+ * unsent, a fixed reason naming why it is no longer owed. All `internal`. No
+ * error text: a library's error can be `personal`, and the item's own page
+ * shows it under that page's access.
  *
  * ProblemDismissResult — one item's outcome from Dismiss (POST
  * /api/system-status/problems/dismiss): the step, the stuck row's id as the
@@ -21,6 +22,7 @@ export const classifications = {
     step: "internal",
     id: "internal",
     ok: "internal",
+    dismissed: "internal",
   },
   ProblemDismissResult: {
     step: "internal",
