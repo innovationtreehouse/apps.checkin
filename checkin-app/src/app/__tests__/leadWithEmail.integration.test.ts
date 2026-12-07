@@ -10,7 +10,7 @@
 import { DELETE as demoteLead } from '@/app/api/household/lead/route';
 import { PATCH as memberEdit } from '@/app/api/household/member/route';
 import { PUT as boardEdit } from '@/app/api/membership-ops/people/[id]/route';
-import { PUT as boardMove } from '@/app/api/membership-ops/people/[id]/household/route';
+import { POST as boardMove } from '@/app/api/membership-ops/people/[id]/household/route';
 import { POST as answerQuestion } from '@/app/api/profile/household-question/route';
 import { prepareMerge } from '@/lib/person/merge/execute';
 import { startNextRun } from '@/lib/programs/nextRun';
@@ -154,7 +154,7 @@ describe('the Board moving a lead out (HOUSEHOLD.3-d8)', () => {
     it('is refused for the only lead with an email', async () => {
         const { reachable } = await oneReachableLead();
         asBoard();
-        const res = await boardMove(json(`http://localhost/api/membership-ops/people/${reachable.id}/household`, 'PUT', { createNew: true }), idParams(reachable.id));
+        const res = await boardMove(json(`http://localhost/api/membership-ops/people/${reachable.id}/household`, 'POST', { createNew: true }), idParams(reachable.id));
         expect(res.status).toBe(409);
         expect(await errorOf(res)).toBe(LEAD_WITH_EMAIL_REQUIRED);
         expect(await isLead(reachable.id)).toBe(true);
