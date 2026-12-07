@@ -71,10 +71,10 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
 
     let restoreBoardSettings: () => Promise<void> = async () => {};
 
-    // A household with one person, no lead/BG stamped unless the caller sets it.
+    // A household with one lead who has an email; no BG stamped unless the caller sets it.
     async function makeHousehold(label: string) {
         const person = await prisma.person.create({
-            data: { email: `${label}-${TAG}@example.com`, name: label, household: { create: { name: `${label} ${TAG}` } } },
+            data: { email: `${label}-${TAG}@example.com`, name: label, isHouseholdLead: true, household: { create: { name: `${label} ${TAG}` } } },
         });
         return person.householdId;
     }
