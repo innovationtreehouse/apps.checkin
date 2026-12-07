@@ -9,7 +9,8 @@ import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { POST } from "@/app/api/membership-ops/households/route";
-import { setHouseholdStatus } from "@/lib/membership/householdStatus";
+import { HOUSEHOLD } from "@/lib/membership/householdStatus";
+import { apply } from "@/lib/lifecycle/machine";
 import { notifyBoardOfDenial } from "@/lib/membership/denial";
 import { deliverOutbox } from "@/lib/emailOutbox";
 
@@ -24,7 +25,10 @@ jest.mock("@/lib/roles", () => ({ ...jest.requireActual("@/lib/roles"), lockBoar
 jest.mock("@/lib/membership/householdStatus", () => ({
     ...jest.requireActual("@/lib/membership/householdStatus"),
     ensureHouseholdMembership: jest.fn().mockResolvedValue({ id: 7 }),
-    setHouseholdStatus: jest.fn().mockResolvedValue(true),
+}));
+jest.mock("@/lib/lifecycle/machine", () => ({
+    ...jest.requireActual("@/lib/lifecycle/machine"),
+    apply: jest.fn(),
 }));
 jest.mock("@/lib/membership/archive", () => ({
     ...jest.requireActual("@/lib/membership/archive"),
@@ -43,7 +47,7 @@ jest.mock("@/lib/prisma", () => {
 });
 
 const db = prisma as unknown as { orgMembership: { findUnique: jest.Mock; findUniqueOrThrow: jest.Mock } };
-const statusChange = setHouseholdStatus as jest.Mock;
+const statusChange = jest.mocked(apply);
 
 const post = (body: Record<string, unknown>) =>
     POST(new Request("http://localhost/api/membership-ops/households", {
@@ -57,6 +61,7 @@ beforeEach(() => {
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 99, isBoardMember: true } });
     db.orgMembership.findUnique.mockResolvedValue({ id: 7 });
     db.orgMembership.findUniqueOrThrow.mockResolvedValue({ id: 7, status: "DENIED" });
+    statusChange.mockResolvedValue({ applied: true, moved: true, from: "NONE", to: "DENIED" });
 });
 
 const ACTIONS = [
@@ -65,7 +70,7 @@ const ACTIONS = [
     { action: "revoke", body: { active: false }, message: "A reason is required to revoke a household's membership." },
 ];
 
-describe.each(ACTIONS)("POST $action", ({ body, message }) => {
+describe.each(ACTIONS)("POST $action", ({ action, body, message }) => {
     it.each([undefined, "", "   "])("refuses reason %p with a 400 and changes nothing", async (reason) => {
         const res = await post({ ...body, reason });
         expect(res.status).toBe(400);
@@ -76,7 +81,7 @@ describe.each(ACTIONS)("POST $action", ({ body, message }) => {
     it("records the trimmed reason on the status change", async () => {
         const res = await post({ ...body, reason: "  payment lapsed  " });
         expect(res.status).toBe(200);
-        expect(statusChange).toHaveBeenCalledWith(expect.anything(), 7, expect.objectContaining({ reason: "payment lapsed" }));
+        expect(statusChange).toHaveBeenCalledWith(expect.anything(), HOUSEHOLD, 7, action, expect.objectContaining({ reason: "payment lapsed" }));
     });
 });
 

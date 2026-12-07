@@ -28,12 +28,19 @@ type HouseholdArgs = SealedWriteArgs<"Household", TestRegistry>;
 type PersonArgs = SealedWriteArgs<"Person", TestRegistry>;
 type VisitArgs = SealedWriteArgs<"Visit", TestRegistry>;
 
-// The app's registry is empty: nothing is sealed, and its clients stand in for Prisma's.
-export type _GovernedEmpty = Expect<Equal<keyof Governed, never>>;
-export type _NothingSealed = Expect<Equal<SealedModels<Governed>, never>>;
-export type _EmptyTxIsFull = Expect<Equal<Assignable<SealedTx, Prisma.TransactionClient>, true>>;
-export type _FullTxIsEmptySealed = Expect<Equal<Assignable<Prisma.TransactionClient, SealedTx>, true>>;
-export type _EmptyDelegateUnchanged = Expect<Equal<SealedClient["orgMembership"], PrismaClient["orgMembership"]>>;
+// The app's registry seals the household status, so the app's clients refuse a direct household status write.
+export type _GovernedHousehold = Expect<Equal<Governed, { OrgMembership: "status" }>>;
+export type _HouseholdSealed = Expect<Equal<Assignable<"OrgMembership" | "Household" | "Person", SealedModels<Governed>>, true>>;
+export type _AppTxNotFull = Expect<Equal<Assignable<SealedTx, Prisma.TransactionClient>, false>>;
+type AppMembership = SealedClient["orgMembership"];
+export type _AppUpdateRefuses = Expect<Equal<Assignable<{ where: { id: 1 }; data: { status: "ACTIVE" } }, Parameters<AppMembership["update"]>[0]>, false>>;
+export type _AppUpdateManyRefuses = Expect<
+    Equal<Assignable<{ where: { id: 1 }; data: { status: "DENIED" } }, Parameters<SealedTx["orgMembership"]["updateMany"]>[0]>, false>
+>;
+export type _AppUpdateAccepts = Expect<
+    Equal<Assignable<{ where: { id: 1 }; data: { notRenewingYear: null } }, Parameters<AppMembership["update"]>[0]>, true>
+>;
+export type _UnrelatedDelegateUnchanged = Expect<Equal<SealedClient["boardSettings"], PrismaClient["boardSettings"]>>;
 
 // The governed model, and every model a chain of nested writes reaches it from, is sealed.
 export type _OwnColumn = Expect<Equal<OwnColumns<"OrgMembership", TestRegistry>, "status">>;

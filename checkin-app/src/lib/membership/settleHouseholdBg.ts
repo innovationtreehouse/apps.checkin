@@ -10,7 +10,8 @@ import { recordUnreportedReversalOnProcess } from "@/lib/finance/reconcile/liveO
 import { notifyBoardPaidReject, notifyBoardSettleStuck } from "@/lib/membership/boardAlerts";
 import { checkValidForApplication, householdCheckStandings, householdCheckStarted, householdQualifies, jsonField, legacyHouseholdCheckStarted, reviewHoldsRejection } from "@/lib/membership/checkStanding";
 import { advanceExternalIfComplete } from "@/lib/membership/external";
-import { lockAndFindDeniedHousehold, setHouseholdStatus } from "@/lib/membership/householdStatus";
+import { HOUSEHOLD, lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
+import { apply } from "@/lib/lifecycle/machine";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { lockProcessRows } from "@/lib/lockOrder";
 import { SETTLE_BLOCKABLE_STATUSES, fromWhere, openProcess, personBgOpen, type ProcessStatus } from "@/lib/membership/lifecycle";
@@ -315,7 +316,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     });
     if (!count) return { steps };
     if (to === "ACTIVE") {
-        await setHouseholdStatus(tx, orgMembershipId, { from: ["NONE", "REVOKED", "ACTIVE"], to: "ACTIVE", actor: ACTOR, reason: "background check settled on a paid application" });
+        await apply(tx, HOUSEHOLD, orgMembershipId, "converge", { actor: ACTOR, reason: "background check settled on a paid application" });
         if (process.shopifyOrderId) await resolvePaidWhileBlocked(tx, processId, process.shopifyOrderId);
         // A joining application's activation makes the household a member again, which takes back a "won't renew" note.
         if (process.kind === "INITIAL") await clearNotRenewingInTx(tx, orgMembershipId, ACTOR, `joining application #${processId} activated`);

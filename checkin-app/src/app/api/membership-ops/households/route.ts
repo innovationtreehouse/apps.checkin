@@ -12,7 +12,8 @@ import { grantableApplicationWhere, settledThisCycleWhere } from "@/lib/membersh
 import { yearVariantId, PaymentError } from "@/lib/membership/payment";
 import { grantInFlightWhere, grantMembership, grantMessage } from "@/lib/membership/grant";
 import { liveMembershipYear, membershipYearLabel } from "@/lib/programYear";
-import { ensureHouseholdMembership, setHouseholdStatus } from "@/lib/membership/householdStatus";
+import { ensureHouseholdMembership, HOUSEHOLD } from "@/lib/membership/householdStatus";
+import { apply } from "@/lib/lifecycle/machine";
 import { notifyBoardOfDenial } from "@/lib/membership/denial";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { personActor } from "@/lib/auditActor";
@@ -367,7 +368,7 @@ export const POST = withAuth(
                     if (deny) {
                         const membership = await ensureHouseholdMembership(tx, householdId);
                         const openApplications = await lockOpenApplications(tx, membership.id);
-                        const applied = await setHouseholdStatus(tx, membership.id, { from: ["NONE", "ACTIVE", "REVOKED"], to: "DENIED", actor, reason: trimmedReason });
+                        const { applied } = await apply(tx, HOUSEHOLD, membership.id, "deny", { actor, reason: trimmedReason });
                         if (!applied) return "notApplied" as const;
                         await closeHouseholdApplications(tx, openApplications, actor, "deny");
                         emails.push(...await notifyBoardOfDenial(tx, householdId));
@@ -379,7 +380,7 @@ export const POST = withAuth(
                     const membership = await tx.orgMembership.findUniqueOrThrow({ where: { id: found.id }, select: { id: true, status: true } });
                     if (membership.status !== "DENIED") return "notApplied" as const;
                     if (openApplications.some((p) => p.paidAt)) return "refundOwed" as const;
-                    const applied = await setHouseholdStatus(tx, membership.id, { from: ["DENIED"], to: "NONE", actor, reason: trimmedReason });
+                    const { applied } = await apply(tx, HOUSEHOLD, membership.id, "restore", { actor, reason: trimmedReason });
                     return applied ? membership.id : "notApplied" as const;
                 }).catch((e: unknown) => {
                     if (e instanceof ReviewError) return e;
@@ -428,7 +429,7 @@ export const POST = withAuth(
 
             // Revoke: only a household that is still ACTIVE at write time.
             const existingMembership = await prisma.orgMembership.findUnique({ where: { householdId } });
-            if (existingMembership && await setHouseholdStatus(prisma, existingMembership.id, { from: ["ACTIVE"], to: "REVOKED", actor, reason: trimmedReason })) {
+            if (existingMembership && (await apply(prisma, HOUSEHOLD, existingMembership.id, "revoke", { actor, reason: trimmedReason })).applied) {
                 return NextResponse.json({ success: true, message: "Membership deactivated" });
             }
 

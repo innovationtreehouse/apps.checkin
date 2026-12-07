@@ -10,7 +10,8 @@
  */
 
 import { archiveApplication, closeHouseholdApplications, lockOpenApplications, unarchiveApplication } from '@/lib/membership/archive';
-import { setHouseholdStatus } from '@/lib/membership/householdStatus';
+import { HOUSEHOLD } from '@/lib/membership/householdStatus';
+import { apply } from '@/lib/lifecycle/machine';
 import { recordRefund } from '@/lib/membership/refund';
 import { findProcessByEnvelope, getOrCreateContractSigningUrl, markContractSigned, raiseDeniedClosedSignature } from '@/lib/membership/external';
 import { SYSTEM_ACTOR, personActor } from '@/lib/auditActor';
@@ -79,7 +80,7 @@ async function deny(membershipId: number, boardId: number) {
     const actor = personActor(boardId);
     await prisma.$transaction(async (tx) => {
         const open = await lockOpenApplications(tx, membershipId);
-        await setHouseholdStatus(tx, membershipId, { from: ['NONE'], to: 'DENIED', actor, reason: 'test deny' });
+        await apply(tx, HOUSEHOLD, membershipId, 'deny', { actor, reason: 'test deny' });
         await closeHouseholdApplications(tx, open, actor, 'deny');
     });
 }
@@ -87,7 +88,7 @@ async function deny(membershipId: number, boardId: number) {
 /** The board's deny, then its restore, which closes nothing. */
 async function denyThenRestore(membershipId: number, boardId: number) {
     await deny(membershipId, boardId);
-    await setHouseholdStatus(prisma, membershipId, { from: ['DENIED'], to: 'NONE', actor: personActor(boardId), reason: 'test restore' });
+    await apply(prisma, HOUSEHOLD, membershipId, 'restore', { actor: personActor(boardId), reason: 'test restore' });
 }
 
 const deniedActivity = (processId: number) => prisma.paymentException.count({ where: { kind: 'DENIED_HOUSEHOLD_ACTIVITY', processId } });
@@ -292,7 +293,7 @@ describe('a signature that lands while the application is closed', () => {
             const refundClose = await prisma.auditLog.findFirst({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: processId }, orderBy: { id: 'desc' } });
             expect(normalizeAuditData(refundClose?.newData)).toMatchObject({ status: 'ARCHIVED', refundRecorded: true, closeReason: 'household denied' });
 
-            await setHouseholdStatus(prisma, membershipId, { from: ['DENIED'], to: 'NONE', actor: personActor(boardId), reason: 'test restore' });
+            await apply(prisma, HOUSEHOLD, membershipId, 'restore', { actor: personActor(boardId), reason: 'test restore' });
             mockGetRequestStatus.mockResolvedValue('completed');
             await expect(unarchiveApplication(processId, boardId)).resolves.toEqual({ status: 'PENDING_EXTERNAL_ACTION' });
 

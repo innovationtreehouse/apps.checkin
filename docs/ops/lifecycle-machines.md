@@ -13,8 +13,10 @@ legal states and its transition table:
   unpaid applications in the same act; a paid one stays open until its refund
   is recorded, which closes it. DENIED's one exit is the board's restore to
   NONE, which closes nothing and is refused while a refund is owed.
-  `setHouseholdStatus` is its one writer, and
-  `noRawStatusWrites.test.ts` fails CI on a status write anywhere else.
+  Its four events (`converge`, `revoke`, `deny`, `restore`) are declared once
+  and applied by the shared engine (`apply` in `src/lib/lifecycle/machine.ts`).
+  The app's sealed database client makes a status write anywhere else a compile
+  error.
 - **Program sale** (`Program.phase`, `enrollmentStatus` and the start, off-sale and
   sale-ended dates): a program's time on sale — NOT_ON_SALE, ON_SALE,
   SALE_ENDED, then FINISHED. `classify` reads those columns: phase FINISHED
@@ -42,7 +44,7 @@ Run everything below from `checkin-app/`.
 | Shared primitives (state sets, transitions, classify/validate, enum parity) | `src/lib/lifecycle/` |
 | Enrollment machine | `src/lib/programs/enrollmentState.ts` |
 | Membership process machine | `src/lib/membership/lifecycle.ts` |
-| Household status machine and its writer | `src/lib/membership/householdStatus.ts` |
+| Household status machine | `src/lib/membership/householdStatus.ts` |
 | Program sale machine | `src/lib/programs/saleState.ts` |
 | Generated diagrams, coverage matrix, reachability | `docs/generated/lifecycle/` |
 | Off-diagram sweep | `src/lib/lifecycleDrift.ts`, `src/app/api/cron/lifecycle-reconcile/` |

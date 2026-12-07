@@ -10,7 +10,8 @@ import { config, DEV_MOCK_MEMBERSHIP_VARIANT_ID } from "@/lib/config";
 import { systemActor, personOrSystemActor } from "@/lib/auditActor";
 import { asHouseholdProcess, fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { variantSaleState, type VariantSaleState } from "@/lib/shopify/products";
-import { setHouseholdStatus, raiseDeniedHouseholdActivity, type HouseholdStatus } from "@/lib/membership/householdStatus";
+import { HOUSEHOLD, raiseDeniedHouseholdActivity, type HouseholdStatus } from "@/lib/membership/householdStatus";
+import { apply } from "@/lib/lifecycle/machine";
 import { isOrderReversed } from "@/lib/finance/reconcile/exceptions";
 import { recordUnreportedReversal } from "@/lib/finance/reconcile/liveOrder";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
@@ -349,9 +350,7 @@ async function settle(
         const activating = !!process.bgClearedAt && !disputed && !unsigned;
         const heldAt = unsigned ? "PENDING_EXTERNAL_ACTION" : "PENDING_BG_CLEARANCE";
         if (activating) {
-            const applied = await setHouseholdStatus(tx, process.orgMembershipId, {
-                from: ["NONE", "REVOKED", "ACTIVE"],
-                to: "ACTIVE",
+            const { applied } = await apply(tx, HOUSEHOLD, process.orgMembershipId, "converge", {
                 actor,
                 reason: `application #${processId} paid (${opts.via}) with background check cleared`,
             });
