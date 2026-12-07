@@ -8,8 +8,7 @@ const JOB = "bg-settle";
 
 /**
  * GET /api/cron/bg-settle — daily household background-check catch-up: settles every
- * household application waiting on its check, opening a check review for one with
- * consent and none open. Idempotent. Answers only to BG_SETTLE_CRON_SECRET (registry
+ * household application waiting on its check. Idempotent. Answers only to BG_SETTLE_CRON_SECRET (registry
  * `cronSecret`). Counts go to the log and the run ledger; the response body is `{}`.
  */
 export const GET = handler("GET /api/cron/bg-settle", async () => {
