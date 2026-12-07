@@ -10,7 +10,7 @@ import { recordUnreportedReversalOnProcess } from "@/lib/finance/reconcile/liveO
 import { notifyBoardPaidReject, notifyBoardSettleStuck } from "@/lib/membership/boardAlerts";
 import { checkValidForApplication, householdCheckStandings, householdCheckStarted, householdQualifies, jsonField, reviewHoldsRejection } from "@/lib/membership/checkStanding";
 import { advanceExternalIfComplete } from "@/lib/membership/external";
-import { HOUSEHOLD, lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
+import { HOUSEHOLD, lockAndFindDeniedHousehold, stampMemberSinceOnJoin } from "@/lib/membership/householdStatus";
 import { apply } from "@/lib/lifecycle/machine";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { lockProcessRows } from "@/lib/lockOrder";
@@ -227,7 +227,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     if (denied) return { steps: ["denied"] };
     const process = await tx.orgMembershipProcess.findUnique({
         where: { id: processId },
-        select: { id: true, kind: true, status: true, orgMembershipId: true, paidAt: true, bgClearedAt: true, contractSignedAt: true, shopifyOrderId: true },
+        select: { id: true, kind: true, status: true, orgMembershipId: true, paidAt: true, bgClearedAt: true, contractSignedAt: true, shopifyOrderId: true, createdAt: true },
     });
     if (!process?.orgMembershipId) return { steps: [] };
     const orgMembershipId = process.orgMembershipId;
@@ -304,7 +304,8 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     });
     if (!count) return { steps };
     if (to === "ACTIVE") {
-        await apply(tx, HOUSEHOLD, orgMembershipId, "converge", { actor: ACTOR, reason: "background check settled on a paid application" });
+        const converged = await apply(tx, HOUSEHOLD, orgMembershipId, "converge", { actor: ACTOR, reason: "background check settled on a paid application" });
+        await stampMemberSinceOnJoin(tx, orgMembershipId, converged, process.createdAt);
         if (process.shopifyOrderId) await resolvePaidWhileBlocked(tx, processId, process.shopifyOrderId);
         // A joining application's activation makes the household a member again, which takes back a "won't renew" note.
         if (process.kind === "INITIAL") await clearNotRenewingInTx(tx, orgMembershipId, ACTOR, `joining application #${processId} activated`);

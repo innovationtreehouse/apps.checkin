@@ -20,7 +20,7 @@ import type { OrgMembershipStatus } from "@/generated/prisma/client";
 import { withTx, type DbClient, type TxClient } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import type { Expect, Equal } from "@/lib/lifecycle";
-import { defineMachine, transitionsOf } from "@/lib/lifecycle/machine";
+import { defineMachine, transitionsOf, type Applied } from "@/lib/lifecycle/machine";
 
 export type HouseholdStatus = "NONE" | "ACTIVE" | "REVOKED" | "DENIED";
 
@@ -72,6 +72,17 @@ export async function ensureHouseholdMembership(client: DbClient, householdId: n
         await db.orgMembership.createMany({ data: { householdId, memberSince }, skipDuplicates: true });
         return db.orgMembership.findUniqueOrThrow({ where: { householdId }, select: { id: true, status: true } });
     });
+}
+
+/**
+ * After a `converge`: on a household's first activation (from NONE), memberSince becomes
+ * the org's day the joining application was started, the date the household recognizes.
+ * A renewal, or a REVOKED household returning, keeps the date it has.
+ */
+export async function stampMemberSinceOnJoin(tx: TxClient, orgMembershipId: number, converged: Applied<HouseholdStatus>, applicationCreatedAt: Date): Promise<void> {
+    if (!converged.applied || converged.from !== "NONE") return;
+    const { orgToday } = await import("@/lib/appSettings");
+    await tx.orgMembership.update({ where: { id: orgMembershipId }, data: { memberSince: await orgToday(applicationCreatedAt, tx) } });
 }
 
 /**

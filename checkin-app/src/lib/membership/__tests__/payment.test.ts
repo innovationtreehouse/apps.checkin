@@ -23,7 +23,8 @@ import { apply } from '@/lib/lifecycle/machine';
 jest.mock('@/lib/prisma', () => {
     const mock = {
         orgMembershipProcess: { findUnique: jest.fn(), updateMany: jest.fn() },
-        orgMembership: { updateMany: jest.fn() },
+        orgMembership: { updateMany: jest.fn(), update: jest.fn() },
+        appSettings: { findUnique: jest.fn().mockResolvedValue({ timezone: 'America/Chicago' }) },
         boardSettings: { findUnique: jest.fn() },
         auditLog: { create: jest.fn(), findFirst: jest.fn().mockResolvedValue(null) },
         paymentException: { findFirst: jest.fn().mockResolvedValue(null) },
@@ -149,6 +150,27 @@ it('does NOT activate a PENDING_PAYMENT process when the order has no membership
             }),
         }),
     );
+});
+
+describe('memberSince on activation', () => {
+    // 02:00 UTC on Dec 8 is 20:00 on Dec 7 in America/Chicago.
+    const lateEvening = new Date('2026-12-08T02:00:00.000Z');
+    const paidApplication = { id: PROCESS_ID, kind: 'INITIAL', status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), bgClearedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, createdAt: lateEvening };
+
+    it("a household's first activation stamps the org's day its application was started", async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue(paidApplication);
+
+        expect((await activateByProcessId(PROCESS_ID, 'order-joins', { appliesToYear: 2026 })).outcome).toBe('active');
+        expect(prisma.orgMembership.update).toHaveBeenCalledWith({ where: { id: MEMBERSHIP_ID }, data: { memberSince: new Date('2026-12-07T00:00:00.000Z') } });
+    });
+
+    it('a REVOKED household returning keeps its memberSince', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue(paidApplication);
+        householdMove.mockResolvedValue({ applied: true, moved: true, from: 'REVOKED', to: 'ACTIVE' });
+
+        expect((await activateByProcessId(PROCESS_ID, 'order-returns', { appliesToYear: 2026 })).outcome).toBe('active');
+        expect(prisma.orgMembership.update).not.toHaveBeenCalled();
+    });
 });
 
 it('activates a PENDING_PAYMENT process when the order contains the membership item', async () => {
