@@ -68,7 +68,7 @@ let seq = 0;
 async function person(label: string, extra: { isBoardMember?: boolean; roles?: { create: { role: 'FINANCE' } } } = {}) {
     const n = seq++;
     return prisma.person.create({
-        data: { name: `${label} ${n}`, email: `${label}-${n}-${TAG}@example.com`, ...extra, household: { create: { name: `${label} ${n} ${TAG}` } } },
+        data: { name: `${label} ${n}`, email: `${label}-${n}-${TAG}@example.com`, isHouseholdLead: true, ...extra, household: { create: { name: `${label} ${n} ${TAG}` } } },
     });
 }
 

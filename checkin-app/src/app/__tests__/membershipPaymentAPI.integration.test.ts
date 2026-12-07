@@ -78,11 +78,10 @@ describe('Membership payment API', () => {
 
     async function makeProc(label: string, isVolunteerFamily: boolean, withLead = false) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
-        if (withLead) {
-            const lead = await prisma.person.create({ data: { email: `lead-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
-            await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
-            leadId = lead.id;
-        }
+        // Every household has a lead with an email: a certify refuses one without.
+        const lead = await prisma.person.create({ data: { email: `lead-${label}-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
+        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
+        if (withLead) leadId = lead.id;
         const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily } });
         // bgClearedAt set: the background check has already cleared, so paying
         // activates the membership (the BG-not-cleared path is covered by the

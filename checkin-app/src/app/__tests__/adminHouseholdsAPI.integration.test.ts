@@ -22,6 +22,7 @@ jest.mock('next-auth/next', () => ({
 describe('Admin Households API Integration Tests', () => {
     let testAdminId: number;
     let testUserId: number;
+    let testLead1Id: number;
     let testHousehold1Id: number;
     let testHousehold2Id: number;
     let testProgramId: number;
@@ -97,6 +98,9 @@ describe('Admin Households API Integration Tests', () => {
             data: { name: 'Households API Test 1' }
         });
         testHousehold1Id = household1.id;
+        testLead1Id = (await prisma.person.create({
+            data: { email: 'lead1-households-api-test@example.com', name: 'Lead 1 Households Test', householdId: testHousehold1Id, isHouseholdLead: true }
+        })).id;
 
         const household2 = await prisma.household.create({
             data: { name: 'Households API Test 2' }
@@ -143,7 +147,7 @@ describe('Admin Households API Integration Tests', () => {
             where: { householdId: { in: [testHousehold1Id, testHousehold2Id] } }
         });
         await prisma.person.deleteMany({
-            where: { id: { in: [testAdminId, testUserId] } }
+            where: { id: { in: [testAdminId, testUserId, testLead1Id] } }
         });
         await prisma.household.deleteMany({
             where: { id: { in: [testHousehold1Id, testHousehold2Id] } }
@@ -249,7 +253,7 @@ describe('Admin Households API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true }
             });
 
-            // Household 1 has no members; add a bare person to assert the empty case.
+            // Add a bare person to household 1 to assert the empty case.
             const loner = await prisma.person.create({
                 data: { email: 'loner-households-api-test@example.com', name: 'Loner Households Test', householdId: testHousehold1Id }
             });

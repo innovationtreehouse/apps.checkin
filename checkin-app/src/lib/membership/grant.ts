@@ -73,11 +73,8 @@ export async function grantMembership(
     acknowledgeYearMismatch = false,
 ): Promise<GrantResult> {
     await refuseGrantIfDenied(householdId);
-    if (!(await hasLeadWithEmail(prisma, householdId))) throw new PaymentError("wrong_phase", GRANT_NEEDS_LEAD_EMAIL);
-    const membership = await ensureHouseholdMembership(prisma, householdId);
-
     const existing = await prisma.orgMembershipProcess.findFirst({
-        where: { orgMembershipId: membership.id, ...grantInFlightWhere },
+        where: { orgMembership: { householdId }, ...grantInFlightWhere },
         orderBy: { id: "desc" },
     });
 
@@ -90,6 +87,9 @@ export async function grantMembership(
         await certifyPaymentPlan(existing.id, actor.actorId, { reason: actor.reason, year, acknowledgeYearMismatch, grant: true });
         return { paid: true, process: await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: existing.id } }) };
     }
+    // certifyPaymentPlan checks the lead email after the Board check; this covers opening an application.
+    if (!(await hasLeadWithEmail(prisma, householdId))) throw new PaymentError("wrong_phase", GRANT_NEEDS_LEAD_EMAIL);
+    const membership = await ensureHouseholdMembership(prisma, householdId);
 
     const liveYear = await openingYear();
     if (membership.status === "ACTIVE") return openRenewal(membership.id, liveYear);

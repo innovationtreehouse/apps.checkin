@@ -64,7 +64,7 @@ describe('GET /api/system-status/health lead-email counts (HOUSEHOLD.3-d12, EMAI
         const res = await GET(new Request('http://localhost/api/system-status/health') as unknown as NextRequest);
 
         expect((await res.json()).leadEmail).toEqual({ households: 3, programs: 1 });
-        expect(prisma.household.count).toHaveBeenCalledWith({ where: expect.objectContaining({ orgMembership: { isNot: null } }) });
+        expect(prisma.household.count).toHaveBeenCalledWith({ where: expect.objectContaining({ orgMembership: { status: "ACTIVE" } }) });
         expect(prisma.program.count).toHaveBeenCalledWith({ where: expect.objectContaining({ phase: { not: 'FINISHED' } }) });
     });
 });

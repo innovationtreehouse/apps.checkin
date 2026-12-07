@@ -112,7 +112,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
 
         // A household with no membership row → will be granted (ACTIVE).
         const inactive = await prisma.person.create({
-            data: { email: `inactive-${TAG}@example.com`, name: 'Inactive Member', household: { create: { name: "Test HH" } } },
+            data: { email: `inactive-${TAG}@example.com`, name: 'Inactive Member', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         inactiveHouseholdId = inactive.householdId;
 

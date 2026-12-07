@@ -10,7 +10,7 @@ import { leadMembersWhere } from "@/lib/household/leads";
 const NO_EMAIL = { OR: [{ email: null }, { email: "" }] };
 
 /**
- * Live member households whose leads all lack an email, and unfinished programs whose leader
+ * Live ACTIVE member households whose leads all lack an email, and unfinished programs whose leader
  * has none: temporary counts the Board reads while the lead-email rule settles in.
  */
 async function leadEmailGaps() {
@@ -18,7 +18,7 @@ async function leadEmailGaps() {
         prisma.household.count({
             where: {
                 archivedAt: null,
-                orgMembership: { isNot: null },
+                orgMembership: { status: "ACTIVE" },
                 householdMembers: { some: leadMembersWhere(), none: { ...leadMembersWhere(), NOT: NO_EMAIL } },
             },
         }),

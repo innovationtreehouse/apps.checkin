@@ -52,9 +52,9 @@ export function HouseholdRow({
   const ownHouseholdConflict = sharesHousehold(meHouseholdId, household.id);
   const ownHouseholdTitle = "You can't change your own household's membership — someone outside your household must.";
   const hasBrokenEmail = household.householdMembers?.some((p) => p.emailUndeliverableAt) ?? false;
-  // A member household whose leads all lack an email: no household notice reaches it.
+  // A current member household whose leads all lack an email: no household notice reaches it.
   const leads = household.householdMembers?.filter((p) => p.isHouseholdLead) ?? [];
-  const noLeadWithEmail = !!household.orgMembership && leads.length > 0 && !leads.some((p) => p.email?.trim());
+  const noLeadWithEmail = hasActiveMembership && !lapsed && leads.length > 0 && !leads.some((p) => p.email?.trim());
   // Staff households aren't program families: block adding participants and
   // granting membership. Revoke stays allowed.
   const isStaffHousehold = household.householdMembers?.some((p) => isOrgAccount({ email: p.email })) ?? false;
