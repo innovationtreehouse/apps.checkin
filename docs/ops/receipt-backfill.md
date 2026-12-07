@@ -13,7 +13,7 @@ through the import route. None of them connects to a database.
 
 | Who | Needs | Steps |
 |---|---|---|
-| Operator | The mailbox export; an Anthropic API key for the OCR batch; a checkout with `npm ci` done | 1–4 |
+| Operator | The mailbox export; Claude Code installed and signed in, for the OCR batch; a checkout with `npm ci` done | 1–4 |
 | QuickBooks reader | Access to run reports in QuickBooks Online; for the final pull, the QuickBooks consent token (see `packages/quickbooks/README.md`) | 4 |
 | Finance | The FINANCE role in the app | 5–6 |
 
@@ -51,17 +51,23 @@ run the step again with `--ignore-hashes <file>`.
 
 ## 3. Read the files
 
+This step needs Claude Code installed and signed in on the operator's machine:
+`claude -p "say hello"` must answer in the shell first. No API key is needed. The
+script's CLI flags were checked against Claude Code 2.1.143 (`claude --version`).
+If a later version rejects one, the run stops at the first unit and shows the
+CLI's error.
+
 ```bash
-ANTHROPIC_API_KEY=... npx tsx packages/receipt/scripts/ocr-batch.ts --prep work/prep --limit 5
+npx tsx packages/receipt/scripts/ocr-batch.ts --prep work/prep --limit 5
 ```
 
-Reads each unit with the receipt library's own OCR call, the one uploads use, and
-saves each answer under `work/prep/ocr/`. Start with `--limit 5` and read what came
-back before running the rest. A re-run skips units already read; `--force` reads
-them again and `--only <unitId>` reads one. A failure of the account or the service
-stops the run without saving that unit, so fix the cause and run again.
-
-Set the key in the shell for the run. Never write it to a file in the repository.
+Reads each unit by running `claude -p` once per file, with the receipt library's
+OCR schema, the one uploads use, and saves each answer under `work/prep/ocr/`. The
+CLI gets only its Read tool, and each file has five minutes. Start with `--limit 5`
+and read what came back before running the rest. A re-run skips units already
+read; `--force` reads them again and `--only <unitId>` reads one. When `claude` is
+not on the PATH, is not signed in, fails or runs out of time, the run stops and
+names the unit without saving it, so fix the cause and run again.
 
 ## 4. Match against QuickBooks
 
@@ -163,4 +169,4 @@ been checked in step 6.
 
 Before the full load, the owner runs steps 1–6 against a handful of real receipts,
 from a mailbox export with a few messages, on the dev instance. That run needs real
-data and a real key, so it is the owner's.
+data and a signed-in Claude Code, so it is the owner's.
