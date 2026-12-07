@@ -4,7 +4,7 @@ export const STATE_LABELS: Record<string, string> = {
   owner_exception: "Owner Exception",
   capital_review: "Capital Review",
   set_depreciation_cycle: "Set Depreciation",
-  qb_pending: "QB Pending",
+  qb_pending: "Ready to post",
   qb_on_hold: "QB On Hold",
   qb_complete: "QB Complete",
   qb_skipped: "QB Skipped (backfill)",
