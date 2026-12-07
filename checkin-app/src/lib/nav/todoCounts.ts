@@ -9,6 +9,7 @@ import { getLeadConflicts } from "@/lib/attendanceConflicts";
 import { pickAddress, validateAddress } from "@/lib/address";
 import { emailAddressChecks, getConfigHealth, openConfigIssues, REQUIRED_EMAIL_SELECT } from "@/lib/configHealth";
 import { countUnhealthyCronJobs } from "@/lib/cronRuns";
+import { countProblems } from "@/lib/problems";
 import { programCheckoutBrokenWhere } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { BROKEN_HOUSEHOLD_WHERE, UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE } from "@/lib/household/filters";
@@ -108,7 +109,9 @@ export type TodoCounts = {
     // Both mean "go look at Scheduled Jobs"; the panel says which. Computed here
     // rather than in getConfigHealth() because it needs a DB read and that function
     // is deliberately synchronous. See lib/cronRuns.ts.
-    configHealth?: { openIssues: number; unhealthyCronJobs: number };
+    // `stuckProblems` = Problems list items stuck more than a day, undismissed
+    // (countProblems in lib/problems.ts).
+    configHealth?: { openIssues: number; unhealthyCronJobs: number; stuckProblems: number };
     // Background-check reviewer surface (reviewers + board, per-viewer). `canActOn`
     // = applications this reviewer may attest now (green). `approvedAwaitingSecond`
     // = ones they approved that still need a second reviewer (gray).
@@ -467,7 +470,7 @@ export async function liveYearVariantUnset(boundary: Date | null | undefined, to
 async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoCounts, "admin" | "configHealth">>> {
     // Finance counts are Board/Finance reads; a sysadmin off the Board gets zeros.
     const seesFinance = !!user.isBoardMember || !!user.isFinance;
-    const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs] = await Promise.all([
+    const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs, stuckProblems] = await Promise.all([
         prisma.orgMembershipProcess.count({
             where: { status: { in: BOARD_ACTIONABLE_MEMBERSHIP } },
         }),
@@ -539,6 +542,7 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         // schedule lives in a separate infra repo, so this is the app's only way to
         // notice its own nightly sweep stopped working. See lib/cronRuns.ts.
         countUnhealthyCronJobs(),
+        countProblems(),
     ]);
     const settingsMisconfig =
         (await liveYearVariantUnset(boardSettings?.orgMembershipYearBoundary, await orgToday())) +
@@ -548,9 +552,9 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
     return {
         admin: { membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, settingsMisconfig, programsMisconfig, openPaymentExceptions },
         // Env-var/deploy gaps and unset Settings → Email addresses (presence checks), cron sweeps that
-        // stopped running or stopped working all fold into the single red
-        // System Status pill.
-        configHealth: { openIssues: openConfigIssues([...getConfigHealth(), ...emailAddressChecks(boardSettings)]), unhealthyCronJobs },
+        // stopped running or stopped working, and Problems stuck more than a day all fold into the
+        // single red System Status pill.
+        configHealth: { openIssues: openConfigIssues([...getConfigHealth(), ...emailAddressChecks(boardSettings)]), unhealthyCronJobs, stuckProblems },
     };
 }
 

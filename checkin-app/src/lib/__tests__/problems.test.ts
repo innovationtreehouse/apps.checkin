@@ -8,7 +8,7 @@ import type { TemplateCtx } from "@/lib/email-templates/registry";
 import { sendTemplated } from "@/lib/email-templates/send";
 import prisma from "@/lib/prisma";
 import { upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
-import { dismissProblem, getProblems, LIBRARY_DB_VARS, retryProblem, sendProblemsDigest, SHOPIFY_READ_STALE_AFTER_MS, SHOPIFY_READER_DIAGNOSTICS_HREF, UNPAID_PAYOUT_LINES_MAX, UPCOMING_LAPSES_HREF } from "../problems";
+import { countProblems, dismissProblem, getProblems, LIBRARY_DB_VARS, PROBLEMS_COUNT_TTL_MS, retryProblem, sendProblemsDigest, SHOPIFY_READ_STALE_AFTER_MS, SHOPIFY_READER_DIAGNOSTICS_HREF, UNPAID_PAYOUT_LINES_MAX, UPCOMING_LAPSES_HREF } from "../problems";
 import { SHOPIFY_READ_ERROR_MAX_CHARS } from "../problemsLines";
 
 // Model objects made on first use and open to assignment, $transaction included, which the shared mock does not take.
@@ -464,6 +464,68 @@ describe("getProblems", () => {
         delete process.env.LOCAL_INVENTORY_DATABASE_URL;
         await getProblems();
         expect(inventory.stuckItems).not.toHaveBeenCalled();
+    });
+});
+
+describe("countProblems", () => {
+    // The count is cached across calls, so each test reads at its own time, well past the last one's cache.
+    let at = NOW.getTime();
+    const later = () => new Date((at += 10 * PROBLEMS_COUNT_TTL_MS));
+    const ago = (now: Date, h: number) => new Date(now.getTime() - h * 3600_000);
+
+    it("counts items, alerts included, stuck more than a day, and nothing younger", async () => {
+        const now = later();
+        expense.stuckItems.mockResolvedValue([
+            { id: "old", step: "QuickBooks posting", href: null, failedAt: ago(now, 25) },
+            { id: "fresh", step: "QuickBooks posting", href: null, failedAt: ago(now, 23) },
+        ]);
+        receipt.stuckItems.mockResolvedValue([
+            { id: "old-alert", step: "mail intake", href: null, failedAt: ago(now, 30), alert: true },
+            { id: "fresh-alert", step: "mail intake", href: null, failedAt: ago(now, 1), alert: true },
+        ]);
+
+        expect(await countProblems(now)).toBe(2);
+    });
+
+    it("leaves a dismissed item out", async () => {
+        const now = later();
+        const failedAt = ago(now, 48);
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "QuickBooks posting", href: null, failedAt }, { id: "e2", step: "QuickBooks posting", href: null, failedAt }]);
+        dismissals = [{ library: "expense", step: "QuickBooks posting", itemId: "e1", failedAt, dismissedById: 5 }];
+
+        expect(await countProblems(now)).toBe(1);
+    });
+
+    it("leaves count lines out, the Shopify reader's and failed emails included", async () => {
+        const now = later();
+        scheduledReadState.mockResolvedValue({ latestStatus: "FAILED", latestError: "boom", lastCompletedAt: ago(now, 72) });
+        countEmailFailures.mockResolvedValue(4);
+        receipt.problemNotices.mockResolvedValue(["Receipt reading failed 3 times in the last day"]);
+
+        expect(await countProblems(now)).toBe(0);
+    });
+
+    it("reuses one read inside the cache window and reads again after it", async () => {
+        const now = later();
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "QuickBooks posting", href: null, failedAt: ago(now, 48) }]);
+
+        expect(await countProblems(now)).toBe(1);
+        expense.stuckItems.mockResolvedValue([]);
+        expect(await countProblems(new Date(now.getTime() + PROBLEMS_COUNT_TTL_MS - 1))).toBe(1);
+        expect(expense.stuckItems).toHaveBeenCalledTimes(1);
+
+        expect(await countProblems(new Date(now.getTime() + PROBLEMS_COUNT_TTL_MS))).toBe(0);
+        expect(expense.stuckItems).toHaveBeenCalledTimes(2);
+        at += PROBLEMS_COUNT_TTL_MS;
+    });
+
+    it("does not keep a failed read", async () => {
+        const now = later();
+        findDismissals.mockRejectedValueOnce(new Error("db down"));
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "QuickBooks posting", href: null, failedAt: ago(now, 48) }]);
+
+        await expect(countProblems(now)).rejects.toThrow("db down");
+        expect(await countProblems(now)).toBe(1);
     });
 });
 
