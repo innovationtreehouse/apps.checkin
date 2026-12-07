@@ -176,6 +176,22 @@ describe('GET /api/cron/qbo-posting', () => {
         expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: in-kind duplicate check' });
     });
 
+    it('records an in-kind drift check that could not read QuickBooks', async () => {
+        jest.mocked(runInKindQbPosting).mockResolvedValue({ ...IN_KIND_DRAIN, drift: { failed: true } });
+
+        await GET(req());
+
+        expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: in-kind drift check' });
+    });
+
+    it('records a donation hand-over that income would not take', async () => {
+        jest.mocked(runDonationDepositHandOver).mockResolvedValue({ acknowledged: 1, sent: 0, failed: 2 });
+
+        await GET(req());
+
+        expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: donation hand-over' });
+    });
+
     it('skips a lane another run holds the slot for, leaving it to that run', async () => {
         jest.mocked(prisma.quickBooksPostingSlot.updateMany).mockResolvedValueOnce({ count: 0 });
         prisma.quickBooksPostingSlot.findUnique = jest.fn().mockResolvedValue({ orgId: 'org-1', holder: 'expense', runId: 'catch-up', until: new Date(Date.now() + 60_000), lastRuns: null });
@@ -213,5 +229,14 @@ describe('GET /api/cron/qbo-posting', () => {
             error: 'failed: expense posting warning, income posting warning',
             failuresByKind: { system: 1, connection: 1 },
         });
+    });
+
+    it('records a lane whose last run crashed as a failure of the run', async () => {
+        const lastRuns = { 'in-kind': { endedAt: '2026-11-18T13:00:00.000Z', ended: 'crashed', created: 0, matched: 0, capped: null, yieldsInRow: 0 } };
+        prisma.quickBooksPostingSlot.findUnique = jest.fn().mockResolvedValue({ orgId: 'org-1', holder: null, runId: null, until: new Date(0), lastRuns });
+
+        await GET(req());
+
+        expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: in-kind posting warning', failuresByKind: { system: 1 } });
     });
 });

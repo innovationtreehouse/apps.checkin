@@ -10,6 +10,7 @@ import { trustedAdultConflictReason } from "@/lib/trusted-adult/conflict";
 import { recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { authorizedReview, expiringApprovals, isAuthorizedApproval } from "@/lib/trusted-adult/filters";
 import { config } from "@/lib/config";
+import { logger } from "@/lib/logger";
 import { validateContact } from "@/lib/trusted-adult/contact";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { householdLeadsWhere } from "@/lib/household/leads";
@@ -879,7 +880,8 @@ export async function resetReview(reviewId: number, actorId: number, reason: str
  * Nightly sweep: (1) warn the household 30 days before an approval lapses, once;
  * (2) flip approvals whose reviewBy has passed to EXPIRED so they re-enter the board
  * queue via a renewal, and tell the family. The pickup list already dropped them when
- * reviewBy passed; this run only cleans up and notifies.
+ * reviewBy passed; this run only cleans up and notifies. Each row stands alone: one that
+ * throws is logged and counted in `failed`, and the sweep goes on.
  */
 export async function runExpirySweep(now: Date) {
     const warnThreshold = daysFromNow(now, WARN_LEAD_DAYS);
@@ -909,17 +911,23 @@ export async function runExpirySweep(now: Date) {
         : [];
     const expiring = expiringApprovals(approvals, now, warnThreshold).filter((r) => r.expiryWarningSentAt === null);
     let warned = 0;
+    let failed = 0;
     for (const r of expiring) {
         const due = r.reviewBy ? r.reviewBy.toISOString().slice(0, 10) : "soon";
-        // The stamp and the email commit together; a send that fails is the outbox's stuck item.
-        const emails = await prisma.$transaction(async (tx) => {
-            const { count } = await tx.trustedAdultReview.updateMany({ where: { id: r.id, expiryWarningSentAt: null }, data: { expiryWarningSentAt: now } });
-            if (count === 0) return null;
-            return notifyHouseholdFamily(tx, r.householdId, "trustedAdult.expiring", { deadline: due, actionLink: trustedAdultsUrl() });
-        });
-        if (emails === null) continue;
-        warned++;
-        await deliverOutbox(emails);
+        try {
+            // The stamp and the email commit together; a send that fails is the outbox's stuck item.
+            const emails = await prisma.$transaction(async (tx) => {
+                const { count } = await tx.trustedAdultReview.updateMany({ where: { id: r.id, expiryWarningSentAt: null }, data: { expiryWarningSentAt: now } });
+                if (count === 0) return null;
+                return notifyHouseholdFamily(tx, r.householdId, "trustedAdult.expiring", { deadline: due, actionLink: trustedAdultsUrl() });
+            });
+            if (emails === null) continue;
+            warned++;
+            await deliverOutbox(emails);
+        } catch (err) {
+            failed++;
+            logger.error(`[CRON] trusted-adult expiry warning for review ${r.id} failed:`, err);
+        }
     }
 
     const lapsed = await prisma.trustedAdultReview.findMany({
@@ -928,23 +936,28 @@ export async function runExpirySweep(now: Date) {
     });
     let expired = 0;
     for (const r of lapsed) {
-        // The read above is unlocked: a denial, withdrawal or renewal may have settled this row since.
-        const flipped = await prisma.$transaction(async (tx) => {
-            await lockTrustedAdult(tx, r.trustedAdultId);
-            const { count } = await tx.trustedAdultReview.updateMany({
-                where: { id: r.id, status: "APPROVED", reviewBy: { lte: now } },
-                data: { status: "EXPIRED" },
+        try {
+            // The read above is unlocked: a denial, withdrawal or renewal may have settled this row since.
+            const flipped = await prisma.$transaction(async (tx) => {
+                await lockTrustedAdult(tx, r.trustedAdultId);
+                const { count } = await tx.trustedAdultReview.updateMany({
+                    where: { id: r.id, status: "APPROVED", reviewBy: { lte: now } },
+                    data: { status: "EXPIRED" },
+                });
+                if (count === 0) return null;
+                await audit(tx, systemActor("cron:trusted-adult-expiry"), r.trustedAdultId, { status: r.status }, { status: "EXPIRED" });
+                return { emails: await expiredEmail(tx, r) };
             });
-            if (count === 0) return null;
-            await audit(tx, systemActor("cron:trusted-adult-expiry"), r.trustedAdultId, { status: r.status }, { status: "EXPIRED" });
-            return { emails: await expiredEmail(tx, r) };
-        });
-        if (!flipped) continue;
-        expired++;
-        await deliverOutbox(flipped.emails);
+            if (!flipped) continue;
+            expired++;
+            await deliverOutbox(flipped.emails);
+        } catch (err) {
+            failed++;
+            logger.error(`[CRON] trusted-adult expiry of review ${r.id} failed:`, err);
+        }
     }
 
-    return { warned, expired };
+    return { warned, expired, failed };
 }
 
 /**

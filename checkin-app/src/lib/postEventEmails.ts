@@ -65,8 +65,8 @@ async function giveUp(
 /**
  * Sweeps the database for finished events that haven't had their confirmation emails sent
  * to the program lead. By default, it waits 1 hour after the event ends to ensure all
- * attendance data has settled. A run that fails is logged as a failed email on System Status
- * > Link Status, and rejects.
+ * attendance data has settled. A send that fails counts in `failed`. A run that fails is logged
+ * as a failed email on System Status > Link Status, and rejects.
  */
 export async function processPostEventEmails(options: ProcessPostEventEmailsOptions = {}) {
     try {
@@ -86,6 +86,7 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
     const cutoffTime = forceImmediate ? now : new Date(now.getTime() - 1 * 60 * 60 * 1000);
 
     let emailsSent = 0;
+    let failed = 0;
     let processedEventsCount = 0;
     let cursorId: number | undefined = undefined;
 
@@ -217,6 +218,7 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
                 continue;
             }
 
+            failed++;
             const counted = { postEventEmailAttempts: { increment: 1 } };
             const mine = { id: event.id, postEventEmailClaimedAt: claimedAt };
             // Below the cap: release the claim so the next run retries.
@@ -249,5 +251,5 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
         );
     }
 
-    return { processedEvents: processedEventsCount, emailsSent };
+    return { processedEvents: processedEventsCount, emailsSent, failed };
 }

@@ -331,6 +331,7 @@ describe("processPostEventEmails", () => {
         });
         expect(prisma.integrationErrorLog.create).not.toHaveBeenCalled();
         expect(result.emailsSent).toBe(0);
+        expect(result.failed).toBe(1);
     });
 
     it("counts the last failed attempt and notes the Board when the release would pass the cap", async () => {

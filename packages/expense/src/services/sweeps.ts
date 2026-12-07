@@ -25,8 +25,8 @@ export async function runExpenseCatchUp() {
 
 /**
  * Expense's QuickBooks step: stranded QB recovery, the outbox drain, the QB-3 drift check, then the
- * hand-over of outcome emails never tried to the email outbox. Each part fails on its own; a hand-over
- * that leaves a notice stuck fails its part too. Returns counts only, and the names of the parts that
+ * hand-over of outcome emails never tried to the email outbox. Each part fails on its own; an expense
+ * the recovery or drift check could not handle, or a hand-over that leaves a notice stuck, fails its part too. Returns counts only, and the names of the parts that
  * failed so the host can record them on the cron run.
  */
 export async function runExpenseQbPosting(turn?: PostingTurn) {
@@ -38,6 +38,8 @@ export async function runExpenseQbPosting(turn?: PostingTurn) {
   const outcomeNotices = await sweepOutcomeNotices().catch(failed("outcomeNotices"));
   const parts = { stranded, qbPost, qbDrift, outcomeNotices };
   const failedParts = Object.entries(parts).flatMap(([part, outcome]) => (typeof outcome === "object" && "error" in outcome ? [part] : []));
+  if (typeof stranded === "object" && "failed" in stranded && stranded.failed > 0) failedParts.push("stranded");
+  if (typeof qbDrift === "object" && "failed" in qbDrift && qbDrift.failed > 0) failedParts.push("qbDrift");
   if (!("error" in outcomeNotices) && outcomeNotices.failed > 0) failedParts.push("outcomeNotices");
   return { ...parts, failedParts };
 }

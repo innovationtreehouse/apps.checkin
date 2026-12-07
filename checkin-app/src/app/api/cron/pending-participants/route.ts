@@ -22,16 +22,18 @@ type PendingWarningKey = "participant.pendingWarning.day1" | "participant.pendin
 /**
  * Writes the warning to the household leads ∪ participant through the email outbox and sends it;
  * a failed send is a stuck item on the Problems list. No household → nothing to email. A warning
- * that could not be written is logged, and the run goes on to the next household.
+ * that could not be written is logged and returns false, and the run goes on to the next household.
  */
-async function notifyHousehold(householdId: number | null | undefined, personId: number, personName: string, key: PendingWarningKey, programName: string): Promise<void> {
-    if (!householdId) return;
+async function notifyHousehold(householdId: number | null | undefined, personId: number, personName: string, key: PendingWarningKey, programName: string): Promise<boolean> {
+    if (!householdId) return true;
     try {
         const recipients = await resolveHouseholdRecipients(householdId, personId);
         const whom = `the household of ${personName} for ${programName}`;
         await deliverOutbox(await enqueueToEach(prisma, recipients.map((r) => r.email), key, { programName }, whom));
+        return true;
     } catch (err) {
         logger.error(`[pending-participants] ${key} for person ${personId} could not be written:`, err);
+        return false;
     }
 }
 
@@ -74,6 +76,7 @@ export const GET = withCron(async () => {
 
         let overdueCount = 0;
         let warnedCount = 0;
+        let failed = 0;
         const approachingDigest: DigestRow[] = [];
         const overdueDigest: DigestRow[] = [];
 
@@ -95,7 +98,7 @@ export const GET = withCron(async () => {
                     : diffDays === 3
                         ? "participant.pendingWarning.day3"
                         : "participant.pendingWarning.day1";
-                await notifyHousehold(record.person.householdId, record.personId, record.person.name ?? `person #${record.personId}`, key, record.program.name);
+                if (!(await notifyHousehold(record.person.householdId, record.personId, record.person.name ?? `person #${record.personId}`, key, record.program.name))) failed++;
                 if (diffDays === 3) {
                     approachingDigest.push({ name: record.person.name ?? "(no name on file)", programName: record.program.name, diffDays });
                 }
@@ -104,5 +107,5 @@ export const GET = withCron(async () => {
 
         await sendLeadershipDigest(approachingDigest, overdueDigest);
 
-        return NextResponse.json({ success: true, processed: pendingParticipants.length, warned: warnedCount, overdue: overdueCount });
+        return NextResponse.json({ success: true, processed: pendingParticipants.length, warned: warnedCount, overdue: overdueCount, failed });
 });

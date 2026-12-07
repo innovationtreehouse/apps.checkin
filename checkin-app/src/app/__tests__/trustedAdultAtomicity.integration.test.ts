@@ -190,7 +190,7 @@ describe('Trusted Adults — mutation + audit are atomic', () => {
         const auditBefore = await prisma.auditLog.count();
 
         const spy = breakAuditInTransaction();
-        await expect(runExpirySweep(new Date())).rejects.toThrow('forced audit failure');
+        expect(await runExpirySweep(new Date())).toMatchObject({ expired: 0, failed: 1 });
         spy.mockRestore();
 
         const after = await prisma.trustedAdultReview.findUnique({ where: { id: reviewId } });
