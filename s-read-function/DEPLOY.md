@@ -15,7 +15,7 @@ Schedule (daily, 09:00 UTC) ─▶ Lambda s-read-<env>-trigger  ({"mode":"increm
    │                 VPC-attached; also the hook for future event sources)
    └─▶ ecs:RunTask on the revision-less s-read-<env>-sync FAMILY (= latest ACTIVE revision)
           └─▶ ECS task s-read-<env>-sync — image CMD runs `src/cli.ts` in ${SYNC_MODE:-incremental} mode
-Deploy workflow (.github/workflows/deploy-s-read.yml, manual dispatch from main)
+Deploy workflow (.github/workflows/deploy-s-read.yml; every prod release, or a dispatch: dev from main, prod from a v* tag)
    └─▶ build+push image to ghcr.io → register migrate revision → (run migrate task,
        wait for exit 0) → register sync revision
 Backfill / manual sync = `aws lambda invoke` on s-read-<env>-trigger with the mode payload
@@ -111,8 +111,10 @@ Variables) to the run-task network JSON — SG id from the infra output
 {"awsvpcConfiguration":{"subnets":["subnet-0597513f1c0c3173e","subnet-0a67d72908bffbcd4","subnet-0c84ac2840be3a2bc"],"securityGroups":["sg-..."],"assignPublicIp":"ENABLED"}}
 ```
 
-Then run **Actions → "Deploy s-read" → Run workflow** (from `main` — the OIDC
-role's trust is pinned to `refs/heads/main`) with mode **migrate-and-code**.
+Then run **Actions → "Deploy s-read" → Run workflow** with mode
+**migrate-and-code**: for dev from `main` (the dev OIDC role's trust is pinned to
+`refs/heads/main`), for prod from the current release tag (`v*`; the `production`
+environment refuses any other ref).
 It builds/pushes the image, runs the migrate task (waits for exit 0), then
 registers the new `s-read-<env>-sync` revision. From that moment the daily schedule
 runs real syncs.
