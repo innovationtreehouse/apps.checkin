@@ -52,7 +52,10 @@ run the step again with `--ignore-hashes <file>`.
 ## 3. Read the files
 
 This step needs Claude Code installed and signed in on the operator's machine:
-`claude -p "say hello"` must answer in the shell first. No API key is needed.
+`claude -p "say hello"` must answer in the shell first. No API key is needed. The
+script's CLI flags were checked against Claude Code 2.1.143 (`claude --version`).
+If a later version rejects one, the run stops at the first unit and shows the
+CLI's error.
 
 ```bash
 npx tsx packages/receipt/scripts/ocr-batch.ts --prep work/prep --limit 5

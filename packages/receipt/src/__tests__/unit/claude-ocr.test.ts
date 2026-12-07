@@ -48,6 +48,16 @@ describe("parseClaudeOutput", () => {
     expect(parseClaudeOutput(envelope({ result: `Here it is: ${JSON.stringify(raw)}` })).success).toBe(true);
   });
 
+  it("finds the receipt among other text and braces in the answer", () => {
+    const result = parseClaudeOutput(envelope({ result: `Fields {such as retailer} follow. ${JSON.stringify({ ...raw, retailer: "A {brace} shop" })} Also: {"note":1}` }));
+    expect(result).toMatchObject({ success: true, data: { retailer: "A {brace} shop" } });
+  });
+
+  it("reads the answer's text when the structured output is not an object", () => {
+    expect(parseClaudeOutput(envelope({ structured_output: [raw], result: JSON.stringify(raw) })).success).toBe(true);
+    expect(parseClaudeOutput(envelope({ structured_output: "text", result: "no receipt here" }))).toEqual({ success: false, kind: "data", error: "the reader's answer could not be understood" });
+  });
+
   it("refuses an answer with no receipt in it, one that fails the schema, and one without lines", () => {
     expect(parseClaudeOutput(envelope({ result: "I could not read this file." }))).toEqual({ success: false, kind: "data", error: "the reader's answer could not be understood" });
     const bad = parseClaudeOutput(envelope({ structured_output: { ...raw, lineItems: [{ description: "", quantity: 1, unitPrice: 1, isDelayed: false }] } }));
@@ -77,6 +87,7 @@ describe("createClaudeReader", () => {
     expect(args[0]).toBe("-p");
     expect(args[1]).toContain(FILE);
     expect(args).toEqual(expect.arrayContaining(["--output-format", "json", "--tools", "Read", "--permission-mode", "dontAsk"]));
+    expect(args[args.indexOf("--setting-sources") + 1]).toBe("");
   });
 
   it("names the missing command when claude is not on the PATH", async () => {

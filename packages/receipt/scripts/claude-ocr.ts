@@ -23,7 +23,8 @@ export function claudePrompt(path: string): string {
 }
 
 /**
- * The CLI's arguments. The file is untrusted mail, so the session has only the Read tool, refuses
+ * The CLI's arguments. The file is untrusted mail, so the session has only the Read tool, loads none
+ * of the operator's settings (whose allow rules could open reads beyond the file's folder), refuses
  * anything that would need a permission prompt, loads no MCP server and keeps no transcript.
  */
 export function claudeArgs(path: string): string[] {
@@ -38,6 +39,8 @@ export function claudeArgs(path: string): string[] {
     "opus",
     "--tools",
     "Read",
+    "--setting-sources",
+    "",
     "--permission-mode",
     "dontAsk",
     "--strict-mcp-config",
@@ -49,18 +52,38 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/** The receipt object in an answer's text: a fenced block, or the outermost braces. */
-function jsonInText(text: string): unknown {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const body = fenced ? fenced[1] : text;
-  const start = body.indexOf("{");
-  const end = body.lastIndexOf("}");
-  if (start === -1 || end < start) return null;
-  try {
-    return JSON.parse(body.slice(start, end + 1));
-  } catch {
-    return null;
+/** The end of the balanced `{…}` starting at `start`, skipping braces inside strings; -1 if it never closes. */
+function objectEnd(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (c === "\\") i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) return i;
   }
+  return -1;
+}
+
+/** The first JSON object in an answer's text, looking inside a fenced block first. */
+function jsonInText(text: string): Record<string, unknown> | null {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  for (const body of fenced ? [fenced[1], text] : [text]) {
+    for (let start = body.indexOf("{"); start !== -1; start = body.indexOf("{", start + 1)) {
+      const end = objectEnd(body, start);
+      if (end === -1) continue;
+      try {
+        const parsed: unknown = JSON.parse(body.slice(start, end + 1));
+        if (isRecord(parsed)) return parsed;
+      } catch {
+        // Not JSON from this brace; try the next one.
+      }
+    }
+  }
+  return null;
 }
 
 /** The CLI's `--output-format json` result, as the same reading the library's own OCR call gives. */
