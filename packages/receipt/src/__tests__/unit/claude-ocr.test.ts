@@ -109,6 +109,11 @@ describe("createClaudeReader", () => {
     expect(await createClaudeReader({ timeoutMs: 90_000 })(FILE)).toEqual({ success: false, kind: "system", error: "claude did not finish within 90 seconds" });
   });
 
+  it("reports output over the buffer limit as too large, not as a timeout", async () => {
+    answer(execError("stdout maxBuffer length exceeded", { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", killed: true, signal: "SIGTERM" }));
+    expect(await createClaudeReader()(FILE)).toEqual({ success: false, kind: "system", error: "claude printed more than 16 MB" });
+  });
+
   it("reports a failed exit with the CLI's own error, or with its first stderr line", async () => {
     answer(execError("exit 1", { code: 1 }), envelope({ is_error: true, result: "Credit balance is too low" }));
     expect(await createClaudeReader()(FILE)).toEqual({ success: false, kind: "connection", error: "claude reported an error: Credit balance is too low" });

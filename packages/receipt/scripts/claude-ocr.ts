@@ -136,6 +136,9 @@ export function claudeFailure(err: ExecFailure, stderr: string, timeoutMs: numbe
   if (err.code === "ENOENT") {
     return { success: false, kind: "settings", error: "the claude command is not on the PATH; install Claude Code and sign in" };
   }
+  if (err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+    return { success: false, kind: "system", error: `claude printed more than ${MAX_OUTPUT_BYTES / (1024 * 1024)} MB` };
+  }
   if (err.killed || err.signal) {
     return { success: false, kind: "system", error: `claude did not finish within ${Math.round(timeoutMs / 1000)} seconds` };
   }
