@@ -61,7 +61,7 @@ someone notices the number is wrong, which is not a mechanism.
 
 ---
 
-## A state machine describes the database, it does not drive it
+## A state machine names the move; the database enforces it
 
 - **Where an entity's states are written down, the definition says where each
   event lands and the database decides whether it can land.** A command names
