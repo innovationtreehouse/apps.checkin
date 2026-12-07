@@ -293,10 +293,12 @@ describe('Membership application archive API', () => {
     });
 
     it('reopen re-runs the external advance when the gate was met while closed', async () => {
-        const { processId } = await makeProcess('Advance', 'PENDING_EXTERNAL_ACTION');
+        const { processId, householdId } = await makeProcess('Advance', 'PENDING_EXTERNAL_ACTION');
         asBoard(boardId);
         await ARCHIVE(req({ processId }) as never);
-        await prisma.orgMembershipProcess.update({ where: { id: processId }, data: { contractSignedAt: new Date(), bgConsentAt: new Date() } });
+        const lead = await prisma.person.create({ data: { name: `Advance Lead ${TAG}`, householdId, isHouseholdLead: true } });
+        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', subjectPersonId: lead.id, requestedForHouseholdId: householdId, bgConsentAt: new Date() } });
+        await prisma.orgMembershipProcess.update({ where: { id: processId }, data: { contractSignedAt: new Date() } });
 
         const res = await UNARCHIVE(unarchiveReq({ processId }) as never);
         expect(res.status).toBe(200);

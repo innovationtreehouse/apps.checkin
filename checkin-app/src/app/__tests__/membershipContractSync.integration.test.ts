@@ -39,9 +39,10 @@ const TAG = 'contract-sync-test';
 /**
  * A fresh applicant: household + membership + a process in the EXTERNAL phase, and
  * a participant (the lead) wired to that household so syncContractStatus(userId)
- * resolves the process via user.household.orgMembership.processes.
+ * resolves the process via user.household.orgMembership.processes. With
+ * `checkStarted`, the participant is a household lead with an open check review.
  */
-async function makeApplicant(data: Record<string, unknown> = {}): Promise<{ userId: number; processId: number }> {
+async function makeApplicant(data: Record<string, unknown> = {}, opts: { checkStarted?: boolean } = {}): Promise<{ userId: number; processId: number }> {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
     const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const proc = await prisma.orgMembershipProcess.create({
@@ -54,8 +55,11 @@ async function makeApplicant(data: Record<string, unknown> = {}): Promise<{ user
         },
     });
     const user = await prisma.person.create({
-        data: { email: `lead-${proc.id}-${TAG}@example.com`, name: 'Lead', householdId: hh.id },
+        data: { email: `lead-${proc.id}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: !!opts.checkStarted },
     });
+    if (opts.checkStarted) {
+        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', subjectPersonId: user.id, requestedForHouseholdId: hh.id, bgConsentAt: new Date() } });
+    }
     return { userId: user.id, processId: proc.id };
 }
 
@@ -75,7 +79,7 @@ async function wipe() {
     const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
     const ids = hhs.map((h) => h.id);
     if (ids.length) {
-        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
+        await prisma.orgMembershipProcess.deleteMany({ where: { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }] } });
         await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
@@ -107,8 +111,8 @@ describe('syncContractStatus', () => {
         await prisma.$disconnect();
     });
 
-    it('HAPPY: Zoho signed=true records contractSignedAt and (with bgConsent present) advances to PENDING_PAYMENT', async () => {
-        const { userId, processId } = await makeApplicant({ bgConsentAt: new Date() });
+    it("HAPPY: Zoho signed=true records contractSignedAt and (with a lead's check started) advances to PENDING_PAYMENT", async () => {
+        const { userId, processId } = await makeApplicant({}, { checkStarted: true });
         mockGetRequestStatus.mockResolvedValue('completed');
 
         const status = await syncContractStatus(userId);
@@ -125,7 +129,7 @@ describe('syncContractStatus', () => {
         expect(a.advanced).toHaveLength(1);
     });
 
-    it('HAPPY (no bg consent): records contractSignedAt but stays EXTERNAL', async () => {
+    it('HAPPY (no check started): records contractSignedAt but stays EXTERNAL', async () => {
         const { userId, processId } = await makeApplicant();
         mockGetRequestStatus.mockResolvedValue('completed');
 
@@ -137,7 +141,7 @@ describe('syncContractStatus', () => {
     });
 
     it('NOT-YET-SIGNED: Zoho false leaves the process untouched', async () => {
-        const { userId, processId } = await makeApplicant({ bgConsentAt: new Date() });
+        const { userId, processId } = await makeApplicant({}, { checkStarted: true });
         mockGetRequestStatus.mockResolvedValue('in_progress');
 
         const status = await syncContractStatus(userId);
@@ -151,7 +155,7 @@ describe('syncContractStatus', () => {
     });
 
     it('IDEMPOTENT: a second sync after signing is a safe no-op (no double advance, no duplicate audit)', async () => {
-        const { userId, processId } = await makeApplicant({ bgConsentAt: new Date() });
+        const { userId, processId } = await makeApplicant({}, { checkStarted: true });
         mockGetRequestStatus.mockResolvedValue('completed');
 
         await syncContractStatus(userId);
@@ -184,7 +188,7 @@ describe('syncContractStatus', () => {
     });
 
     it('ZOHO ERROR SWALLOWED: getRequestStatus throwing returns current status without throwing; process unchanged', async () => {
-        const { userId, processId } = await makeApplicant({ bgConsentAt: new Date() });
+        const { userId, processId } = await makeApplicant({}, { checkStarted: true });
         mockGetRequestStatus.mockRejectedValue(new Error('Zoho 503'));
 
         const status = await syncContractStatus(userId);

@@ -88,13 +88,10 @@ export const reviewCountsToward = (p: ProcessRow, h: ProcessRow) => {
   return !!p.bgConsentAt && leadsOf(h).some((l) => l.id === subjectId);
 };
 
-// A household's check is started when an open review counts toward its application, or the
-// application carries the legacy flag. Mirrors householdCheckStarted on the server, from rows
-// this page already has.
-export const householdCheckStarted = (r: ProcessRow, rows: readonly ProcessRow[]) => {
-  if (r.orgMembership?.householdId === undefined) return false;
-  return !!r.bgConsentAt || rows.some((p) => reviewCountsToward(p, r));
-};
+// A household's check is started when an open review counts toward its application. Mirrors
+// householdCheckStarted on the server, from rows this page already has.
+export const householdCheckStarted = (r: ProcessRow, rows: readonly ProcessRow[]) =>
+  r.orgMembership?.householdId !== undefined && rows.some((p) => reviewCountsToward(p, r));
 
 // The check reviews a household application waits on.
 export const reviewsFor = (h: ProcessRow, rows: readonly ProcessRow[]) => rows.filter((p) => reviewCountsToward(p, h));
