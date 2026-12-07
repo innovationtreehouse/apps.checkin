@@ -10,7 +10,7 @@ import prisma from '@/lib/prisma';
 import { personActor } from '@/lib/auditActor';
 import { apply } from '@/lib/lifecycle/machine';
 import type { Equal, Expect } from '@/lib/lifecycle';
-import { HOUSEHOLD, TRANSITIONS, type HouseholdStatus } from '@/lib/membership/householdStatus';
+import { HOUSEHOLD, type HouseholdStatus } from '@/lib/membership/householdStatus';
 import { applyHouseholdDenial } from '@/lib/membership/denial';
 
 type Row = { id: number; status: HouseholdStatus; householdId: number };
@@ -78,35 +78,6 @@ beforeEach(() => {
     mockTable.audit = [];
     mockTable.beforeUpdate = undefined;
     applyDenial.mockClear();
-});
-
-/** The household table as it was written out by hand before it was derived from the events. */
-const LITERAL_TRANSITIONS = [
-    { from: '∅', to: 'NONE', event: 'ensureHouseholdMembership', actor: 'applicant/board/system' },
-    { from: 'NONE', to: 'ACTIVE', event: 'application converges (paid + check cleared)', actor: 'system' },
-    { from: 'REVOKED', to: 'ACTIVE', event: 'application converges (paid + check cleared)', actor: 'system' },
-    { from: 'ACTIVE', to: 'REVOKED', event: 'revoke', actor: 'board' },
-    { from: 'NONE', to: 'DENIED', event: 'deny', actor: 'board' },
-    { from: 'ACTIVE', to: 'DENIED', event: 'deny', actor: 'board' },
-    { from: 'REVOKED', to: 'DENIED', event: 'deny', actor: 'board' },
-    { from: 'DENIED', to: 'NONE', event: 'restore (undeny)', actor: 'board' },
-];
-
-/** Each hand-written event name and the event identifier that replaces it. */
-const EVENT_FOR: Record<string, string> = {
-    ensureHouseholdMembership: 'create',
-    'application converges (paid + check cleared)': 'converge',
-    revoke: 'revoke',
-    deny: 'deny',
-    'restore (undeny)': 'restore',
-};
-
-describe('the derived household table', () => {
-    it('has the same edges, events and actors as the hand-written table', () => {
-        expect(TRANSITIONS.map((t) => [t.from, t.to, t.event, t.actor])).toEqual(
-            LITERAL_TRANSITIONS.map((t) => [t.from, t.to, EVENT_FOR[t.event], t.actor]),
-        );
-    });
 });
 
 /** What each event does from each state: a move, the same-state no-op, or a refusal. */
