@@ -294,7 +294,8 @@ export function matchedCsv(result: MatchResult, reportRows: readonly ReportRow[]
   const head = ["unitId", "retailer", "receiptDate", "receiptTotal", "reportRow", "date", "type", "num", "name", "memo", "account", "amount"];
   const lines = result.batches.flat().map((row) => {
     const r = byId.get(row.qbTxnId);
-    return [row.importSourceId, row.retailer, row.receiptDate, (row.receiptTotalCents / 100).toFixed(2), r?.reportRow, r?.date, r?.type, r?.num, r?.name, r?.memo, r?.account, r?.amount.toFixed(2)].map(csvCell).join(",");
+    if (!r) throw new Error(`${row.importSourceId} matched ${row.qbTxnId}, which is not a row of the report`);
+    return [row.importSourceId, row.retailer, row.receiptDate, (row.receiptTotalCents / 100).toFixed(2), r.reportRow, r.date, r.type, r.num, r.name, r.memo, r.account, r.amount.toFixed(2)].map(csvCell).join(",");
   });
   return [head.join(","), ...lines].join("\n") + "\n";
 }
@@ -327,6 +328,7 @@ async function main(argv: string[]) {
 
   if (csvPath) {
     const report = readReportCsv(readFileSync(csvPath, "utf-8"));
+    if (!report.titled) console.log(`warning: ${csvPath} does not name the Transaction List by Date report above its header; check it is that report`);
     for (const [type, n] of Object.entries(report.dropped).sort()) console.log(`dropped from the report: ${n} ${type}`);
     const { summary, reviewPath, matchedPath } = dryRunFromReport(prep, units, report.rows, maxDays);
     console.log(`dry run against ${csvPath}: no QuickBooks calls, no batches written`);

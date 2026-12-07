@@ -30,11 +30,13 @@ export interface ReportRow extends QbRow {
 
 export interface ReportRead {
   rows: ReportRow[];
+  /** Whether a record before the header names the Transaction List by Date report. */
+  titled: boolean;
   /** Dated rows of a type outside `KEPT_REPORT_TYPES`, counted by type. */
   dropped: Record<string, number>;
 }
 
-/** Splits CSV text into records: quoted fields, doubled quotes, newlines inside quotes, CRLF and a leading BOM. */
+/** Splits CSV text into records: quoted fields, doubled quotes, newlines inside quotes, CRLF and a leading BOM. Refuses an unclosed quote. */
 export function parseCsv(text: string): string[][] {
   const records: string[][] = [];
   let record: string[] = [];
@@ -61,6 +63,7 @@ export function parseCsv(text: string): string[][] {
       field = "";
     } else field += c;
   }
+  if (quoted) throw new Error("the CSV ends inside a quoted field; export the report again");
   if (field !== "" || record.length) {
     record.push(field);
     records.push(record);
@@ -113,6 +116,7 @@ export function readReportCsv(text: string): ReportRead {
   const records = parseCsv(text);
   const headerAt = records.findIndex((r) => REQUIRED.every((name) => r.some((cell) => norm(cell) === norm(name))));
   if (headerAt < 0) throw new Error(`no header row naming ${REQUIRED.join(", ")}; export the Transaction List by Date report as CSV`);
+  const titled = records.slice(0, headerAt).some((r) => r.some((c) => norm(c) === "transaction list by date"));
   const header = records[headerAt].map(norm);
   const col = new Map<Column, number>();
   for (const name of [...REQUIRED, ...OPTIONAL]) {
@@ -154,5 +158,5 @@ export function readReportCsv(text: string): ReportRead {
       amount,
     });
   });
-  return { rows, dropped };
+  return { rows, titled, dropped };
 }

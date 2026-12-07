@@ -75,8 +75,11 @@ by another message's receipt too goes to review.
 Dry runs make no QuickBooks calls. In QuickBooks Online, run the **Transaction
 List by Date** report for the receipts' date range plus a week each side, with the
 columns Date, Transaction Type, Num, Name, Memo/Description, Account, Split and
-Amount. All transaction types are fine. Export it as CSV into the working folder,
-never into the repository, and run:
+Amount. All transaction types are fine. Keep the report's header, so its title
+shows; the matcher warns when the title is missing. The matcher reads US dates
+(`MM/DD/YYYY`) and dollar amounts with comma-separated columns, as a US company
+exports them. Export it as CSV into the working folder, never into the repository,
+and run:
 
 ```bash
 npx tsx packages/receipt/scripts/qb-match.ts --prep work/prep --qb-csv work/transactions.csv
@@ -88,7 +91,8 @@ rows, matched by the amount's size whatever its sign, and drops every other type
 printing a count of each; a Bill Payment would count its Bill twice. It writes:
 
 - `work/prep/review.json`, as below. A report row is named `report-row-N`, its
-  row in the export counting the title rows.
+  row in the export counting the title rows. These names are not QuickBooks ids;
+  the `--qb` run below replaces this file.
 - `work/prep/dry-run-matched.csv`: each matched receipt beside the report row it
   matched, to read.
 

@@ -315,6 +315,7 @@ describe("qb-match dry run from a QuickBooks report CSV", () => {
       ["a", "b,c", 'say "hi"'],
       ["x\ny", "z"],
     ]);
+    expect(() => parseCsv('a,"b\nc')).toThrow(/ends inside a quoted field/);
   });
 
   it("reads amounts with commas, a dollar sign, a minus sign or parentheses", () => {
@@ -333,7 +334,8 @@ describe("qb-match dry run from a QuickBooks report CSV", () => {
   });
 
   it("skips the title and footer, finds columns by header, and keeps only the listed types", () => {
-    const { rows, dropped } = readReportCsv(report);
+    const { rows, dropped, titled } = readReportCsv(report);
+    expect(titled).toBe(true);
     expect(rows.map((r) => [r.qbId, r.type, r.entity, r.date, r.total, r.amount, r.name])).toEqual([
       ["report-row-6", "Expense", "Purchase", "2023-05-02", 11.5, -11.5, "Acme Hardware"],
       ["report-row-8", "Bill", "Bill", "2023-06-01", 20, 20, "Rope Co"],
@@ -348,6 +350,7 @@ describe("qb-match dry run from a QuickBooks report CSV", () => {
 
   it("refuses a file with no header and a kept row with no amount", () => {
     expect(() => readReportCsv("Date,Amount\n05/02/2023,1.00")).toThrow(/no header row/);
+    expect(readReportCsv("Date,Transaction Type,Amount\n05/02/2023,Expense,1.00").titled).toBe(false);
     expect(() => readReportCsv("Date,Transaction Type,Amount\n05/02/2023,Expense,")).toThrow(/report row 2/);
   });
 
