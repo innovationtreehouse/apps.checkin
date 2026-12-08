@@ -29,9 +29,13 @@ const PAYOUTS: SeedPayout[] = [
   },
 ];
 
-/** Dev seed: the payouts above for `orgId` (the host's seeded Org). Idempotent. */
-export async function seedIncomeDev(orgId: string): Promise<void> {
+/**
+ * Dev seed: the payouts above for `orgId` (the host's seeded Org). Idempotent. The WAITING payout
+ * makes deposit exclusions read QuickBooks, so only a caller with QuickBooks asks for it.
+ */
+export async function seedIncomeDev(orgId: string, { includeWaiting = false }: { includeWaiting?: boolean } = {}): Promise<void> {
   for (const p of PAYOUTS) {
+    if (p.status === RECON_STATUS.WAITING && !includeWaiting) continue;
     const payoutGid = `gid://shopify/ShopifyPaymentsPayout/${p.id}`;
     const deposit = p.deposit && {
       depositId: `DEP-${p.id}`,
