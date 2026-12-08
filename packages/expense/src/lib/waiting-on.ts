@@ -7,7 +7,7 @@ export interface ExpenseWaitingOn {
   label: string;
 }
 
-/** What a held qb_pending expense waits on, in signing order: the first open hold names it. */
+/** Line-hold labels in signing order: a held qb_pending expense shows its first open hold; an unheld one reads "Ready to post". */
 const HOLD_LABELS: [LineHold, string][] = [
   ["SUBMITTER", "Awaiting submitter confirmation"],
   ["TREASURER", "Awaiting Treasurer signature"],

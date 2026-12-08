@@ -322,7 +322,7 @@ export async function outboxHolds(db: Db, expenses: OutboxExpense[], { readOnly 
     expenses.map((e) => [
       e.id,
       {
-        reimburseeUnknown: !e.backfill && reimburseeUnknown(e),
+        reimburseeUnknown: reimburseeUnknown(e),
         taxWaits: taxWaits.has(e.id),
         lines: [...(unsigned.get(e.id)?.values() ?? [])].flat(),
       },
