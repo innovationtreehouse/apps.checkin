@@ -158,7 +158,7 @@ routes, auth, and DB together.
   server) — keep it that way; run it only via `npm run test:flow`.
 - `*.shopify-live.ts` (`checkin-app/shopify-live/`) hits the REAL Shopify
   dev store — excluded from every local/CI run; executed only by
-  `.github/workflows/shopify-live.yml` (`npm run test:shopify-live`). Dev-store-only
+  `.github/workflows/vendor-live.yml` (`npm run test:shopify-live`). Dev-store-only
   by a triple guard; see `docs/ops/shopify-live-tests.md`.
   Deliberately NOT named `*.test.ts`: that keeps them structurally invisible to
   every other jest invocation, including scripts that override ignore patterns

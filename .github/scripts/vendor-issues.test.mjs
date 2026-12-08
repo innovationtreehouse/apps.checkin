@@ -1,0 +1,82 @@
+// Run: node --test .github/scripts/vendor-issues.test.mjs
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { couldNotRunTitle, failingTitle, parseRegister, plan } from './vendor-issues.mjs';
+
+const register = parseRegister(
+    [
+        '| ID | Assumption | Relied on by | Check |',
+        '|---|---|---|---|',
+        '| SHOP-01 | Version served as itself. | `client.ts` | `canary.shopify-live.ts` |',
+        '| SHOP-03 | Keyed resend applies once. | `stock.ts` | `idempotency.shopify-live.ts` |',
+        '| SHOP-04 | Key kept 24 h \\| docs. | `stock.ts` | unchecked: needs a 24-hour wait |',
+        '| QBO-01 | Sandbox only. | `qbo.ts` | `x.qbo-live.ts` |',
+    ].join('\n'),
+);
+const run = { url: 'https://run', sha: 'abc' };
+const report = (...tests) => ({
+    testResults: [{ assertionResults: tests.map(([title, status]) => ({ title, status })) }],
+});
+const kinds = (actions) => actions.map((a) => `${a.kind} ${a.title}`).sort();
+const shopify = (fields) => ({ shopify: { result: 'success', previous: [null, null], ...fields } });
+
+test('parses rows, escaped pipes and whether the Check names files', () => {
+    assert.equal(register.get('SHOP-04').assumption, 'Key kept 24 h \\| docs.');
+    assert.equal(register.get('SHOP-01').live, true);
+    assert.equal(register.get('SHOP-04').live, false);
+});
+
+test('a failing ID opens or comments; a passing one closes its open issue', () => {
+    const actions = plan({
+        register,
+        run,
+        open: new Map([[failingTitle('SHOP-03'), 7], [failingTitle('SHOP-01'), 8]]),
+        vendors: shopify({
+            result: 'failure',
+            report: report(['[SHOP-01] a', 'failed'], ['[SHOP-01] b', 'passed'], ['[SHOP-03] c', 'passed']),
+        }),
+    });
+    assert.deepEqual(kinds(actions), [`close ${failingTitle('SHOP-03')}`, `comment ${failingTitle('SHOP-01')}`]);
+    assert.match(actions.find((a) => a.kind === 'comment').body, /- \[SHOP-01\] a\n/);
+    assert.doesNotMatch(actions.find((a) => a.kind === 'comment').body, /\[SHOP-01\] b/);
+});
+
+test('no report opens could-not-run and touches no per-ID issue', () => {
+    const actions = plan({
+        register,
+        run,
+        open: new Map([[failingTitle('SHOP-01'), 1]]),
+        vendors: shopify({ result: 'failure', report: null }),
+    });
+    assert.deepEqual(kinds(actions), [`create ${couldNotRunTitle('shopify')}`]);
+});
+
+test('a report closes could-not-run', () => {
+    const actions = plan({
+        register,
+        run,
+        open: new Map([[couldNotRunTitle('shopify'), 2]]),
+        vendors: shopify({ report: report(['[SHOP-01] a', 'passed'], ['[SHOP-03] c', 'passed']) }),
+    });
+    assert.deepEqual(kinds(actions), [`close ${couldNotRunTitle('shopify')}`]);
+});
+
+test('a skipped vendor closes its own issues only', () => {
+    const open = new Map([
+        [failingTitle('SHOP-01'), 1],
+        [couldNotRunTitle('shopify'), 2],
+        [failingTitle('QBO-01'), 3],
+    ]);
+    const actions = plan({ register, run, open, vendors: { shopify: { result: 'skipped', report: null, previous: [] } } });
+    assert.deepEqual(kinds(actions), [`close ${failingTitle('SHOP-01')}`, `close ${couldNotRunTitle('shopify')}`]);
+    assert.ok(actions.every((a) => /disabled/.test(a.body)));
+});
+
+test('no sample opens only after three reports in a row without the ID', () => {
+    const only01 = report(['[SHOP-01] a', 'passed'], ['[SHOP-03] skipped', 'pending']);
+    const twice = plan({ register, run, open: new Map(), vendors: shopify({ report: only01, previous: [only01, null] }) });
+    assert.deepEqual(twice, []);
+    const thrice = plan({ register, run, open: new Map(), vendors: shopify({ report: only01, previous: [only01, only01] }) });
+    assert.deepEqual(kinds(thrice), [`create ${failingTitle('SHOP-03')}`]);
+    assert.match(thrice[0].body, /No sample/);
+});

@@ -2,7 +2,7 @@
  * Janitor for the Shopify LIVE test suite: deletes citest-tagged products and
  * PRG9999999xx discount codes older than MAX_AGE_HOURS from the DEV store, so
  * a crashed run can never accumulate junk. Runs before and after the suite in
- * .github/workflows/shopify-live.yml; safe to run by hand:
+ * .github/workflows/vendor-live.yml; safe to run by hand:
  *
  *   npx tsx scripts/shopify-live-janitor.ts
  *

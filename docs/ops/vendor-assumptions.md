@@ -147,8 +147,8 @@ code once it merges; until then each Check reads `pending: group-sync`.
 
 ## How the checks run
 
-Today only the Shopify suite runs, nightly, from
-`.github/workflows/shopify-live.yml`; `docs/ops/shopify-live-tests.md` covers it.
+Today only the Shopify suite runs, weekly, from the `shopify` job of
+`.github/workflows/vendor-live.yml`; `docs/ops/shopify-live-tests.md` covers it.
 The rest of this section describes the weekly runner each vendor joins as its
 checks are built. Nothing here touches a production account, and the checks
 gate no deploy.
