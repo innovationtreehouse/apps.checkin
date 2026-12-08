@@ -319,7 +319,7 @@ describe('Nav todo-counts API', () => {
     });
 
     it('zeroes the payment-problems count for a finance sysadmin who is not on the Board', async () => {
-        const res = await callAs({ id: boardId, householdId: householdBId, isSysadmin: true, isFinance: true });
+        const res = await callAs({ id: leadId, householdId: householdAId, isSysadmin: true, isFinance: true });
         expect(res.status).toBe(200);
         const data = await res.json();
         expect(data.admin).toBeDefined();

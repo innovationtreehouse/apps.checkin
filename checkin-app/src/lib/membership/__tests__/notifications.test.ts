@@ -24,8 +24,9 @@ describe("openPaymentProblems", () => {
         expect(paymentCount).toHaveBeenCalledWith({ where: { status: { in: ["OPEN", "ACKNOWLEDGED"] } } });
     });
 
-    it("gives a finance reader off the Board 0 without querying", async () => {
-        await expect(openPaymentProblems({ isBoardMember: false })).resolves.toBe(0);
+    it("gives a finance sysadmin off the Board 0 without querying", async () => {
+        const financeSysadmin = { isBoardMember: false, isFinance: true, isSysadmin: true };
+        await expect(openPaymentProblems(financeSysadmin)).resolves.toBe(0);
         expect(paymentCount).not.toHaveBeenCalled();
     });
 });
