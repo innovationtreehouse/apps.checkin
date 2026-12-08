@@ -23,7 +23,7 @@ jest.mock('@/lib/attendance/nightlyClose', () => ({ duringNightlyRun: (run: () =
 jest.mock('@/lib/attendance/close', () => ({ executePendingCloses: jest.fn(), logCloseDepartures: jest.fn() }));
 jest.mock('@/lib/attendanceTransitions', () => ({ processVisitCheckout: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/specTrace', () => ({ traceOnCommit: (run: () => unknown) => run() }));
-jest.mock('@/lib/postEventEmails', () => ({ processPostEventEmails: jest.fn().mockResolvedValue({}) }));
+jest.mock('@/lib/postEventEmails', () => ({ processPostEventEmails: jest.fn().mockResolvedValue({ processedEvents: 0, emailsSent: 0, failed: 0 }) }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({
     runPersonAgreementSweep: jest.fn().mockResolvedValue({ opened: 0, failed: 0 }),
 }));

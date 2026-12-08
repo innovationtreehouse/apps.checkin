@@ -184,6 +184,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
 
         // 2. Process all pending post-event emails immediately, regardless of 1-hour delay
         const emailResult = await processPostEventEmails({ forceImmediate: true });
+        failed += emailResult.failed;
 
         // 3. Delete DoB for everyone aged 26 or over. No
         // age-gated program can target anyone over 25 (MAX_PROGRAM_AGE), so a DoB for
