@@ -125,24 +125,15 @@ describe("CronRunsBox", () => {
     },
   });
 
-  it("counts a job that ran-but-failed toward the badge, not just the stale one", async () => {
+  it("lists each job's last run and error text without a red badge, leaving the flag to Problems", async () => {
     mockFetchJson(twoJobs(Date.now()));
     renderWithProviders(<CronRunsBox />);
 
-    // 2, not 1 — mirrors countUnhealthyCronJobs, which feeds the nav pill.
-    expect(await screen.findByTitle("2 job(s) need attention")).toBeInTheDocument();
-  });
-
-  it("shows the failing job as recently-run rather than as stopped", async () => {
-    mockFetchJson(twoJobs(Date.now()));
-    renderWithProviders(<CronRunsBox />);
-
-    // The error is named, so the row is actionable...
-    expect(await screen.findByText(/3 item\(s\) failed/)).toBeInTheDocument();
-    // ...but its timestamp is fresh, which is the whole point of the split: this job
-    // did run last night, and must not read as "not running".
-    expect(screen.getByText(/2 hours ago/)).toBeInTheDocument();
-    expect(screen.getByText(/3 days ago/)).toBeInTheDocument();
+    expect(await screen.findByText(/Last run: 3 item\(s\) failed/)).toBeInTheDocument();
+    expect(screen.getByText("2 hours ago")).toBeInTheDocument();
+    expect(screen.getByText("3 days ago")).toBeInTheDocument();
+    expect(screen.queryByTitle(/need attention/)).not.toBeInTheDocument();
+    expect(screen.getByText(/is listed under Problems/)).toBeInTheDocument();
   });
 });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useSession } from "next-auth/react";
 import { Anchor, Badge, Button, Card, Center, Code, Group, List, Loader, Stack, Text, Title } from "@mantine/core";
 import type { ConfigCheck } from "@/lib/configHealth";
@@ -89,6 +89,11 @@ function SvgLineChart({ data }: { data: DailyStat[] }) {
   );
 }
 
+type ConfigHealthPayload = { checks?: unknown; problems?: { items?: unknown; unread?: unknown; notices?: unknown }; cronJobs?: unknown };
+
+/** GET /api/system-status/config-health, read once per page: every box here shares the one cached load, and a reload refreshes all of them. */
+const useConfigHealth = () => useLoad<ConfigHealthPayload>('/api/system-status/config-health');
+
 /**
  * System-config health — one row per check (Zoho e-sign, agreement PDF, webhook
  * secret, email). Fed by GET /api/system-status/config-health (admins + board only).
@@ -96,15 +101,9 @@ function SvgLineChart({ data }: { data: DailyStat[] }) {
  * whose detail names the env var to set. See lib/configHealth.ts.
  */
 export function ConfigHealthBox() {
-  const [checks, setChecks] = useState<ConfigCheck[] | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    fetch('/api/system-status/config-health')
-      .then((res) => (res.ok ? res.json() : Promise.reject()))
-      .then((data) => setChecks(data.checks as ConfigCheck[]))
-      .catch(() => setFailed(true));
-  }, []);
+  const { data, error } = useConfigHealth();
+  const checks = Array.isArray(data?.checks) ? (data.checks as ConfigCheck[]) : null;
+  const failed = error !== null || (data !== null && checks === null);
 
   const openIssues = checks?.filter((c) => !c.ok).length ?? 0;
 
@@ -144,7 +143,21 @@ export function ConfigHealthBox() {
 type StuckItem = { library: string; id: string; step: string; href: string | null; failedAt: string; expired?: boolean; detail?: string; alert?: boolean };
 // Mirrors Notice in lib/problems.ts.
 type Notice = { text: string; href: string | null };
-type ProblemsPayload = { problems?: { items?: unknown; unread?: unknown; notices?: unknown }; cronJobs?: unknown };
+type ProblemsData = { items: StuckItem[]; unread: string[]; notices: Notice[]; staleJobs: CronJob[]; failingJobs: CronJob[] };
+
+/** The Problems box's lists from a config-health answer, or null when the answer lacks them. */
+function problemsData({ problems, cronJobs }: ConfigHealthPayload): ProblemsData | null {
+  if (!Array.isArray(problems?.items) || !Array.isArray(problems?.unread) || !Array.isArray(problems?.notices) || !Array.isArray(cronJobs)) return null;
+  const jobs = cronJobs as CronJob[];
+  return {
+    items: problems.items as StuckItem[],
+    unread: problems.unread as string[],
+    notices: problems.notices as Notice[],
+    staleJobs: jobs.filter((j) => j.stale),
+    // Mirrors failingJob in lib/problems.ts: a late job is listed as late only.
+    failingJobs: jobs.filter((j) => j.lastError && !j.stale),
+  };
+}
 
 /**
  * The receipt flow's Problems list: the count lines (each library's own, failed email sends), every stuck item, oldest first,
@@ -155,33 +168,14 @@ type ProblemsPayload = { problems?: { items?: unknown; unread?: unknown; notices
  * Retry dismissed unsent, because it is no longer owed, gets an information line saying why.
  */
 export function ProblemsBox() {
-  const [data, setData] = useState<{ items: StuckItem[]; unread: string[]; notices: Notice[]; staleJobs: CronJob[]; failingJobs: CronJob[] } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const { data: payload, error, reload: load } = useConfigHealth();
+  const data = payload ? problemsData(payload) : null;
+  const failed = error !== null || (payload !== null && data === null);
 
   const viewer = useSession().data?.user;
   const [retrying, setRetrying] = useState<{ done: number; total: number } | null>(null);
   const [retried, setRetried] = useState<{ summary: string; dismissed: string[] } | null>(null);
   const [dismissing, setDismissing] = useState<string | null>(null);
-
-  const load = useCallback(() =>
-    fetch('/api/system-status/config-health')
-      .then((res) => (res.ok ? res.json() : Promise.reject()))
-      .then(({ problems, cronJobs }: ProblemsPayload) => {
-        if (!Array.isArray(problems?.items) || !Array.isArray(problems?.unread) || !Array.isArray(problems?.notices) || !Array.isArray(cronJobs)) return setFailed(true);
-        setData({
-          items: problems.items as StuckItem[],
-          unread: problems.unread as string[],
-          notices: problems.notices as Notice[],
-          staleJobs: (cronJobs as CronJob[]).filter((j) => j.stale),
-          // Mirrors failingJob in lib/problems.ts: a late job is listed as late only.
-          failingJobs: (cronJobs as CronJob[]).filter((j) => j.lastError && !j.stale),
-        });
-      })
-      .catch(() => setFailed(true)), []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
 
   // One item at a time, in list order; a failed item stays listed after the refresh, and so does a 403 one, which stale session roles can still cause.
   // An item Retry dismissed unsent leaves the list, with a line saying why.
@@ -341,38 +335,22 @@ function timeAgo(iso: string): string {
 const lastRan = (iso: string | null | undefined): string => (iso ? timeAgo(iso) : 'never');
 
 /**
- * Last successful run of each cron sweep, from GET /api/system-status/config-health
- * (admins + board only). Nothing in this repo schedules the crons — the schedule and
- * the caller live in a separate infra repo — so this panel is the app's only view of
- * whether its own nightly sweeps are still firing. Two separate failures show here and
- * both add to the red System Status nav pill: a job past the staleness window (stopped
- * running) and a job whose latest run could not finish its work. See lib/cronRuns.ts.
+ * Last successful run of each cron sweep, and its latest run's error text, from GET
+ * /api/system-status/config-health (admins + board only). The schedule and the caller
+ * live in a separate infra repo. A late or failing job is flagged in the Problems box,
+ * not here, so this panel is the plain record behind it. See lib/cronRuns.ts.
  */
 export function CronRunsBox() {
-  const [jobs, setJobs] = useState<CronJob[] | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    fetch('/api/system-status/config-health')
-      .then((res) => (res.ok ? res.json() : Promise.reject()))
-      .then((data) => setJobs(data.cronJobs as CronJob[]))
-      .catch(() => setFailed(true));
-  }, []);
-
-  // Mirrors countUnhealthyCronJobs so the panel badge and the nav pill agree: a job
-  // that ran last night but failed rows is not stale, and still needs attention.
-  const alertCount = jobs?.filter((j) => j.stale || j.lastError).length ?? 0;
+  const { data, error } = useConfigHealth();
+  const jobs = Array.isArray(data?.cronJobs) ? (data.cronJobs as CronJob[]) : null;
+  const failed = error !== null || (data !== null && jobs === null);
 
   return (
     <Card withBorder radius="md" padding="lg">
-      <Group gap="sm" mb="xs">
-        <Title order={4}>Scheduled Jobs</Title>
-        {alertCount > 0 && <Badge color="red" circle title={`${alertCount} job(s) need attention`} />}
-      </Group>
+      <Title order={4} mb="xs">Scheduled Jobs</Title>
       <Text size="sm" c="dimmed" mb="md">
-        Last completed run of each nightly sweep. A red timestamp means the job has not run
-        in over 48 hours — treat it as stopped and check the scheduler. A red line beneath a
-        green timestamp means the job ran, but could not finish its work.
+        Last completed run of each nightly sweep, and what its latest run reported. A job that
+        is late or whose latest run reported failures is listed under Problems.
       </Text>
 
       {failed ? (
@@ -387,12 +365,10 @@ export function CronRunsBox() {
             <List.Item key={j.job}>
               <Group justify="space-between" wrap="nowrap" align="flex-start">
                 <Code>{j.job}</Code>
-                <Text c={j.stale || !j.lastSuccessAt ? 'red' : 'green'} fw={j.stale || !j.lastSuccessAt ? 700 : undefined} ta="right" title={j.lastSuccessAt ?? undefined}>
-                  ● {lastRan(j.lastSuccessAt)}
-                </Text>
+                <Text ta="right" title={j.lastSuccessAt ?? undefined}>{lastRan(j.lastSuccessAt)}</Text>
               </Group>
               {j.lastError && (
-                <Text size="xs" c="red">Last run: {j.lastError}</Text>
+                <Text size="xs" c="dimmed">Last run: {j.lastError}</Text>
               )}
             </List.Item>
           ))}
