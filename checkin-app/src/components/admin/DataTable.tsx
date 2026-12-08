@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Center, Group, Loader, Table, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronUp, IconSelector } from "@tabler/icons-react";
 
@@ -30,6 +30,8 @@ export interface DataTableProps<T> {
   emptyMessage?: React.ReactNode;
   /** Extra per-row props (e.g. a selected-row `bg`). */
   rowProps?: (row: T) => Partial<React.ComponentProps<typeof Table.Tr>>;
+  /** Content for a full-width row under this row, or null for none (e.g. a collapsed details panel). */
+  renderExpanded?: (row: T) => React.ReactNode | null;
 }
 
 /**
@@ -47,6 +49,7 @@ export function DataTable<T>({
   loading = false,
   emptyMessage = "No records found.",
   rowProps,
+  renderExpanded,
 }: DataTableProps<T>) {
   const [sort, setSort] = useState<{ index: number; dir: "asc" | "desc" } | null>(null);
 
@@ -128,15 +131,25 @@ export function DataTable<T>({
               </Table.Td>
             </Table.Tr>
           ) : (
-            sortedRows.map((row) => (
-              <Table.Tr key={getRowKey(row)} {...(rowProps?.(row) ?? {})}>
-                {columns.map((col, i) => (
-                  <Table.Td key={i} ta={col.align}>
-                    {col.render(row)}
-                  </Table.Td>
-                ))}
-              </Table.Tr>
-            ))
+            sortedRows.map((row) => {
+              const expanded = renderExpanded?.(row) ?? null;
+              return (
+                <Fragment key={getRowKey(row)}>
+                  <Table.Tr {...(rowProps?.(row) ?? {})}>
+                    {columns.map((col, i) => (
+                      <Table.Td key={i} ta={col.align}>
+                        {col.render(row)}
+                      </Table.Td>
+                    ))}
+                  </Table.Tr>
+                  {expanded !== null && (
+                    <Table.Tr>
+                      <Table.Td colSpan={columns.length}>{expanded}</Table.Td>
+                    </Table.Tr>
+                  )}
+                </Fragment>
+              );
+            })
           )}
         </Table.Tbody>
       </Table>

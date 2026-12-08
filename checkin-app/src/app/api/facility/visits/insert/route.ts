@@ -1,7 +1,8 @@
 import prisma from "@/lib/prisma";
-import type { Prisma, Visit } from "@/generated/prisma/client";
+import type { Visit } from "@/generated/prisma/client";
+import type { TxClient } from "@/lib/db-client";
 import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
-import { parseVisitTime, departureAfterArrival, withinMaxDuration } from "@/lib/visitTimes";
+import { parseVisitTime, visitSpanError } from "@/lib/visitTimes";
 import { findAssociatedEventAt } from "@/lib/attendanceTransitions";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
@@ -35,12 +36,8 @@ export const POST = handler('POST /api/facility/visits/insert', async ({ req, au
     if (!ar.ok) throw badRequest(ar.error);
     const dr = parseVisitTime(departedAt, "departure", now);
     if (!dr.ok) throw badRequest(dr.error);
-    if (!departureAfterArrival(ar.value, dr.value)) {
-        throw badRequest("Departure time must be after arrival time");
-    }
-    if (!withinMaxDuration(ar.value, dr.value)) {
-        throw badRequest("A visit cannot be longer than 24 hours.");
-    }
+    const spanError = visitSpanError(ar.value, dr.value);
+    if (spanError) throw badRequest(spanError);
 
     const subjectId = Number(personId);
     const person = await prisma.person.findFirst({
@@ -53,7 +50,7 @@ export const POST = handler('POST /api/facility/visits/insert', async ({ req, au
 
     // Same per-person advisory lock as every other visit write, so this
     // insert can't race the kiosk or the facility-close sweep.
-    const result = await prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<{ openSince: Date } | { visit: Visit }> => {
+    const result = await prisma.$transaction(async (tx: TxClient): Promise<{ openSince: Date } | { visit: Visit }> => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${subjectId})`;
         await lockLiveHouseholdsOf(tx, [subjectId]);
         const overlaps = await findVisitOverlaps(tx, subjectId, { arrivedAt: ar.value, departedAt: dr.value });

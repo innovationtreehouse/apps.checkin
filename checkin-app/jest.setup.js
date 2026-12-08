@@ -214,6 +214,7 @@ const KNOWN_INTENTIONAL = [
   /cannot contain a nested/,               // React DOM-nesting validation (alt phrasing)
   // Bracketed service log namespaces (incidental negative-path logs).
   /^\[Email Template\]/,                    // sendTemplated falls back to the default under a prisma mock with no emailTemplate
+  /^\[Email\] Could not read whether/,      // the transport sends anyway under a prisma mock with no person.findFirst
   /^\[Shopify/,                            // [Shopify], [Shopify Error], [Shopify API Error]
   /^\[s-read diagnose\]/,                  // shopify-read diagnostics probes
   /^\[enroll\]/,                           // program enroll compensation logs
@@ -228,7 +229,7 @@ const KNOWN_INTENTIONAL = [
   /^Failed to trigger s-read sync:/,
   /^Failed to read the s-read sync status:/,
   /^Failed to obtain Shopify access token:/,
-  /^Participants page action failed:/,     // membership-ops/participants/page.tsx catches
+  /^Participants page action failed:/,     // membership-ops/people/page.tsx catches
   /^Attendance action failed:/,            // attendance/current/page.tsx catches
   /^Failed to update event:/,
   /^Zoho webhook received but ZOHO_WEBHOOK_SECRET is not configured\./,

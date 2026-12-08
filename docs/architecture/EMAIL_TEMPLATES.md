@@ -52,14 +52,46 @@ An email meant for a role goes through `emailList` (`checkin-app/src/lib/emailRe
 as one send to that role's list address on Settings → Email: finance, the Board, the
 sysadmins or the background-check reviewers. A list address is a group address, so no
 personal opt-out applies. When the address is unset, nothing is sent and the gap is logged;
-Settings → Email and System Status show it too. Which list a key goes to is set by its
+Settings → Email and System Status show it too. An outbox email to an unset list is instead a
+stuck item, whose Retry reads the address again. Which list a key goes to is set by its
 sender's code, not by the template.
+
+## Decision and money emails go through the outbox
+
+A membership or Board email about a decision or money is not sent by `sendTemplated`. It
+goes through the email outbox (`checkin-app/src/lib/emailOutbox.ts`), which renders the same
+registry copy and keeps it as an `EmailOutbox` row:
+
+- **Written with the decision.** `enqueueTemplated(tx, …)`, `enqueueToList` and
+  `enqueueToHouseholdLeads` write the row through the caller's client, so inside its
+  transaction the email commits or rolls back with the decision. `deliverOutbox` sends it after
+  commit. `emailListDecision` does both for a caller with no transaction of its own.
+  `withdrawOutbox` deletes a row no send has taken yet, for an email a later step replaces.
+- **One key per email.** Each row carries a Resend `Idempotency-Key`, the same on every try.
+- **Handed over by a library.** The receipt and expense libraries keep their own databases, so
+  they cannot write in the outbox's transaction. Each owes its email in its own transaction and
+  then hands it to the host binding (`OutcomeMail.post`, `ReceiptReplies.post`), which calls
+  `postKeyed` with a key the library fixes per email and recipient. A hand-over that fails is
+  tried again on the library's next run; a repeat under the same key writes nothing new.
+  A row can carry message headers, such as the `Auto-Submitted` and `Message-ID` of a reply to a
+  mailed receipt.
+- **Stuck until a person acts.** A failed send, a send with no answer after 15 minutes, and an
+  email to a role list that is unset are stuck items on the System Status Problems list, with
+  what the email is and why it is stuck. Retry resends the stored copy; Dismiss takes it off. Once
+  the email is over a day old, the provider no longer recognises its key, so the item warns that
+  Retry may deliver a second copy. Retry still sends it.
+- **Nothing resends on its own.** The nightly job marks unanswered sends unconfirmed and sends
+  only rows no after-commit send took.
+
+Courtesy emails still go through `sendTemplated`.
 
 ## The one door
 
 App code may not call `sendEmail` directly. `email-templates/__tests__/sendDoor.test.ts` scans
 `checkin-app/src` and fails on any `sendEmail(` call or import outside `lib/email.ts` and
-`lib/email-templates/send.ts`. A new email therefore needs a registry entry.
+`lib/email-templates/send.ts`, and on any `deliverEmail` call or import outside the transport
+(`lib/emailTransport.ts`), `lib/email.ts` and the outbox. A new email therefore needs a registry
+entry.
 
 ## Where the Board edits it
 

@@ -19,7 +19,7 @@ const LABELS: Record<string, string> = {
   owner_exception: "Exceptions",
   capital_review: "Capital review",
   set_depreciation_cycle: "Depreciation",
-  qb_pending: "QB pending",
+  qb_pending: "Sign-off & posting",
 };
 const ALL_VIEWS = Object.keys(LABELS);
 

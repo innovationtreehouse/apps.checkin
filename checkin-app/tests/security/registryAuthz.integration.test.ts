@@ -28,6 +28,7 @@ import * as path from 'path';
 import { allRoutes, authorizeBodyField, CRON_SECRET_ENV, getRoute, type Authorize, type SessionFlagRole } from '@/security/core';
 import type { AuthenticatedUser } from '@/types/auth';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { REGISTERED_BEFORE_HANDLER } from './registeredBeforeHandler';
 import { configureRuntime as configureBulkDonationRuntime } from '@/lib/bulkDonation/configure';
 import { configureRuntime as configureExpenseRuntime } from '@/lib/expense/configure';
@@ -88,9 +89,11 @@ function planAuthorize(authorize: Authorize): { gate: Gate; requiredRoles: Sessi
     }
     // Program-scoped gates: resolveAccess admits a lead/core-vol of THIS program
     // OR a sysadmin/board ('program-roster-staff' also Finance; it and
-    // 'program-reservation-staff' also the program's administrators). A plain
-    // authenticated user holds none of these → 403.
-    if (authorize === 'program-lead-mentor' || authorize === 'program-core-volunteer' || authorize === 'program-roster-staff' || authorize === 'program-reservation-staff') {
+    // 'program-reservation-staff' also the program's administrators; its
+    // { programReservationStaff } form needs that on the body's program too). A
+    // plain authenticated user holds none of these → 403.
+    if (authorize === 'program-lead-mentor' || authorize === 'program-core-volunteer' || authorize === 'program-roster-staff' || authorize === 'program-reservation-staff'
+        || (typeof authorize === 'object' && authorize !== null && 'programReservationStaff' in authorize)) {
         return { gate: 'program-scoped', requiredRoles: null };
     }
     // Catalog: 'catalog-viewer' admits any staff relationship (a plain
@@ -217,7 +220,7 @@ describe('Registry route admission gates', () => {
         participantIds.push(payingLead.id);
         householdIds.push(payingLead.householdId);
         payingLeadUser = { ...plainUser, id: payingLead.id, email: payingLead.email ?? '', householdId: payingLead.householdId };
-        const payingMembership = await prisma.orgMembership.create({ data: { householdId: payingLead.householdId, status: 'NONE' } });
+        const payingMembership = await fixtureClient.orgMembership.create({ data: { householdId: payingLead.householdId, status: 'NONE' } });
         payingMembershipId = payingMembership.id;
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: payingMembership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT' } });
 
@@ -227,6 +230,8 @@ describe('Registry route admission gates', () => {
             data: {
                 name: 'Authz Other',
                 email: `other-${TAG}@example.com`,
+                // An adult, so person-or-household-lead routes admit them acting for themself.
+                isDeclaredAdult: true,
                 household: { create: { name: `Other ${TAG}` } },
             },
         });
@@ -291,7 +296,7 @@ describe('Registry route admission gates', () => {
         );
         const valueFor = (name: string) => (name === 'personId' ? String(otherPersonId) : idValue);
         // The merge preview answers 400 without the two people it compares.
-        const query = plan.endpoint === 'GET /api/membership-ops/participants/merge/analyze' ? `?a=${plainUser.id}&b=${otherPersonId}` : '';
+        const query = plan.endpoint === 'GET /api/membership-ops/people/merge/analyze' ? `?a=${plainUser.id}&b=${otherPersonId}` : '';
         const url = `http://localhost${plan.routePath.replace(/\[(\w+)\]/g, (_, name: string) => valueFor(name))}${query}`;
         const hasParams = /\[(\w+)\]/.test(plan.routePath);
         const ctx = hasParams
@@ -480,4 +485,28 @@ describe('Registry route admission gates', () => {
             });
         });
     }
+
+    // The move gate needs reservation staff on run [id] AND on the body's fromProgramId.
+    it('POST /api/programs/[id]/reservations/[personId]/move rejects a leader of run [id] only with 403', async () => {
+        const leader = await prisma.person.create({ data: { name: 'Authz Move Leader', email: `move-leader-${TAG}@example.com`, household: { create: { name: `Move ${TAG}` } } } });
+        participantIds.push(leader.id);
+        householdIds.push(leader.householdId);
+        const run = { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31') };
+        const target = await prisma.program.create({ data: { ...run, name: `Authz Move Target ${TAG}`, leadMentorId: leader.id } });
+        const source = await prisma.program.create({ data: { ...run, name: `Authz Move Source ${TAG}` } });
+        try {
+            mockSession.mockResolvedValue({ user: { ...plainUser, id: leader.id, email: leader.email ?? '', householdId: leader.householdId } });
+            const mod = (await import('@/app/api/programs/[id]/reservations/[personId]/move/route')) as Record<string, unknown>;
+            const POST = mod.POST as (req: Request, ctx?: unknown) => Promise<Response>;
+            const req = new Request(`http://localhost/api/programs/${target.id}/reservations/${otherPersonId}/move`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ fromProgramId: source.id }),
+            });
+            const res = await POST(req, { params: Promise.resolve({ id: String(target.id), personId: String(otherPersonId) }) });
+            expect(res.status).toBe(403);
+        } finally {
+            await prisma.program.deleteMany({ where: { id: { in: [target.id, source.id] } } });
+        }
+    });
 });

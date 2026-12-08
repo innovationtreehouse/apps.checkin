@@ -65,7 +65,7 @@ describe('expense tiering', () => {
             'ExpenseAuditLog.username',
             'ExpenseFlag.checkedOffByUserId',
             'ExpenseFlag.checkedOffByUsername',
-            'ExpenseLineItem.capitalOwnerId',
+            'ExpenseLineItem.capitalBudgetOwnerId',
             'ExpenseLineSignoff.signerUserId',
             'ExpenseLineSignoff.signerUsername',
             'ExpenseOrgAuditLog.actorUserId',
@@ -146,6 +146,24 @@ describe('expense stripper', () => {
         });
     });
 
+    describe("why the expense's outcome email is stuck, on its detail read", () => {
+        const view = (role: string) =>
+            getRoute('GET /api/expense/expenses/[id]')?.orderedView.find(([r]) => r === role)?.[1] ?? [];
+        const notice = { failureReason: 'Not handed to the email outbox: connection refused' };
+
+        it('is returned by the detail route', () => {
+            expect(getRoute('GET /api/expense/expenses/[id]')?.returns).toContain('ExpenseOutcomeNoticeView');
+        });
+
+        it.each(['isFinance', 'isBoardMember'])('reaches the %s view', (role) => {
+            expect(strip('ExpenseOutcomeNoticeView', notice, view(role))).toEqual(notice);
+        });
+
+        it('is stripped from a bucket approver', () => {
+            expect(strip('ExpenseOutcomeNoticeView', notice, view('authenticated'))).toEqual({});
+        });
+    });
+
     it('an internal-only view strips who signed, through the line relation too', () => {
         const signoff = { id: 1, expenseId: 'e-1', lineItemId: 3, seat: 'TREASURER', signerUserId: 9, signerUsername: 'jordan' };
         expect(strip('ExpenseLineSignoff', signoff, INTERNAL_ONLY)).toEqual({ id: 1, expenseId: 'e-1', lineItemId: 3, seat: 'TREASURER' });
@@ -160,8 +178,8 @@ describe('expense stripper', () => {
     });
 
     it('an internal-only view strips the approver and notes on an approval', () => {
-        const approval = { id: 2, lineItemId: 3, ownerId: 5, status: 'approved', decidedByUserId: 9, notes: 'ok by me' };
-        expect(strip('LineItemOwnerApproval', approval, INTERNAL_ONLY)).toEqual({ id: 2, lineItemId: 3, ownerId: 5, status: 'approved' });
+        const approval = { id: 2, lineItemId: 3, budgetOwnerId: 5, status: 'approved', decidedByUserId: 9, notes: 'ok by me' };
+        expect(strip('LineItemOwnerApproval', approval, INTERNAL_ONLY)).toEqual({ id: 2, lineItemId: 3, budgetOwnerId: 5, status: 'approved' });
     });
 
     it('an internal-only view strips the stored intake payload', () => {

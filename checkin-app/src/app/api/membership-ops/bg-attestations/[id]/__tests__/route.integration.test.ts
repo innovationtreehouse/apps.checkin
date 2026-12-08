@@ -14,7 +14,7 @@
  * merge the collision check refused.
  */
 import { DELETE } from '../route';
-import { POST as MERGE_POST } from '@/app/api/membership-ops/participants/merge/route';
+import { POST as MERGE_POST } from '@/app/api/membership-ops/people/merge/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
@@ -127,7 +127,7 @@ describe('DELETE /api/membership-ops/bg-attestations/[id]', () => {
             data: { processId, reviewerId: otherReviewerId, result: 'APPROVE' },
         })).id;
 
-        const mergeReq = () => new Request('http://localhost/api/membership-ops/participants/merge', {
+        const mergeReq = () => new Request('http://localhost/api/membership-ops/people/merge', {
             method: 'POST',
             body: JSON.stringify({ keepId: reviewerId, mergeId: otherReviewerId, fieldChoices: { name: 'keep' } }),
         }) as never;

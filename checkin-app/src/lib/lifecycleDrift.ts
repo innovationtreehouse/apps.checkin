@@ -5,16 +5,15 @@
  * `scanLifecycleViolations` runs each machine's OWN `validate` over every live
  * row and returns the off-diagram set — read-only, shared by the System Status
  * surface (§6.2) and the reconciler cron. `runLifecycleReconcile` adds the one
- * safe auto-heal (enrollment I1) and sends the sysadmin list one digest of the
- * rest.
+ * safe auto-heal (enrollment I1) and records the rest, which the Problems list
+ * shows as alerts (`driftProblemItems`).
  *
  * This module NEVER re-derives an invariant: it calls the machines' `validate`,
  * so picture, panel, and reconciler cannot disagree with the guards.
  */
+import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import prisma from "@/lib/prisma";
-import { config } from "@/lib/config";
-import { emailList } from "@/lib/emailRecipients";
-import { logger, logIntegrationError } from "@/lib/logger";
+import { logger } from "@/lib/logger";
 import {
     toRow as toEnrollmentRow,
     validate as validateEnrollment,
@@ -25,7 +24,9 @@ import { changeProgramStockWith } from "@/lib/shopify/stock";
 import { isSaleEnded } from "@/lib/programs/saleState";
 import { orgToday } from "@/lib/appSettings";
 
-const DRIFT_SOURCE = "lifecycle-drift";
+/** The Problems list's name for recorded off-diagram rows. */
+export const DRIFT_LIBRARY = "lifecycle";
+const DRIFT_HREF = "/system-status/lifecycle";
 
 export type LifecycleModel = "ProgramParticipant" | "OrgMembershipProcess";
 
@@ -112,11 +113,9 @@ export type ReconcileSummary = {
     scanned: number;
     violations: number;
     healed: number;
-    /** Off-diagram rows in a digest that reached someone. */
-    reported: number;
-    /** Off-diagram rows not in any earlier delivered digest. */
+    /** Off-diagram rows not recorded by an earlier run. */
     newViolations: number;
-    /** Heals that threw, plus one if a digest reached nobody. Read by `withCron`. */
+    /** Heals that threw. Read by `withCron`. */
     failed: number;
 };
 
@@ -202,49 +201,85 @@ type DriftIdentity = Pick<LifecycleViolation, "key" | "invariant"> & { model: st
 
 const driftIdentity = (row: DriftIdentity) => `${row.model}|${row.key}|${row.invariant}`;
 
-const driftLines = (rows: LifecycleViolation[]) =>
-    rows.map((v) => `${v.model} ${v.key}: invariant ${v.invariant} (status ${v.status})`).join("\n") || "None";
-
 /**
- * Send one digest of the off-diagram rows, split by LifecycleDriftReport into new
- * and still present, and sync that record. A row that leaves the set loses its
- * record, so its return counts as new. A row joins the record only once a digest
- * reached someone, so a digest nobody received leaves it new for the next run.
+ * Sync LifecycleDriftReport with the off-diagram set and return how many rows are new.
+ * A row that leaves the set loses its record, so its return gets a new `firstReportedAt`
+ * and is listed on Problems again, whatever was dismissed before.
  */
-async function reportDrift(violations: LifecycleViolation[]): Promise<{ newViolations: number; delivered: boolean }> {
+async function recordDrift(violations: LifecycleViolation[]): Promise<number> {
     const known = await prisma.lifecycleDriftReport.findMany({ select: { id: true, model: true, key: true, invariant: true } });
     const knownIdentities = new Set(known.map(driftIdentity));
     const currentIdentities = new Set(violations.map(driftIdentity));
 
     const left = known.filter((r) => !currentIdentities.has(driftIdentity(r))).map((r) => r.id);
     if (left.length > 0) await prisma.lifecycleDriftReport.deleteMany({ where: { id: { in: left } } });
-    if (violations.length === 0) return { newViolations: 0, delivered: true };
 
     const fresh = violations.filter((v) => !knownIdentities.has(driftIdentity(v)));
-    const stillPresent = violations.filter((v) => knownIdentities.has(driftIdentity(v)));
-
     if (fresh.length > 0) {
-        await logIntegrationError(DRIFT_SOURCE, `${fresh.length} new off-diagram lifecycle row(s)`, { rows: fresh });
-    }
-    const delivered = await emailList("sysadmin", "lifecycle.driftDigest", {
-        newCount: String(fresh.length),
-        stillPresentCount: String(stillPresent.length),
-        newList: driftLines(fresh),
-        stillPresentList: driftLines(stillPresent),
-        actionLink: `${config.baseUrl()}/system-status/lifecycle`,
-    });
-    if (delivered && fresh.length > 0) {
         await prisma.lifecycleDriftReport.createMany({
             data: fresh.map(({ model, key, invariant }) => ({ model, key, invariant })),
             skipDuplicates: true,
         });
     }
-    return { newViolations: fresh.length, delivered };
+    return fresh.length;
+}
+
+/** Each recorded off-diagram row as a Problems alert raised when first reported; Dismiss acknowledges it while it stays off-diagram. */
+export async function driftProblemItems(): Promise<(StuckItem & { detail: string; alert: true })[]> {
+    const rows = await prisma.lifecycleDriftReport.findMany({
+        select: { model: true, key: true, invariant: true, firstReportedAt: true },
+        orderBy: { firstReportedAt: "asc" },
+    });
+    return rows.map((r) => ({
+        id: r.key,
+        step: r.invariant,
+        href: DRIFT_HREF,
+        failedAt: r.firstReportedAt,
+        alert: true as const,
+        detail: `Lifecycle drift: ${r.model} ${r.key} breaks invariant ${r.invariant}. Fix the record and the line clears after the next nightly run, or Dismiss to accept it while it stays off-diagram`,
+    }));
+}
+
+/** An off-diagram row has nothing to retry: fixing the record or Dismiss is the fix. */
+export async function retryDrift(): Promise<void> {
+    throw new ServiceError(409, "Lifecycle drift has nothing to retry; fix the record or dismiss it");
+}
+
+/** Who dismissed an off-diagram row from the Problems list, when, and the note they left. */
+export type DriftAcknowledgement = { by: string; at: Date; note: string | null };
+
+/** Each violation with its acknowledgement: the dismissal of its recorded row at that row's `firstReportedAt`, or null. */
+export async function withAcknowledgements(
+    violations: LifecycleViolation[],
+): Promise<(LifecycleViolation & { acknowledgement: DriftAcknowledgement | null })[]> {
+    const reports = violations.length === 0 ? [] : await prisma.lifecycleDriftReport.findMany({
+        where: { OR: violations.map(({ model, key, invariant }) => ({ model, key, invariant })) },
+        select: { model: true, key: true, invariant: true, firstReportedAt: true },
+    });
+    const dismissals = reports.length === 0 ? [] : await prisma.problemDismissal.findMany({
+        where: { library: DRIFT_LIBRARY, OR: reports.map((r) => ({ step: r.invariant, itemId: r.key, failedAt: r.firstReportedAt })) },
+        select: { step: true, itemId: true, failedAt: true, dismissedById: true, dismissedAt: true, note: true },
+    });
+    const people = dismissals.length === 0 ? [] : await prisma.person.findMany({
+        where: { id: { in: [...new Set(dismissals.map((d) => d.dismissedById))] } },
+        select: { id: true, name: true },
+    });
+    const nameOf = new Map(people.map((p) => [p.id, p.name?.trim() || `Person #${p.id}`]));
+    const reportedAt = new Map(reports.map((r) => [driftIdentity(r), r.firstReportedAt.getTime()]));
+
+    return violations.map((v) => {
+        const at = reportedAt.get(driftIdentity(v));
+        const d = dismissals.find((x) => x.step === v.invariant && x.itemId === v.key && x.failedAt.getTime() === at);
+        return {
+            ...v,
+            acknowledgement: d ? { by: nameOf.get(d.dismissedById) ?? `Person #${d.dismissedById}`, at: d.dismissedAt, note: d.note } : null,
+        };
+    });
 }
 
 /**
  * The reconciler sweep: heal the one safe, unambiguous case (enrollment I1),
- * report every remaining violation in one digest, return a summary. Complementary
+ * record every remaining violation for the Problems list, return a summary. Complementary
  * to the order-driven `lib/finance/reconcile/` — this one is invariant-driven.
  */
 export async function runLifecycleReconcile(): Promise<ReconcileSummary> {
@@ -252,14 +287,13 @@ export async function runLifecycleReconcile(): Promise<ReconcileSummary> {
     const { healed, failed: healFailures } = await healEnrollmentI1();
 
     const { violations, scanned } = await scanLifecycleViolations();
-    const { newViolations, delivered } = await reportDrift(violations);
+    const newViolations = await recordDrift(violations);
 
     return {
         scanned,
         violations: healed + violations.length,
         healed,
-        reported: delivered ? violations.length : 0,
         newViolations,
-        failed: healFailures + (delivered ? 0 : 1),
+        failed: healFailures,
     };
 }

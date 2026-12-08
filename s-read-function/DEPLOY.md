@@ -15,7 +15,7 @@ Schedule (daily, 09:00 UTC) ─▶ Lambda s-read-<env>-trigger  ({"mode":"increm
    │                 VPC-attached; also the hook for future event sources)
    └─▶ ecs:RunTask on the revision-less s-read-<env>-sync FAMILY (= latest ACTIVE revision)
           └─▶ ECS task s-read-<env>-sync — image CMD runs `src/cli.ts` in ${SYNC_MODE:-incremental} mode
-Deploy workflow (.github/workflows/deploy-s-read.yml, manual dispatch from main)
+Deploy workflow (.github/workflows/deploy-s-read.yml; every prod release, or a dispatch: dev from main, prod from a v* tag)
    └─▶ build+push image to ghcr.io → register migrate revision → (run migrate task,
        wait for exit 0) → register sync revision
 Backfill / manual sync = `aws lambda invoke` on s-read-<env>-trigger with the mode payload
@@ -87,6 +87,20 @@ container-safe: prisma resolves the URL from `process.env`; a package-local
 
 Set both (they're `TODO` placeholders in `live/mgmt/main.tf`), `terraform apply`.
 
+`FISCAL_YEAR_END_MONTH` (optional) is the month, 1–12, whose last day ends the
+org's fiscal year. Record retention counts from each fiscal year's Form 990
+deadline, the 15th day of the 5th month after the year ends. Set it to the same
+value on the s-read task and on the checkin app's task: each deletes its own
+records by it. Unset means 6 (June 30, so a November 15 deadline), which is the
+org's year end today, so neither task needs it set now. A value outside 1–12
+stops the task at startup.
+
+Do not change it for a fiscal year change on its own. Both tasks date every
+record, past ones included, by the month set now, so a new month moves every
+existing deadline: under June a receipt dated 2019-07-10 is deleted on
+2027-11-16, under July on 2026-12-16, eleven months sooner. A year-end change
+first needs a code change that dates records from before it by the old month.
+
 ## 5. First deploy (workflow, `migrate-and-code`)
 
 One-time prep: set the repo variable `S_READ_NETWORK_CONFIG` (Settings →
@@ -97,8 +111,10 @@ Variables) to the run-task network JSON — SG id from the infra output
 {"awsvpcConfiguration":{"subnets":["subnet-0597513f1c0c3173e","subnet-0a67d72908bffbcd4","subnet-0c84ac2840be3a2bc"],"securityGroups":["sg-..."],"assignPublicIp":"ENABLED"}}
 ```
 
-Then run **Actions → "Deploy s-read" → Run workflow** (from `main` — the OIDC
-role's trust is pinned to `refs/heads/main`) with mode **migrate-and-code**.
+Then run **Actions → "Deploy s-read" → Run workflow** with mode
+**migrate-and-code**: for dev from `main` (the dev OIDC role's trust is pinned to
+`refs/heads/main`), for prod from the current release tag (`v*`; the `production`
+environment refuses any other ref).
 It builds/pushes the image, runs the migrate task (waits for exit 0), then
 registers the new `s-read-<env>-sync` revision. From that moment the daily schedule
 runs real syncs.

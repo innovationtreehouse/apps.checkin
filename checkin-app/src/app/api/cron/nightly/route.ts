@@ -7,21 +7,55 @@ import { processVisitCheckout } from "@/lib/attendanceTransitions";
 import { type DepartureChange, executePendingCloses, logCloseDepartures } from "@/lib/attendance/close";
 import { LIVE_KEYHOLDER, LIVE_VISIT } from "@/lib/visit/filters";
 import { runPersonAgreementSweep } from "@/lib/membership/personAgreementTriggers";
+import { checkAgreementFiles } from "@/lib/membership/agreementFileCheck";
 import { systemActor } from "@/lib/auditActor";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { lockFacility } from "@/lib/facilityLock";
 import { duringNightlyRun } from "@/lib/attendance/nightlyClose";
-import { sendProblemsDigest } from "@/lib/problems";
+import { sendProblemsDigest, type TonightLine } from "@/lib/problems";
+import { sweepEmailOutbox } from "@/lib/emailOutbox";
 import { traceOnCommit } from "@/lib/specTrace";
 import { reportTo } from "@/lib/finishRun";
 import { kindOf } from "@checkin/component-kit";
+import { orgToday } from "@/lib/appSettings";
+import {
+    releaseExpiredReservations,
+    remindOngoingWithoutNextRun,
+    sendReservationReminders,
+    sendReservationSummaries,
+} from "@/lib/programs/reservationSweep";
 
 /** A nightly run this soon after the last one is a retry of the same night. */
 const SAME_NIGHT_MS = 12 * 60 * 60 * 1000;
 
+/** The reservation steps in order; one that throws is counted and the rest still run. */
+async function runReservationSteps(now: Date) {
+    const today = await orgToday(now);
+    const steps = {
+        summaries: () => sendReservationSummaries(),
+        reminders: () => sendReservationReminders(today),
+        released: () => releaseExpiredReservations(today),
+        ongoingReminders: () => remindOngoingWithoutNextRun(today, now),
+    };
+    const results: Record<string, unknown> = {};
+    let failed = 0;
+    for (const [name, step] of Object.entries(steps)) {
+        try {
+            const result = await step();
+            failed += result.failed;
+            results[name] = result;
+        } catch (err) {
+            failed += 1;
+            logger.error(`Nightly cron: the reservation ${name} step failed:`, err);
+        }
+    }
+    return { ...results, failed };
+}
+
 export const GET = withCron(() => duringNightlyRun(async () => {
-    // Each one stays open until the next run departs it, so tonight's email names it.
-    const failedCheckouts: string[] = [];
+    const runStartedAt = new Date();
+    // Lines for tonight's Problems email: failed checkouts and abandoned keyholders.
+    const tonight: TonightLine[] = [];
     try {
         // A keyholder's recorded close whose sweep never ran departs people at
         // the keyholder's time, so it runs before this sweep stamps them at now.
@@ -63,8 +97,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         let failed = 0;
         const forceClosed: typeof abandonedVisits = [];
         const stillOpen: typeof abandonedVisits = [];
-        // "Notified" means a SYSTEM_NOTIFY audit row + log line; nothing emails the board.
-        let boardNotified = false;
+        let abandonedKeyholders = 0;
 
         if (close && abandonedVisits.length > 0) {
             const closeId = close.id;
@@ -103,7 +136,8 @@ export const GET = withCron(() => duringNightlyRun(async () => {
                     logger.error(`Failed to check out visit ${visit.id} (person ${visit.personId}):`, err);
                     const detail = `visit ${visit.id}, person ${visit.personId}`;
                     reportTo("attendance")({ lane: "nightly-close", kind: kindOf(err), detail });
-                    failedCheckouts.push(`Nightly close could not check out ${detail}; it stays open until the next run`);
+                    // It stays open until the next run departs it.
+                    tonight.push({ text: `Nightly close could not check out ${detail}; it stays open until the next run` });
                 }
             }
             // After every per-visit transaction commits: the checkout's own
@@ -111,25 +145,28 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             // could refill the cache from the still-open rows.
             invalidateAttendanceCache();
 
-            // Every visit the sweep closed is a missed badge-out the board should see.
-            // An abandoned keyholder means the facility was left open, so it is
-            // reported even when its own checkout failed — but not when someone
-            // else departed the visit before the sweep took the lock. The flag alone
-            // is not authority: only those the shared keyholder filter keeps are named.
+            // Every visit the sweep closed is a missed badge-out, recorded in the
+            // SYSTEM_NOTIFY audit row. An abandoned keyholder means the facility may
+            // have been left open, so it also goes in tonight's Problems email, copied to the Board, even
+            // when its own checkout failed — but not when someone else departed the
+            // visit before the sweep took the lock. The flag alone is not authority:
+            // only those the shared keyholder filter keeps are named.
             const nameOf = (v: (typeof abandonedVisits)[number]) => v.person.name || v.person.email;
             const flagged = [...forceClosed, ...stillOpen].filter(v => v.person.isKeyholder);
             const liveIds = new Set(flagged.length === 0 ? [] : (await prisma.person.findMany({
                 where: { id: { in: flagged.map(v => v.personId) }, ...LIVE_KEYHOLDER },
                 select: { id: true },
             })).map(p => p.id));
-            const keyholderNames = flagged.filter(v => liveIds.has(v.personId)).map(nameOf).join(', ');
+            const keyholders = flagged.filter(v => liveIds.has(v.personId));
+            abandonedKeyholders = keyholders.length;
+            if (abandonedKeyholders > 0) {
+                const who = keyholders.map(v => `person ${v.personId} (visit ${v.id})`).join(', ');
+                tonight.push({ text: `Nightly close found keyholders still checked in, so the facility may have been left open: ${who}`, board: true });
+            }
+            const keyholderNames = keyholders.map(nameOf).join(', ');
             const closedNames = forceClosed.map(nameOf).join(', ');
 
             if (closedNames || keyholderNames) {
-                const boardMembers = await prisma.person.findMany({
-                    where: { isBoardMember: true },
-                    select: { email: true }
-                });
                 const message = `Auto-closed facility at midnight. Force-closed visits: ${closedNames || 'none'}.`
                     + (keyholderNames ? ` Abandoned keyholders: ${keyholderNames}.` : '');
 
@@ -142,14 +179,12 @@ export const GET = withCron(() => duringNightlyRun(async () => {
                         newData: { message } as unknown as never
                     }
                 });
-
-                logger.info(`NOTIFICATION TO BOARD MEMBERS (${boardMembers.map(m => m.email).join(', ')}): ${message}`);
-                boardNotified = true;
             }
         }
 
         // 2. Process all pending post-event emails immediately, regardless of 1-hour delay
         const emailResult = await processPostEventEmails({ forceImmediate: true });
+        failed += emailResult.failed;
 
         // 3. Delete DoB for everyone aged 26 or over. No
         // age-gated program can target anyone over 25 (MAX_PROGRAM_AGE), so a DoB for
@@ -182,14 +217,43 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             logger.info(`Nightly cron: purged DoB for ${adultDobPurged} member(s) now over 25 (#1165).`);
         }
 
-        // 4. Open individual membership agreements for adult children (18-25,
-        // non-lead, program-attached, in a member household). Runs nightly rather than
-        // at the membership-year boundary because an annual pass misses everyone who
-        // starts qualifying after it fires. Idempotent — one per person per cycle.
+        // 4. Close individual membership agreements whose year ended unsigned, then open
+        // them for adult non-leads who take part, in a member household, for its latest
+        // paid year. Runs nightly rather than at the membership-year boundary because an
+        // annual pass misses everyone who starts qualifying after it fires. Idempotent —
+        // one per person per year.
         const personAgreements = await runPersonAgreementSweep(now);
-        failed += personAgreements.failed;
+        failed += personAgreements.failed + personAgreements.closeFailed;
+        if (personAgreements.closedAtYearEnd > 0) {
+            logger.info(`Nightly cron: closed ${personAgreements.closedAtYearEnd} unsigned individual membership agreement(s) at their year's end.`);
+        }
         if (personAgreements.opened > 0) {
             logger.info(`Nightly cron: opened ${personAgreements.opened} individual membership agreement(s).`);
+        }
+
+        // 5. Program reservations. The summary of the day's changes goes out before the
+        // release, so a family hears what was reserved before it hears what was released.
+        const reservations = await runReservationSteps(now);
+        failed += reservations.failed;
+
+        // 6. Mark outbox sends with no answer as unconfirmed, and send rows no after-commit send took.
+        // Before the daily Problems email, so it lists what this leaves stuck.
+        let emailOutbox: Awaited<ReturnType<typeof sweepEmailOutbox>> | null = null;
+        try {
+            emailOutbox = await sweepEmailOutbox();
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: the email outbox sweep failed:", err);
+        }
+
+        // 7. Compare every adopted agreement file with its fingerprint. A failing file is a
+        // Problems notice, not a failed run; a check that can't run at all is.
+        let agreementFiles: Awaited<ReturnType<typeof checkAgreementFiles>> | null = null;
+        try {
+            agreementFiles = await checkAgreementFiles();
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: the agreement file check could not run:", err);
         }
 
         return NextResponse.json({
@@ -200,14 +264,17 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             failed,
             facilityClose: {
                 checkedOutCount: forceClosed.length,
-                boardNotified
+                abandonedKeyholders
             },
             postEvents: emailResult,
             adultDobPurged,
-            personAgreements
+            personAgreements,
+            reservations,
+            emailOutbox,
+            agreementFiles
         });
     } finally {
         // The daily Problems email goes out even when a step above throws.
-        await sendProblemsDigest(new Date(), failedCheckouts);
+        await sendProblemsDigest(new Date(), tonight, runStartedAt);
     }
 }));

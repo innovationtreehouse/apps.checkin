@@ -18,6 +18,7 @@
 import { POST } from '@/app/api/dev/shopify/orders-paid/route';
 import { POST as WEBHOOK_POST } from '@/app/api/webhooks/shopify/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 
@@ -58,7 +59,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
         if (ids.length) {
             await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
             await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
-            await prisma.programParticipant.deleteMany({ where: { person: { householdId: { in: ids } } } });
+            await fixtureClient.programParticipant.deleteMany({ where: { person: { householdId: { in: ids } } } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
@@ -67,7 +68,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
     /** A fresh household + membership + PENDING_PAYMENT process, matching what the dev UI lists. */
     async function makeProc() {
         const hh = await prisma.household.create({ data: { name: `Dev Mock HH ${TAG}` } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
         // No bgClearedAt: activate() deterministically lands PENDING_BG_CLEARANCE
         // (not ACTIVE) when it advances — see payment.ts `activating = !!process.bgClearedAt`.
         const p = await prisma.orgMembershipProcess.create({
@@ -219,7 +220,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
         expect(proc?.appliesToYear).toBe(liveYear);
     });
 
-    // fireProgram — the { programId, participantIds } branch at the route level.
+    // fireProgram — the { programId, personIds } branch at the route level.
     // Mirrors the fireMembership suite's structure: same global.fetch stand-in
     // and CHECKIN_ENV/creds wiring from the outer beforeAll, own Program/Person
     // fixtures, self-cleaning in this block's own afterAll.
@@ -238,7 +239,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
         });
 
         afterAll(async () => {
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.program.delete({ where: { id: programId } });
             await prisma.person.delete({ where: { id: personId } });
             await prisma.household.delete({ where: { id: householdId } });
@@ -247,29 +248,29 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
         afterEach(async () => {
             // Each test below manages its own participant status; leave no
             // PENDING/ACTIVE row behind for the next test in this block.
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         });
 
         it('400s when participantIds is empty', async () => {
             asSession();
-            const res = await POST(jsonReq({ programId, participantIds: [] }));
+            const res = await POST(jsonReq({ programId, personIds: [] }));
             expect(res.status).toBe(400);
         });
 
         it('404s when no PENDING participants match', async () => {
             asSession();
             // No ProgramParticipant row exists for personId yet -> nothing PENDING.
-            const res = await POST(jsonReq({ programId, participantIds: [personId] }));
+            const res = await POST(jsonReq({ programId, personIds: [personId] }));
             expect(res.status).toBe(404);
         });
 
         it('409s when the program has no Shopify variant configured', async () => {
             asSession();
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId, personId, status: 'PENDING', pendingSince: new Date() },
             });
 
-            const res = await POST(jsonReq({ programId, participantIds: [personId] }));
+            const res = await POST(jsonReq({ programId, personIds: [personId] }));
             expect(res.status).toBe(409);
 
             // Gate held: participant left PENDING, no webhook fired.
@@ -285,11 +286,11 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
                 where: { id: programId },
                 data: { shopifyVariantId: 'dev-mock-variant-route-program-test' },
             });
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId, personId, status: 'PENDING', pendingSince: new Date() },
             });
 
-            const res = await POST(jsonReq({ programId, participantIds: [personId] }));
+            const res = await POST(jsonReq({ programId, personIds: [personId] }));
             expect(res.status).toBe(200);
             const body = await res.json();
             expect(body).toEqual({ ok: true, participants: [{ personId, status: 'ACTIVE' }] });
@@ -308,12 +309,12 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
             });
             const hh2 = await prisma.household.create({ data: { name: `Dev Mock Program HH2 ${TAG}` } });
             const other = await prisma.person.create({ data: { name: 'Dev Mock Participant 2', household: { connect: { id: hh2.id } } } });
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [personId, other.id].map((id) => ({ programId, personId: id, status: 'PENDING' as const, pendingSince: new Date() })),
             });
 
-            expect((await POST(jsonReq({ programId, participantIds: [personId] }))).status).toBe(200);
-            const res = await POST(jsonReq({ programId, participantIds: [other.id] }));
+            expect((await POST(jsonReq({ programId, personIds: [personId] }))).status).toBe(200);
+            const res = await POST(jsonReq({ programId, personIds: [other.id] }));
             expect(res.status).toBe(200);
             expect(await res.json()).toEqual({ ok: true, participants: [{ personId: other.id, status: 'ACTIVE' }] });
         });

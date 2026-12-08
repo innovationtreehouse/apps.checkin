@@ -15,6 +15,7 @@ import type * as ArchiveAction from '@/lib/household/archiveAction';
 import type * as Roles from '@/lib/roles';
 import type * as Guard from '@/lib/household/archiveGuard';
 import { PrismaPg } from '@prisma/adapter-pg';
+import type * as FixtureClientModule from '@/lib/dev/fixtureClient';
 import { PrismaClient } from '@/generated/prisma/client';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -23,12 +24,13 @@ jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
 process.env.DATABASE_URL = process.env.DML_DATABASE_URL;
 
 // The test's own held transaction runs on this connection, so the app's single connection waits on the lock, not on the pool.
-const holder = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+let holder: FixtureClientModule.FixtureClient;
 afterAll(() => holder.$disconnect());
 
 const TAG = `household-archive-writes-${Date.now()}`;
 
 let prisma: typeof PrismaSingleton;
+let fixtureClient: FixtureClientModule.FixtureClient;
 let withArchivedHouseholds: typeof Archived.withArchivedHouseholds;
 let archiveHousehold: typeof ArchiveAction.archiveHousehold;
 let unarchiveHousehold: typeof ArchiveAction.unarchiveHousehold;
@@ -78,12 +80,18 @@ async function expectArchivedRefusal(res: Response) {
     expect((await res.json()).error).toContain('archived');
 }
 
+let restoreBoardSettings: () => Promise<void> = async () => {};
+
 beforeAll(async () => {
     prisma = (await import('@/lib/prisma')).default;
+    const { asFixtureClient, fixtureClient: appFixtureClient } = await import('@/lib/dev/fixtureClient');
+    fixtureClient = appFixtureClient;
+    holder = asFixtureClient(new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) }));
     ({ withArchivedHouseholds } = await import('@/lib/household/archived'));
     ({ archiveHousehold, unarchiveHousehold } = await import('@/lib/household/archiveAction'));
     ({ setRoleFlag } = await import('@/lib/roles'));
     ({ ArchivedHouseholdError } = await import('@/lib/household/archiveGuard'));
+    restoreBoardSettings = await (await import('@/test-helpers/boardSettings')).setMembershipYearBoundary();
     const board = await prisma.person.create({
         data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
@@ -100,13 +108,14 @@ afterAll(async () => {
     await prisma.trustedAdultReview.deleteMany({ where: { householdId: { in: householdIds } } });
     await prisma.trustedAdult.deleteMany({ where: { householdId: { in: householdIds } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: householdIds } } } });
-    await prisma.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.program.deleteMany({ where: { id: { in: programIds } } });
     await prisma.personRole.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await withArchivedHouseholds((tx) => tx.household.deleteMany({ where: { id: { in: householdIds } } }));
+    await restoreBoardSettings();
 });
 
 describe('a role grant racing an archive', () => {
@@ -172,17 +181,17 @@ describe('writes to an archived household answer 409', () => {
         await expectArchivedRefusal(await PATCH(request('/api/roles', 'PATCH', { targetUserId: personId, isKeyholder: true })));
     });
 
-    it('POST /api/membership-ops/participants: adding someone to it', async () => {
-        const { POST } = await import('@/app/api/membership-ops/participants/route');
+    it('POST /api/membership-ops/people: adding someone to it', async () => {
+        const { POST } = await import('@/app/api/membership-ops/people/route');
         const { householdId } = await archivedHousehold();
-        await expectArchivedRefusal(await POST(request('/api/membership-ops/participants', 'POST', { name: `Added ${TAG}`, householdId, over25: true })));
+        await expectArchivedRefusal(await POST(request('/api/membership-ops/people', 'POST', { name: `Added ${TAG}`, householdId, over25: true })));
         expect(await prisma.person.count({ where: { householdId } })).toBe(1);
     });
 
-    it('POST /api/membership-ops/participants/[id]/household: moving a member out', async () => {
-        const { POST } = await import('@/app/api/membership-ops/participants/[id]/household/route');
+    it('POST /api/membership-ops/people/[id]/household: moving a member out', async () => {
+        const { POST } = await import('@/app/api/membership-ops/people/[id]/household/route');
         const { householdId, personId } = await archivedHousehold();
-        const res = await POST(request(`/api/membership-ops/participants/${personId}/household`, 'POST', { createNew: true }), { params: Promise.resolve({ id: String(personId) }) });
+        const res = await POST(request(`/api/membership-ops/people/${personId}/household`, 'POST', { createNew: true }), { params: Promise.resolve({ id: String(personId) }) });
         await expectArchivedRefusal(res);
         expect((await prisma.person.findUniqueOrThrow({ where: { id: personId } })).householdId).toBe(householdId);
     });
@@ -191,7 +200,7 @@ describe('writes to an archived household answer 409', () => {
         const { POST } = await import('@/app/api/programs/[id]/volunteers/route');
         const { personId } = await archivedHousehold();
         const { id } = await program();
-        await expectArchivedRefusal(await POST(request(`/api/programs/${id}/volunteers`, 'POST', { participantId: personId }), { params: Promise.resolve({ id: String(id) }) }));
+        await expectArchivedRefusal(await POST(request(`/api/programs/${id}/volunteers`, 'POST', { personId: personId }), { params: Promise.resolve({ id: String(id) }) }));
         expect(await prisma.programVolunteer.count({ where: { personId } })).toBe(0);
     });
 
@@ -199,7 +208,7 @@ describe('writes to an archived household answer 409', () => {
         const { POST } = await import('@/app/api/programs/[id]/participants/route');
         const { personId } = await archivedHousehold();
         const { id } = await program();
-        const res = await POST(request(`/api/programs/${id}/participants`, 'POST', { participantId: personId, override: true }), { params: Promise.resolve({ id: String(id) }) });
+        const res = await POST(request(`/api/programs/${id}/participants`, 'POST', { personId: personId, override: true }), { params: Promise.resolve({ id: String(id) }) });
         await expectArchivedRefusal(res);
         expect(await prisma.programParticipant.count({ where: { personId } })).toBe(0);
     });

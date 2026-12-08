@@ -15,6 +15,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { POST } from '@/app/api/shop/certifications/route';
 import { PrismaClient } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({
@@ -43,14 +44,14 @@ describe('certification level change racing a certifier grant (real DB)', () => 
 
     beforeAll(async () => {
         toolId = (await prisma.tool.create({ data: { name: `Tool ${TAG}` } })).id;
-        const certifier = await prisma.person.create({
+        const certifier = await fixtureClient.person.create({
             data: {
                 email: `certifier-${TAG}@example.com`, name: 'Race Certifier',
                 household: { create: { name: 'Test HH', orgMembership: { create: { status: 'ACTIVE' } } } },
                 toolStatuses: { create: { toolId, level: 'MAY_CERTIFY_OTHERS' } },
             },
         });
-        const target = await prisma.person.create({
+        const target = await fixtureClient.person.create({
             data: {
                 email: `target-${TAG}@example.com`, name: 'Race Target',
                 household: { create: { name: 'Test HH', orgMembership: { create: { status: 'ACTIVE' } } } },

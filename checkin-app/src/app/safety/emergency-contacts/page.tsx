@@ -7,6 +7,7 @@ import { useRequireRole } from "@/hooks/useRequireRole";
 import { useLoad } from "@/lib/api";
 import { SAFETY_ROLES } from "@/lib/nav/sections/safety";
 import { formatPhone } from "@/lib/phone";
+import { householdLabel } from "@/lib/household/label";
 
 import { PageLoader } from "@/components/ui/PageLoader";
 import { householdQueryMatcher, personQueryMatcher } from "@/lib/searchId";
@@ -84,12 +85,12 @@ export default function EmergencyContactsPage() {
       <Card withBorder radius="md" padding="lg">
         <Text c="dimmed">
           Directory of primary guardians and emergency contacts across all active accounts.
-          Households with members physically present are pinned to the top.
+          Households with household members physically present are pinned to the top.
         </Text>
         <TextInput
           mt="md"
           size="md"
-          placeholder="Search by Household Name, Parent Name, Member Name, or ID..."
+          placeholder="Search by Household Name, Parent Name, Household Member Name, or ID..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.currentTarget.value)}
         />
@@ -108,7 +109,7 @@ export default function EmergencyContactsPage() {
               {/* Household & Participants */}
               <div>
                 <Group gap="xs" mb="xs">
-                  <Text fw={600} fz="lg">{h.name || `Household #${h.id}`}</Text>
+                  <Text fw={600} fz="lg">{householdLabel(h)}</Text>
                   {h.isPresent && (presenceConfirmed
                     ? <Badge color="cyan" variant="light">Present Now</Badge>
                     : <Badge color="gray" variant="light" title="The kiosk hasn't been heard from recently, so presence can't be confirmed">Checked in (unconfirmed)</Badge>)}
@@ -118,7 +119,7 @@ export default function EmergencyContactsPage() {
                   <List size="sm">
                     {h.householdMembers.map((p) => (
                       <List.Item key={p.id}>
-                        {p.name || `Member #${p.id}`}
+                        {p.name || `Person #${p.id}`}
                         {p.isPresent && <Text component="span" c="green" size="sm"> ● (Checked In)</Text>}
                       </List.Item>
                     ))}

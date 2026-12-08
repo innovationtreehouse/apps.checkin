@@ -19,6 +19,7 @@ import { POST as MembershipRefuse } from '@/app/api/finance-ops/membership-payme
 import { GET as MembershipPast } from '@/app/api/finance-ops/membership-payment-plans/past/route';
 import { DELETE as ParticipantExit } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { PROGRAM_DECISION_AUDIT } from '@/lib/finance/paymentPlanHistory';
 import type { Prisma } from '@/generated/prisma/client';
 
@@ -55,7 +56,7 @@ async function wipe() {
     const households = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
     const hhIds = households.map((h) => h.id);
     await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
-    await prisma.programParticipant.deleteMany({ where: { programId: { in: programs.map((p) => p.id) } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programs.map((p) => p.id) } } });
     await prisma.program.deleteMany({ where: { id: { in: programs.map((p) => p.id) } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: hhIds } } } });
     await prisma.orgMembership.deleteMany({ where: { householdId: { in: hhIds } } });
@@ -64,10 +65,10 @@ async function wipe() {
 }
 
 let seq = 0;
-async function person(label: string, extra: { isBoardMember?: boolean } = {}) {
+async function person(label: string, extra: { isBoardMember?: boolean; roles?: { create: { role: 'FINANCE' } } } = {}) {
     const n = seq++;
     return prisma.person.create({
-        data: { name: `${label} ${n}`, email: `${label}-${n}-${TAG}@example.com`, ...extra, household: { create: { name: `${label} ${n} ${TAG}` } } },
+        data: { name: `${label} ${n}`, email: `${label}-${n}-${TAG}@example.com`, isHouseholdLead: true, ...extra, household: { create: { name: `${label} ${n} ${TAG}` } } },
     });
 }
 
@@ -78,7 +79,7 @@ let otherId: number;
 
 beforeAll(async () => {
     await wipe();
-    const board = await person('Board', { isBoardMember: true });
+    const board = await person('Board', { isBoardMember: true, roles: { create: { role: 'FINANCE' } } });
     boardId = board.id;
     boardName = board.name;
     financeId = (await person('Finance')).id;
@@ -90,7 +91,7 @@ afterAll(async () => {
     await prisma.$disconnect();
 });
 
-const asBoard = () => mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+const asBoard = () => mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 const asFinance = () => mockSession.mockResolvedValue({ user: { id: financeId, isFinance: true } });
 const asOther = () => mockSession.mockResolvedValue({ user: { id: otherId } });
 
@@ -111,7 +112,7 @@ describe('program payment plans — Past', () => {
         refusedId = (await person('Refused')).id;
         stampOnlyId = (await person('Stamped')).id;
         pendingId = (await person('Pending')).id;
-        await prisma.programParticipant.createMany({
+        await fixtureClient.programParticipant.createMany({
             data: [
                 { ...requested, personId: approvedId },
                 { ...requested, personId: refusedId },
@@ -122,13 +123,13 @@ describe('program payment plans — Past', () => {
         });
 
         asBoard();
-        expect((await ProgramApprove(post('/api/finance-ops/payment-plans', { programId, participantId: approvedId }))).status).toBe(200);
-        expect((await ProgramRefuse(post('/api/finance-ops/payment-plans/refuse', { programId, participantId: refusedId }))).status).toBe(200);
+        expect((await ProgramApprove(post('/api/finance-ops/payment-plans', { programId, personId: approvedId }))).status).toBe(200);
+        expect((await ProgramRefuse(post('/api/finance-ops/payment-plans/refuse', { programId, personId: refusedId }))).status).toBe(200);
         // A withdrawal audits the whole row, decision stamps included; it is not another decision.
         for (const participantId of [approvedId, refusedId]) {
             const req = new Request(`http://localhost/api/programs/${programId}/participants`, {
                 method: 'DELETE',
-                body: JSON.stringify({ participantId, mode: 'withdraw', reason: 'Family moved away' }),
+                body: JSON.stringify({ personId: participantId, mode: 'withdraw', reason: 'Family moved away' }),
             }) as unknown as NextRequest;
             expect((await ParticipantExit(req, { params: Promise.resolve({ id: String(programId) }) })).status).toBe(200);
         }
@@ -206,15 +207,16 @@ describe('membership payment plans — Past', () => {
 
     async function process(label: string, data: Record<string, unknown>) {
         const hh = await prisma.household.create({ data: { name: `${label} ${seq++} ${TAG}` } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
+        await prisma.person.create({ data: { name: `${label} lead`, email: `${label}-lead-${hh.id}-${TAG}@example.com`, isHouseholdLead: true, householdId: hh.id } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
         return (await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date(), scholarshipRequestKind: 'SCHOLARSHIP', ...data },
         })).id;
     }
 
     beforeAll(async () => {
-        approvedProcess = await process('Approved', { isPaymentPlanRequested: true });
-        refusedProcess = await process('Refused', { isPaymentPlanRequested: true });
+        approvedProcess = await process('Approved', { isPaymentPlanRequested: true, paymentPlanYear: new Date().getUTCFullYear() });
+        refusedProcess = await process('Refused', { isPaymentPlanRequested: true, paymentPlanYear: new Date().getUTCFullYear() });
         // Approved before decisions were audited: the certified payment is the only record.
         stampOnlyProcess = await process('Stamped', { isPaymentPlanRequested: false, status: 'ACTIVE', manualPaymentById: boardId, paidAt: new Date('2026-02-01T00:00:00Z') });
 

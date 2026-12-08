@@ -8,6 +8,7 @@
  */
 import { POST as ENROLL } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 
@@ -23,7 +24,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
     async function cleanup() {
         const progs = await prisma.program.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const progIds = progs.map(p => p.id);
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
         // Households reached via enrolled members + the test user.
         const members = await prisma.person.findMany({ where: { OR: [{ email: { contains: TAG } }, { programParticipants: { some: { programId: { in: progIds } } } }] }, select: { id: true, householdId: true } });
         const hhIds = [...new Set(members.map(m => m.householdId).filter((x): x is number => x != null))];
@@ -55,7 +56,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });
         const req = new Request(`http://localhost:4000/api/programs/${closedProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: userId }),
+            body: JSON.stringify({ personId: userId }),
         });
         const res = await ENROLL(req as unknown as import('next/server').NextRequest, params(closedProgramId) as unknown as never);
         expect(res.status).toBe(400);
@@ -71,7 +72,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });
         const req = new Request(`http://localhost:4000/api/programs/${program.id}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: userId }),
+            body: JSON.stringify({ personId: userId }),
         });
         const res = await ENROLL(req as unknown as import('next/server').NextRequest, params(program.id) as unknown as never);
         expect(res.status).toBe(400);
@@ -83,11 +84,11 @@ describe('Enroll into a CLOSED program is rejected', () => {
         const program = await prisma.program.create({
             data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2099-12-31'), name: `Sale Ended Claim ${TAG}`, phase: 'RUNNING', enrollmentStatus: 'OPEN', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
         });
-        await prisma.programParticipant.create({ data: { programId: program.id, personId: userId, status: 'PENDING' } });
+        await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: userId, status: 'PENDING' } });
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });
         const req = new Request(`http://localhost:4000/api/programs/${program.id}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: userId }),
+            body: JSON.stringify({ personId: userId }),
         });
         const res = await ENROLL(req as unknown as import('next/server').NextRequest, params(program.id) as unknown as never);
         expect(res.status).toBe(409);

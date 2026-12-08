@@ -112,7 +112,7 @@ describeDb("one lookup key points at one item", () => {
     const moved = await prisma.itemReference.create({ data: { gtin13: G1, ...PART_ROW, retailer: "Shop A" } });
     await prisma.itemReference.create({ data: { gtin13: G1, ...PART_ROW, retailer: "Shop B" } });
     const conflict = await prisma.referenceConflict.create({
-      data: { itemReferenceId: moved.id, existingGtin13: G1, proposedGtin13: G2, receiptId: "r-1", lineItemId: 1 },
+      data: { orgId: ORG.orgId, itemReferenceId: moved.id, existingGtin13: G1, proposedGtin13: G2, receiptId: "r-1", lineItemId: 1 },
     });
 
     await expect(resolveConflict(conflict.id, 1, "use_proposed", G1)).rejects.toMatchObject({ status: 409 });
@@ -124,7 +124,7 @@ describeDb("one lookup key points at one item", () => {
   it("moving the only reference with its key onto a new item is allowed", async () => {
     const moved = await prisma.itemReference.create({ data: { gtin13: G1, ...PART_ROW } });
     const conflict = await prisma.referenceConflict.create({
-      data: { itemReferenceId: moved.id, existingGtin13: G1, proposedGtin13: G2, receiptId: "r-1", lineItemId: 1 },
+      data: { orgId: ORG.orgId, itemReferenceId: moved.id, existingGtin13: G1, proposedGtin13: G2, receiptId: "r-1", lineItemId: 1 },
     });
 
     await resolveConflict(conflict.id, 1, "use_proposed", G1);
@@ -170,7 +170,7 @@ describeDb("a reference that changes while a write is on its way", () => {
     await prisma.itemReference.create({ data: { gtin13: G1, ...PART_ROW, retailer: "Shop A" } });
     const ref = await prisma.itemReference.create({ data: own });
     const conflict = await prisma.referenceConflict.create({
-      data: { itemReferenceId: ref.id, existingGtin13: G1, proposedGtin13: G2, receiptId: "r-1", lineItemId: 1 },
+      data: { orgId: ORG.orgId, itemReferenceId: ref.id, existingGtin13: G1, proposedGtin13: G2, receiptId: "r-1", lineItemId: 1 },
     });
     return { ref, conflict };
   }

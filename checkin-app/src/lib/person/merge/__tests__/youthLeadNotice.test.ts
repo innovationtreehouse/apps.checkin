@@ -6,12 +6,14 @@
  */
 import prisma from "@/lib/prisma";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import type { AuthenticatedUser } from "@/types/auth";
 import { executeMerge, type MergePlan } from "../execute";
 import type { KeepSubject, MergeSubject } from "../plan";
 
 jest.mock("@/lib/prisma", () => ({ __esModule: true, default: { $transaction: jest.fn() } }));
-jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardOfYouthLeads: jest.fn() }));
+jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardOfYouthLeads: jest.fn().mockResolvedValue([92]) }));
+jest.mock("@/lib/emailOutbox", () => ({ deliverOutbox: jest.fn() }));
 jest.mock("@/lib/membership/settleHouseholdBg", () => ({ settleAfterEvent: jest.fn() }));
 jest.mock("@/lib/membership/householdStatus", () => ({ lockAndFindDeniedHousehold: jest.fn() }));
 jest.mock("@/lib/household/archiveGuard", () => ({ ...jest.requireActual("@/lib/household/archiveGuard"), lockLiveHouseholds: jest.fn() }));
@@ -91,6 +93,9 @@ describe("executeMerge youth-lead notice", () => {
 
         await executeMerge(plan, actor);
 
-        expect(notifyBoardOfYouthLeads).toHaveBeenCalledWith([expect.objectContaining({ id: KEEP_ID, dateOfBirth: underEighteen })]);
+        const [client, before] = jest.mocked(notifyBoardOfYouthLeads).mock.calls[0];
+        expect(client).toBe(tx);
+        expect(before).toEqual([expect.objectContaining({ id: KEEP_ID, dateOfBirth: underEighteen })]);
+        expect(deliverOutbox).toHaveBeenCalledWith([92]);
     });
 });

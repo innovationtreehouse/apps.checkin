@@ -5,7 +5,7 @@
  * adapters in runtime.ts.
  */
 import { z } from "zod";
-import type { FailureKind, OrgIdentity } from "@checkin/component-kit";
+import { KindedError, type FailureKind, type OrgIdentity } from "@checkin/component-kit";
 import { CURRENCY_CODE, MAX_LINE_QUANTITY, type CompletedReceipt, type InKindDonor } from "@checkin/receipt-types";
 import type { ReceiptLimits } from "./lib/limits";
 import { DollarsSchema, LINE_COST_RANGE, lineCostFits } from "./lib/schemas";
@@ -238,14 +238,54 @@ export interface MailMessage {
   payload: MailPart;
 }
 
+/** Gmail's 404 for one message: the mailbox no longer has it, so it was deleted and can't be lost. */
+export class MailMessageGone extends KindedError {
+  constructor() {
+    super("settings", "Gmail request failed: 404");
+  }
+}
+
 /** Read-only access to the receipt mailbox. */
 export interface MailboxReader {
   /** The mailbox's own address, from configuration. */
   address: string;
   /** Ids of messages received in the last `days` days, oldest first. Mail the mailbox sent is not listed. */
   listRecent(days: number): Promise<string[]>;
-  /** The whole message as the mailbox holds it (Gmail's `format=raw`), and when it arrived (epoch ms, as a string). */
+  /** The whole message as the mailbox holds it (Gmail's `format=raw`), and when it arrived (epoch ms, as a string). Rejects with MailMessageGone when the mailbox no longer has it. */
   getRaw(id: string): Promise<{ raw: Buffer; internalDate: string }>;
+  /**
+   * One page of the mailbox's change history after `startId`, records oldest first, or `expired`
+   * when Gmail no longer keeps history from `startId`. Pass the previous page's `nextPageToken`
+   * with the same `startId` to read the next page.
+   */
+  history(startId: string, pageToken?: string): Promise<MailHistoryPage | MailHistoryExpired>;
+  /** The mailbox's current history ID. */
+  currentHistoryId(): Promise<string>;
+}
+
+/** One record of a mailbox's change history. */
+export interface MailHistoryRecord {
+  /** The record's own history ID: a decimal string of an unsigned 64-bit number. */
+  id: string;
+  /**
+   * Messages this record brought into the mailbox: added, or taken out of Spam or Trash. Mail the
+   * mailbox sent, drafts, and mail still in Spam or Trash are left out. Often empty.
+   */
+  arrivals: string[];
+}
+
+export interface MailHistoryPage {
+  status: "page";
+  records: MailHistoryRecord[];
+  /** The mailbox's current history ID when Gmail answered. */
+  mailboxHistoryId: string;
+  /** Absent on the last page. */
+  nextPageToken?: string;
+}
+
+/** Gmail no longer keeps history from the start ID asked for. */
+export interface MailHistoryExpired {
+  status: "expired";
 }
 
 /** Mail intake stopped storing mail because too many held or deferred items are stored. */
@@ -311,8 +351,12 @@ export function isNoticeMessageId(messageId: string, mailboxAddress: string): bo
 export interface ReceiptReplies {
   /** The live, sign-in-verified person's email and name, else null. */
   contactOf(personId: number): Promise<{ email: string; name: string } | null>;
-  /** Sends one acknowledgement; false when it was not delivered. */
-  send(ack: MailAcknowledgement): Promise<boolean>;
+  /**
+   * Hands one acknowledgement to the host's email outbox, which sends it and lists a failed send as
+   * stuck. A second hand-over under the same `idempotencyKey` writes nothing. Rejects when it could
+   * not be handed over.
+   */
+  post(ack: MailAcknowledgement, idempotencyKey: string): Promise<void>;
 }
 
 /** A receipt outcome its uploader, and the person reimbursed when different, are each emailed once. */
@@ -327,8 +371,12 @@ export interface OutcomeNotice {
 
 /** The host's mail out, for purchase outcomes. */
 export interface OutcomeMail {
-  /** Sends one notice to one recipient; false when it was not delivered. */
-  send(notice: OutcomeNotice, to: "uploader" | "reimbursee"): Promise<boolean>;
+  /**
+   * Hands one notice for one recipient to the host's email outbox, which sends it and lists a
+   * failed send as stuck. A second hand-over under the same `idempotencyKey` writes nothing.
+   * Rejects when it could not be handed over.
+   */
+  post(notice: OutcomeNotice, to: "uploader" | "reimbursee", idempotencyKey: string): Promise<void>;
 }
 
 /** Finance alerts the host binds. */
@@ -344,6 +392,12 @@ export interface ReceiptFileStore {
   /** The object's bytes, or null when it does not exist. */
   get(key: string): Promise<Uint8Array | null>;
   delete(key: string): Promise<void>;
+}
+
+/** How the host writes a date for people: in the org's time zone. */
+export interface ReceiptOrgDates {
+  /** The day `at` falls on in the org's time zone, as the host writes a date. */
+  day(at: Date): Promise<string>;
 }
 
 /** A stuck item a person took off the host's Problems list, keyed by its step, id and the failure time it was listed with. */
@@ -369,10 +423,14 @@ export interface ReceiptConfig {
   reimbursees?: ReceiptReimbursees;
   alerts?: ReceiptAlerts;
   problemDismissals?: ReceiptProblemDismissals;
+  /** Unset means dates people read are written in UTC. */
+  orgDates?: ReceiptOrgDates;
   /** Unset means mail intake is unbound and the step does nothing. */
   mailbox?: MailboxReader;
   /** Days the store keeps a captured message's raw copy (its `mail-raw/` lifecycle rule), set per environment. */
   rawMailRetentionDays: number;
+  /** The month (1–12) whose last day ends the fiscal year, which dates each record's Form 990 deadline. */
+  fiscalYearEndMonth: number;
   /** Unset means acknowledgements wait unsent. */
   replies?: ReceiptReplies;
   /** Unset means outcome emails wait unsent. */

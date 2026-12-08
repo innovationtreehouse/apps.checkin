@@ -9,7 +9,7 @@ import type { MirrorOrder } from "@/lib/shopifyRead/client";
 
 jest.mock("@/lib/prisma", () => ({ __esModule: true, default: {} }));
 jest.mock("@/lib/membership/payment", () => ({ activateByProcessId: jest.fn() }));
-jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardPaymentException: jest.fn() }));
+jest.mock("@/lib/membership/boardAlerts", () => ({ enqueueBoardPaymentException: jest.fn() }));
 jest.mock("@/lib/shopify/stock", () => ({ adjustProgramInventory: jest.fn() }));
 jest.mock("@/lib/programs/memberDiscountCode", () => ({ unentitledMemberCodeUse: jest.fn().mockResolvedValue(false) }));
 jest.mock("@/lib/programs/activateEnrollment", () => ({ activateProgramEnrollment: jest.fn() }));
@@ -26,7 +26,7 @@ import { reconcileForwardProgram } from "../reconcile/program";
 const findLeads = jest.fn();
 
 const unattributedOrder: MirrorOrder = {
-    orderGid: "gid://shopify/Order/901", legacyId: "", customerEmail: " Pat@Example.com ", financialStatus: "PAID",
+    orderGid: "gid://shopify/Order/901", legacyId: "", name: null, customerEmail: " Pat@Example.com ", financialStatus: "PAID",
     totalCents: 5000, subtotalCents: 5000, totalRefundedCents: 0, discountCents: 0, discountCodes: [],
     processedAt: null, cancelledAt: null, updatedAt: new Date("2026-10-16T09:00:00Z"),
     lastSyncedAt: new Date("2026-10-16T09:00:00Z"), noteAttributes: null,

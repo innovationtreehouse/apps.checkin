@@ -22,6 +22,7 @@ jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
 jest.mock('@/lib/notifications', () => ({
+    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     // route.ts's fire-without-await edge does `notifyNewProgramAnnounced(...).catch(...)`
     // — the mock must resolve so `.catch` is defined.
     notifyNewProgramAnnounced: jest.fn().mockResolvedValue(undefined),
@@ -35,7 +36,7 @@ const patch = (id: number, body: Record<string, unknown>) =>
         new Request(`http://localhost:4000/api/programs/${id}`, {
             method: 'PATCH',
             body: JSON.stringify(body),
-        }) as unknown as Request,
+        }) as unknown as import("next/server").NextRequest,
         { params: Promise.resolve({ id: String(id) }) },
     );
 

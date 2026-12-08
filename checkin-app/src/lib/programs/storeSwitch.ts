@@ -6,6 +6,7 @@ import { hideEndedProducts } from "@/lib/programs/saleSweep";
 import { isSaleEnded } from "@/lib/programs/saleState";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { setProgramInventory } from "@/lib/shopify/stock";
+import { checkShopifyScopes, missingForStoreClose, missingScopeLine, uncheckedScopesLine } from "@/lib/shopify/accessScopes";
 import { orgToday } from "@/lib/appSettings";
 
 /** Why the Board's store switch did nothing. Each list names what a person must fix first. */
@@ -13,6 +14,8 @@ export type StoreSwitchRefusal =
     | { refused: "alreadyClosed" }
     | { refused: "notClosed" }
     | { refused: "noReservedSeatItem"; programs: string[] }
+    | { refused: "missingShopifyPermissions"; missing: string[] }
+    | { refused: "shopifyPermissionsUnchecked"; reason: string }
     | { refused: "hideUnconfirmed"; programs: string[] }
     | { refused: "auditUnavailable" }
     | { refused: "unclaimedOrders"; orders: string[] };
@@ -56,7 +59,8 @@ async function setSwitch(actorId: number, closedAt: Date | null): Promise<boolea
 /**
  * The Board closes the store to program seats. Refused while an unfinished
  * program with a public item has no reserved-seat item, since its families could
- * not pay. Sets the switch (audited), then sets each listed capped item's stock to
+ * not pay, and while the Shopify app lacks a permission the close calls with, or
+ * its permissions can't be read. Sets the switch (audited), then sets each listed capped item's stock to
  * 0, one write per program under its row lock, then hides every public item. A
  * hide Shopify does not confirm is retried by the daily sweep.
  */
@@ -67,6 +71,10 @@ export async function closeProgramStore(actorId: number, now: Date = new Date())
         orderBy: { id: "asc" },
     });
     if (noReservedSeat.length > 0) return { refused: "noReservedSeatItem", programs: noReservedSeat.map((p) => p.name) };
+    const scopes = await checkShopifyScopes();
+    if (!scopes.checked) return { refused: "shopifyPermissionsUnchecked", reason: scopes.reason };
+    const missing = missingForStoreClose(scopes.missing);
+    if (missing.length > 0) return { refused: "missingShopifyPermissions", missing: missing.map(missingScopeLine) };
     if (!(await setSwitch(actorId, now))) return { refused: "alreadyClosed" };
 
     const listed = await prisma.program.findMany({
@@ -128,6 +136,8 @@ export function storeSwitchRefusalMessage(r: StoreSwitchRefusal): string {
         case "alreadyClosed": return "The store is already closed to program seats.";
         case "notClosed": return "The store is already open to program seats.";
         case "noReservedSeatItem": return `These programs have no reserved-seat item, so their families could not pay once the store closes. Run Sync to Shopify on each first: ${r.programs.join(", ")}.`;
+        case "missingShopifyPermissions": return `${r.missing.join(" ")} The store stays open until each is granted to the app in Shopify.`;
+        case "shopifyPermissionsUnchecked": return `${uncheckedScopesLine(r.reason)} The store stays open until they can be read; try again, or see System Status.`;
         case "hideUnconfirmed": return `Shopify has not confirmed that these programs' store items are hidden. The daily run retries; try again once it has: ${r.programs.join(", ")}.`;
         case "auditUnavailable": return "The match audit can't run (the Shopify order mirror is not set up or not backfilled), so unclaimed store orders can't be ruled out.";
         case "unclaimedOrders": return `The match audit lists paid program orders nothing claims. Give each a place or a refund first: ${r.orders.join(", ")}.`;

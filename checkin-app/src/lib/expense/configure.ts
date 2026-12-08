@@ -199,26 +199,29 @@ let refusedAlerted: string | null = null;
 async function alertRefusedAccount(accountId: string, accountType: string | undefined): Promise<void> {
   if (refusedAlerted === accountId) return;
   refusedAlerted = accountId;
-  const { emailAlert } = await import("@/lib/emailRecipients");
+  const { postToList } = await import("@/lib/emailOutbox");
   const { config } = await import("@/lib/config");
-  const sent = await emailAlert("finance.expensePaymentAccount", {
-    accountId,
-    accountKind: accountType ? `a ${accountType} account` : "not in QuickBooks",
-    actionLink: `${config.baseUrl()}/books-map`,
-  });
-  // An unsent alert is tried again the next time the account is refused.
-  if (!sent && refusedAlerted === accountId) refusedAlerted = null;
+  try {
+    await postToList("finance", "finance.expensePaymentAccount", {
+      accountId,
+      accountKind: accountType ? `a ${accountType} account` : "not in QuickBooks",
+      actionLink: `${config.baseUrl()}/books-map`,
+    });
+  } catch (err) {
+    // An alert that could not be written is tried again the next time the account is refused.
+    if (refusedAlerted === accountId) refusedAlerted = null;
+    console.error("[expense] payment-account alert could not be written:", err);
+  }
 }
 
 /** The daily orphan sweep read a full page, so an entry the app created may sit in QuickBooks unchecked. */
 async function alertSweepIncomplete({ since }: { since: Date }): Promise<void> {
-  const { emailAlert } = await import("@/lib/emailRecipients");
+  const { postToList } = await import("@/lib/emailOutbox");
   const { config } = await import("@/lib/config");
-  const sent = await emailAlert("finance.expenseSweepIncomplete", {
+  await postToList("finance", "finance.expenseSweepIncomplete", {
     since: since.toISOString().slice(0, 10),
     actionLink: `${config.baseUrl()}/expense/expenses`,
   });
-  if (!sent) throw new Error("Expense sweep alert was not sent");
 }
 
 type PostingResolution = { posting: ExpensePosting } | { missing: string; refused?: { accountId: string; accountType: string | undefined } };
@@ -252,9 +255,9 @@ export async function expensePostingMissing(): Promise<string[]> {
 }
 
 const outcomeMail: OutcomeMail = {
-  async send(notice, to) {
-    const { sendPurchaseOutcome } = await import("@/lib/purchaseOutcomeMail");
-    return sendPurchaseOutcome(notice, to);
+  async post(notice, to, idempotencyKey) {
+    const { postPurchaseOutcome } = await import("@/lib/purchaseOutcomeMail");
+    return postPurchaseOutcome(notice, to, idempotencyKey);
   },
 };
 

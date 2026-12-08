@@ -106,8 +106,6 @@ const admin = (over: Partial<NonNullable<TodoCounts['admin']>> = {}): TodoCounts
     applicationsTotal: 0,
     applicationsIncomplete: 0,
     applicationsAwaitingRefund: 0,
-    paymentPlanPending: 0,
-    membershipPaymentPlanPending: 0,
     trustedAdults: 0,
     householdsMissingContact: 0,
     unclaimedHouseholds: 0,
@@ -118,6 +116,11 @@ const admin = (over: Partial<NonNullable<TodoCounts['admin']>> = {}): TodoCounts
     openPaymentExceptions: 0,
     ...over,
   },
+});
+
+const finance = (over: Partial<NonNullable<TodoCounts['finance']>> = {}): TodoCounts => ({
+  ...base,
+  finance: { paymentPlanPending: 0, membershipPaymentPlanPending: 0, ...over },
 });
 
 describe('reviewBadges (Review tab + Membership Ops nav)', () => {
@@ -172,7 +175,7 @@ describe('reviewBadges (Review tab + Membership Ops nav)', () => {
 
   it('prepends a red broken-email pill (before green/gray) on the Membership Ops nav item', () => {
     expect(navBadgeFor('/membership-ops', admin({ brokenEmails: 2 }))).toEqual([
-      { count: 2, color: 'red', label: '2 members with an undeliverable email' },
+      { count: 2, color: 'red', label: '2 people with an undeliverable email' },
     ]);
     // Ordering: red first, then green, then gray.
     const counts: TodoCounts = {
@@ -182,7 +185,7 @@ describe('reviewBadges (Review tab + Membership Ops nav)', () => {
     expect(navBadgeFor('/membership-ops', counts).map((b) => b.color)).toEqual(['red', 'treehouseGreen', 'gray']);
     // Singularized, and hidden at 0.
     expect(navBadgeFor('/membership-ops', admin({ brokenEmails: 1 })))
-      .toEqual([{ count: 1, color: 'red', label: '1 member with an undeliverable email' }]);
+      .toEqual([{ count: 1, color: 'red', label: '1 person with an undeliverable email' }]);
     expect(navBadgeFor('/membership-ops', admin({ brokenEmails: 0 }))).toEqual([]);
   });
 });
@@ -190,9 +193,9 @@ describe('reviewBadges (Review tab + Membership Ops nav)', () => {
 describe('tabBadgeFor — Manage Memberships broken-email pill', () => {
   it('red count on the households tab, singularized, null at 0', () => {
     expect(tabBadgeFor('/membership-ops/households', admin({ brokenEmails: 3 })))
-      .toEqual({ count: 3, color: 'red', label: '3 members with an undeliverable email' });
+      .toEqual({ count: 3, color: 'red', label: '3 people with an undeliverable email' });
     expect(tabBadgeFor('/membership-ops/households', admin({ brokenEmails: 1 })))
-      .toEqual({ count: 1, color: 'red', label: '1 member with an undeliverable email' });
+      .toEqual({ count: 1, color: 'red', label: '1 person with an undeliverable email' });
     expect(tabBadgeFor('/membership-ops/households', admin({ brokenEmails: 0 }))).toBeNull();
   });
 });
@@ -285,7 +288,7 @@ describe('tabBadgeFor', () => {
 
   it('Membership Ops nav folds incomplete applications into red and out of gray', () => {
     expect(navBadgeFor('/membership-ops', admin({ brokenEmails: 1, applicationsTotal: 40, applicationsIncomplete: 3 }))).toEqual([
-      { count: 4, color: 'red', label: '1 member with an undeliverable email; 3 applications missing a signature or background check' },
+      { count: 4, color: 'red', label: '1 person with an undeliverable email; 3 applications missing a signature or background check' },
       { count: 37, color: 'gray', label: '37 in-flight applications; 0 you approved awaiting a second reviewer' },
     ]);
   });
@@ -310,31 +313,47 @@ describe('tabBadgeFor', () => {
   });
 
   it('finance-ops tabs badge their own queue (green), hidden at zero', () => {
-    expect(tabBadgeFor('/finance-ops/payment-plan', admin({ paymentPlanPending: 2 })))
+    expect(tabBadgeFor('/finance-ops/payment-plan', finance({ paymentPlanPending: 2 })))
       .toEqual({ count: 2, color: 'treehouseGreen', label: '2 program payment-plan approvals' });
-    expect(tabBadgeFor('/finance-ops/membership-payment-plan', admin({ membershipPaymentPlanPending: 1 })))
+    expect(tabBadgeFor('/finance-ops/membership-payment-plan', finance({ membershipPaymentPlanPending: 1 })))
       .toEqual({ count: 1, color: 'treehouseGreen', label: '1 membership payment-plan approval' });
     expect(tabBadgeFor('/finance-ops/payments', admin({ openPaymentExceptions: 4 })))
       .toEqual({ count: 4, color: 'treehouseGreen', label: '4 payment problems to review' });
-    expect(tabBadgeFor('/finance-ops/payment-plan', admin())).toBeNull();
-    expect(tabBadgeFor('/finance-ops/membership-payment-plan', admin())).toBeNull();
+    expect(tabBadgeFor('/finance-ops/payment-plan', finance())).toBeNull();
+    expect(tabBadgeFor('/finance-ops/membership-payment-plan', finance())).toBeNull();
     expect(tabBadgeFor('/finance-ops/payments', admin())).toBeNull();
   });
 });
 
 describe('finance-ops nav ↔ tab agreement', () => {
-  it('the section green pill sums both tab queues', () => {
-    const counts = admin({ paymentPlanPending: 2, membershipPaymentPlanPending: 3 });
+  it('the section green pill sums both payment-plan queues and the payment problems', () => {
+    const counts: TodoCounts = {
+      ...admin({ openPaymentExceptions: 4 }),
+      finance: { paymentPlanPending: 2, membershipPaymentPlanPending: 3 },
+    };
     expect(navBadgeFor('/finance-ops', counts))
-      .toEqual([{ count: 5, color: 'treehouseGreen', label: 'Pending payment-plan approvals' }]);
+      .toEqual([{ count: 9, color: 'treehouseGreen', label: '5 pending payment-plan approvals; 4 payment problems to review' }]);
 
     const program = tabBadgeFor('/finance-ops/payment-plan', counts)?.count ?? 0;
     const membership = tabBadgeFor('/finance-ops/membership-payment-plan', counts)?.count ?? 0;
-    expect(navBadgeFor('/finance-ops', counts)[0].count).toBe(program + membership);
+    const problems = tabBadgeFor('/finance-ops/payments', counts)?.count ?? 0;
+    expect(navBadgeFor('/finance-ops', counts)[0].count).toBe(program + membership + problems);
   });
 
-  it('no section badge when both queues are empty', () => {
+  it('payment problems alone still badge the section', () => {
+    expect(navBadgeFor('/finance-ops', admin({ openPaymentExceptions: 1 })))
+      .toEqual([{ count: 1, color: 'treehouseGreen', label: '1 payment problem to review' }]);
+  });
+
+  it('no section badge when every queue is empty', () => {
+    expect(navBadgeFor('/finance-ops', finance())).toEqual([]);
     expect(navBadgeFor('/finance-ops', admin())).toEqual([]);
+  });
+
+  it('a Board member who is not finance gets no payment-plan pills', () => {
+    expect(navBadgeFor('/finance-ops', admin())).toEqual([]);
+    expect(tabBadgeFor('/finance-ops/payment-plan', admin())).toBeNull();
+    expect(tabBadgeFor('/finance-ops/membership-payment-plan', admin())).toBeNull();
   });
 });
 
@@ -380,28 +399,35 @@ describe('sectionTabBadge — grouped tabs', () => {
 describe('system-status infra-health badge', () => {
   it('no badge when the payload has no configHealth (non-admin) or zero issues', () => {
     expect(navBadgeFor('/system-status', base)).toEqual([]);
-    expect(navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 0, unhealthyCronJobs: 0 } })).toEqual([]);
+    expect(navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 0, unhealthyCronJobs: 0, stuckProblems: 0 } })).toEqual([]);
   });
 
   it('red alert badge counting open config issues', () => {
-    const badges = navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 2, unhealthyCronJobs: 0 } });
+    const badges = navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 2, unhealthyCronJobs: 0, stuckProblems: 0 } });
     expect(badges).toEqual([{ count: 2, color: 'red', label: '2 config issues' }]);
   });
 
   it('singularizes the label at one issue', () => {
-    const badges = navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 1, unhealthyCronJobs: 0 } });
+    const badges = navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 1, unhealthyCronJobs: 0, stuckProblems: 0 } });
     expect(badges[0].label).toBe('1 config issue');
   });
 
   it('a stale cron job alone raises the red pill', () => {
-    const badges = navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 0, unhealthyCronJobs: 1 } });
+    const badges = navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 0, unhealthyCronJobs: 1, stuckProblems: 0 } });
     expect(badges).toEqual([{ count: 1, color: 'red', label: '1 cron job unhealthy' }]);
   });
 
   // One pill, not two: both halves are "infra broken" on the same page.
   it('folds stale cron jobs into the same count as config issues', () => {
-    const badges = navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 2, unhealthyCronJobs: 3 } });
+    const badges = navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 2, unhealthyCronJobs: 3, stuckProblems: 0 } });
     expect(badges).toEqual([{ count: 5, color: 'red', label: '2 config issues, 3 cron jobs unhealthy' }]);
+  });
+
+  it('adds Problems stuck over a day to the same pill, itemized', () => {
+    expect(navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 0, unhealthyCronJobs: 0, stuckProblems: 1 } }))
+      .toEqual([{ count: 1, color: 'red', label: '1 problem stuck over a day' }]);
+    expect(navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 1, unhealthyCronJobs: 2, stuckProblems: 4 } }))
+      .toEqual([{ count: 7, color: 'red', label: '1 config issue, 2 cron jobs unhealthy, 4 problems stuck over a day' }]);
   });
 });
 

@@ -125,7 +125,7 @@ describe("membership-ops/households page", () => {
     renderWithProviders(<AdminHouseholdsPage />);
     await screen.findByText("The Smiths");
 
-    fireEvent.change(screen.getByPlaceholderText("Filter by household or participant name, email, or ID"), {
+    fireEvent.change(screen.getByPlaceholderText("Filter by household or person name, email, or ID"), {
       target: { value: "Jones" },
     });
 
@@ -298,7 +298,7 @@ describe("membership-ops/households page", () => {
         "/api/membership-ops/households",
         expect.objectContaining({
           method: "POST",
-          body: JSON.stringify({ householdId: 2, year: 2026, reason: "Paid by check" }),
+          body: JSON.stringify({ householdId: 2, year: 2026, reason: "Paid by check", acknowledgeYearMismatch: false }),
         }),
       ),
     );
@@ -347,6 +347,26 @@ describe("membership-ops/households page", () => {
     expect(screen.getAllByText("✉ Broken email")).toHaveLength(1);
   });
 
+  it("flags a current member household none of whose leads has an email (HOUSEHOLD.3-d12, HOUSEHOLD.6-d4)", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const lead = (id: number, email: string | null) => ({ id, name: `Lead ${id}`, email, isBoardMember: false, isHouseholdLead: true });
+    mockFetchJson({
+      "/api/membership-ops/households": {
+        households: [
+          { id: 4, name: "The Unreachables", orgMembership: { status: "ACTIVE" }, householdMembers: [lead(40, null), lead(41, "")] },
+          { id: 5, name: "The Reachables", orgMembership: { status: "ACTIVE" }, householdMembers: [lead(50, null), lead(51, "r@example.com")] },
+          { id: 6, name: "The Reimbursees", orgMembership: null, householdMembers: [lead(60, null)] },
+          { id: 7, name: "The Revoked", orgMembership: { status: "REVOKED" }, householdMembers: [lead(70, null)] },
+          { id: 8, name: "The Lapsed", orgMembership: { status: "ACTIVE" }, validUntil: "2000-01-01", householdMembers: [lead(80, null)] },
+        ],
+      },
+    });
+    renderWithProviders(<AdminHouseholdsPage />);
+    await screen.findByText("The Unreachables");
+
+    expect(screen.getAllByText("✉ No lead with email")).toHaveLength(1);
+  });
+
   it("labels a household that said it won't renew with the year and the date it said so", async () => {
     setSession({ id: 1, isBoardMember: true });
     mockFetchJson({
@@ -368,9 +388,9 @@ describe("membership-ops/households page", () => {
     renderWithProviders(<AdminHouseholdsPage />);
     await screen.findByText("The Smiths");
 
-    fireEvent.click(screen.getAllByRole("button", { name: "+ Add Participant" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "+ Add Person" })[0]);
 
-    expect(router.push).toHaveBeenCalledWith("/membership-ops/participants/new?householdId=1");
+    expect(router.push).toHaveBeenCalledWith("/membership-ops/people/new?householdId=1");
   });
 
   it("shows no Grant when no year can be granted (no boundary set)", async () => {
@@ -526,6 +546,29 @@ describe("membership-ops/households page", () => {
       expect(screen.queryByRole("button", { name: COMING })).not.toBeInTheDocument();
     });
 
+    it("warns when the year differs from the application's, and grants only once that is acknowledged", async () => {
+      setSession({ id: 1, isBoardMember: true });
+      const applied2026 = { ...inSeason, households: inSeason.households.map((h) => ({ ...h, awaitingPaymentYear: 2026 })) };
+      const fetchMock = mockFetchJson({ "/api/membership-ops/households": applied2026 });
+      renderWithProviders(<AdminHouseholdsPage />);
+      await screen.findByText("The Smiths");
+
+      fireEvent.click(screen.getAllByRole("button", { name: COMING })[0]);
+      fireEvent.change(await screen.findByLabelText(/^Reason/), { target: { value: "Mapped a store payment" } });
+      expect(screen.getByText("This application is for 2026-2027. You are recording a payment for 2027-2028.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Grant" })).toBeDisabled();
+
+      fireEvent.click(screen.getByRole("checkbox", { name: "I understand the year doesn't match the application" }));
+      fireEvent.click(screen.getByRole("button", { name: "Grant" }));
+
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(
+          "/api/membership-ops/households",
+          expect.objectContaining({ method: "POST", body: JSON.stringify({ householdId: 1, year: 2027, reason: "Mapped a store payment", acknowledgeYearMismatch: true }) }),
+        ),
+      );
+    });
+
     it("opens a modal requiring a reason, then posts that year", async () => {
       setSession({ id: 1, isBoardMember: true });
       const fetchMock = mockFetchJson({ "/api/membership-ops/households": inSeason });
@@ -546,7 +589,7 @@ describe("membership-ops/households page", () => {
           "/api/membership-ops/households",
           expect.objectContaining({
             method: "POST",
-            body: JSON.stringify({ householdId: 1, year: 2027, reason: "Family paid cash at the front desk" }),
+            body: JSON.stringify({ householdId: 1, year: 2027, reason: "Family paid cash at the front desk", acknowledgeYearMismatch: false }),
           }),
         ),
       );

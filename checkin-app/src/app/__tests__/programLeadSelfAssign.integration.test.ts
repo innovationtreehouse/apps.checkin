@@ -12,6 +12,8 @@ import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 
+const savedProgram = (id: number) => prisma.program.findUniqueOrThrow({ where: { id } });
+
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 
@@ -93,7 +95,7 @@ describe('program lead assignment refuses self and own household', () => {
         it('lets a board member make someone outside their household lead', async () => {
             const res = await create(outsiderId);
             expect(res.status).toBe(200);
-            expect((await res.json()).program.leadMentorId).toBe(outsiderId);
+            expect((await savedProgram(programId)).leadMentorId).toBe(outsiderId);
         });
     });
 

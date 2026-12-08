@@ -6,7 +6,7 @@
  *
  * 401/403 (roles: isSysadmin, isBoardMember) are already covered by
  * authzRoleRejection.integration.test.ts — this file focuses on the success
- * path: bucketing visits by period, the volunteer/participant split (by program
+ * path: bucketing visits by period, the not-enrolled/participant split (by program
  * enrollment — ProgramParticipant, NOT age), structured (event-associated) vs
  * unstructured hours, and source-independence: every completed visit counts
  * whatever recorded it — SCANNER, WEB, TYPED, LEAD_MARKED, or nothing at
@@ -24,6 +24,7 @@ import { PATCH, DELETE as VISITS_DELETE } from '@/app/api/facility/visits/route'
 import { PATCH as MANUAL_PATCH } from '@/app/api/attendance/manual/[id]/route';
 import { POST as INSERT_POST } from '@/app/api/facility/visits/insert/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { getAppSettings } from '@/lib/appSettings';
 import { fromZonedTime, toZonedTime } from 'date-fns-tz';
@@ -102,7 +103,7 @@ describe('Facility trends API', () => {
         eventId = event.id;
 
         // Enroll the adult in `programId` (ACTIVE) — this, not their age, makes them a participant.
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId, personId: enrolledAdultId, status: 'ACTIVE' },
         });
 
@@ -167,7 +168,7 @@ describe('Facility trends API', () => {
 
     afterAll(async () => {
         await prisma.visit.deleteMany({ where: { id: { in: visitIds } } });
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.programVolunteer.deleteMany({ where: { personId: { in: [adminId, volunteerId, enrolledAdultId, youthId] } } });
         await prisma.event.deleteMany({ where: { id: { in: [eventId, untaggedEventId] } } });
         await prisma.program.deleteMany({ where: { id: { in: [programId, otherProgramId, untaggedProgramId] } } });
@@ -186,7 +187,7 @@ describe('Facility trends API', () => {
         expect(res.status).toBe(400);
     });
 
-    it('buckets visits, splitting volunteer/participant and structured/unstructured hours', async () => {
+    it('buckets visits, splitting not-enrolled/participant and structured/unstructured hours', async () => {
         const res = await callAs({ id: adminId, isSysadmin: true }, '?period=month');
         expect(res.status).toBe(200);
         const data = await res.json();
@@ -197,7 +198,7 @@ describe('Facility trends API', () => {
         // the last bucket, since any unrelated visit in a later month adds one.
         expect(data.buckets.map((b: { periodStart: string }) => b.periodStart)).toContain(BUCKET_START.toISOString());
         const thisMonth = data.buckets.find((b: { periodStart: string }) => b.periodStart === BUCKET_START.toISOString());
-        expect(thisMonth.uniqueVolunteers).toBeGreaterThanOrEqual(1);
+        expect(thisMonth.uniqueNotEnrolled).toBeGreaterThanOrEqual(1);
         expect(thisMonth.uniqueParticipants).toBeGreaterThanOrEqual(1);
         // Structured (event-associated) = the 3h enrolled-adult + 2h youth visits, plus the
         // staff-asserted and typed ones; unstructured = the 1h volunteer visit.
@@ -220,14 +221,14 @@ describe('Facility trends API', () => {
         expect(data.totals.uniqueParticipants).toBe(1);
         expect(data.totals.totalParticipantHours).toBe(3);
         // Non-enrolled YOUTH counts as a volunteer — age (<18) does not make them a participant.
-        expect(data.totals.uniqueVolunteers).toBe(2);
-        expect(data.totals.totalVolunteerHours).toBe(8);
+        expect(data.totals.uniqueNotEnrolled).toBe(2);
+        expect(data.totals.totalNotEnrolledHours).toBe(8);
     });
 
     // bySource decomposes HOURS by arrivedVia, never people. This
     // program's bucket is the case that matters — `volunteerId` carries both a
     // LEAD_MARKED (3h) and a TYPED (3h) visit here, so a per-source person count
-    // would double-count them, but uniqueVolunteers must not.
+    // would double-count them, but uniqueNotEnrolled must not.
     it('decomposes hours by source without decomposing unique-person counts', async () => {
         const res = await callAs({ id: adminId, isSysadmin: true }, `?period=month&programId=${programId}`);
         expect(res.status).toBe(200);
@@ -239,11 +240,11 @@ describe('Facility trends API', () => {
 
         const bySourceSum = Object.values(data.totals.bySource as Record<string, number>)
             .reduce((sum: number, hours: number) => sum + hours, 0);
-        expect(bySourceSum).toBeCloseTo(data.totals.totalVolunteerHours + data.totals.totalParticipantHours, 5);
+        expect(bySourceSum).toBeCloseTo(data.totals.totalNotEnrolledHours + data.totals.totalParticipantHours, 5);
 
         // volunteerId is still ONE unique volunteer, not one per source.
-        expect(data.totals.uniqueVolunteers).toBe(2); // youthId + volunteerId
-        expect(data.totals).not.toHaveProperty('uniqueVolunteersBySource');
+        expect(data.totals.uniqueNotEnrolled).toBe(2); // youthId + volunteerId
+        expect(data.totals).not.toHaveProperty('uniqueNotEnrolledBySource');
         expect(data.totals).not.toHaveProperty('uniqueParticipantsBySource');
     });
 
@@ -256,15 +257,15 @@ describe('Facility trends API', () => {
         const data = await res.json();
 
         // The 2h untagged visit AND the 3h LEAD_MARKED one in the same program.
-        expect(data.totals.uniqueVolunteers).toBe(2);
-        expect(data.totals.totalVolunteerHours).toBe(5);
+        expect(data.totals.uniqueNotEnrolled).toBe(2);
+        expect(data.totals.totalNotEnrolledHours).toBe(5);
         expect(data.totals.uniqueParticipants).toBe(0);
         expect(data.totals.structuredHours).toBe(5);
 
         // The typed visit hangs off `programId`'s event: 3h of the 8
         // volunteer hours there, alongside the 3h LEAD_MARKED and 2h SCANNER ones.
         const scoped = await (await callAs({ id: adminId, isSysadmin: true }, `?period=month&programId=${programId}`)).json();
-        expect(scoped.totals.totalVolunteerHours).toBe(8);
+        expect(scoped.totals.totalNotEnrolledHours).toBe(8);
     });
 
     // Source gates nothing; what the route excludes is:
@@ -277,8 +278,8 @@ describe('Facility trends API', () => {
         // Both hang off the same event as the two counted visits, each on a person
         // who appears nowhere else in this program — so admitting the open one would
         // read as a third unique volunteer, and the deleted one as 7 extra hours.
-        expect(data.totals.uniqueVolunteers).toBe(2);
-        expect(data.totals.totalVolunteerHours).toBe(5);
+        expect(data.totals.uniqueNotEnrolled).toBe(2);
+        expect(data.totals.totalNotEnrolledHours).toBe(5);
         // The deleted row is still there: it is filtered out, not missing.
         expect(await prisma.visit.count({ where: { associatedEventId: untaggedEventId, deletedAt: { not: null } } })).toBe(1);
     });
@@ -310,7 +311,7 @@ describe('Facility trends API', () => {
         visitIds.push(visit.id);
 
         const before = await (await callAs({ id: adminId, isSysadmin: true }, `?period=month&programId=${program.id}`)).json();
-        expect(before.totals.totalVolunteerHours).toBe(2);
+        expect(before.totals.totalNotEnrolledHours).toBe(2);
 
         // The board fixes the arrival: the member badged in an hour later than recorded.
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
@@ -322,8 +323,8 @@ describe('Facility trends API', () => {
 
         // Still counted, now at the corrected 1h.
         const after = await (await callAs({ id: adminId, isSysadmin: true }, `?period=month&programId=${program.id}`)).json();
-        expect(after.totals.uniqueVolunteers).toBe(1);
-        expect(after.totals.totalVolunteerHours).toBe(1);
+        expect(after.totals.uniqueNotEnrolled).toBe(1);
+        expect(after.totals.totalNotEnrolledHours).toBe(1);
         expect(after.totals.structuredHours).toBe(1);
 
         await prisma.auditLog.deleteMany({ where: { tableName: 'Visit', affectedEntityId: visit.id } });
@@ -366,8 +367,8 @@ describe('Facility trends API', () => {
         const data = await res.json();
         // Counted like any other completed visit: the inserted 2h walk-in, on one
         // volunteer, event-associated by the route so all of it is structured.
-        expect(data.totals.uniqueVolunteers).toBe(1);
-        expect(data.totals.totalVolunteerHours).toBe(2);
+        expect(data.totals.uniqueNotEnrolled).toBe(1);
+        expect(data.totals.totalNotEnrolledHours).toBe(2);
         expect(data.totals.structuredHours).toBe(2);
 
         // Delete of a TYPED walk-in: 120 minutes * weight 1 * byProxy 2 = 240.
@@ -415,7 +416,7 @@ describe('Facility trends API', () => {
         visitIds.push(visit.id);
 
         const before = await (await callAs({ id: adminId, isSysadmin: true }, `?period=month&programId=${program.id}`)).json();
-        expect(before.totals.totalVolunteerHours).toBe(2);
+        expect(before.totals.totalNotEnrolledHours).toBe(2);
 
         // The member corrects their own arrival — a household lead is not needed here.
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: volunteerId } });
@@ -429,8 +430,8 @@ describe('Facility trends API', () => {
 
         // Counted before and after, at the corrected 1h.
         const after = await (await callAs({ id: adminId, isSysadmin: true }, `?period=month&programId=${program.id}`)).json();
-        expect(after.totals.uniqueVolunteers).toBe(1);
-        expect(after.totals.totalVolunteerHours).toBe(1);
+        expect(after.totals.uniqueNotEnrolled).toBe(1);
+        expect(after.totals.totalNotEnrolledHours).toBe(1);
         expect(after.totals.structuredHours).toBe(1);
 
         await prisma.auditLog.deleteMany({ where: { tableName: 'Visit', affectedEntityId: visit.id } });
@@ -471,8 +472,8 @@ describe('Facility trends API', () => {
         expect(patched?.arrivedVia).toBe('TYPED'); // corrected badge arrival is now a typed clock
 
         const after = await (await callAs({ id: adminId, isSysadmin: true }, `?period=month&programId=${program.id}`)).json();
-        expect(after.totals.uniqueVolunteers).toBe(1);
-        expect(after.totals.totalVolunteerHours).toBe(1);
+        expect(after.totals.uniqueNotEnrolled).toBe(1);
+        expect(after.totals.totalNotEnrolledHours).toBe(1);
         expect(after.totals.structuredHours).toBe(1);
 
         await prisma.auditLog.deleteMany({ where: { tableName: 'Visit', affectedEntityId: visit.id } });
@@ -487,7 +488,7 @@ describe('Facility trends API', () => {
         const data = await res.json();
         // No visits are associated with otherProgramId's events (it has none) — empty result.
         expect(data.buckets).toEqual([]);
-        expect(data.totals.uniqueVolunteers).toBe(0);
+        expect(data.totals.uniqueNotEnrolled).toBe(0);
         expect(data.totals.uniqueParticipants).toBe(0);
     });
 });

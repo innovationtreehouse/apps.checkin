@@ -1,0 +1,129 @@
+name: Vendor live checks
+
+# Runs each vendor's live checks against its test account (never production) and
+# files an issue per failing assumption. Weekly + manual; NEVER part of PR CI or
+# pre-commit. The plan of record is docs/ops/vendor-assumptions.md, "How the
+# checks run"; the Shopify suite is docs/ops/shopify-live-tests.md.
+#
+# Shopify is DEV STORE ONLY, by construction:
+#   - SHOPIFY_STORE_DOMAIN is pinned to the dev store below;
+#   - the suite's guard (shopify-live/guard.ts, unit-tested in normal CI)
+#     additionally requires the SHOPIFY_LIVE_ALLOWED_DOMAIN repo variable to
+#     match, and hard-refuses the production domain no matter what.
+#
+# Each vendor job is dormant until provisioned (repo Settings). Shopify:
+#   variables: SHOPIFY_LIVE_ENABLED=true,
+#              SHOPIFY_LIVE_ALLOWED_DOMAIN=treehouse-dev-4folhtgx.myshopify.com
+#   secrets:   SHOPIFY_LIVE_CLIENT_ID / SHOPIFY_LIVE_CLIENT_SECRET — the DEV
+#              store app's credentials (same app the ops-dev deploy uses).
+
+on:
+  schedule:
+    - cron: "17 8 * * 1" # Mondays, off-peak for the org
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vendor-live # one run at a time, against each vendor's rate budget
+  cancel-in-progress: false
+
+jobs:
+  shopify:
+    if: vars.SHOPIFY_LIVE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CHECKIN_ENV: dev # real-store code paths; never the local mock
+      SHOPIFY_STORE_DOMAIN: treehouse-dev-4folhtgx.myshopify.com
+      SHOPIFY_LIVE_ALLOWED_DOMAIN: ${{ vars.SHOPIFY_LIVE_ALLOWED_DOMAIN }}
+      SHOPIFY_CLIENT_ID: ${{ secrets.SHOPIFY_LIVE_CLIENT_ID }}
+      SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_LIVE_CLIENT_SECRET }}
+    defaults:
+      run:
+        working-directory: checkin-app
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        working-directory: .
+        run: npm ci
+
+      # lib/shopify/ imports the generated Prisma client. Generating needs only
+      # a syntactically valid DATABASE_URL; it never connects.
+      - name: Generate Prisma Client
+        env:
+          DATABASE_URL: "postgresql://unused:unused@localhost:5432/unused"
+        run: npx prisma generate
+
+      # Sweep leftovers from any previously-crashed run BEFORE testing, so
+      # stale citest resources can't confuse this run's assertions.
+      - name: Janitor (pre)
+        run: npx tsx scripts/shopify-live-janitor.ts
+
+      - name: Run live contract suite
+        run: npm run test:shopify-live -- --json --outputFile=report.json
+
+      # Sweep again even on failure — a red run must not leak catalog objects.
+      # 0-hour cutoff: everything citest-tagged goes, including this run's.
+      - name: Janitor (post)
+        if: always()
+        env:
+          SHOPIFY_LIVE_JANITOR_MAX_AGE_HOURS: "0"
+        run: npx tsx scripts/shopify-live-janitor.ts
+
+      # A missing report is how the report job tells "could not run" from a red check.
+      # Kept 90 days: the report job reads the two runs before this one.
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: vendor-report-shopify
+          path: checkin-app/report.json
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # One issue per failing assumption ID, one per vendor that could not run; see
+  # "Failure path" in docs/ops/vendor-assumptions.md. Only a scheduled run writes.
+  report:
+    needs: [shopify]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            .github/scripts
+            docs/ops
+
+      - name: Download this run's reports
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          pattern: vendor-report-*
+          path: reports
+
+      - name: Open, update or close issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEEDS: ${{ toJSON(needs) }}
+          REPORTS_DIR: reports
+          REGISTER: docs/ops/vendor-assumptions.md
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HEAD_SHA: ${{ github.sha }}
+        run: node .github/scripts/vendor-issues.mjs

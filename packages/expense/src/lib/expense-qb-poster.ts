@@ -171,8 +171,8 @@ function withClaim<T>(orgId: string, expenseId: string, claim: Claim, fn: (tx: D
 /** The rows an expense's entry is built from, keyed by model name for the outbound gateway. */
 async function writeRows(client: Db, orgId: string, expense: Expense): Promise<OutboundBag> {
   const items = await client.expenseLineItem.findMany({ where: { expenseId: expense.id }, orderBy: { id: "asc" } });
-  const approvals = await client.lineItemOwnerApproval.findMany({ where: { expenseId: expense.id }, select: { lineItemId: true, ownerId: true } });
-  const bucketIds = new Set(approvals.map((a) => a.ownerId));
+  const approvals = await client.lineItemOwnerApproval.findMany({ where: { expenseId: expense.id }, select: { lineItemId: true, budgetOwnerId: true } });
+  const bucketIds = new Set(approvals.map((a) => a.budgetOwnerId));
   const buckets = (await getExpenseRuntime().budgetOwners.list()).filter((b) => bucketIds.has(b.id));
   const vendor =
     expense.needsReimbursement && expense.reimburseePersonId !== null

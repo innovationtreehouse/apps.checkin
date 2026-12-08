@@ -16,7 +16,7 @@ import { resolveMergedPerson } from "@/lib/person/mergeChain";
 import { isLiveHousehold } from "@/lib/household/archived";
 import { actsAsKeyholder } from "@/lib/visit/filters";
 import { specTrace, traceOnCommit } from "@/lib/specTrace";
-import type { Prisma } from "@/generated/prisma/client";
+import type { TxClient } from "@/lib/db-client";
 import { lastNightlyCloseAt } from "@/lib/attendance/nightlyClose";
 import { type ScanResult, toResponse } from "./scanResponse";
 import { parseScanBody } from "./scanBody";
@@ -35,7 +35,7 @@ const REPLAY_FUTURE_TOLERANCE_MS = 2 * 60 * 1000;
 // stamped when it takes the facility lock, after the scan's own badge log row;
 // a replayed IN's row carries exactly its arrival time.
 // ponytail: the fallback can go once no open visit predates arrivedLive.
-async function openedByLiveBadge(tx: Prisma.TransactionClient, personId: number): Promise<boolean> {
+async function openedByLiveBadge(tx: TxClient, personId: number): Promise<boolean> {
     const open = await tx.visit.findFirst({
         where: { personId, departedAt: null, deletedAt: null, arrivedVia: "SCANNER" },
         select: { arrivedAt: true, arrivedLive: true },

@@ -15,7 +15,7 @@ import { useOrgTime } from "@/components/TimezoneProvider";
 import type { VolunteerRow, VolunteerRowStatus } from "@/app/api/membership-ops/volunteer-memberships/route";
 
 const STATUS_CHIPS: { value: VolunteerRowStatus; label: string; color: string }[] = [
-  { value: "VOLUNTEER", label: "Volunteer member", color: "green" },
+  { value: "VOLUNTEER", label: "Volunteer Family", color: "green" },
   { value: "IN_PROGRESS", label: "Signup in progress", color: "blue" },
   { value: "BLOCKED", label: "Application blocked", color: "orange" },
   { value: "DESIGNATED", label: "Pre-designated", color: "gray" },
@@ -136,7 +136,7 @@ export default function VolunteerMembershipsPage() {
         return <Badge color={chip?.color} variant="light">{chip?.label ?? r.status}</Badge>;
       },
     },
-    { header: "Member since", sortBy: (r) => r.memberSince, render: (r) => memberSinceText(r.memberSince) },
+    { header: "Treehouse Member since", sortBy: (r) => r.memberSince, render: (r) => memberSinceText(r.memberSince) },
     {
       header: "Designated",
       sortBy: (r) => r.designations[0]?.createdAt,

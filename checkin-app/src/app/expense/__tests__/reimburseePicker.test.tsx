@@ -57,7 +57,7 @@ describe("setting the reimbursee", () => {
 
   it("adds a non-member by name once they are declared an adult", async () => {
     wrap();
-    fireEvent.click(screen.getByLabelText("Not a member / not in the list"));
+    fireEvent.click(screen.getByLabelText("Not a Treehouse Member / not in the list"));
     expect(screen.queryByRole("textbox", { name: /Reimburse/ })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Their full name/), { target: { value: " Dana Field " } });
     expect(screen.getByRole("button", { name: "Set reimbursee" })).toBeDisabled();

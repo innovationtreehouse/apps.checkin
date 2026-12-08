@@ -12,10 +12,13 @@
 import { POST as ATTEST } from '@/app/api/membership/reviews/route';
 import { POST as OVERRIDE } from '@/app/api/membership-ops/applications/review-override/route';
 import { GET as COMPLIANCE } from '@/app/api/membership-audit/compliance/route';
+import { orgToday } from '@/lib/appSettings';
+import { complianceReport } from '@/lib/membership/compliance/report';
 import { eligibleReviewProcessIds } from '@/lib/membership/review';
 import { bgFreshThreshold, personBgVerdict } from '@/lib/membership/personBgCheck';
 import { householdCheckStandings, householdQualifies } from '@/lib/membership/checkStanding';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 
@@ -54,12 +57,14 @@ describe('Per-adult background-check subjects', () => {
         };
         const alex = await mkLead('Alex');
         const sam = await mkLead('Sam');
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const now = new Date();
         const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: now, bgConsentAt: now } });
         const review = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: now } });
         return { householdId: hh.id, orgMembershipId: m.id, appId: app.id, processId: review.id, alex, sam };
     }
+
+    const report = async () => complianceReport(prisma, { today: await orgToday(new Date()), bgClearedSince: null });
 
     const bgDate = (id: number) => prisma.person.findUnique({ where: { id }, select: { lastBackgroundCheck: true } }).then((p) => p?.lastBackgroundCheck ?? null);
 
@@ -325,24 +330,18 @@ describe('Per-adult background-check subjects', () => {
 
         it('lists a blanket-stamped household and labels the likely subject', async () => {
             const hh = await blanketStamped('SelfConsent', { consentBy: 'lead' });
-            as(board, { isBoardMember: true });
-            const data = await (await COMPLIANCE(get('http://localhost:4000/api/membership-audit/compliance') as never)).json();
-
-            const row = data.blanketStamped.find((r: { processId: number }) => r.processId === hh.processId);
+            const row = (await report()).blanketStamped.find((r) => r.processId === hh.processId);
             expect(row).toBeDefined();
-            expect(row.leads).toHaveLength(2);
-            expect(row.leads.find((l: { personId: number }) => l.personId === hh.alex).likelySubject).toBe(true);
-            expect(row.leads.find((l: { personId: number }) => l.personId === hh.sam).likelySubject).toBe(false);
+            expect(row?.leads).toHaveLength(2);
+            expect(row?.leads.find((l) => l.personId === hh.alex)?.likelySubject).toBe(true);
+            expect(row?.leads.find((l) => l.personId === hh.sam)?.likelySubject).toBe(false);
         });
 
         it('labels a board-recorded consent as telling us nothing about who was checked', async () => {
             const hh = await blanketStamped('BoardConsent', { consentBy: 'board' });
-            as(board, { isBoardMember: true });
-            const data = await (await COMPLIANCE(get('http://localhost:4000/api/membership-audit/compliance') as never)).json();
-
-            const row = data.blanketStamped.find((r: { processId: number }) => r.processId === hh.processId);
-            expect(row.consentRecorded).toBe(true);
-            expect(row.leads.every((l: { likelySubject: boolean }) => !l.likelySubject)).toBe(true);
+            const row = (await report()).blanketStamped.find((r) => r.processId === hh.processId);
+            expect(row?.consentRecorded).toBe(true);
+            expect(row?.leads.every((l) => !l.likelySubject)).toBe(true);
         });
 
         it('skips a single-lead household, a fresh-check shortcut, and a per-adult clearance', async () => {
@@ -359,15 +358,13 @@ describe('Per-adult background-check subjects', () => {
             // Cleared under per-adult rules: both named, both stamped — correct data.
             const named = await blanketStamped('PerAdult', { namedAttestation: true });
 
-            as(board, { isBoardMember: true });
-            const data = await (await COMPLIANCE(get('http://localhost:4000/api/membership-audit/compliance') as never)).json();
-            const ids = data.blanketStamped.map((r: { processId: number }) => r.processId);
+            const ids = (await report()).blanketStamped.map((r) => r.processId);
             expect(ids).not.toContain(single.appId);
             expect(ids).not.toContain(shortcut.appId);
             expect(ids).not.toContain(named.processId);
         });
 
-        it('narrows to the cleared-since cutoff', async () => {
+        it('narrows to the cleared-since cutoff, through the route', async () => {
             const hh = await blanketStamped('Cutoff');
             as(board, { isBoardMember: true });
 
@@ -381,7 +378,7 @@ describe('Per-adult background-check subjects', () => {
 
     // The merge rule takes the later date unconditionally, recording nothing about whose
     // check it was; the PersonMerge snapshot is the only record of the merged-away person.
-    it('flags a merge-inherited background-check date and names its source', async () => {
+    it('flags a merge-inherited background-check date and names its source, through the route', async () => {
         const hh = await twoLeadHousehold('MergeArchived');
         const checkedAt = new Date('2026-06-01T00:00:00.000Z');
         await prisma.person.update({ where: { id: hh.alex }, data: { lastBackgroundCheck: checkedAt } });
@@ -431,9 +428,7 @@ describe('Per-adult background-check subjects', () => {
         }
 
         async function fromName(survivor: number) {
-            as(board, { isBoardMember: true });
-            const data = await (await COMPLIANCE(get('http://localhost:4000/api/membership-audit/compliance') as never)).json();
-            return data.mergeInheritedBgChecks.find((r: { personId: number }) => r.personId === survivor)?.fromName;
+            return (await report()).mergeInheritedBgChecks.find((r) => r.personId === survivor)?.fromName;
         }
 
         const clearanceRows = (processId: number) => ({ tableName: 'OrgMembershipProcess', affectedEntityId: processId });

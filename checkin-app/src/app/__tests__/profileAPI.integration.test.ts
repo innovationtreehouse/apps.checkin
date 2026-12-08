@@ -212,7 +212,7 @@ describe('Profile API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/profile', {
                 method: 'PATCH',
-                body: JSON.stringify({ notificationSettings: { foo: true } })
+                body: JSON.stringify({ notificationSettings: { notifyNewPrograms: false } })
             });
             const res = await PATCH(req as unknown as import("next/server").NextRequest);
             expect(res.status).toBe(200);

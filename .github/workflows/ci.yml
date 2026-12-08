@@ -142,9 +142,11 @@ jobs:
           # *.md) → there's real app code to build and test. The kiosk signing
           # vector is the exception inside client/: both this repo's Python tests
           # AND the Node verifyKioskSignature test read it, so editing it alone
-          # must still run the Node tier.
+          # must still run the Node tier. The vendor assumptions register is read
+          # by a Node unit test, so editing it alone runs the Node tier too.
           if grep -qvE '(^client/|(^|/)docs/|\.md$)' <<<"$changed" \
-            || grep -qxF 'client/kiosk-signing-vector.test.json' <<<"$changed"; then
+            || grep -qxF 'client/kiosk-signing-vector.test.json' <<<"$changed" \
+            || grep -qxF 'docs/ops/vendor-assumptions.md' <<<"$changed"; then
             echo "App code changed — running full CI."
             echo "app=true" >> "$GITHUB_OUTPUT"
           else
@@ -847,6 +849,11 @@ jobs:
           python3 .github/scripts/ai-review-route.py route-selftest
           python3 .github/scripts/ai-review-route.py scrub-selftest
           python3 .github/scripts/ai-review-route.py answer-selftest
+
+      # needs.changes.outputs.aireview covers every .github/scripts/ change.
+      - name: Run vendor-issues script tests
+        if: needs.changes.outputs.aireview == 'true'
+        run: node --test .github/scripts/vendor-issues.test.mjs
 
   # Build the exact production image the dev deploy uses (Dockerfile -> `npm run build`),
   # but never push or deploy it. This gates the PR on build-only failures (e.g. a Turbopack

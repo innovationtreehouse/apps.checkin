@@ -10,6 +10,7 @@ import type { NextRequest as NextRequestType } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { ServiceError } from '@checkin/component-kit';
 import { dismissProblem } from '@/lib/problems';
+import { DISMISS_NOTE_MAX } from '@/lib/problemsLines';
 import { POST } from '../route';
 
 jest.mock('@/lib/problems', () => ({ dismissProblem: jest.fn() }));
@@ -58,7 +59,7 @@ describe('POST /api/system-status/problems/dismiss', () => {
 
         expect(res.status).toBe(200);
         expect(await res.json()).toEqual({ results: [{ step: 'flow', id: 'r1', ok: true }] });
-        expect(dismiss).toHaveBeenCalledWith(ITEM, { userId: 5 });
+        expect(dismiss).toHaveBeenCalledWith(ITEM, { userId: 5 }, undefined);
     });
 
     it('lets BOARD dismiss a captured email', async () => {
@@ -66,7 +67,7 @@ describe('POST /api/system-status/problems/dismiss', () => {
         dismiss.mockResolvedValue();
 
         expect((await press(MAIL)).status).toBe(200);
-        expect(dismiss).toHaveBeenCalledWith(MAIL, { userId: 5 });
+        expect(dismiss).toHaveBeenCalledWith(MAIL, { userId: 5 }, undefined);
     });
 
     it.each([
@@ -117,6 +118,32 @@ describe('POST /api/system-status/problems/dismiss', () => {
         expect(logged).toHaveBeenCalled();
         expect(JSON.stringify(logged.mock.calls, (_k, v: unknown) => (v instanceof Error ? v.message : v))).not.toMatch(/Pat/);
         logged.mockRestore();
+    });
+
+    it('passes a note, trimmed, with the dismissal', async () => {
+        signIn({ isSysadmin: true });
+        dismiss.mockResolvedValue();
+
+        expect((await press({ ...ITEM, note: '  Known legacy row; the Board chose to keep it  ' })).status).toBe(200);
+        expect(dismiss).toHaveBeenCalledWith(ITEM, { userId: 5 }, 'Known legacy row; the Board chose to keep it');
+    });
+
+    it('treats a blank note as none', async () => {
+        signIn({ isSysadmin: true });
+        dismiss.mockResolvedValue();
+
+        expect((await press({ ...ITEM, note: '   ' })).status).toBe(200);
+        expect(dismiss).toHaveBeenCalledWith(ITEM, { userId: 5 }, undefined);
+    });
+
+    it.each([
+        ['not text', 42],
+        ['too long', 'x'.repeat(DISMISS_NOTE_MAX + 1)],
+    ])('400s a note that is %s without dismissing', async (_what, note) => {
+        signIn({ isSysadmin: true });
+
+        expect((await press({ ...ITEM, note })).status).toBe(400);
+        expect(dismiss).not.toHaveBeenCalled();
     });
 
     it('400s a malformed body without dismissing', async () => {

@@ -19,6 +19,7 @@
  */
 import { POST } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 
@@ -45,7 +46,7 @@ describe('POST /api/programs/[id]/participants concurrency (capacity lock)', () 
         });
         const ids = users.map(u => u.id);
         const householdIds = [...new Set(users.map(u => u.householdId))];
-        await prisma.programParticipant.deleteMany({ where: { personId: { in: ids } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: ids } } });
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
@@ -99,7 +100,7 @@ describe('POST /api/programs/[id]/participants concurrency (capacity lock)', () 
     function enroll(participantId: number) {
         return new Request(`http://localhost:4000/api/programs/${programId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId }),
+            body: JSON.stringify({ personId: participantId }),
         });
     }
 

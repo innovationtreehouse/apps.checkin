@@ -85,7 +85,7 @@ const CONFIRMATION_ROUTES = ['GET /api/receipts/confirmations', 'POST /api/recei
 /** What became of reimbursements someone else uploaded: any signed-in person is admitted, and sees their own. */
 const REIMBURSED_ROUTE = 'GET /api/receipts/reimbursements';
 const REIMBURSEE_ROUTES = [...CONFIRMATION_ROUTES, REIMBURSED_ROUTE];
-/** The automatic-reading switch: sysadmin, FINANCE and BOARD (expenses.md). */
+/** The automatic-reading switch: sysadmin, FINANCE and BOARD. */
 const OCR_SWITCH = 'PUT /api/receipts/settings/ocr';
 const jsonRoutes = [...allRoutes()].map(([e]) => e).filter(e => RECEIPT.test(e));
 const fileRoutes = [...allFileRoutes()].map(([e]) => e).filter(e => RECEIPT.test(e));
@@ -511,6 +511,45 @@ describe('the submitter view', () => {
     it('drops a line item missing its owner stamp (fails closed)', () => {
         const out = stripValue('ReceiptLineView', { id: 1, description: 'Arduino' }, own, ctx);
         expect(out).toEqual({});
+    });
+});
+
+describe("why a receipt's outcome email is stuck, on its single-receipt read", () => {
+    const DETAIL = 'GET /api/receipts/[id]';
+    const views = new Map(getRoute(DETAIL)!.orderedView);
+    const notice = { failureReason: 'Not handed to the email outbox: connection refused' };
+
+    it('is returned by the detail route', () => {
+        expect(getRoute(DETAIL)?.returns).toContain('ReceiptOutcomeNoticeView');
+    });
+
+    it.each(['isFinance', 'isBoardMember'] as const)('reaches the %s view', role => {
+        expect(stripValue('ReceiptOutcomeNoticeView', notice, views.get(role)!, { selfId: 7 } as CallerContext)).toEqual(notice);
+    });
+
+    it('is stripped from the uploader: the notice binds no their_own', () => {
+        expect(scopesHeld('ReceiptOutcomeNoticeView', { uploadedByUserId: 7 }, { selfId: 7 } as CallerContext).has('their_own')).toBe(false);
+        expect(stripValue('ReceiptOutcomeNoticeView', { ...notice, uploadedByUserId: 7 }, views.get('authenticated')!, { selfId: 7 } as CallerContext)).toEqual({});
+    });
+
+    const read = async (flags: Flags) => {
+        signIn(7, flags);
+        const res = await handler(DETAIL, async () => ({ ReceiptView: { id: '1', uploadedByUserId: 7, state: 'rejected' }, ReceiptOutcomeNoticeView: notice }))(request(DETAIL), params);
+        expect(res.status).toBe(200);
+        return res.json();
+    };
+
+    it.each([
+        ['FINANCE', { isFinance: true }],
+        ['the Board', { isBoardMember: true }],
+    ] as [string, Flags][])('reaches %s on the wire beside the receipt', async (_who, flags) => {
+        expect(await read(flags)).toMatchObject({ ReceiptView: { id: '1', state: 'rejected' }, ReceiptOutcomeNoticeView: notice });
+    });
+
+    it('never reaches the uploader, even when the route hands the notice over', async () => {
+        const body = await read({ ageBand: 'adult', isActiveOrgMember: true });
+        expect(body).toMatchObject({ ReceiptView: { id: '1', state: 'rejected' } });
+        expect(body.ReceiptOutcomeNoticeView).not.toHaveProperty('failureReason');
     });
 });
 

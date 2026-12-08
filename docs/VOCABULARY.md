@@ -80,7 +80,7 @@ Program roles (all Treehouse Volunteers):
 
 - **Keyholder** (`isKeyholder`) — a **board-anointed policy role**: a Member who can open a Treehouse Facility; carries facility-rules/emergency responsibility. A standing role, not a presence status (attendance code merely reads it).
 - **Board Member** (`isBoardMember`) — a governance role; **distinct from the OrgMembership "Treehouse Member"** (a Board Member need not be a Treehouse Member). Not the bare-`member` this dictionary bans.
-- **Treehouse Account** — an internal org-domain (`@innovationtreehouse.org`) account; not a real Member Family. `isTreehouseAccount` *(rename pending from `isStaffAccount`; also `STAFF_ENTERED`)*.
+- **Treehouse Account** — an internal org-domain (`@innovationtreehouse.org`) account; not a real Member Family. `isTreehouseAccount` *(rename pending from `isStaffAccount`)*. `TrustedAdultOrigin.STAFF_ENTERED` is a kept known name with no writer: old rows may carry it, and nothing sets it.
 - **Admin** — ⚠️ **UNRESOLVED / do not rely on.** "admin" is a loose derived label (no `isAdmin` column) that means `isSysadmin` in some files and `isSysadmin || isBoardMember` in others. Security-sensitive; deferred to its own discussion (issue #1551).
 - **Review / Reviewer** — the BG-reviewer role, the membership review queue, and `BackgroundCheckAttestation.reviewer` are **one concept**, defined under [Background check](#background-check). Trusted-adult review keeps its own **review** + **decider** (`TrustedAdultReview.decidedBy`) — one board member's decision with recorded reasoning, not a two-of-N attestation. **Scholarship Review Team** (see Money) is a third, unrelated.
 
@@ -250,6 +250,7 @@ Both are non-household people attached to a household, and **may be the same per
 ### Membership application
 
 **`OrgMembershipProcess` = the membership "application"** — technically an intake process, called an **"application"** because it includes a background check (vendor **Averity**) and **can be rejected**. One `OrgMembershipProcess` = one cycle (`INITIAL` or `RENEWAL`); `INTAKE` is its first stage. An application is **closed**, never archived; **archive** is reserved for archiving a household.
+An application's membership year (`membershipYear`) is set when it opens and never changes; `appliesToYear` is the year its payment bought.
 
 ### Corporation (aspirational)
 

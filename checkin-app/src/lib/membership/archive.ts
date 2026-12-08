@@ -1,4 +1,4 @@
-import type { Prisma, OrgMembershipProcess } from "@/generated/prisma/client";
+import type { OrgMembershipProcess } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { ReviewError, applicantHousehold, reviewHouseholds, wrongPersonClosedAt } from "@/lib/membership/review";
@@ -9,7 +9,8 @@ import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { personActor, type AuditActor } from "@/lib/auditActor";
 import { type TxClient } from "@/lib/db-client";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
-import { liveMembershipYear, reopenYearRefusal } from "@/lib/programYear";
+import { applicationYear, liveMembershipYear, membershipYearEnded, membershipYearLabel, reopenYearRefusal } from "@/lib/programYear";
+import { orgToday } from "@/lib/appSettings";
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
 const settleModule = () => import("@/lib/membership/settleHouseholdBg");
@@ -123,19 +124,26 @@ export function countOpenApplications(tx: TxClient, orgMembershipId: number) {
     return tx.orgMembershipProcess.count({ where: { orgMembershipId, kind: { in: [...HOUSEHOLD_KINDS] }, ...openProcess.where } });
 }
 
+/** The reason on the audit row of each application a household close closes. */
+const HOUSEHOLD_CLOSE_REASON = {
+    deny: DENY_CLOSE_REASON,
+    archive: "household archived",
+    nextYearOpened: "next year's renewals opened",
+} as const;
+
 /**
- * Closes the open applications of a household the board is denying or archiving, so
- * nothing decided before carries across. A deny never refuses: it closes every unpaid
- * application and leaves a paid one open, to carry the refund owed; that one closes
- * once its refund is recorded. An archive refuses, rolling back the caller's
- * transaction, while one still has a payment recorded or sits at a step
- * `HOUSEHOLD_CLOSABLE_STATUSES` leaves out.
+ * Closes open applications of a household: every one when the board denies or archives
+ * it, so nothing decided before carries across, or an earlier year's renewals when the
+ * next year's renewals open. Only an unpaid application closes. A deny never refuses:
+ * it leaves a paid one open, to carry the refund owed; that one closes once its refund
+ * is recorded. An archive refuses, rolling back the caller's transaction, while one
+ * still has a payment recorded or sits at a step `HOUSEHOLD_CLOSABLE_STATUSES` leaves out.
  */
 export async function closeHouseholdApplications(
     tx: TxClient,
     open: Awaited<ReturnType<typeof lockOpenApplications>>,
     actor: AuditActor,
-    action: "deny" | "archive",
+    action: keyof typeof HOUSEHOLD_CLOSE_REASON,
 ) {
     if (action === "archive" && open.some((p) => p.paidAt)) {
         throw new ReviewError("wrong_phase", "This household has an application with a payment recorded. Refund it in Shopify and record the refund first, then archive the household.");
@@ -157,7 +165,7 @@ export async function closeHouseholdApplications(
                 tableName: "OrgMembershipProcess",
                 affectedEntityId: p.id,
                 oldData: { status: p.status },
-                newData: { status: "ARCHIVED", reason: action === "deny" ? DENY_CLOSE_REASON : "household archived" },
+                newData: { status: "ARCHIVED", reason: HOUSEHOLD_CLOSE_REASON[action] },
             },
         });
     }
@@ -170,13 +178,15 @@ export async function closeHouseholdApplications(
  * second joining application; a household application is reopened only within its
  * own membership year. Person-scoped kinds allow one open item per subject.
  */
-async function reopenRefusal(tx: Prisma.TransactionClient, process: OrgMembershipProcess, householdId: number | null, boundary: Date | null | undefined): Promise<string | null> {
-    const yearRefusal = reopenYearRefusal(process.kind, process.createdAt, boundary, new Date());
+async function reopenRefusal(tx: TxClient, process: OrgMembershipProcess, householdId: number | null, boundary: Date | null | undefined, today: Date): Promise<string | null> {
+    const yearRefusal = process.kind === "PERSON_AGREEMENT"
+        ? agreementYearRefusal(process.membershipYear, boundary, today)
+        : reopenYearRefusal(process.kind, applicationYear(process, boundary), boundary, today);
     if (yearRefusal) return yearRefusal;
 
     const membership = householdId == null ? null : await tx.orgMembership.findUnique({ where: { householdId }, select: { status: true } });
     if (membership?.status === "DENIED") return "This household has been denied membership. Restore the household before reopening its application.";
-    if (process.kind === "INITIAL" && membership?.status === "ACTIVE") return "This household is already an active member, so its joining application cannot be reopened.";
+    if (process.kind === "INITIAL" && membership?.status === "ACTIVE") return "This household is already an active Treehouse Member, so its joining application cannot be reopened.";
 
     const sibling = await tx.orgMembershipProcess.findFirst({
         where: {
@@ -194,12 +204,18 @@ async function reopenRefusal(tx: Prisma.TransactionClient, process: OrgMembershi
     return null;
 }
 
+/** Why an agreement for `year` can't be reopened, or null: its year has ended. */
+function agreementYearRefusal(year: number | null, boundary: Date | null | undefined, today: Date): string | null {
+    if (year == null || !boundary || !membershipYearEnded(year, boundary, today)) return null;
+    return `This agreement is for ${membershipYearLabel(year)}, which has ended, so it can't be reopened.`;
+}
+
 /**
  * Whether the household was denied when this application closed or at any point
  * since. Zoho gives no signing time, so a signature found at Reopen may have been
  * made during that denial.
  */
-async function deniedSinceClose(tx: Prisma.TransactionClient, processId: number, householdId: number): Promise<boolean> {
+async function deniedSinceClose(tx: TxClient, processId: number, householdId: number): Promise<boolean> {
     const close = await tx.auditLog.findFirst({
         where: { tableName: "OrgMembershipProcess", affectedEntityId: processId, newData: { path: ["status"], equals: "ARCHIVED" } },
         orderBy: { id: "desc" },
@@ -228,8 +244,9 @@ const FORGET_SIGNING_REQUEST = { zohoEnvelopeId: null, zohoActionId: null, zohoS
 /**
  * Board "Reopen": returns a closed application to the step it was closed from
  * (`archivedFromStatus`, captured by the close write). Refuses with the reason when
- * the household is DENIED, already has another open application, or the next
- * year's renewal window has opened since the application's own year, then picks up a
+ * the household is DENIED, already has another open application, the next
+ * year's renewal window has opened since the application's own year, or an
+ * agreement's year has ended, then picks up a
  * signature made while closed and re-runs the external advance so a gate met while
  * closed doesn't strand the application. When the household was denied since the
  * close, the unsigned signing request is forgotten in the reopen write instead, and
@@ -248,6 +265,7 @@ export async function unarchiveApplication(processId: number, actorId: number) {
         throw new ReviewError("wrong_phase", "Cannot determine the step this application was closed from.");
     }
     const householdId = await applicantHousehold(prisma, process);
+    const today = await orgToday();
 
     let reopened: { forgotRequest: boolean } | null;
     try {
@@ -259,7 +277,7 @@ export async function unarchiveApplication(processId: number, actorId: number) {
                 throw new ReviewError("wrong_phase", "The Board closed this check review as opened for the wrong person. Reopen it with a reason instead.");
             }
             const settings = await tx.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
-            const refusal = await reopenRefusal(tx, process, householdId, settings?.orgMembershipYearBoundary);
+            const refusal = await reopenRefusal(tx, process, householdId, settings?.orgMembershipYearBoundary, today);
             if (refusal) throw new ReviewError("wrong_phase", refusal);
             const forgotRequest = householdId != null && process.zohoEnvelopeId != null && process.contractSignedAt == null
                 && await deniedSinceClose(tx, processId, householdId);

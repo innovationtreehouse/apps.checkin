@@ -80,8 +80,7 @@ function rowsFailed(outcome: object): number {
  *
  * Then replays catalog events that local-inventory and workflow-mapping missed (a consumer that
  * threw during the catalog's post-commit call-out); local-inventory's step also merges stock for
- * pending provisionals the catalog has since resolved. Each step is isolated; counts only. A
- * provisional that could not be merged counts toward the top-level `failed`.
+ * pending provisionals the catalog has since resolved. Each step is isolated; counts only.
  *
  * Then pushes workflow-mapping receipts a crash left `applying` with no live push and no recorded
  * failure (sweepStuckApplying). Isolated the same way; counts only.
@@ -97,18 +96,19 @@ function rowsFailed(outcome: object): number {
  * Isolated the same way; counts only, "unbound" when no mailbox is set. A run
  * that could not read the mailbox counts toward the top-level `failed`, so the cron run records it.
  *
- * Then it retries the receipt outcome emails still owed (sweepOutcomeNotices). Isolated the same
- * way; counts only.
+ * Then it hands the receipt outcome emails never tried to the email outbox (sweepOutcomeNotices). Isolated the same
+ * way; counts only. A hand-over that fails leaves the notice stuck on the Problems list with Retry.
  *
  * Last, the receipt retention steps: held mail nobody acted on for 90 days is discarded
  * (discardUnclaimedHeldMail), and stored files past their retention date are deleted
  * (sweepExpiredFiles). Each isolated the same way; counts only.
  *
  * The Shopify reconcile and the sale sweep run isolated too. The top-level `failed`, which the cron
- * run records, counts every step or expense part that crashed, every row a step reports as failed
- * (reconcile orders, receipt sweeps, outcome emails, retention deletes), provisionals not reconciled, a
- * workflow-mapping catch-up that could not read the catalog's events, and a mailbox that could not
- * be read.
+ * run records, counts only what shows on no Problems item: every step or expense part that crashed,
+ * every row a step reports as failed (reconcile orders, receipt sweeps, retention deletes), a catalog
+ * catch-up that could not read the catalog's events, and a mailbox that could not be read. A catalog
+ * event, provisional, stuck apply or outcome email that failed is its library's Problems item, so it is
+ * not counted again here. Income's reconcile runs in one transaction, so it fails whole or not at all.
  */
 export const GET = withCron(async () => {
     const result = await isolated("shopify", "Shopify reconcile", runReconcile);
@@ -127,10 +127,10 @@ export const GET = withCron(async () => {
     const receiptRetention = await isolated("receipt retention", "receipt file retention", sweepExpiredFiles);
     const steps = [result, saleSweep, income, expense, programStock, inventoryEvents, workflowEvents, receivingApply, receipt, receiptStuck, receiptMail, receiptOutcomes, receiptHeldDiscard, receiptRetention];
     const expenseParts = "intake" in expense ? [expense.intake, expense.catalogEvents] : [];
+    const catalogCatchUps = [inventoryEvents, workflowEvents, ...("catalogEvents" in expense ? [expense.catalogEvents] : [])];
     const failed = [...steps, ...expenseParts].filter(crashed).length
-        + [result, receipt, receiptStuck, receiptOutcomes, receiptHeldDiscard, receiptRetention].reduce((sum, step) => sum + rowsFailed(step), 0)
-        + ("reconcileFailed" in inventoryEvents ? inventoryEvents.reconcileFailed : 0)
-        + ("unreadable" in workflowEvents && workflowEvents.unreadable ? 1 : 0)
+        + [result, receipt, receiptStuck, receiptHeldDiscard, receiptRetention].reduce((sum, step) => sum + rowsFailed(step), 0)
+        + catalogCatchUps.filter((step) => "unreadable" in step && step.unreadable).length
         + (receiptMail.status === "listing_failed" ? 1 : 0);
     const reconciled = "configured" in result ? result : { reconcile: result };
     return NextResponse.json({ success: true, ...reconciled, failed, saleSweep, income, expense, programStock, inventoryEvents, workflowEvents, receivingApply, receipt, receiptStuck, receiptMail, receiptOutcomes, receiptHeldDiscard, receiptRetention });

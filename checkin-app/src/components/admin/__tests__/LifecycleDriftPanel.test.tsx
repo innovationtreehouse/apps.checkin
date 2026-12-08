@@ -5,7 +5,7 @@ import { LifecycleDriftPanel } from "../LifecycleDriftPanel";
 beforeEach(() => resetRtl());
 
 const ROUTE = "/api/system-status/lifecycle";
-const violation = { model: "ProgramParticipant", key: "program 3 / person 9", status: "PENDING", invariant: "I1" };
+const violation = { model: "ProgramParticipant", key: "program 3 / person 9", status: "PENDING", invariant: "I1", acknowledgement: null };
 
 describe("LifecycleDriftPanel", () => {
   it("lists each off-diagram row with the scanned count", async () => {
@@ -16,6 +16,16 @@ describe("LifecycleDriftPanel", () => {
     expect(screen.getByText("I1")).toBeInTheDocument();
     expect(screen.getByText("program 3 / person 9")).toBeInTheDocument();
     expect(screen.getByText("status PENDING")).toBeInTheDocument();
+  });
+
+  it("keeps an acknowledged row, with who dismissed it and their note", async () => {
+    const acknowledged = { ...violation, key: "process 12", invariant: "intake-is-unpaid", acknowledgement: { by: "Pat Admin", at: "2026-12-01T15:00:00.000Z", note: "Known legacy row" } };
+    mockFetchJson({ [ROUTE]: { violations: [violation, acknowledged], scanned: 40 } });
+    renderWithProviders(<LifecycleDriftPanel />);
+
+    expect(await screen.findByText("process 12")).toBeInTheDocument();
+    expect(screen.getByText(/Acknowledged by Pat Admin on .*: Known legacy row/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Acknowledged by/)).toHaveLength(1);
   });
 
   it("reads clean when no row is off-diagram", async () => {

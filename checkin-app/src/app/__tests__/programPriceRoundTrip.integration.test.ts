@@ -25,6 +25,7 @@ jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
 jest.mock('@/lib/notifications', () => ({
+    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     sendNotification: jest.fn(),
 }));
 // Avoid hitting the real Shopify API; the route tolerates a null result.
@@ -139,7 +140,7 @@ describe('Program price round-trip (dollars -> cents) Integration Tests', () => 
                 method: 'PATCH',
                 body: JSON.stringify({ orgMemberPrice: '12.50', nonOrgMemberPrice: '99.99' }),
             });
-            const res = await PATCH(req as unknown as Request, { params: Promise.resolve({ id: String(program.id) }) });
+            const res = await PATCH(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(program.id) }) });
             expect(res.status).toBe(200);
 
             const persisted = await prisma.program.findUniqueOrThrow({ where: { id: program.id } });
@@ -159,7 +160,7 @@ describe('Program price round-trip (dollars -> cents) Integration Tests', () => 
                 method: 'PATCH',
                 body: JSON.stringify({ orgMemberPrice: '' }),
             });
-            const res = await PATCH(req as unknown as Request, { params: Promise.resolve({ id: String(program.id) }) });
+            const res = await PATCH(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(program.id) }) });
             expect(res.status).toBe(200);
 
             const persisted = await prisma.program.findUniqueOrThrow({ where: { id: program.id } });

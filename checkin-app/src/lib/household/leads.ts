@@ -10,21 +10,20 @@ import { hasKnownAge } from "@/lib/programAge";
 import { hasAdultLead } from "@/lib/household/adultLead";
 
 /**
- * Shared household-lead ownership check. Loads the person and
- * decides whether they may manage their household. `isLead` is the person's own
- * lead flag; `canManage` folds in the sysadmin override, matching every call
- * site's `!isLead && !isSysadmin` guard. Returns null when the user has no household. Callers own the error strings
- * (they differ per route), so this returns facts, not responses.
+ * Shared household-lead ownership check: the person's household and whether they
+ * lead it. A sysadmin who is not a lead gets `isLead: false`. Returns null when
+ * the user has no household. Callers own the error strings (they differ per route),
+ * so this returns facts, not responses.
  */
 export async function householdLeadship(
     userId: number,
-): Promise<{ householdId: number; isLead: boolean; canManage: boolean } | null> {
+): Promise<{ householdId: number; isLead: boolean } | null> {
     const user = await prisma.person.findUnique({
         where: { id: userId },
-        select: { householdId: true, isHouseholdLead: true, isSysadmin: true },
+        select: { householdId: true, isHouseholdLead: true },
     });
     if (!user?.householdId) return null;
-    return { householdId: user.householdId, isLead: user.isHouseholdLead, canManage: user.isHouseholdLead || user.isSysadmin };
+    return { householdId: user.householdId, isLead: user.isHouseholdLead };
 }
 
 /**
@@ -36,7 +35,7 @@ export async function leadHousehold(
 ): Promise<number | { error: string; status: number }> {
     const hh = await householdLeadship(userId);
     if (!hh) return { error: "You must create a household first.", status: 400 };
-    if (!hh.canManage) return { error: "Only household leads can manage emergency contacts.", status: 403 };
+    if (!hh.isLead) return { error: "Only household leads can manage emergency contacts.", status: 403 };
     return hh.householdId;
 }
 
@@ -147,7 +146,7 @@ export class HouseholdLeadDeniedError extends Error {
 async function addHouseholdLeadTx(
     tx: TxClient,
     householdId: number,
-    participantId: number,
+    personId: number,
     whileLocked?: (tx: TxClient) => Promise<void>,
     founding = false,
 ): Promise<{ created: boolean }> {
@@ -163,7 +162,7 @@ async function addHouseholdLeadTx(
     await whileLocked?.(tx);
 
     const person = await tx.person.findUnique({
-        where: { id: participantId },
+        where: { id: personId },
         select: { isHouseholdLead: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true },
     });
     // Invariant: isHouseholdLead means "lead of their OWN household". Flagging a
@@ -171,17 +170,17 @@ async function addHouseholdLeadTx(
     // flag them as lead of the wrong household and make the cap count
     // meaningless — reject instead.
     if (person && person.householdId !== householdId) {
-        throw new HouseholdLeadMismatchError(householdId, participantId);
+        throw new HouseholdLeadMismatchError(householdId, personId);
     }
     if (person?.isHouseholdLead) return { created: false };
     // Checked after the already-lead return: re-saving an existing lead promotes nobody.
-    if (denied) throw new HouseholdLeadDeniedError(householdId, participantId);
+    if (denied) throw new HouseholdLeadDeniedError(householdId, personId);
     // Youth exclusion (server-side; UI also filters).
     if (person && isYouth(person.dateOfBirth, await orgToday(new Date(), tx))) {
-        throw new HouseholdLeadYouthError(householdId, participantId);
+        throw new HouseholdLeadYouthError(householdId, personId);
     }
     if (person && !founding && !hasKnownAge(person)) {
-        throw new HouseholdLeadAgeUnknownError(householdId, participantId);
+        throw new HouseholdLeadAgeUnknownError(householdId, personId);
     }
 
     const count = await tx.person.count({ where: { ...householdLeadsWhere(householdId) } });
@@ -189,8 +188,8 @@ async function addHouseholdLeadTx(
         throw new HouseholdLeadLimitError(householdId);
     }
 
-    await tx.person.update({ where: { id: participantId }, data: { isHouseholdLead: true } });
-    await closePersonAgreementOnLead(tx, participantId);
+    await tx.person.update({ where: { id: personId }, data: { isHouseholdLead: true } });
+    await closePersonAgreementOnLead(tx, personId);
     return { created: true };
 }
 
@@ -220,10 +219,10 @@ async function addHouseholdLeadTx(
 export async function addHouseholdLead(
     db: DbClient,
     householdId: number,
-    participantId: number,
+    personId: number,
     whileLocked?: (tx: TxClient) => Promise<void>,
 ): Promise<{ created: boolean }> {
-    return withTx(db, (tx) => addHouseholdLeadTx(tx, householdId, participantId, whileLocked));
+    return withTx(db, (tx) => addHouseholdLeadTx(tx, householdId, personId, whileLocked));
 }
 
 /**
@@ -233,16 +232,62 @@ export async function addHouseholdLead(
 export async function addFoundingHouseholdLead(
     db: DbClient,
     householdId: number,
-    participantId: number,
+    personId: number,
 ): Promise<{ created: boolean }> {
-    return withTx(db, (tx) => addHouseholdLeadTx(tx, householdId, participantId, undefined, true));
+    return withTx(db, (tx) => addHouseholdLeadTx(tx, householdId, personId, undefined, true));
+}
+
+export const LEAD_WITH_EMAIL_REQUIRED = "This household needs at least one lead with an email on file. Add an email to another lead first.";
+
+/** Thrown when a change would leave a household that has a lead with an email with none. */
+export class HouseholdLeadEmailError extends Error {
+    readonly status = 409;
+    constructor() {
+        super(LEAD_WITH_EMAIL_REQUIRED);
+        this.name = "HouseholdLeadEmailError";
+    }
+}
+
+const hasEmail = (email: unknown): boolean => typeof email === "string" && email.trim() !== "";
+
+/**
+ * Whether changing `personId` to `after` leaves `householdId` with no lead who has an email,
+ * when it has one now. A household with none already is left alone: it is either grandfathered
+ * or a name-only household that never had an address. An archived household is left alone too. `after.email` undefined keeps the stored
+ * address; `after.isLead` false drops them as a lead. Call it under the household's lock.
+ */
+export async function leavesNoLeadWithEmail(
+    db: DbClient,
+    householdId: number,
+    personId: number,
+    after: { email?: unknown; isLead?: boolean },
+): Promise<boolean> {
+    const leads = await db.person.findMany({ where: { ...householdLeadsWhere(householdId), household: { archivedAt: null } }, select: { id: true, email: true } });
+    if (!leads.some((l) => hasEmail(l.email))) return false;
+    return !leads.some((l) => l.id !== personId
+        ? hasEmail(l.email)
+        : after.isLead !== false && hasEmail(after.email === undefined ? l.email : after.email));
+}
+
+export const GRANT_NEEDS_LEAD_EMAIL = "A lead of this household needs an email on file before membership can be granted. Add one first.";
+
+/** Whether any lead of the household has an email on file. */
+export async function hasLeadWithEmail(db: DbClient, householdId: number): Promise<boolean> {
+    const leads = await db.person.findMany({ where: householdLeadsWhere(householdId), select: { email: true } });
+    return leads.some((l) => hasEmail(l.email));
+}
+
+/** Throws {@link HouseholdLeadEmailError} when {@link leavesNoLeadWithEmail}. */
+export async function refuseLeavingNoLeadWithEmail(db: DbClient, householdId: number, personId: number, after: { email?: unknown; isLead?: boolean }): Promise<void> {
+    if (await leavesNoLeadWithEmail(db, householdId, personId, after)) throw new HouseholdLeadEmailError();
 }
 
 /** Result of a demote attempt. `not_lead`: wasn't a lead. `last_lead`: refused —
- *  removing them would leave the household with zero leads (a "broken" household). */
+ *  removing them would leave the household with zero leads (a "broken" household).
+ *  `last_lead_with_email`: refused — they are the household's only lead with an email. */
 export type RemoveLeadResult =
     | { removed: true }
-    | { removed: false; reason: "not_lead" | "last_lead" };
+    | { removed: false; reason: "not_lead" | "last_lead" | "last_lead_with_email" };
 
 /**
  * The count-then-clear core, the demote mirror of {@link addHouseholdLeadTx}. Takes
@@ -255,23 +300,24 @@ export type RemoveLeadResult =
 async function removeHouseholdLeadTx(
     tx: TxClient,
     householdId: number,
-    participantId: number,
+    personId: number,
 ): Promise<RemoveLeadResult> {
     await lockLiveHouseholds(tx, [householdId]);
 
     const person = await tx.person.findUnique({
-        where: { id: participantId },
+        where: { id: personId },
         select: { isHouseholdLead: true, householdId: true },
     });
     if (person && person.householdId !== householdId) {
-        throw new HouseholdLeadMismatchError(householdId, participantId);
+        throw new HouseholdLeadMismatchError(householdId, personId);
     }
     if (!person?.isHouseholdLead) return { removed: false, reason: "not_lead" };
 
     const count = await tx.person.count({ where: { ...householdLeadsWhere(householdId) } });
     if (count <= 1) return { removed: false, reason: "last_lead" };
+    if (await leavesNoLeadWithEmail(tx, householdId, personId, { isLead: false })) return { removed: false, reason: "last_lead_with_email" };
 
-    await tx.person.update({ where: { id: participantId }, data: { isHouseholdLead: false } });
+    await tx.person.update({ where: { id: personId }, data: { isHouseholdLead: false } });
     return { removed: true };
 }
 
@@ -286,7 +332,7 @@ async function removeHouseholdLeadTx(
 export async function removeHouseholdLead(
     db: DbClient,
     householdId: number,
-    participantId: number,
+    personId: number,
 ): Promise<RemoveLeadResult> {
-    return withTx(db, (tx) => removeHouseholdLeadTx(tx, householdId, participantId));
+    return withTx(db, (tx) => removeHouseholdLeadTx(tx, householdId, personId));
 }

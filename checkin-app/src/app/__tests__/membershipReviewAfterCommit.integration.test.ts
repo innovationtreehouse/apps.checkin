@@ -9,8 +9,10 @@
  */
 
 import { attest } from '@/lib/membership/review';
+import { notifyBoardCheckRejected, notifyBoardPaidReject } from '@/lib/membership/boardAlerts';
 import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 
 jest.mock('@/lib/email', () => ({
@@ -18,8 +20,8 @@ jest.mock('@/lib/email', () => ({
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
 }));
 jest.mock('@/lib/membership/boardAlerts', () => ({
-    notifyBoardPaidReject: jest.fn(),
-    notifyBoardCheckRejected: jest.fn(),
+    notifyBoardPaidReject: jest.fn().mockResolvedValue([]),
+    notifyBoardCheckRejected: jest.fn().mockResolvedValue([]),
 }));
 jest.mock('@/lib/membership/personBgTriggers', () => ({ openPersonBgForNewMember: jest.fn() }));
 
@@ -35,7 +37,7 @@ async function makeReviewer(label: string) {
 async function makeApplicant(data: { membership: 'NONE' | 'DENIED'; paid: boolean }) {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG} ${Math.random()}` } });
     const lead = await prisma.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: true } });
-    const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: data.membership } });
+    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: data.membership } });
     const now = new Date();
     const proc = await prisma.orgMembershipProcess.create({
         data: {
@@ -82,6 +84,8 @@ describe('after a clearance commits', () => {
     beforeEach(async () => {
         await wipe();
         jest.resetAllMocks();
+        jest.mocked(notifyBoardPaidReject).mockResolvedValue([]);
+        jest.mocked(notifyBoardCheckRejected).mockResolvedValue([]);
         revA = await makeReviewer('rev-a');
         revB = await makeReviewer('rev-b');
     });

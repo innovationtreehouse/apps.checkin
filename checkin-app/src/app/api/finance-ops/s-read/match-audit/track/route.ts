@@ -5,9 +5,11 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 import type { TxClient } from "@/lib/db-client";
 import * as mirror from "@/lib/shopifyRead/client";
 import { recordPaymentException, type PaymentExceptionNotice } from "@/lib/finance/reconcile/exceptions";
-import { notifyBoardPaymentException } from "@/lib/membership/boardAlerts";
+import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { isPaid } from "@/lib/finance/reconcile/orderStatus";
+import { explain } from "@/lib/finance/reconcile/reasons";
 
 /**
  * POST /api/finance-ops/s-read/match-audit/track — promote ONE match-audit gap
@@ -78,8 +80,11 @@ async function trackOrder(tx: TxClient, shopifyOrderId: string): Promise<Payment
         select: { programId: true },
     });
     if (claimedProc || claimedEnroll) throw new ApiResponseError(409, "Order has since been claimed by an activation");
-    return recordPaymentException(tx, "UNMATCHED_ORDER", { shopifyOrderId, reopen: true });
+    return recordPaymentException(tx, "UNMATCHED_ORDER", { shopifyOrderId, reopen: true, reason: await explain({ cause: "flagged_from_audit" }) });
 }
+
+const NO_PAYMENT_ON_RECORD = "Active with no store order and no Board-recorded payment on record.";
+const unverifiable = (orderId: string) => `The app records order ${orderId} as the payment, but the Shopify copy does not hold that order.`;
 
 async function trackMembership(tx: TxClient, processId: number): Promise<PaymentExceptionNotice | null> {
     const p = await tx.orgMembershipProcess.findUnique({
@@ -97,7 +102,7 @@ async function trackMembership(tx: TxClient, processId: number): Promise<Payment
         if ((await mirror.orderLegacyIdsPresent([p.shopifyOrderId])).has(p.shopifyOrderId)) {
             throw new ApiResponseError(409, "Membership is no longer a gap (its order is now in the mirror)");
         }
-        return recordPaymentException(tx, "PAYMENT_UNVERIFIABLE", { processId });
+        return recordPaymentException(tx, "PAYMENT_UNVERIFIABLE", { processId, reason: unverifiable(p.shopifyOrderId) });
     }
     if (p.manualPaymentById != null) throw new ApiResponseError(409, "Membership is no longer a gap (payment recorded manually since the audit)");
     // ponytail: for the null-order kinds the @@unique(kind, shopifyOrderId) index does
@@ -106,7 +111,7 @@ async function trackMembership(tx: TxClient, processId: number): Promise<Payment
     // recordPaymentException's app-level findFirst guards the real case (sequential
     // human clicks). Ceiling: a partial unique index with NULLS NOT DISTINCT would
     // close the race — deferred, it needs a migration and P3 ships none.
-    return recordPaymentException(tx, "ACTIVE_WITHOUT_PAYMENT", { processId });
+    return recordPaymentException(tx, "ACTIVE_WITHOUT_PAYMENT", { processId, reason: NO_PAYMENT_ON_RECORD });
 }
 
 async function trackEnrollment(tx: TxClient, programId: number, personId: number): Promise<PaymentExceptionNotice | null> {
@@ -122,7 +127,7 @@ async function trackEnrollment(tx: TxClient, programId: number, personId: number
         if ((await mirror.orderLegacyIdsPresent([e.shopifyOrderId])).has(e.shopifyOrderId)) {
             throw new ApiResponseError(409, "Enrollment is no longer a gap (its order is now in the mirror)");
         }
-        return recordPaymentException(tx, "PAYMENT_UNVERIFIABLE", { programId, personId });
+        return recordPaymentException(tx, "PAYMENT_UNVERIFIABLE", { programId, personId, reason: unverifiable(e.shopifyOrderId) });
     }
     if (e.wasOrgMemberAtApproval != null) throw new ApiResponseError(409, "Enrollment is no longer a gap (scholarship-approved since the audit)");
     // ponytail: for the null-order kinds the @@unique(kind, shopifyOrderId) index does
@@ -131,7 +136,7 @@ async function trackEnrollment(tx: TxClient, programId: number, personId: number
     // recordPaymentException's app-level findFirst guards the real case (sequential
     // human clicks). Ceiling: a partial unique index with NULLS NOT DISTINCT would
     // close the race — deferred, it needs a migration and P3 ships none.
-    return recordPaymentException(tx, "ACTIVE_WITHOUT_PAYMENT", { programId, personId });
+    return recordPaymentException(tx, "ACTIVE_WITHOUT_PAYMENT", { programId, personId, reason: NO_PAYMENT_ON_RECORD });
 }
 
 export const POST = handler(
@@ -161,15 +166,15 @@ export const POST = handler(
                 newData: body,
             });
         try {
-            let notice: PaymentExceptionNotice | null;
+            let emails: number[];
             try {
-                notice = await prisma.$transaction(async (tx) => {
+                emails = await prisma.$transaction(async (tx) => {
                     const raised =
                         body.kind === "order" ? await trackOrder(tx, body.shopifyOrderId)
                         : body.kind === "membership" ? await trackMembership(tx, body.processId)
                         : await trackEnrollment(tx, body.programId, body.personId);
                     await audit(tx);
-                    return raised;
+                    return raised ? enqueueBoardPaymentException(tx, raised.kind, raised.severity, raised.exceptionId) : [];
                 });
             } catch (error) {
                 if (body.kind !== "order" || !isPrismaError(error, "P2002")) throw error;
@@ -180,9 +185,9 @@ export const POST = handler(
                 });
                 if (!existing) throw error;
                 await prisma.$transaction(audit);
-                notice = null;
+                emails = [];
             }
-            if (notice) await notifyBoardPaymentException(notice.kind, notice.severity, notice.exceptionId);
+            await deliverOutbox(emails);
         } catch (error) {
             if (error instanceof ApiResponseError) throw error;
             logger.error("Failed to track match-audit gap:", error);

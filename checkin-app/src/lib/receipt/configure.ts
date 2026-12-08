@@ -8,7 +8,7 @@
  * and donations, joined here). Mail intake is bound only on a deployed
  * instance with both the token refresher and the mailbox configured; each mailed receipt is
  * acknowledged by email (mailReply.ts). A receipt finance rejects is emailed to its uploader and
- * the person reimbursed (purchaseOutcomeMail.ts).
+ * the person reimbursed (purchaseOutcomeMail.ts). Both go through the email outbox.
  */
 import type { JWT } from "next-auth/jwt";
 import { expenseOutcomes, reimbursementStatus, submitterConfirmations } from "@checkin/expense";
@@ -201,22 +201,21 @@ function receiptMailbox(): MailboxReader | undefined {
 
 const alerts: ReceiptAlerts = {
   async mailHoldCeilingReached({ unresolved, refused }) {
-    const { emailAlert } = await import("@/lib/emailRecipients");
-    await emailAlert("finance.receiptMailCeiling", {
+    const { postToList } = await import("@/lib/emailOutbox");
+    await postToList("finance", "finance.receiptMailCeiling", {
       unresolved: String(unresolved),
       refused: String(refused),
       actionLink: `${config.baseUrl()}/receipts/mail`,
     });
   },
   async mailAgingOut({ messages, oldestReceivedAt }) {
-    const { emailAlert } = await import("@/lib/emailRecipients");
-    const sent = await emailAlert("finance.receiptMailAgeing", {
+    const { postToList } = await import("@/lib/emailOutbox");
+    // Rejects only when the alert could not be written, which leaves the mail unstamped for the next run.
+    await postToList("finance", "finance.receiptMailAgeing", {
       messages: String(messages),
       since: oldestReceivedAt ? `, the oldest received ${oldestReceivedAt.toUTCString()}` : "",
       actionLink: `${config.baseUrl()}/receipts/mail`,
     });
-    // Throwing leaves the mail unstamped, so the next run alerts again.
-    if (!sent) throw new Error("Receipt mail ageing alert was not sent");
   },
 };
 
@@ -229,9 +228,9 @@ async function contactOf(personId: number): Promise<{ email: string; name: strin
 
 const replies: ReceiptReplies = {
   contactOf,
-  async send(ack) {
-    const { sendMailReply } = await import("@/lib/receipt/mailReply");
-    return sendMailReply(ack, process.env.RECEIPT_MAILBOX_ADDRESS);
+  async post(ack, idempotencyKey) {
+    const { postMailReply } = await import("@/lib/receipt/mailReply");
+    return postMailReply(ack, process.env.RECEIPT_MAILBOX_ADDRESS, idempotencyKey);
   },
 };
 
@@ -244,15 +243,21 @@ async function storedIdsOf(personId: number): Promise<number[]> {
 }
 
 const outcomeMail: OutcomeMail = {
-  async send(notice, to) {
-    const { sendPurchaseOutcome } = await import("@/lib/purchaseOutcomeMail");
-    return sendPurchaseOutcome(notice, to);
+  async post(notice, to, idempotencyKey) {
+    const { postPurchaseOutcome } = await import("@/lib/purchaseOutcomeMail");
+    return postPurchaseOutcome(notice, to, idempotencyKey);
   },
 };
 
 async function rememberMailAlias<T>(input: { actorId: number; personId: number; address: string; mailItemId: number }, assign: () => Promise<T>): Promise<T> {
   const aliases = await import("@/lib/receipt/mailAliases");
   return aliases.rememberMailAlias(input, assign);
+}
+
+/** The day `at` falls on in the org's display time zone, as the app writes a date. */
+async function orgDay(at: Date): Promise<string> {
+  const [{ formatDate }, { resolveDisplayTimezone }] = await Promise.all([import("@/lib/time"), import("@/lib/appSettings")]);
+  return formatDate(at, { timeZone: await resolveDisplayTimezone(), dateStyle: "medium" });
 }
 
 export function configureRuntime(): void {
@@ -264,11 +269,13 @@ export function configureRuntime(): void {
     people: { submitterByEmail, rememberMailAlias },
     personNames: { namesOf: personNames },
     problemDismissals: { withoutDismissed },
+    orgDates: { day: orgDay },
     reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: reimburseesWithoutAccount, addNonMemberAdult: addNonMemberReimbursee },
     alerts,
     mailbox: receiptMailbox(),
     // Matches the mail-raw/ lifecycle rule on each environment's receipt bucket: 90 days in prod, 30 in dev and staging.
     rawMailRetentionDays: config.isProd() && !config.isStaging() ? 90 : 30,
+    fiscalYearEndMonth: config.fiscalYearEndMonth(),
     replies,
     outcomeMail,
     reimbursementStatus,

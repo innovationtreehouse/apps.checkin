@@ -52,19 +52,48 @@ marketplace sales tax and advances are dropped.
 
 ## Load
 
-From inside the VPC, or through the RDS-Proxy tunnel, with the mirror's
-write credential (checkin's own grant on the mirror is SELECT-only):
+The load runs as s-read's own deployed task. Nobody connects to the mirror
+database.
 
-```bash
-node income-app/scripts/csv-to-fixtures.mjs <csvDir> fixtures.json
-```
+1. **Convert offline.** From the pinned Inventory checkout:
 
-```bash
-SHOPIFY_READ_DATABASE_URL=<mirror> STORE_ID=<store> CUTOVER_DATE=<cutover> INJECT_ALLOW=1 \
-  npm run inject -w s-read-function -- fixtures.json --historic --reason "<why>"
-```
+   ```bash
+   node income-app/scripts/csv-to-fixtures.mjs <csvDir> fixtures.json
+   ```
 
-Load dev first, then prod.
+2. **Upload** `fixtures.json` to the environment's private historic-load bucket,
+   the one the s-read task definition names in `HISTORIC_LOAD_BUCKET`:
+
+   ```bash
+   aws s3 cp fixtures.json s3://<historic-load-bucket>/<key>
+   ```
+
+3. **Run the sync task in `historic-load` mode**, with the key, reason and actor
+   as container overrides:
+
+   ```bash
+   aws ecs run-task \
+     --cluster s-read-<env> \
+     --task-definition s-read-<env>-sync \
+     --launch-type FARGATE \
+     --network-configuration "$S_READ_NETWORK_CONFIG" \
+     --overrides '{"containerOverrides":[{"name":"s-read-<env>-sync","environment":[
+       {"name":"SYNC_MODE","value":"historic-load"},
+       {"name":"HISTORIC_LOAD_KEY","value":"<key>"},
+       {"name":"HISTORIC_LOAD_REASON","value":"<why>"},
+       {"name":"HISTORIC_LOAD_ACTOR","value":"<who>"}]}]}'
+   ```
+
+   The task reads the object and injects it as a historic load, never a test
+   load, under the task's `CUTOVER_DATE`, inside one ADMIN `sync_run` carrying the
+   actor and reason. It refuses before writing anything if any of the four
+   settings is missing, or if any record is undated or dated on or after the
+   cutover. Its log line `historic load done` in `/ecs/s-read-<env>-sync` gives
+   the fixture count, the inserted count and the GID count.
+
+4. **Dev first.** The dev run is the dry run: check its counts against the
+   conversion's output before running prod.
+5. **Then prod**, with the same file.
 
 ## Effect on checkin's existing payment checks
 
@@ -87,4 +116,9 @@ Load dev first, then prod.
 - The `TXN_SUM_MISMATCH` rows from step 3 and the new `ORDER_NOT_IN_MIRROR`
   gaps are each either explained or cleared.
 
-Then delete this file.
+Then remove the one-time path, in one PR: the `historic-load` command in
+`s-read-function/src/cli.ts`, `runHistoricLoad` and `loadHistoricLoadEnv` in
+`s-read-function/src/inject.ts`, their tests, the `@aws-sdk/client-s3`
+dependency of `s-read-function` if nothing else uses it, and this file. The
+historic-load bucket and the task's `HISTORIC_LOAD_BUCKET` setting are removed in
+infra.

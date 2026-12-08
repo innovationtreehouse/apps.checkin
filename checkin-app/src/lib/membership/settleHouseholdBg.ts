@@ -4,23 +4,25 @@ import prisma from "@/lib/prisma";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import { personActor, recordAudit, systemActor } from "@/lib/auditActor";
 import { logBackendError } from "@/lib/logger";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { isOrderReversed } from "@/lib/finance/reconcile/exceptions";
 import { recordUnreportedReversalOnProcess } from "@/lib/finance/reconcile/liveOrder";
 import { notifyBoardPaidReject, notifyBoardSettleStuck } from "@/lib/membership/boardAlerts";
-import { checkValidForApplication, householdCheckStandings, householdCheckStarted, householdQualifies, jsonField, legacyHouseholdCheckStarted, reviewHoldsRejection } from "@/lib/membership/checkStanding";
+import { checkValidForApplication, householdCheckStandings, householdCheckStarted, householdQualifies, jsonField, reviewHoldsRejection } from "@/lib/membership/checkStanding";
 import { advanceExternalIfComplete } from "@/lib/membership/external";
-import { lockAndFindDeniedHousehold, setHouseholdStatus } from "@/lib/membership/householdStatus";
+import { HOUSEHOLD, lockAndFindDeniedHousehold, stampMemberSinceOnJoin } from "@/lib/membership/householdStatus";
+import { apply } from "@/lib/lifecycle/machine";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { lockProcessRows } from "@/lib/lockOrder";
 import { SETTLE_BLOCKABLE_STATUSES, fromWhere, openProcess, personBgOpen, type ProcessStatus } from "@/lib/membership/lifecycle";
 import {
     applyVolunteerFamilyStatus,
     blockedResetStatus,
+    clearanceEmails,
     notifyClearanceOutcome,
-    notifyPaymentOpenOnExistingCheck,
-    notifyReviewers,
     ReviewError,
     type ClearanceOutcome,
+    type PaymentOpenNotice,
 } from "@/lib/membership/review";
 import { refuseSelfGrant, type GrantSubject } from "@/lib/membership/selfGrantGuard";
 
@@ -35,11 +37,7 @@ import { refuseSelfGrant, type GrantSubject } from "@/lib/membership/selfGrantGu
  *   check is stamped cleared and it converges on payment; activating on a paid order
  *   resolves that order's open paid-while-blocked problems;
  * - a lead is cleared and only a review naming nobody holds the household → that
- *   review is closed as unneeded and the application clears;
- * - otherwise, the application carries the legacy household flag
- *   (`legacyHouseholdCheckStarted`), no lead is cleared or under review, nobody is
- *   disputed and no review is open for the household → a check review with no person
- *   is opened for it (`openRequestedReview`).
+ *   review is closed as unneeded and the application clears.
  *
  * A sent-back review keeps its person DISPUTED, which holds the clearance but does
  * not block: blocking on it would undo the resume a reset exists to give. A denied
@@ -56,33 +54,44 @@ export async function settleHouseholdBg(householdId: number, opts: SettleOptions
     const app = await prisma.orgMembershipProcess.findFirst({
         where: openApplicationOf(householdId),
         orderBy: { id: "desc" },
-        select: { id: true, status: true, appliesToYear: true, createdAt: true, bgSettleFailedAt: true },
+        select: { id: true, status: true, appliesToYear: true, membershipYear: true, createdAt: true, bgSettleFailedAt: true },
     });
     if (!app) return [];
     const failuresBefore = settleFailures;
     if (CONVERGES.includes(app.status)) await recordUnreportedReversalOnProcess(app.id);
     const threshold = await checkValidForApplication(app);
 
-    let result = await prisma.$transaction((tx) => settleInTx(tx, app.id, householdId, threshold, opts.trigger, false));
+    const paymentOpen: PaymentOpenNotice = opts.reviewJustCleared ? "membership.paymentOpen" : "membership.paymentOpenExistingCheck";
+    const settle = async (tx: TxClient, orderRead: boolean) => {
+        const settled = await settleInTx(tx, app.id, householdId, threshold, opts.trigger, orderRead);
+        return { ...settled, emails: await settleEmails(tx, app.id, settled, paymentOpen) };
+    };
+    let result = await prisma.$transaction((tx) => settle(tx, false));
     if (result.needsOrderRead) {
         // A lifted block on a paid application may converge in the same pass, so Shopify is asked first, outside the transaction.
         await recordUnreportedReversalOnProcess(app.id);
-        result = await prisma.$transaction((tx) => settleInTx(tx, app.id, householdId, threshold, opts.trigger, true));
+        result = await prisma.$transaction((tx) => settle(tx, true));
     }
 
-    if (result.steps.includes("opened")) await notifyReviewers();
-    if (result.steps.includes("paidReject")) await notifyBoardPaidReject(app.id);
+    await deliverOutbox(result.emails);
     // A stuck application may have been stamped before its advance failed, so its settle runs the advance again.
     if (result.advanceExternal || (app.bgSettleFailedAt && app.status === "PENDING_EXTERNAL_ACTION")) await advanceExternalIfComplete(app.id);
-    if (result.clearance) {
-        await notifyClearanceOutcome(result.clearance, opts.reviewJustCleared ? undefined : { paymentOpenNotice: notifyPaymentOpenOnExistingCheck });
-    }
+    if (result.clearance) await notifyClearanceOutcome(result.clearance);
     // A nested settle (a paid application's advance) records its own failure; that keeps the mark.
     if (app.bgSettleFailedAt && settleFailures === failuresBefore) await prisma.orgMembershipProcess.update({ where: { id: app.id }, data: { bgSettleFailedAt: null, bgSettleError: null } });
     return result.steps;
 }
 
 type SettleOptions = { reviewJustCleared?: boolean; trigger?: SettleTrigger };
+
+/** The emails a settle owes, written in its transaction: the Board's paid-reject and the clearance's own. */
+async function settleEmails(tx: TxClient, processId: number, settled: Settled, paymentOpen: PaymentOpenNotice): Promise<number[]> {
+    if (settled.needsOrderRead) return [];
+    const emails: number[] = [];
+    if (settled.steps.includes("paidReject")) emails.push(...await notifyBoardPaidReject(tx, processId));
+    if (settled.clearance) emails.push(...await clearanceEmails(tx, settled.clearance, paymentOpen));
+    return emails;
+}
 
 const openApplicationOf = (householdId: number) => ({ orgMembership: { householdId }, kind: { in: ["INITIAL" as const, "RENEWAL" as const] }, ...openProcess.where });
 
@@ -119,12 +128,15 @@ async function recordStuckSettle(householdId: number, error: unknown): Promise<v
     settleFailures++;
     const app = await prisma.orgMembershipProcess.findFirst({ where: openApplicationOf(householdId), orderBy: { id: "desc" }, select: { id: true } });
     if (!app) return;
-    const first = await prisma.orgMembershipProcess.updateMany({ where: { id: app.id, bgSettleFailedAt: null }, data: { bgSettleFailedAt: new Date(), bgSettleError: errorText(error) } });
-    if (first.count === 0) {
-        await prisma.orgMembershipProcess.update({ where: { id: app.id }, data: { bgSettleError: errorText(error) } });
-        return;
-    }
-    await notifyBoardSettleStuck(app.id);
+    const emails = await prisma.$transaction(async (tx) => {
+        const first = await tx.orgMembershipProcess.updateMany({ where: { id: app.id, bgSettleFailedAt: null }, data: { bgSettleFailedAt: new Date(), bgSettleError: errorText(error) } });
+        if (first.count === 0) {
+            await tx.orgMembershipProcess.update({ where: { id: app.id }, data: { bgSettleError: errorText(error) } });
+            return [];
+        }
+        return notifyBoardSettleStuck(tx, app.id);
+    });
+    await deliverOutbox(emails);
 }
 
 /** Open applications whose settle failed after its event, each named by its application id and timed by its first failure. */
@@ -176,21 +188,20 @@ export async function settleApplicationsAwaitingCheck(event = "a household backg
         select: { orgMembership: { select: { householdId: true } } },
     });
     const households = [...new Set(apps.flatMap((a) => (a.orgMembership ? [a.orgMembership.householdId] : [])))];
-    let opened = 0;
     let failed = 0;
     for (const householdId of households) {
         try {
-            if ((await settleHouseholdBg(householdId)).includes("opened")) opened++;
+            await settleHouseholdBg(householdId);
         } catch (error) {
             failed++;
             await settleFailed(householdId, event, error, {});
         }
     }
-    return { households: households.length, opened, failed };
+    return { households: households.length, opened: 0, failed };
 }
 
 /** "paidReject": the application blocked had been paid, and the Board is told so. */
-export type SettleStep = "denied" | "blocked" | "paidReject" | "resumed" | "cleared" | "opened";
+export type SettleStep = "denied" | "blocked" | "paidReject" | "resumed" | "cleared";
 
 /** What prompted a settle, recorded on its audit rows so a reader can see why the household moved. */
 export type SettleTrigger = { kind: "merge"; personMergeId: number };
@@ -216,7 +227,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     if (denied) return { steps: ["denied"] };
     const process = await tx.orgMembershipProcess.findUnique({
         where: { id: processId },
-        select: { id: true, kind: true, status: true, orgMembershipId: true, paidAt: true, bgConsentAt: true, bgClearedAt: true, contractSignedAt: true, shopifyOrderId: true },
+        select: { id: true, kind: true, status: true, orgMembershipId: true, paidAt: true, bgClearedAt: true, contractSignedAt: true, shopifyOrderId: true, createdAt: true },
     });
     if (!process?.orgMembershipId) return { steps: [] };
     const orgMembershipId = process.orgMembershipId;
@@ -235,7 +246,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
         if (unrecorded.length) await record({ status }, { action: BLOCK_REASON, blockingReviewIds: unrecorded });
         if (unrecorded.length || await tx.orgMembershipProcess.count({ where: { id: { in: recorded }, status: "BLOCKED" } })) return { steps };
         if (!orderRead && process.paidAt && process.shopifyOrderId) return { steps, needsOrderRead: true };
-        const to = resumeStatus(block.from, process, await householdCheckStarted(tx, householdId, process));
+        const to = resumeStatus(block.from, process, await householdCheckStarted(tx, householdId));
         const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, ...fromWhere("BLOCKED") }, data: { status: to, bgClearedAt: null, stageEnteredAt: new Date() } });
         if (!count) return { steps };
         await record({ status }, { status: to, action: "check review no longer rejected", blockingReviewIds: recorded });
@@ -257,14 +268,9 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     if (!householdQualifies(standings)) {
         const leadCleared = standings.members.some((m) => m.isHouseholdLead && m.standing === "CLEARED");
         const disputed = standings.members.some((m) => m.standing === "DISPUTED");
-        if (leadCleared && !disputed) {
-            // Only a review naming nobody holds it, and a cleared lead has made that review unneeded.
-            if (!(await closeUnneededRequestedReviews(tx, householdId, processId, trigger))) return { steps };
-        } else {
-            // A new review helps only a household with no cleared lead and no lead already under review; it cannot lift a dispute.
-            if (disputed || leadCleared || standings.members.some((m) => m.isHouseholdLead && m.standing === "PENDING")) return { steps };
-            return (await openRequestedReview(tx, { ...process, status }, householdId, trigger)) ? { steps: [...steps, "opened"] } : { steps };
-        }
+        if (!leadCleared || disputed) return { steps };
+        // Only a review naming nobody holds it, and a cleared lead has made that review unneeded.
+        if (!(await closeUnneededRequestedReviews(tx, householdId, processId, trigger))) return { steps };
     }
     const now = new Date();
 
@@ -298,7 +304,8 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     });
     if (!count) return { steps };
     if (to === "ACTIVE") {
-        await setHouseholdStatus(tx, orgMembershipId, { from: ["NONE", "REVOKED", "ACTIVE"], to: "ACTIVE", actor: ACTOR, reason: "background check settled on a paid application" });
+        const converged = await apply(tx, HOUSEHOLD, orgMembershipId, "converge", { actor: ACTOR, reason: "background check settled on a paid application" });
+        await stampMemberSinceOnJoin(tx, orgMembershipId, converged, process, ACTOR);
         if (process.shopifyOrderId) await resolvePaidWhileBlocked(tx, processId, process.shopifyOrderId);
         // A joining application's activation makes the household a member again, which takes back a "won't renew" note.
         if (process.kind === "INITIAL") await clearNotRenewingInTx(tx, orgMembershipId, ACTOR, `joining application #${processId} activated`);
@@ -373,10 +380,10 @@ export async function releaseDepartedRejection(processId: number, actorId: numbe
         if (denied) {
             throw new ReviewError("wrong_phase", "This household has been denied membership, so its application cannot be released.");
         }
-        const fresh = await tx.orgMembershipProcess.findUnique({ where: { id: processId }, select: { kind: true, status: true, paidAt: true, bgConsentAt: true, contractSignedAt: true } });
+        const fresh = await tx.orgMembershipProcess.findUnique({ where: { id: processId }, select: { kind: true, status: true, paidAt: true, contractSignedAt: true } });
         const now = fresh?.status === "BLOCKED" ? await departedRejections(tx, processId, householdId) : null;
         if (!fresh || !now) throw notReleasable();
-        const to = resumeStatus(now.from, fresh, await householdCheckStarted(tx, householdId, fresh));
+        const to = resumeStatus(now.from, fresh, await householdCheckStarted(tx, householdId));
         const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, ...fromWhere("BLOCKED") }, data: { status: to, bgClearedAt: null, stageEnteredAt: new Date() } });
         if (!count) throw notReleasable();
         await tx.auditLog.create({
@@ -467,41 +474,6 @@ async function closeUnneededRequestedReviews(tx: TxClient, householdId: number, 
         if (!count) return false;
         await audit(tx, id, householdId, { status: "PENDING_BG_REVIEW" }, withTrigger({ status: "ARCHIVED", action: "closed: a lead cleared without it", applicationId }, trigger));
     }
-    return true;
-}
-
-/**
- * Opens a check review with no person for the household, when the application
- * carries the legacy household flag, is waiting on its check and no open review
- * requested for the household names nobody or someone still in it. Runs under the
- * application's lock, so two settles never open two. The first reviewer names the
- * person.
- */
-async function openRequestedReview(tx: TxClient, app: { id: number; status: OrgMembershipProcessStatus; bgConsentAt: Date | null }, householdId: number, trigger?: SettleTrigger): Promise<boolean> {
-    if (!legacyHouseholdCheckStarted(app) || app.status === "BLOCKED") return false;
-    const open = await tx.orgMembershipProcess.count({
-        where: {
-            kind: "PERSON_BG",
-            requestedForHouseholdId: householdId,
-            ...personBgOpen.where,
-            OR: [{ subjectPersonId: null }, { subjectPerson: { householdId } }],
-        },
-    });
-    if (open) return false;
-    const now = new Date();
-    const review = await tx.orgMembershipProcess.create({
-        data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW", requestedForHouseholdId: householdId, bgConsentAt: now, stageEnteredAt: now },
-    });
-    await tx.auditLog.create({
-        data: {
-            ...ACTOR,
-            action: "CREATE",
-            tableName: "OrgMembershipProcess",
-            affectedEntityId: review.id,
-            secondaryAffectedEntity: householdId,
-            newData: withTrigger({ kind: "PERSON_BG", status: "PENDING_BG_REVIEW", requestedForHouseholdId: householdId, subjectPersonId: null, bgConsentAt: true, requestedByApplicationId: app.id }, trigger),
-        },
-    });
     return true;
 }
 

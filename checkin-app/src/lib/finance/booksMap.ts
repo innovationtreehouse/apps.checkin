@@ -6,6 +6,7 @@ import { savedQuickBooksAccounts } from "@/lib/finance/quickBooksLists";
 import { updateBudgetOwner } from "@/lib/finance/budgetOwners";
 import { BOOKS_MAP_ROLE_ACCOUNT_TYPES, BOOKS_MAP_ROLES, QUICKBOOKS_LIST_STALE, isBooksMapRole, staleListRefusal, isQuickBooksId, type BooksMap, type BooksMapRole, type QboAccount } from "@checkin/quickbooks";
 import { BOOKS_MAP_ROLE_LABELS } from "@/lib/finance/booksMapLabels";
+import { DEV_SEED_ACCOUNTS } from "@/lib/dev/linkNames";
 
 // The books map (docs/ops/quickbooks-go-live.md): bucket -> QuickBooks Class,
 // stored on BudgetOwner, and named role -> QuickBooks account, stored in
@@ -80,19 +81,11 @@ export async function setBooksMapAccount(actorId: number, role: string, body: Re
     });
 }
 
-// Stand-in accounts for CHECKIN_ENV=local; ids are digits, as the role form requires.
+// Stand-in accounts for CHECKIN_ENV=local: the dev seed's names, with digit ids as the role form
+// requires, and one inactive account so the inactive path can be tried locally.
 export const LOCAL_QUICKBOOKS_ACCOUNTS = [
-    { id: "8001", name: "Checking", accountType: "Bank", active: true },
-    { id: "8002", name: "Sales:Shop sales", accountType: "Income", active: true },
-    { id: "8003", name: "Donations:Benevity", accountType: "Income", active: true },
-    { id: "8004", name: "Merchant fees", accountType: "Expense", active: true },
-    { id: "8005", name: "Old savings", accountType: "Bank", active: false },
-    { id: "8006", name: "Shop supplies", accountType: "Expense", active: true },
-    { id: "8007", name: "Equipment repairs", accountType: "Other Expense", active: true },
-    { id: "8008", name: "Kit materials", accountType: "Cost of Goods Sold", active: true },
-    { id: "8009", name: "Equipment", accountType: "Fixed Asset", active: true },
-    { id: "8010", name: "Donations:In-kind", accountType: "Income", active: true },
-    { id: "8011", name: "In-kind clearing", accountType: "Other Current Asset", active: true },
+    ...DEV_SEED_ACCOUNTS.map((a, i) => ({ id: String(8001 + i), ...a, active: true })),
+    { id: "8900", name: "Old savings", accountType: "Bank", active: false },
 ];
 
 /** Every account in the app's QuickBooks list by its full name, inactive ones flagged, for the role picker and every account check. */

@@ -52,6 +52,9 @@ export function HouseholdRow({
   const ownHouseholdConflict = sharesHousehold(meHouseholdId, household.id);
   const ownHouseholdTitle = "You can't change your own household's membership — someone outside your household must.";
   const hasBrokenEmail = household.householdMembers?.some((p) => p.emailUndeliverableAt) ?? false;
+  // A current member household whose leads all lack an email: no household notice reaches it.
+  const leads = household.householdMembers?.filter((p) => p.isHouseholdLead) ?? [];
+  const noLeadWithEmail = hasActiveMembership && !lapsed && leads.length > 0 && !leads.some((p) => p.email?.trim());
   // Staff households aren't program families: block adding participants and
   // granting membership. Revoke stays allowed.
   const isStaffHousehold = household.householdMembers?.some((p) => isOrgAccount({ email: p.email })) ?? false;
@@ -78,9 +81,16 @@ export function HouseholdRow({
             {household.name || `Household #${household.id}`}
           </Text>
           {hasBrokenEmail && (
-            <Tooltip label="A member's email is undeliverable — update their address">
+            <Tooltip label="A household member's email is undeliverable — update their address">
               <Badge color="red" variant="filled" size="sm" style={{ cursor: "default" }}>
                 ✉ Broken email
+              </Badge>
+            </Tooltip>
+          )}
+          {noLeadWithEmail && (
+            <Tooltip label="No lead of this household has an email — add one to a lead">
+              <Badge color="orange" variant="filled" size="sm" style={{ cursor: "default" }}>
+                ✉ No lead with email
               </Badge>
             </Tooltip>
           )}
@@ -143,10 +153,10 @@ export function HouseholdRow({
             size="xs" fz={15}
             variant="light"
             disabled={isStaffHousehold}
-            title={isStaffHousehold ? "Staff households can't add participants." : undefined}
-            onClick={() => navigate(`/membership-ops/participants/new?householdId=${household.id}`)}
+            title={isStaffHousehold ? "Staff households can't add people." : undefined}
+            onClick={() => navigate(`/membership-ops/people/new?householdId=${household.id}`)}
           >
-            + Add Participant
+            + Add Person
           </Button>
         </Group>
         <Group gap="xs" wrap="nowrap">
@@ -185,7 +195,7 @@ export function HouseholdRow({
                       ? ownHouseholdTitle
                       : inProgressRefusal ?? undefined
                 }
-                onClick={() => onOpenGrant(household.id, { effect: inProgressEffect, year: yearInProgress })}
+                onClick={() => onOpenGrant(household.id, { effect: inProgressEffect, year: yearInProgress, appliedFor: household.awaitingPaymentYear })}
               >
                 {EFFECT_VERB[inProgressEffect]} {yearInProgress.label}
               </Button>}
@@ -210,7 +220,7 @@ export function HouseholdRow({
             variant="light"
             disabled={settledForComingYear}
             title={settledForComingYear ? "This household is already set for this year." : undefined}
-            onClick={() => onOpenGrant(household.id, { effect: "grant", year: comingYear })}
+            onClick={() => onOpenGrant(household.id, { effect: "grant", year: comingYear, appliedFor: household.awaitingPaymentYear })}
           >
             {settledForComingYear ? "Granted" : "Grant"} {comingYear.label}
           </Button>

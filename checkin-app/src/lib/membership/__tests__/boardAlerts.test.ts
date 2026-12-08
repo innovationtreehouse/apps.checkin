@@ -1,28 +1,53 @@
 /**
  * @jest-environment node
  */
-import prisma from '@/lib/prisma';
-import { emailList } from '@/lib/emailRecipients';
-import { logger } from '@/lib/logger';
-import { notifyBoardCheckRejected, notifyBoardOfYouthLeads } from '@/lib/membership/boardAlerts';
+import { enqueueToList } from '@/lib/emailOutbox';
+import type { DbClient } from '@/lib/db-client';
+import {
+    enqueueBoardPaymentException,
+    notifyBoardCheckRejected,
+    notifyBoardOfYouthLeads,
+    notifyBoardPaidReject,
+    notifyBoardSettleStuck,
+} from '@/lib/membership/boardAlerts';
 
-jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { orgMembershipProcess: { findUnique: jest.fn() }, person: { findMany: jest.fn() } } }));
-jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn().mockResolvedValue(true) }));
-jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
+jest.mock('@/lib/prisma', () => ({ __esModule: true, default: {} }));
+jest.mock('@/lib/emailOutbox', () => ({ enqueueToList: jest.fn(), emailListDecision: jest.fn() }));
 
-const findReview = prisma.orgMembershipProcess.findUnique as jest.Mock;
-const findPeople = prisma.person.findMany as jest.Mock;
-const email = jest.mocked(emailList);
+const findReview = jest.fn();
+const findPeople = jest.fn();
+const tx = { orgMembershipProcess: { findUnique: findReview }, person: { findMany: findPeople } } as unknown as DbClient;
+const enqueue = jest.mocked(enqueueToList);
 const yearsAgo = (n: number) => new Date(Date.UTC(new Date().getUTCFullYear() - n, 0, 1));
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+    jest.clearAllMocks();
+    let id = 100;
+    enqueue.mockImplementation(async () => id++);
+});
+
+describe('the Board alerts write through the transaction they are given', () => {
+    it('writes the paid-reject and stuck-settle emails and returns their ids', async () => {
+        await expect(notifyBoardPaidReject(tx, 318)).resolves.toEqual([100]);
+        await expect(notifyBoardSettleStuck(tx, 319)).resolves.toEqual([101]);
+        expect(enqueue).toHaveBeenNthCalledWith(1, tx, 'board', 'board.paidReject', { processId: '318', actionLink: expect.stringMatching(/\/membership-ops\/applications$/) });
+        expect(enqueue).toHaveBeenNthCalledWith(2, tx, 'board', 'board.bgSettleStuck', { processId: '319', actionLink: expect.stringMatching(/\/system-status\/health$/) });
+    });
+
+    it('writes a critical payment problem and nothing for a warning', async () => {
+        await expect(enqueueBoardPaymentException(tx, 'DENIED_HOUSEHOLD_ACTIVITY', 'CRITICAL', 12)).resolves.toEqual([100]);
+        await expect(enqueueBoardPaymentException(tx, 'REFUND', 'WARN', 13)).resolves.toEqual([]);
+        expect(enqueue).toHaveBeenCalledTimes(1);
+        expect(enqueue).toHaveBeenCalledWith(tx, 'board', 'board.paymentException', expect.objectContaining({ kind: 'DENIED_HOUSEHOLD_ACTIVITY', exceptionId: '12' }));
+    });
+});
 
 describe('notifyBoardCheckRejected', () => {
-    it('emails the Board naming the person, their household and the review', async () => {
+    it('writes the email naming the person, their household and the review', async () => {
         findReview.mockResolvedValue({ subjectPerson: { name: 'Alex Rivera', household: { name: 'Rivera' } } });
-        await notifyBoardCheckRejected(41);
+        await expect(notifyBoardCheckRejected(tx, 41)).resolves.toEqual([100]);
         expect(findReview).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 41 } }));
-        expect(email).toHaveBeenCalledWith('board', 'board.checkRejected', {
+        expect(enqueue).toHaveBeenCalledWith(tx, 'board', 'board.checkRejected', {
             personName: 'Alex Rivera',
             householdName: 'Rivera',
             reviewId: '41',
@@ -30,48 +55,34 @@ describe('notifyBoardCheckRejected', () => {
         });
     });
 
-    it('sends nothing and does not throw when the review cannot be read', async () => {
-        findReview.mockRejectedValue(new Error('db down'));
-        await expect(notifyBoardCheckRejected(42)).resolves.toBeUndefined();
-        expect(email).not.toHaveBeenCalled();
-        expect(logger.error).toHaveBeenCalledWith(expect.any(String), { reviewId: 42 }, expect.any(Error));
-    });
-
-    it('sends nothing for a review that names nobody', async () => {
+    it('writes nothing for a review that names nobody', async () => {
         findReview.mockResolvedValue({ subjectPerson: null });
-        await notifyBoardCheckRejected(43);
-        expect(email).not.toHaveBeenCalled();
+        await expect(notifyBoardCheckRejected(tx, 43)).resolves.toEqual([]);
+        expect(enqueue).not.toHaveBeenCalled();
     });
 });
 
 describe('notifyBoardOfYouthLeads', () => {
-    it('emails the Board about a lead whose saved date shows them under 18', async () => {
+    it('writes the email about a lead whose saved date shows them under 18', async () => {
         findPeople.mockResolvedValue([{ name: 'Sam Lee', dateOfBirth: yearsAgo(15), household: { id: 9, name: 'Lee' } }]);
-        await notifyBoardOfYouthLeads([{ id: 7, dateOfBirth: null }]);
+        await expect(notifyBoardOfYouthLeads(tx, [{ id: 7, dateOfBirth: null }])).resolves.toEqual([100]);
         expect(findPeople.mock.calls[0][0].where).toStrictEqual({ id: { in: [7] }, isHouseholdLead: true });
-        expect(email).toHaveBeenCalledWith('board', 'board.youthHouseholdLead', {
+        expect(enqueue).toHaveBeenCalledWith(tx, 'board', 'board.youthHouseholdLead', {
             personName: 'Sam Lee',
             householdName: 'Lee',
             actionLink: expect.stringMatching(/\/membership-ops\/households\/9$/),
         });
     });
 
-    it('sends nothing for a lead who was already under 18 before the save', async () => {
-        await notifyBoardOfYouthLeads([{ id: 7, dateOfBirth: yearsAgo(15) }]);
+    it('writes nothing for a lead who was already under 18 before the save', async () => {
+        await expect(notifyBoardOfYouthLeads(tx, [{ id: 7, dateOfBirth: yearsAgo(15) }])).resolves.toEqual([]);
         expect(findPeople).not.toHaveBeenCalled();
-        expect(email).not.toHaveBeenCalled();
+        expect(enqueue).not.toHaveBeenCalled();
     });
 
-    it('sends nothing when the saved date shows an adult', async () => {
+    it('writes nothing when the saved date shows an adult', async () => {
         findPeople.mockResolvedValue([{ name: 'Sam Lee', dateOfBirth: yearsAgo(30), household: { id: 9, name: 'Lee' } }]);
-        await notifyBoardOfYouthLeads([{ id: 7, dateOfBirth: null }]);
-        expect(email).not.toHaveBeenCalled();
-    });
-
-    it('sends nothing and does not throw when the leads cannot be read', async () => {
-        findPeople.mockRejectedValue(new Error('db down'));
-        await expect(notifyBoardOfYouthLeads([{ id: 7, dateOfBirth: null }])).resolves.toBeUndefined();
-        expect(email).not.toHaveBeenCalled();
-        expect(logger.error).toHaveBeenCalledWith(expect.any(String), { ids: [7] }, expect.any(Error));
+        await expect(notifyBoardOfYouthLeads(tx, [{ id: 7, dateOfBirth: null }])).resolves.toEqual([]);
+        expect(enqueue).not.toHaveBeenCalled();
     });
 });

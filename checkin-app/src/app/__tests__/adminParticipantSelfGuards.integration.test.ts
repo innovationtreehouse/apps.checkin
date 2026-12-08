@@ -8,11 +8,12 @@
  * their own household or a DENIED one through the privileged path.
  */
 
-import { PUT as PARTICIPANT_PUT } from '@/app/api/membership-ops/participants/[id]/route';
-import { POST as PARTICIPANT_POST } from '@/app/api/membership-ops/participants/route';
+import { PUT as PARTICIPANT_PUT } from '@/app/api/membership-ops/people/[id]/route';
+import { POST as PARTICIPANT_POST } from '@/app/api/membership-ops/people/route';
 import { POST as LEAD_POST } from '@/app/api/household/lead/route';
 import { PATCH as MEMBER_PATCH } from '@/app/api/household/member/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { saveIntake } from '@/lib/membership/intake';
@@ -52,9 +53,9 @@ describe('admin participant routes keep the own-household and denied rules', () 
 
     beforeAll(async () => {
         await wipe();
-        const own = await prisma.household.create({ data: { name: `Own ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
-        const other = await prisma.household.create({ data: { name: `Other ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
-        const denied = await prisma.household.create({ data: { name: `Denied ${TAG}`, orgMembership: { create: { status: 'DENIED' } } } });
+        const own = await fixtureClient.household.create({ data: { name: `Own ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
+        const other = await fixtureClient.household.create({ data: { name: `Other ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
+        const denied = await fixtureClient.household.create({ data: { name: `Denied ${TAG}`, orgMembership: { create: { status: 'DENIED' } } } });
         const sysadminHh = await prisma.household.create({ data: { name: `Sysadmin ${TAG}` } });
         ownHouseholdId = own.id;
         otherHouseholdId = other.id;
@@ -149,7 +150,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
     describe('household member PATCH lead promotion', () => {
         it('refuses a sysadmin who does not lead their household', async () => {
             actAs(boardId, { isSysadmin: true, isBoardMember: true });
-            const res = await MEMBER_PATCH(jsonReq('PATCH', { participantId: spouseId, isLead: true }));
+            const res = await MEMBER_PATCH(jsonReq('PATCH', { personId: spouseId, isLead: true }));
             expect(res.status).toBe(403);
             expect((await prisma.person.findUnique({ where: { id: spouseId } }))?.isHouseholdLead).toBe(false);
         });
@@ -157,7 +158,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
         it('saves the edit but makes nobody a lead of a DENIED household', async () => {
             const lead = await prisma.person.create({ data: { email: `denied-lead-${TAG}@example.com`, name: 'Denied Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: deniedHouseholdId } });
             actAs(lead.id, {});
-            const res = await MEMBER_PATCH(jsonReq('PATCH', { participantId: deniedMemberId, isLead: true, name: 'Denied Renamed' }));
+            const res = await MEMBER_PATCH(jsonReq('PATCH', { personId: deniedMemberId, isLead: true, name: 'Denied Renamed' }));
             expect(res.status).toBe(200);
             expect((await res.json()).leadRejection).toMatch(/denied membership/);
             const member = await prisma.person.findUnique({ where: { id: deniedMemberId } });
@@ -168,7 +169,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
 
     describe('intake save', () => {
         it('a DENIED household re-saving its standing second guardian gets no rejection and no board alert', async () => {
-            const household = await prisma.household.create({ data: { name: `Denied intake ${TAG}`, orgMembership: { create: { status: 'DENIED' } } } });
+            const household = await fixtureClient.household.create({ data: { name: `Denied intake ${TAG}`, orgMembership: { create: { status: 'DENIED' } } } });
             const first = await prisma.person.create({ data: { email: `intake-first-${TAG}@example.com`, name: 'First Guardian', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id } });
             const second = await prisma.person.create({ data: { email: `intake-second-${TAG}@example.com`, name: 'Second Guardian', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id } });
 
@@ -182,7 +183,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
     describe('household lead POST', () => {
         it('refuses a board member making themself a lead', async () => {
             actAs(boardId, { isSysadmin: true, isBoardMember: true });
-            const res = await LEAD_POST(jsonReq('POST', { participantId: boardId }));
+            const res = await LEAD_POST(jsonReq('POST', { personId: boardId }));
             expect(res.status).toBe(403);
             expect((await prisma.person.findUnique({ where: { id: boardId } }))?.isHouseholdLead).toBe(false);
             expect(await lastRefusal(boardId)).toEqual(expect.objectContaining({ reason: 'own_household', attempted: { isHouseholdLead: true } }));
@@ -190,7 +191,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
 
         it('refuses promoting a lead in a DENIED household', async () => {
             actAs(sysadminId, { isSysadmin: true });
-            const res = await LEAD_POST(jsonReq('POST', { participantId: deniedMemberId }));
+            const res = await LEAD_POST(jsonReq('POST', { personId: deniedMemberId }));
             expect(res.status).toBe(409);
             expect((await prisma.person.findUnique({ where: { id: deniedMemberId } }))?.isHouseholdLead).toBe(false);
         });
@@ -199,15 +200,15 @@ describe('admin participant routes keep the own-household and denied rules', () 
             const lead = await prisma.person.create({ data: { email: `standing-lead-${TAG}@example.com`, name: 'Standing Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: deniedHouseholdId } });
             const alertsBefore = await prisma.paymentException.count({ where: { kind: 'DENIED_HOUSEHOLD_ACTIVITY', personId: lead.id } });
             actAs(sysadminId, { isSysadmin: true });
-            const res = await LEAD_POST(jsonReq('POST', { participantId: lead.id }));
+            const res = await LEAD_POST(jsonReq('POST', { personId: lead.id }));
             expect(res.status).toBe(200);
-            expect((await res.json()).message).toBe('Member is already a lead');
+            expect((await res.json()).message).toBe('This household member is already a lead');
             expect(await prisma.paymentException.count({ where: { kind: 'DENIED_HOUSEHOLD_ACTIVITY', personId: lead.id } })).toBe(alertsBefore);
         });
 
         it('promotes a lead in another household', async () => {
             actAs(sysadminId, { isSysadmin: true });
-            const res = await LEAD_POST(jsonReq('POST', { participantId: outsiderId }));
+            const res = await LEAD_POST(jsonReq('POST', { personId: outsiderId }));
             expect(res.status).toBe(200);
             expect((await prisma.person.findUnique({ where: { id: outsiderId } }))?.isHouseholdLead).toBe(true);
         });
@@ -215,7 +216,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
         it('lets a lead promote within their own household', async () => {
             await prisma.person.update({ where: { id: spouseId }, data: { isHouseholdLead: true } });
             actAs(spouseId, {});
-            const res = await LEAD_POST(jsonReq('POST', { participantId: boardId }));
+            const res = await LEAD_POST(jsonReq('POST', { personId: boardId }));
             expect(res.status).toBe(200);
             expect((await prisma.person.findUnique({ where: { id: boardId } }))?.isHouseholdLead).toBe(true);
         });

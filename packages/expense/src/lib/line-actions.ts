@@ -34,7 +34,7 @@ export interface LineActionsInput {
   caller: LineActionsCaller;
   expense: LineActionsExpense;
   /** The line's bucket approval row; null when the line has none. */
-  approval: { status: string; ownerId: number | null; bucketFinal?: boolean } | null;
+  approval: { status: string; budgetOwnerId: number | null; bucketFinal?: boolean } | null;
   facts: SignoffFacts;
   filled: FilledSeat[];
   /** The line's unfilled seats, then the Board's approval when the expense needs it. */
@@ -92,7 +92,7 @@ function callerActs(input: LineActionsInput): LineAction[] {
       add("assign-bucket");
       if (!conflicted) add("reject-exception", { noteRequired: true });
     }
-    if (caller.isFinance && expense.state === "assign_ownership" && approval.ownerId === null) add("assign-bucket");
+    if (caller.isFinance && expense.state === "assign_ownership" && approval.budgetOwnerId === null) add("assign-bucket");
     else if (caller.isFinance && movable(input)) add("assign-bucket");
   }
 

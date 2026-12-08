@@ -1,10 +1,10 @@
 import { httpError, parseId, readJson } from "@checkin/component-kit";
 
-/** A body's participantId: a JSON number that is a positive int4. */
-export function parseParticipantId(raw: unknown): number {
-    if (raw === undefined || raw === null) throw httpError(400, "participantId is required");
-    if (typeof raw !== "number") throw httpError(400, "Invalid participantId");
-    return parseId(String(raw), "participantId");
+/** A body's personId: a JSON number that is a positive int4. */
+export function parsePersonId(raw: unknown): number {
+    if (raw === undefined || raw === null) throw httpError(400, "personId is required");
+    if (typeof raw !== "number") throw httpError(400, "Invalid personId");
+    return parseId(String(raw), "personId");
 }
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {

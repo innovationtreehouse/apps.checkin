@@ -2,11 +2,13 @@
  * @jest-environment node
  *
  * A repeat membership payment-plan request with a new kind corrects the stored kind
- * and re-notifies the review team; any other repeat changes nothing.
+ * and re-notifies the review team; any other repeat changes nothing. Each email is written in
+ * the transaction that records the request and sent after it commits.
  */
 import type { NextRequest } from "next/server";
 import prisma from "@/lib/prisma";
-import { notifyReviewTeam, sendScholarshipAck } from "@/lib/scholarshipEmails";
+import { enqueueReviewTeam, enqueueScholarshipAck } from "@/lib/scholarshipEmails";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { POST } from "../route";
 
 jest.mock("@/lib/auth", () => ({
@@ -19,11 +21,14 @@ jest.mock("@/lib/prisma", () => ({
         person: { findUnique: jest.fn(async () => ({ householdId: 5, isHouseholdLead: true })) },
         orgMembershipProcess: { findUnique: jest.fn(), updateMany: jest.fn() },
         boardSettings: { findUnique: jest.fn() },
+        $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(jest.requireMock("@/lib/prisma").default)),
     },
 }));
 jest.mock("@/lib/scholarshipEmails", () => ({
-    resolveScholarshipRecipients: jest.fn().mockResolvedValue([]), notifyReviewTeam: jest.fn(), sendScholarshipAck: jest.fn(),
+    resolveScholarshipRecipients: jest.fn().mockResolvedValue([]), enqueueReviewTeam: jest.fn().mockResolvedValue([]), enqueueScholarshipAck: jest.fn().mockResolvedValue([]),
 }));
+
+jest.mock("@/lib/emailOutbox", () => ({ ...jest.requireActual("@/lib/emailOutbox"), deliverOutbox: jest.fn() }));
 
 const requested = (scholarshipRequestKind: string | null) => ({
     id: 7, status: "PENDING_PAYMENT", isPaymentPlanRequested: true, scholarshipRequestKind,
@@ -58,10 +63,10 @@ it.each([
     expect(where).toMatchObject({ id: 7, status: "PENDING_PAYMENT", isPaymentPlanRequested: true, scholarshipRequestKind: stored });
     expect(data).toEqual({ scholarshipRequestKind: "SCHOLARSHIP" });
 
-    expect(notifyReviewTeam).toHaveBeenCalledTimes(1);
-    expect(jest.mocked(notifyReviewTeam).mock.calls[0][0]).toBe("scholarship.membershipReview");
-    expect(jest.mocked(notifyReviewTeam).mock.calls[0][1]).toMatchObject({ householdId: "5", requestKind: "Scholarship" });
-    expect(sendScholarshipAck).not.toHaveBeenCalled();
+    expect(enqueueReviewTeam).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(enqueueReviewTeam).mock.calls[0][1]).toBe("scholarship.membershipReview");
+    expect(jest.mocked(enqueueReviewTeam).mock.calls[0][2]).toMatchObject({ householdId: "5", requestKind: "Scholarship" });
+    expect(enqueueScholarshipAck).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -75,8 +80,8 @@ it.each([
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ success: true });
     expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
-    expect(notifyReviewTeam).not.toHaveBeenCalled();
-    expect(sendScholarshipAck).not.toHaveBeenCalled();
+    expect(enqueueReviewTeam).not.toHaveBeenCalled();
+    expect(enqueueScholarshipAck).not.toHaveBeenCalled();
 });
 
 it("the losing half of two concurrent corrections sends nothing", async () => {
@@ -91,6 +96,45 @@ it("the losing half of two concurrent corrections sends nothing", async () => {
     const { where, data } = jest.mocked(prisma.orgMembershipProcess.updateMany).mock.calls[0][0];
     expect(where).toMatchObject({ id: 7, status: "PENDING_PAYMENT", isPaymentPlanRequested: true, scholarshipRequestKind: "PAYMENT_PLAN" });
     expect(data).toEqual({ scholarshipRequestKind: "UNSURE" });
-    expect(notifyReviewTeam).not.toHaveBeenCalled();
-    expect(sendScholarshipAck).not.toHaveBeenCalled();
+    expect(enqueueReviewTeam).not.toHaveBeenCalled();
+    expect(enqueueScholarshipAck).not.toHaveBeenCalled();
+});
+
+describe("the request's emails go through the outbox", () => {
+    const fresh = { ...requested(null), isPaymentPlanRequested: false };
+
+    it("a correction writes the review-team email in its transaction and sends it after the commit", async () => {
+        jest.mocked(prisma.orgMembershipProcess.findUnique).mockResolvedValue(requested("PAYMENT_PLAN") as never);
+        jest.mocked(enqueueReviewTeam).mockResolvedValueOnce([9]);
+
+        expect((await post({ kind: "SCHOLARSHIP" })).status).toBe(200);
+
+        expect(jest.mocked(enqueueReviewTeam).mock.calls[0][0]).toBe(prisma);
+        expect(deliverOutbox).toHaveBeenCalledWith([9]);
+        expect(jest.mocked(deliverOutbox).mock.invocationCallOrder[0]).toBeGreaterThan(jest.mocked(prisma.$transaction).mock.invocationCallOrder[0]);
+    });
+
+    it("a fresh request writes the review-team email and the acknowledgement with the flip", async () => {
+        jest.mocked(prisma.orgMembershipProcess.findUnique).mockResolvedValue(fresh as never);
+        jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue(null);
+        jest.mocked(enqueueReviewTeam).mockResolvedValueOnce([9]);
+        jest.mocked(enqueueScholarshipAck).mockResolvedValueOnce([10, 11]);
+
+        expect((await post({ kind: "SCHOLARSHIP" })).status).toBe(200);
+
+        expect(jest.mocked(enqueueScholarshipAck).mock.calls[0].slice(0, 3)).toEqual([prisma, [], "scholarship.ackMembership"]);
+        expect(deliverOutbox).toHaveBeenCalledWith([9, 10, 11]);
+    });
+
+    it("sends nothing when the request's transaction rolls back", async () => {
+        jest.mocked(prisma.orgMembershipProcess.findUnique).mockResolvedValue(fresh as never);
+        jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue(null);
+        jest.mocked(prisma.$transaction).mockRejectedValueOnce(new Error("commit failed"));
+        const logged = jest.spyOn(console, "error").mockImplementation(() => {});
+
+        expect((await post({ kind: "SCHOLARSHIP" })).status).toBe(500);
+        expect(deliverOutbox).not.toHaveBeenCalled();
+        expect(logged).toHaveBeenCalledWith("Membership payment plan request error:", expect.any(Error));
+        logged.mockRestore();
+    });
 });

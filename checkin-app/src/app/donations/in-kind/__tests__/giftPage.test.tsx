@@ -206,6 +206,19 @@ describe("a stuck gift's last error", () => {
     expect(screen.queryByText(/Last error/)).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["a gift without a receipt", manual, ManualGiftPage],
+    ["a receipt gift", receipt, ReceiptGiftPage],
+  ])("shows why the capital registration failed on %s, and nothing once it has not", (_what, gift, Page) => {
+    mockGift = { ...gift, capitalLastError: "Capital register refused line 2" };
+    const { unmount } = wrap(<Page />);
+    expect(screen.getByText("Capital registration failed: Capital register refused line 2")).toBeInTheDocument();
+    unmount();
+    mockGift = { ...gift, capitalLastError: null };
+    wrap(<Page />);
+    expect(screen.queryByText(/Capital registration failed/)).not.toBeInTheDocument();
+  });
+
   it("shows a reader the route refuses no error line", () => {
     mockGift = { ...manual, ...STUCK };
     mockError = "You don't have permission to view this.";
@@ -226,7 +239,7 @@ describe("a gift's capital review", () => {
     await waitFor(() => expect(mockApi).toHaveBeenCalled());
     const [path, init] = mockApi.mock.calls[0] as [string, { method: string; body: string }];
     expect(path).toBe("/in-kind/manual/4/capital-review");
-    expect(JSON.parse(init.body)).toEqual({ lineItems: [{ lineItemId: 9, isCapital: false }, { lineItemId: 10, isCapital: true, capitalOwnerId: 1 }] });
+    expect(JSON.parse(init.body)).toEqual({ lineItems: [{ lineItemId: 9, isCapital: false }, { lineItemId: 10, isCapital: true, capitalBudgetOwnerId: 1 }] });
   });
 
   it("then sets the period and owner of each capital line only", async () => {
@@ -238,7 +251,7 @@ describe("a gift's capital review", () => {
     await waitFor(() => expect(mockApi).toHaveBeenCalled());
     const [path, init] = mockApi.mock.calls[0] as [string, { body: string }];
     expect(path).toBe("/in-kind/manual/4/set-depreciation-cycle");
-    expect(JSON.parse(init.body)).toEqual({ items: [{ lineItemId: 10, depreciationYears: 7, ownerId: 2 }] });
+    expect(JSON.parse(init.body)).toEqual({ items: [{ lineItemId: 10, depreciationYears: 7, budgetOwnerId: 2 }] });
   });
 
   it("shows each line's decision once the gift waits on its asset numbers, with no form", () => {

@@ -98,7 +98,8 @@ describe("Participant PII minimization (M1, M2)", () => {
                     id: 10,
                     name: "Test Household",
                     orgMembership: { id: 1, status: "ACTIVE", memberSince: new Date(), isVolunteerFamily: false, householdId: 10 },
-                    householdMembers: [projected],
+                    // The caller leads the household, so every member's details reach them.
+                    householdMembers: [{ ...projected, id: 1, isHouseholdLead: true }, projected],
                 },
             });
         });
@@ -108,7 +109,7 @@ describe("Participant PII minimization (M1, M2)", () => {
         expect(res.status).toBe(200);
 
         const data = await res.json();
-        const peer = data.household.householdMembers[0];
+        const peer = data.household.householdMembers[1];
 
         // Safe fields survive.
         expect(peer.name).toBe("Kid Two");

@@ -50,7 +50,7 @@ async function seedLine(mapped: Array<"Hardware" | "Tools"> = ["Hardware", "Tool
   const id = await seedExpense({ state: "owner_approval" });
   const li = await seedLineItem(id, { partNumber: "PN-1" });
   // A card charge approved by its bucket owner, so the Treasurer seat is next.
-  await seedApproval(id, li, { ownerId: 100, status: "approved" });
+  await seedApproval(id, li, { budgetOwnerId: 100, status: "approved" });
   if (mapped.includes("Hardware")) await seedAccountMapping({ category: "Hardware", qbAccount: "4000" });
   if (mapped.includes("Tools")) await seedAccountMapping({ category: "Tools", qbAccount: "5000" });
   return { id, li };
@@ -191,7 +191,7 @@ describeDb("a Retry or Resubmit before QuickBooks reads the live catalog", () =>
   it("a Resubmit audits only the line that moved, not a resolved line beside a held one", async () => {
     const { id, li } = await seedLine(["Hardware"]);
     const other = await seedLineItem(id, { partNumber: "PN-2" });
-    await seedApproval(id, other, { ownerId: 100, status: "approved" });
+    await seedApproval(id, other, { budgetOwnerId: 100, status: "approved" });
     const OTHER_GTIN = "0000000000024";
     // `li` sits under Tools (unmapped, so held) until fixed; `other` stays in Hardware throughout.
     const files = (liUnder: "Hardware" | "Tools") => {

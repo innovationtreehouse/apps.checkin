@@ -37,7 +37,7 @@ const approve: Act = { act: "approve", primary: true, noteRequired: false };
 function load(acts: Act[][]) {
   const lines = acts.map((_, i) => ({
     id: i + 1, lineNumber: i + 1, description: `Line ${i + 1}`, partNumber: null, quantity: 1, unitPriceCents: 100, totalPriceCents: 100,
-    isCapital: false, depreciationYears: null, capitalOwnerId: null,
+    isCapital: false, depreciationYears: null, capitalBudgetOwnerId: null,
   }));
   mockLoads = {
     "/expenses/e1": {
@@ -45,7 +45,7 @@ function load(acts: Act[][]) {
       currency: "USD", submittedAt: "2026-10-01T00:00:00Z", state: "owner_approval", needsReimbursement: false, backfill: false,
       lineItems: lines, approvals: [],
     },
-    "/expenses/e1/line-item-approvals": lines.map((l) => ({ id: 10 + l.id, lineItemId: l.id, ownerId: 100, status: "pending" })),
+    "/expenses/e1/line-item-approvals": lines.map((l) => ({ id: 10 + l.id, lineItemId: l.id, budgetOwnerId: 100, status: "pending" })),
     "/expenses/e1/signoffs": lines.map((l, i) => ({ lineItemId: l.id, filled: [], missing: [], blocked: [], actions: acts[i], awaiting: [], mayRecordBoardAuthorization: false })),
   };
 }

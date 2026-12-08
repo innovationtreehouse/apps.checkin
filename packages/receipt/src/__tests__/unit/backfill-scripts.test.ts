@@ -3,12 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { OcrData, OcrProvider, OcrResult } from "../../contract";
+import type { OcrData, OcrResult } from "../../contract";
 import { checkImportBatch } from "../../lib/importBatch";
 import { messageIdOf, messagesOf, splitMbox, stableIdOf } from "../../../scripts/mbox-split";
 import { bodyHasContent, prepMailDir, prepMessage, repeatedImages, sniffType, type PrepUnit } from "../../../scripts/prep-files";
+import type { ReadReceiptFile } from "../../../scripts/claude-ocr";
 import { ocrPathOf, readOcrRecord, runOcrBatch } from "../../../scripts/ocr-batch";
-import { candidatesFor, indexByTotal, matchAll, packBatches, reconciles, readQbRows, unreadyReason, writeResult } from "../../../scripts/qb-match";
+import { candidatesFor, dryRunFromReport, indexByTotal, matchAll, packBatches, reasonGroup, reconciles, readQbRows, unreadyReason, writeResult } from "../../../scripts/qb-match";
+import { KEPT_REPORT_TYPES, parseCsv, parseReportAmount, parseReportDate, readReportCsv } from "../../../scripts/qb-report-csv";
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("synthetic image bytes")]);
 const PDF = Buffer.from("%PDF-1.4\nsynthetic receipt\n%%EOF\n");
@@ -181,19 +183,19 @@ describe("ocr-batch", () => {
       { success: false, kind: "data", error: "no line items were found" },
       { success: false, kind: "system", error: "the reading service did not answer" },
     ];
-    const extract = vi.fn<OcrProvider["extract"]>(async () => answers.shift() ?? { success: true, data: reading() });
-    const first = await runOcrBatch(dir, units, { extract });
+    const read = vi.fn<ReadReceiptFile>(async () => answers.shift() ?? { success: true, data: reading() });
+    const first = await runOcrBatch(dir, units, read);
     expect(first).toEqual({ read: 1, failed: 1, cached: 0, stoppedBy: "c:1: the reading service did not answer" });
     expect(readOcrRecord(dir, "a:1")?.result.success).toBe(true);
     expect(readOcrRecord(dir, "b:1")?.result.success).toBe(false);
     expect(existsSync(ocrPathOf(dir, "c:1"))).toBe(false);
-    expect(extract).toHaveBeenCalledWith(PNG, "image/png");
+    expect(read).toHaveBeenCalledWith(join(dir, units[0].path));
 
-    const second = await runOcrBatch(dir, units, { extract });
+    const second = await runOcrBatch(dir, units, read);
     expect(second).toEqual({ read: 2, failed: 0, cached: 2 });
-    expect(extract).toHaveBeenCalledTimes(5);
+    expect(read).toHaveBeenCalledTimes(5);
 
-    expect((await runOcrBatch(dir, units.slice(0, 1), { extract }, { force: true })).read).toBe(1);
+    expect((await runOcrBatch(dir, units.slice(0, 1), read, { force: true })).read).toBe(1);
   });
 });
 
@@ -284,5 +286,102 @@ describe("qb-match", () => {
     expect(readQbRows(join(dir, "gt.json"))).toEqual([qb[0]]);
     writeFileSync(join(dir, "bad.json"), JSON.stringify([{ id: 1 }]));
     expect(() => readQbRows(join(dir, "bad.json"))).toThrow(/not a QuickBooks ground-truth file/);
+  });
+});
+
+describe("qb-match dry run from a QuickBooks report CSV", () => {
+  // Made-up export in the Transaction List by Date layout, columns out of their usual order.
+  const report = [
+    "\uFEFFExample Makerspace Co",
+    "Transaction List by Date",
+    '"May 1 - July 31, 2023"',
+    "",
+    ",Transaction Type,Date,Num,Name,Memo/Description,Account,Split,Amount",
+    ',Expense,05/02/2023,,Acme Hardware,"Bolts, assorted",Checking,Supplies,-11.50',
+    ",Bill Payment (Check),05/03/2023,1001,Rope Co,,Checking,Accounts Payable,-20.00",
+    ",Bill,06/01/2023,,Rope Co,,Accounts Payable,Supplies,20.00",
+    ",Deposit,06/05/2023,,,,Checking,Sales,500.00",
+    ',Credit Card Expense,07/01/2023,,Saw Shop,"Line one',
+    'line two",Card,Tools,"($1,030.00)"',
+    ",Credit Card Credit,07/02/2023,,Saw Shop,Return,Card,Tools,5.00",
+    ",Deposit,07/03/2023,,,,Checking,Sales,1.00",
+    "",
+    "TOTAL,,,,,,,,\"$-535.50\"",
+    "",
+    '"Wednesday, Aug 02, 2023 09:00:00 AM GMT-07:00"',
+  ].join("\r\n");
+
+  it("splits CSV records with quotes, doubled quotes, newlines in quotes and CRLF", () => {
+    expect(parseCsv('a,"b,c","say ""hi"""\r\n"x\ny",z')).toEqual([
+      ["a", "b,c", 'say "hi"'],
+      ["x\ny", "z"],
+    ]);
+    expect(() => parseCsv('a,"b\nc')).toThrow(/ends inside a quoted field/);
+  });
+
+  it("reads amounts with commas, a dollar sign, a minus sign or parentheses", () => {
+    expect(parseReportAmount("1,234.56")).toBe(1234.56);
+    expect(parseReportAmount("$1,234.56")).toBe(1234.56);
+    expect(parseReportAmount("-1,234.56")).toBe(-1234.56);
+    expect(parseReportAmount("(1,234.56)")).toBe(-1234.56);
+    expect(parseReportAmount("($7.00)")).toBe(-7);
+    expect(parseReportAmount("$-7.00")).toBe(-7);
+    expect(parseReportAmount("")).toBeNull();
+    expect(parseReportAmount("TOTAL")).toBeNull();
+    expect(parseReportDate("5/2/2023")).toBe("2023-05-02");
+    expect(parseReportDate("2023-05-02")).toBe("2023-05-02");
+    expect(parseReportDate("02/30/2023")).toBeNull();
+    expect(parseReportDate("TOTAL")).toBeNull();
+  });
+
+  it("skips the title and footer, finds columns by header, and keeps only the listed types", () => {
+    const { rows, dropped, titled } = readReportCsv(report);
+    expect(titled).toBe(true);
+    expect(rows.map((r) => [r.qbId, r.type, r.entity, r.date, r.total, r.amount, r.name])).toEqual([
+      ["report-row-6", "Expense", "Purchase", "2023-05-02", 11.5, -11.5, "Acme Hardware"],
+      ["report-row-8", "Bill", "Bill", "2023-06-01", 20, 20, "Rope Co"],
+      ["report-row-10", "Credit Card Expense", "Purchase", "2023-07-01", 1030, -1030, "Saw Shop"],
+      ["report-row-11", "Credit Card Credit", "Purchase", "2023-07-02", 5, 5, "Saw Shop"],
+    ]);
+    expect(rows[0].memo).toBe("Bolts, assorted");
+    expect(rows[2].memo).toBe("Line one\r\nline two");
+    expect(dropped).toEqual({ "Bill Payment (Check)": 1, Deposit: 2 });
+    expect(Object.keys(KEPT_REPORT_TYPES).sort()).toEqual(["Bill", "Check", "Credit Card Credit", "Credit Card Expense", "Expense"]);
+  });
+
+  it("refuses a file with no header and a kept row with no amount", () => {
+    expect(() => readReportCsv("Date,Amount\n05/02/2023,1.00")).toThrow(/no header row/);
+    expect(readReportCsv("Date,Transaction Type,Amount\n05/02/2023,Expense,1.00").titled).toBe(false);
+    expect(() => readReportCsv("Date,Transaction Type,Amount\n05/02/2023,Expense,")).toThrow(/report row 2/);
+  });
+
+  it("groups review reasons without their ids, counts or error text", () => {
+    expect(reasonGroup("the same purchase as m1:1, which is imported instead")).toBe("the same purchase as another unit of its message");
+    expect(reasonGroup("3 QuickBooks transactions at this total within 10 days")).toBe("several QuickBooks transactions at this total within 10 days");
+    expect(reasonGroup("the reading failed: no line items were found")).toBe("the reading failed");
+  });
+
+  it("writes review.json and the matched rows, and no batches", () => {
+    const units = [unit("m1:1"), unit("m2:1"), unit("m3:1")];
+    stage(units);
+    const save = (unitId: string, result: OcrResult) => {
+      mkdirSync(join(dir, "ocr"), { recursive: true });
+      writeFileSync(ocrPathOf(dir, unitId), JSON.stringify({ unitId, result }));
+    };
+    save("m1:1", { success: true, data: reading() });
+    save("m2:1", { success: true, data: reading({ receiptDate: "2023-09-01" }) });
+    save("m3:1", { success: false, kind: "data", error: "no line items were found" });
+
+    const { summary, reviewPath, matchedPath } = dryRunFromReport(dir, units, readReportCsv(report).rows, 10);
+    expect(summary).toEqual({
+      matched: 1,
+      review: 2,
+      reviewByReason: { "no QuickBooks transaction at this total within 10 days": 1, "the reading failed": 1 },
+      transactions: 4,
+      unmatchedTransactions: 3,
+    });
+    expect(JSON.parse(readFileSync(reviewPath, "utf-8")).map((r: { unitId: string }) => r.unitId)).toEqual(["m2:1", "m3:1"]);
+    expect(readFileSync(matchedPath, "utf-8").split("\n")[1]).toBe('m1:1,Acme Hardware,2023-05-01,11.50,6,2023-05-02,Expense,,Acme Hardware,"Bolts, assorted",Checking,-11.50');
+    expect(existsSync(join(dir, "batches"))).toBe(false);
   });
 });

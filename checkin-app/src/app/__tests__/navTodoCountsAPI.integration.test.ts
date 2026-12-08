@@ -14,6 +14,7 @@
 
 import { GET } from '@/app/api/nav/todo-counts/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { CRON_STALE_AFTER_MS, getCronJobStatuses } from '@/lib/cronRuns';
 
@@ -61,7 +62,7 @@ describe('Nav todo-counts API', () => {
 
         // Membership with one member-actionable process (PENDING_PAYMENT) and one
         // reviewer-owned process (PENDING_BG_REVIEW).
-        const membership = await prisma.orgMembership.create({
+        const membership = await fixtureClient.orgMembership.create({
             data: { householdId: householdAId, status: 'ACTIVE' },
         });
         orgMembershipId = membership.id;
@@ -107,15 +108,15 @@ describe('Nav todo-counts API', () => {
         trustedAdultIds.push(slAction.id, slExpiring.id, slPending.id);
 
         // Two pending program enrollments for household members. One has a payment
-        // plan requested (the board's approval queue), one does not.
+        // plan requested (finance's approval queue), one does not.
         const program1 = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Prog1 ${TAG}` } });
         const program2 = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Prog2 ${TAG}` } });
         program1Id = program1.id;
         program2Id = program2.id;
-        await prisma.programParticipant.create({ data: { programId: program1Id, personId: leadId, status: 'PENDING' } });
+        await fixtureClient.programParticipant.create({ data: { programId: program1Id, personId: leadId, status: 'PENDING' } });
         // A genuine held scholarship request (held seat) — the paymentPlanPending badge
         // counts only these, mirroring the scholarship-queue filter (held != null).
-        await prisma.programParticipant.create({ data: { programId: program2Id, personId: secondMemberId, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date() } });
+        await fixtureClient.programParticipant.create({ data: { programId: program2Id, personId: secondMemberId, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date() } });
 
         // The lead also *runs* a program (leadMentorId). Three events: one ended
         // and unconfirmed (the inbox item), one ended but already confirmed, one
@@ -146,7 +147,7 @@ describe('Nav todo-counts API', () => {
     afterAll(async () => {
         await prisma.trustedAdultReview.deleteMany({ where: { trustedAdultId: { in: trustedAdultIds } } });
         await prisma.trustedAdult.deleteMany({ where: { id: { in: trustedAdultIds } } });
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: [program1Id, program2Id] } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: [program1Id, program2Id] } } });
         await prisma.event.deleteMany({ where: { id: { in: [pendingEventId, confirmedEventId, futureEventId] } } });
         await prisma.program.deleteMany({ where: { id: { in: [program1Id, program2Id, ledProgramId] } } });
         await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId } });
@@ -313,19 +314,25 @@ describe('Nav todo-counts API', () => {
         // membership = BLOCKED only (see delta test below); the seeded PENDING_BG_REVIEW
         // is reviewer work and does not count, so just assert it's a number.
         expect(typeof data.admin.membership).toBe('number');
-        expect(data.admin.paymentPlanPending).toBeGreaterThanOrEqual(1); // payment-plan requested
         expect(data.admin.trustedAdults).toBeGreaterThanOrEqual(1); // the PENDING_BOARD_REVIEW review
         expect(typeof data.admin.unclaimedHouseholds).toBe('number'); // households with an unclaimed account
     });
 
-    it('zeroes the finance counts for a sysadmin who is not on the Board', async () => {
-        const res = await callAs({ id: boardId, householdId: householdBId, isSysadmin: true });
+    it('zeroes the payment-problems count for a finance sysadmin who is not on the Board', async () => {
+        const res = await callAs({ id: leadId, householdId: householdAId, isSysadmin: true, isFinance: true });
         expect(res.status).toBe(200);
         const data = await res.json();
         expect(data.admin).toBeDefined();
-        expect(data.admin.paymentPlanPending).toBe(0);
-        expect(data.admin.membershipPaymentPlanPending).toBe(0);
         expect(data.admin.openPaymentExceptions).toBe(0);
+        expect(data.finance).toBeDefined(); // finance still gets its own queue
+    });
+
+    it('gives the payment-plan queue to finance, not to a Board member who is not finance', async () => {
+        const board = await (await callAs({ id: boardId, householdId: householdBId, isBoardMember: true })).json();
+        expect(board.finance).toBeUndefined();
+        const finance = await (await callAs({ id: boardId, householdId: householdBId, isFinance: true })).json();
+        expect(finance.finance.paymentPlanPending).toBeGreaterThanOrEqual(1); // payment-plan requested
+        expect(typeof finance.finance.membershipPaymentPlanPending).toBe('number');
     });
 
     it('counts BLOCKED for the board but not the reviewer-owned review states', async () => {
@@ -342,7 +349,7 @@ describe('Nav todo-counts API', () => {
         // `orgMembershipId` — that one already holds an in-flight INITIAL and an in-flight
         // RENEWAL process from beforeAll, and membership_one_inflight_initial /
         // membership_one_inflight_renewal each allow only one per membership.
-        const reviewerMembership = await prisma.orgMembership.create({ data: { householdId: householdBId, status: 'ACTIVE' } });
+        const reviewerMembership = await fixtureClient.orgMembership.create({ data: { householdId: householdBId, status: 'ACTIVE' } });
         const reviewerProcs = await prisma.$transaction([
             prisma.orgMembershipProcess.create({ data: { orgMembershipId: reviewerMembership.id, kind: 'INITIAL', status: 'PENDING_BG_REVIEW', contractSignedAt: new Date() } }),
             prisma.orgMembershipProcess.create({ data: { orgMembershipId: reviewerMembership.id, kind: 'RENEWAL', status: 'RENEWAL_PENDING_BG' } }),

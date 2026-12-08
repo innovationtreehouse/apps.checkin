@@ -1,11 +1,11 @@
-// Operator script: reads each prepared file with the receipt library's own OCR call.
-// Run by hand: ANTHROPIC_API_KEY=... npx tsx packages/receipt/scripts/ocr-batch.ts --prep <dir> [--limit N] [--only <unitId>] [--force]
+// Operator script: reads each prepared file through `claude -p`, with the receipt library's OCR schema.
+// Run by hand, with Claude Code installed and signed in: npx tsx packages/receipt/scripts/ocr-batch.ts --prep <dir> [--limit N] [--only <unitId>] [--force]
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import type { OcrProvider, OcrResult } from "../src/contract";
-import { createAnthropicOcr } from "../src/lib/ocr";
+import type { OcrResult } from "../src/contract";
+import { createClaudeReader, type ReadReceiptFile } from "./claude-ocr";
 import { readManifest, type PrepUnit } from "./prep-files";
 
 /** What the batch saved for one file. */
@@ -18,7 +18,7 @@ export interface OcrTally {
   read: number;
   failed: number;
   cached: number;
-  /** Set when a failure about the account or the service stopped the run early. */
+  /** Set when a failure that is not the file's own stopped the run early. */
   stoppedBy?: string;
 }
 
@@ -32,10 +32,10 @@ export function readOcrRecord(prepDir: string, unitId: string): OcrRecord | null
 
 /**
  * Reads each unit once. A reading or a refusal of the file is saved, so a re-run skips it unless
- * `force`; a failure of the account or the service is not saved and stops the run, since every
- * later call would fail the same way.
+ * `force`; any other failure is not saved and stops the run naming the unit, since every later
+ * call would fail the same way.
  */
-export async function runOcrBatch(prepDir: string, units: readonly PrepUnit[], ocr: OcrProvider, opts: { force?: boolean; log?: (line: string) => void } = {}): Promise<OcrTally> {
+export async function runOcrBatch(prepDir: string, units: readonly PrepUnit[], read: ReadReceiptFile, opts: { force?: boolean; log?: (line: string) => void } = {}): Promise<OcrTally> {
   const log = opts.log ?? (() => undefined);
   const tally: OcrTally = { read: 0, failed: 0, cached: 0 };
   mkdirSync(join(prepDir, "ocr"), { recursive: true });
@@ -45,7 +45,7 @@ export async function runOcrBatch(prepDir: string, units: readonly PrepUnit[], o
       tally.cached++;
       continue;
     }
-    const result = await ocr.extract(readFileSync(join(prepDir, unit.path)), unit.mimeType);
+    const result = await read(resolve(prepDir, unit.path));
     if (!result.success && result.kind !== "data") {
       tally.stoppedBy = `${unit.unitId}: ${result.error}`;
       log(`stopped at ${unit.unitId}: ${result.error}`);
@@ -70,8 +70,6 @@ async function main(argv: string[]) {
     options: { prep: { type: "string" }, limit: { type: "string" }, only: { type: "string" }, force: { type: "boolean" } },
   });
   if (!values.prep) throw new Error("usage: ocr-batch.ts --prep <dir> [--limit N] [--only <unitId>] [--force]");
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) throw new Error("Set ANTHROPIC_API_KEY in the environment; it is never read from a file in the repo");
 
   let units = readManifest(values.prep).units;
   if (values.only) units = units.filter((u) => u.unitId === values.only);
@@ -79,7 +77,7 @@ async function main(argv: string[]) {
   if (limit > 0) units = units.slice(0, limit);
   if (units.length === 0) throw new Error("No units to read; check --only, or run prep-files first");
 
-  const tally = await runOcrBatch(values.prep, units, createAnthropicOcr(apiKey), { force: values.force ?? false, log: console.log });
+  const tally = await runOcrBatch(values.prep, units, createClaudeReader(), { force: values.force ?? false, log: console.log });
   console.log(`read: ${tally.read}  refused: ${tally.failed}  already read: ${tally.cached}`);
   if (tally.stoppedBy) {
     console.error(`Stopped early. Fix the cause and run again; finished files are kept. ${tally.stoppedBy}`);

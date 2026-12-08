@@ -21,6 +21,7 @@ const STORE = "retention-test.myshopify.com";
 // The 2026 fiscal year (July 2025 – June 2026) is kept through 2033-11-15.
 const NOW = new Date("2033-11-16T00:00:00Z");
 const DAY_MS = 24 * 60 * 60 * 1000;
+const JUNE = 6;
 
 let seq = 0;
 const rawEvent = (gid: string, occurredAt: Date | null, fetchedAt = occurredAt ?? new Date("2020-01-01T00:00:00Z")) => ({
@@ -82,7 +83,7 @@ describeDb("reader retention", () => {
       rawEvent("gid://shopify/Order/1", new Date("2026-07-01T00:00:00Z")),
       rawEvent("gid://shopify/Order/1", new Date("2027-01-01T00:00:00Z")),
     );
-    expect(await sweepRawEvents(prisma, STORE, NOW)).toEqual({ deleted: 1, failed: 0 });
+    expect(await sweepRawEvents(prisma, STORE, NOW, JUNE)).toEqual({ deleted: 1, failed: 0 });
     expect(await remainingIds()).toEqual([inside, latest]);
   });
 
@@ -91,8 +92,8 @@ describeDb("reader retention", () => {
       rawEvent("gid://shopify/Order/2", new Date("2026-03-01T00:00:00Z")),
       rawEvent("gid://shopify/Order/2", new Date("2030-01-01T00:00:00Z")),
     );
-    expect(await sweepRawEvents(prisma, STORE, new Date("2033-11-15T23:59:59Z"))).toEqual({ deleted: 0, failed: 0 });
-    expect(await sweepRawEvents(prisma, STORE, NOW)).toEqual({ deleted: 1, failed: 0 });
+    expect(await sweepRawEvents(prisma, STORE, new Date("2033-11-15T23:59:59Z"), JUNE)).toEqual({ deleted: 0, failed: 0 });
+    expect(await sweepRawEvents(prisma, STORE, NOW, JUNE)).toEqual({ deleted: 1, failed: 0 });
   });
 
   it("keeps the entry a replay rebuilds the live row from, by log order and by store time", async () => {
@@ -107,7 +108,7 @@ describeDb("reader retention", () => {
       rawEvent("gid://shopify/Order/5", old),
       rawEvent("gid://shopify/Order/5", new Date("2019-02-01T00:00:00Z")),
     );
-    expect(await sweepRawEvents(prisma, STORE, NOW)).toEqual({ deleted: 1, failed: 0 });
+    expect(await sweepRawEvents(prisma, STORE, NOW, JUNE)).toEqual({ deleted: 1, failed: 0 });
     expect(await remainingIds()).toEqual([only, newestByTime, laterSnapshot, kept]);
   });
 
@@ -119,7 +120,7 @@ describeDb("reader retention", () => {
       { ...rawEvent("gid://shopify/ShopifyPaymentsBalanceTransaction/1", issued), objectType: ObjectType.BALANCE_TXN },
       { ...rawEvent("gid://shopify/ShopifyPaymentsBalanceTransaction/1", issued), objectType: ObjectType.BALANCE_TXN },
     );
-    expect(await sweepRawEvents(prisma, STORE, NOW)).toEqual({ deleted: 2, failed: 0 });
+    expect(await sweepRawEvents(prisma, STORE, NOW, JUNE)).toEqual({ deleted: 2, failed: 0 });
     expect(await remainingIds()).toEqual([newestPayout, newestTxn]);
   });
 
@@ -127,14 +128,14 @@ describeDb("reader retention", () => {
     const [only] = await logEvents(
       { ...rawEvent("gid://shopify/ShopifyPaymentsPayout/2", new Date("2019-01-01T00:00:00Z")), objectType: ObjectType.PAYOUT },
     );
-    expect(await sweepRawEvents(prisma, STORE, NOW)).toEqual({ deleted: 0, failed: 0 });
+    expect(await sweepRawEvents(prisma, STORE, NOW, JUNE)).toEqual({ deleted: 0, failed: 0 });
     expect(await remainingIds()).toEqual([only]);
   });
 
   it("keeps an order entry a later-logged entry with the same store time follows", async () => {
     const updated = new Date("2019-01-01T00:00:00Z");
     const ids = await logEvents(rawEvent("gid://shopify/Order/8", updated), rawEvent("gid://shopify/Order/8", updated));
-    expect(await sweepRawEvents(prisma, STORE, NOW)).toEqual({ deleted: 0, failed: 0 });
+    expect(await sweepRawEvents(prisma, STORE, NOW, JUNE)).toEqual({ deleted: 0, failed: 0 });
     expect(await remainingIds()).toEqual(ids);
   });
 
@@ -143,7 +144,7 @@ describeDb("reader retention", () => {
       rawEvent("gid://shopify/Order/6", null, new Date("2019-01-01T00:00:00Z")),
       rawEvent("gid://shopify/Order/6", new Date("2019-02-01T00:00:00Z")),
     );
-    expect(await sweepRawEvents(prisma, STORE, NOW)).toEqual({ deleted: 1, failed: 0 });
+    expect(await sweepRawEvents(prisma, STORE, NOW, JUNE)).toEqual({ deleted: 1, failed: 0 });
     expect(await remainingIds()).not.toContain(undated);
   });
 
@@ -154,8 +155,8 @@ describeDb("reader retention", () => {
     await prisma.shopifyRawEvent.createMany({
       data: rows.map((r) => ({ ...r, occurredAt: new Date("2019-02-01T00:00:00Z"), payloadHash: `h${seq++}` })),
     });
-    expect(await sweepRawEvents(prisma, STORE, NOW)).toEqual({ deleted: RAW_EVENT_CAP, failed: 0 });
-    expect(await sweepRawEvents(prisma, STORE, NOW)).toEqual({ deleted: 5, failed: 0 });
+    expect(await sweepRawEvents(prisma, STORE, NOW, JUNE)).toEqual({ deleted: RAW_EVENT_CAP, failed: 0 });
+    expect(await sweepRawEvents(prisma, STORE, NOW, JUNE)).toEqual({ deleted: 5, failed: 0 });
     expect(await prisma.shopifyRawEvent.count({ where: { storeId: STORE } })).toBe(RAW_EVENT_CAP + 5);
   });
 
@@ -187,7 +188,7 @@ describeDb("reader retention", () => {
       rawEvent("gid://shopify/Order/7", new Date("2019-02-01T00:00:00Z")),
     );
     await capture(daysBefore(100));
-    expect(await runRetention(prisma, STORE, NOW)).toEqual({ rawEvents: 1, exports: 1, failed: 0 });
+    expect(await runRetention(prisma, STORE, JUNE, NOW)).toEqual({ rawEvents: 1, exports: 1, failed: 0 });
     const run = await prisma.syncRun.findFirst({ where: { storeId: STORE, objectScope: RETENTION_SCOPE } });
     expect(run).toMatchObject({ kind: SyncKind.ADMIN, status: SyncStatus.COMPLETED, actor: RETENTION_ACTOR, counts: { rawEvents: 1, exports: 1, failed: 0 } });
   });

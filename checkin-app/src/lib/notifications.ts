@@ -6,6 +6,7 @@ import { resolveDisplayTimezone } from "./appSettings";
 import { sourceLine, type VisitSource } from "./email-templates/base";
 import { sendTemplated } from "./email-templates/send";
 import { config } from "./config";
+import { logIntegrationError } from "./logger";
 import {
     ACTIVE_ORG_MEMBER_PERSON_WHERE,
     isActiveOrgMemberThrough,
@@ -18,7 +19,9 @@ import {
 
 export type NotificationEvent =
     | 'PROGRAM_ENROLLMENT'
-    | 'PROGRAM_ASSIGNMENT';
+    | 'PROGRAM_ASSIGNMENT'
+    | 'PROGRAM_LEADER_ASSIGNED'
+    | 'PROGRAM_LEADER_REMOVED';
 
 /**
  * @returns true if delivery succeeded or there was nothing to send (don't retry),
@@ -28,18 +31,11 @@ export async function sendNotification(userId: number, eventType: NotificationEv
     try {
         const user = await prisma.person.findUnique({
             where: { id: userId },
-            select: { email: true, notificationSettings: true, name: true }
+            select: { email: true, name: true }
         });
 
         // No user / no address: nothing can ever be sent here — treat as done, not retryable.
         if (!user || !user.email) return true;
-
-        // Check user preferences
-        const settings = user.notificationSettings as unknown as Record<string, boolean>;
-        const wantsEmail = settings?.email !== false; // Active by default
-
-        // Email disabled: return true so a user who opted out isn't retried forever.
-        if (!wantsEmail) return true;
 
         if (eventType === 'PROGRAM_ENROLLMENT') {
             return await sendTemplated('enrollment.confirm', user.email, {
@@ -47,9 +43,23 @@ export async function sendNotification(userId: number, eventType: NotificationEv
                 programName: String(payload.programName),
             });
         }
+        if (eventType === 'PROGRAM_LEADER_REMOVED') {
+            return await sendTemplated('program.leaderRemoved', user.email, {
+                name: user.name ?? '',
+                programName: String(payload.programName ?? 'your program'),
+            });
+        }
+        const actionLink = `${config.baseUrl()}/program-ops/programs/${payload.programId}`;
+        if (eventType === 'PROGRAM_LEADER_ASSIGNED') {
+            return await sendTemplated('program.leaderAssigned', user.email, {
+                name: user.name ?? '',
+                programName: String(payload.programName ?? 'your program'),
+                actionLink,
+            });
+        }
         return await sendTemplated('program.assignment', user.email, {
             programName: String(payload.programName ?? 'your program'),
-            actionLink: `${config.baseUrl()}/program-ops/programs/${payload.programId}`,
+            actionLink,
         });
 
     } catch (error) {
@@ -58,10 +68,24 @@ export async function sendNotification(userId: number, eventType: NotificationEv
     }
 }
 
+/** Tells an existing program's new leader they now lead it, with its link, and its previous leader that they no longer do. */
+export async function notifyLeaderChange(
+    program: { id: number; name: string },
+    previousLeaderId: number | null,
+    newLeaderId: number | null,
+): Promise<void> {
+    if (previousLeaderId === newLeaderId) return;
+    const payload = { programName: program.name, programId: program.id };
+    await Promise.all([
+        newLeaderId !== null && sendNotification(newLeaderId, 'PROGRAM_LEADER_ASSIGNED', payload),
+        previousLeaderId !== null && sendNotification(previousLeaderId, 'PROGRAM_LEADER_REMOVED', payload),
+    ]);
+}
+
 /**
  * Broadcast a "new program announced" email to members whose household membership
  * covers the program's FULL DURATION (the isActiveOrgMemberThrough rule), respecting each
- * person's notifyNewPrograms / email prefs (default ON). sendEmail paces it at 2/sec.
+ * person's notifyNewPrograms pref (default ON). sendEmail paces it at 2/sec.
  *
  * The single gate is maybeAnnounceOnOpen in @/lib/programAnnounce — it owns the
  * announceOnOpen opt-in, the transition rule, and the once-per-lifetime announcedAt
@@ -86,7 +110,6 @@ export async function notifyNewProgramAnnounced(
             if (!u.email) continue;
             const s = u.notificationSettings as unknown as Record<string, boolean> | null;
             if (s?.notifyNewPrograms === false) continue; // opted out of this notice
-            if (s?.email === false) continue;              // opted out of all email
             // ponytail: reuse isActiveOrgMemberThrough verbatim (one definition of
             // "covered for the program year"). N indexed reads over the active-member set;
             // fires once per program, fire-and-forget — fine. If the member base grows,
@@ -104,7 +127,8 @@ export async function notifyNewProgramAnnounced(
 }
 
 /**
- * Send check-in/out notifications based on user & household preferences.
+ * Send check-in/out notifications based on user & household preferences. A lookup that fails
+ * before the send is logged as a failed email on System Status > Link Status; the email is not retried.
  * 
  * Handles two notification settings:
  * - emailCheckinReceipts: send to the participant themselves
@@ -151,7 +175,7 @@ export async function sendCheckinNotifications(participantId: number, type: 'che
         // 1. Send receipt to the participant themselves if they opted in
         const settings = participant.notificationSettings as unknown as Record<string, boolean>;
         if (settings?.emailCheckinReceipts && participant.email) {
-            emailPromises.push(sendTemplated('checkin.receipt', participant.email, {
+            emailPromises.push(sendTemplated('checkin.visit', participant.email, {
                 name,
                 emoji,
                 visitWord: type === 'checkin' ? 'Started' : 'Ended',
@@ -200,5 +224,8 @@ export async function sendCheckinNotifications(participantId: number, type: 'che
 
     } catch (error) {
         console.error("Failed to send checkin notifications:", error);
+        const what = type === 'checkin' ? 'Check-in' : 'Check-out';
+        const reason = error instanceof Error ? error.message : String(error);
+        await logIntegrationError('email', `${what} email for person ${participantId} not sent: ${reason}`, { personId: participantId, type });
     }
 }

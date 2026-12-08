@@ -14,7 +14,7 @@ import { BOARD, recheckWindow, send, type Undo } from "./support/seedState";
 
 /** The fresh seed's red prompt on /settings/membership until the Board sets the re-check interval. */
 const SETTINGS_ALERTS = /Background-check interval is not set|not yet within renewal window/;
-const HOUSEHOLD_FILTER = "Filter by household or participant name, email, or ID";
+const HOUSEHOLD_FILTER = "Filter by household or person name, email, or ID";
 
 type GrantYear = { year: number; label: string };
 
@@ -60,7 +60,7 @@ async function home(page: Page): Promise<void> {
 
 async function openRenewals(page: Page): Promise<void> {
   await page.goto("/settings/membership");
-  await page.getByRole("button", { name: "Open renewals for all active members" }).click();
+  await page.getByRole("button", { name: "Open renewals for all active Treehouse Members" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Open Renewals" }).click();
 }
 
@@ -101,6 +101,8 @@ test.describe("membership renewal in the browser", () => {
       householdId: json.household.id,
       year: yearInProgress.year,
       reason: "Paid for the year in progress.",
+      // The application opened inside the renewal window, so it is for the coming year.
+      acknowledgeYearMismatch: true,
     });
     expect(granted.status).toBe(200);
 
@@ -128,7 +130,7 @@ test.describe("membership renewal in the browser", () => {
 
     await asViewer(browser, email, async (page) => {
       await membership(page);
-      await expect(heading(page, "You're a member")).toBeVisible();
+      await expect(heading(page, "You're a Treehouse Member")).toBeVisible();
       await home(page);
       await expect(page.getByText("Membership renewal due")).toHaveCount(0);
     });
@@ -157,7 +159,7 @@ test.describe("membership renewal in the browser", () => {
       await home(page);
       await expect(page.getByText("Membership renewal due")).toHaveCount(0);
       await membership(page);
-      await expect(heading(page, "You're a member")).toBeVisible();
+      await expect(heading(page, "You're a Treehouse Member")).toBeVisible();
     });
   });
 
@@ -198,7 +200,7 @@ test.describe("membership renewal in the browser", () => {
 
     await asViewer(browser, email, async (page) => {
       await membership(page);
-      await expect(heading(page, "You're a member")).toBeVisible();
+      await expect(heading(page, "You're a Treehouse Member")).toBeVisible();
       await home(page);
       await expect(page.getByText("Membership renewal due")).toHaveCount(0);
     });

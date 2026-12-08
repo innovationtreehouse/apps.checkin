@@ -2,11 +2,13 @@
  * @jest-environment node
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { runSaleSweep } from '@/lib/programs/saleSweep';
 import { deleteAndReleaseHold } from '@/lib/program/capacity';
 import { reportShopifyFailure } from '@/lib/shopify/client';
 import { setProgramProductOffSale, adjustProgramInventory } from '@/lib/shopify/stock';
-import { emailList } from '@/lib/emailRecipients';
+import { deliverOutbox } from '@/lib/emailOutbox';
+import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
 jest.mock('@/lib/shopify/stock', () => ({
     setProgramProductOffSale: jest.fn().mockResolvedValue(true),
@@ -16,7 +18,8 @@ jest.mock('@/lib/shopify/stock', () => ({
 jest.mock('@/lib/shopify/client', () => ({
     reportShopifyFailure: jest.fn().mockResolvedValue(undefined),
 }));
-jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn().mockResolvedValue(true) }));
+// The outbox row is written for real, in the sweep's transaction; only the send after commit is stubbed.
+jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 
 const TAG = 'Sale Sweep Test';
 const HH = 'Sale Sweep Test HH';
@@ -27,7 +30,9 @@ const day = (s: string) => new Date(`${s}T00:00:00Z`);
 const offSale = jest.mocked(setProgramProductOffSale);
 const adjust = jest.mocked(adjustProgramInventory);
 const report = jest.mocked(reportShopifyFailure);
-const emailBoard = jest.mocked(emailList);
+const deliver = jest.mocked(deliverOutbox);
+const BOARD_LIST = 'board-sale-sweep-test@example.com';
+const unpaidClaimEmails = () => prisma.emailOutbox.findMany({ where: { templateKey: 'board.unpaidClaims', html: { contains: TAG } }, orderBy: { id: 'asc' } });
 
 async function mkProgram(name: string, data: Partial<{ startAt: Date; offSaleAt: Date | null; phase: 'UPCOMING' | 'FINISHED'; saleEndedAt: Date; claimantShopifyVariantId: string; claimantShopifyProductId: string }>) {
     return prisma.program.create({
@@ -49,19 +54,28 @@ async function mkProgram(name: string, data: Partial<{ startAt: Date; offSaleAt:
 }
 
 async function cleanup() {
+    await prisma.emailOutbox.deleteMany({ where: { templateKey: 'board.unpaidClaims', html: { contains: TAG } } });
     const programs = await prisma.program.findMany({ where: { name: { startsWith: TAG } }, select: { id: true } });
-    await prisma.programParticipant.deleteMany({ where: { programId: { in: programs.map((p) => p.id) } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programs.map((p) => p.id) } } });
     await prisma.program.deleteMany({ where: { name: { startsWith: TAG } } });
     await prisma.person.deleteMany({ where: { email: { contains: 'sale-sweep-test' } } });
     await prisma.household.deleteMany({ where: { name: HH } });
 }
 
 describe('program sale sweep', () => {
+    let restoreSettings: () => Promise<void> = async () => {};
+    beforeAll(async () => {
+        restoreSettings = await snapshotBoardSettings();
+        await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: BOARD_LIST }, create: { id: 1, boardEmailAddress: BOARD_LIST } });
+    });
     beforeEach(async () => {
         await cleanup();
         jest.clearAllMocks();
     });
-    afterAll(cleanup);
+    afterAll(async () => {
+        await cleanup();
+        await restoreSettings();
+    });
 
     it('ends due sales once and closes enrollment; leaves future and finished programs alone', async () => {
         const due = await mkProgram('due', { startAt: day('2026-10-12') });
@@ -176,7 +190,7 @@ describe('program sale sweep', () => {
         const recent = await mkProgram('recent', { startAt: day('2026-10-10'), saleEndedAt: new Date(NOW.getTime() - 2 * DAY_MS) });
         const kid = await prisma.person.create({ data: { name: 'Unpaid Kid', email: 'kid-sale-sweep-test@example.com', household: { create: { name: HH } } } });
         const paid = await prisma.person.create({ data: { name: 'Paid Kid', email: 'paid-sale-sweep-test@example.com', household: { create: { name: HH } } } });
-        await prisma.programParticipant.createMany({
+        await fixtureClient.programParticipant.createMany({
             data: [
                 { programId: program.id, personId: kid.id, status: 'PENDING' },
                 { programId: program.id, personId: paid.id, status: 'ACTIVE' },
@@ -187,11 +201,13 @@ describe('program sale sweep', () => {
         await runSaleSweep(NOW);
         await runSaleSweep(NOW);
 
-        expect(emailBoard).toHaveBeenCalledTimes(1);
-        const [list, key, values] = emailBoard.mock.calls[0];
-        expect(list).toBe('board');
-        expect(key).toBe('board.unpaidClaims');
-        expect(values).toMatchObject({ programName: expect.stringContaining(`${TAG} unpaid`), names: 'Unpaid Kid' });
+        const emails = await unpaidClaimEmails();
+        expect(emails).toHaveLength(1);
+        expect(emails[0]).toMatchObject({ list: 'board', recipient: BOARD_LIST });
+        expect(emails[0].html).toContain(`${TAG} unpaid`);
+        expect(emails[0].html).toContain('Unpaid Kid');
+        expect(emails[0].html).not.toContain('Paid Kid');
+        expect(deliver).toHaveBeenCalledWith([emails[0].id]);
         expect((await prisma.program.findUniqueOrThrow({ where: { id: recent.id } })).unpaidClaimsNotifiedAt).toBeNull();
     });
 
@@ -201,70 +217,41 @@ describe('program sale sweep', () => {
         async function mkUnpaidProgram(name: string) {
             const program = await mkProgram(name, { startAt: day('2026-10-01'), saleEndedAt: new Date(NOW.getTime() - 7 * DAY_MS) });
             const kid = await prisma.person.create({ data: { name: 'Unpaid Kid', email: `${name}-sale-sweep-test@example.com`, household: { create: { name: HH } } } });
-            await prisma.programParticipant.create({ data: { programId: program.id, personId: kid.id, status: 'PENDING' } });
+            await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: kid.id, status: 'PENDING' } });
             return program;
         }
         const stampOf = async (id: number) => (await prisma.program.findUniqueOrThrow({ where: { id } })).unpaidClaimsNotifiedAt;
 
-        /** Starts a sweep and returns once its email is in flight, with the call that settles that email. */
-        async function sweepWithEmailInFlight() {
-            let settle!: (delivered: boolean) => void;
-            emailBoard.mockImplementationOnce(() => new Promise<boolean>((resolve) => { settle = resolve; }));
-            const sweep = runSaleSweep(NOW);
-            while (emailBoard.mock.calls.length === 0) await new Promise((r) => setTimeout(r, 10));
-            return { sweep, settle };
-        }
+        it('writes the email with the stamp, and a later sweep never writes it again, whatever its send did', async () => {
+            const program = await mkUnpaidProgram('oncesend');
+            await runSaleSweep(NOW);
+            await prisma.emailOutbox.updateMany({ where: { html: { contains: `${TAG} oncesend` } }, data: { status: 'FAILED', firstFailedAt: NOW } });
 
-        it('leaves the program to retry when no Board member received the email', async () => {
-            const program = await mkUnpaidProgram('failedsend');
-            emailBoard.mockResolvedValueOnce(false);
+            const later = await runSaleSweep(LATER);
 
-            const result = await runSaleSweep(NOW);
-
-            expect(result).toMatchObject({ unpaidNotified: 0 });
-            expect(await stampOf(program.id)).toBeNull();
+            expect(later).toMatchObject({ unpaidNotified: 0 });
+            expect(await stampOf(program.id)).toEqual(NOW);
+            expect((await unpaidClaimEmails()).filter((e) => e.html.includes(`${TAG} oncesend`))).toHaveLength(1);
         });
 
-        it('sends again after a failure, then stamps once and stops', async () => {
-            const program = await mkUnpaidProgram('retrysend');
-            emailBoard.mockResolvedValueOnce(false);
-            await runSaleSweep(NOW);
+        it('writes one email when two sweeps overlap', async () => {
+            const program = await mkUnpaidProgram('overlap');
+            await Promise.all([runSaleSweep(NOW), runSaleSweep(NOW)]);
 
-            const retried = await runSaleSweep(LATER);
-            await runSaleSweep(new Date(LATER.getTime() + DAY_MS));
-
-            expect(emailBoard).toHaveBeenCalledTimes(2);
-            expect(retried).toMatchObject({ unpaidNotified: 1 });
-            expect(await stampOf(program.id)).toEqual(LATER);
-        });
-
-        it('sends once when two sweeps overlap and the send succeeds', async () => {
-            const program = await mkUnpaidProgram('overlapok');
-            const { sweep, settle } = await sweepWithEmailInFlight();
-
-            await runSaleSweep(NOW);
-            expect(emailBoard).toHaveBeenCalledTimes(1);
-
-            settle(true);
-            await sweep;
-            expect(emailBoard).toHaveBeenCalledTimes(1);
+            expect((await unpaidClaimEmails()).filter((e) => e.html.includes(`${TAG} overlap`))).toHaveLength(1);
             expect(await stampOf(program.id)).toEqual(NOW);
         });
 
-        it('sends once when two sweeps overlap and the send fails, and the next sweep retries', async () => {
-            const program = await mkUnpaidProgram('overlapfail');
-            const { sweep, settle } = await sweepWithEmailInFlight();
-
-            await runSaleSweep(NOW);
-            expect(emailBoard).toHaveBeenCalledTimes(1);
-
-            settle(false);
-            await sweep;
-            expect(emailBoard).toHaveBeenCalledTimes(1);
-
-            await runSaleSweep(LATER);
-            expect(emailBoard).toHaveBeenCalledTimes(2);
-            expect(await stampOf(program.id)).toEqual(LATER);
+        it('writes the email failed while the Board list is unset, so it is a stuck item', async () => {
+            await prisma.boardSettings.update({ where: { id: 1 }, data: { boardEmailAddress: null } });
+            try {
+                await mkUnpaidProgram('nolist');
+                await runSaleSweep(NOW);
+            } finally {
+                await prisma.boardSettings.update({ where: { id: 1 }, data: { boardEmailAddress: BOARD_LIST } });
+            }
+            const [email] = (await unpaidClaimEmails()).filter((e) => e.html.includes(`${TAG} nolist`));
+            expect(email).toMatchObject({ status: 'FAILED', recipient: '' });
         });
     });
 
@@ -273,7 +260,7 @@ describe('program sale sweep', () => {
         const ended = await mkProgram('ended', { startAt: day('2020-01-01') });
         const open = await mkProgram('open', { startAt: day('2099-01-01') });
         for (const p of [ended, open]) {
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId: p.id, personId: kid.id, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date() },
             });
         }

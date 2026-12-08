@@ -17,6 +17,7 @@ const m = vi.hoisted(() => ({
   loadShopifyConfig: vi.fn(),
   disconnect: vi.fn(),
   withSyncRun: vi.fn(),
+  s3Send: vi.fn(),
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
@@ -29,6 +30,14 @@ vi.mock("@checkin/s-ingest-core", () => ({
   withSyncRun: m.withSyncRun,
   SyncKind: { ADMIN: "ADMIN" },
   logger: m.logger,
+}));
+vi.mock("@aws-sdk/client-s3", () => ({
+  S3Client: class {
+    send = m.s3Send;
+  },
+  GetObjectCommand: class {
+    constructor(readonly input: { Bucket: string; Key: string }) {}
+  },
 }));
 vi.mock("../../src/handler.js", () => ({ handler: m.handler, armSyncDeadline: vi.fn() }));
 vi.mock("../../src/shopify/client.js", () => ({
@@ -258,6 +267,63 @@ describe("cli — inject & guard rails", () => {
 
     expect(cliError().message).toMatch(/production copy/);
     expect(process.exitCode).toBe(1);
+  });
+
+  describe("historic-load", () => {
+    const HISTORIC_ENV = {
+      HISTORIC_LOAD_BUCKET: "historic-bucket",
+      HISTORIC_LOAD_KEY: "exports/fixtures.json",
+      HISTORIC_LOAD_REASON: "historic CSV load",
+      HISTORIC_LOAD_ACTOR: "owner",
+    };
+
+    beforeEach(() => {
+      Object.assign(process.env, HISTORIC_ENV);
+      m.s3Send.mockResolvedValue({ Body: { transformToString: async () => "[]" } });
+    });
+
+    afterEach(() => {
+      for (const name of Object.keys(HISTORIC_ENV)) delete process.env[name];
+    });
+
+    it("runs a historic inject through the shared core and logs a count-only summary", async () => {
+      const cutover = new Date("2026-01-01T00:00:00Z");
+      m.loadCutoverDate.mockReturnValue(cutover);
+      m.injectFile.mockResolvedValue([
+        { inserted: true, shopifyGid: "g1" },
+        { inserted: false, shopifyGid: "g2" },
+      ]);
+
+      await runCli(["historic-load"]);
+      // The load writes the fetched object to a temp file, which takes more than one tick.
+      await vi.waitFor(() => expect(m.disconnect).toHaveBeenCalled());
+
+      expect(m.withSyncRun).toHaveBeenCalledWith(expect.anything(), "s1", "ADMIN", "inject", expect.any(Function), {
+        actor: "owner",
+        reason: "historic CSV load",
+      });
+      expect(m.injectFile).toHaveBeenCalledWith(expect.anything(), expect.any(String), {
+        storeId: "s1",
+        test: false,
+        syncRunId: 77n,
+        historicCutover: cutover,
+      });
+      const payload = logged("historic load done");
+      expect(payload).toMatchObject({ count: 2, inserted: 1, gidCount: 2, historic: true, source: "HAND_LOADED" });
+      expect(payload).not.toHaveProperty("gids");
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it("refuses when the bucket is unset, before reading S3 or opening a run", async () => {
+      delete process.env.HISTORIC_LOAD_BUCKET;
+
+      await runCli(["historic-load"]);
+
+      expect(cliError().message).toMatch(/HISTORIC_LOAD_BUCKET is required/);
+      expect(m.s3Send).not.toHaveBeenCalled();
+      expect(m.withSyncRun).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+    });
   });
 
   it("an unknown command fails with exitCode 1 and still disconnects", async () => {

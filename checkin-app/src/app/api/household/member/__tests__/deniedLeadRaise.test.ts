@@ -60,14 +60,14 @@ const HOUSEHOLD = 10;
 function patchPromotion() {
     return PATCH(new Request("http://localhost/api/household/member", {
         method: "PATCH",
-        body: JSON.stringify({ participantId: OTHER, phone: "5125551234", isLead: true }),
+        body: JSON.stringify({ personId: OTHER, phone: "5125551234", isLead: true }),
     }) as unknown as NextRequest);
 }
 
 beforeEach(() => {
     jest.clearAllMocks();
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id: ME } });
-    householdLeadship.mockResolvedValue({ householdId: HOUSEHOLD, canManage: true });
+    householdLeadship.mockResolvedValue({ householdId: HOUSEHOLD, isLead: true });
     (prisma.person.findUnique as jest.Mock).mockImplementation(({ where }) => Promise.resolve(where.id === ME
         ? { isHouseholdLead: true }
         : {

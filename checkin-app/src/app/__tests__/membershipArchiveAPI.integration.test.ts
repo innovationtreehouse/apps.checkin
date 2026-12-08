@@ -28,6 +28,8 @@ import { activateByProcessId } from '@/lib/membership/payment';
 import { todoCounts } from '@/lib/nav/todoCounts';
 import type { AuthenticatedUser } from '@/types/auth';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -66,7 +68,7 @@ async function makeProcess(
     extra: { paidAt?: Date; membershipStatus?: 'NONE' | 'DENIED'; kind?: 'INITIAL' | 'RENEWAL' } = {},
 ) {
     const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
-    const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: extra.membershipStatus ?? 'NONE' } });
+    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: extra.membershipStatus ?? 'NONE' } });
     const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: extra.kind ?? 'INITIAL', status, paidAt: extra.paidAt ?? null } });
     return { householdId: hh.id, membershipId: m.id, processId: p.id };
 }
@@ -76,7 +78,7 @@ async function makeProcess(
 async function makeApplicant(label: string, status: 'INTAKE' | 'PENDING_PAYMENT') {
     const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
     const lead = await prisma.person.create({ data: { name: `${label} Parent`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
-    const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status } });
     return { householdId: hh.id, membershipId: m.id, userId: lead.id, processId: p.id };
 }
@@ -96,14 +98,18 @@ async function wipe() {
 describe('Membership application archive API', () => {
     let boardId: number, plainId: number;
 
+    let restoreBoardSettings: () => Promise<void> = async () => {};
+
     beforeAll(async () => {
         await wipe();
+        restoreBoardSettings = await setMembershipYearBoundary();
         boardId = (await prisma.person.create({ data: { name: 'board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `board HH ${TAG}` } } } })).id;
         plainId = (await prisma.person.create({ data: { name: 'plain', email: `plain-${TAG}@example.com`, household: { create: { name: `plain HH ${TAG}` } } } })).id;
     });
 
     afterAll(async () => {
         await wipe();
+        await restoreBoardSettings();
         await prisma.$disconnect();
     });
 
@@ -267,7 +273,7 @@ describe('Membership application archive API', () => {
         // Archived rows may hold RENEWAL_PENDING_BG in archivedFromStatus; nothing closes
         // into it.
         const hh = await prisma.household.create({ data: { name: `LegacyRenewal ${TAG}` } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
         const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', status: 'ARCHIVED', archivedFromStatus: 'RENEWAL_PENDING_BG' } });
         asBoard(boardId);
 
@@ -287,10 +293,12 @@ describe('Membership application archive API', () => {
     });
 
     it('reopen re-runs the external advance when the gate was met while closed', async () => {
-        const { processId } = await makeProcess('Advance', 'PENDING_EXTERNAL_ACTION');
+        const { processId, householdId } = await makeProcess('Advance', 'PENDING_EXTERNAL_ACTION');
         asBoard(boardId);
         await ARCHIVE(req({ processId }) as never);
-        await prisma.orgMembershipProcess.update({ where: { id: processId }, data: { contractSignedAt: new Date(), bgConsentAt: new Date() } });
+        const lead = await prisma.person.create({ data: { name: `Advance Lead ${TAG}`, householdId, isHouseholdLead: true } });
+        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', subjectPersonId: lead.id, requestedForHouseholdId: householdId, bgConsentAt: new Date() } });
+        await prisma.orgMembershipProcess.update({ where: { id: processId }, data: { contractSignedAt: new Date() } });
 
         const res = await UNARCHIVE(unarchiveReq({ processId }) as never);
         expect(res.status).toBe(200);
@@ -302,7 +310,7 @@ describe('Membership application archive API', () => {
         const { processId, membershipId } = await makeProcess('Denied', 'INTAKE');
         asBoard(boardId);
         await ARCHIVE(req({ processId }) as never);
-        await prisma.orgMembership.update({ where: { id: membershipId }, data: { status: 'DENIED' } });
+        await fixtureClient.orgMembership.update({ where: { id: membershipId }, data: { status: 'DENIED' } });
 
         const res = await UNARCHIVE(unarchiveReq({ processId }) as never);
         expect(res.status).toBe(409);
@@ -314,11 +322,11 @@ describe('Membership application archive API', () => {
         const { processId, membershipId } = await makeProcess('NowActive', 'INTAKE');
         asBoard(boardId);
         await ARCHIVE(req({ processId }) as never);
-        await prisma.orgMembership.update({ where: { id: membershipId }, data: { status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.update({ where: { id: membershipId }, data: { status: 'ACTIVE' } });
 
         const res = await UNARCHIVE(unarchiveReq({ processId }) as never);
         expect(res.status).toBe(409);
-        expect((await res.json()).error).toMatch(/already an active member/i);
+        expect((await res.json()).error).toMatch(/already an active Treehouse Member/i);
         expect((await prisma.orgMembershipProcess.findUnique({ where: { id: processId } }))?.status).toBe('ARCHIVED');
     });
 
@@ -343,7 +351,7 @@ describe('Membership application archive API', () => {
 
     it('refuses to unarchive when a second in-flight process of the same kind now exists (409 wrong_phase)', async () => {
         const hh = await prisma.household.create({ data: { name: `Conflict ${TAG}` } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const p1 = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date() } });
         asBoard(boardId);
         await ARCHIVE(req({ processId: p1.id }) as never);

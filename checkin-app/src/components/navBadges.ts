@@ -168,7 +168,7 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
       return green(counts.member.household.length, `${counts.member.household.length} items need attention`);
     case '/my-activities': {
       // Green = program payments the household can pay now (actionable); gray =
-      // payment plans sent to finance, awaiting board approval (not actionable).
+      // payment plans sent to finance, awaiting finance approval (not actionable).
       const due = counts.member.programs.length;
       const finance = counts.member.programsAwaitingFinance;
       return [
@@ -228,7 +228,7 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
       const refund = refundOwedBadge(counts);
       const redCount = brokenEmails + incomplete + (refund?.count ?? 0);
       const redParts = [
-        brokenEmails > 0 ? `${brokenEmails} member${plural(brokenEmails, '', 's')} with an undeliverable email` : '',
+        brokenEmails > 0 ? `${brokenEmails} ${plural(brokenEmails, 'person', 'people')} with an undeliverable email` : '',
         incomplete > 0 ? `${incomplete} application${plural(incomplete, '', 's')} missing a signature or background check` : '',
         refund?.label ?? '',
       ].filter(Boolean);
@@ -255,11 +255,15 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
       ];
     }
     case '/finance-ops': {
-      // Both queues fold into one green pill (program + membership payment-plan
-      // approvals) — matching how /membership-ops collapses its counts.
-      const program = counts.admin ? counts.admin.paymentPlanPending : 0;
-      const membership = counts.admin ? counts.admin.membershipPaymentPlanPending : 0;
-      return green(program + membership, 'Pending payment-plan approvals');
+      // Every green tab under this item (both payment-plan queues and the payment
+      // problems) folds into one green pill, as /membership-ops collapses its counts.
+      const plans = counts.finance ? counts.finance.paymentPlanPending + counts.finance.membershipPaymentPlanPending : 0;
+      const problems = counts.admin ? counts.admin.openPaymentExceptions : 0;
+      const label = [
+        plans > 0 ? `${plans} pending payment-plan approval${plural(plans, '', 's')}` : '',
+        problems > 0 ? `${problems} payment problem${plural(problems, '', 's')} to review` : '',
+      ].filter(Boolean).join('; ');
+      return green(plans + problems, label);
     }
     case '/safety':
       // Trusted-adult disclosures awaiting board review.
@@ -272,24 +276,27 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
     case '/system-status': {
       // Red alert: things broken about the deployment itself — failing system-config
       // checks (env-var/deploy gaps, e.g. Zoho e-sign unconfigured), cron sweeps
-      // that stopped running OR stopped working. Distinct from the
+      // that stopped running OR stopped working, and Problems list items stuck more
+      // than a day (the live integration rows on System Status do not count). Distinct from the
       // green/gray queue badges — this is "infra broken," not "you have a task."
       // Admins + board only (the counts are absent from the payload for everyone else).
       //
-      // ONE pill, not two: both halves mean "go look at System Status", they land on
+      // ONE pill, not several: each part means "go look at System Status", they land on
       // the same page and the same audience fixes them, and a second red pill on the
       // same nav item would just be a second number pointing at the same link. The
-      // label keeps them itemized so the pill is still specific. See lib/configHealth.ts
-      // and lib/cronRuns.ts.
+      // label keeps them itemized so the pill is still specific. See lib/configHealth.ts,
+      // lib/cronRuns.ts and countProblems in lib/problems.ts.
       const config = counts.configHealth?.openIssues ?? 0;
       // "unhealthy", not "not running": the count also covers a sweep that runs every
       // night and cannot finish its work. Which one it is, is a panel-level detail.
       const cron = counts.configHealth?.unhealthyCronJobs ?? 0;
-      const n = config + cron;
+      const problems = counts.configHealth?.stuckProblems ?? 0;
+      const n = config + cron + problems;
       if (n === 0) return [];
       const parts = [
         ...(config > 0 ? [`${config} config ${config === 1 ? 'issue' : 'issues'}`] : []),
         ...(cron > 0 ? [`${cron} cron job${plural(cron, '', 's')} unhealthy`] : []),
+        ...(problems > 0 ? [`${problems} problem${plural(problems, '', 's')} stuck over a day`] : []),
       ];
       return [{ count: n, color: 'red', label: parts.join(', ') }];
     }
@@ -315,10 +322,18 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
  * diverge from, so they stay local to their layout.
  */
 export function tabBadgeFor(href: string, counts: TodoCounts | null): NavBadge | null {
-  const admin = counts?.admin;
-  if (!admin) return null;
   const green = (n: number, label: string): NavBadge | null =>
     n > 0 ? { count: n, color: 'treehouseGreen', label } : null;
+  // Finance Ops payment-plan tabs: finance's queue, one green pill per tab.
+  const finance = counts?.finance;
+  if (href === '/finance-ops/payment-plan') {
+    return finance ? green(finance.paymentPlanPending, `${finance.paymentPlanPending} program payment-plan approval${plural(finance.paymentPlanPending, '', 's')}`) : null;
+  }
+  if (href === '/finance-ops/membership-payment-plan') {
+    return finance ? green(finance.membershipPaymentPlanPending, `${finance.membershipPaymentPlanPending} membership payment-plan approval${plural(finance.membershipPaymentPlanPending, '', 's')}`) : null;
+  }
+  const admin = counts?.admin;
+  if (!admin) return null;
   const gray = (n: number, label: string): NavBadge | null =>
     n > 0 ? { count: n, color: 'gray', label } : null;
   switch (href) {
@@ -333,7 +348,7 @@ export function tabBadgeFor(href: string, counts: TodoCounts | null): NavBadge |
     // this page. Same count as the /membership-ops section-nav red pill.
     case '/membership-ops/households':
       return admin.brokenEmails > 0
-        ? { count: admin.brokenEmails, color: 'red', label: `${admin.brokenEmails} member${plural(admin.brokenEmails, '', 's')} with an undeliverable email` }
+        ? { count: admin.brokenEmails, color: 'red', label: `${admin.brokenEmails} ${plural(admin.brokenEmails, 'person', 'people')} with an undeliverable email` }
         : null;
     // Membership Audit — mirrors the /membership-audit section badge: broken is
     // red (board must assign a lead — blocking), the other two gray (household's own gaps).
@@ -345,11 +360,6 @@ export function tabBadgeFor(href: string, counts: TodoCounts | null): NavBadge |
         : null;
     case '/membership-audit/unclaimed':
       return gray(admin.unclaimedHouseholds, `${admin.unclaimedHouseholds} unclaimed account household${plural(admin.unclaimedHouseholds, '', 's')}`);
-    // Finance Ops — one green pill per tab, so both queues badge consistently.
-    case '/finance-ops/payment-plan':
-      return green(admin.paymentPlanPending, `${admin.paymentPlanPending} program payment-plan approval${plural(admin.paymentPlanPending, '', 's')}`);
-    case '/finance-ops/membership-payment-plan':
-      return green(admin.membershipPaymentPlanPending, `${admin.membershipPaymentPlanPending} membership payment-plan approval${plural(admin.membershipPaymentPlanPending, '', 's')}`);
     case '/finance-ops/payments':
       return green(admin.openPaymentExceptions, `${admin.openPaymentExceptions} payment problem${plural(admin.openPaymentExceptions, '', 's')} to review`);
     // Safety — same count as the /safety section badge.

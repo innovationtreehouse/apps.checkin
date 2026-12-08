@@ -8,6 +8,7 @@
  */
 import { setZohoEnvelope } from '@/lib/membership/external';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const TAG = 'set-envelope-audit-test';
 
@@ -19,7 +20,7 @@ describe('setZohoEnvelope and its audit row', () => {
     // One household per application: a household has at most one in-flight INITIAL.
     const application = async (label: string) => {
         const hh = await prisma.household.create({ data: { name: `HH ${label} ${TAG}` } });
-        const { id: orgMembershipId } = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const { id: orgMembershipId } = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         return prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
     };
     const envelopeAudits = (processId: number) =>

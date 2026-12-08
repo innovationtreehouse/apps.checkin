@@ -9,13 +9,14 @@
  */
 
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import * as zoho from '@/lib/membership/contract/zohoClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/membership/contract/agreementDocument', () => ({
     ...jest.requireActual('@/lib/membership/contract/agreementDocument'),
-    loadAgreementPdf: jest.fn().mockResolvedValue({ pdf: Buffer.from('%PDF-1.4'), lastPageNo: 0, pageWidth: 612, pageHeight: 792 }),
+    loadCurrentAgreementVersion: jest.fn().mockResolvedValue({ pdf: Buffer.from('%PDF-1.4'), version: 7, lastPageNo: 0, pageWidth: 612, pageHeight: 792 }),
     // Dev watermark step re-parses the stub PDF (not a real PDF) → passthrough so it doesn't crash.
     stampWatermark: jest.fn(async (pdf) => pdf),
 }));
@@ -33,9 +34,9 @@ jest.mock('@/lib/membership/contract/zohoClient', () => ({
 import { POST as SIGN } from '@/app/api/membership/contract/sign/route';
 import { POST as BOARD_EXTERNAL } from '@/app/api/membership-ops/applications/external/route';
 import { GET as HOUSEHOLD_GET } from '@/app/api/membership-ops/households/route';
-// loadAgreementPdf is the jest.fn from the mock above; AgreementUnavailableError is
+// loadCurrentAgreementVersion is the jest.fn from the mock above; AgreementUnavailableError is
 // the real class (requireActual spread) so `instanceof` in external.ts matches.
-import { loadAgreementPdf, AgreementUnavailableError } from '@/lib/membership/contract/agreementDocument';
+import { loadCurrentAgreementVersion, AgreementUnavailableError } from '@/lib/membership/contract/agreementDocument';
 
 const TAG = 'contract-sign-test';
 
@@ -74,7 +75,7 @@ describe('POST /api/membership/contract/sign', () => {
         const lead = await prisma.person.create({ data: { email: `lead-${TAG}@example.com`, name: 'Lead Parent', householdId: hh.id } });
         const nonLead = await prisma.person.create({ data: { email: `member-${TAG}@example.com`, name: 'Member', householdId: hh.id } });
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
         leadId = lead.id;
         nonLeadId = nonLead.id;
@@ -125,7 +126,7 @@ describe('POST /api/membership/contract/sign', () => {
         const hh = await prisma.household.create({ data: { name: `HH renewal ${TAG}` } });
         const rLead = await prisma.person.create({ data: { email: `rlead-${TAG}@example.com`, name: 'Renewing Lead', householdId: hh.id } });
         await prisma.person.update({ where: { id: rLead.id }, data: { isHouseholdLead: true } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', status: 'PENDING_EXTERNAL_ACTION' } });
 
         asUser(rLead.id);
@@ -208,19 +209,19 @@ describe('POST /api/membership/contract/sign', () => {
         expect(p?.zohoEnvelopeId).toBe('REQ-1');
     });
 
-    it('lets a isSysadmin who is NOT a household lead sign (isSysadmin bypass)', async () => {
-        // Household whose lead is someone else; the signer is a isSysadmin member, not a lead.
+    it('refuses a sysadmin who is not a lead of their household', async () => {
+        // Household whose lead is someone else; the signer is a sysadmin member, not a lead.
         const hh = await prisma.household.create({ data: { name: `HH isSysadmin ${TAG}` } });
         const otherLead = await prisma.person.create({ data: { email: `otherlead-${TAG}@example.com`, name: 'Other Lead', householdId: hh.id } });
         await prisma.person.update({ where: { id: otherLead.id }, data: { isHouseholdLead: true } });
         const isSysadmin = await prisma.person.create({ data: { email: `isSysadmin-${TAG}@example.com`, name: 'Sys Admin', householdId: hh.id, isSysadmin: true } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
 
-        asUser(isSysadmin.id); // session isSysadmin flag is irrelevant; the service reads the DB row
+        asUser(isSysadmin.id);
         const res = await SIGN(signReq());
-        expect(res.status).toBe(200);
-        expect(zoho.createRequest).toHaveBeenCalledTimes(1); // passed the not_lead gate
+        expect(res.status).toBe(403);
+        expect(zoho.createRequest).not.toHaveBeenCalled();
     });
 
     it('503s (agreement_unavailable) when the agreement PDF cannot be loaded', async () => {
@@ -229,10 +230,10 @@ describe('POST /api/membership/contract/sign', () => {
         const hh = await prisma.household.create({ data: { name: `HH noagreement ${TAG}` } });
         const lead = await prisma.person.create({ data: { email: `noagr-lead-${TAG}@example.com`, name: 'NoAgr Lead', householdId: hh.id } });
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
 
-        (loadAgreementPdf as jest.Mock).mockRejectedValueOnce(new AgreementUnavailableError('not ready'));
+        (loadCurrentAgreementVersion as jest.Mock).mockRejectedValueOnce(new AgreementUnavailableError('not ready'));
 
         asUser(lead.id);
         const res = await SIGN(signReq());
@@ -271,7 +272,7 @@ describe('POST /api/membership/contract/sign', () => {
         const leadB = await prisma.person.create({ data: { email: `lead-b-${TAG}@example.com`, name: 'Blair Lead', householdId: hh.id, isHouseholdLead: true } });
         const boardHh = await prisma.household.create({ data: { name: `HH board ${TAG}` } });
         const board = await prisma.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board Person', isBoardMember: true, householdId: boardHh.id } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
         (zoho.createRequest as jest.Mock)
             .mockResolvedValueOnce({ requestId: 'REQ-A', actionId: 'ACT-A', documentId: 'DOC-A' })
@@ -320,7 +321,7 @@ describe('POST /api/membership/contract/sign', () => {
             const hh = await prisma.household.create({ data: { name: `HH ${label} ${TAG}` } });
             const holder = await prisma.person.create({ data: { email: `holder-${label}-${TAG}@example.com`, name: 'Hollis Holder', householdId: hh.id, isHouseholdLead: true } });
             const other = await prisma.person.create({ data: { email: `other-${label}-${TAG}@example.com`, name: 'Olive Other', householdId: hh.id, isHouseholdLead: true } });
-            const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+            const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
             const proc = await prisma.orgMembershipProcess.create({
                 data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', zohoSignerPersonId: holder.id, zohoClaimedAt: new Date(Date.now() - claimAgeMs) },
             });
@@ -400,7 +401,7 @@ describe('POST /api/membership/contract/sign', () => {
         const lead = await prisma.person.create({ data: { email: `lead-mark-${TAG}@example.com`, name: 'Never Signed', householdId: hh.id, isHouseholdLead: true } });
         const boardHh = await prisma.household.create({ data: { name: `HH board-mark board ${TAG}` } });
         const board = await prisma.person.create({ data: { email: `board-mark-${TAG}@example.com`, name: 'Board Marker', isBoardMember: true, householdId: boardHh.id } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: 'REQ-M', zohoActionId: 'ACT-M', zohoSignerPersonId: lead.id } });
 
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: board.id, isSysadmin: false, isBoardMember: true } });
@@ -420,7 +421,7 @@ describe('POST /api/membership/contract/sign', () => {
     it('the board cannot reset signing on its own household', async () => {
         const hh = await prisma.household.create({ data: { name: `HH own ${TAG}` } });
         const lead = await prisma.person.create({ data: { email: `lead-own-${TAG}@example.com`, name: 'Own Lead', householdId: hh.id, isHouseholdLead: true, isBoardMember: true } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: 'REQ-OWN', zohoActionId: 'ACT-OWN' } });
 
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: lead.id, isSysadmin: false, isBoardMember: true } });

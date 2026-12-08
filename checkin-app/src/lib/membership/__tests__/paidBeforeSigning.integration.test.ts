@@ -10,6 +10,7 @@
  * on payment or settle: it waits at the agreement step until signed.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { settleHouseholdBg } from '@/lib/membership/settleHouseholdBg';
 import { markContractSigned } from '@/lib/membership/external';
 import { activateByProcessId } from '@/lib/membership/payment';
@@ -21,7 +22,7 @@ jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
     recordUnreportedReversalOnProcess: jest.fn().mockResolvedValue(undefined),
 }));
-jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue(undefined), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]) }));
 
 const TAG = 'paid-before-signing-test';
 let seq = 0;
@@ -35,7 +36,7 @@ async function blockedUnsignedFamily() {
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     const lead = await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true } });
     const other = await prisma.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
         data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' },
     });
@@ -80,7 +81,7 @@ async function clearedUnsignedFamily(status: 'PENDING_PAYMENT' | 'PENDING_BG_CLE
     const shopifyOrderId = `${TAG}-${n}-${Math.random().toString(36).slice(2)}`;
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     const lead = await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: now } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
         data: { orgMembershipId: membership.id, kind: 'INITIAL', status, bgConsentAt: now, bgClearedAt: bgCleared ? now : null },
     });
@@ -94,7 +95,7 @@ const row = (id: number) => prisma.orgMembershipProcess.findUniqueOrThrow({ wher
 const membershipStatus = async (id: number) => (await prisma.orgMembership.findUniqueOrThrow({ where: { id } })).status;
 
 async function wipe() {
-    await prisma.auditLog.deleteMany({ where: { tableName: 'ShopifyOrderReversal', newData: { path: ['shopifyOrderId'], string_starts_with: `${TAG}-` } } });
+    await prisma.orderReversal.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     const households = await prisma.household.findMany({ where: { name: { startsWith: TAG } }, select: { id: true } });
     const ids = households.map((h) => h.id);

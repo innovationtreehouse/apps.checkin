@@ -2,11 +2,12 @@
  * @jest-environment node
  */
 /**
- * Both person edit paths, the board's PUT /api/membership-ops/participants/[id] and
+ * Both person edit paths, the board's PUT /api/membership-ops/people/[id] and
  * the household's PATCH /api/household/member, against real Postgres: the stored and
- * audited form of an address, the format check, and the refusal of a held address.
+ * audited form of an address, the format check, the refusal of a held address, and the bounce
+ * flag a corrected address clears.
  */
-import { PUT } from '@/app/api/membership-ops/participants/[id]/route';
+import { PUT } from '@/app/api/membership-ops/people/[id]/route';
 import { PATCH } from '@/app/api/household/member/route';
 import { EMAIL_IN_USE_REFUSAL } from '@/lib/household/emailInUse';
 import prisma from '@/lib/prisma';
@@ -28,13 +29,17 @@ async function wipe() {
 }
 
 function put(id: number, body: unknown) {
-    const req = new Request(`http://localhost:4000/api/membership-ops/participants/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+    const req = new Request(`http://localhost:4000/api/membership-ops/people/${id}`, { method: 'PUT', body: JSON.stringify(body) });
     return PUT(req as unknown as Parameters<typeof PUT>[0], { params: Promise.resolve({ id: String(id) }) });
 }
 
 function patch(body: unknown) {
     const req = new Request('http://localhost:4000/api/household/member', { method: 'PATCH', body: JSON.stringify(body) });
     return PATCH(req as unknown as Parameters<typeof PATCH>[0], { params: Promise.resolve({}) });
+}
+
+async function flaggedAt(id: number) {
+    return (await prisma.person.findUniqueOrThrow({ where: { id }, select: { emailUndeliverableAt: true } })).emailUndeliverableAt;
 }
 
 async function storedEmail(id: number) {
@@ -94,6 +99,15 @@ describe('person email edits', () => {
             expect((audit.newData as { email?: string }).email).toBe(FRESH);
         });
 
+        it('clears a bounce flag when the address is corrected, and keeps it when the address stays', async () => {
+            await prisma.person.update({ where: { id: targetId }, data: { emailUndeliverableAt: new Date() } });
+            expect((await put(targetId, { name: 'Renamed', email: `target-${TAG}@example.com` })).status).toBe(200);
+            expect(await flaggedAt(targetId)).not.toBeNull();
+
+            expect((await put(targetId, { email: FRESH, emailChangeReason: REASON })).status).toBe(200);
+            expect(await flaggedAt(targetId)).toBeNull();
+        });
+
         it('refuses a case variant of a held address, and keeps the linked sign-in', async () => {
             await prisma.account.create({ data: { userId: targetId, type: 'oauth', provider: 'google', providerAccountId: `${TAG}-sub` } });
 
@@ -140,42 +154,51 @@ describe('person email edits', () => {
         });
 
         it('stores the lowercase, trimmed form', async () => {
-            const res = await patch({ participantId: targetId, email: ` ${FRESH.toUpperCase()} ` });
+            const res = await patch({ personId: targetId, email: ` ${FRESH.toUpperCase()} ` });
             expect(res.status).toBe(200);
             expect(await storedEmail(targetId)).toBe(FRESH);
         });
 
+        it('clears a bounce flag when the address is corrected, and keeps it when the address stays', async () => {
+            await prisma.person.update({ where: { id: targetId }, data: { emailUndeliverableAt: new Date() } });
+            expect((await patch({ personId: targetId, name: 'Renamed', email: `TARGET-${TAG}@example.com` })).status).toBe(200);
+            expect(await flaggedAt(targetId)).not.toBeNull();
+
+            expect((await patch({ personId: targetId, email: FRESH })).status).toBe(200);
+            expect(await flaggedAt(targetId)).toBeNull();
+        });
+
         it('refuses a case variant of a held address', async () => {
-            const res = await patch({ participantId: targetId, email: HELD.toUpperCase() });
+            const res = await patch({ personId: targetId, email: HELD.toUpperCase() });
             expect(res.status).toBe(400);
             expect((await res.json()).error).toBe(EMAIL_IN_USE_REFUSAL);
             expect(await storedEmail(targetId)).toBe(`target-${TAG}@example.com`);
         });
 
         it('refuses a malformed address', async () => {
-            const res = await patch({ participantId: targetId, email: MALFORMED });
+            const res = await patch({ personId: targetId, email: MALFORMED });
             expect(res.status).toBe(400);
             expect(await storedEmail(targetId)).toBe(`target-${TAG}@example.com`);
         });
 
         it('refuses a non-string address', async () => {
-            expect((await patch({ participantId: targetId, email: 42 })).status).toBe(400);
+            expect((await patch({ personId: targetId, email: 42 })).status).toBe(400);
         });
 
         it('saves a record whose stored malformed address is resent unchanged', async () => {
             await prisma.person.update({ where: { id: targetId }, data: { email: MALFORMED } });
-            const res = await patch({ participantId: targetId, name: 'Renamed', email: MALFORMED });
+            const res = await patch({ personId: targetId, name: 'Renamed', email: MALFORMED });
             expect(res.status).toBe(200);
         });
 
         it('clears the address on a blank', async () => {
-            const res = await patch({ participantId: targetId, email: '' });
+            const res = await patch({ personId: targetId, email: '' });
             expect(res.status).toBe(200);
             expect(await storedEmail(targetId)).toBeNull();
         });
 
         it('clears the address on a whitespace-only email', async () => {
-            const res = await patch({ participantId: targetId, email: '   ' });
+            const res = await patch({ personId: targetId, email: '   ' });
             expect(res.status).toBe(200);
             expect(await storedEmail(targetId)).toBeNull();
         });

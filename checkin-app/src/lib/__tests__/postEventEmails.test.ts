@@ -16,6 +16,7 @@ jest.mock("@/lib/prisma", () => {
         },
         integrationErrorLog: {
             create: jest.fn(),
+            deleteMany: jest.fn(),
         },
         $transaction: jest.fn(),
     };
@@ -158,7 +159,7 @@ describe("processPostEventEmails", () => {
 
         expect(prisma.person.findMany).toHaveBeenCalledWith({
             where: { id: { in: [100] } },
-            select: { id: true, email: true }
+            select: { id: true, email: true, emailUndeliverableAt: true }
         });
 
         expect(sendEmail).toHaveBeenCalledWith(
@@ -215,6 +216,7 @@ describe("processPostEventEmails", () => {
             {
                 id: 12,
                 name: "No Email Event",
+                endAt: new Date(mockNow.getTime() - 2 * 60 * 60 * 1000),
                 program: {
                     leadMentorId: null,
                     volunteers: []
@@ -228,6 +230,59 @@ describe("processPostEventEmails", () => {
 
         expect(sendEmail).not.toHaveBeenCalled();
         expect(result.emailsSent).toBe(0);
+        // It is not tried again, and Link Status shows why it was not sent.
+        expect(prisma.event.updateMany).toHaveBeenCalledWith({
+            where: expect.objectContaining({ id: 12, postEventEmailSent: false, postEventEmailClaimedAt: null }),
+            data: { postEventEmailAttempts: 5, postEventEmailClaimedAt: null },
+        });
+        expect(prisma.integrationErrorLog.create).toHaveBeenCalledWith({
+            data: { source: "post-event-email", message: expect.stringContaining("no lead or core volunteer with an email address"), context: { eventId: 12 } },
+        });
+        const { message } = (prisma.integrationErrorLog.create as jest.Mock).mock.calls[0][0].data;
+        expect(message).toContain("Give the program a lead or core volunteer with an email address.");
+        expect(message).not.toContain("Remind the program lead");
+    });
+
+    it("writes the no-recipient note already resolved for an event that ended over a week ago", async () => {
+        (prisma.event.findMany as jest.Mock).mockResolvedValueOnce([
+            { id: 17, name: "Old Event", endAt: new Date(mockNow.getTime() - 30 * 24 * 60 * 60 * 1000), program: { leadMentorId: null, volunteers: [] }, rsvps: [], visits: [] },
+        ]).mockResolvedValueOnce([]);
+
+        await processPostEventEmails();
+
+        expect(prisma.event.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { postEventEmailAttempts: 5, postEventEmailClaimedAt: null } }));
+        expect(prisma.integrationErrorLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({ source: "post-event-email", context: { eventId: 17 }, resolvedAt: expect.any(Date) }),
+        });
+        const { timestamp, resolvedAt } = (prisma.integrationErrorLog.create as jest.Mock).mock.calls[0][0].data;
+        expect(resolvedAt).toBe(timestamp);
+    });
+
+    it("skips a lead whose address the mail provider flagged, without counting a try", async () => {
+        (prisma.event.findMany as jest.Mock).mockResolvedValueOnce([
+            { id: 15, name: "Bounced Lead Event", program: { leadMentorId: 102, volunteers: [] }, rsvps: [], visits: [] },
+        ]).mockResolvedValueOnce([]);
+        (prisma.person.findMany as jest.Mock).mockResolvedValue([{ id: 102, email: "gone@example.com", emailUndeliverableAt: new Date() }]);
+
+        const result = await processPostEventEmails();
+
+        expect(sendEmail).not.toHaveBeenCalled();
+        expect(prisma.event.updateMany).not.toHaveBeenCalled();
+        expect(prisma.integrationErrorLog.create).not.toHaveBeenCalled();
+        expect(result.emailsSent).toBe(0);
+    });
+
+    it("logs a lookup that fails before the send as a failed email on Link Status, and rejects", async () => {
+        (prisma.event.findMany as jest.Mock).mockResolvedValueOnce([
+            { id: 16, name: "Lookup Fails Event", program: { leadMentorId: 103, volunteers: [] }, rsvps: [], visits: [] },
+        ]);
+        (prisma.person.findMany as jest.Mock).mockRejectedValue(new Error("connection reset"));
+
+        await expect(processPostEventEmails()).rejects.toThrow("connection reset");
+
+        expect(prisma.integrationErrorLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({ source: "post-event-email", message: expect.stringContaining("connection reset") }),
+        });
     });
 
     it("skips sending if leadMentor lacks email", async () => {
@@ -235,6 +290,7 @@ describe("processPostEventEmails", () => {
             {
                 id: 14,
                 name: "Lead Has No Email Event",
+                endAt: new Date(mockNow.getTime() - 2 * 60 * 60 * 1000),
                 program: { leadMentorId: 101, volunteers: [] },
                 rsvps: [],
                 visits: []
@@ -246,7 +302,7 @@ describe("processPostEventEmails", () => {
 
         expect(prisma.person.findMany).toHaveBeenCalledWith({
             where: { id: { in: [101] } },
-            select: { id: true, email: true }
+            select: { id: true, email: true, emailUndeliverableAt: true }
         });
         expect(sendEmail).not.toHaveBeenCalled();
         expect(result.emailsSent).toBe(0);
@@ -275,6 +331,7 @@ describe("processPostEventEmails", () => {
         });
         expect(prisma.integrationErrorLog.create).not.toHaveBeenCalled();
         expect(result.emailsSent).toBe(0);
+        expect(result.failed).toBe(1);
     });
 
     it("counts the last failed attempt and notes the Board when the release would pass the cap", async () => {
@@ -293,7 +350,9 @@ describe("processPostEventEmails", () => {
             .mockResolvedValueOnce({ count: 1 }) // claim
             .mockResolvedValueOnce({ count: 0 }); // release refused at the cap
 
-        await processPostEventEmails();
+        const result = await processPostEventEmails();
+
+        expect(result.failed).toBe(0);
 
         expect(prisma.event.updateMany).toHaveBeenLastCalledWith({
             where: { id: 16, postEventEmailClaimedAt: expect.any(Date) },
@@ -382,5 +441,84 @@ describe("processPostEventEmails", () => {
 
         expect(sendEmail).not.toHaveBeenCalled();
         expect(result.emailsSent).toBe(0);
+    });
+
+    it("claims only while attendance is still unconfirmed, so a confirmation after the read stops the send", async () => {
+        (prisma.event.findMany as jest.Mock).mockResolvedValueOnce([
+            {
+                id: 20,
+                name: "Confirmed Mid-Run Event",
+                attendanceConfirmedAt: null,
+                program: { leadMentorId: 100, volunteers: [] },
+                rsvps: [],
+                visits: []
+            }
+        ]).mockResolvedValueOnce([]);
+        (prisma.person.findMany as jest.Mock).mockResolvedValue([{ id: 100, email: "lead@example.com" }]);
+        // The lead confirms between the read and the claim, so the claim's filter matches nothing.
+        (prisma.event.updateMany as jest.Mock).mockImplementation(async ({ where }) => ({ count: where.attendanceConfirmedAt === null ? 0 : 1 }));
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+
+        const result = await processPostEventEmails();
+
+        expect(prisma.event.updateMany).toHaveBeenCalledTimes(1);
+        expect(prisma.event.updateMany).toHaveBeenCalledWith({
+            where: expect.objectContaining({ id: 20, attendanceConfirmedAt: null, postEventEmailClaimedAt: null }),
+            data: { postEventEmailClaimedAt: expect.any(Date) },
+        });
+        expect(sendEmail).not.toHaveBeenCalled();
+        expect(warn).not.toHaveBeenCalled();
+        expect(result.emailsSent).toBe(0);
+        warn.mockRestore();
+    });
+
+    it("leaves a claim held past 15 minutes in place and warns instead of re-sending", async () => {
+        const heldSince = new Date(mockNow.getTime() - 60 * 60 * 1000);
+        (prisma.event.findMany as jest.Mock).mockResolvedValueOnce([
+            {
+                id: 21,
+                name: "Stale Claim Event",
+                postEventEmailClaimedAt: heldSince,
+                program: { leadMentorId: 100, volunteers: [] },
+                rsvps: [],
+                visits: []
+            }
+        ]).mockResolvedValueOnce([]);
+        (prisma.person.findMany as jest.Mock).mockResolvedValue([{ id: 100, email: "lead@example.com" }]);
+        (prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 0 });
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+
+        const result = await processPostEventEmails();
+
+        expect(prisma.event.updateMany).toHaveBeenCalledTimes(1);
+        expect(prisma.event.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: 21, postEventEmailClaimedAt: null }),
+        }));
+        expect(sendEmail).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`event 21 has been claimed since ${heldSince.toISOString()}`));
+        expect(result.emailsSent).toBe(0);
+        warn.mockRestore();
+    });
+
+    it("does not warn about a claim another run took under 15 minutes ago", async () => {
+        (prisma.event.findMany as jest.Mock).mockResolvedValueOnce([
+            {
+                id: 22,
+                name: "Fresh Claim Event",
+                postEventEmailClaimedAt: new Date(mockNow.getTime() - 60_000),
+                program: { leadMentorId: 100, volunteers: [] },
+                rsvps: [],
+                visits: []
+            }
+        ]).mockResolvedValueOnce([]);
+        (prisma.person.findMany as jest.Mock).mockResolvedValue([{ id: 100, email: "lead@example.com" }]);
+        (prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 0 });
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+
+        await processPostEventEmails();
+
+        expect(sendEmail).not.toHaveBeenCalled();
+        expect(warn).not.toHaveBeenCalled();
+        warn.mockRestore();
     });
 });

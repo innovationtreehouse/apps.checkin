@@ -130,7 +130,7 @@ export default function PrintBadgesPage() {
     }
     try {
       // keepalive lets the write finish when the tab closes right after typing.
-      await api(`/api/membership-ops/participants/${id}`, {
+      await api(`/api/membership-ops/people/${id}`, {
         method: 'PUT',
         body: JSON.stringify({ nickname }),
         keepalive: true,
@@ -344,7 +344,7 @@ export default function PrintBadgesPage() {
           {p.isBoardMember && <Badge size="xs" color="blue">BOARD</Badge>}
           {isLiveKeyholder(p) && <Badge size="xs" color="orange">KEYHOLDER</Badge>}
           {!p.isSysadmin && !p.isBoardMember && !isLiveKeyholder(p) && p.isMember && (
-            <Badge size="xs">MEMBER</Badge>
+            <Badge size="xs">TREEHOUSE MEMBER</Badge>
           )}
         </Group>
       ),
@@ -394,7 +394,7 @@ export default function PrintBadgesPage() {
       </Group>
 
       {years.error && <LoadError what="membership years" message={years.error} onRetry={years.reload} />}
-      {rosterLoad.error && <LoadError what="active member roster" message={rosterLoad.error} onRetry={rosterLoad.reload} />}
+      {rosterLoad.error && <LoadError what="active Treehouse Member roster" message={rosterLoad.error} onRetry={rosterLoad.reload} />}
       {search.error ? (
         <LoadError what="participants" message={search.error} onRetry={search.reload} />
       ) : (

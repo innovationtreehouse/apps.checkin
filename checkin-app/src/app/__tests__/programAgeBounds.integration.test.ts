@@ -9,6 +9,7 @@
 
 import { POST as enrollParticipant } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 // Mock NextAuth
@@ -62,7 +63,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         // Clean up any leaked state from previous runs
         await prisma.auditLog.deleteMany({});
-        await prisma.programParticipant.deleteMany({});
+        await fixtureClient.programParticipant.deleteMany({});
         await prisma.programVolunteer.deleteMany({});
         await prisma.event.deleteMany({});
         await prisma.programInstance.deleteMany({});
@@ -150,7 +151,7 @@ describe('Program Age Bounds Integration Tests', () => {
     afterAll(async () => {
         // Clean up
         if (testProgramId !== undefined) {
-            await prisma.programParticipant.deleteMany({ where: { programId: testProgramId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: testProgramId } });
             await prisma.programInstance.deleteMany({ where: { programId: testProgramId } });
             await prisma.program.deleteMany({ where: { id: testProgramId } });
         }
@@ -168,7 +169,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
     afterEach(async () => {
         // Ensure enrollments are wiped clean after each test to prevent ID conflicts
-        await prisma.programParticipant.deleteMany({ where: { programId: testProgramId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: testProgramId } });
     });
 
     it('should allow a household lead to enroll a participant within the valid age range', async () => {
@@ -178,7 +179,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: validUserId })
+            body: JSON.stringify({ personId: validUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -196,7 +197,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: underageUserId })
+            body: JSON.stringify({ personId: underageUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -215,7 +216,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: overageUserId })
+            body: JSON.stringify({ personId: overageUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -234,7 +235,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: noDobUserId })
+            body: JSON.stringify({ personId: noDobUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -252,7 +253,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: exactlyMinUserId })
+            body: JSON.stringify({ personId: exactlyMinUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -269,7 +270,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: exactlyMaxUserId })
+            body: JSON.stringify({ personId: exactlyMaxUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -286,7 +287,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: turns14TomorrowUserId })
+            body: JSON.stringify({ personId: turns14TomorrowUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -304,7 +305,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: turned19YesterdayUserId })
+            body: JSON.stringify({ personId: turned19YesterdayUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -323,7 +324,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: underageUserId, override: true })
+            body: JSON.stringify({ personId: underageUserId, override: true })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });

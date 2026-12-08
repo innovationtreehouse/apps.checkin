@@ -4,6 +4,7 @@
 // by name; the list holds racing suites named otherwise.
 const RACING_SUITES = [
     'mintId',
+    'lib/__tests__/emailOutboxPostKeyed',
     'facilityCloseLock',
     'cronNightlyLock',
     'scanFlushRace',
@@ -11,7 +12,7 @@ const RACING_SUITES = [
     'membershipRefundGate',
     'membershipPaymentPlanRace',
     'selfGrantRefusalAudit',
-    'participants/merge/__tests__/route',
+    'people/merge/__tests__/route',
     'adminRolesAPI',
     'checkStarted',
     'closeAsEvent',
@@ -30,6 +31,8 @@ const RACING_SUITES = [
     'finance/__tests__/reconcile',
     'receipt/__tests__/mailAliases',
     'lib/__tests__/postEventEmailClaim',
+    'onceOnlyFacts',
+    'programs/__tests__/saleSweep',
 ]
 
 const RACING_SUITE = new RegExp(`(Concurrency|${RACING_SUITES.join('|')})\\.integration\\.test\\.[jt]sx?$`)

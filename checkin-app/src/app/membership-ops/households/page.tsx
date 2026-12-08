@@ -17,6 +17,7 @@ import type { GrantYear, Household, PendingGrant } from './households';
 import { HouseholdsTable } from './HouseholdsTable';
 import { StatusReasonModal, type PendingStatusAction, type StatusAction } from './StatusReasonModal';
 import { GrantModal } from './GrantModal';
+import { yearMismatchUnacknowledged } from '@/app/membership-ops/applications/CertifyDialog';
 
 const fallbackSuccess = ({ effect, year }: PendingGrant) =>
   effect === "grant" ? `Granted ${year.label}.` : effect === "openRenewal" ? "Renewal opened." : "Application opened.";
@@ -24,7 +25,7 @@ const fallbackSuccess = ({ effect, year }: PendingGrant) =>
 const LAPSED_REVOKE_REASON = "payment lapsed";
 
 const STATUS_SUCCESS: Record<StatusAction, string> = {
-  deny: 'Membership denied — members can no longer log in.',
+  deny: 'Membership denied — household members can no longer log in.',
   restore: 'Membership restored.',
   revoke: 'Membership revoked.',
 };
@@ -51,6 +52,8 @@ export default function AdminHouseholdsPage() {
   const [grantReason, setGrantReason] = useState("");
   // The effect and year the reason modal confirms.
   const [pendingGrant, setPendingGrant] = useState<PendingGrant | null>(null);
+  const [grantAcknowledged, setGrantAcknowledged] = useState(false);
+  const grantAppliedFor = pendingGrant?.effect === "grant" ? pendingGrant.appliedFor ?? null : null;
 
   // Revoking a lapsed household starts from the usual reason; the Board can edit it.
   const openRevoke = (householdId: number, lapsed: boolean) => {
@@ -84,12 +87,12 @@ export default function AdminHouseholdsPage() {
   };
 
   // The server picks the effect at click time and its message names the one it took.
-  const grant = async (householdId: number, reason: string, pending: PendingGrant) => {
+  const grant = async (householdId: number, reason: string, pending: PendingGrant, acknowledgeYearMismatch: boolean) => {
     clearError('grant-membership');
     try {
       const data = await api<{ message?: string }>('/api/membership-ops/households', {
         method: 'POST',
-        body: JSON.stringify({ householdId, year: pending.year.year, reason })
+        body: JSON.stringify({ householdId, year: pending.year.year, reason, acknowledgeYearMismatch })
       });
       showSuccess(data?.message || fallbackSuccess(pending));
     } catch (e) {
@@ -101,16 +104,18 @@ export default function AdminHouseholdsPage() {
     setPendingGrant(pending);
     setPendingGrantHouseholdId(householdId);
     setGrantReason("");
+    setGrantAcknowledged(false);
     openGrantModal();
   };
 
   const confirmGrant = async () => {
     if (pendingGrantHouseholdId === null || pendingGrant === null || !grantReason.trim()) return;
+    if (yearMismatchUnacknowledged(grantAppliedFor, pendingGrant.year.year, grantAcknowledged)) return;
     closeGrantModal();
     const householdId = pendingGrantHouseholdId;
     const reason = grantReason.trim();
     setPendingGrantHouseholdId(null);
-    await grant(householdId, reason, pendingGrant);
+    await grant(householdId, reason, pendingGrant, grantAcknowledged);
   };
 
   const exportMembers = async () => {
@@ -163,7 +168,7 @@ export default function AdminHouseholdsPage() {
       {error && <LoadError what="the households" message={error} onRetry={reload} />}
 
       <TextInput
-        placeholder="Filter by household or participant name, email, or ID"
+        placeholder="Filter by household or person name, email, or ID"
         value={filter}
         onChange={(e) => setFilter(e.currentTarget.value)}
         maw={400}
@@ -205,6 +210,8 @@ export default function AdminHouseholdsPage() {
         pendingGrant={pendingGrant}
         reason={grantReason}
         setReason={setGrantReason}
+        acknowledged={grantAcknowledged}
+        onAcknowledge={setGrantAcknowledged}
         onConfirm={confirmGrant}
       />
     </Stack>

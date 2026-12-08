@@ -8,7 +8,7 @@
  * packages/bulk-donation/prisma/seed.ts).
  */
 import type { TodoCounts } from "@/lib/nav/todoCounts";
-import { BASE, loginAs, api, type Session } from "./helpers";
+import { BASE, loginAs, api, accountOfType, type Session } from "./helpers";
 
 const FINANCE = "finance@example.com";
 const BOARD = "boardmember@example.com";
@@ -27,7 +27,7 @@ const READS = [
 const WRITES: Array<[string, string, unknown?]> = [
   ["POST", "/api/donations/uploaded-files"],
   ["DELETE", "/api/donations/uploaded-files/1/blob"],
-  ["PATCH", "/api/donations/transactions/1/owner", { ownerId: 1 }],
+  ["PATCH", "/api/donations/transactions/1/owner", { budgetOwnerId: 1 }],
   ["PATCH", "/api/donations/transactions/1/organizational-level"],
   ["DELETE", "/api/donations/comment-rules/1"],
   ["POST", "/api/donations/account-map", { companyName: "Denied" }],
@@ -47,7 +47,7 @@ type GiftRow = {
   transactionId: string;
   donorFirstName?: string | null;
   donorComment?: string | null;
-  ownerId: number | null;
+  budgetOwnerId: number | null;
   isOrganizationalLevel: boolean;
 };
 type HoldRow = { disbursementId: string; reason: string; transaction: { companyName: string | null } | null };
@@ -184,13 +184,13 @@ describe("bulk donation — finance journey", () => {
     const owners = await api<Owner[]>(f, "/api/budget-owners");
     const facility = owners.json.find((o) => o.name === "Facility");
     if (!waiting || !facility) throw new Error("journey setup missing");
-    expect((await send(f, "PATCH", `/api/donations/transactions/${waiting.id}/owner`, { ownerId: 999999 })).status).toBe(400);
+    expect((await send(f, "PATCH", `/api/donations/transactions/${waiting.id}/owner`, { budgetOwnerId: 999999 })).status).toBe(400);
     const assigned = await send(f, "PATCH", `/api/donations/transactions/${waiting.id}/owner`, {
-      ownerId: facility.id,
+      budgetOwnerId: facility.id,
       assignFutureMatchingComment: true,
     });
     expect(assigned.status).toBe(200);
-    expect((assigned.json as GiftRow).ownerId).toBe(facility.id);
+    expect((assigned.json as GiftRow).budgetOwnerId).toBe(facility.id);
     for (const key of ["donorFirstName", "donorLastName", "donorComment"]) expect(assigned.json).not.toHaveProperty(key);
     const rules = await api<Array<{ comment: string }>>(f, "/api/donations/comment-rules");
     expect(rules.json.some((r) => r.comment === comment)).toBe(true);
@@ -214,11 +214,12 @@ describe("bulk donation — finance journey", () => {
     }
 
     // Add the rule, resubmit: the hold clears and a booking batch appears.
+    const income = await accountOfType(f, "Income");
     const rule = await send(f, "POST", "/api/donations/account-map", {
       companyName: company,
       corporatePeerCampaign: "*",
-      donationAccountId: "8003",
-      matchAccountId: "8003",
+      donationAccountId: income,
+      matchAccountId: income,
     });
     expect(rule.status).toBe(200);
     expect((await send(f, "POST", `/api/donations/disbursement-holds/${disbursement}/resubmit`)).status).toBe(200);
@@ -233,7 +234,7 @@ describe("bulk donation — finance journey", () => {
       `${company},Spring,${disbursement}-B,2026-09-11,${stamp}-3,2026-09-03,10.00,0,0.00,0.25,0.00,Ruth,Ginsburg,${comment}`,
     ])).status).toBe(200);
     const assignedGifts = await api<GiftRow[]>(f, "/api/donations/transactions?assigned=true");
-    expect(assignedGifts.json.find((g) => g.transactionId === `${stamp}-3`)?.ownerId).toBe(facility.id);
+    expect(assignedGifts.json.find((g) => g.transactionId === `${stamp}-3`)?.budgetOwnerId).toBe(facility.id);
 
     // Re-uploading the first file adds nothing; its stored copy can then be dropped.
     const again = await upload(f, `flow-${stamp}-again.csv`, firstFile);

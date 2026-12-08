@@ -11,6 +11,7 @@ import { attest, boardResetReview, clearBackgroundCheck, reviewTransaction, Self
 import { awaitingBgReview } from '@/lib/membership/lifecycle';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -38,7 +39,7 @@ async function makeOwnHouseholdReview(status: 'PENDING_BG_REVIEW' | 'BLOCKED', n
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
     const lead = await prisma.person.create({ data: { name: `Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true, isBackgroundCheckReviewer: true } });
     const other = await prisma.person.create({ data: { name: `Other lead ${TAG}`, householdId: hh.id, isHouseholdLead: true } });
-    await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const proc = await prisma.orgMembershipProcess.create({
         data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, subjectPersonId: named ? other.id : null, status, bgConsentAt: new Date() },
     });

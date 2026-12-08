@@ -16,7 +16,7 @@ describeDb("expense outcomes for the receipt port", () => {
   it("counts only lines missing the submitter seat as unconfirmed", async () => {
     const confirmed = await seedExpense({ state: "pending", needsReimbursement: true, reimburseePersonId: 8 });
     const line = await seedLineItem(confirmed);
-    await seedApproval(confirmed, line, { ownerId: 100 });
+    await seedApproval(confirmed, line, { budgetOwnerId: 100 });
     await seedSubmitterSeat(line, 8);
     await db.expenseLineSignoff.create({ data: { expenseId: confirmed, lineItemId: line, seat: "TREASURER", signerUserId: 3 } });
 

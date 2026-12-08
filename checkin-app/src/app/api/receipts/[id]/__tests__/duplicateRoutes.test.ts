@@ -25,6 +25,10 @@ jest.mock("@checkin/receipt/services/receiptService", () => ({
     keepThisOne: jest.fn(),
   },
 }));
+jest.mock("@checkin/receipt/services/outcomeNotices", () => ({
+  ...jest.requireActual("@checkin/receipt/services/outcomeNotices"),
+  stuckNoticeReason: jest.fn().mockResolvedValue(null),
+}));
 
 const { NextRequest } = jest.requireActual<{ NextRequest: typeof NextRequestType }>("next/server");
 const mockSession = getServerSession as jest.MockedFunction<typeof getServerSession>;
@@ -91,9 +95,12 @@ describe("GET /api/receipts/[id] gives the compare what it reads", () => {
     expect(res.status).toBe(200);
     expect(service.get).toHaveBeenCalledWith("r-dup", "finance");
     expect(await res.json()).toMatchObject({
-      copyOfId: "r-orig",
-      fileHash: "abc123",
-      lineItems: [{ description: "Arduino", totalPriceCents: 1000 }],
+      ReceiptView: {
+        copyOfId: "r-orig",
+        fileHash: "abc123",
+        lineItems: [{ description: "Arduino", totalPriceCents: 1000 }],
+      },
+      ReceiptOutcomeNoticeView: null,
     });
   });
 
@@ -103,7 +110,7 @@ describe("GET /api/receipts/[id] gives the compare what it reads", () => {
     const res = await get(req("/r-dup"), params());
     expect(res.status).toBe(200);
     expect(service.get).toHaveBeenCalledWith("r-dup", "submitter");
-    const body = await res.json();
+    const { ReceiptView: body } = await res.json();
     expect(body.copyOfId).toBe("r-orig");
     expect(body).not.toHaveProperty("copyOfLabel");
     expect(body.state).toBe("duplicate_flagged");

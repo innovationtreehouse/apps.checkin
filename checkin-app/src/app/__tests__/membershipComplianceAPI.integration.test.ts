@@ -2,15 +2,20 @@
  * @jest-environment node
  */
 /**
- * Integration tests for the read-only Membership Compliance dashboard
- * (GET /api/membership-audit/compliance). Asserts each out-of-compliance
- * bucket surfaces with the right reason tag, a fresh ACTIVE household does not,
- * a household is judged at the start of the year its application paid for, and a
- * non-board user is forbidden.
+ * Integration tests for the read-only Membership Compliance dashboard. Asserts each
+ * out-of-compliance bucket surfaces with the right reason tag, a fresh ACTIVE household
+ * does not, a household is judged at the start of the year its application paid for,
+ * and a non-board user is forbidden. The household and disputed-check lists are read
+ * once through GET /api/membership-audit/compliance; the other cases call the library.
  */
 
 import { GET } from '@/app/api/membership-audit/compliance/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { orgToday } from '@/lib/appSettings';
+import { loadCompliancePolicy } from '@/lib/membership/compliance/policy';
+import { peopleOwingCheck } from '@/lib/membership/compliance/people';
+import { complianceReport } from '@/lib/membership/compliance/report';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { membershipYearStart } from '@/lib/programYear';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
@@ -47,7 +52,7 @@ async function makeHousehold(slug: string, lastBackgroundCheck: Date | null) {
     return household.id;
 }
 
-describe('GET /api/membership-audit/compliance', () => {
+describe('membership compliance report', () => {
     let boardId: number;
     let staleId: number;
     let freshId: number;
@@ -87,16 +92,16 @@ describe('GET /api/membership-audit/compliance', () => {
 
         // ACTIVE + lead check 5 years old → STALE_BG.
         staleId = await makeHousehold('stale', new Date('2021-01-01'));
-        await prisma.orgMembership.create({ data: { householdId: staleId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.create({ data: { householdId: staleId, status: 'ACTIVE' } });
 
         // ACTIVE + lead check today → fresh, must NOT appear.
         freshId = await makeHousehold('fresh', new Date());
-        await prisma.orgMembership.create({ data: { householdId: freshId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.create({ data: { householdId: freshId, status: 'ACTIVE' } });
 
         // ACTIVE, lead check today, but a second adult's check review is rejected → STALE_BG
         // (the household no longer qualifies) and the adult is listed as disputed.
         disputedHhId = await makeHousehold('disputed', new Date());
-        await prisma.orgMembership.create({ data: { householdId: disputedHhId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.create({ data: { householdId: disputedHhId, status: 'ACTIVE' } });
         const spouse = await prisma.person.create({ data: { email: `spouse-${TAG}@example.com`, name: 'Disputed spouse', householdId: disputedHhId } });
         disputedPersonId = spouse.id;
         await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'BLOCKED', subjectPersonId: spouse.id, bgConsentAt: new Date() } });
@@ -107,7 +112,7 @@ describe('GET /api/membership-audit/compliance', () => {
         const validFrom = new Date(membershipYearStart(BOUNDARY, liveYear));
         validFrom.setUTCMonth(validFrom.getUTCMonth() - RECHECK_MONTHS);
         paidId = await makeHousehold('paid', new Date(validFrom.getTime() + 30 * DAY));
-        const paidMembership = await prisma.orgMembership.create({ data: { householdId: paidId, status: 'ACTIVE' } });
+        const paidMembership = await fixtureClient.orgMembership.create({ data: { householdId: paidId, status: 'ACTIVE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: paidMembership.id, kind: 'INITIAL', status: 'ACTIVE', appliesToYear: liveYear } });
         const second = await prisma.person.create({ data: { email: `second-${TAG}@example.com`, name: 'Second lead', householdId: paidId, dateOfBirth: new Date('1980-01-01') } });
         await prisma.person.update({ where: { id: second.id }, data: { isHouseholdLead: true } });
@@ -115,11 +120,11 @@ describe('GET /api/membership-audit/compliance', () => {
 
         // REVOKED membership.
         revokedId = await makeHousehold('revoked', new Date());
-        await prisma.orgMembership.create({ data: { householdId: revokedId, status: 'REVOKED' } });
+        await fixtureClient.orgMembership.create({ data: { householdId: revokedId, status: 'REVOKED' } });
 
         // Process parked at PENDING_BG_CLEARANCE.
         stuckId = await makeHousehold('stuck', new Date());
-        const stuckMembership = await prisma.orgMembership.create({ data: { householdId: stuckId, status: 'NONE' } });
+        const stuckMembership = await fixtureClient.orgMembership.create({ data: { householdId: stuckId, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: stuckMembership.id, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE' },
         });
@@ -149,12 +154,12 @@ describe('GET /api/membership-audit/compliance', () => {
     });
 
     it('covers a household by one lead checked for the year it paid for, and lists neither lead', async () => {
-        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-
-        const { households, peopleNeedingBgCheck } = await (await get()).json();
-        expect(households.some((h: { id: number }) => h.id === paidId)).toBe(false);
-        expect(peopleNeedingBgCheck.some((p: { householdId: number }) => p.householdId === paidId)).toBe(false);
-        expect(peopleNeedingBgCheck.some((p: { personId: number }) => p.personId === secondLeadId)).toBe(false);
+        const today = await orgToday(new Date());
+        const { households } = await complianceReport(prisma, { today, bgClearedSince: null });
+        const { needingCheck } = await peopleOwingCheck(prisma, await loadCompliancePolicy(prisma, today));
+        expect(households.some((h) => h.id === paidId)).toBe(false);
+        expect(needingCheck.some((p) => p.householdId === paidId)).toBe(false);
+        expect(needingCheck.some((p) => p.personId === secondLeadId)).toBe(false);
     });
 
     it('lists a person whose check is disputed under BG_DISPUTED, and nobody undisputed', async () => {

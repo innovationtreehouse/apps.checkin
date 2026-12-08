@@ -1,7 +1,7 @@
 import prisma from "@/lib/prisma";
-import { notifyBoardPaymentException } from "@/lib/membership/boardAlerts";
+import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
-import { systemActor } from "@/lib/auditActor";
 import { isRootClient, type DbClient, type TxClient } from "@/lib/db-client";
 
 export type PaymentExceptionKind =
@@ -38,6 +38,8 @@ interface ExceptionRef {
     evidence?: string;
     /** A person asked for this row to be tracked: reopen it even with no new evidence. */
     reopen?: boolean;
+    /** Why the problem was raised, for the Board. Stored as given; it never decides a reopen. */
+    reason?: string;
 }
 
 /** The board escalation a recorded exception owes, sent once its row has committed. */
@@ -66,6 +68,7 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
 
     if (existing) {
         const evidence = ref.evidence ?? existing.evidence;
+        const reason = ref.reason ?? existing.reason;
         if (existing.status === "RESOLVED") {
             const changed = !!ref.evidence && !!existing.evidence && ref.evidence !== existing.evidence;
             if (orderId && !changed && !ref.reopen) {
@@ -77,13 +80,13 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
             // Conditional, so of two concurrent raises only one reopens and notifies.
             const { count } = await db.paymentException.updateMany({
                 where: { id: existing.id, status: "RESOLVED", evidence: existing.evidence },
-                data: { status: "OPEN", severity, evidence, resolvedAt: null, resolvedById: null, resolutionNote: null, detectedAt: new Date() },
+                data: { status: "OPEN", severity, evidence, reason, resolvedAt: null, resolvedById: null, resolutionNote: null, detectedAt: new Date() },
             });
             return count > 0 ? { kind, severity, exceptionId: existing.id } : null;
         }
         const escalated = severity === "CRITICAL" && existing.severity !== "CRITICAL";
-        if (escalated || evidence !== existing.evidence) {
-            await db.paymentException.update({ where: { id: existing.id }, data: { evidence, ...(escalated ? { severity } : {}) } });
+        if (escalated || evidence !== existing.evidence || reason !== existing.reason) {
+            await db.paymentException.update({ where: { id: existing.id }, data: { evidence, reason, ...(escalated ? { severity } : {}) } });
         }
         return escalated ? { kind, severity, exceptionId: existing.id } : null;
     }
@@ -98,6 +101,7 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
                 programId: ref.programId ?? null,
                 personId: ref.personId ?? null,
                 evidence: ref.evidence ?? null,
+                reason: ref.reason ?? null,
             },
         });
         return { kind, severity, exceptionId: created.id };
@@ -110,12 +114,22 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
 }
 
 /**
- * Record a PaymentException and escalate it to the board (CRITICAL emails immediately;
- * WARN is surfaced on the dashboard + red-dot only — see notifyBoardPaymentException).
+ * Record a PaymentException and, in the same transaction, the board email it owes (CRITICAL
+ * only — see enqueueBoardPaymentException); the email is sent once both have committed.
  */
 export async function raisePaymentException(kind: PaymentExceptionKind, ref: ExceptionRef): Promise<void> {
-    const notice = await recordPaymentException(prisma, kind, ref);
-    if (notice) await notifyBoardPaymentException(notice.kind, notice.severity, notice.exceptionId);
+    let emails: number[];
+    try {
+        emails = await prisma.$transaction(async (tx) => {
+            const notice = await recordPaymentException(tx, kind, ref);
+            return notice ? enqueueBoardPaymentException(tx, notice.kind, notice.severity, notice.exceptionId) : [];
+        });
+    } catch (e: unknown) {
+        // Unique-index race (two runs, same order): the other run created the row and owes its email.
+        if (isPrismaError(e, "P2002")) return;
+        throw e;
+    }
+    await deliverOutbox(emails);
 }
 
 /**
@@ -133,52 +147,41 @@ export async function recordSettledPaymentException(kind: PaymentExceptionKind, 
 /** Problems that mean the order's money went back to the payer. */
 const REVERSAL_KINDS: PaymentExceptionKind[] = ["REFUND", "CANCELLED", "CHARGEBACK", "REVERSED_BEFORE_ACTIVATION"];
 
-/** Audit-log ledger of every reversal seen on an order. The Board cannot resolve it away. */
-const REVERSAL_LEDGER_TABLE = "ShopifyOrderReversal";
-
-const ledgerRow = (db: DbClient, shopifyOrderId: string) =>
-    db.auditLog.findFirst({
-        where: { tableName: REVERSAL_LEDGER_TABLE, newData: { path: ["shopifyOrderId"], equals: shopifyOrderId } },
-        select: { id: true },
-    });
-
-/** Two-argument advisory-lock class, apart from FACILITY_ADVISORY_CLASS and REFUND_SETTLEMENT_ADVISORY_CLASS. */
+/** Two-argument advisory-lock class, apart from FACILITY_ADVISORY_CLASS. */
 export const ORDER_REVERSAL_ADVISORY_CLASS = 3;
 
-/** Serializes a reversal being recorded on an order with a payment or clearance reading it. */
+/**
+ * Serializes a reversal being recorded on an order with a payment or clearance
+ * reading it. OrderReversal's key keeps the reversal once; this lock keeps the
+ * order: a reversal is either seen by an activation's check or inserted after
+ * that activation commits.
+ */
 const lockOrderReversal = (tx: TxClient, shopifyOrderId: string) =>
     tx.$executeRaw`SELECT pg_advisory_xact_lock(${ORDER_REVERSAL_ADVISORY_CLASS}::int, hashtext(${shopifyOrderId}))`;
 
 /**
  * Remember that an order was refunded, cancelled or disputed, once per order, so
- * no later payment or clearance activates a membership on it.
+ * no later payment or clearance activates a membership on it. The first kind
+ * recorded wins, and the Board cannot resolve it away. The only writer of
+ * OrderReversal.
  */
 export async function recordReversal(shopifyOrderId: string, kind: PaymentExceptionKind): Promise<void> {
     await prisma.$transaction(async (tx) => {
         await lockOrderReversal(tx, shopifyOrderId);
-        if (await ledgerRow(tx, shopifyOrderId)) return;
-        await tx.auditLog.create({
-            data: {
-                ...systemActor("webhook:shopify-refund"),
-                action: "CREATE",
-                tableName: REVERSAL_LEDGER_TABLE,
-                affectedEntityId: 0,
-                newData: { shopifyOrderId, kind },
-            },
-        });
+        await tx.orderReversal.createMany({ data: [{ shopifyOrderId, kind }], skipDuplicates: true });
     });
 }
 
 /**
- * True when the order's money went back: a reversal in the ledger, or an
- * unresolved reversal problem on it. A refunded order never activates a
- * membership; the Board decides instead. Inside a transaction it takes the
- * order's reversal lock, so a refund recorded concurrently is either seen here or
- * waits for the transaction to commit (and then finds the process by the order id it wrote).
+ * True when the order's money went back: a recorded reversal, or an unresolved
+ * reversal problem on it. A refunded order never activates a membership; the
+ * Board decides instead. Inside a transaction it takes the order's reversal lock,
+ * so a refund recorded concurrently is either seen here or waits for the
+ * transaction to commit (and then finds the process by the order id it wrote).
  */
 export async function isOrderReversed(db: DbClient, shopifyOrderId: string): Promise<boolean> {
     if (!isRootClient(db)) await lockOrderReversal(db, shopifyOrderId);
-    if (await ledgerRow(db, shopifyOrderId)) return true;
+    if (await db.orderReversal.findUnique({ where: { shopifyOrderId }, select: { shopifyOrderId: true } })) return true;
     const open = await db.paymentException.findFirst({
         where: { shopifyOrderId, kind: { in: REVERSAL_KINDS }, status: { not: "RESOLVED" } },
         select: { id: true },

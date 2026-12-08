@@ -61,6 +61,9 @@ npx prisma migrate resolve --applied <migration_name>       # ONLY after manuall
 
 Run this via the same one-off ECS task pattern used for deploys (register a migrate task-def revision, `run-task` with a command override, since the DB is VPC-only and unreachable from outside it). This is exactly the unblock PR #791 needed after merging.
 
+- **Dev:** fix what made the migration fail, run the **Resolve a failed dev migration** workflow (`.github/workflows/db-resolve-rolled-back-dev.yml`) with the migration's name, then re-run the failed Deploy dev job. It only marks the migration rolled back, so use it only for a migration that rolled back whole (one wrapped in `BEGIN`/`COMMIT`).
+- **Staging:** Deploy staging's `resolve_rolled_back` input does the same before its migrate step.
+
 The same P3009 class shows up after a **squash**: PR #792 replaced 49 migration files with one baseline (`20260703130000_squashed_init`). Any database that had already applied the old chain has to have its ledger reconciled by hand before its next deploy —
 
 ```sql

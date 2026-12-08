@@ -29,6 +29,7 @@ jest.mock('next-auth/next', () => ({
 
 jest.mock('@/lib/notifications', () => ({
     sendNotification: jest.fn(),
+    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
 }));
 
 jest.mock('@/lib/shopify/stock', () => ({
@@ -66,7 +67,12 @@ jest.mock('@/lib/prisma', () => {
     program: {
       create: jest.fn(),
       findUnique: jest.fn(),
+      // The program edit's admission reads the caller's led and core-volunteer programs.
+      findMany: jest.fn().mockResolvedValue([]),
       update: jest.fn(),
+    },
+    programVolunteer: {
+      findMany: jest.fn().mockResolvedValue([]),
     },
     event: {
       create: jest.fn(),
@@ -226,7 +232,7 @@ describe('Full Program Signup Integration Flow', () => {
 
         const enrollReq = new Request(`http://localhost/api/programs/${programId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: childParticipantId }),
+            body: JSON.stringify({ personId: childParticipantId }),
         });
         const enrollRes = await EnrollParticipant(enrollReq as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(programId) }) });
         expect(enrollRes.status).toBe(200);
@@ -292,7 +298,7 @@ describe('Full Program Signup Integration Flow', () => {
 
         const enrollReq = new Request(`http://localhost/api/programs/${programId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: childParticipantId }),
+            body: JSON.stringify({ personId: childParticipantId }),
         });
         const enrollRes = await EnrollParticipant(enrollReq as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(programId) }) });
         expect(enrollRes.status).toBe(403);

@@ -38,14 +38,14 @@ type Copy = {
 };
 type OutreachSettings = { settings: Copy; nextDeadline: string | null };
 type BulkSend = { id: number; emailType: string; audience: string; senderId: number; startedAt: string; completedAt: string | null };
-type Counts = Record<"queued" | "sent" | "failed" | "skipped_denied" | "skipped_not_member" | "skipped_not_audience" | "sending" | "total", number>;
+type Counts = Record<"queued" | "sent" | "failed" | "skipped_denied" | "skipped_not_member" | "skipped_not_audience" | "sending" | "stuck" | "dismissed" | "total", number>;
 type Summary = BulkSend & { counts: Counts };
 type Status = { inFlight: Summary | null; lastCompleted: Summary | null };
 type Created = { bulkSend: BulkSend; counts: { queued: number; leadsWithoutEmail: number; total: number } };
 type Batch = { bulkSendId: number; processed: number; remaining: number };
 
 const BULK_SEND_KEYS = ["audience", "completedAt", "emailType", "id", "senderId", "startedAt"];
-const COUNT_KEYS = ["failed", "queued", "sending", "sent", "skipped_denied", "skipped_not_audience", "skipped_not_member", "total"];
+const COUNT_KEYS = ["dismissed", "failed", "queued", "sending", "sent", "skipped_denied", "skipped_not_audience", "skipped_not_member", "stuck", "total"];
 const keys = (o: object) => Object.keys(o).sort();
 
 describe("flow: renewal outreach (CUJS A2)", () => {
@@ -235,7 +235,7 @@ describe("flow: renewal outreach (CUJS A2)", () => {
         expect(after.lastCompleted?.id).toBe(bulkSendId);
         expect(after.lastCompleted?.completedAt).not.toBeNull();
         const counts = after.lastCompleted!.counts;
-        expect(counts).toMatchObject({ queued: 0, sending: 0, failed: 0, total: created.json.counts.queued });
+        expect(counts).toMatchObject({ queued: 0, sending: 0, failed: 0, stuck: 0, dismissed: 0, total: created.json.counts.queued });
         expect(counts.skipped_not_audience).toBeGreaterThanOrEqual(1);
         expect(counts.sent + counts.skipped_denied + counts.skipped_not_member + counts.skipped_not_audience).toBe(counts.total);
 

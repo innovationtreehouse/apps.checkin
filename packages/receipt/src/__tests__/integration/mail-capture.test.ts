@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import { KindedError } from "@checkin/component-kit";
 import { beforeEach, expect, it, vi } from "vitest";
 import { db } from "../../db";
-import type { MailboxReader, MailMessage } from "../../contract";
+import { MailMessageGone, type MailboxReader, type MailMessage } from "../../contract";
 import { createMemoryFileStore } from "../../lib/fileStorage";
 import { processCapturedMessage, readMailbox } from "../../services/mailIntake";
 import { mailQueueService } from "../../services/mailQueueService";
 import { MAIL_STILL_STUCK, retryStuckItem, stuckItems, WAITING_NOTICE_MS } from "../../stuckItems";
 import { describeDb } from "../helpers/db";
+import { HistoryMailbox } from "../helpers/mailHistory";
 import { toRaw } from "../helpers/mime";
 import { actAs, ALICE, clearAll, configure, FINANCE, okOcr, TEST_ORG_ID } from "../helpers/setup";
 
@@ -16,7 +17,7 @@ const DAY_MS = 24 * 60 * 60_000;
 const pdf = (label: string) => `%PDF-1.4 receipt ${label}`;
 const b64 = (s: string) => Buffer.from(s).toString("base64url");
 
-let messages: Map<string, MailMessage>;
+let messages: HistoryMailbox<MailMessage>;
 let fetched: string[];
 /** Each raw message as last fetched. */
 let raws: Map<string, Buffer>;
@@ -25,10 +26,12 @@ let store: ReturnType<typeof createMemoryFileStore>;
 const reader: MailboxReader = {
   address: "receipts@example.org",
   listRecent: async () => [...messages.keys()],
+  history: async (startId, pageToken) => messages.history(startId, pageToken),
+  currentHistoryId: async () => messages.currentHistoryId(),
   getRaw: async (id) => {
     fetched.push(id);
     const msg = messages.get(id);
-    if (!msg) throw new Error(`no message ${id}`);
+    if (!msg) throw new MailMessageGone();
     const raw = toRaw(msg);
     raws.set(id, raw);
     return { raw, internalDate: msg.internalDate };
@@ -62,7 +65,7 @@ const made = async () => ({
 
 beforeEach(async () => {
   await clearAll();
-  messages = new Map();
+  messages = new HistoryMailbox();
   fetched = [];
   raws = new Map();
   store = createMemoryFileStore();
@@ -326,10 +329,10 @@ describeDb("the mail page's list of captured emails not yet processed", () => {
     const row = await db.receiptMailMessage.create({
       data: { orgId: TEST_ORG_ID, gmailMessageId: id, receivedAt: new Date(Date.now() - ageMs - 60_000), capturedAt: new Date(Date.now() - ageMs), rawKey: `mail-raw/${id}`, rawSha256: "x", rawSize: 1 },
     });
-    return { id: row.id, receivedAt: row.receivedAt, capturedAt: row.capturedAt };
+    return { id: row.id, receivedAt: row.receivedAt, capturedAt: row.capturedAt, processError: null as string | null };
   }
 
-  it("lists every unprocessed email oldest capture first, flagging those past retention, with no key or error", async () => {
+  it("lists every unprocessed email oldest capture first, with its processing error, flagging those past retention, with no key", async () => {
     bind({ rawMailRetentionDays: 30 });
     const fresh = await captured("fresh", 60_000);
     const old = await captured("old", 31 * DAY_MS);
@@ -337,7 +340,7 @@ describeDb("the mail page's list of captured emails not yet processed", () => {
     await db.receiptMailMessage.update({ where: { id: stuck.id }, data: { processError: "system: people lookup down" } });
     expect(await mailQueueService.listUnprocessed()).toEqual([
       { ...old, expired: true },
-      { ...stuck, expired: false },
+      { ...stuck, processError: "system: people lookup down", expired: false },
       { ...fresh, expired: false },
     ]);
   });

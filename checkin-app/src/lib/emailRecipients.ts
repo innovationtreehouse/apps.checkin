@@ -1,3 +1,4 @@
+import type { DbClient } from "@/lib/db-client";
 import prisma from "@/lib/prisma";
 import { householdLeadsWhere, leadMembersWhere } from "@/lib/household/leads";
 import { runPaced } from "@/lib/email";
@@ -79,6 +80,33 @@ const LIST_FIELDS = {
 
 export type EmailList = keyof typeof LIST_FIELDS;
 
+/** Whether `name` is one of the role lists. */
+export function isEmailList(name: string): name is EmailList {
+    return Object.hasOwn(LIST_FIELDS, name);
+}
+
+/** How Settings → Email names the list, e.g. "Board address". */
+export function listLabel(list: EmailList): string {
+    return LIST_FIELDS[list].label;
+}
+
+/** The list's group address, or null while it is unset. A database error rejects. */
+export async function listAddress(list: EmailList, db: DbClient = prisma): Promise<string | null> {
+    const settings = await db.boardSettings.findUnique({ where: { id: 1 }, select: LIST_SELECT });
+    return settings?.[LIST_FIELDS[list].field]?.trim() || null;
+}
+
+/** The lowercased-unique addresses of a household's leads. A database error rejects. */
+export async function householdLeadAddresses(householdId: number, db: DbClient = prisma): Promise<string[]> {
+    const leads = await db.person.findMany({ where: householdLeadsWhere(householdId), select: { email: true } });
+    const seen = new Set<string>();
+    return leads.flatMap((l) => {
+        if (!l.email || seen.has(l.email.toLowerCase())) return [];
+        seen.add(l.email.toLowerCase());
+        return [l.email];
+    });
+}
+
 const LIST_SELECT = {
     financeAlertEmailAddress: true,
     boardEmailAddress: true,
@@ -105,9 +133,4 @@ export async function emailList<K extends TemplateKey>(list: EmailList, key: K, 
         logger.error(`emailList ${list} ${key} failed:`, e);
         return false;
     }
-}
-
-/** Send one finance alert to the finance list. */
-export function emailAlert<K extends TemplateKey>(key: K, ctx: TemplateCtx<K>): Promise<boolean> {
-    return emailList("finance", key, ctx);
 }

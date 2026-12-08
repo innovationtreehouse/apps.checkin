@@ -153,7 +153,7 @@ async function outboxed(
       where: { id: line },
       data: { manualQbAccount: account, resolvedQbAccount: account, allocatedTaxCents: 0, allocatedShippingCents: 0, allocatedDiscountCents: 0 },
     });
-    if (bucket !== null) await seedApproval(id, line, { ownerId: bucket, status: "approved" });
+    if (bucket !== null) await seedApproval(id, line, { budgetOwnerId: bucket, status: "approved" });
   }
   await db.expenseEvent.create({ data: { orgId: ORG, expenseId: id } });
   await signAllLines(id);
@@ -231,7 +231,7 @@ describeDb("QB-2 posting — create", () => {
     const id = await seedExpense({ state: "qb_pending", receiptTotalCents: 500 });
     await db.expense.update({ where: { id }, data: { receiptDate: "2026-09-10", isTestData: true, vendorName: "TEST-Acme" } });
     const line = await seedLineItem(id, { manualQbAccount: "60", totalPriceCents: 500 });
-    await seedApproval(id, line, { ownerId: 7, status: "approved" });
+    await seedApproval(id, line, { budgetOwnerId: 7, status: "approved" });
     await signAllLines(id);
 
     await checkAndProcessExpense(ORG, id);
@@ -605,7 +605,7 @@ describeDb("QB-2 posting — bounded retry", () => {
     const id = await seedExpense({ state: "qb_pending", receiptTotalCents: 500 });
     await db.expense.update({ where: { id }, data: { receiptDate: "2026-09-10", isTestData: true, vendorName: "TEST-Acme" } });
     const line = await seedLineItem(id, { manualQbAccount: account, totalPriceCents: 500 });
-    await seedApproval(id, line, { ownerId: 7, status: "approved" });
+    await seedApproval(id, line, { budgetOwnerId: 7, status: "approved" });
     await signAllLines(id);
     await checkAndProcessExpense(ORG, id);
     return { id, line };
@@ -632,7 +632,7 @@ describeDb("QB-2 posting — bounded retry", () => {
     const id = await seedExpense({ state: "qb_pending", receiptTotalCents: 500 });
     await db.expense.update({ where: { id }, data: { receiptDate: "2026-09-10", isTestData: true, vendorName: "TEST-Acme" } });
     const line = await seedLineItem(id, { manualQbAccount: UNKNOWN_ACCOUNT, totalPriceCents: 500 });
-    await seedApproval(id, line, { ownerId: 7, status: "approved" });
+    await seedApproval(id, line, { budgetOwnerId: 7, status: "approved" });
     await signAllLines(id);
 
     await checkAndProcessExpense(ORG, id);
@@ -996,8 +996,8 @@ describeDb("QB-2 posting — checks at post time", () => {
 
   it.each(["rejected", "exception_raised", "pending", "finance_assigned"])("a line approval that turns %s after the outbox holds the post", async (status) => {
     const { id, lines } = await outboxed("2026-09-10", { buckets: [null, null] });
-    await seedApproval(id, lines[0], { ownerId: 7, status: "approved" });
-    const late = await seedApproval(id, lines[1], { ownerId: 100, status: "approved" });
+    await seedApproval(id, lines[0], { budgetOwnerId: 7, status: "approved" });
+    const late = await seedApproval(id, lines[1], { budgetOwnerId: 100, status: "approved" });
     await db.lineItemOwnerApproval.update({ where: { id: late }, data: { status } });
 
     expect(await postExpenseToQb(ORG, id)).toBe("waiting");
@@ -1279,8 +1279,8 @@ describeDb("QB-2 posting — QuickBooks Class per line", () => {
   it("each line posts with the Class of the bucket it is in now", async () => {
     await handMatched("2026-08-01");
     const { id, lines } = await outboxed("2026-09-10", { buckets: [null, null] });
-    await seedApproval(id, lines[0], { ownerId: 101, status: "approved" });
-    await seedApproval(id, lines[1], { ownerId: 200, status: "approved" });
+    await seedApproval(id, lines[0], { budgetOwnerId: 101, status: "approved" });
+    await seedApproval(id, lines[1], { budgetOwnerId: 200, status: "approved" });
 
     expect(await postExpenseToQb(ORG, id)).toBe("posted");
     expect(classesOf(0)).toEqual(["9101", "9200"]);

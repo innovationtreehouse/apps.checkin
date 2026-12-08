@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { findAssociatedEventAt, processVisitCheckout } from '@/lib/attendanceTransitions';
 
 describe('Auto-Association and Checkout Chunking Logic', () => {
@@ -22,7 +23,7 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
     beforeAll(async () => {
         // Clean up
         await prisma.visit.deleteMany();
-        await prisma.programParticipant.deleteMany();
+        await fixtureClient.programParticipant.deleteMany();
         await prisma.event.deleteMany();
         await prisma.programInstance.deleteMany();
         await prisma.program.deleteMany();
@@ -95,10 +96,10 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
         eventDId = evtD.id;
 
         // Enroll User in A and B
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId: programAId, personId: participantId }
         });
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId: programBId, personId: participantId }
         });
     });
@@ -106,7 +107,7 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
     afterAll(async () => {
         // Clean up
         await prisma.visit.deleteMany();
-        await prisma.programParticipant.deleteMany();
+        await fixtureClient.programParticipant.deleteMany();
         await prisma.event.deleteMany();
         await prisma.programInstance.deleteMany();
         await prisma.program.deleteMany();
@@ -206,7 +207,7 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
 
         it('should continue to chunk into the first event if the user is not enrolled in subsequent events', async () => {
             // Un-enroll user from B so they are ONLY enrolled in A.
-            await prisma.programParticipant.deleteMany({
+            await fixtureClient.programParticipant.deleteMany({
                 where: { personId: participantId, programId: programBId }
             });
 

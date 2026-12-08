@@ -1,12 +1,12 @@
 import { configureReceipt, type ReceiptConfig } from '@checkin/receipt';
 import type { Session } from 'next-auth';
 import prisma from '@/lib/prisma';
-import { emailAlert } from '@/lib/emailRecipients';
+import { postToList } from '@/lib/emailOutbox';
 import { expenseOutcomes } from '@checkin/expense';
 import { receivingOutcomes } from '@checkin/workflow-mapping';
 import { giftOutcomes } from '@checkin/bulk-donation';
 import { sessionUser } from '@/lib/components/host';
-import { sendPurchaseOutcome } from '@/lib/purchaseOutcomeMail';
+import { postPurchaseOutcome } from '@/lib/purchaseOutcomeMail';
 import { configureRuntime } from '../configure';
 
 jest.mock('@aws-sdk/client-lambda', () => ({ LambdaClient: jest.fn(), InvokeCommand: jest.fn() }));
@@ -21,8 +21,9 @@ jest.mock('@checkin/expense', () => ({ reimbursementStatus: {}, expenseOutcomes:
 jest.mock('@checkin/workflow-mapping', () => ({ ingestReceipt: jest.fn(), receivingOutcomes: jest.fn() }));
 jest.mock('@checkin/bulk-donation', () => ({ recordInKindDonor: jest.fn(), withdrawInKind: jest.fn(), giftOutcomes: jest.fn() }));
 jest.mock('@/lib/components/host', () => ({ getOrg: jest.fn(), sessionUser: jest.fn() }));
-jest.mock('@/lib/emailRecipients', () => ({ emailAlert: jest.fn().mockResolvedValue(true) }));
-jest.mock('@/lib/purchaseOutcomeMail', () => ({ sendPurchaseOutcome: jest.fn() }));
+jest.mock('@/lib/emailOutbox', () => ({ postToList: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/purchaseOutcomeMail', () => ({ postPurchaseOutcome: jest.fn() }));
+jest.mock('@/lib/appSettings', () => ({ ...jest.requireActual('@/lib/appSettings'), resolveDisplayTimezone: jest.fn().mockResolvedValue('America/Chicago') }));
 
 const ADULT_DOB = new Date('1980-01-01');
 
@@ -166,6 +167,13 @@ describe('receipt runtime: mail intake bindings', () => {
         expect(boundConfig().rawMailRetentionDays).toBe(days);
     });
 
+    it('dates record retention by the FISCAL_YEAR_END_MONTH env value, June when unset', () => {
+        delete process.env.FISCAL_YEAR_END_MONTH;
+        expect(boundConfig().fiscalYearEndMonth).toBe(6);
+        process.env.FISCAL_YEAR_END_MONTH = '12';
+        expect(boundConfig().fiscalYearEndMonth).toBe(12);
+    });
+
     it('attributes mail only to the exact sign-in email, never a pattern-like near match', async () => {
         prisma.person.findMany = jest.fn().mockResolvedValue([person({ email: 'pat_x@example.org' })]);
         expect(await boundConfig().people?.submitterByEmail('patax@example.org')).toBeNull();
@@ -184,19 +192,25 @@ describe('receipt runtime: mail intake bindings', () => {
 
     it('alerts finance when mail is about to leave the window unread', async () => {
         await boundConfig().alerts?.mailAgingOut({ orgId: 'org', messages: 4, oldestReceivedAt: new Date('2026-10-25T09:00:00Z') });
-        const [key, values] = jest.mocked(emailAlert).mock.calls[0];
+        const [list, key, values] = jest.mocked(postToList).mock.calls[0];
+        expect(list).toBe('finance');
         expect(key).toBe('finance.receiptMailAgeing');
         expect(values).toMatchObject({ messages: '4', since: expect.stringContaining('25 Oct 2026'), actionLink: expect.stringContaining('/receipts/mail') });
     });
 
-    it('throws when the ageing alert was not sent, so the mail stays unmarked and is alerted again', async () => {
-        jest.mocked(emailAlert).mockResolvedValueOnce(false);
-        await expect(boundConfig().alerts!.mailAgingOut({ orgId: 'org', messages: 4, oldestReceivedAt: null })).rejects.toThrow('not sent');
+    it('resolves once the ageing alert is written, so the mail is marked and a failed send stays on the Problems list', async () => {
+        await expect(boundConfig().alerts!.mailAgingOut({ orgId: 'org', messages: 4, oldestReceivedAt: null })).resolves.toBeUndefined();
+    });
+
+    it('throws when the ageing alert could not be written, so the mail stays unmarked and is alerted again', async () => {
+        jest.mocked(postToList).mockRejectedValueOnce(new Error('db down'));
+        await expect(boundConfig().alerts!.mailAgingOut({ orgId: 'org', messages: 4, oldestReceivedAt: null })).rejects.toThrow('db down');
     });
 
     it('alerts finance when mail intake stops holding mail', async () => {
         await boundConfig().alerts?.mailHoldCeilingReached({ orgId: 'org', unresolved: 500, refused: 3 });
-        const [key, values] = jest.mocked(emailAlert).mock.calls[0];
+        const [list, key, values] = jest.mocked(postToList).mock.calls[0];
+        expect(list).toBe('finance');
         expect(key).toBe('finance.receiptMailCeiling');
         expect(values).toMatchObject({ unresolved: '500', refused: '3', actionLink: expect.stringContaining('/receipts/mail') });
     });
@@ -262,13 +276,13 @@ describe('receipt runtime: mailed receipt acknowledgements', () => {
 describe('receipt runtime: outcome emails', () => {
     afterEach(() => jest.clearAllMocks());
 
-    it("hands each copy to the host's purchase outcome mail and passes on whether it is done", async () => {
+    it("hands each copy, with its key, to the host's purchase outcome mail and passes on a failed hand-over", async () => {
         const notice = { receiptId: 'r-1', outcome: 'receipt_rejected' as const, uploaderPersonId: 7, reimburseePersonId: 8, retailer: 'Acme', receiptDate: '2026-10-02' };
-        jest.mocked(sendPurchaseOutcome).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+        jest.mocked(postPurchaseOutcome).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('db down'));
         const mail = boundConfig().outcomeMail;
-        expect(await mail?.send(notice, 'uploader')).toBe(true);
-        expect(await mail?.send(notice, 'reimbursee')).toBe(false);
-        expect(jest.mocked(sendPurchaseOutcome).mock.calls).toEqual([[notice, 'uploader'], [notice, 'reimbursee']]);
+        await expect(mail?.post(notice, 'uploader', 'k-u')).resolves.toBeUndefined();
+        await expect(mail?.post(notice, 'reimbursee', 'k-r')).rejects.toThrow('db down');
+        expect(jest.mocked(postPurchaseOutcome).mock.calls).toEqual([[notice, 'uploader', 'k-u'], [notice, 'reimbursee', 'k-r']]);
     });
 });
 
@@ -369,5 +383,14 @@ describe('receipt runtime: Problems list dismissals', () => {
             { library: 'receipt', step: 'flow', itemId: '3', failedAt: CAPTURED },
         ]);
         await expect(boundConfig().problemDismissals?.withoutDismissed('mail message', emails)).resolves.toEqual(emails);
+    });
+});
+
+describe('receipt runtime: org dates', () => {
+    it("writes a day in the org's display time zone, not UTC", async () => {
+        await expect(boundConfig().orgDates?.day(new Date('2026-11-12T03:00:00Z'))).resolves.toBe(
+            new Date('2026-11-12T03:00:00Z').toLocaleDateString(undefined, { timeZone: 'America/Chicago', dateStyle: 'medium' }),
+        );
+        await expect(boundConfig().orgDates?.day(new Date('2026-11-12T03:00:00Z'))).resolves.toMatch(/11/);
     });
 });

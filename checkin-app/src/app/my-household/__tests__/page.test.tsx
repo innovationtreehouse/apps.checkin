@@ -135,7 +135,7 @@ describe("HouseholdPage add member submit", () => {
 
       await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/household/lead", expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ participantId: 12 }),
+        body: JSON.stringify({ personId: 12 }),
       })));
     });
 
@@ -169,7 +169,7 @@ describe("HouseholdPage", () => {
     mockRoutes();
     renderWithProviders(<HouseholdPage />);
 
-    expect(await screen.findByText("✓ Member since 2024")).toBeInTheDocument();
+    expect(await screen.findByText("✓ Treehouse Member since 2024")).toBeInTheDocument();
   });
 
   it("loads and renders household members", async () => {
@@ -220,6 +220,74 @@ describe("HouseholdPage", () => {
     expect(await screen.findByText("Jamie Smith")).toBeInTheDocument();
     expect(screen.queryByText("Emergency Contacts")).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalledWith("/api/household/emergency-contacts");
+  });
+
+  it("shows a member who is not a lead the address, and no other member's email, phone, allergies or age", async () => {
+    setSession({ id: 11, email: "" });
+    mockRoutes({
+      "/api/household": {
+        household: {
+          ...householdData,
+          householdMembers: [
+            { id: 10, name: "Sam Smith", isHouseholdLead: true },
+            { id: 11, name: "Jamie Smith", email: "jamie@example.com", dateOfBirth: "2012-05-01", allergies: "peanuts", isHouseholdLead: false },
+          ],
+        },
+      },
+    });
+    renderWithProviders(<HouseholdPage />);
+
+    const card = (await screen.findByText("Sam Smith")).closest(".mantine-Card-root") as HTMLElement;
+    expect(within(card).queryByText("Age Unavailable")).toBeNull();
+    expect(within(card).queryByText("Add a phone number")).toBeNull();
+    const own = screen.getByText("Jamie Smith").closest(".mantine-Card-root") as HTMLElement;
+    expect(within(own).getByText("jamie@example.com")).toBeInTheDocument();
+    expect(within(own).getByText("Allergies: peanuts")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Household Address" })).toBeInTheDocument();
+    expect(screen.getByText("123 Main St, Austin, TX 78701")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save household details" })).toBeNull();
+  });
+
+  it("shows a member who is not a lead only their own background-check status", async () => {
+    setSession({ id: 11, email: "" });
+    mockRoutes({
+      "/api/household": {
+        household: {
+          ...householdData,
+          householdMembers: [
+            { id: 10, name: "Sam Smith", isHouseholdLead: true, bgStatus: { personId: 10, status: "EXPIRED" } },
+            { id: 11, name: "Jamie Smith", isDeclaredAdult: true, isHouseholdLead: false, bgStatus: { personId: 11, status: "VALID" } },
+          ],
+        },
+      },
+    });
+    renderWithProviders(<HouseholdPage />);
+
+    const lead = (await screen.findByText("Sam Smith")).closest(".mantine-Card-root") as HTMLElement;
+    expect(within(lead).queryByText(/Background check/)).toBeNull();
+    const own = screen.getByText("Jamie Smith").closest(".mantine-Card-root") as HTMLElement;
+    expect(within(own).getByText("Background check: Valid")).toBeInTheDocument();
+  });
+
+  it("shows the lead every member's email and allergies", async () => {
+    setSession({ id: 10, email: "sam@example.com" });
+    mockRoutes({
+      "/api/household": {
+        household: {
+          ...householdData,
+          householdMembers: [
+            householdData.householdMembers[0],
+            { id: 11, name: "Jamie Smith", email: "jamie@example.com", dateOfBirth: "2012-05-01", allergies: "peanuts", isHouseholdLead: false },
+          ],
+        },
+      },
+    });
+    renderWithProviders(<HouseholdPage />);
+
+    const card = (await screen.findByText("Jamie Smith")).closest(".mantine-Card-root") as HTMLElement;
+    expect(within(card).getByText("jamie@example.com")).toBeInTheDocument();
+    expect(within(card).getByText("Allergies: peanuts")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save household details" })).toBeInTheDocument();
   });
 
   it("adds a household member", async () => {
@@ -291,7 +359,7 @@ describe("HouseholdPage", () => {
     renderWithProviders(<HouseholdPage />);
     await screen.findByRole("heading", { name: "Smith Household", level: 1 });
 
-    expect(screen.getByText("Your household isn't a member yet.")).toBeInTheDocument();
+    expect(screen.getByText("Your household isn't a Treehouse Member yet.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Join the Treehouse!" }));
     expect(router.push).toHaveBeenCalledWith("/membership");
   });
@@ -302,7 +370,7 @@ describe("HouseholdPage", () => {
     renderWithProviders(<HouseholdPage />);
     await screen.findByRole("heading", { name: "Smith Household", level: 1 });
 
-    expect(screen.getByText("Your household isn't a member.")).toBeInTheDocument();
+    expect(screen.getByText("Your household isn't a Treehouse Member.")).toBeInTheDocument();
     expect(screen.queryByText("Renew your membership now!")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Join the Treehouse!" }));
     expect(router.push).toHaveBeenCalledWith("/membership");
@@ -318,7 +386,7 @@ describe("HouseholdPage", () => {
     await screen.findByRole("heading", { name: "Smith Household", level: 1 });
 
     expect(await screen.findByText("Renew your membership now!")).toBeInTheDocument();
-    expect(screen.queryByText("Your household isn't a member.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Your household isn't a Treehouse Member.")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Renew!" }));
     expect(router.push).toHaveBeenCalledWith("/membership");
   });
@@ -333,6 +401,26 @@ describe("HouseholdPage", () => {
     expect(screen.queryByText(/Member since/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Renew!" }));
     expect(router.push).toHaveBeenCalledWith("/membership");
+  });
+
+  it("shows a lapsed ACTIVE household its valid-through date beside the renew nudge", async () => {
+    setSession({ id: 10, email: "sam@example.com" });
+    mockRoutes({ "/api/household": { household: householdData, validUntil: "2020-07-31" } });
+    renderWithProviders(<HouseholdPage />);
+
+    expect(await screen.findByText("Valid through Jul 31, 2020 (lapsed)")).toBeInTheDocument();
+    expect(screen.getByText("Renew your membership now!")).toBeInTheDocument();
+    expect(screen.queryByText(/Member since/)).not.toBeInTheDocument();
+  });
+
+  it("shows a covered ACTIVE member its valid-through date on the member badge", async () => {
+    setSession({ id: 10, email: "sam@example.com" });
+    mockRoutes({ "/api/household": { household: householdData, validUntil: "2099-07-31" } });
+    renderWithProviders(<HouseholdPage />);
+
+    expect(await screen.findByText("Valid through Jul 31, 2099")).toBeInTheDocument();
+    expect(screen.getByText(/Member since/)).toBeInTheDocument();
+    expect(screen.queryByText("Renew your membership now!")).not.toBeInTheDocument();
   });
 
   describe("won't be renewing", () => {
@@ -401,7 +489,7 @@ describe("HouseholdPage", () => {
     renderWithProviders(<HouseholdPage />);
     await screen.findByRole("heading", { name: "Smith Household", level: 1 });
 
-    expect(screen.getByText("✓ Member")).toBeInTheDocument();
+    expect(screen.getByText("✓ Treehouse Member")).toBeInTheDocument();
     expect(screen.getByText("Volunteer-only family")).toBeInTheDocument();
   });
 
@@ -514,7 +602,7 @@ describe("HouseholdPage", () => {
         "/api/household/member",
         expect.objectContaining({
           method: "PATCH",
-          body: JSON.stringify({ participantId: 12, name: "Casey Smith", nickname: "", email: "", dob: "", phone: "5125559999", isLead: true, over25: true, allergies: "" }),
+          body: JSON.stringify({ personId: 12, name: "Casey Smith", nickname: "", email: "", dob: "", phone: "5125559999", isLead: true, over25: true, allergies: "" }),
         }),
       ),
     );
@@ -610,13 +698,33 @@ describe("HouseholdPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/household/lead",
-        expect.objectContaining({ method: "POST", body: JSON.stringify({ participantId: 12 }) }),
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ personId: 12 }) }),
       ),
     );
     await waitFor(() => expectToast("Household member promoted to lead successfully!"));
 
     fireEvent.click(screen.getByRole("button", { name: "Make Lead" }));
     await waitFor(() => expectToast("Already a lead."));
+  });
+
+  it("offers Make Lead only to a known adult, not to a member with no age on file", async () => {
+    const mixedHousehold = {
+      ...householdData,
+      householdMembers: [
+        { id: 10, name: "Sam Smith", email: "sam@example.com", phone: "5125551234", dateOfBirth: "1980-01-01", isHouseholdLead: true },
+        { id: 12, name: "Casey Smith", email: "", isDeclaredAdult: true, isHouseholdLead: false },
+        { id: 13, name: "Alex Smith", email: "", isHouseholdLead: false },
+        { id: 14, name: "Jamie Smith", email: "", dateOfBirth: "2012-05-01", isHouseholdLead: false },
+      ],
+    };
+    setSession({ id: 10, email: "sam@example.com" });
+    mockRoutes({ "/api/household": { household: mixedHousehold } });
+    renderWithProviders(<HouseholdPage />);
+    await screen.findByRole("heading", { name: "Smith Household", level: 1 });
+
+    expect(screen.getAllByRole("button", { name: "Make Lead" })).toHaveLength(1);
+    const casey = screen.getByText("Casey Smith").closest(".mantine-Card-root") as HTMLElement;
+    expect(within(casey).getByRole("button", { name: "Make Lead" })).toBeInTheDocument();
   });
 
   it("hides add-member controls for staff accounts and renders varied age badges", async () => {

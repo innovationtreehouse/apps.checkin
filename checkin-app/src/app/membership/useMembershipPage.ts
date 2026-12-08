@@ -38,26 +38,33 @@ export interface MembershipProcess {
   isPaymentPlanRequested?: boolean;
 }
 
-export interface IntakeState {
+export interface IntakeState extends IntakePrefill {
   hasHousehold: boolean;
   isLead: boolean;
   /** Whether a lead of the household is known to be 18 or over; without one nobody can apply. */
   hasAdultLead: boolean;
   membershipStatus: OrgMembershipStatus | null;
+  /** An ACTIVE household whose coverage date has passed. */
+  membershipLapsed?: boolean;
   /** The caller is a lead of an ACTIVE household with no open application, and its renewal for the live year can open now. */
   mayOpenRenewal?: boolean;
+  /** For a lapsed ACTIVE household whose renewal can't open yet: why, and to contact the Board. */
+  renewalNotOpenNotice?: string | null;
   process: MembershipProcess | null;
   external: ExternalStatus | null;
   /** The caller's own unsigned individual agreement, independent of the household's. */
-  personAgreement: { id: number; started: boolean } | null;
+  personAgreement: { id: number; started: boolean; membershipYear?: number | null } | null;
+  /** The household's open re-sign of a newly adopted agreement version, for a lead to sign. */
+  householdResign?: { id: number; started: boolean } | null;
   /** The caller's own check and the background-check tool's link, for the Background checks panel. */
   ownBackgroundCheck?: OwnBackgroundCheck | null;
-  prefill: IntakePrefill;
 }
 
 export interface MembershipPayment {
   amountCents: number;
   checkoutUrl: string | null;
+  // Why there is no link for the application's year (ended, or no product), to show the family.
+  unavailable?: string | null;
   financeContactEmail: string | null;
 }
 
@@ -145,7 +152,7 @@ export function useMembershipPage() {
   }, []);
   const hydrate = useCallback((s: IntakeState) => {
     applyState(s);
-    resetForm(s.prefill);
+    resetForm(s);
     setUnreadSave(null);
   }, [applyState, resetForm]);
 

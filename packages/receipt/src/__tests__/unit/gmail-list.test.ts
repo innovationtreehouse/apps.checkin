@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { KindedError } from "@checkin/component-kit";
+import { MailMessageGone } from "../../contract";
 import { createGmailReader } from "../../lib/gmail";
 
 afterEach(() => {
@@ -32,6 +34,17 @@ describe("createGmailReader.getRaw", () => {
     const url = new URL(fetchMock.mock.calls[0][0]);
     expect(url.pathname).toBe("/gmail/v1/users/receipts%40example.org/messages/m%2F1");
     expect(url.searchParams.get("format")).toBe("raw");
+  });
+
+  it("rejects with MailMessageGone when Gmail answers 404 for the message", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { code: 404, message: "Requested entity was not found." } }), { status: 404 }));
+    await expect(createGmailReader("receipts@example.org", async () => "token").getRaw("m1")).rejects.toBeInstanceOf(MailMessageGone);
+  });
+
+  it("passes a token-source failure through, never as a gone message", async () => {
+    const tokenFailure = new KindedError("settings", "the refresher answered for another mailbox");
+    const read = createGmailReader("receipts@example.org", async () => Promise.reject(tokenFailure)).getRaw("m1");
+    await expect(read).rejects.toBe(tokenFailure);
   });
 
   it("refuses an answer with no raw message as a bug", async () => {

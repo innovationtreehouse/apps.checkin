@@ -18,8 +18,10 @@ jest.mock('@/lib/quickbooks/health', () => ({
 
 jest.mock('@/lib/receipt/mailboxHealth', () => ({ getReceiptMailboxHealth: async () => [] }));
 
-jest.mock('@/lib/membership/legacyCheckFlagHealth', () => ({
-    legacyCheckFlagCheck: async () => ({ id: 'membership-legacy-check-flag', label: 'Applications on the old household check flag', ok: true, detail: '0.' }),
+jest.mock('@/lib/shopify/accessScopes', () => ({ getShopifyScopeHealth: async () => [] }));
+
+jest.mock('@/lib/programs/leaderlessCheck', () => ({
+    leaderlessProgramsCheck: async () => ({ id: 'programs-without-leader', label: 'Programs or sessions with no leader', ok: true, detail: '0 programs, 0 sessions' }),
 }));
 
 jest.mock('@/lib/problems', () => ({
@@ -61,7 +63,7 @@ describe('GET /api/system-status/config-health — auth gate', () => {
         expect(Array.isArray(body.checks)).toBe(true);
         expect(body.checks.some((c: { id: string }) => c.id === 'zoho-esign')).toBe(true);
         expect(body.checks.some((c: { id: string }) => c.id === 'quickbooks-connection')).toBe(true);
-        expect(body.checks.some((c: { id: string }) => c.id === 'membership-legacy-check-flag')).toBe(true);
+        expect(body.checks.some((c: { id: string }) => c.id === 'programs-without-leader')).toBe(true);
         // Never leaks secret values — only booleans + labels + detail.
         for (const c of body.checks) {
             expect(typeof c.ok).toBe('boolean');

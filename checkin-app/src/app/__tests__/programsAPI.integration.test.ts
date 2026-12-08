@@ -8,6 +8,7 @@
 
 import { GET, POST } from '@/app/api/programs/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { classifications } from '@/security/generated/classifications';
 import { ORG_DOMAIN } from '@/lib/config';
@@ -21,6 +22,7 @@ jest.mock('next-auth/next', () => ({
 }));
 // Mock Notifications
 jest.mock('@/lib/notifications', () => ({
+    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     sendNotification: jest.fn()
 }));
 
@@ -164,7 +166,7 @@ describe('Programs API Integration Tests', () => {
         // Membership fee paid, background check still with the board — the catalog
         // shows them members-only programs, same as an ACTIVE household.
         it('reveals member-only programs to a household that has paid but is awaiting background clearance', async () => {
-             const paidPending = await prisma.person.create({
+             const paidPending = await fixtureClient.person.create({
                  data: {
                      email: 'paid-pending-programs-api-test@example.com',
                      name: 'Paid Pending',
@@ -234,13 +236,9 @@ describe('Programs API Integration Tests', () => {
     });
 
     // ── ops-stg ACCESS GATE ─────────────────────────────────────────────────────
-    // This route is a bare `export async function GET` — no withAuth, no
-    // handler()/registry entry — that calls getOptionalSessionUser directly and
-    // treats "no session" as the public-catalog happy path (correct in prod/dev).
-    // getOptionalSessionUser collapses a staging-gate-rejected caller to the SAME
-    // `undefined` shape as a genuinely anonymous visitor, so without an explicit
-    // check an anonymous curl would read the full prod-copied catalog (names,
-    // dates, prices, Shopify ids, live enrollment counts) straight through.
+    // The catalog is registered `authorize: 'public'`, so anonymous callers read
+    // it in prod and dev. On staging the data is a copy of prod, and resolveAccess
+    // refuses an anonymous or gate-rejected caller before the route reads anything.
     describe('GET /api/programs — ops-stg access gate', () => {
         const CHECKIN_ENV_BEFORE = process.env.CHECKIN_ENV;
 

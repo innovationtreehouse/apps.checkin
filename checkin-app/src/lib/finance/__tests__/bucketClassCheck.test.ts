@@ -30,8 +30,12 @@ jest.mock("@/lib/prisma", () => ({
         $transaction: (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
     },
 }));
-const emailAlert = jest.fn(async () => true);
-jest.mock("@/lib/emailRecipients", () => ({ emailAlert: (...args: unknown[]) => emailAlert(...(args as [])) }));
+const enqueueToList: jest.Mock<Promise<number>, unknown[]> = jest.fn(async () => enqueueToList.mock.calls.length);
+const deliverOutbox = jest.fn<Promise<void>, [number[]]>(async () => {});
+jest.mock("@/lib/emailOutbox", () => ({
+    enqueueToList: (...args: unknown[]) => enqueueToList(...args),
+    deliverOutbox: (ids: number[]) => deliverOutbox(ids),
+}));
 const quickBooksListsStatus = jest.fn();
 jest.mock("@/lib/finance/quickBooksLists", () => ({ quickBooksListsStatus: () => quickBooksListsStatus() }));
 // The libraries' root entries pull in their generated Prisma clients, which the jest env does not build.
@@ -60,7 +64,7 @@ beforeEach(() => {
 });
 afterEach(() => expect(tryBuildQuickBooks).not.toHaveBeenCalled());
 
-const sentFor = () => emailAlert.mock.calls.map((c) => (c as unknown as [string, { bucketName: string; issue: string }]));
+const sentFor = () => enqueueToList.mock.calls.map((c) => [c[2], c[3]] as [string, { bucketName: string; issue: string }]);
 
 describe("checkBucketClasses", () => {
     it("records and emails a newly inactive Class once, and a second run sends nothing", async () => {
@@ -73,8 +77,21 @@ describe("checkBucketClasses", () => {
         expect(executeRaw).toHaveBeenCalled();
 
         await checkBucketClasses(inactive);
-        expect(emailAlert).toHaveBeenCalledTimes(1);
+        expect(enqueueToList).toHaveBeenCalledTimes(1);
         expect(log).toHaveLength(1);
+    });
+
+    it("writes each alert to the finance list in the transaction that records it, and sends it after the commit", async () => {
+        await checkBucketClasses(inactive);
+        expect(enqueueToList.mock.calls[0].slice(0, 2)).toEqual([tx, "finance"]);
+        expect(deliverOutbox).toHaveBeenCalledWith([1]);
+    });
+
+    it("sends nothing when the transaction that records the finding rolls back", async () => {
+        auditLog.createMany.mockRejectedValueOnce(new Error("db down"));
+        await expect(checkBucketClasses(inactive)).rejects.toThrow("db down");
+        expect(enqueueToList).not.toHaveBeenCalled();
+        expect(deliverOutbox).not.toHaveBeenCalled();
     });
 
     it("reports a Class missing from the copy", async () => {
@@ -86,16 +103,16 @@ describe("checkBucketClasses", () => {
         await checkBucketClasses(inactive);
         await checkBucketClasses(active);
         expect(log.map((r) => (r.newData as { check: string }).check)).toEqual(["BUCKET_UNUSABLE", "BUCKET_USABLE"]);
-        expect(emailAlert).toHaveBeenCalledTimes(1);
+        expect(enqueueToList).toHaveBeenCalledTimes(1);
         await checkBucketClasses(inactive);
-        expect(emailAlert).toHaveBeenCalledTimes(2);
+        expect(enqueueToList).toHaveBeenCalledTimes(2);
     });
 
     it("leaves a live bucket with an active Class, or no Class, alone", async () => {
         buckets.push({ id: 2, name: "Unset", archivedAt: null, quickBooksClassId: null });
         await checkBucketClasses(active);
         expect(log).toEqual([]);
-        expect(emailAlert).not.toHaveBeenCalled();
+        expect(enqueueToList).not.toHaveBeenCalled();
     });
 
     it("reports an archived bucket with unfinished work, and not one without", async () => {

@@ -460,10 +460,10 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
     'attendance':
         'caller-shaped — Visit via getFullAttendance. Anonymous: 401 (keyless kiosk view on CHECKIN_ENV=local only). ' +
         'Signed-in member: aggregate counts + safety flags, own visit, own household\'s visits — no other names ' +
-        '(attendance-checkin.md: names only to keyholders/board/sysadmins, a household lead sees a count). ' +
+        '(names only to keyholders/board/sysadmins; a household lead sees a count). ' +
         'Keyholder/board/sysadmin: full roster (the pickup/emergency-contact grant). Signed kiosk: display-only ' +
-        'roster, no last names or contact fields (attendance-checkin.md "The kiosk")',
-    'cron/lifecycle-reconcile': 'cron-gated — withCron (shared CRON_SECRET); response is the run summary counts (scanned/violations/healed/reported), no rows or person ids',
+        'roster, no last names or contact fields',
+    'cron/lifecycle-reconcile': 'cron-gated — withCron (shared CRON_SECRET); response is the run summary counts (scanned/violations/healed/newViolations/failed), no rows or person ids',
     'cron/nightly': 'cron-gated — withCron, no user-facing response',
     'cron/pending-participants': 'cron-gated — withCron, no user-facing response',
     'cron/post-event': 'cron-gated — withCron (shared CRON_SECRET); response is the run summary counts (processedEvents/emailsSent), no rows or person ids',
@@ -473,22 +473,23 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
     'facility/trends': 'admin-role-gated — sysadmin/board/operations',
     'facility/visits': 'admin-role-gated — sysadmin/board',
     'finance-ops/payment-plans': 'admin-role-gated — registry authorize finance-or-board',
+    'finance-ops/payments': 'admin-role-gated — registry authorize finance-or-board; reads ProgramParticipant only to word a problem\'s reason (seats used, who holds a paid seat), never returns its rows',
     'finance-ops/payment-plans/past': 'admin-role-gated — registry authorize finance-or-board',
     'finance-ops/s-read/match-audit': 'admin-role-gated — registry authorize BOARD; Board ops screen, Board may see enrollment match rows',
     'household/visits': "query-shaped — own household only (where householdId = caller's); a sibling's times reach only a lead (registry view)",
     'kioskdisplay/certifications':
         'in-building display — withAuth roles [sysadmin, board, keyholder] + signed kiosk; Visit limits the grid to who is present. ' +
-        'Presence and tool levels are posted in the building by design (attendance-checkin.md "The kiosk": the kiosk shows ' +
-        'everyone inside, kiosk labels only; tools-certification.md: levels displayed in the shop area, matrix readable by keyholders)',
-    'membership-audit/compliance': 'admin-role-gated — sysadmin/board; reads ProgramParticipant/Volunteer to flag people needing a background check',
+        'Presence and tool levels are posted in the building by design (the kiosk shows everyone inside, kiosk labels ' +
+        'only; tool levels are displayed in the shop area and the matrix is readable by keyholders)',
     'membership-audit/turning-18': 'admin-role-gated — registry authorize anyRole [sysadmin, board]; reads ProgramParticipant to mark which 18-year-olds are enrolled in a program',
     'membership-ops/households': 'admin-role-gated — sysadmin/board; ?id= branch includes each member ProgramParticipant for the household detail view',
-    'membership-ops/participants/merge/analyze': 'admin-role-gated — sysadmin/board',
+    'membership-ops/people/merge/analyze': 'admin-role-gated — sysadmin/board',
     'my-programs/conflicts': "query-shaped — any session, but getLeadConflicts reads only visits anchored to events in programs the caller leads (program.leadMentorId); a non-leader gets []",
     'nav/todo-counts': 'query-shaped — counts scoped to caller (own household + programs the caller leads)',
     'profile': "query-shaped — authorize 'self'; visits are the caller's own",
     'profile/visits': 'query-shaped — self only (where participantId = caller)',
     'programs': 'query-shaped — public catalog exposes _count of participants/volunteers (roster SIZE only, no identities/rows); member-only + draft visibility is gated',
+    'programs/[id]/carry-over': "admission-gated — registry authorize program-reservation-staff (the run's leader or administrators, board, sysadmin); the previous run's roster is read only through [id]'s previousRunId",
     'programs/[id]': "query-shaped — participants/volunteers fetched only when the resolved view holds 'roster' (staff, enrolled household); the stripper drops rosterModels from any other view",
     'programs/mine': 'query-shaped — self + household only (where participantId in memberIds)',
     'safety/emergency-contacts': 'admin-role-gated — sysadmin/board/keyholder',
@@ -509,7 +510,7 @@ const FIX_3 =
 // anonymous visitor, which is exactly the intended "public read" happy path in
 // prod/dev. On ops-stg that collapse is wrong for a route whose data is real
 // prod-copied content: "undefined" must ALSO mean "deny", not "serve the
-// public view" (see programs/route.ts, attendance/route.ts). Scoped to actual
+// public view" (see attendance/route.ts). Scoped to actual
 // CALLS of getOptionalSessionUser specifically — not authenticateRequest,
 // which programs/[id]/route.ts also calls but only to ADD viewer-only fields
 // on top of an already-registry-gated response (resolveAccess gates it

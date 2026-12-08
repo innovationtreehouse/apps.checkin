@@ -12,6 +12,11 @@ import type { TxClient } from "@/lib/db-client";
  * in this order, then re-reads and refuses if what it read has changed.
  */
 
+/** OrgMembership rows FOR UPDATE, by ascending id. */
+export async function lockOrgMembershipRows(tx: TxClient, ids: readonly (number | null)[]): Promise<void> {
+    for (const id of sortedIds(ids)) await tx.$queryRaw`SELECT id FROM "OrgMembership" WHERE id = ${id} FOR UPDATE`;
+}
+
 /** Person rows FOR UPDATE, by ascending id. */
 export async function lockPersonRows(tx: TxClient, ids: readonly (number | null)[]): Promise<void> {
     for (const id of sortedIds(ids)) await tx.$queryRaw`SELECT id FROM "Person" WHERE id = ${id} FOR UPDATE`;

@@ -48,6 +48,15 @@ const noPrismaValueImport = [
   },
 ];
 
+// The fixture client writes columns only a state machine may write, so only tests
+// and the dev seed import it. The regex covers the `@/` alias and relative paths.
+const fixtureClientImport = [
+  {
+    regex: "(^|/)dev/fixtureClient$",
+    message: "Only tests and the dev seed write fixtures through lib/dev/fixtureClient; app code writes through @/lib/prisma.",
+  },
+];
+
 // A page's role gate comes from its nav section module, so the page and the nav
 // cannot drift. An empty list is the plain sign-in gate.
 const literalRoleGateRules = [
@@ -79,7 +88,7 @@ const rawFetchProperties = ["window", "globalThis", "self"].map((object) => ({
 
 // Files that still call fetch, one reason each.
 const rawFetchExemptions = [
-  // Each read is billed when it wakes the database, so it runs only from a button.
+  // Reads the payments and sync status on load; only the sync-run lookup, billed per wake, runs from a button.
   "checkin-app/src/app/finance-ops/payments/page.tsx",
   // Billed diagnostics behind buttons, plus public GitHub calls outside the app's routes.
   "checkin-app/src/components/admin/SystemHealthPanels.tsx",
@@ -177,9 +186,22 @@ const eslintConfig = defineConfig([
     rules: { "no-console": "warn" },
   },
   {
+    files: ["checkin-app/**/*.{ts,tsx}"],
+    ignores: [
+      "**/__tests__/**",
+      "**/*.test.{ts,tsx}",
+      "checkin-app/src/lib/dev/**",
+      "checkin-app/prisma/seed.ts",
+    ],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": ["error", { patterns: fixtureClientImport }],
+    },
+  },
+  {
     // Lifecycle definitions are shared server/client, so they stay Prisma-free at
     // runtime. Tests are excluded: they are not the client bundle and may value-
-    // import the generated enum (see lifecycle/enumParity.ts).
+    // import the generated enum (see lifecycle/enumParity.ts). Flat config
+    // replaces a same-named rule, so this block re-spreads the fixture-client pattern.
     files: [
       "**/src/lib/lifecycle/**/*.ts",
       "**/src/lib/membership/lifecycle.ts",
@@ -189,7 +211,7 @@ const eslintConfig = defineConfig([
     rules: {
       "@typescript-eslint/no-restricted-imports": [
         "error",
-        { patterns: noPrismaValueImport },
+        { patterns: [...noPrismaValueImport, ...fixtureClientImport] },
       ],
     },
   },

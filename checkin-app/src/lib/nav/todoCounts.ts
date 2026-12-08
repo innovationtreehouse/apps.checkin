@@ -9,6 +9,7 @@ import { getLeadConflicts } from "@/lib/attendanceConflicts";
 import { pickAddress, validateAddress } from "@/lib/address";
 import { emailAddressChecks, getConfigHealth, openConfigIssues, REQUIRED_EMAIL_SELECT } from "@/lib/configHealth";
 import { countUnhealthyCronJobs } from "@/lib/cronRuns";
+import { countProblems } from "@/lib/problems";
 import { programCheckoutBrokenWhere } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { BROKEN_HOUSEHOLD_WHERE, UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE } from "@/lib/household/filters";
@@ -18,11 +19,11 @@ import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { expiringApprovals } from "@/lib/trusted-adult/filters";
 import { buildingLink } from "@/lib/kioskSeen";
 import { collectLibraryCounts, type LibraryCounts } from "@/lib/navLibraryCounts";
-import { variantSlotYears } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
 import { liveMembershipYear } from "@/lib/membership/renewal";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { householdLeadsWhere } from "@/lib/household/leads";
+import { openPaymentProblems } from "@/lib/membership/notifications";
 
 /**
  * Aggregate "things to do" counts for the left-nav badges. Every count is scoped
@@ -63,7 +64,7 @@ export type TodoCounts = {
     // Member buckets are itemized so the UI can show *what* is due, not just a number.
     // `programs` = enrollments the household must still pay for (actionable, green).
     // `programsAwaitingFinance` = enrollments whose payment plan was sent to finance
-    // and not yet approved — blocked on the board, so a gray informational count, not a todo.
+    // and not yet approved — blocked on finance, so a gray informational count, not a todo.
     member: { household: TodoItem[]; programs: TodoItem[]; programsAwaitingFinance: number };
     // Informational gray badges (not action items): live building occupancy and
     // how many programs are currently running.
@@ -88,15 +89,18 @@ export type TodoCounts = {
     // Red pill on the Membership Ops nav item + the Manage Memberships (households) tab.
     // `brokenHouseholds` = households with no lead at all (red — blocking board action).
     // `settingsMisconfig` = how many required membership settings are still unset: the
-    // volunteer discount code, the re-check interval, the boundary, and the variant rows
-    // for the live year and the coming year (one row when they are the same year). Red pill on the Settings nav + Membership
-    // Settings tab.
+    // volunteer discount code, the re-check interval, the boundary, and the live year's
+    // variant row. Red pill on the Settings nav + Membership Settings tab.
     // `programsMisconfig` = how many programs have a price but no matching Shopify variant
     // (paid enrollment silently can't check out). Red pill on the Program Ops Programs tab.
     // `openPaymentExceptions` = reconciler-detected payment problems (OPEN or
     // ACKNOWLEDGED) awaiting board action — green pill on the Finance Ops Payment
-    // problems tab. Same count as getMembershipNotifications.openPaymentExceptions.
-    admin?: { membership: number; applicationsTotal: number; applicationsIncomplete: number; applicationsAwaitingRefund: number; paymentPlanPending: number; membershipPaymentPlanPending: number; trustedAdults: number; householdsMissingContact: number; unclaimedHouseholds: number; brokenHouseholds: number; brokenEmails: number; settingsMisconfig: number; programsMisconfig: number; openPaymentExceptions: number };
+    // problems tab; 0 for anyone off the Board.
+    admin?: { membership: number; applicationsTotal: number; applicationsIncomplete: number; applicationsAwaitingRefund: number; trustedAdults: number; householdsMissingContact: number; unclaimedHouseholds: number; brokenHouseholds: number; brokenEmails: number; settingsMisconfig: number; programsMisconfig: number; openPaymentExceptions: number };
+    // Finance holders' queue: open scholarship / payment-plan requests they decide,
+    // `paymentPlanPending` on a program place and `membershipPaymentPlanPending` on
+    // membership. Green pills on the Revenue Ops nav and its two payment-plan tabs.
+    finance?: { paymentPlanPending: number; membershipPaymentPlanPending: number };
     // Infra-health gaps (admins + board only). Both halves drive the ONE red System
     // Status nav badge; the full detail lives at /api/system-status/config-health.
     // `openIssues` = failing system-config checks (e.g. Zoho e-sign unconfigured) —
@@ -106,7 +110,9 @@ export type TodoCounts = {
     // Both mean "go look at Scheduled Jobs"; the panel says which. Computed here
     // rather than in getConfigHealth() because it needs a DB read and that function
     // is deliberately synchronous. See lib/cronRuns.ts.
-    configHealth?: { openIssues: number; unhealthyCronJobs: number };
+    // `stuckProblems` = Problems list items stuck more than a day, undismissed
+    // (countProblems in lib/problems.ts).
+    configHealth?: { openIssues: number; unhealthyCronJobs: number; stuckProblems: number };
     // Background-check reviewer surface (reviewers + board, per-viewer). `canActOn`
     // = applications this reviewer may attest now (green). `approvedAwaitingSecond`
     // = ones they approved that still need a second reviewer (gray).
@@ -166,6 +172,8 @@ export async function todoCounts(user: AuthenticatedUser): Promise<TodoCounts> {
         result.admin = admin;
         result.configHealth = configHealth;
     }
+
+    if (user.isFinance === true) result.finance = await financeCounts();
 
     // canReviewBackgroundChecks: explicit reviewers + board (implicit). Returns
     // zeros for non-reviewers, so gate on the role to avoid the query entirely.
@@ -448,26 +456,20 @@ async function leadCounts(userId: number): Promise<TodoCounts["lead"]> {
 }
 
 /**
- * How many of the live year and the coming year on `today`, an org calendar day, have
- * no variant row, counting a year once when they are the same. With no boundary there
- * is no year to ask about.
+ * 1 when the live year on `today`, an org calendar day, has no variant row, else 0.
+ * The coming year becomes live when its renewal window opens, so its missing variant
+ * counts from then. With no boundary there is no year to ask about.
  */
-export async function variantYearsUnset(boundary: Date | null | undefined, today: Date): Promise<number> {
+export async function liveYearVariantUnset(boundary: Date | null | undefined, today: Date): Promise<number> {
     const live = liveMembershipYear(boundary, today);
-    if (!boundary || live === null) return 0;
-    const years = [...new Set([live, variantSlotYears(boundary, today)[1]])];
-    const rows = await prisma.membershipYearVariant.findMany({
-        where: { membershipYear: { in: years } },
-        select: { membershipYear: true },
-    });
-    return years.length - rows.length;
+    if (live === null) return 0;
+    const row = await prisma.membershipYearVariant.findUnique({ where: { membershipYear: live }, select: { membershipYear: true } });
+    return row ? 0 : 1;
 }
 
 /** Board surface: the board's own queue plus infra health. Callers gate on sysadmin or board. */
 async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoCounts, "admin" | "configHealth">>> {
-    // Finance counts are Board/Finance reads; a sysadmin off the Board gets zeros.
-    const seesFinance = !!user.isBoardMember || !!user.isFinance;
-    const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, paymentPlanPending, membershipPaymentPlanPending, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs] = await Promise.all([
+    const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs, stuckProblems] = await Promise.all([
         prisma.orgMembershipProcess.count({
             where: { status: { in: BOARD_ACTIONABLE_MEMBERSHIP } },
         }),
@@ -499,18 +501,6 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         prisma.orgMembershipProcess.count({
             where: { AND: [refundableApplication.where, { orgMembership: { status: "DENIED" } }] },
         }),
-        // Scholarship-queue count: mirror GET /api/finance-ops/payment-plans'
-        // default filter exactly so the nav badge can't over-count. Excludes
-        // PENDING_HOLD_FAILED rows (inventoryHeldAt null) — those live in the
-        // Shopify reconciliation queue, and the board is already emailed when a
-        // hold fails, so they don't need a green "approval pending" pill.
-        seesFinance
-            ? prisma.programParticipant.count({
-                  where: { status: "PENDING", isPaymentPlanRequested: true, inventoryHeldAt: { not: null }, paymentPlanDeniedAt: null },
-              })
-            : 0,
-        // Households awaiting board approval of a membership-fee payment plan.
-        seesFinance ? prisma.orgMembershipProcess.count({ where: { status: "PENDING_PAYMENT", isPaymentPlanRequested: true, orgMembership: { household: { archivedAt: null } } } }) : 0,
         prisma.trustedAdultReview.count({
             where: { status: "PENDING_BOARD_REVIEW", trustedAdult: { household: { archivedAt: null } } },
         }),
@@ -536,9 +526,7 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         // silently can't check out. Same condition as the list/detail UI, shared via
         // programCheckoutBrokenWhere (see lib/programCheckout.ts).
         isProgramStoreClosed().then((closed) => prisma.program.count({ where: programCheckoutBrokenWhere(closed) })),
-        // Reconciler-detected payment problems still needing board action
-        // (OPEN or ACKNOWLEDGED). Green pill on the Finance Ops Payment problems tab.
-        seesFinance ? prisma.paymentException.count({ where: { status: { in: ["OPEN", "ACKNOWLEDGED"] } } }) : 0,
+        openPaymentProblems(user),
         // Required membership settings — count how many are still unset so the board
         // sees a red pill until all are configured. Empty string counts as unset for
         // the Shopify fields; isRecheckPolicySet says whether the re-check interval is set;
@@ -551,17 +539,32 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         // schedule lives in a separate infra repo, so this is the app's only way to
         // notice its own nightly sweep stopped working. See lib/cronRuns.ts.
         countUnhealthyCronJobs(),
+        countProblems(),
     ]);
     const settingsMisconfig =
-        (await variantYearsUnset(boardSettings?.orgMembershipYearBoundary, await orgToday())) +
+        (await liveYearVariantUnset(boardSettings?.orgMembershipYearBoundary, await orgToday())) +
         (boardSettings?.volunteerFamilyDiscountCode ? 0 : 1) +
         (isRecheckPolicySet(boardSettings?.bgRecheckMonths) ? 0 : 1) +
         (boardSettings?.orgMembershipYearBoundary ? 0 : 1);
     return {
-        admin: { membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, paymentPlanPending, membershipPaymentPlanPending, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, settingsMisconfig, programsMisconfig, openPaymentExceptions },
+        admin: { membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, settingsMisconfig, programsMisconfig, openPaymentExceptions },
         // Env-var/deploy gaps and unset Settings → Email addresses (presence checks), cron sweeps that
-        // stopped running or stopped working all fold into the single red
-        // System Status pill.
-        configHealth: { openIssues: openConfigIssues([...getConfigHealth(), ...emailAddressChecks(boardSettings)]), unhealthyCronJobs },
+        // stopped running or stopped working, and Problems stuck more than a day all fold into the
+        // single red System Status pill.
+        configHealth: { openIssues: openConfigIssues([...getConfigHealth(), ...emailAddressChecks(boardSettings)]), unhealthyCronJobs, stuckProblems },
     };
+}
+
+/** Finance surface: the scholarship / payment-plan requests a finance holder decides. */
+async function financeCounts(): Promise<NonNullable<TodoCounts["finance"]>> {
+    const [paymentPlanPending, membershipPaymentPlanPending] = await Promise.all([
+        // Mirrors GET /api/finance-ops/payment-plans' default filter so the badge can't
+        // over-count. PENDING_HOLD_FAILED rows (inventoryHeldAt null) sit in the Board's
+        // Shopify reconciliation queue instead.
+        prisma.programParticipant.count({
+            where: { status: "PENDING", isPaymentPlanRequested: true, inventoryHeldAt: { not: null }, paymentPlanDeniedAt: null },
+        }),
+        prisma.orgMembershipProcess.count({ where: { status: "PENDING_PAYMENT", isPaymentPlanRequested: true, orgMembership: { household: { archivedAt: null } } } }),
+    ]);
+    return { paymentPlanPending, membershipPaymentPlanPending };
 }
