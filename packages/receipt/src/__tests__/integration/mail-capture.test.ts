@@ -329,10 +329,10 @@ describeDb("the mail page's list of captured emails not yet processed", () => {
     const row = await db.receiptMailMessage.create({
       data: { orgId: TEST_ORG_ID, gmailMessageId: id, receivedAt: new Date(Date.now() - ageMs - 60_000), capturedAt: new Date(Date.now() - ageMs), rawKey: `mail-raw/${id}`, rawSha256: "x", rawSize: 1 },
     });
-    return { id: row.id, receivedAt: row.receivedAt, capturedAt: row.capturedAt };
+    return { id: row.id, receivedAt: row.receivedAt, capturedAt: row.capturedAt, processError: null as string | null };
   }
 
-  it("lists every unprocessed email oldest capture first, flagging those past retention, with no key or error", async () => {
+  it("lists every unprocessed email oldest capture first, with its processing error, flagging those past retention, with no key", async () => {
     bind({ rawMailRetentionDays: 30 });
     const fresh = await captured("fresh", 60_000);
     const old = await captured("old", 31 * DAY_MS);
@@ -340,7 +340,7 @@ describeDb("the mail page's list of captured emails not yet processed", () => {
     await db.receiptMailMessage.update({ where: { id: stuck.id }, data: { processError: "system: people lookup down" } });
     expect(await mailQueueService.listUnprocessed()).toEqual([
       { ...old, expired: true },
-      { ...stuck, expired: false },
+      { ...stuck, processError: "system: people lookup down", expired: false },
       { ...fresh, expired: false },
     ]);
   });

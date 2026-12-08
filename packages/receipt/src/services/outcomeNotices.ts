@@ -21,6 +21,11 @@ export const STUCK_NOTICE = { doneAt: null, claimedAt: null, firstFailedAt: { no
 /** What a Retry answers when the hand-over failed again. */
 export const HAND_OVER_FAILED_AGAIN = "Retried, and the email could not be handed to the outbox again";
 
+/** Why this receipt's outcome email could not be handed over, when it is stuck; null otherwise. */
+export async function stuckNoticeReason(receiptId: string): Promise<{ failureReason: string | null } | null> {
+  return db.receiptOutcomeNotice.findFirst({ where: { orgId: await getOrgId(), receiptId, ...STUCK_NOTICE }, select: { failureReason: true } });
+}
+
 type Recipient = "uploader" | "reimbursee";
 type Counts = { handedOver: number; failed: number };
 

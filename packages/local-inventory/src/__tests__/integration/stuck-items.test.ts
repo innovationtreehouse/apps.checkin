@@ -66,7 +66,7 @@ describeDb("stuckItems", () => {
       { id: "r1", step: "inventory delta", href: "/receipts/r1", failedAt: first },
       { id: "donation:11", step: "inventory delta", href: "/donations/in-kind/manual/11", failedAt: first },
       { id: "r4", step: "inventory delta", href: "/receipts/r4", failedAt: at },
-      { id: String(event.id), step: "catalog event", href: null, failedAt: first },
+      { id: String(event.id), step: "catalog event", href: "/inventory/org-events", failedAt: first },
     ]));
   });
 

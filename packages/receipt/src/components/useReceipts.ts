@@ -19,8 +19,8 @@ export function useReceipts<T extends { id: string }>(ids: string[]): { loaded: 
     const wanted = key ? key.split(",") : [];
     let stale = false;
     for (const id of wanted) {
-      api<T>(`/${encodeURIComponent(id)}`).then(
-        (receipt) => {
+      api<{ ReceiptView: T }>(`/${encodeURIComponent(id)}`).then(
+        ({ ReceiptView: receipt }) => {
           if (stale) return;
           setLoaded((prior) => new Map(prior).set(id, receipt));
           setErrors((prior) => without(prior, id));

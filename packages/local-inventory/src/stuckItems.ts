@@ -28,7 +28,7 @@ export async function stuckItems(): Promise<StuckItem[]> {
   ]);
   return [
     ...deltas.map((d) => ({ id: d.receiptId ?? d.sourceKey, step: DELTA, href: deltaHref(d), failedAt: d.firstFailedAt ?? d.receivedAt })),
-    ...events.map((e) => ({ id: String(e.id), step: CATALOG_EVENT, href: null, failedAt: e.firstFailedAt ?? e.receivedAt })),
+    ...events.map((e) => ({ id: String(e.id), step: CATALOG_EVENT, href: "/inventory/org-events", failedAt: e.firstFailedAt ?? e.receivedAt })),
     ...provisionals.flatMap((p) => (p.reconcileFirstFailedAt ? [{ id: p.provisionalGtin13, step: PROVISIONAL, href: "/inventory/provisional-items", failedAt: p.reconcileFirstFailedAt }] : [])),
   ];
 }

@@ -531,6 +531,24 @@ describe("why a receipt's outcome email is stuck, on its single-receipt read", (
         expect(scopesHeld('ReceiptOutcomeNoticeView', { uploadedByUserId: 7 }, { selfId: 7 } as CallerContext).has('their_own')).toBe(false);
         expect(stripValue('ReceiptOutcomeNoticeView', { ...notice, uploadedByUserId: 7 }, views.get('authenticated')!, { selfId: 7 } as CallerContext)).toEqual({});
     });
+
+    const read = async (flags: Flags) => {
+        signIn(7, flags);
+        const res = await handler(DETAIL, async () => ({ ReceiptView: { id: '1', uploadedByUserId: 7, state: 'rejected' }, ReceiptOutcomeNoticeView: notice }))(request(DETAIL), params);
+        expect(res.status).toBe(200);
+        return res.json();
+    };
+
+    it.each([
+        ['FINANCE', { isFinance: true }],
+        ['the Board', { isBoardMember: true }],
+    ] as [string, Flags][])('reaches %s on the wire beside the receipt', async (_who, flags) => {
+        expect(await read(flags)).toMatchObject({ ReceiptView: { id: '1', state: 'rejected' }, ReceiptOutcomeNoticeView: notice });
+    });
+
+    it('reaches the uploader as null beside their own receipt', async () => {
+        expect(await read({ ageBand: 'adult', isActiveOrgMember: true })).toMatchObject({ ReceiptView: { id: '1', state: 'rejected' }, ReceiptOutcomeNoticeView: null });
+    });
 });
 
 describe('receipt file routes', () => {

@@ -7,7 +7,7 @@
  * the empty receipt DB (docker-compose.flow.yml). The S1 push into workflow-mapping is
  * covered by receipt-pipeline.flow.test.ts.
  */
-import { api, BASE, loginAs, untilRead, type Session } from "./helpers";
+import { api, BASE, loginAs, readReceipt, untilRead, type Session } from "./helpers";
 
 const SUBMITTER = "inventory.manager@example.com";
 const OTHER_VIEWER = "keyholder1@example.com";
@@ -144,7 +144,7 @@ describe("receipts — submitter journey", () => {
     expect(open.some((r) => r.id === owed.json.id)).toBe(true);
 
     // Detail: the submitter's own lines survive the stripper; the reimbursee name (pii) does not.
-    const detail = await api<Receipt & { reimbursementFor?: string }>(submitter, `/api/receipts/${owed.json.id}`);
+    const detail = await readReceipt<Receipt & { reimbursementFor?: string }>(submitter, owed.json.id);
     expect(detail.status).toBe(200);
     expect(detail.json.lineItems).toHaveLength(1);
     expect(detail.json.lineItems?.[0]).toMatchObject({ description: "Flow widget" });

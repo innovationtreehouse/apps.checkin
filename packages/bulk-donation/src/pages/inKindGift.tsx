@@ -51,6 +51,8 @@ interface Gift {
   budgetOwnerName: string | null;
   bucketHeld: boolean;
   capitalReviewNeeded: boolean | null;
+  /** Why the capital asset registration last failed; null unless stuck. */
+  capitalLastError?: string | null;
   totalValueCents: number | null;
   state: WaitingOn | null;
   waitingOn: WaitingOn[];
@@ -259,6 +261,7 @@ function InKindGiftPage({ source }: { source: InKindSource }) {
           <Text>Bookings: revenue {g.revenueBooking ?? "—"}, expense {g.expenseBooking ?? "—"}</Text>
           {g.qbFirstFailedAt && <Text size="sm" c="red">Last error: {g.qbLastError ?? "no error recorded"}</Text>}
           {g.qbFirstFailedAt && g.qbFaultText && <Text size="sm" c="red">QuickBooks said: {g.qbFaultText}</Text>}
+          {g.capitalLastError && <Text size="sm" c="red">Capital registration failed: {g.capitalLastError}</Text>}
         </Stack>
       </Group>
 

@@ -23,7 +23,7 @@ jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
   api: (...args: unknown[]) => mockApi(...args),
   useLoad: (path: string | null) => ({
-    data: path === "/r1" ? mockReceipt : path === null ? null : path.endsWith("/duplicate-group") ? { members: [], dismissed: [] } : [],
+    data: path === "/r1" ? { ReceiptView: mockReceipt } : path === null ? null : path.endsWith("/duplicate-group") ? { members: [], dismissed: [] } : [],
     error: null,
     reload: jest.fn(),
   }),
