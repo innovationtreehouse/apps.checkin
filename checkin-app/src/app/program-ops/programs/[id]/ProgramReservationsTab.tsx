@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Box, Button, Card, Checkbox, Group, Select, Stack, Switch, Text, TextInput, Title } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import { errorMessage, HttpError, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
@@ -294,7 +294,7 @@ function ReservePlaces({ programId, program, reload }: { programId: string; prog
 }
 
 /** Moves one reservation from this run to another run the caller staffs. */
-export function MoveReservation({ programId, personId, name, reload }: {
+function MoveReservation({ programId, personId, name, reload }: {
   programId: string;
   personId: number;
   name: string;
@@ -303,8 +303,15 @@ export function MoveReservation({ programId, personId, name, reload }: {
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const opened = useRef(false);
+  const moveButton = useRef<HTMLButtonElement>(null);
   const { data, error, reload: reloadRuns } = useLoad<{ programs: StaffedRun[] }>(open ? '/api/programs/reservation-staffed' : null);
   const runs = (data?.programs ?? []).filter((r) => r.reservationsEnabled && String(r.id) !== programId);
+
+  useEffect(() => {
+    if (open) opened.current = true;
+    else if (opened.current) moveButton.current?.focus();
+  }, [open]);
 
   const close = () => { setOpen(false); setTarget(null); };
 
@@ -318,16 +325,18 @@ export function MoveReservation({ programId, personId, name, reload }: {
       await reload();
     } catch (e) {
       showError(errorMessage(e));
+      // The place may have changed under another user; show its current state.
+      await reload();
     } finally {
       setSaving(false);
     }
   };
 
-  if (!open) return <Button size="xs" variant="default" onClick={() => setOpen(true)}>Move to…</Button>;
+  if (!open) return <Button ref={moveButton} size="xs" variant="default" onClick={() => setOpen(true)}>Move to…</Button>;
   return (
     <Group gap="xs">
       {error && <LoadError what="your runs" message={error} onRetry={reloadRuns} />}
-      <Select size="xs" aria-label={`Move ${name} to`} placeholder={data && runs.length === 0 ? 'No other run takes reservations' : 'Pick a run'}
+      <Select size="xs" aria-label={`Move ${name} to`} placeholder={!data ? 'Loading runs…' : runs.length === 0 ? 'No other run takes reservations' : 'Pick a run'}
         data={runs.map((r) => ({ value: String(r.id), label: r.name }))} value={target} onChange={setTarget} />
       <Button size="xs" disabled={!target || saving} loading={saving} onClick={() => void move()}>Move</Button>
       <Button size="xs" variant="subtle" onClick={close}>Cancel</Button>

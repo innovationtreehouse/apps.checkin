@@ -85,13 +85,24 @@ describe("Move to… on a reservation", () => {
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ fromProgramId: 1 });
   });
 
-  it("shows the route's refusal text and keeps the roster", async () => {
-    fetchWith(respond(409, { error: "Robotics Spring is full." }));
+  it.each([
+    [409, "This place changed meanwhile. Reload and try again."],
+    [403, "You are not reservation staff on this run."],
+  ])("shows the route's %i refusal text and reloads the roster", async (status, text) => {
+    fetchWith(respond(status, { error: text }));
     const reload = renderTab();
     await pickSpring();
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
 
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Robotics Spring is full.") })));
-    expect(reload).not.toHaveBeenCalled();
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining(text) })));
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+  });
+
+  it("returns focus to Move to… on Cancel", async () => {
+    fetchWith(respond(200, {}));
+    renderTab();
+    fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Move to…" })).toHaveFocus());
   });
 });
