@@ -1,12 +1,28 @@
 interface P2002Meta {
     target?: string[] | string;
-    driverAdapterError?: { cause?: { constraint?: { fields?: string[] } } };
+    table?: string;
+    driverAdapterError?: { cause?: { constraint?: { fields?: string[]; index?: string }; table?: string } };
+}
+
+/** Unique indexes whose names do not follow Prisma's `<Table>_<col>_<col>_key` convention. */
+const CUSTOM_INDEX_FIELDS: Record<string, string[]> = {
+    Visit_one_open_per_participant: ["personId"],
+};
+
+// ponytail: splits on "_", so a snake_case column comes back as its words; read it from CUSTOM_INDEX_FIELDS if a caller needs one.
+function indexFields(index: string, table: string | undefined): string[] {
+    const custom = CUSTOM_INDEX_FIELDS[index];
+    if (custom) return custom;
+    const prefix = table ? `${table}_` : "";
+    if (!index.startsWith(prefix) || !index.endsWith("_key")) return [index];
+    return index.slice(prefix.length, -"_key".length).split("_");
 }
 
 /**
  * Column names a P2002 collided on, or undefined if `error` is not a P2002.
- * The driver-adapter client (@prisma/adapter-pg) reports no `meta.target`; it
- * parses the fields from Postgres's `Key ("col")=(...)` detail, quotes included.
+ * @prisma/adapter-pg reports no `meta.target`: it names the violated index
+ * (`constraint.index`) when Postgres does, and parses the fields from the
+ * `Key ("col")=(...)` detail only when it does not.
  * Pinned by src/app/__tests__/scanFlushRace.integration.test.ts.
  */
 export function uniqueViolationFields(error: unknown): string[] | undefined {
@@ -14,7 +30,10 @@ export function uniqueViolationFields(error: unknown): string[] | undefined {
         return undefined;
     }
     const meta = (error as { meta?: P2002Meta }).meta;
-    const raw = meta?.target ?? meta?.driverAdapterError?.cause?.constraint?.fields ?? [];
+    const cause = meta?.driverAdapterError?.cause;
+    const index = cause?.constraint?.index;
+    if (!meta?.target && index) return indexFields(index, meta?.table ?? cause?.table);
+    const raw = meta?.target ?? cause?.constraint?.fields ?? [];
     return (Array.isArray(raw) ? raw : [raw]).map((f) => f.replace(/^"|"$/g, ""));
 }
 
