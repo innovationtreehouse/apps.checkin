@@ -373,12 +373,12 @@ export function stepTransitionsOf<
     return edges;
 }
 
-export type StepApplyOptions<N extends MachineModel> = {
+export type StepApplyOptions<N extends MachineModel, Col extends keyof Scalars<N> & string> = {
     actor: AuditActor;
     /** Further conditions on the admitting step, e.g. `{ status: "ACTIVE" }`. */
     where?: WhereOf<N>;
     /** Columns the machine does not own, written in the admitting step's statement. */
-    with?: FullData<N, "updateMany">;
+    with?: WithoutColumns<FullData<N, "updateMany">, Col>;
 } & AuditChoice<Scalars<N>>;
 
 /** What `applySteps` did, and how many rows each step that ran matched. */
@@ -403,12 +403,22 @@ function auditIds<KC extends string>(machine: { entity: KC; secondary?: KC }, va
 }
 
 /**
+ * Locks the row at `key` until the transaction ends. The model and its key
+ * columns go into the SQL by their Prisma names, so they carry no `@@map` or `@map`.
+ */
+async function lockRow(tx: TxClient, model: ModelName, key: readonly string[], value: Record<string, unknown>): Promise<void> {
+    const match = key.map((column, i) => `"${column}" = $${i + 1}`).join(" AND ");
+    await tx.$queryRawUnsafe(`SELECT 1 FROM "${model}" WHERE ${match} FOR UPDATE`, ...key.map((column) => value[column]));
+}
+
+/**
  * Runs `event` on the row at `key`, inside one transaction (a savepoint when `db`
- * is already one). Each step is a compare-and-set on its own filter. Steps before
- * the admitting one always run; the admitting step carries `opts.where` and
- * `opts.with`, and the event took the row when it matched; the steps after it run
- * only then. A taken row gets its audit row; a refusal reports the state the row
- * is in afterwards.
+ * is already one). The row is locked before the engine reads its state, so the
+ * state it reports leaving is the one the steps move. Each step is a
+ * compare-and-set on its own filter. Steps before the admitting one always run;
+ * the admitting step carries `opts.where` and `opts.with`, and the event took the
+ * row when it matched; the steps after it run only then. A taken row gets its
+ * audit row; a refusal reports the state the row is in afterwards.
  */
 export async function applySteps<
     N extends MachineModel,
@@ -424,13 +434,14 @@ export async function applySteps<
     machine: StepMachine<N, S, Col, KC, St, E, Cr, R>,
     key: KeyOf<KC>,
     event: NoInfer<E>,
-    opts: StepApplyOptions<N>,
+    opts: StepApplyOptions<N, Col>,
 ): Promise<StepsApplied<S, St>> {
     const spec: StepEvent<S, St> | undefined = machine.events[event];
     if (!spec) throw new Error(`${machine.model} has no event "${event}"`);
     const admittedBy = spec.admittedBy ?? spec.steps[spec.steps.length - 1];
     const one = keyWhere(machine.key, key);
     return withTable(db, machine.model, async (tx, table) => {
+        await lockRow(tx, machine.model, machine.key, one);
         const before = await table.findFirst({ where: one });
         const from = before ? machine.classify(before) : null;
         const now = new Date();
