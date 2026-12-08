@@ -850,6 +850,11 @@ jobs:
           python3 .github/scripts/ai-review-route.py scrub-selftest
           python3 .github/scripts/ai-review-route.py answer-selftest
 
+      # needs.changes.outputs.aireview covers every .github/scripts/ change.
+      - name: Run vendor-issues script tests
+        if: needs.changes.outputs.aireview == 'true'
+        run: node --test .github/scripts/vendor-issues.test.mjs
+
   # Build the exact production image the dev deploy uses (Dockerfile -> `npm run build`),
   # but never push or deploy it. This gates the PR on build-only failures (e.g. a Turbopack
   # "module not found" that tsc can't see) that would otherwise break the post-merge deploy.
