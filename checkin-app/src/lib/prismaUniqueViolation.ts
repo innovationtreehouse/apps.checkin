@@ -4,9 +4,14 @@ interface P2002Meta {
     driverAdapterError?: { cause?: { constraint?: { fields?: string[]; index?: string }; table?: string } };
 }
 
-/** Unique indexes whose names do not follow Prisma's `<Table>_<col>_<col>_key` convention. */
+/** Unique indexes in prisma/migrations whose names are not `<Table>_<col>_<col>_key` for their own table and columns. */
 const CUSTOM_INDEX_FIELDS: Record<string, string[]> = {
     Visit_one_open_per_participant: ["personId"],
+    membership_one_inflight_initial: ["orgMembershipId"],
+    membership_one_inflight_renewal: ["orgMembershipId"],
+    BgAttestation_processId_reviewerId_subjectPersonId_key: ["processId", "reviewerId", "subjectPersonId"],
+    PaymentException_kind_order_no_person_key: ["kind", "shopifyOrderId"],
+    PaymentException_kind_order_person_key: ["kind", "shopifyOrderId", "personId"],
 };
 
 // ponytail: splits on "_", so a snake_case column comes back as its words; read it from CUSTOM_INDEX_FIELDS if a caller needs one.

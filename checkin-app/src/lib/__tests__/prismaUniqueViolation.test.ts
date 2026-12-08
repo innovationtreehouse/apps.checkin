@@ -25,6 +25,10 @@ describe("uniqueViolationFields", () => {
 
     it("maps a custom-named index to its columns", () => {
         expect(uniqueViolationFields(adapterP2002("Visit_one_open_per_participant", "Visit"))).toEqual(["personId"]);
+        expect(uniqueViolationFields(adapterP2002("PaymentException_kind_order_person_key", "PaymentException")))
+            .toEqual(["kind", "shopifyOrderId", "personId"]);
+        expect(uniqueViolationFields(adapterP2002("BgAttestation_processId_reviewerId_subjectPersonId_key", "BackgroundCheckAttestation")))
+            .toEqual(["processId", "reviewerId", "subjectPersonId"]);
     });
 
     it("returns the index name when it cannot be parsed", () => {
