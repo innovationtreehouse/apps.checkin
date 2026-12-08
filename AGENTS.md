@@ -393,7 +393,7 @@ When a change would conflict with an organisational policy, stop and escalate to
 - `docs/backlog/CUJS.md` — **critical user journeys**, per step with state tags (the basis for flow tests); `docs/backlog/INDEX.md` is the gap inventory behind it.
 - `CONSTITUTION.md` — project principles//ground rules.
 - `docs/WRITING_STANDARD.md` — how agents write: docs prose, PR/issue bodies, review comments, session replies. Voice only; the Comments section above still governs code comments.
-- `GEMINI.md`, `.jules/sentinel.md` — instructions for other agents (Gemini, Jules); keep cross-consistent with this file.
+- `GEMINI.md` — instructions for another agent (Gemini); keep cross-consistent with this file.
 - `TRADEMARKS.md` — naming/brand constraints.
 
 **Operations** (`docs/ops/`)
