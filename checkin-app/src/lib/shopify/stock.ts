@@ -292,7 +292,8 @@ function stillOwed(write: PendingStockWrite, outcome: "applied" | "notApplied"):
 export type StockTarget = (db: TxClient) => Promise<number>;
 
 /** Serializes a program's seat changes, each with its carry change, against the re-arm recount. */
-async function lockProgramRow(tx: TxClient, programId: number): Promise<void> {
+/** Lock the Program row until the transaction ends. */
+export async function lockProgramRow(tx: TxClient, programId: number): Promise<void> {
     await tx.$queryRaw`SELECT id FROM "Program" WHERE id = ${programId} FOR UPDATE`;
 }
 
