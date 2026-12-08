@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from 'react';
-import { Badge, Box, Button, Card, Checkbox, Group, Stack, Switch, Text, TextInput, Title } from '@mantine/core';
+import { Badge, Box, Button, Card, Checkbox, Group, Select, Stack, Switch, Text, TextInput, Title } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import { errorMessage, HttpError, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
@@ -13,6 +13,7 @@ import type { ProgramDetail, EligibleOption, ParticipantOption } from './page';
 type Candidate = { personId: number; name: string | null; previousStatus: string; ticked: boolean; verdict: string };
 type Administrator = { personId: number; person: { name: string | null; email?: string | null } };
 type ReservationBatch = { reserved: number; confirmationDeadline: string | null; insideReminderWindow: boolean };
+type StaffedRun = { id: number; name: string; phase: string; reservationsEnabled: boolean };
 
 const RESERVABLE = new Set(['eligible', 'membership']);
 
@@ -40,7 +41,7 @@ function lateReservationWarning(deadline: string | null): string {
 
 /**
  * Reservations on this run: the Board's switches, the leader's reminder schedule,
- * administrators, reserving (one person or the carry-over list) and unreserving.
+ * administrators, reserving (one person or the carry-over list), moving and unreserving.
  */
 export function ProgramReservationsTab({ programId, program, isSysAdminOrBoard, isLeader, reload }: {
   programId: string;
@@ -231,7 +232,7 @@ function ReservePlaces({ programId, program, reload }: { programId: string; prog
 
   const unreserve = (personId: number, name: string) => modals.openConfirmModal({
     title: `Remove ${name}'s reservation?`,
-    children: <Text size="sm">The seat is free at once. To move someone to another team, reserve them there first.</Text>,
+    children: <Text size="sm">The seat is free at once. To move someone to another run, use Move to… instead.</Text>,
     labels: { confirm: 'Remove', cancel: 'Cancel' },
     confirmProps: { color: 'red' },
     onConfirm: async () => {
@@ -279,13 +280,58 @@ function ReservePlaces({ programId, program, reload }: { programId: string; prog
           {reserved.map((p) => (
             <Group key={p.personId} justify="space-between">
               <Text>{p.person.name || 'Unnamed'}</Text>
-              <Button size="xs" variant="default" color="red" onClick={() => unreserve(p.personId, p.person.name || 'Unnamed')}>Remove</Button>
+              <Group gap="xs">
+                <MoveReservation programId={programId} personId={p.personId} name={p.person.name || 'Unnamed'} reload={reload} />
+                <Button size="xs" variant="default" color="red" onClick={() => unreserve(p.personId, p.person.name || 'Unnamed')}>Remove</Button>
+              </Group>
             </Group>
           ))}
           {reserved.length === 0 && <Text size="sm" c="dimmed">No places are reserved.</Text>}
         </Stack>
       </Card>
     </>
+  );
+}
+
+/** Moves one reservation from this run to another run the caller staffs. */
+export function MoveReservation({ programId, personId, name, reload }: {
+  programId: string;
+  personId: number;
+  name: string;
+  reload: () => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [target, setTarget] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const { data, error, reload: reloadRuns } = useLoad<{ programs: StaffedRun[] }>(open ? '/api/programs/reservation-staffed' : null);
+  const runs = (data?.programs ?? []).filter((r) => r.reservationsEnabled && String(r.id) !== programId);
+
+  const close = () => { setOpen(false); setTarget(null); };
+
+  const move = async () => {
+    if (!target) return;
+    setSaving(true);
+    try {
+      await api(`/api/programs/${target}/reservations/${personId}/move`, { method: 'POST', body: JSON.stringify({ fromProgramId: Number(programId) }) });
+      showSuccess(`${name}'s reservation moved.`);
+      close();
+      await reload();
+    } catch (e) {
+      showError(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!open) return <Button size="xs" variant="default" onClick={() => setOpen(true)}>Move to…</Button>;
+  return (
+    <Group gap="xs">
+      {error && <LoadError what="your runs" message={error} onRetry={reloadRuns} />}
+      <Select size="xs" aria-label={`Move ${name} to`} placeholder={data && runs.length === 0 ? 'No other run takes reservations' : 'Pick a run'}
+        data={runs.map((r) => ({ value: String(r.id), label: r.name }))} value={target} onChange={setTarget} />
+      <Button size="xs" disabled={!target || saving} loading={saving} onClick={() => void move()}>Move</Button>
+      <Button size="xs" variant="subtle" onClick={close}>Cancel</Button>
+    </Group>
   );
 }
 
