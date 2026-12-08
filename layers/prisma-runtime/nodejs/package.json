@@ -5,8 +5,8 @@
   "description": "Shared Lambda layer: the Prisma 7 driver-adapter runtime (Rust-free, WASM query compiler). Mounted at /opt/nodejs/node_modules for s-read, s-replay, monitoring-relay and monitoring-watchdog. NOT a Lambda function.",
   "comment-version-lock": "@prisma/client and @prisma/adapter-pg MUST be pinned to the EXACT version used at `prisma generate` in packages/s-ingest-core and packages/monitoring-db. A generated client is version-locked to its runtime. Bump all three together. pg and the overridden pg sub-dependencies MUST be pinned to the exact versions the root package-lock.json resolves, so the functions' tests and their Lambda runtime load the same pg (scripts/check-prisma-layer-versions.mjs).",
   "dependencies": {
-    "@prisma/adapter-pg": "7.8.0",
-    "@prisma/client": "7.8.0",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "pg": "8.20.0"
   },
   "overrides": {
