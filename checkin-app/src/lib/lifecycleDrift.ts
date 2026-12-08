@@ -236,7 +236,7 @@ export async function driftProblemItems(): Promise<(StuckItem & { detail: string
         href: DRIFT_HREF,
         failedAt: r.firstReportedAt,
         alert: true as const,
-        detail: `Lifecycle drift: ${r.model} ${r.key} breaks invariant ${r.invariant}. Fix the record, or Dismiss to accept it while it stays off-diagram`,
+        detail: `Lifecycle drift: ${r.model} ${r.key} breaks invariant ${r.invariant}. Fix the record and the line clears after the next nightly run, or Dismiss to accept it while it stays off-diagram`,
     }));
 }
 
