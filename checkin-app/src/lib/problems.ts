@@ -373,6 +373,29 @@ export async function getProblems(
     return { items: listed, unread, notices };
 }
 
+/** How long the nav reuses one Problems count before reading the libraries again. */
+export const PROBLEMS_COUNT_TTL_MS = 60 * 1000;
+let cachedCount: { at: number; count: Promise<number> } | null = null;
+
+/**
+ * The listed items stuck more than a day, alerts included once a day old, for the nav's System Status pill. Dismissed
+ * items are already off the list; count lines are not items, so the live Shopify, QuickBooks and mailbox rows never count.
+ * Shared across viewers for `PROBLEMS_COUNT_TTL_MS`; a failed read is not kept.
+ */
+export function countProblems(now = new Date()): Promise<number> {
+    const age = cachedCount ? now.getTime() - cachedCount.at : -1;
+    if (cachedCount && age >= 0 && age < PROBLEMS_COUNT_TTL_MS) return cachedCount.count;
+    const entry = {
+        at: now.getTime(),
+        count: getProblems(now).then(({ items }) => items.filter((i) => now.getTime() - i.failedAt.getTime() > DAY_MS).length),
+    };
+    entry.count.catch(() => {
+        if (cachedCount === entry) cachedCount = null;
+    });
+    cachedCount = entry;
+    return entry.count;
+}
+
 /** A job whose latest run reported failures; a late job is listed as late instead. */
 export const failingJob = (j: CronJobStatus): j is CronJobStatus & { lastError: string; lastErrorAt: Date } =>
     Boolean(j.lastError && j.lastErrorAt) && !j.stale;

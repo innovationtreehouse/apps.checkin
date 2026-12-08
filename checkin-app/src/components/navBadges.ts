@@ -276,24 +276,27 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
     case '/system-status': {
       // Red alert: things broken about the deployment itself — failing system-config
       // checks (env-var/deploy gaps, e.g. Zoho e-sign unconfigured), cron sweeps
-      // that stopped running OR stopped working. Distinct from the
+      // that stopped running OR stopped working, and Problems list items stuck more
+      // than a day (the live integration rows on System Status do not count). Distinct from the
       // green/gray queue badges — this is "infra broken," not "you have a task."
       // Admins + board only (the counts are absent from the payload for everyone else).
       //
-      // ONE pill, not two: both halves mean "go look at System Status", they land on
+      // ONE pill, not several: each part means "go look at System Status", they land on
       // the same page and the same audience fixes them, and a second red pill on the
       // same nav item would just be a second number pointing at the same link. The
-      // label keeps them itemized so the pill is still specific. See lib/configHealth.ts
-      // and lib/cronRuns.ts.
+      // label keeps them itemized so the pill is still specific. See lib/configHealth.ts,
+      // lib/cronRuns.ts and countProblems in lib/problems.ts.
       const config = counts.configHealth?.openIssues ?? 0;
       // "unhealthy", not "not running": the count also covers a sweep that runs every
       // night and cannot finish its work. Which one it is, is a panel-level detail.
       const cron = counts.configHealth?.unhealthyCronJobs ?? 0;
-      const n = config + cron;
+      const problems = counts.configHealth?.stuckProblems ?? 0;
+      const n = config + cron + problems;
       if (n === 0) return [];
       const parts = [
         ...(config > 0 ? [`${config} config ${config === 1 ? 'issue' : 'issues'}`] : []),
         ...(cron > 0 ? [`${cron} cron job${plural(cron, '', 's')} unhealthy`] : []),
+        ...(problems > 0 ? [`${problems} problem${plural(problems, '', 's')} stuck over a day`] : []),
       ];
       return [{ count: n, color: 'red', label: parts.join(', ') }];
     }
