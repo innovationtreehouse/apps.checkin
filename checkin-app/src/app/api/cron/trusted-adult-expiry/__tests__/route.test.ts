@@ -77,4 +77,13 @@ describe('GET /api/cron/trusted-adult-expiry — auth gate', () => {
         expect(recordRun).toHaveBeenCalledTimes(1);
         expect(recordRun.mock.calls[0][0].data).toMatchObject({ job: 'trusted-adult-expiry', success: true });
     });
+
+    it("records the sweep's failed rows on the run", async () => {
+        (runExpirySweep as jest.Mock).mockResolvedValue({ warned: 0, expired: 1, failed: 2 });
+
+        const res = await GET(req(`Bearer ${SECRET}`));
+
+        expect(await res.json()).toEqual({ success: true, warned: 0, expired: 1, failed: 2 });
+        expect(recordRun.mock.calls[0][0].data).toMatchObject({ job: 'trusted-adult-expiry', success: true, error: '2 item(s) failed' });
+    });
 });

@@ -1,0 +1,34 @@
+/**
+ * @jest-environment node
+ */
+import { GET } from '../route';
+import prisma from '@/lib/prisma';
+import { resolveHouseholdRecipients } from '@/lib/emailRecipients';
+
+jest.mock('@/lib/emailRecipients', () => ({ resolveHouseholdRecipients: jest.fn() }));
+jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn(), emailListDecision: jest.fn(), enqueueToEach: jest.fn().mockResolvedValue([]) }));
+jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
+
+const SECRET = 'cron-secret-under-test';
+const DAY = 24 * 60 * 60 * 1000;
+
+const pending = (personId: number) => ({
+    personId,
+    pendingSince: new Date(Date.now() - DAY - 60_000),
+    person: { name: `Kid ${personId}`, householdId: personId },
+    program: { name: 'Robotics', phase: 'OPEN' },
+});
+
+it("counts a day-1 warning that could not be written in the run's `failed`", async () => {
+    process.env.CRON_SECRET = SECRET;
+    const recordRun = jest.fn().mockResolvedValue({});
+    prisma.cronRunLog.create = recordRun;
+    prisma.cronRunLog.deleteMany = jest.fn().mockResolvedValue({ count: 0 });
+    prisma.programParticipant.findMany = jest.fn().mockResolvedValue([pending(1), pending(2)]);
+    (resolveHouseholdRecipients as jest.Mock).mockRejectedValueOnce(new Error('db down')).mockResolvedValueOnce([]);
+
+    const res = await GET(new Request('http://localhost/api/cron/pending-participants', { headers: { authorization: `Bearer ${SECRET}` } }));
+
+    expect(await res.json()).toMatchObject({ warned: 1, failed: 1 });
+    expect(recordRun.mock.calls[0][0].data).toMatchObject({ job: 'pending-participants', success: true, error: '1 item(s) failed' });
+});
