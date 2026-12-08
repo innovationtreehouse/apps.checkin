@@ -89,9 +89,11 @@ function planAuthorize(authorize: Authorize): { gate: Gate; requiredRoles: Sessi
     }
     // Program-scoped gates: resolveAccess admits a lead/core-vol of THIS program
     // OR a sysadmin/board ('program-roster-staff' also Finance; it and
-    // 'program-reservation-staff' also the program's administrators). A plain
-    // authenticated user holds none of these → 403.
-    if (authorize === 'program-lead-mentor' || authorize === 'program-core-volunteer' || authorize === 'program-roster-staff' || authorize === 'program-reservation-staff') {
+    // 'program-reservation-staff' also the program's administrators; its
+    // { programReservationStaff } form needs that on the body's program too). A
+    // plain authenticated user holds none of these → 403.
+    if (authorize === 'program-lead-mentor' || authorize === 'program-core-volunteer' || authorize === 'program-roster-staff' || authorize === 'program-reservation-staff'
+        || (typeof authorize === 'object' && authorize !== null && 'programReservationStaff' in authorize)) {
         return { gate: 'program-scoped', requiredRoles: null };
     }
     // Catalog: 'catalog-viewer' admits any staff relationship (a plain
