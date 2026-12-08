@@ -57,7 +57,7 @@ defineRoute({ endpoint: 'GET /api/receipts/reimbursements', authorize: 'authenti
 
 // Shared: a submitter on their own receipt, or FINANCE on any.
 defineRoute({ endpoint: 'GET /api/receipts/needs-attention', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_VIEW, financeView: { records: [{ key: 'ReceiptView', id: 'id', model: 'Receipt' }] } });
-defineRoute({ endpoint: 'GET /api/receipts/[id]', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView', 'ReceiptLineView', 'ReceiptDuplicateNotice'], orderedView: SHARED_READ_VIEW, financeView: { records: [{ key: 'ReceiptView', id: 'id', model: 'Receipt' }] } });
+defineRoute({ endpoint: 'GET /api/receipts/[id]', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView', 'ReceiptLineView', 'ReceiptDuplicateNotice', 'ReceiptOutcomeNoticeView'], orderedView: SHARED_READ_VIEW, financeView: { records: [{ key: 'ReceiptView', id: 'id', model: 'Receipt' }] } });
 // Anyone who may view the receipt's file turns its image; a display setting, not an edit.
 defineRoute({ endpoint: 'PUT /api/receipts/[id]/rotation', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_READ_VIEW });
 defineRoute({ endpoint: 'PATCH /api/receipts/[id]', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_VIEW });
@@ -114,7 +114,7 @@ defineRoute({ endpoint: 'POST /api/receipts/mail-items/catch-up', authorize: 'fi
 // people: FINANCE only. The answer is the outcome, never the email, its key or headers.
 defineRoute({ endpoint: 'POST /api/receipts/mail-messages/[id]/replay', authorize: 'finance', envelope: null, returns: ['ReceiptMailReplay'], orderedView: FINANCE_VIEW });
 // The captured emails a replay can act on, for the mail page: FINANCE only. Each
-// row is its id, times and whether its copy expired, never the key or the error.
+// row is its id, times, whether its copy expired and its processing error, never the storage key.
 defineRoute({ endpoint: 'GET /api/receipts/mail-messages', authorize: 'finance', envelope: null, returns: ['ReceiptMailMessageView'], orderedView: FINANCE_VIEW });
 
 // Mail aliases: the extra addresses a person's
