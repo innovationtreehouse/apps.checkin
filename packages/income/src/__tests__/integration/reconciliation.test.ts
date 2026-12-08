@@ -613,10 +613,16 @@ describeDb("IncomeItemCategory", () => {
 });
 
 describeDb("seedIncomeDev", () => {
-  it("seeds one OPEN NO_DEPOSIT row, idempotently", async () => {
+  it("seeds one payout per reconciliation state, idempotently", async () => {
     await seedIncomeDev(ORG_A);
     await seedIncomeDev(ORG_A);
-    const rows = await db.payoutReconciliation.findMany({ where: { orgId: ORG_A } });
-    expect(rows).toMatchObject([{ status: "OPEN", kind: "NO_DEPOSIT" }]);
+    const rows = await db.payoutReconciliation.findMany({ where: { orgId: ORG_A }, orderBy: { payoutGid: "asc" } });
+    expect(rows.map((r) => [r.status, r.kind])).toEqual([
+      ["OPEN", "NO_DEPOSIT"],
+      ["WAITING", null],
+      ["OPEN", "TXN_SUM_MISMATCH"],
+      ["MATCHED", null],
+      ["POSTED", null],
+    ]);
   });
 });

@@ -21,7 +21,7 @@ async function main(): Promise<void> {
     throw new Error("INCOME_DATABASE_URL is not set: the income seed needs a database.");
   }
   await seedIncomeDev(ORG_ID);
-  console.log("🌱 Income seed complete: 1 open reconciliation row.");
+  console.log("🌱 Income seed complete: one payout per reconciliation state.");
 }
 
 main()
