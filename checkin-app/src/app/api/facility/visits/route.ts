@@ -4,7 +4,7 @@ import prisma from "@/lib/prisma";
 import type { Visit } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
-import { OPEN_VISIT_REFUSAL, parseVisitTime, departureAfterArrival, withinMaxDuration, isUnchangedTime } from "@/lib/visitTimes";
+import { OPEN_VISIT_REFUSAL, parseVisitTime, visitSpanError, isUnchangedTime } from "@/lib/visitTimes";
 import { editSignificance, deleteSignificance } from "@/lib/visit/significance";
 import { handler } from "@/security/handler";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
@@ -115,12 +115,8 @@ export const PATCH = withAuth(
                 const nextArrived = editedArrived ?? current.arrivedAt;
                 const nextDeparted = editedDeparted ?? current.departedAt;
 
-                if (!departureAfterArrival(nextArrived, nextDeparted)) {
-                    return { error: "Departure time must be after arrival time", status: 400 as const };
-                }
-                if (!withinMaxDuration(nextArrived, nextDeparted)) {
-                    return { error: "A visit cannot be longer than 24 hours.", status: 400 as const };
-                }
+                const spanError = visitSpanError(nextArrived, nextDeparted);
+                if (spanError) return { error: spanError, status: 400 as const };
                 if (!editedArrived && !editedDeparted) {
                     return { error: "Nothing to change.", status: 400 as const };
                 }

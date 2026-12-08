@@ -45,8 +45,8 @@ it("once a dismissed match leaves, the next column offers no decision until its 
     }
     if (url.endsWith("/duplicate-group")) return ok(members);
     if (url.endsWith("/audit-logs")) return ok([]);
-    if (url.endsWith("/r1")) return ok(receipt("r1", "R-ONE", "duplicate_flagged", 1));
-    if (url.endsWith("/rA")) return ok(receipt("rA", "R-AAA", "submitter_review", 3));
+    if (url.endsWith("/r1")) return ok({ ReceiptView: receipt("r1", "R-ONE", "duplicate_flagged", 1) });
+    if (url.endsWith("/rA")) return ok({ ReceiptView: receipt("rA", "R-AAA", "submitter_review", 3) });
     if (url.endsWith("/rB")) return new Promise((resolve) => { releaseB = resolve; });
     throw new Error(`Unexpected fetch ${url}`);
   }) as unknown as typeof fetch;
@@ -70,7 +70,7 @@ it("once a dismissed match leaves, the next column offers no decision until its 
   expect(screen.queryByRole("button", { name: /^Not this one/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Different purchases" })).not.toBeInTheDocument();
 
-  await act(async () => { releaseB(ok(receipt("rB", "R-BBB", "submitter_review", 3))); });
+  await act(async () => { releaseB(ok({ ReceiptView: receipt("rB", "R-BBB", "submitter_review", 3) })); });
   expect(await screen.findByText("R-BBB")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Not this one: match 1" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Different purchases" })).toBeInTheDocument();

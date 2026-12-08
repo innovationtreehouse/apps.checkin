@@ -13,15 +13,22 @@ import { GET } from '../route';
 jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: jest.fn() } }));
 
 jest.mock('@/lib/cronAuth', () => ({ withCron: (handler: () => unknown) => handler }));
+jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn().mockResolvedValue(new Date('2026-01-01T00:00:00Z')) }));
+jest.mock('@/lib/programs/reservationSweep', () => {
+    const none = () => jest.fn().mockResolvedValue({ sent: 0, failed: 0 });
+    return { sendReservationSummaries: none(), sendReservationReminders: none(), releaseExpiredReservations: none(), remindOngoingWithoutNextRun: none() };
+});
+jest.mock('@/lib/emailOutbox', () => ({ sweepEmailOutbox: jest.fn().mockResolvedValue({ unconfirmed: 0, sent: 0, failed: 0 }) }));
 jest.mock('@/lib/attendance/nightlyClose', () => ({ duringNightlyRun: (run: () => unknown) => run() }));
 jest.mock('@/lib/attendance/close', () => ({ executePendingCloses: jest.fn(), logCloseDepartures: jest.fn() }));
 jest.mock('@/lib/attendanceTransitions', () => ({ processVisitCheckout: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/specTrace', () => ({ traceOnCommit: (run: () => unknown) => run() }));
-jest.mock('@/lib/postEventEmails', () => ({ processPostEventEmails: jest.fn().mockResolvedValue({}) }));
+jest.mock('@/lib/postEventEmails', () => ({ processPostEventEmails: jest.fn().mockResolvedValue({ processedEvents: 0, emailsSent: 0, failed: 0 }) }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({
     runPersonAgreementSweep: jest.fn().mockResolvedValue({ opened: 0, failed: 0 }),
 }));
 jest.mock('@/lib/problems', () => ({ sendProblemsDigest: jest.fn() }));
+jest.mock('@/lib/membership/agreementFileCheck', () => ({ checkAgreementFiles: jest.fn().mockResolvedValue({ checked: 0, failures: 0 }) }));
 jest.mock('@/lib/facilityLock', () => ({ lockFacility: jest.fn() }));
 jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
 

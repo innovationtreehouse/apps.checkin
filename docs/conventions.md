@@ -61,13 +61,14 @@ someone notices the number is wrong, which is not a mechanism.
 
 ---
 
-## A state machine describes the database, it does not drive it
+## A state machine names the move; the database enforces it
 
-- **Where an entity's states are written down, that definition is a source of
-  truth and a validator, never an engine.** What enforces a transition is the
-  database — a compare-and-set update, a row lock, a partial unique index. Move
-  the enforcing into the definition and there are two authorities to keep in
-  step, which is the drift writing it down was meant to end.
+- **Where an entity's states are written down, the definition says where each
+  event lands and the database decides whether it can land.** A command names
+  an event; the definition gives its source states and its destination. The
+  compare-and-set update, the row lock and the partial unique index stay the
+  enforcement. The definition holds no preconditions: who may act, and on what
+  facts, stays in the command.
 
 - **Every transition is a single atomic write.** Split across two commits, a
   transition has an interval in which the row holds a combination no legal state
@@ -92,8 +93,8 @@ a seat still held against it — long after the process that produced it exited.
 ## We name the role, not the vendor
 
 - **A rule that governs agents says "agent", never a product name.** More than
-  one works in this repo: `AGENTS.md` is the shared contract, and `CLAUDE.md`,
-  `GEMINI.md` and `.jules/sentinel.md` carry what is specific to each. A
+  one works in this repo: `AGENTS.md` is the shared contract, and `CLAUDE.md`
+  and `GEMINI.md` carry what is specific to each. A
   convention written against one product binds that product alone — every other
   agent is exempt from it while appearing to be covered.
 

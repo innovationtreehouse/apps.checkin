@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import {
-  Alert, Button, Card, Center, Group, Loader, Modal, Progress, Stack, Text, Textarea, TextInput, Title,
+  Alert, Anchor, Button, Card, Center, Group, Loader, Modal, Progress, Stack, Text, Textarea, TextInput, Title,
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { errorMessage, HttpError, invalidateLoads, LoadError, showError, showSuccess } from "@checkin/component-ui";
@@ -32,6 +32,8 @@ interface Counts {
   skipped_not_member: number;
   skipped_not_audience: number;
   sending: number;
+  stuck: number;
+  dismissed: number;
   total: number;
 }
 
@@ -45,10 +47,11 @@ interface BulkSendSummary {
 
 const SAMPLE_NAME = "Jordan Rivera";
 const STATUS_PATH = "/api/outreach/status";
+const PROBLEMS_PATH = "/system-status/health";
 const TEMPLATE_LABEL: Record<TemplateKey, string> = { opening: "Opening of renewals", reminder: "Reminder" };
 const AUDIENCE_LABEL: Record<TemplateKey, string> = {
-  opening: "every member household's leads",
-  reminder: "leads of member households that have not completed renewal",
+  opening: "every Treehouse Member household's leads",
+  reminder: "leads of Treehouse Member households that have not completed renewal",
 };
 
 export default function OutreachSettingsPage() {
@@ -229,6 +232,16 @@ function TemplateCard({
   );
 }
 
+/** Points to the Problems list, where each stuck message is retried or dismissed. */
+function StuckNote({ count }: { count: number }) {
+  return (
+    <Text size="sm" c="orange">
+      {count} message(s) did not send or have no answer from the mail provider. Retry or dismiss each one on the{" "}
+      <Anchor href={PROBLEMS_PATH}>Problems list</Anchor>.
+    </Text>
+  );
+}
+
 function SendPanel({ deadlineSet }: { deadlineSet: boolean }) {
   const { data: status, error: statusError, reload: refreshStatus } = useLoad<{ inFlight: BulkSendSummary | null; lastCompleted: BulkSendSummary | null }>(STATUS_PATH);
   const { fresh: statusFresh, retry: retryStatus } = useFreshRead(STATUS_PATH, refreshStatus);
@@ -299,7 +312,7 @@ function SendPanel({ deadlineSet }: { deadlineSet: boolean }) {
     await drain(bulkSendId);
   };
 
-  const done = (c: Counts) => c.sent + c.failed + c.skipped_denied + c.skipped_not_member + c.skipped_not_audience;
+  const done = (c: Counts) => c.sent + c.failed + c.stuck + c.dismissed + c.skipped_denied + c.skipped_not_member + c.skipped_not_audience;
   const progress = (c: Counts) => (c.total === 0 ? 100 : Math.round((done(c) / c.total) * 100));
 
   return (
@@ -320,6 +333,7 @@ function SendPanel({ deadlineSet }: { deadlineSet: boolean }) {
             A {TEMPLATE_LABEL[inFlight.emailType as TemplateKey] ?? inFlight.emailType} send is in progress — {done(inFlight.counts)} of{" "}
             {inFlight.counts.total} done.
           </Alert>
+          {inFlight.counts.stuck > 0 && <StuckNote count={inFlight.counts.stuck} />}
           <Progress value={progress(inFlight.counts)} animated={draining} />
           <Group>
             <Button loading={draining} onClick={() => drain(inFlight.id)}>Resume send</Button>
@@ -345,8 +359,10 @@ function SendPanel({ deadlineSet }: { deadlineSet: boolean }) {
             <Text size="sm" c="dimmed">
               Last sent: {TEMPLATE_LABEL[lastCompleted.emailType as TemplateKey] ?? lastCompleted.emailType}{" "}
               — {lastCompleted.counts.sent} sent, {lastCompleted.counts.failed} failed,{" "}
+              {lastCompleted.counts.stuck > 0 && `${lastCompleted.counts.stuck} stuck, `}
+              {lastCompleted.counts.dismissed > 0 && `${lastCompleted.counts.dismissed} dismissed, `}
               {lastCompleted.counts.skipped_denied > 0 && `${lastCompleted.counts.skipped_denied} skipped (denied), `}
-              {lastCompleted.counts.skipped_not_member > 0 && `${lastCompleted.counts.skipped_not_member} skipped (no longer a member), `}
+              {lastCompleted.counts.skipped_not_member > 0 && `${lastCompleted.counts.skipped_not_member} skipped (no longer a Treehouse Member), `}
               {lastCompleted.counts.skipped_not_audience > 0 && `${lastCompleted.counts.skipped_not_audience} skipped (won't renew, already renewed, or no longer the lead), `}on{" "}
               {lastCompleted.completedAt ? new Date(lastCompleted.completedAt).toLocaleString() : ""}.
               {lastCompleted.counts.failed > 0 && (
@@ -359,6 +375,7 @@ function SendPanel({ deadlineSet }: { deadlineSet: boolean }) {
               )}
             </Text>
           )}
+          {lastCompleted && lastCompleted.counts.stuck > 0 && <StuckNote count={lastCompleted.counts.stuck} />}
         </Stack>
       )}
 

@@ -66,6 +66,7 @@ export function configure(overrides: Partial<ReceiptConfig> = {}): void {
     org: async () => ({ id: TEST_ORG_ID, name: "Test Org" }),
     fileStore: testStore,
     rawMailRetentionDays: 30,
+    fiscalYearEndMonth: 6,
     ...overrides,
   });
 }
@@ -102,6 +103,8 @@ export async function clearAll(): Promise<void> {
   await db.receiptMailMessage.deleteMany();
   await db.receiptMailLease.deleteMany();
   await db.receiptOutcomeNotice.deleteMany();
+  await db.receiptMailIntakeAlert.deleteMany();
+  await db.receiptMailCheckpoint.deleteMany();
 }
 
 let seq = 0;

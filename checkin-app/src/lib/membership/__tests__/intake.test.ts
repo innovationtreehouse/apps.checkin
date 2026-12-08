@@ -11,10 +11,10 @@
  */
 import { getOwnBackgroundCheck as getOwnBackgroundCheckFn } from '@/lib/membership/checkStarted';
 import { getIntakeState, startIntake, saveIntake, submitIntake, IntakeError } from '@/lib/membership/intake';
-import { renewalOpenable } from '@/lib/membership/leadRenewal';
+import { renewalOffer } from '@/lib/membership/leadRenewal';
+import { membershipValidThrough } from '@/lib/orgMembership';
 import { ArchivedHouseholdError, lockLiveHouseholds } from '@/lib/household/archiveGuard';
 import { Prisma } from '@/generated/prisma/client';
-import { findSelfGrantRefusal, recordSelfGrantRefusal } from '@/lib/membership/selfGrantGuard';
 import { invalidateAttendanceCache } from '@/lib/getFullAttendance';
 import { logger, logBackendError } from '@/lib/logger';
 
@@ -67,7 +67,11 @@ jest.mock('@/lib/household/leads', () => {
 jest.mock('@/lib/membership/renewal', () => ({
     householdApplicationOpenOrBlockedWhere: { OR: [] },
 }));
-jest.mock('@/lib/membership/leadRenewal', () => ({ renewalOpenable: jest.fn().mockResolvedValue(false) }));
+jest.mock('@/lib/membership/leadRenewal', () => ({ renewalOffer: jest.fn().mockResolvedValue({ openable: false, notOpenNotice: null }) }));
+jest.mock('@/lib/orgMembership', () => ({
+    ...jest.requireActual('@/lib/orgMembership'),
+    membershipValidThrough: jest.fn().mockResolvedValue(null),
+}));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/membership/householdStatus', () => ({
     ensureHouseholdMembership: jest.fn(),
@@ -76,7 +80,6 @@ jest.mock('@/lib/membership/householdStatus', () => ({
 }));
 jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
 jest.mock('@/lib/membership/review', () => ({ applyVolunteerFamilyStatus: jest.fn() }));
-jest.mock('@/lib/membership/selfGrantGuard', () => ({ findSelfGrantRefusal: jest.fn(), recordSelfGrantRefusal: jest.fn() }));
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const prisma = require('@/lib/prisma').default;
@@ -109,6 +112,7 @@ beforeEach(() => {
     txQueryRaw.mockResolvedValue([{ value: MINTED_ID }]);
     prisma.person.findUnique.mockResolvedValue(user);
     ensureHouseholdMembership.mockResolvedValue({ id: 42, status: 'NONE' });
+    prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: new Date(Date.UTC(2000, 8, 1)) });
 });
 
 describe('startIntake race guard', () => {
@@ -195,9 +199,31 @@ describe('startIntake race guard', () => {
         expect(result).toBe(created);
         expect(ensureHouseholdMembership).toHaveBeenCalledWith(prisma, 7);
         expect(txMembershipProcess.create).toHaveBeenCalledWith({
-            data: { orgMembershipId: 42, kind: 'INITIAL', status: 'INTAKE' },
+            data: { orgMembershipId: 42, kind: 'INITIAL', status: 'INTAKE', membershipYear: expect.any(Number) },
         });
         expect(txAuditLog.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('stamps the live year on the org day it opens', async () => {
+        jest.useFakeTimers({ now: new Date(Date.UTC(2026, 5, 20, 15)), doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'setTimeout'] });
+        try {
+            underLock('NONE', []);
+            txMembershipProcess.create.mockResolvedValue({ id: 101 });
+
+            await startIntake(1);
+
+            expect(txMembershipProcess.create.mock.calls[0][0].data.membershipYear).toBe(2025);
+            expect(txAuditLog.create.mock.calls[0][0].data.newData).toMatchObject({ membershipYear: 2025 });
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it('no_boundary: refuses before its transaction when no membership year is set up', async () => {
+        prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: null });
+
+        await expect(startIntake(1)).rejects.toMatchObject({ code: 'no_boundary', message: "Membership year isn't set up yet; contact the Board." });
+        expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it('a REVOKED household with nothing open starts a joining application', async () => {
@@ -207,8 +233,11 @@ describe('startIntake race guard', () => {
         await expect(startIntake(1)).resolves.toEqual({ id: 102 });
     });
 
-    it('not_lead: caller is not a household lead and not a sysadmin', async () => {
-        prisma.person.findUnique.mockResolvedValue({ ...user, isHouseholdLead: false });
+    it.each([
+        ['a member', false],
+        ['a sysadmin', true],
+    ])('not_lead: %s who is not a household lead', async (_label, isSysadmin) => {
+        prisma.person.findUnique.mockResolvedValue({ ...user, isHouseholdLead: false, isSysadmin });
 
         await expect(startIntake(1)).rejects.toMatchObject({ code: 'not_lead' });
         expect(prisma.$transaction).not.toHaveBeenCalled();
@@ -289,10 +318,10 @@ describe('getIntakeState', () => {
         expect(state.process).toBeNull();
         expect(state.external).toBeNull();
         expect(getExternalStatus).not.toHaveBeenCalled();
-        expect(state.prefill.household).toBeNull();
-        expect(state.prefill.primaryParent).toBeNull();
-        expect(state.prefill.secondaryParent).toBeNull();
-        expect(state.prefill.children).toEqual([]);
+        expect(state.household).toBeNull();
+        expect(state.primaryParent).toBeNull();
+        expect(state.secondaryParent).toBeNull();
+        expect(state.children).toEqual([]);
     });
 
     it("returns the caller's own background check as the check-started service reads it", async () => {
@@ -303,7 +332,7 @@ describe('getIntakeState', () => {
         const state = await getIntakeState(1);
 
         expect(getOwnBackgroundCheck).toHaveBeenCalledWith(1);
-        expect(state.ownBackgroundCheck).toEqual({ checkStarted: false, deepLinkUrl: 'https://averity.example/consent' });
+        expect(state.ownBackgroundCheck).toEqual({ personId: 1, checkStarted: false, deepLinkUrl: 'https://averity.example/consent' });
     });
 
     it('loads every household member, by id', async () => {
@@ -345,14 +374,14 @@ describe('getIntakeState', () => {
         expect(state.hasHousehold).toBe(true);
         expect(state.membershipStatus).toBe('NONE');
         // Highest-id non-ACTIVE process wins over the ACTIVE one.
-        expect(state.process).toEqual({ id: 11, kind: 'INITIAL', status: 'INTAKE' });
+        expect(state.process).toEqual({ householdId: 7, id: 11, kind: 'INITIAL', status: 'INTAKE' });
         expect(getExternalStatus).toHaveBeenCalledWith(expect.objectContaining({ id: 11 }));
-        expect(state.prefill.primaryParent?.id).toBe(1);
-        expect(state.prefill.primaryParent?.dob).toBe('2000-01-01');
-        expect(state.prefill.secondaryParent?.id).toBe(2);
-        expect(state.prefill.children).toHaveLength(1);
-        expect(state.prefill.children[0].id).toBe(3);
-        expect(state.prefill.household?.emergencyContactName).toBe('Aunt');
+        expect(state.primaryParent?.id).toBe(1);
+        expect(state.primaryParent?.dob).toBe('2000-01-01');
+        expect(state.secondaryParent?.id).toBe(2);
+        expect(state.children).toHaveLength(1);
+        expect(state.children[0].id).toBe(3);
+        expect(state.household?.emergencyContactName).toBe('Aunt');
     });
 
     it('a household whose only lead is under 18 has no adult lead', async () => {
@@ -396,33 +425,48 @@ describe('getIntakeState', () => {
         expect(state.isLead).toBe(false);
         expect(state.hasAdultLead).toBe(true);
         expect(state.hasEmergencyContact).toBe(true);
-        expect(state.prefill.household).toEqual(expect.objectContaining({
+        expect(state.household).toEqual(expect.objectContaining({
             name: 'Test Household', line1: '1 Main St', city: 'Austin',
             emergencyContactName: null, emergencyContactPhone: null, emergencyContactEmail: null,
         }));
-        expect(state.prefill.secondaryParent).toEqual({ id: 1, name: 'Primary', email: null, dob: null, over25: false, allergies: null });
-        expect(state.prefill.children).toEqual([{ id: 3, name: 'Kid', email: null, dob: null, over25: false, allergies: null }]);
+        expect(state.secondaryParent).toEqual({ id: 1, name: 'Primary', email: null, dob: null, over25: false, allergies: null });
+        expect(state.children).toEqual([{ id: 3, name: 'Kid', email: null, dob: null, over25: false, allergies: null }]);
     });
 
-    it('a sysadmin outside the lead role still gets the prefill, since they may save it', async () => {
+    it('a sysadmin who is not a lead gets only names and the address, like any member', async () => {
         prisma.person.findUnique.mockResolvedValue({
             id: 3,
             householdId: 7,
             isSysadmin: true,
             household: {
                 name: 'Test Household',
-                line1: null, line2: null, city: null, state: null, postalCode: null,
-                householdMembers: [{ id: 3, name: 'Admin', email: null, dateOfBirth: null, allergies: null, isHouseholdLead: false }],
-                orgMembership: null,
-                emergencyContacts: [{ name: ' ', phone: '555-555-2000', email: null }],
+                line1: '1 Main St', line2: null, city: 'Austin', state: 'TX', postalCode: '78701',
+                householdMembers: [
+                    { id: 1, name: 'Primary', email: 'p@x.com', dateOfBirth: new Date('1980-01-01'), allergies: 'dust', isHouseholdLead: true },
+                    { id: 3, name: 'Admin', email: 'admin@x.com', dateOfBirth: new Date('1985-01-01'), allergies: null, isHouseholdLead: false },
+                ],
+                orgMembership: { status: 'ACTIVE', processes: [] },
+                emergencyContacts: [{ name: 'Aunt', phone: '555-555-2000', email: 'a@x.com' }],
             },
         });
 
         const state = await getIntakeState(3);
 
-        expect(state.hasEmergencyContact).toBe(false);
-        expect(state.prefill.household?.name).toBe('Test Household');
-        expect(state.prefill.children.map((c) => c.id)).toEqual([3]);
+        expect(state.isLead).toBe(false);
+        expect(state.household).toEqual(expect.objectContaining({ emergencyContactName: null, emergencyContactPhone: null }));
+        expect(state.secondaryParent).toEqual({ id: 1, name: 'Primary', email: null, dob: null, over25: false, allergies: null });
+        expect(state.children).toEqual([{ id: 3, name: 'Admin', email: null, dob: null, over25: false, allergies: null }]);
+    });
+
+    const activeHousehold = (lead: boolean) => prisma.person.findUnique.mockResolvedValue({
+        id: 1,
+        householdId: 7,
+        household: {
+            name: 'H', line1: null, line2: null, city: null, state: null, postalCode: null,
+            householdMembers: [{ id: 1, name: 'P', email: null, dateOfBirth: null, allergies: null, isHouseholdLead: lead }],
+            orgMembership: { id: 3, householdId: 7, status: 'ACTIVE', processes: [{ id: 5, kind: 'INITIAL', status: 'ACTIVE' }] },
+            emergencyContacts: [],
+        },
     });
 
     it.each([
@@ -430,21 +474,78 @@ describe('getIntakeState', () => {
         ['a lead, while the renewal cannot open', true, false, false],
         ['a non-lead', false, true, false],
     ])('an ACTIVE household with nothing open: mayOpenRenewal for %s', async (_who, lead, openable, offered) => {
-        jest.mocked(renewalOpenable).mockResolvedValueOnce(openable);
-        prisma.person.findUnique.mockResolvedValue({
-            id: 1,
-            householdId: 7,
-            household: {
-                name: 'H', line1: null, line2: null, city: null, state: null, postalCode: null,
-                householdMembers: [{ id: 1, name: 'P', email: null, dateOfBirth: null, allergies: null, isHouseholdLead: lead }],
-                orgMembership: { id: 3, status: 'ACTIVE', processes: [{ id: 5, kind: 'INITIAL', status: 'ACTIVE' }] },
-                emergencyContacts: [],
-            },
-        });
+        jest.mocked(renewalOffer).mockResolvedValueOnce({ openable, notOpenNotice: null });
+        activeHousehold(lead);
 
         const state = await getIntakeState(1);
 
+        expect(renewalOffer).toHaveBeenCalledWith(3, 7);
         expect(state.mayOpenRenewal).toBe(offered);
+        expect(state.renewalNotOpenNotice).toBeNull();
+    });
+
+    it("an ACTIVE lapsed household whose renewal can't open yet carries the notice", async () => {
+        jest.mocked(renewalOffer).mockResolvedValueOnce({ openable: false, notOpenNotice: "Renewal for 2026-2027 isn't open yet. Please contact the board." });
+        activeHousehold(true);
+
+        const state = await getIntakeState(1);
+
+        expect(state.mayOpenRenewal).toBe(false);
+        expect(state.renewalNotOpenNotice).toBe("Renewal for 2026-2027 isn't open yet. Please contact the board.");
+    });
+
+    it.each([
+        ['past its valid-through date', new Date('2000-01-01'), true],
+        ['still covered', new Date('2999-01-01'), false],
+        ['with no valid-through date', null, false],
+    ])('an ACTIVE household %s: membershipLapsed follows its coverage date', async (_when, validThrough, expected) => {
+        jest.mocked(membershipValidThrough).mockResolvedValueOnce(validThrough);
+        activeHousehold(true);
+
+        const state = await getIntakeState(1);
+
+        expect(membershipValidThrough).toHaveBeenCalledWith(7);
+        expect(state.membershipLapsed).toBe(expected);
+    });
+
+    it('a household that is not ACTIVE is never read as lapsed', async () => {
+        prisma.person.findUnique.mockResolvedValue({ id: 1, householdId: null, household: null });
+
+        const state = await getIntakeState(1);
+
+        expect(state.membershipLapsed).toBe(false);
+        expect(membershipValidThrough).not.toHaveBeenCalled();
+    });
+
+    const pendingPayment = (lead: boolean) => prisma.person.findUnique.mockResolvedValue({
+        id: 1,
+        householdId: 7,
+        household: {
+            name: 'H', line1: null, line2: null, city: null, state: null, postalCode: null,
+            householdMembers: [
+                { id: 1, name: 'P', email: null, dateOfBirth: null, allergies: null, isHouseholdLead: lead },
+                { id: 2, name: 'Q', email: null, dateOfBirth: null, allergies: null, isHouseholdLead: true },
+            ],
+            orgMembership: { id: 3, householdId: 7, status: 'NONE', processes: [{ id: 5, kind: 'INITIAL', status: 'PENDING_PAYMENT', isPaymentPlanRequested: true }] },
+            emergencyContacts: [],
+        },
+    });
+
+    it("a lead sees whether the household asked for a scholarship or payment plan", async () => {
+        pendingPayment(true);
+
+        const state = await getIntakeState(1);
+
+        expect(state.process).toEqual({ householdId: 7, id: 5, kind: 'INITIAL', status: 'PENDING_PAYMENT', isPaymentPlanRequested: true });
+    });
+
+    it("a non-lead gets the process without the scholarship or payment-plan request", async () => {
+        pendingPayment(false);
+
+        const state = await getIntakeState(1);
+
+        expect(state.process).toEqual({ householdId: 7, id: 5, kind: 'INITIAL', status: 'PENDING_PAYMENT' });
+        expect(state.process).not.toHaveProperty('isPaymentPlanRequested');
     });
 
     it('every process ACTIVE → process is null, no external lookup', async () => {
@@ -727,7 +828,7 @@ describe('saveIntake', () => {
         });
     });
 
-    it('secondary parent already a household member → update + addLeadOrRecord', async () => {
+    it('secondary parent already a household member → update + addHouseholdLead', async () => {
         await saveIntake(1, { secondaryParent: { id: 4, name: 'Existing Parent' } });
 
         expect(prisma.person.update).toHaveBeenCalledWith({
@@ -737,7 +838,7 @@ describe('saveIntake', () => {
         expect(addHouseholdLead).toHaveBeenCalledWith(tx, 7, 4);
     });
 
-    it('secondary parent is new → create + addLeadOrRecord', async () => {
+    it('secondary parent is new → create + addHouseholdLead', async () => {
         prisma.person.create.mockResolvedValue({ id: 55 });
 
         await saveIntake(1, { secondaryParent: { name: 'New Parent', email: 'NEW@X.com' } });
@@ -801,50 +902,14 @@ describe('saveIntake', () => {
         ]);
     });
 
-    it('a sysadmin who does not lead the household cannot promote a guardian through intake', async () => {
-        const refusal = { actorId: 1, affectedEntityId: 4, newData: {} };
-        jest.mocked(findSelfGrantRefusal).mockResolvedValueOnce(refusal);
+    it('refuses a sysadmin who does not lead the household, saving nothing', async () => {
         prisma.person.findUnique.mockResolvedValueOnce({ ...baseUser, isHouseholdLead: false, isSysadmin: true });
 
-        const result = await saveIntake(1, { secondaryParent: { id: 4, name: 'Existing Parent' } });
+        await expect(saveIntake(1, { secondaryParent: { id: 4, name: 'Existing Parent' }, children: [{ id: 4, dob: '2015-01-01' }] }))
+            .rejects.toMatchObject({ code: 'not_lead' });
 
-        expect(findSelfGrantRefusal).toHaveBeenCalledWith(tx, 1, { personId: 4, householdId: 7 }, { table: 'Person', attempted: { isHouseholdLead: true } });
-        expect(recordSelfGrantRefusal).toHaveBeenCalledWith(prisma, refusal);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
         expect(addHouseholdLead).not.toHaveBeenCalled();
-        expect(result.rejections).toEqual([{ section: 'secondaryParent', code: 'not_lead', message: expect.stringContaining('only a lead') }]);
-    });
-
-    describe('ages when the caller does not lead the household', () => {
-        const ledByAnother = {
-            ...baseUser,
-            isHouseholdLead: false,
-            isSysadmin: true,
-            household: { ...baseUser.household, householdMembers: [{ id: 2, isHouseholdLead: true }, { id: 4, isHouseholdLead: false, dateOfBirth: null, isDeclaredAdult: false }] },
-        };
-
-        it.each([
-            ['an existing child\'s date of birth', { children: [{ id: 4, dob: '2015-01-01' }] }, 'children'],
-            ['a new child\'s date of birth', { children: [{ name: 'New Kid', dob: '2015-01-01' }] }, 'children'],
-            ['their own over-25 declaration', { primaryParent: { dob: '', over25: true } }, 'primaryParent'],
-        ])('refuses %s, saving nothing', async (_label, input, field) => {
-            prisma.person.findUnique.mockResolvedValueOnce(ledByAnother);
-            await expect(saveIntake(1, input)).rejects.toMatchObject({ code: 'age_lead_only', fields: [field] });
-        });
-
-        it('saves other fields while an unchanged age is resent', async () => {
-            prisma.person.findUnique.mockResolvedValueOnce(ledByAnother);
-            await saveIntake(1, { children: [{ id: 4, name: 'Kid', dob: '' }] });
-            expect(mockPerson.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 4 } }));
-        });
-
-        it('lets a sysadmin set ages in a household with no lead', async () => {
-            prisma.person.findUnique.mockResolvedValueOnce({
-                ...ledByAnother,
-                household: { ...baseUser.household, householdMembers: [{ id: 4, isHouseholdLead: false, dateOfBirth: null, isDeclaredAdult: false }] },
-            });
-            await saveIntake(1, { children: [{ id: 4, dob: '2015-01-01' }] });
-            expect(mockPerson.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 4 } }));
-        });
     });
 
     it('a lead promotion in a DENIED household is a rejection raised to the board', async () => {
@@ -856,17 +921,6 @@ describe('saveIntake', () => {
             { section: 'secondaryParent', code: 'household_denied', message: expect.stringContaining('denied membership') },
         ]);
         expect(raiseDeniedHouseholdActivity).toHaveBeenCalledWith(expect.objectContaining({ householdId: 7, personId: 4 }));
-    });
-
-    it('a refused new second parent is recorded against the household, not the minted id', async () => {
-        jest.mocked(findSelfGrantRefusal).mockResolvedValueOnce({ actorId: 1, affectedEntityId: 7, newData: {} });
-        prisma.person.create.mockResolvedValue({ id: 55 });
-        prisma.person.findUnique.mockResolvedValueOnce({ ...baseUser, isHouseholdLead: false, isSysadmin: true });
-
-        await saveIntake(1, { secondaryParent: { name: 'New Parent' } });
-
-        expect(findSelfGrantRefusal).toHaveBeenCalledWith(tx, 1, { householdId: 7 }, { table: 'Person', attempted: { isHouseholdLead: true } });
-        expect(addHouseholdLead).not.toHaveBeenCalled();
     });
 
     it('a youth second parent is a rejection, kept as a household member', async () => {
@@ -914,26 +968,8 @@ describe('saveIntake', () => {
         expect(raiseDeniedHouseholdActivity).not.toHaveBeenCalled();
     });
 
-    it('a rollback still records a self-grant refusal', async () => {
-        const refusal = { actorId: 1, affectedEntityId: 4, newData: {} };
-        jest.mocked(findSelfGrantRefusal).mockResolvedValueOnce(refusal);
-        prisma.person.findUnique.mockResolvedValueOnce({ ...baseUser, isHouseholdLead: false, isSysadmin: true });
-        prisma.person.update.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('write failed'));
-
-        await expect(saveIntake(1, { secondaryParent: { id: 4, name: 'Parent' }, children: [{ id: 4, name: 'Child' }] })).rejects.toThrow('write failed');
-
-        expect(recordSelfGrantRefusal).toHaveBeenCalledWith(prisma, refusal);
-    });
-
     describe('a failure after the outcome is settled', () => {
         const dbDown = new Error('database unavailable');
-        const refusal = { actorId: 1, affectedEntityId: 4, newData: {} };
-        const refusedSysadmin = () => {
-            jest.mocked(findSelfGrantRefusal).mockResolvedValueOnce(refusal);
-            prisma.person.findUnique.mockResolvedValueOnce({ ...baseUser, isHouseholdLead: false, isSysadmin: true });
-            jest.mocked(recordSelfGrantRefusal).mockRejectedValueOnce(dbDown);
-        };
-
         it('a failed denied raise still reports the committed save and refreshes the cache', async () => {
             addHouseholdLead.mockRejectedValue(new HouseholdLeadDeniedError(7, 4));
             raiseDeniedHouseholdActivity.mockRejectedValueOnce(dbDown);
@@ -945,29 +981,6 @@ describe('saveIntake', () => {
             const ref = expect.objectContaining({ householdId: 7, personId: 4 });
             expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('denied household raise'), ref, dbDown);
             expect(logBackendError).toHaveBeenCalledWith(dbDown, 'saveIntake denied household raise', ref);
-        });
-
-        it('a failed refusal write still reports the committed save', async () => {
-            refusedSysadmin();
-
-            const result = await saveIntake(1, { secondaryParent: { id: 4, name: 'Parent' } });
-
-            expect(result.rejections).toEqual([expect.objectContaining({ code: 'not_lead' })]);
-            expect(invalidateAttendanceCache).toHaveBeenCalled();
-            expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('self-grant refusal'), refusal, dbDown);
-            expect(logBackendError).toHaveBeenCalledWith(dbDown, 'saveIntake self-grant refusal', refusal);
-        });
-
-        it('a failed refusal write leaves the rollback reporting its own error', async () => {
-            refusedSysadmin();
-            prisma.person.create.mockRejectedValueOnce(
-                new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: '7.8.0', meta: { target: ['email'] } }),
-            );
-
-            await expect(saveIntake(1, { secondaryParent: { id: 4, name: 'Parent' }, children: [{ name: 'Kid', email: 'kid@example.com' }] }))
-                .rejects.toMatchObject({ code: 'email_in_use' });
-
-            expect(logBackendError).toHaveBeenCalledWith(dbDown, 'saveIntake self-grant refusal', refusal);
         });
 
         it('a failed state read returns a null state, not an error', async () => {

@@ -32,7 +32,7 @@ const HOUSEHOLD = 10;
 
 const promote = () => POST(new Request("http://localhost/api/household/lead", {
     method: "POST",
-    body: JSON.stringify({ participantId: OTHER }),
+    body: JSON.stringify({ personId: OTHER }),
 }) as unknown as NextRequest);
 
 beforeEach(() => {

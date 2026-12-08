@@ -7,7 +7,7 @@ import { errorMessage, HttpError, LoadError, showError, showSuccess } from '@che
 import { api, useLoad } from '@/lib/api';
 import { DataTable, type DataTableColumn } from '@/components/admin/DataTable';
 import { useRequireRole } from '@/hooks/useRequireRole';
-import { FINANCE_TOOL_ROLES } from '@/lib/nav/sections/revenueOps';
+import { PAYMENT_PLAN_ROLES } from '@/lib/nav/sections/revenueOps';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { sharesHousehold } from '@/lib/conflictOfInterest';
@@ -19,6 +19,8 @@ import { PageLoader } from "@/components/ui/PageLoader";
 // (same endpoint, ?queue=holds). The safe resolution is "Confirm manual hold":
 // the board member removes the seat in Shopify BY HAND, then confirms here, which
 // records the hold and hands the row back to the normal approve/deny flow.
+// Finance decides the request itself, so only finance sees the approve/deny
+// buttons and only the Board sees the manual-hold one.
 type HoldFailedRow = {
   programId: number;
   personId: number;
@@ -27,11 +29,13 @@ type HoldFailedRow = {
   program: { id: number; name: string };
 };
 
-type Target = { programId: number; participantId: number } | null;
+type Target = { programId: number; personId: number } | null;
 
 export default function ShopifyHoldsPage() {
   const { formatDateTime } = useOrgTime();
-  const { user: me, ready, loading: authLoading } = useRequireRole(FINANCE_TOOL_ROLES);
+  const { user: me, ready, loading: authLoading } = useRequireRole(PAYMENT_PLAN_ROLES);
+  const decides = me?.isFinance === true;
+  const holds = me?.isBoardMember === true;
   // Conflict of interest mirrors the scholarship queue: no actor may approve/deny
   // their OWN household's request (server enforces; this is UX). It does NOT gate
   // the manual-hold action — that confers no benefit.
@@ -50,17 +54,17 @@ export default function ShopifyHoldsPage() {
   const [target, setTarget] = useState<Target>(null);
   // The row whose write is in flight; its buttons stay disabled so a second click can't send again.
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const rowKey = (programId: number, participantId: number) => `${programId}-${participantId}`;
+  const rowKey = (programId: number, personId: number) => `${programId}-${personId}`;
 
   // One POST helper for all three actions; each moves the row out of this queue
   // (manual-hold → scholarship queue; approve → ACTIVE; deny → denied).
   const post = async (url: string, successMsg: string) => {
     if (!target) return;
-    const { programId, participantId } = target;
+    const { programId, personId } = target;
     setTarget(null);
-    setBusyKey(rowKey(programId, participantId));
+    setBusyKey(rowKey(programId, personId));
     try {
-      await api(url, { method: 'POST', body: JSON.stringify({ programId, participantId }) });
+      await api(url, { method: 'POST', body: JSON.stringify({ programId, personId }) });
       await reload();
       notifyNavRefresh();
       showSuccess(successMsg);
@@ -73,7 +77,7 @@ export default function ShopifyHoldsPage() {
   };
 
   const openFor = (row: HoldFailedRow, which: 'hold' | 'approve' | 'deny') => {
-    setTarget({ programId: row.programId, participantId: row.personId });
+    setTarget({ programId: row.programId, personId: row.personId });
     ({ hold: openHold, approve: openApprove, deny: openDeny })[which]();
   };
 
@@ -106,25 +110,31 @@ export default function ShopifyHoldsPage() {
       align: 'right',
       render: (r) => (
         <Group justify="flex-end" gap="xs" wrap="nowrap">
-          <Button
-            size="xs" fz={15} color="red" variant="subtle"
-            disabled={ownHousehold(r) || busyKey === rowKey(r.programId, r.personId)}
-            title={ownHousehold(r) ? "You can't deny your own household's plan — someone outside your household must." : undefined}
-            onClick={() => openFor(r, 'deny')}
-          >
-            Deny request without holding a seat
-          </Button>
-          <Button
-            size="xs" fz={15} color="red" variant="subtle"
-            disabled={ownHousehold(r) || busyKey === rowKey(r.programId, r.personId)}
-            title={ownHousehold(r) ? "You can't approve your own household's plan — someone outside your household must." : undefined}
-            onClick={() => openFor(r, 'approve')}
-          >
-            Approve request without holding a seat
-          </Button>
-          <Button size="xs" fz={15} color="blue" disabled={busyKey === rowKey(r.programId, r.personId)} onClick={() => openFor(r, 'hold')}>
-            Confirm manual hold
-          </Button>
+          {decides && (
+            <>
+              <Button
+                size="xs" fz={15} color="red" variant="subtle"
+                disabled={ownHousehold(r) || busyKey === rowKey(r.programId, r.personId)}
+                title={ownHousehold(r) ? "You can't deny your own household's plan — someone outside your household must." : undefined}
+                onClick={() => openFor(r, 'deny')}
+              >
+                Deny request without holding a seat
+              </Button>
+              <Button
+                size="xs" fz={15} color="red" variant="subtle"
+                disabled={ownHousehold(r) || busyKey === rowKey(r.programId, r.personId)}
+                title={ownHousehold(r) ? "You can't approve your own household's plan — someone outside your household must." : undefined}
+                onClick={() => openFor(r, 'approve')}
+              >
+                Approve request without holding a seat
+              </Button>
+            </>
+          )}
+          {holds && (
+            <Button size="xs" fz={15} color="blue" disabled={busyKey === rowKey(r.programId, r.personId)} onClick={() => openFor(r, 'hold')}>
+              Confirm manual hold
+            </Button>
+          )}
         </Group>
       ),
     },
@@ -136,8 +146,14 @@ export default function ShopifyHoldsPage() {
         These scholarship / payment-plan requests were recorded, but the automatic Shopify
         seat reservation failed — <strong>no seat has been removed from Shopify yet</strong>.
         The applicant has done everything required; it is the board&apos;s job to finish placing
-        the hold. Remove the seat in Shopify by hand, then use <strong>Confirm manual hold</strong>.
+        the hold.{' '}
+        {holds
+          ? <>Remove the seat in Shopify by hand, then use <strong>Confirm manual hold</strong>.</>
+          : <>A Board member removes the seat in Shopify by hand, then confirms the manual hold here.</>}
       </Text>
+      {!decides && (
+        <Text size="sm" c="dimmed">Finance decides whether to approve or deny a request.</Text>
+      )}
 
       {loadError ? <LoadError what="the reconciliation queue" message={loadError} onRetry={reload} /> : !data ? <PageLoader /> : (
         <DataTable
@@ -183,9 +199,14 @@ export default function ShopifyHoldsPage() {
           taken out of Shopify — the program can then oversell.
         </Alert>
         <Text mb="lg">
-          The correct fix is <strong>Confirm manual hold</strong> on this Shopify Hold Reconciliation
-          queue first (remove the seat in Shopify, then record it), which returns the request to the
-          normal approval flow. Do this only if you deliberately intend to comp this seat.
+          {holds
+            ? <>The correct fix is <strong>Confirm manual hold</strong> on this Shopify Hold Reconciliation
+              queue first (remove the seat in Shopify, then record it), which returns the request to the
+              normal approval flow.</>
+            : <>The correct fix is for the Board to confirm a manual hold on this Shopify Hold Reconciliation
+              queue first (remove the seat in Shopify, then record it), which returns the request to the
+              normal approval flow.</>}{' '}
+          Do this only if you deliberately intend to comp this seat.
         </Text>
         <Group justify="flex-end">
           <Button variant="default" onClick={closeApprove}>Go back</Button>
@@ -208,9 +229,12 @@ export default function ShopifyHoldsPage() {
           paying normally.
         </Alert>
         <Text mb="lg">
-          Prefer <strong>Confirm manual hold</strong> on this Shopify Hold Reconciliation queue so the
-          request can be judged on the normal payment-plan queue. Do this only if you intend to deny
-          the request outright.
+          {holds
+            ? <>Prefer <strong>Confirm manual hold</strong> on this Shopify Hold Reconciliation queue so the
+              request can be judged on the normal payment-plan queue.</>
+            : <>Prefer asking the Board to confirm a manual hold on this Shopify Hold Reconciliation queue so
+              the request can be judged on the normal payment-plan queue.</>}{' '}
+          Do this only if you intend to deny the request outright.
         </Text>
         <Group justify="flex-end">
           <Button variant="default" onClick={closeDeny}>Go back</Button>

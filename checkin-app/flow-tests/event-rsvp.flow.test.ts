@@ -67,7 +67,7 @@ describe("flow: RSVP to a program session", () => {
         expect(await roster()).toEqual([]);
 
         // Yes for one youth: the family's list and the lead's roster both show it.
-        const yes = await rsvp(family, { status: "ATTENDING", participantId: youthId });
+        const yes = await rsvp(family, { status: "ATTENDING", personId: youthId });
         expect(yes.status).toBe(200);
         expect(yes.json.rsvp).toMatchObject({ personId: youthId, status: "ATTENDING" });
         expect(await answerFor(youthId)).toBe("ATTENDING");
@@ -75,19 +75,19 @@ describe("flow: RSVP to a program session", () => {
         expect(await roster()).toEqual([expect.objectContaining({ personId: youthId, status: "ATTENDING" })]);
 
         // Changed to No: the same row updates rather than a second one appearing.
-        const no = await rsvp(family, { status: "NOT_ATTENDING", participantId: youthId });
+        const no = await rsvp(family, { status: "NOT_ATTENDING", personId: youthId });
         expect(no.status).toBe(200);
         expect(await answerFor(youthId)).toBe("NOT_ATTENDING");
         expect(await roster()).toEqual([expect.objectContaining({ personId: youthId, status: "NOT_ATTENDING" })]);
 
         // An unknown answer is refused.
-        expect((await rsvp(family, { status: "PERHAPS", participantId: youthId })).status).toBe(400);
+        expect((await rsvp(family, { status: "PERHAPS", personId: youthId })).status).toBe(400);
 
         // A household with no one in the program: not on their list, no RSVP for themself or
         // for another household's youth, and no roster.
         expect(await mine(outsider)).toEqual([]);
         expect((await rsvp(outsider, { status: "ATTENDING" })).status).toBe(403);
-        expect((await rsvp(outsider, { status: "ATTENDING", participantId: otherYouthId })).status).toBe(403);
+        expect((await rsvp(outsider, { status: "ATTENDING", personId: otherYouthId })).status).toBe(403);
         expect((await api(outsider, `/api/events/${eventId}`)).status).toBe(404);
 
         // The roster is staff-only: the family is refused it too.

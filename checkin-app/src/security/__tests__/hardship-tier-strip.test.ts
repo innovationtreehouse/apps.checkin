@@ -63,11 +63,15 @@ const HARDSHIP_FIELDS = {
 const HARDSHIP_ROLES: ReadonlySet<Role> = new Set<Role>(['isBoardMember', 'isFinance']);
 // A family reading its own rows is not staff.
 const OWN_SCOPES: ReadonlySet<string> = new Set(['their_own', 'led_households']);
+// A household lead reading their own household's rows is not staff either.
+const isLeadOwnHousehold = (role: Role, token: Token) => role === 'householdLead' && token.startsWith('their_households:');
 
 const PROGRAM_PAGE = 'GET /api/programs/[id]';
 const PAYMENT_PLANS = 'GET /api/finance-ops/payment-plans';
 const MEMBERSHIP_PAYMENT_PLANS = 'GET /api/finance-ops/membership-payment-plans';
 const MY_PROGRAMS = 'GET /api/programs/mine';
+const HOUSEHOLD_INTAKE = 'GET /api/household/intake';
+const MEMBERSHIP_PAGE = 'GET /api/membership';
 
 const participantRow = {
     programId: 7,
@@ -108,6 +112,7 @@ describe('hardship tier: which fields carry it', () => {
             ProgramPaymentPlanDecision: [...HARDSHIP_FIELDS.ProgramPaymentPlanDecision].sort(),
             MembershipPaymentPlanDecision: [...HARDSHIP_FIELDS.MembershipPaymentPlanDecision].sort(),
             MyProgramEnrollment: ['isPaymentPlanRequested'],
+            IntakeProcess: ['isPaymentPlanRequested'],
         });
     });
 
@@ -130,13 +135,13 @@ describe('hardship tier: no staff view but the Board and finance holds it', () =
         const offenders = views.flatMap(([endpoint, role, tokens]) =>
             tokens
                 .filter((t) => t.endsWith(':hardship'))
-                .filter((t) => !HARDSHIP_ROLES.has(role) && !OWN_SCOPES.has(t.split(':')[0]))
+                .filter((t) => !HARDSHIP_ROLES.has(role) && !OWN_SCOPES.has(t.split(':')[0]) && !isLeadOwnHousehold(role, t))
                 .map((t) => `${endpoint} ${role} ${t}`),
         );
         expect(offenders).toEqual([]);
     });
 
-    it("the finance queues and the family's own enrollments are the routes that grant it", () => {
+    it("the finance queues, the family's own enrollments and the lead's own application are the routes that grant it", () => {
         const granting = new Set(
             views.filter(([, , tokens]) => tokens.some((t) => t.endsWith(':hardship'))).map(([endpoint]) => endpoint),
         );
@@ -146,6 +151,8 @@ describe('hardship tier: no staff view but the Board and finance holds it', () =
             PAYMENT_PLANS,
             `${PAYMENT_PLANS}/past`,
             MY_PROGRAMS,
+            HOUSEHOLD_INTAKE,
+            MEMBERSHIP_PAGE,
         ].sort());
     });
 });
@@ -253,6 +260,23 @@ describe('hardship tier: the family keeps its own view', () => {
         expect(own.isPaymentPlanRequested).toBe(true);
         const other = stripValue('MyProgramEnrollment', { programId: 7, personId: 502, isPaymentPlanRequested: true }, tokens, lead) as Record<string, unknown>;
         expect(other).not.toHaveProperty('isPaymentPlanRequested');
+    });
+
+    it.each([HOUSEHOLD_INTAKE, MEMBERSHIP_PAGE])(
+        "%s gives a household lead the request on their own household's application and no other",
+        (endpoint) => {
+            const tokens = tokensFor(endpoint, 'householdLead');
+            expect(tokens.filter((t) => t.endsWith(':hardship'))).toEqual(['their_households:hardship']);
+            const lead = ctx({ selfId: 501, householdId: 3 });
+            const own = stripValue('IntakeProcess', { householdId: 3, id: 12, isPaymentPlanRequested: true }, tokens, lead) as Record<string, unknown>;
+            expect(own.isPaymentPlanRequested).toBe(true);
+            const other = stripValue('IntakeProcess', { householdId: 4, id: 13, isPaymentPlanRequested: true }, tokens, lead) as Record<string, unknown>;
+            expect(other).not.toHaveProperty('isPaymentPlanRequested');
+        },
+    );
+
+    it.each([HOUSEHOLD_INTAKE, MEMBERSHIP_PAGE])('%s gives any other session no hardship grant', (endpoint) => {
+        expect(tokensFor(endpoint, 'authenticated').some((t) => t.endsWith(':hardship'))).toBe(false);
     });
 
     it('any other session gets no hardship grant on its enrollments', () => {

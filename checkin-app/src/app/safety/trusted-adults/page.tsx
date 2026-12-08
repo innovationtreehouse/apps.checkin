@@ -6,7 +6,6 @@ import { errorMessage, HttpError, LoadError, showError, showSuccess } from "@che
 import { api, useLoad } from "@/lib/api";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { TRUSTED_ADULTS_ROLES } from "@/lib/nav/sections/safety";
-import type { HouseholdContact } from "@/lib/trusted-adult/conflict";
 import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { NotePromptModal } from "./NotePromptModal";
 import { TrustedAdultCard } from "./TrustedAdultCard";
@@ -16,10 +15,12 @@ export default function AdminTrustedAdultsPage() {
     const { ready, loading: authLoading, user } = useRequireRole(TRUSTED_ADULTS_ROLES);
     const { data, error, reload } = useLoad<{ trustedAdults: TrustedAdult[] }>(ready ? "/api/safety/trusted-adults" : null);
     const items = (!error && data?.trustedAdults) || [];
-    // The viewer's own household contacts, for the conflict rule's email/phone match.
-    const own = useLoad<{ household: { householdMembers: HouseholdContact[] } | null }>(ready ? "/api/household" : null);
-    const ownContacts = own.data?.household?.householdMembers ?? [];
-    const ownContactsFailed = own.error != null;
+    // The server's conflict check against the viewer's own household, per link.
+    const checked = useLoad<{ conflicts: { trustedAdultId: number; conflict: boolean }[] }>(ready ? "/api/safety/trusted-adults/conflicts" : null);
+    const conflictById = new Map((checked.data?.conflicts ?? []).map((c) => [c.trustedAdultId, c.conflict]));
+    const conflictCheckFailed = checked.error != null;
+    // A link that joined the queue since the last check needs a fresh one, so both reload together.
+    const reloadQueue = async () => { await Promise.all([reload(), checked.reload()]); };
     const [busyId, setBusyId] = useState<number | null>(null);
     const [shared, setShared] = useState<Record<number, string>>({});
     // When a prior board note exists, force the board to pick "reuse" or "write new"
@@ -42,7 +43,7 @@ export default function AdminTrustedAdultsPage() {
             title: ta?.household?.name || `Household ${ta?.household?.id ?? ""}`.trim(),
         });
         // A 409 means the review moved on under the board; re-read so the card shows where it is now.
-        if (e instanceof HttpError && e.status === 409) await reload();
+        if (e instanceof HttpError && e.status === 409) await reloadQueue();
     };
 
     const decide = async (reviewId: number, decision: string, extra?: Record<string, unknown>) => {
@@ -53,7 +54,7 @@ export default function AdminTrustedAdultsPage() {
                 body: JSON.stringify({ reviewId, decision, ...extra }),
             });
             showSuccess(`Recorded: ${label(body.status)}.`);
-            await reload();
+            await reloadQueue();
             notifyNavRefresh();
         } catch (e) {
             await failed(reviewId, e);
@@ -70,7 +71,7 @@ export default function AdminTrustedAdultsPage() {
                 body: JSON.stringify({ reviewId, action, ...extra }),
             });
             // The re-read card shows the new status, so an override shows no success message.
-            await reload();
+            await reloadQueue();
             notifyNavRefresh();
         } catch (e) {
             await failed(reviewId, e);
@@ -109,8 +110,8 @@ export default function AdminTrustedAdultsPage() {
                     key={ta.id}
                     ta={ta}
                     user={user}
-                    ownContacts={ownContacts}
-                    ownContactsFailed={ownContactsFailed}
+                    serverConflict={conflictById.get(ta.id)}
+                    conflictCheckFailed={conflictCheckFailed}
                     busyId={busyId}
                     shared={shared}
                     setShared={setShared}

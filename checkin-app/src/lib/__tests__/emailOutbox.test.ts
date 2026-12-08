@@ -1,0 +1,549 @@
+/** @jest-environment node */
+import type { Delivery } from "@/lib/emailTransport";
+
+type OutboxRow = {
+    id: number;
+    templateKey: string;
+    recipient: string;
+    list: string | null;
+    subject: string;
+    html: string;
+    headers: Record<string, string> | null;
+    about: string;
+    idempotencyKey: string;
+    status: string;
+    attempts: number;
+    claimedAt: Date | null;
+    firstFailedAt: Date | null;
+    failureReason: string | null;
+    providerMessageId: string | null;
+    sentAt: Date | null;
+    dismissedAt: Date | null;
+    createdAt: Date;
+};
+
+type Where = Record<string, unknown>;
+
+const isDate = (v: unknown): v is Date => v instanceof Date;
+const same = (a: unknown, b: unknown): boolean => (isDate(a) && isDate(b) ? a.getTime() === b.getTime() : a === b);
+
+function matches(row: OutboxRow, where: Where): boolean {
+    return Object.entries(where).every(([key, cond]) => {
+        if (key === "AND") return (cond as Where[]).every((w) => matches(row, w));
+        if (key === "OR") return (cond as Where[]).some((w) => matches(row, w));
+        const value = row[key as keyof OutboxRow];
+        if (cond !== null && typeof cond === "object" && !isDate(cond)) {
+            const c = cond as { in?: unknown[]; lt?: Date };
+            if (c.in) return c.in.some((x) => same(x, value));
+            if (c.lt) return isDate(value) && value.getTime() < c.lt.getTime();
+        }
+        return same(value, cond);
+    });
+}
+
+function apply(row: OutboxRow, data: Record<string, unknown>): void {
+    for (const [key, v] of Object.entries(data)) {
+        const target = row as unknown as Record<string, unknown>;
+        target[key] = v !== null && typeof v === "object" && "increment" in v ? (target[key] as number) + (v as { increment: number }).increment : v;
+    }
+}
+
+let rows: OutboxRow[] = [];
+let nextId = 1;
+let boardAddress: string | null = "board@example.org";
+
+const outbox = {
+    create: jest.fn(async ({ data }: { data: Partial<OutboxRow> }) => {
+        const row: OutboxRow = {
+            id: nextId++, list: null, status: "PENDING", attempts: 0, claimedAt: null, firstFailedAt: null, failureReason: null,
+            providerMessageId: null, sentAt: null, dismissedAt: null, createdAt: new Date(), templateKey: "", recipient: "", subject: "",
+            html: "", headers: null, about: "", idempotencyKey: "", ...data,
+        };
+        rows.push(row);
+        return { id: row.id };
+    }),
+    createMany: jest.fn(async ({ data, skipDuplicates }: { data: Partial<OutboxRow>[]; skipDuplicates?: boolean }) => {
+        let count = 0;
+        for (const d of data) {
+            if (skipDuplicates && rows.some((r) => r.idempotencyKey === d.idempotencyKey)) continue;
+            await outbox.create({ data: d });
+            count++;
+        }
+        return { count };
+    }),
+    update: jest.fn(async ({ where, data }: { where: Where; data: Record<string, unknown> }) => {
+        const row = rows.find((r) => matches(r, where));
+        if (!row) throw new Error("not found");
+        apply(row, data);
+        return row;
+    }),
+    updateMany: jest.fn(async ({ where, data }: { where: Where; data: Record<string, unknown> }) => {
+        const hit = rows.filter((r) => matches(r, where));
+        hit.forEach((r) => apply(r, data));
+        return { count: hit.length };
+    }),
+    deleteMany: jest.fn(async ({ where }: { where: Where }) => {
+        const before = rows.length;
+        rows = rows.filter((r) => !matches(r, where));
+        return { count: before - rows.length };
+    }),
+    findMany: jest.fn(async ({ where }: { where: Where }) => rows.filter((r) => matches(r, where)).map((r) => ({ ...r }))),
+    findFirst: jest.fn(async ({ where }: { where: Where }) => {
+        const row = rows.find((r) => matches(r, where));
+        return row ? { ...row } : null;
+    }),
+    findUniqueOrThrow: jest.fn(async ({ where }: { where: Where }) => {
+        const row = rows.find((r) => matches(r, where));
+        if (!row) throw new Error("not found");
+        return { ...row };
+    }),
+};
+
+const mockPrisma = {
+    emailOutbox: outbox,
+    emailTemplate: { findUnique: jest.fn(async () => null) },
+    boardSettings: { findUnique: jest.fn(async () => ({ boardEmailAddress: boardAddress, financeAlertEmailAddress: "finance@example.org" })) },
+    person: { findMany: jest.fn(async () => [{ email: "lead@example.org" }, { email: "LEAD@example.org" }, { email: "other@example.org" }]) },
+    household: { findUnique: jest.fn(async () => ({ name: "Smith" })) },
+};
+
+jest.mock("@/lib/prisma", () => ({
+    __esModule: true,
+    get default() {
+        return mockPrisma;
+    },
+}));
+
+const mockDeliver = jest.fn<Promise<Delivery>, [string, string, string, { idempotencyKey?: string; logFailures?: boolean }]>();
+jest.mock("@/lib/emailTransport", () => ({
+    deliverEmail: (...args: [string, string, string, { idempotencyKey?: string; logFailures?: boolean }]) => mockDeliver(...args),
+}));
+
+const mockLoggerError = jest.fn();
+jest.mock("@/lib/logger", () => ({
+    logger: { error: (...a: unknown[]) => mockLoggerError(...a), info: jest.fn(), warn: jest.fn() },
+    logBackendError: jest.fn(),
+}));
+
+import {
+    deliverOutbox,
+    dismissOutboxEmail,
+    emailListDecision,
+    enqueueKeyed,
+    enqueueTemplated,
+    enqueueToEach,
+    enqueueToHouseholdLeads,
+    enqueueToList,
+    FAILED_STEP,
+    outboxStatesByKey,
+    outboxStuckItems,
+    postKeyed,
+    postToList,
+    retryOutboxEmail,
+    sweepEmailOutbox,
+    UNCONFIRMED_STEP,
+    withdrawOutbox,
+} from "@/lib/emailOutbox";
+import type { TxClient } from "@/lib/db-client";
+import type { SealedClient } from "@/lib/lifecycle/sealed";
+
+const db = mockPrisma as unknown as SealedClient;
+const MIN = 60 * 1000;
+const ctx = { actionLink: "https://example.org/membership" };
+
+const enqueue = () => enqueueTemplated(db, "membership.paymentOpen", "lead@example.org", ctx, "Payment-open email to the Smith household leads");
+const row = (id: number) => rows.find((r) => r.id === id)!;
+
+beforeEach(() => {
+    rows = [];
+    nextId = 1;
+    boardAddress = "board@example.org";
+    mockDeliver.mockReset();
+    mockLoggerError.mockReset();
+});
+
+describe("enqueue and send", () => {
+    it("writes the rendered email pending, then sends it once under its idempotency key and records the answer", async () => {
+        const id = await enqueue();
+        const written = row(id);
+        expect(written).toMatchObject({ status: "PENDING", recipient: "lead@example.org", templateKey: "membership.paymentOpen", claimedAt: null });
+        expect(written.subject).toMatch(/pay your membership fee/);
+        expect(written.html).toContain("https://example.org/membership");
+        expect(written.idempotencyKey.length).toBeLessThanOrEqual(256);
+
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_1" });
+        await deliverOutbox([id]);
+        await deliverOutbox([id]);
+
+        expect(mockDeliver).toHaveBeenCalledTimes(1);
+        expect(mockDeliver).toHaveBeenCalledWith("lead@example.org", written.subject, written.html, { idempotencyKey: written.idempotencyKey, logFailures: false });
+        expect(row(id)).toMatchObject({ status: "SENT", providerMessageId: "re_1", attempts: 1, claimedAt: null });
+    });
+
+    it("records a failure with its reason and first failure time, and never sends it again on its own", async () => {
+        const id = await enqueue();
+        mockDeliver.mockResolvedValue({ outcome: "failed", reason: "Invalid `to` field" });
+        await deliverOutbox([id]);
+        expect(row(id)).toMatchObject({ status: "FAILED", failureReason: "Invalid `to` field", claimedAt: null });
+        expect(row(id).firstFailedAt).toBeInstanceOf(Date);
+
+        await deliverOutbox([id]);
+        await sweepEmailOutbox();
+        expect(mockDeliver).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves an email to an address the mail provider flagged as a stuck item with the reason, unsent", async () => {
+        const id = await enqueue();
+        const reason = "The mail provider reported this address as bounced or marked as spam";
+        mockDeliver.mockResolvedValue({ outcome: "undeliverable", reason });
+        await deliverOutbox([id]);
+
+        expect(row(id)).toMatchObject({ status: "FAILED", failureReason: reason, claimedAt: null });
+        const [item] = await outboxStuckItems();
+        expect(item).toMatchObject({ id: String(id), step: FAILED_STEP });
+        expect(item.detail).toContain(reason);
+        await expect(retryOutboxEmail({ id: String(id), step: FAILED_STEP })).rejects.toMatchObject({ status: 409 });
+    });
+
+    it("marks a send Resend says is still in flight (409 concurrent_idempotent_requests) unconfirmed", async () => {
+        const id = await enqueue();
+        mockDeliver.mockResolvedValue({ outcome: "in_flight" });
+        await deliverOutbox([id]);
+        expect(row(id).status).toBe("UNCONFIRMED");
+    });
+
+    it("logs a reused key with a different body (409 invalid_idempotent_request) as a bug and leaves the row failed", async () => {
+        const id = await enqueue();
+        mockDeliver.mockResolvedValue({ outcome: "body_mismatch", reason: "Same idempotency key used with a different request payload" });
+        await deliverOutbox([id]);
+        expect(row(id).status).toBe("FAILED");
+        expect(mockLoggerError).toHaveBeenCalledWith(expect.stringContaining("different body"));
+    });
+
+    it("writes one row per lead address, named for the household", async () => {
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: null });
+        await deliverOutbox(await enqueueToHouseholdLeads(db, 7, "membership.welcome", ctx));
+        expect(rows.map((r) => r.recipient)).toEqual(["lead@example.org", "other@example.org"]);
+        expect(rows[0].about).toBe("Welcome email to the Smith household leads");
+        expect(rows.every((r) => r.status === "SENT")).toBe(true);
+    });
+
+    it("withdraws a row no send has taken, and leaves one a send already claimed", async () => {
+        const unsent = await enqueue();
+        const claimed = await enqueue();
+        row(claimed).claimedAt = new Date();
+        await withdrawOutbox([unsent, claimed]);
+        expect(rows.map((r) => r.id)).toEqual([claimed]);
+    });
+
+    it("writes the row in the caller's transaction client", async () => {
+        const tx = mockPrisma as unknown as TxClient;
+        const id = await enqueueToList(tx, "board", "board.paidReject", { processId: "318", actionLink: "https://example.org" });
+        expect(row(id)).toMatchObject({ recipient: "board@example.org", list: "board", about: "Paid-application-blocked email to the Board address", status: "PENDING" });
+    });
+});
+
+describe("a library's hand-over", () => {
+    const handOver = () => postKeyed({
+        key: "receipt.mailRefused",
+        to: "pat@example.org",
+        ctx: { when: "October 27, 2026" },
+        about: "for the email received October 27, 2026",
+        idempotencyKey: "receipt-mail-m1.refusalSentAt",
+        headers: { "Auto-Submitted": "auto-replied" },
+        appendix: "big.pdf: it is over the 10 MB limit",
+    });
+
+    it("writes the email under the library's key, with its headers and fixed text, and sends it with them", async () => {
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_1" });
+        await handOver();
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+            idempotencyKey: "receipt-mail-m1.refusalSentAt",
+            about: "Mailed-receipt refusal email for the email received October 27, 2026",
+            headers: { "Auto-Submitted": "auto-replied" },
+            status: "SENT",
+        });
+        expect(rows[0].html).toContain("over the 10 MB limit");
+        expect(mockDeliver).toHaveBeenCalledWith("pat@example.org", rows[0].subject, rows[0].html, {
+            headers: { "Auto-Submitted": "auto-replied" },
+            idempotencyKey: "receipt-mail-m1.refusalSentAt",
+            logFailures: false,
+        });
+    });
+
+    it("writes and sends nothing more when the same key is handed over again", async () => {
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_1" });
+        await handOver();
+        await handOver();
+        expect(rows).toHaveLength(1);
+        expect(mockDeliver).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves a failed copy stuck when it is handed over again, for a person's Retry", async () => {
+        mockDeliver.mockResolvedValue({ outcome: "failed", reason: "rate limited" });
+        await handOver();
+        await handOver();
+        expect(mockDeliver).toHaveBeenCalledTimes(1);
+        expect(rows[0].status).toBe("FAILED");
+    });
+
+    it("sends a copy written by an earlier hand-over that no send took", async () => {
+        await outbox.create({ data: { idempotencyKey: "receipt-mail-m1.refusalSentAt", recipient: "pat@example.org", subject: "s", html: "h" } });
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_2" });
+        await handOver();
+        expect(rows).toHaveLength(1);
+        expect(mockDeliver).toHaveBeenCalledWith("pat@example.org", "s", "h", expect.anything());
+        expect(rows[0].status).toBe("SENT");
+    });
+});
+
+describe("an email under a key its caller fixes", () => {
+    const write = () => enqueueKeyed(mockPrisma as unknown as TxClient, {
+        key: "outreach.opening",
+        to: "lee@example.org",
+        ctx: { name: "Lee", deadline: "2027-08-01", actionLink: "https://example.org/membership" },
+        about: "to Lee",
+        idempotencyKey: "outreach-item-7",
+    });
+
+    it("writes it pending in the caller's client, named for its recipient, and keeps the row when written again", async () => {
+        const id = await write();
+        expect(row(id)).toMatchObject({ status: "PENDING", recipient: "lee@example.org", about: "Renewal-opening outreach email to Lee", idempotencyKey: "outreach-item-7" });
+        expect(await write()).toBe(id);
+        expect(rows).toHaveLength(1);
+        expect(mockDeliver).not.toHaveBeenCalled();
+    });
+
+    it("is never sent twice once retried from the Problems list, whatever writes or sends it again", async () => {
+        mockDeliver.mockResolvedValueOnce({ outcome: "failed", reason: "rate limited" });
+        const id = await write();
+        await deliverOutbox([id]);
+        expect(row(id).status).toBe("FAILED");
+
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_1" });
+        await retryOutboxEmail({ id: String(id), step: FAILED_STEP });
+        await deliverOutbox([await write()]);
+        await sweepEmailOutbox();
+
+        expect(mockDeliver.mock.calls.map(([to, , , opts]) => [to, opts.idempotencyKey])).toEqual([
+            ["lee@example.org", "outreach-item-7"],
+            ["lee@example.org", "outreach-item-7"],
+        ]);
+        expect(row(id).status).toBe("SENT");
+    });
+});
+
+describe("states by key", () => {
+    const at = (status: string, claimedAt: Date | null = null) => outbox.create({ data: { idempotencyKey: `k-${nextId}`, status, claimedAt } });
+
+    it("reads each row as sending, sent, stuck or dismissed, a claim with no answer for 15 minutes as stuck, and leaves out a key with no row", async () => {
+        const now = new Date();
+        await at("PENDING");
+        await at("PENDING", new Date(now.getTime() - 5 * MIN));
+        await at("PENDING", new Date(now.getTime() - 16 * MIN));
+        await at("SENT");
+        await at("FAILED");
+        await at("UNCONFIRMED");
+        await at("DISMISSED");
+        const states = await outboxStatesByKey(["k-1", "k-2", "k-3", "k-4", "k-5", "k-6", "k-7", "k-none"], now);
+        expect(Object.fromEntries(states)).toEqual({
+            "k-1": "sending", "k-2": "sending", "k-3": "stuck", "k-4": "sent", "k-5": "stuck", "k-6": "stuck", "k-7": "dismissed",
+        });
+    });
+
+    it("reads nothing for no keys", async () => {
+        outbox.findMany.mockClear();
+        expect((await outboxStatesByKey([])).size).toBe(0);
+        expect(outbox.findMany).not.toHaveBeenCalled();
+    });
+});
+
+describe("an alert to a role list", () => {
+    const alert = () => postToList("finance", "finance.bucketClassUnusable", { bucketName: "Robotics", issue: "Robotics's Class is inactive.", actionLink: "https://example.org/budgets" });
+
+    it("resolves once written; a failed send is a stuck item with its error and when it first failed", async () => {
+        mockDeliver.mockResolvedValue({ outcome: "failed", reason: "Resend is down" });
+        await expect(alert()).resolves.toBeUndefined();
+
+        expect(rows[0]).toMatchObject({ recipient: "finance@example.org", list: "finance", status: "FAILED", failureReason: "Resend is down" });
+        expect(await outboxStuckItems()).toEqual([expect.objectContaining({
+            id: "1",
+            step: FAILED_STEP,
+            failedAt: rows[0].firstFailedAt,
+            detail: "Budget bucket Class alert to the finance alert address. Resend is down",
+        })]);
+    });
+
+    it("is sent once by Retry, and never again by a later send or the sweep", async () => {
+        mockDeliver.mockResolvedValueOnce({ outcome: "failed", reason: "Resend is down" });
+        await alert();
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_9" });
+
+        await retryOutboxEmail({ id: "1", step: FAILED_STEP });
+        await deliverOutbox([1]);
+        await sweepEmailOutbox();
+
+        expect(mockDeliver).toHaveBeenCalledTimes(2);
+        expect(mockDeliver.mock.calls[1][3].idempotencyKey).toBe(mockDeliver.mock.calls[0][3].idempotencyKey);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].status).toBe("SENT");
+        expect(await outboxStuckItems()).toEqual([]);
+    });
+
+    it("rejects, sending nothing, when the row cannot be written", async () => {
+        outbox.create.mockRejectedValueOnce(new Error("db down"));
+        await expect(alert()).rejects.toThrow("db down");
+        expect(mockDeliver).not.toHaveBeenCalled();
+    });
+});
+
+describe("an email to a list of addresses", () => {
+    it("writes one row per address, named for whom it is to", async () => {
+        const ids = await enqueueToEach(db, ["a@example.org", "b@example.org"], "participant.pendingWarning.day6", { programName: "Robotics" }, "the household of Sam for Robotics");
+        expect(ids).toEqual([1, 2]);
+        expect(rows.map((r) => [r.recipient, r.about, r.status])).toEqual([
+            ["a@example.org", "Unpaid-place day-6 warning to the household of Sam for Robotics", "PENDING"],
+            ["b@example.org", "Unpaid-place day-6 warning to the household of Sam for Robotics", "PENDING"],
+        ]);
+    });
+});
+
+describe("an unset list", () => {
+    it("writes the email failed, and Retry sends it once the address is set", async () => {
+        boardAddress = null;
+        await emailListDecision("board", "board.notRenewing", { householdName: "Smith", personName: "Sam Smith", year: "2027-2028", actionLink: "https://example.org" });
+        expect(mockDeliver).not.toHaveBeenCalled();
+        expect(rows[0]).toMatchObject({ status: "FAILED", recipient: "", failureReason: "The Board address is not set (Settings → Email)" });
+
+        await expect(retryOutboxEmail({ id: "1", step: FAILED_STEP })).rejects.toMatchObject({ status: 409 });
+
+        boardAddress = "board@example.org";
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_2" });
+        await retryOutboxEmail({ id: "1", step: FAILED_STEP });
+        expect(mockDeliver).toHaveBeenCalledWith("board@example.org", expect.any(String), expect.any(String), expect.anything());
+        expect(rows[0].status).toBe("SENT");
+    });
+});
+
+describe("the sweep", () => {
+    it("marks a send claimed over 15 minutes ago unconfirmed, timed from then, and sends rows nobody took", async () => {
+        const now = new Date();
+        const stale = await enqueue();
+        const claimedAt = new Date(now.getTime() - 20 * MIN);
+        Object.assign(row(stale), { claimedAt });
+        const recent = await enqueue();
+        Object.assign(row(recent), { claimedAt: new Date(now.getTime() - 5 * MIN) });
+        const missed = await enqueue();
+        const failed = await enqueue();
+        Object.assign(row(failed), { status: "FAILED", firstFailedAt: now });
+        const unconfirmed = await enqueue();
+        Object.assign(row(unconfirmed), { status: "UNCONFIRMED", firstFailedAt: now });
+
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_3" });
+        const result = await sweepEmailOutbox(now);
+
+        expect(result).toEqual({ unconfirmed: 1, sent: 1, failed: 0 });
+        expect(row(stale)).toMatchObject({ status: "UNCONFIRMED", claimedAt: null });
+        expect(row(stale).firstFailedAt?.getTime()).toBe(claimedAt.getTime() + 15 * MIN);
+        expect(row(recent).status).toBe("PENDING");
+        expect(row(missed).status).toBe("SENT");
+        expect(mockDeliver).toHaveBeenCalledTimes(1);
+        expect(row(failed).status).toBe("FAILED");
+        expect(row(unconfirmed).status).toBe("UNCONFIRMED");
+    });
+});
+
+describe("the Problems list", () => {
+    it("lists failed, unconfirmed and unanswered sends with what they are and why, and nothing else", async () => {
+        const now = new Date();
+        const failed = await enqueue();
+        Object.assign(row(failed), { status: "FAILED", firstFailedAt: now, failureReason: "Invalid `to` field" });
+        const hanging = await enqueue();
+        const claimedAt = new Date(now.getTime() - 16 * MIN);
+        Object.assign(row(hanging), { claimedAt });
+        Object.assign(row(await enqueue()), { status: "SENT" });
+        Object.assign(row(await enqueue()), { status: "DISMISSED", firstFailedAt: now });
+        await enqueue();
+
+        const items = await outboxStuckItems(now);
+        expect(items).toEqual([
+            { id: String(failed), step: FAILED_STEP, href: null, failedAt: now, detail: "Payment-open email to the Smith household leads. Invalid `to` field" },
+            {
+                id: String(hanging), step: UNCONFIRMED_STEP, href: null, failedAt: new Date(claimedAt.getTime() + 15 * MIN),
+                detail: expect.stringContaining("No answer from the mail provider within 15 minutes"),
+            },
+        ]);
+    });
+
+    it("says a person must decide once the email is over a day old", async () => {
+        const now = new Date();
+        const id = await enqueue();
+        Object.assign(row(id), { status: "UNCONFIRMED", firstFailedAt: now, failureReason: "x", createdAt: new Date(now.getTime() - 25 * 60 * MIN) });
+        const [item] = await outboxStuckItems(now);
+        expect(item.detail).toMatch(/Over a day old: Retry may deliver a second copy/);
+    });
+});
+
+describe("Retry", () => {
+    it("resends the stored copy under the same key, and answers 409 while it keeps failing", async () => {
+        const id = await enqueue();
+        mockDeliver.mockResolvedValue({ outcome: "failed", reason: "boom" });
+        await deliverOutbox([id]);
+        const firstFailedAt = row(id).firstFailedAt;
+
+        await expect(retryOutboxEmail({ id: String(id), step: FAILED_STEP })).rejects.toMatchObject({ status: 409 });
+        expect(row(id)).toMatchObject({ status: "FAILED", attempts: 2, firstFailedAt });
+
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_4" });
+        await retryOutboxEmail({ id: String(id), step: FAILED_STEP });
+        expect(row(id).status).toBe("SENT");
+        const keys = mockDeliver.mock.calls.map((c) => c[3].idempotencyKey);
+        expect(new Set(keys).size).toBe(1);
+        expect(new Set(mockDeliver.mock.calls.map((c) => c[2])).size).toBe(1);
+    });
+
+    it("keeps an email unconfirmed while Resend says the earlier try is still in flight", async () => {
+        const id = await enqueue();
+        Object.assign(row(id), { status: "UNCONFIRMED", firstFailedAt: new Date() });
+        mockDeliver.mockResolvedValue({ outcome: "in_flight" });
+        await expect(retryOutboxEmail({ id: String(id), step: UNCONFIRMED_STEP })).rejects.toMatchObject({ status: 409 });
+        expect(row(id).status).toBe("UNCONFIRMED");
+    });
+
+    it("still sends an email over a day old", async () => {
+        const now = new Date();
+        const id = await enqueue();
+        Object.assign(row(id), { status: "UNCONFIRMED", firstFailedAt: now, createdAt: new Date(now.getTime() - 48 * 60 * MIN) });
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_5" });
+        await retryOutboxEmail({ id: String(id), step: UNCONFIRMED_STEP }, now);
+        expect(row(id).status).toBe("SENT");
+    });
+
+    it("answers 404 for an email that is not stuck, or an unknown step or id", async () => {
+        const id = await enqueue();
+        await expect(retryOutboxEmail({ id: String(id), step: FAILED_STEP })).rejects.toMatchObject({ status: 404 });
+        Object.assign(row(id), { status: "FAILED", firstFailedAt: new Date() });
+        await expect(retryOutboxEmail({ id: String(id), step: "other" })).rejects.toMatchObject({ status: 404 });
+        await expect(retryOutboxEmail({ id: "abc", step: FAILED_STEP })).rejects.toMatchObject({ status: 404 });
+        expect(mockDeliver).not.toHaveBeenCalled();
+    });
+});
+
+describe("Dismiss", () => {
+    it("marks a stuck email dismissed, which leaves the list and can no longer be retried", async () => {
+        const id = await enqueue();
+        Object.assign(row(id), { status: "FAILED", firstFailedAt: new Date() });
+        await dismissOutboxEmail(mockPrisma as unknown as TxClient, { id: String(id), step: FAILED_STEP });
+        expect(row(id).status).toBe("DISMISSED");
+        expect(await outboxStuckItems()).toEqual([]);
+        await expect(retryOutboxEmail({ id: String(id), step: FAILED_STEP })).rejects.toMatchObject({ status: 404 });
+    });
+
+    it("leaves a sent email alone", async () => {
+        const id = await enqueue();
+        Object.assign(row(id), { status: "SENT" });
+        await dismissOutboxEmail(mockPrisma as unknown as TxClient, { id: String(id), step: FAILED_STEP });
+        expect(row(id).status).toBe("SENT");
+    });
+});

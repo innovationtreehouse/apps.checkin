@@ -10,10 +10,10 @@ import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { ENROLLMENT_WRITES, STATES } from "@/lib/programs/enrollmentState";
 import type { Prisma } from "@/generated/prisma/client";
 
-// Two DISJOINT board queues over PENDING + isPaymentPlanRequested rows, split on
+// Two DISJOINT queues over PENDING + isPaymentPlanRequested rows, split on
 // whether a Shopify seat is actually held (inventoryHeldAt):
 //   default            → the scholarship queue: genuine held-and-awaiting requests
-//                        (inventoryHeldAt set, paymentPlanDeniedAt null). Approve/deny act here.
+//                        (inventoryHeldAt set, paymentPlanDeniedAt null). Finance approves/denies here.
 //   ?queue=holds       → the Shopify reconciliation queue: PENDING_HOLD_FAILED rows
 //                        (inventoryHeldAt null) — the apply-time -1 failed, so no seat
 //                        was ever removed. The board resolves these via manual-hold.
@@ -81,23 +81,24 @@ export const GET = handler('GET /api/finance-ops/payment-plans', async ({ req })
     return { ProgramParticipant: requests, BoardSettings: boardSettings };
 });
 
+// Finance decides a family's request; the route still refuses the decider's own household.
 export const POST = withAuth(
-    { roles: ['isBoardMember'] },
+    { roles: ['isFinance'] },
     async (req, auth) => {
         try {
             const body = await req.json();
             const programId = parseInt(body.programId, 10);
-            const participantId = parseInt(body.participantId, 10);
+            const personId = parseInt(body.personId, 10);
 
-            if (Number.isNaN(programId) || Number.isNaN(participantId)) {
-                return apiError("programId and participantId are required", 400);
+            if (Number.isNaN(programId) || Number.isNaN(personId)) {
+                return apiError("programId and personId are required", 400);
             }
 
 
             // Conflict of interest: no actor may approve their OWN household's program
             // payment plan (activate an enrollment without payment for their own
             // family). No role bypasses this.
-            const target = await prisma.person.findUnique({ where: { id: participantId }, select: { householdId: true } });
+            const target = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } });
             if (await hasHouseholdConflict(prisma, auth.user.id, target?.householdId)) {
                 return apiError("You cannot approve your own household's payment plan — someone outside your household must.", 403);
             }
@@ -105,13 +106,13 @@ export const POST = withAuth(
             // Point-in-time snapshot: membership status changes over time, so this
             // must be stamped now, at approval — not derived later from the live
             // OrgMembership row. Reuses the canonical org-member check (lib/orgMembership.ts).
-            const wasOrgMemberAtApproval = await isActiveOrgMember(participantId);
+            const wasOrgMemberAtApproval = await isActiveOrgMember(personId);
 
             const approval = { pendingSince: null, wasOrgMemberAtApproval };
 
             // Scope to the pending request so approving a non-pending/nonexistent
             // request is a no-op error, mirroring the GET queue's filter.
-            const participant = { programId, personId: participantId };
+            const participant = { programId, personId };
             // A held seat carries over as seatTakenWithoutSaleAt, so withdrawal can
             // return it. A request whose hold failed took no seat and records none.
             const approved = await prisma.$transaction(async (tx) => {
@@ -136,7 +137,7 @@ export const POST = withAuth(
                         actorId: auth.user.id,
                         action: "EDIT",
                         tableName: "ProgramParticipant",
-                        affectedEntityId: participantId,
+                        affectedEntityId: personId,
                         secondaryAffectedEntity: programId,
                         newData: auditData,
                     },

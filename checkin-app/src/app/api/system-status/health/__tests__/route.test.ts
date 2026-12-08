@@ -23,6 +23,8 @@ const daysAt = async (now: string): Promise<DayStat[]> => {
     jest.useFakeTimers().setSystemTime(new Date(now));
     prisma.systemMetricLog.findMany = jest.fn().mockResolvedValue([{ value: 120, timestamp: new Date(now) }]);
     prisma.systemMetricLog.deleteMany = jest.fn().mockResolvedValue({ count: 0 });
+    prisma.household.count = jest.fn().mockResolvedValue(0);
+    prisma.program.count = jest.fn().mockResolvedValue(0);
     const res = await GET(new Request('http://localhost/api/system-status/health') as unknown as NextRequest);
     return (await res.json()).days;
 };
@@ -49,5 +51,20 @@ describe('GET /api/system-status/health day buckets', () => {
         expect(days[0].date).toBe('2026-02-18');
         expect(days[29].date).toBe('2026-03-19');
         expect(new Set(days.map((d) => d.date)).size).toBe(30);
+    });
+});
+
+describe('GET /api/system-status/health lead-email counts (HOUSEHOLD.3-d12, EMAIL.9-d11)', () => {
+    it('counts member households with no lead email and unfinished programs with no leader email', async () => {
+        prisma.systemMetricLog.findMany = jest.fn().mockResolvedValue([]);
+        prisma.systemMetricLog.deleteMany = jest.fn().mockResolvedValue({ count: 0 });
+        prisma.household.count = jest.fn().mockResolvedValue(3);
+        prisma.program.count = jest.fn().mockResolvedValue(1);
+
+        const res = await GET(new Request('http://localhost/api/system-status/health') as unknown as NextRequest);
+
+        expect((await res.json()).leadEmail).toEqual({ households: 3, programs: 1 });
+        expect(prisma.household.count).toHaveBeenCalledWith({ where: expect.objectContaining({ orgMembership: { status: "ACTIVE" } }) });
+        expect(prisma.program.count).toHaveBeenCalledWith({ where: expect.objectContaining({ phase: { not: 'FINISHED' } }) });
     });
 });

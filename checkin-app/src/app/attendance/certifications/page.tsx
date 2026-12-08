@@ -168,7 +168,7 @@ function KioskCertificationsInner() {
               <Title order={1} fz="clamp(1.5rem, 4vw, 2rem)">Live Certifications</Title>
               <Badge color={limitToPresent ? 'teal' : 'gray'} variant="light" size="lg">
                 {!limitToPresent
-                  ? `${participants.length} Total Members`
+                  ? `${participants.length} Total People`
                   : isKioskMode || presenceConfirmed
                     ? `${participants.length} People Present`
                     : `${participants.length} Checked In (unconfirmed)`}

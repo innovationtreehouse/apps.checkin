@@ -16,7 +16,7 @@ import { makeFile, makeTransaction, makeAccountMapRule, configureTestRuntime, TE
 const orgId = TEST_ORG_ID;
 let fileId: number;
 const AUDIT = { actorUserId: 1, actorUsername: "testfinance", correlationId: "corr-test-1" };
-const assignOwner = (id: number, ownerId: number) => transactionService.assignOwner(orgId, id, ownerId, false, AUDIT);
+const assignOwner = (id: number, budgetOwnerId: number) => transactionService.assignOwner(orgId, id, budgetOwnerId, false, AUDIT);
 
 function eventsFor(disbursementId: string) {
   return db.workflowEvent.findMany({
@@ -40,7 +40,7 @@ beforeEach(async () => {
 
 describeDb("owner assignment is actor-attributed", () => {
   it("records an OWNER_ASSIGNED event with userId, username and correlation id", async () => {
-    const tx = await makeTransaction(orgId, fileId, { disbursementId: "audit-1", ownerId: null });
+    const tx = await makeTransaction(orgId, fileId, { disbursementId: "audit-1", budgetOwnerId: null });
     await makeAccountMapRule(orgId);
 
     await assignOwner(tx.id, 9);
@@ -55,7 +55,7 @@ describeDb("owner assignment is actor-attributed", () => {
   });
 
   it("logs the completing transition and DISBURSEMENT_COMPLETED with payload, attributed to the actor", async () => {
-    const tx = await makeTransaction(orgId, fileId, { disbursementId: "audit-2", ownerId: null, donationAmountCents: 5000 });
+    const tx = await makeTransaction(orgId, fileId, { disbursementId: "audit-2", budgetOwnerId: null, donationAmountCents: 5000 });
     await makeAccountMapRule(orgId);
 
     await assignOwner(tx.id, 9);
@@ -75,7 +75,7 @@ describeDb("owner assignment is actor-attributed", () => {
 describeDb("hold lifecycle is recorded", () => {
   it("records HOLD_CREATED then HOLD_RESOLVED across a hold/resubmit cycle", async () => {
     // No rule -> on_hold.
-    const tx = await makeTransaction(orgId, fileId, { disbursementId: "audit-3", ownerId: null, companyName: "Unknown Corp" });
+    const tx = await makeTransaction(orgId, fileId, { disbursementId: "audit-3", budgetOwnerId: null, companyName: "Unknown Corp" });
     await assignOwner(tx.id, 9);
 
     let evts = await eventsFor("audit-3");
@@ -94,12 +94,12 @@ describeDb("hold lifecycle is recorded", () => {
 
 describeDb("atomicity", () => {
   it("commits the owner write, the hold, and the audit events together in one transaction", async () => {
-    const tx = await makeTransaction(orgId, fileId, { disbursementId: "audit-4", ownerId: null, companyName: "Unknown Corp" });
+    const tx = await makeTransaction(orgId, fileId, { disbursementId: "audit-4", budgetOwnerId: null, companyName: "Unknown Corp" });
     await assignOwner(tx.id, 9);
 
     // Owner persisted AND hold + audit persisted together.
     const [row] = await db.transaction.findMany({ where: { id: tx.id } });
-    expect(row.ownerId).toBe(9);
+    expect(row.budgetOwnerId).toBe(9);
     const holds = await db.disbursementHold.findMany({
       where: { orgId, disbursementId: "audit-4" },
     });

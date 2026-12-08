@@ -167,7 +167,7 @@ describe('Household API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest);
             expect(res.status).toBe(403);
             const data = await res.json();
-            expect(data.error).toBe('Only household leads can add members');
+            expect(data.error).toBe('Only household leads can add household members');
         });
 
         it('must NOT reparent an existing account in another household — generic error, untouched', async () => {

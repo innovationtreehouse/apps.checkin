@@ -36,8 +36,8 @@ function signIn(flags: Record<string, boolean | string> = {}) {
 const call = () => list(new NextRequest("http://localhost/api/receipts/mail-messages"), { params: Promise.resolve({}) });
 
 const LISTED = [
-  { id: 3, receivedAt: "2026-08-01T09:00:00.000Z", capturedAt: "2026-08-01T09:05:00.000Z", expired: true },
-  { id: 7, receivedAt: "2026-11-20T09:00:00.000Z", capturedAt: "2026-11-20T09:05:00.000Z", expired: false },
+  { id: 3, receivedAt: "2026-08-01T09:00:00.000Z", capturedAt: "2026-08-01T09:05:00.000Z", expired: true, processError: null },
+  { id: 7, receivedAt: "2026-11-20T09:00:00.000Z", capturedAt: "2026-11-20T09:05:00.000Z", expired: false, processError: "system: no amount from jane@example.com" },
 ];
 
 beforeEach(() => {
@@ -46,13 +46,13 @@ beforeEach(() => {
 });
 
 describe("GET /api/receipts/mail-messages", () => {
-  it("lists FINANCE the captured emails as id, times and expired, dropping the key, error and every other column", async () => {
+  it("lists FINANCE the captured emails as id, times, expired and processing error, dropping the key and every other column", async () => {
     signIn({ isFinance: true });
     service.listUnprocessed.mockResolvedValue(
       LISTED.map((row) =>
         Object.assign(
           { ...row, receivedAt: new Date(row.receivedAt), capturedAt: new Date(row.capturedAt) },
-          { rawKey: `mail-raw/${row.id}.eml`, processError: "system: no amount from jane@example.com", gmailMessageId: "18c2f0a1b2", rawSha256: "ab12", orgId: "org-1" },
+          { rawKey: `mail-raw/${row.id}.eml`, gmailMessageId: "18c2f0a1b2", rawSha256: "ab12", orgId: "org-1" },
         ),
       ),
     );

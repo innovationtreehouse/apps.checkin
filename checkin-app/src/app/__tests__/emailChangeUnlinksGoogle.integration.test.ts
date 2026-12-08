@@ -2,11 +2,11 @@
  * @jest-environment node
  */
 /**
- * A board email change on PUT /api/membership-ops/participants/[id] ends every
+ * A board email change on PUT /api/membership-ops/people/[id] ends every
  * Google link the person had, so only the new address can sign in as them.
  * Drives the real NextAuth adapter lookups against real Postgres.
  */
-import { PUT } from '@/app/api/membership-ops/participants/[id]/route';
+import { PUT } from '@/app/api/membership-ops/people/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
@@ -51,7 +51,7 @@ async function wipe() {
 }
 
 function put(id: number, body: unknown) {
-    const req = new Request(`http://localhost:4000/api/membership-ops/participants/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+    const req = new Request(`http://localhost:4000/api/membership-ops/people/${id}`, { method: 'PUT', body: JSON.stringify(body) });
     return PUT(req as unknown as Parameters<typeof PUT>[0], { params: Promise.resolve({ id: String(id) }) });
 }
 

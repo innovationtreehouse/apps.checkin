@@ -75,7 +75,7 @@ describeDb("owner assignment", () => {
     const t1 = await db.transaction.findFirstOrThrow({ where: { orgId, transactionId: "T-1" } });
     await expect(transactionService.assignOwner(orgId, t1.id, 12345, false, AUDIT)).rejects.toThrow("Unknown owner");
     await expect(transactionService.assignOwner(orgId, t1.id, 99, false, AUDIT)).rejects.toThrow(/archived/);
-    expect((await db.transaction.findUniqueOrThrow({ where: { id: t1.id } })).ownerId).toBeNull();
+    expect((await db.transaction.findUniqueOrThrow({ where: { id: t1.id } })).budgetOwnerId).toBeNull();
   });
 
   it("a comment rule bulk-assigns identical comments and the disbursement completes", async () => {
@@ -85,7 +85,7 @@ describeDb("owner assignment", () => {
     await transactionService.assignOwner(orgId, t1.id, 201, true, AUDIT);
 
     const t2 = await db.transaction.findFirstOrThrow({ where: { orgId, transactionId: "T-2" } });
-    expect(t2.ownerId).toBe(201);
+    expect(t2.budgetOwnerId).toBe(201);
     await db.disbursementEvent.findFirstOrThrow({ where: { orgId, disbursementId: "D-1" } });
     expect(await getNavCounts(orgId)).toEqual({ unassignedQueue: 0, disbursementHolds: 0 });
   });
@@ -99,7 +99,7 @@ describeDb("owner assignment", () => {
     for (const row of [assigned, orgLevel]) {
       for (const key of DONOR_KEYS) expect(row).not.toHaveProperty(key);
     }
-    expect(assigned).toMatchObject({ id: t1.id, ownerId: 201 });
+    expect(assigned).toMatchObject({ id: t1.id, budgetOwnerId: 201 });
     expect(orgLevel).toMatchObject({ id: t2.id, isOrganizationalLevel: true });
   });
 });
@@ -123,7 +123,7 @@ describeDb("concurrent owner decisions", () => {
       }
     }
     const row = await db.transaction.findUniqueOrThrow({ where: { id: t1.id } });
-    expect(row.ownerId !== null && row.isOrganizationalLevel).toBe(false);
+    expect(row.budgetOwnerId !== null && row.isOrganizationalLevel).toBe(false);
     const decisions = await db.workflowEvent.count({
       where: { orgId, entityId: String(t1.id), eventType: { in: ["OWNER_ASSIGNED", "ORG_LEVEL_MARKED"] } },
     });
@@ -134,7 +134,7 @@ describeDb("concurrent owner decisions", () => {
 describeDb("gifts for an already-completed disbursement", () => {
   it("refuses the whole file, names the disbursement, and imports nothing", async () => {
     await makeAccountMapRule(orgId);
-    await db.transactionCommentRule.create({ data: { orgId, comment: "Robotics team", ownerId: 201, createdByUserId: 1 } });
+    await db.transactionCommentRule.create({ data: { orgId, comment: "Robotics team", budgetOwnerId: 201, createdByUserId: 1 } });
     await upload(FILE.slice(0, 2));
     await db.disbursementEvent.findFirstOrThrow({ where: { orgId, disbursementId: "D-1" } });
     const filesBefore = await db.uploadedFile.count({ where: { orgId } });
@@ -151,7 +151,7 @@ describeDb("gifts for an already-completed disbursement", () => {
 
   it("an upload racing the completing assignment never stores a gift the completion missed", async () => {
     await makeAccountMapRule(orgId);
-    await db.transactionCommentRule.create({ data: { orgId, comment: "Robotics team", ownerId: 201, createdByUserId: 1 } });
+    await db.transactionCommentRule.create({ data: { orgId, comment: "Robotics team", budgetOwnerId: 201, createdByUserId: 1 } });
     for (let i = 0; i < 5; i++) {
       const d = `D-R${i}`;
       await upload([
@@ -186,24 +186,24 @@ describeDb("comment rules apply at upload", () => {
 
     await upload(["D-2,2026-09-08,Acme Corp,T-4,5.00,0,0,check,standard,Bo,Kim,Robotics team"]);
     const t4 = await db.transaction.findFirstOrThrow({ where: { orgId, transactionId: "T-4" } });
-    expect(t4.ownerId).toBe(201);
-    expect(t4.ownerAssignedByUserId).toBe(1);
+    expect(t4.budgetOwnerId).toBe(201);
+    expect(t4.budgetOwnerAssignedByUserId).toBe(1);
     const rule = await db.transactionCommentRule.findFirstOrThrow({ where: { orgId, comment: "Robotics team" } });
     const evt = await db.workflowEvent.findFirstOrThrow({ where: { orgId, eventType: "OWNER_ASSIGNED", entityId: String(t4.id) } });
-    expect(JSON.parse(evt.payload!)).toEqual({ ownerId: 201, viaCommentRule: true, commentRuleId: rule.id });
+    expect(JSON.parse(evt.payload!)).toEqual({ budgetOwnerId: 201, viaCommentRule: true, commentRuleId: rule.id });
   });
 
   it("a rule pointing at an archived owner leaves the gift unassigned", async () => {
-    await db.transactionCommentRule.create({ data: { orgId, comment: "Robotics team", ownerId: 99, createdByUserId: 1 } });
+    await db.transactionCommentRule.create({ data: { orgId, comment: "Robotics team", budgetOwnerId: 99, createdByUserId: 1 } });
     await upload(FILE);
     const t1 = await db.transaction.findFirstOrThrow({ where: { orgId, transactionId: "T-1" } });
-    expect(t1.ownerId).toBeNull();
+    expect(t1.budgetOwnerId).toBeNull();
   });
 });
 
 describeDb("upload runs the owner-assigned cycle per new disbursement", () => {
-  async function ruleFor(comment: string, ownerId: number) {
-    await db.transactionCommentRule.create({ data: { orgId, comment, ownerId, createdByUserId: 1 } });
+  async function ruleFor(comment: string, budgetOwnerId: number) {
+    await db.transactionCommentRule.create({ data: { orgId, comment, budgetOwnerId, createdByUserId: 1 } });
   }
 
   it("a disbursement fully assigned at upload completes, attributed to the uploader", async () => {
@@ -302,7 +302,7 @@ describeDb("a Donations Report upload", () => {
     const r1 = await db.transaction.findFirstOrThrow({ where: { orgId, transactionId: "TXNR1" } });
     await transactionService.assignOwner(orgId, r1.id, 201, true, AUDIT);
 
-    expect((await db.transaction.findFirstOrThrow({ where: { orgId, transactionId: "TXNR2" } })).ownerId).toBe(201);
+    expect((await db.transaction.findFirstOrThrow({ where: { orgId, transactionId: "TXNR2" } })).budgetOwnerId).toBe(201);
     await db.disbursementEvent.findFirstOrThrow({ where: { orgId, disbursementId: "DISB0000AA" } });
     expect(await getNavCounts(orgId)).toEqual({ unassignedQueue: 0, disbursementHolds: 0 });
   });

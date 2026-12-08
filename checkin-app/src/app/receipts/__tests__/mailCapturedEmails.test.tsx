@@ -24,7 +24,7 @@ jest.mock("@checkin/receipt/components/api", () => ({
 
 const EMAILS = [
   { id: 3, receivedAt: "2026-08-01T09:00:00.000Z", capturedAt: "2026-08-01T09:05:00.000Z", expired: true },
-  { id: 7, receivedAt: "2026-11-20T09:00:00.000Z", capturedAt: "2026-11-20T09:05:00.000Z", expired: false },
+  { id: 7, receivedAt: "2026-11-20T09:00:00.000Z", capturedAt: "2026-11-20T09:05:00.000Z", expired: false, processError: "system: people lookup down" },
 ];
 
 const show = jest.mocked(notifications.show);
@@ -56,6 +56,11 @@ describe("captured emails not yet processed on the mail page", () => {
     expect(screen.getByText("Expired, can't be replayed")).toBeTruthy();
   });
 
+  it("shows why an email's last processing failed, only on the email that failed", () => {
+    page();
+    expect(screen.getAllByText("system: people lookup down")).toHaveLength(1);
+  });
+
   it("replays the email and refreshes the list on success", async () => {
     mockApi.mockResolvedValue({ status: "processed" });
     await processAgain();
@@ -71,7 +76,7 @@ describe("captured emails not yet processed on the mail page", () => {
     [
       "a server failure",
       async () => { throw new HttpError("Internal Server Error", 500); },
-      "Processing it again failed. The reason is recorded on the email, not shown here; try again later",
+      "Processing it again failed. The reason is shown on the email; try again later",
     ],
   ])("shows %s as a red chip that stays, with its own reason", async (_case, outcome, text) => {
     mockApi.mockImplementation(outcome);

@@ -8,6 +8,7 @@
 
 import { PATCH } from '@/app/api/events/[id]/rsvp/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -30,7 +31,7 @@ describe('Event RSVP API Integration Tests', () => {
         await prisma.event.deleteMany({
             where: { name: 'RSVP Test Event' }
         });
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { person: { email: { contains: 'rsvp-test' } } }
         });
         await prisma.program.deleteMany({
@@ -66,7 +67,7 @@ describe('Event RSVP API Integration Tests', () => {
         testProgramId = program.id;
 
         // Enroll the enrolled user
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: {
                 programId: testProgramId,
                 personId: testUserId
@@ -106,7 +107,7 @@ describe('Event RSVP API Integration Tests', () => {
         await prisma.event.deleteMany({
             where: { id: testEventId }
         });
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { programId: { in: [testProgramId, foreignProgramId] } }
         });
         await prisma.program.deleteMany({

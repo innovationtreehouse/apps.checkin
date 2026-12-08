@@ -17,8 +17,8 @@ jest.mock("@checkin/expense/components/api", () => ({
   useLoad: () => ({
     data: {
       PartOwnerMap: [
-        { id: 1, gtin13: "0012345678905", ownerId: 7 },
-        { id: 2, gtin13: "0098765432109", ownerId: 7 },
+        { id: 1, gtin13: "0012345678905", budgetOwnerId: 7 },
+        { id: 2, gtin13: "0098765432109", budgetOwnerId: 7 },
       ],
       Item: catalogDown ? [] : [{ gtin13: "0012345678905", name: "Hex bolt M6" }],
       ...(catalogDown && { ExpenseCatalogNames: { unavailable: true } }),

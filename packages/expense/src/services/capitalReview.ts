@@ -10,7 +10,7 @@ export const CapitalReviewSchema = z.object({
       z.object({
         lineItemId: z.number().int().positive(),
         isCapital: z.boolean(),
-        capitalOwnerId: z.number().int().positive().nullable().optional(),
+        capitalBudgetOwnerId: z.number().int().positive().nullable().optional(),
         depreciationYears: z.number().int().positive().nullable().optional(),
       }).strict(),
     )
@@ -23,7 +23,7 @@ export const SetDepreciationCycleSchema = z.object({
       z.object({
         lineItemId: z.number().int().positive(),
         depreciationYears: z.number().int().positive(),
-        ownerId: z.number().int().positive(),
+        budgetOwnerId: z.number().int().positive(),
         // A backfilled expense's historical labels, one per unit in unit order.
         seededAssetNumbers: z.array(z.string().min(1).max(20)).min(1).max(1000).optional(),
       }),
@@ -39,7 +39,7 @@ export type PeriodItem = SetDepreciationCycleInput["items"][number];
 export interface CapitalLine {
   id: number;
   isCapital: boolean | null;
-  ownerId: number | null;
+  budgetOwnerId: number | null;
   depreciationYears: number | null;
 }
 
@@ -76,14 +76,14 @@ export async function designate(store: CapitalLineStore, input: CapitalReviewInp
   for (const li of input.lineItems) {
     if (!lines.has(li.lineItemId)) throw new ServiceError(400, `Line item ${li.lineItemId} is not on this record`);
   }
-  await requireLiveBuckets(input.lineItems.flatMap((li) => (li.isCapital && li.capitalOwnerId != null ? [li.capitalOwnerId] : [])));
+  await requireLiveBuckets(input.lineItems.flatMap((li) => (li.isCapital && li.capitalBudgetOwnerId != null ? [li.capitalBudgetOwnerId] : [])));
 
   for (const li of input.lineItems) {
     const before = lines.get(li.lineItemId)!;
     await store.save("designated", {
       ...before,
       isCapital: li.isCapital,
-      ownerId: li.isCapital ? (li.capitalOwnerId ?? null) : null,
+      budgetOwnerId: li.isCapital ? (li.capitalBudgetOwnerId ?? null) : null,
       depreciationYears: null,
     }, before);
   }
@@ -100,11 +100,11 @@ export async function setPeriod(store: CapitalLineStore, input: SetDepreciationC
   for (const item of input.items) {
     if (!capital.has(item.lineItemId)) throw new ServiceError(400, `Line item ${item.lineItemId} is not a capital item`);
   }
-  await requireLiveBuckets(input.items.map((i) => i.ownerId));
+  await requireLiveBuckets(input.items.map((i) => i.budgetOwnerId));
 
   for (const item of input.items) {
     const before = capital.get(item.lineItemId)!;
-    const line = { ...before, isCapital: true, depreciationYears: item.depreciationYears, ownerId: item.ownerId };
+    const line = { ...before, isCapital: true, depreciationYears: item.depreciationYears, budgetOwnerId: item.budgetOwnerId };
     await store.save("period_set", line, before);
     await register(line, item);
   }

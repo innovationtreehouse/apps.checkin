@@ -21,7 +21,7 @@ async function expenseWith(approvals: Array<{ status: string; decidedByUserId?: 
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
     // The seed numbers every line 1; a refusal names its line by number.
     await db.expenseLineItem.update({ where: { id: li }, data: { lineNumber: i + 1 } });
-    await seedApproval(id, li, { ownerId: 100, ...a });
+    await seedApproval(id, li, { budgetOwnerId: 100, ...a });
     lines.push(li);
   }
   return { id, lines };
@@ -98,7 +98,7 @@ describeDb("the To sign and Board lists", () => {
     bindPorts({ signoff: directory({ orgLevel: [7], finance: [3, 4], board: [5, 6], households: [[1, 8]] }) });
     const id = await seedExpense({ state: "qb_pending", submitterId: 1, receiptTotalCents: 60_000 });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, li, { ownerId: 7, status: "approved", decidedByUserId: 6 });
+    await seedApproval(id, li, { budgetOwnerId: 7, status: "approved", decidedByUserId: 6 });
     expect(await signaturesWaiting(BOARD)).toEqual([]);
     await db.expenseLineSignoff.create({ data: { expenseId: id, lineItemId: li, seat: "TREASURER", signerUserId: 3 } });
     expect((await signaturesWaiting(BOARD)).map((w) => [w.toSign, w.board])).toEqual([[[], [li]]]);

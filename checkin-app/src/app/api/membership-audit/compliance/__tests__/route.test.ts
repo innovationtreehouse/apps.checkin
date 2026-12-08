@@ -2,16 +2,14 @@
  * @jest-environment node
  *
  * The compliance GET through handler(): sysadmin and board receive every field the
- * compliance page reads, a caller outside the gate is refused before any query runs,
- * and a failed query is logged.
+ * compliance page reads, a caller outside the gate is refused before the report runs,
+ * a failed report is logged, and `bgClearedSince` reaches the report as a day or null.
  */
 import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { logBackendError } from "@/lib/logger";
-import { personBgVerdict } from "@/lib/membership/personBgCheck";
-import { positionHolders, type PositionHolderRow } from "@/lib/membership/positionHolders";
-import { upcomingCheckLapses, type UpcomingLapses } from "@/lib/membership/upcomingCheckLapses";
+import { complianceReport, type ComplianceReport } from "@/lib/membership/compliance/report";
 import { GET } from "@/app/api/membership-audit/compliance/route";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
@@ -21,209 +19,126 @@ jest.mock("@/lib/appSettings", () => ({
     ...jest.requireActual("@/lib/appSettings"),
     orgToday: jest.fn(async () => new Date("2026-11-30T00:00:00.000Z")),
 }));
-jest.mock("@/lib/membership/checkStanding", () => ({
-    ...jest.requireActual("@/lib/membership/checkStanding"),
-    householdCheckStandings: jest.fn(async () => ({ members: [], awaitingNaming: false })),
-    householdQualifies: jest.fn(() => false),
-    loadCheckReviews: jest.fn(async () => new Map()),
-    disputingReviews: jest.fn(() => [{}]),
-}));
-jest.mock("@/lib/membership/personBgCheck", () => ({
-    ...jest.requireActual("@/lib/membership/personBgCheck"),
-    personBgVerdict: jest.fn(),
-}));
-jest.mock("@/lib/membership/positionHolders", () => ({
-    ...jest.requireActual("@/lib/membership/positionHolders"),
-    positionHolders: jest.fn(),
-}));
-jest.mock("@/lib/membership/upcomingCheckLapses", () => ({
-    ...jest.requireActual("@/lib/membership/upcomingCheckLapses"),
-    upcomingCheckLapses: jest.fn(),
-}));
-jest.mock("@/lib/prisma", () => ({
-    __esModule: true,
-    default: {
-        boardSettings: { findUnique: jest.fn() },
-        orgMembership: { findMany: jest.fn() },
-        orgMembershipProcess: { findMany: jest.fn() },
-        person: { findMany: jest.fn() },
-        auditLog: { findMany: jest.fn() },
-        visit: { findMany: jest.fn() },
-        household: { findMany: jest.fn() },
-    },
-}));
+jest.mock("@/lib/membership/compliance/report", () => ({ complianceReport: jest.fn() }));
 
-const db = prisma as unknown as Record<string, Record<string, jest.Mock>>;
-const mockSession = jest.mocked(getServerSession);
-
-const LAPSES: UpcomingLapses = {
-    policySet: true,
-    boundary: "2027-09-01T00:00:00.000Z",
-    people: [{ personId: 21, name: "Sam Rivera", householdId: 7, lastBackgroundCheck: "2024-08-15T00:00:00.000Z", lapsesOn: "2026-08-15T00:00:00.000Z" }],
-};
-const HOLDER: PositionHolderRow = {
-    personId: 20,
-    name: "Lee Rivera",
-    householdId: 7,
-    positions: [{ kind: "BUCKET_OWNER", label: "Bucket owner: Robotics", year: 2026 }],
-    year: 2026,
-    lastBackgroundCheck: null,
-    standing: "NO_CHECK",
-};
-const STAMP_DAY = new Date("2025-02-01T00:00:00.000Z");
-const lead = (id: number, name: string) => ({ id, name, phone: "555-0199", email: `${name.split(" ")[0].toLowerCase()}@x.test`, lastBackgroundCheck: STAMP_DAY });
-const obligated = (id: number, name: string) => ({
-    id,
-    name,
-    householdId: 7,
-    dateOfBirth: null,
-    isDeclaredAdult: true,
-    lastBackgroundCheck: null,
-    programParticipants: [{ program: { id: 3, name: "Robotics", appliesToYear: 2026 } }],
-    programVolunteers: [],
-    programsLed: [],
-    instancesLed: [],
-    _count: { budgetOwnersOwned: 0, budgetOwnerTreasurerships: 0, roles: 0 },
-});
+const TODAY = new Date("2026-11-30T00:00:00.000Z");
+const STAMP_DAY = "2025-02-01T00:00:00.000Z";
+const personRow = (personId: number, name: string, reason: string) => ({ personId, name, householdId: 7, programId: null, programName: null, reason });
 
 /** One row in every list the route answers with. */
-function seed() {
-    db.boardSettings.findUnique.mockResolvedValue({ id: 1, bgRecheckMonths: 24, orgMembershipYearBoundary: new Date("2026-09-01T00:00:00.000Z") });
-    db.orgMembership.findMany.mockImplementation(async ({ where }: { where: { status: unknown } }) =>
-        where.status === "ACTIVE" ? [{ householdId: 7, processes: [{ appliesToYear: 2026 }] }] : []);
-    db.orgMembershipProcess.findMany.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => {
-        if (where.kind === "PERSON_BG") return [{ subjectPersonId: 23 }];
-        if (where.kind === "PERSON_AGREEMENT") return [{ subjectPerson: { id: 24, name: "Ana Rivera", householdId: 7 } }];
-        if (where.bgClearedAt) {
-            return [{
-                id: 40,
-                bgClearedAt: new Date("2025-02-01T15:00:00.000Z"),
-                attestations: [],
-                orgMembership: { household: { id: 7, name: "Rivera", householdMembers: [lead(20, "Lee Rivera"), lead(26, "Max Rivera")] } },
-            }];
-        }
-        return [];
-    });
-    db.person.findMany.mockImplementation(async (args: { where: Record<string, unknown>; select: Record<string, unknown> }) => {
-        if (args.select.programParticipants) return [obligated(21, "Sam Rivera"), obligated(22, "Jo Rivera")];
-        if (args.where.mergedArchive) {
-            return [{
-                id: 20,
-                name: "Lee Rivera",
-                email: "lee@x.test",
-                householdId: 7,
-                lastBackgroundCheck: STAMP_DAY,
-                mergedArchive: [{ fromId: 30, snapshot: { name: "L. Rivera", lastBackgroundCheck: STAMP_DAY.toISOString() } }],
-            }];
-        }
-        return [{ id: 23, name: "Pat Rivera", householdId: 7 }];
-    });
-    db.auditLog.findMany.mockResolvedValue([{ affectedEntityId: 40, actorId: 20, newData: { bgConsentAt: true } }]);
-    db.visit.findMany.mockResolvedValue([{
-        arrivedAt: new Date("2026-11-20T18:00:00.000Z"),
-        person: { id: 25, name: "Kim Rivera", householdId: 7, dateOfBirth: null, isDeclaredAdult: true },
-    }]);
-    db.household.findMany.mockResolvedValue([{ id: 7, name: "Rivera", householdMembers: [lead(20, "Lee Rivera")] }]);
-    jest.mocked(personBgVerdict).mockImplementation((p) => ((p as { id?: number }).id === 22 ? "DOB_MISSING" : "NEEDED"));
-    jest.mocked(positionHolders).mockResolvedValue([HOLDER]);
-    jest.mocked(upcomingCheckLapses).mockResolvedValue(LAPSES);
-}
+const REPORT: ComplianceReport = {
+    households: [{
+        id: 7,
+        name: "Rivera",
+        reasons: ["STALE_BG"],
+        lastBackgroundCheck: STAMP_DAY,
+        leads: [{ id: 20, name: "Lee Rivera", phone: "555-0199", email: "lee@x.test" }],
+    }],
+    peopleNeedingBgCheck: [{
+        ...personRow(21, "Sam Rivera", "PERSON_BG_NEEDED"),
+        programId: 3,
+        programName: "Robotics",
+        programs: [{ programId: 3, programName: "Robotics", role: "CORE_VOLUNTEER" }],
+    }],
+    peopleMissingDob: [{ ...personRow(22, "Jo Rivera", "DOB_MISSING"), programId: 3, programName: "Robotics", programs: [] }],
+    peopleWithDisputedCheck: [personRow(23, "Pat Rivera", "BG_DISPUTED")],
+    positionHolders: [{
+        personId: 20,
+        name: "Lee Rivera",
+        householdId: 7,
+        positions: [{ kind: "BUCKET_OWNER", label: "Bucket owner: Robotics", year: 2026 }],
+        year: 2026,
+        lastBackgroundCheck: null,
+        standing: "NO_CHECK",
+    }],
+    upcomingLapses: {
+        policySet: true,
+        boundary: "2027-09-01T00:00:00.000Z",
+        people: [{ personId: 21, name: "Sam Rivera", householdId: 7, lastBackgroundCheck: "2024-08-15T00:00:00.000Z", lapsesOn: "2026-08-15T00:00:00.000Z" }],
+    },
+    blanketStamped: [{
+        processId: 40,
+        householdId: 7,
+        householdName: "Rivera",
+        bgClearedAt: "2025-02-01T15:00:00.000Z",
+        consentRecorded: true,
+        leads: [
+            { personId: 20, name: "Lee Rivera", email: "lee@x.test", likelySubject: true },
+            { personId: 26, name: "Max Rivera", email: "max@x.test", likelySubject: false },
+        ],
+    }],
+    mergeInheritedBgChecks: [{ personId: 20, name: "Lee Rivera", householdId: 7, lastBackgroundCheck: STAMP_DAY, fromName: "L. Rivera" }],
+    peopleAwaitingAgreement: [{ ...personRow(24, "Ana Rivera", "AGREEMENT_OUTSTANDING"), agreementYear: 2026 }],
+    peopleFreeTimeWithoutAgreement: [{ ...personRow(25, "Kim Rivera", "FREE_TIME_WITHOUT_AGREEMENT"), lastVisitAt: "2026-11-20T18:00:00.000Z" }],
+};
 
-const get = () => GET(new Request("http://localhost/api/membership-audit/compliance") as unknown as NextRequest);
+const mockSession = jest.mocked(getServerSession);
+const mockReport = jest.mocked(complianceReport);
+
+const get = (query = "") => GET(new Request(`http://localhost/api/membership-audit/compliance${query}`) as unknown as NextRequest);
+/** The one report call: on the prisma client, with these inputs. */
+function expectReportFor(input: { today: Date; bgClearedSince: Date | null }) {
+    expect(mockReport).toHaveBeenCalledTimes(1);
+    const [db, args] = mockReport.mock.calls[0];
+    expect(db).toBe(prisma);
+    expect(args).toEqual(input);
+}
 const signIn = (claims: Record<string, unknown> | null) =>
     mockSession.mockResolvedValue(claims && { user: { id: 5, isSysadmin: false, isBoardMember: false, ...claims }, expires: "2099-01-01" });
-const keys = (o: object) => Object.keys(o).sort();
-
-const PERSON_KEYS = ["householdId", "name", "personId", "programId", "programName", "reason"];
 
 beforeEach(() => {
     jest.clearAllMocks();
-    seed();
+    mockReport.mockResolvedValue(REPORT);
 });
 
 describe.each([
     ["a sysadmin", { isSysadmin: true }],
     ["BOARD", { isBoardMember: true }],
 ])("GET /api/membership-audit/compliance for %s", (_who, claims) => {
-    it("keeps every field the compliance page reads", async () => {
+    it("returns the report with every field the compliance page reads", async () => {
         signIn(claims);
         const res = await get();
         expect(res.status).toBe(200);
-        const body = await res.json();
+        expect(await res.json()).toEqual(REPORT);
+        expectReportFor({ today: TODAY, bgClearedSince: null });
+    });
+});
 
-        expect(keys(body)).toEqual([
-            "blanketStamped", "households", "mergeInheritedBgChecks", "peopleAwaitingAgreement", "peopleFreeTimeWithoutAgreement",
-            "peopleMissingDob", "peopleNeedingBgCheck", "peopleWithDisputedCheck", "positionHolders", "upcomingLapses",
-        ]);
-        expect(body.upcomingLapses).toEqual(LAPSES);
-        expect(body.positionHolders).toEqual([HOLDER]);
-
-        expect(body.households).toEqual([{
-            id: 7,
-            name: "Rivera",
-            reasons: ["STALE_BG"],
-            lastBackgroundCheck: STAMP_DAY.toISOString(),
-            leads: [{ id: 20, name: "Lee Rivera", phone: "555-0199", email: "lee@x.test" }],
-        }]);
-        for (const list of ["peopleNeedingBgCheck", "peopleMissingDob", "peopleWithDisputedCheck", "peopleAwaitingAgreement"]) {
-            expect([list, body[list].map(keys)]).toEqual([list, [PERSON_KEYS]]);
-        }
-        expect(body.peopleNeedingBgCheck[0]).toMatchObject({ personId: 21, programName: "Robotics", reason: "PERSON_BG_NEEDED" });
-        expect(body.peopleMissingDob[0]).toMatchObject({ personId: 22, reason: "DOB_MISSING" });
-        expect(body.peopleWithDisputedCheck[0]).toMatchObject({ personId: 23, reason: "BG_DISPUTED" });
-        expect(body.peopleAwaitingAgreement[0]).toMatchObject({ personId: 24, reason: "AGREEMENT_OUTSTANDING" });
-        expect(body.peopleFreeTimeWithoutAgreement).toEqual([{
-            personId: 25,
-            name: "Kim Rivera",
-            householdId: 7,
-            programId: null,
-            programName: null,
-            reason: "FREE_TIME_WITHOUT_AGREEMENT",
-            lastVisitAt: "2026-11-20T18:00:00.000Z",
-        }]);
-        expect(body.blanketStamped).toEqual([{
-            processId: 40,
-            householdId: 7,
-            householdName: "Rivera",
-            bgClearedAt: "2025-02-01T15:00:00.000Z",
-            consentRecorded: true,
-            leads: [
-                { personId: 20, name: "Lee Rivera", email: "lee@x.test", likelySubject: true },
-                { personId: 26, name: "Max Rivera", email: "max@x.test", likelySubject: false },
-            ],
-        }]);
-        expect(body.mergeInheritedBgChecks).toEqual([{
-            personId: 20,
-            name: "Lee Rivera",
-            householdId: 7,
-            lastBackgroundCheck: STAMP_DAY.toISOString(),
-            fromName: "L. Rivera",
-        }]);
+describe("GET /api/membership-audit/compliance bgClearedSince", () => {
+    it.each([
+        ["a valid day", "?bgClearedSince=2025-01-15", new Date("2025-01-15")],
+        ["a garbage value", "?bgClearedSince=not-a-day", null],
+        ["an empty value", "?bgClearedSince=", null],
+        ["no value", "", null],
+    ])("reaches the report from %s", async (_case, query, expected) => {
+        signIn({ isBoardMember: true });
+        expect((await get(query)).status).toBe(200);
+        expectReportFor({ today: TODAY, bgClearedSince: expected });
     });
 });
 
 describe("GET /api/membership-audit/compliance refusals", () => {
-    it("401s a signed-out caller without running a query", async () => {
+    it("401s a signed-out caller without running the report", async () => {
         signIn(null);
         expect((await get()).status).toBe(401);
-        expect(db.boardSettings.findUnique).not.toHaveBeenCalled();
+        expect(mockReport).not.toHaveBeenCalled();
     });
 
     it.each([
         ["a keyholder", { isKeyholder: true }],
         ["a background-check reviewer", { isBackgroundCheckReviewer: true }],
         ["a household lead", { householdId: 7, householdLead: true }],
-    ])("403s %s without running a query", async (_who, claims) => {
+    ])("403s %s without running the report", async (_who, claims) => {
         signIn(claims);
         expect((await get()).status).toBe(403);
-        expect(db.boardSettings.findUnique).not.toHaveBeenCalled();
+        expect(mockReport).not.toHaveBeenCalled();
     });
 });
 
 describe("GET /api/membership-audit/compliance failure", () => {
     it("logs the error and answers 500", async () => {
         signIn({ isBoardMember: true });
-        db.boardSettings.findUnique.mockRejectedValueOnce(new Error("db down"));
+        mockReport.mockRejectedValueOnce(new Error("db down"));
         const res = await get();
         expect(res.status).toBe(500);
         expect(await res.json()).toEqual({ error: "Internal Server Error" });

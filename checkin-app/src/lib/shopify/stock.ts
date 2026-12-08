@@ -91,7 +91,7 @@ const READ_STOCK = `
         }
     }`;
 
-const ACTIVATE_STOCK = `
+export const ACTIVATE_STOCK = `
     mutation ProgramStockActivate($inventoryItemId: ID!, $locationId: ID!, $idempotencyKey: String!) {
         inventoryActivate(inventoryItemId: $inventoryItemId, locationId: $locationId) @idempotent(key: $idempotencyKey) {
             inventoryLevel { id }
@@ -99,7 +99,7 @@ const ACTIVATE_STOCK = `
         }
     }`;
 
-const ADJUST_STOCK = `
+export const ADJUST_STOCK = `
     mutation ProgramStockAdjust($input: InventoryAdjustQuantitiesInput!, $idempotencyKey: String!) {
         inventoryAdjustQuantities(input: $input) @idempotent(key: $idempotencyKey) {
             inventoryAdjustmentGroup { id }
@@ -292,7 +292,8 @@ function stillOwed(write: PendingStockWrite, outcome: "applied" | "notApplied"):
 export type StockTarget = (db: TxClient) => Promise<number>;
 
 /** Serializes a program's seat changes, each with its carry change, against the re-arm recount. */
-async function lockProgramRow(tx: TxClient, programId: number): Promise<void> {
+/** Lock the Program row until the transaction ends. */
+export async function lockProgramRow(tx: TxClient, programId: number): Promise<void> {
     await tx.$queryRaw`SELECT id FROM "Program" WHERE id = ${programId} FOR UPDATE`;
 }
 

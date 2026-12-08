@@ -136,6 +136,20 @@ const reviewRow = {
     orgMembership: null,
 };
 
+// Boundary 1 Aug: the certify dialog offers the years the grant action may record.
+const SETTINGS = { settings: { BoardSettings: { orgMembershipYearBoundary: "2020-08-01T00:00:00.000Z" } } };
+
+/** Picks the first year the certify dialog offers, acknowledging a mismatch if one is shown; returns the year. */
+async function pickCertifyYear(): Promise<number> {
+    fireEvent.click((await screen.findAllByLabelText(/^Membership year this payment is for/))[0]);
+    const option = (await screen.findAllByRole("option"))[0];
+    const year = Number(option.textContent?.slice(0, 4));
+    fireEvent.click(option);
+    const ack = screen.queryByRole("checkbox", { name: /year doesn't match/ });
+    if (ack) fireEvent.click(ack);
+    return year;
+}
+
 describe("AdminMembershipPage", () => {
     it("renders in-flight applications and their status counts", async () => {
         mockFetchJson({ "/api/membership-ops/applications": { processes: rows } });
@@ -247,6 +261,8 @@ describe("AdminMembershipPage", () => {
     it("drives the external-action, certify, and reset controls", async () => {
         setSession({ id: 99, householdId: 99, isBoardMember: true });
         mockFetchJson({
+            "/api/settings/membership": SETTINGS,
+            "/api/membership-ops/membership-products": { problems: [] },
             "/api/membership-ops/applications": { processes: rows },
             "/api/membership-ops/applications/external": { ok: true },
             "/api/membership-ops/applications/certify-payment": { ok: true },
@@ -268,10 +284,13 @@ describe("AdminMembershipPage", () => {
         fireEvent.click(screen.getByRole("button", { name: /Activate without payment/ }));
         // Mantine's `required` prop appends a visible " *" to the label text.
         const certifyReasonInput = await screen.findByLabelText(/^Reason/);
-        // The confirm button is disabled until a reason is entered.
+        // The confirm button is disabled until a reason is entered and a year is picked.
         expect(screen.getByRole("button", { name: "Certify" })).toBeDisabled();
         fireEvent.change(certifyReasonInput, { target: { value: "Paid by check outside Shopify" } });
+        expect(screen.getByRole("button", { name: "Certify" })).toBeDisabled();
+        const year = await pickCertifyYear();
         fireEvent.click(screen.getByRole("button", { name: "Certify" }));
+        await waitFor(() => expect(JSON.parse(String(jest.mocked(global.fetch).mock.calls.find(([url]) => String(url).includes("/certify-payment"))?.[1]?.body))).toMatchObject({ year }));
         await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Certified — membership activated." })));
 
         fireEvent.click(screen.getByRole("button", { name: "Reset for re-review" }));
@@ -292,6 +311,8 @@ describe("AdminMembershipPage", () => {
             const url = String(input);
             if (url.includes("/external")) return answer(400, { error: "The contract is already signed." });
             if (url.includes("/certify-payment")) return answer(409, { error: "This application is no longer awaiting payment.", code: "wrong_phase" });
+            if (url.includes("/api/settings/membership")) return answer(200, SETTINGS);
+            if (url.includes("/membership-products")) return answer(200, { problems: [] });
             return answer(200, { processes: rows });
         });
         global.fetch = fetchMock as unknown as typeof fetch;
@@ -306,6 +327,7 @@ describe("AdminMembershipPage", () => {
         const readsBefore = boardReads();
         fireEvent.click(screen.getByRole("button", { name: /Activate without payment/ }));
         fireEvent.change(await screen.findByLabelText(/^Reason/), { target: { value: "Paid by check" } });
+        await pickCertifyYear();
         fireEvent.click(screen.getByRole("button", { name: "Certify" }));
         await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "This application is no longer awaiting payment." })));
         await waitFor(() => expect(boardReads()).toBe(readsBefore + 1));
@@ -318,7 +340,7 @@ describe("AdminMembershipPage", () => {
         const fetchMock = jest.fn((input: RequestInfo | URL) =>
             String(input).includes("/certify-payment")
                 ? new Promise<Response>((resolve) => { release = resolve; })
-                : Promise.resolve(answer({ processes: rows })));
+                : Promise.resolve(answer(String(input).includes("/api/settings/membership") ? SETTINGS : { processes: rows })));
         global.fetch = fetchMock as unknown as typeof fetch;
         const certifies = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/certify-payment")).length;
         renderPage();
@@ -326,6 +348,7 @@ describe("AdminMembershipPage", () => {
 
         fireEvent.click(screen.getByRole("button", { name: /Activate without payment/ }));
         fireEvent.change(await screen.findByLabelText(/^Reason/), { target: { value: "Paid by check" } });
+        await pickCertifyYear();
         fireEvent.click(screen.getByRole("button", { name: "Certify" }));
         await waitFor(() => expect(certifies()).toBe(1));
         const rowButton = screen.getByRole("button", { name: /Activate without payment/ });
@@ -397,10 +420,11 @@ describe("AdminMembershipPage", () => {
     });
 
     it("shows a household application waiting on its check review", async () => {
-        mockFetchJson({ "/api/membership-ops/applications": { processes: rows } });
+        const leadReview = { ...reviewRow, attestations: [], subjectPerson: { id: 1, name: "Lead One", householdId: 2 } };
+        mockFetchJson({ "/api/membership-ops/applications": { processes: [...rows, leadReview] } });
         renderPage();
-        await screen.findByText("Payment Family");
-        expect(screen.getByText(/waiting on the household's check review/)).toBeInTheDocument();
+        await screen.findAllByText("Payment Family");
+        expect(screen.getAllByText(/waiting on Lead One's review/).length).toBeGreaterThan(0);
     });
 
     describe("cross-links between a household application and its check review", () => {
@@ -422,7 +446,6 @@ describe("AdminMembershipPage", () => {
                 "Background check — waiting on Person 1's review, #7 (1 of 2 approvals).",
             );
             expect(lineOf(screen.getByRole("link", { name: "#1" }))).toHaveTextContent("For: New membership, Awaiting Family, #1");
-            expect(screen.queryByText(/waiting on the household's check review/)).not.toBeInTheDocument();
         });
 
         it("says an unnamed review waits for a reviewer to name the person", async () => {
@@ -781,35 +804,32 @@ describe("AdminMembershipPage", () => {
 describe("failed load", () => {
     it("shows an error with a retry, never the empty state", async () => {
         setSession({ id: 1 });
-        mockFetchJson({});
+        mockFetchJson({ "/api/settings/membership": SETTINGS });
         renderPage();
 
         await settleAfter("/api/membership-ops/applications");
         expect(screen.queryByText("No in-flight membership applications.")).not.toBeInTheDocument();
         expect(await screen.findByText("Couldn't load applications")).toBeInTheDocument();
 
-        mockFetchJson({ "/api/membership-ops/applications": { processes: [] } });
+        mockFetchJson({ "/api/settings/membership": SETTINGS, "/api/membership-ops/applications": { processes: [] } });
         fireEvent.click(screen.getByRole("button", { name: "Retry" }));
         expect(await screen.findByText("No in-flight membership applications.")).toBeInTheDocument();
     });
 });
 
 describe("failed year-boundary load", () => {
-    it("shows the boundary error with a retry on the closed view", async () => {
+    it("shows the boundary error with a retry on every view, since certify needs the year", async () => {
         mockFetchJson({
             "/api/membership-ops/applications?archived=1": { processes: archivedRows },
             "/api/membership-ops/applications": { processes: rows },
         });
         renderPage();
         await screen.findByText("Awaiting Family");
-        expect(screen.queryByText("Couldn't load the membership year boundary")).not.toBeInTheDocument();
-
-        fireEvent.click(screen.getByLabelText("Show closed applications"));
         expect(await screen.findByText("Couldn't load the membership year boundary")).toBeInTheDocument();
 
         mockFetchJson({
-            "/api/settings/membership": { settings: { BoardSettings: { orgMembershipYearBoundary: "2020-08-01T00:00:00.000Z" } } },
-            "/api/membership-ops/applications?archived=1": { processes: archivedRows },
+            "/api/settings/membership": SETTINGS,
+            "/api/membership-ops/applications": { processes: rows },
         });
         fireEvent.click(screen.getByRole("button", { name: "Retry" }));
         await waitFor(() => expect(screen.queryByText("Couldn't load the membership year boundary")).not.toBeInTheDocument());
@@ -825,6 +845,7 @@ describe("Reset for re-review while the reload is in flight", () => {
         const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const answer = (body: unknown) => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) }) as Response;
             if (init?.method === "POST") return answer({});
+            if (!String(input).startsWith("/api/membership-ops/applications")) return answer({});
             reads += 1;
             if (reads === 1) return answer({ processes: [blocked] });
             return new Promise<Response>((resolve) => { finishReload = (rows) => resolve(answer({ processes: rows })); });
@@ -846,75 +867,5 @@ describe("Reset for re-review while the reload is in flight", () => {
 
         finishReload([{ ...blocked, status: "PENDING_BG_REVIEW" }]);
         await waitFor(() => expect(screen.queryByRole("button", { name: "Reset for re-review" })).not.toBeInTheDocument());
-    });
-});
-
-describe("Fix pending background checks", () => {
-    const answer = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) }) as Response;
-    const serve = (settle: () => Response) => {
-        const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-            void init;
-            return String(input).includes("/settle-waiting") ? settle() : answer(200, { processes: rows });
-        });
-        global.fetch = fetchMock as unknown as typeof fetch;
-        return fetchMock;
-    };
-    const settleCalls = (fetchMock: jest.Mock) => fetchMock.mock.calls.filter(([url]) => String(url).includes("/settle-waiting"));
-
-    it("is offered to the board only", async () => {
-        setSession({ id: 99, householdId: 99, isSysadmin: true });
-        serve(() => answer(200, {}));
-        renderPage();
-        await screen.findByText("Awaiting Family");
-        expect(screen.queryByRole("button", { name: "Fix pending background checks" })).not.toBeInTheDocument();
-    });
-
-    it("asks first, and a cancel sends nothing", async () => {
-        setSession({ id: 99, householdId: 99, isBoardMember: true });
-        const fetchMock = serve(() => answer(200, { households: 0, opened: 0, failed: 0 }));
-        renderPage();
-        fireEvent.click(await screen.findByRole("button", { name: "Fix pending background checks" }));
-        expect(await screen.findByText("Re-check every application waiting on a background check?")).toBeInTheDocument();
-        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-        await waitFor(() => expect(screen.queryByText("Re-check every application waiting on a background check?")).not.toBeInTheDocument());
-        expect(settleCalls(fetchMock)).toHaveLength(0);
-    });
-
-    it("shows the counts after a confirm", async () => {
-        setSession({ id: 99, householdId: 99, isBoardMember: true });
-        const fetchMock = serve(() => answer(200, { households: 7, opened: 7, failed: 0 }));
-        renderPage();
-        fireEvent.click(await screen.findByRole("button", { name: "Fix pending background checks" }));
-        fireEvent.click(await screen.findByRole("button", { name: "Re-check" }));
-        await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "green", message: "Re-checked 7 household(s); 7 moved on." })));
-        expect(settleCalls(fetchMock)).toHaveLength(1);
-        expect(settleCalls(fetchMock)[0][1]).toMatchObject({ method: "POST" });
-    });
-
-    it("names failed households and points at System Status, in a message that stays", async () => {
-        setSession({ id: 99, householdId: 99, isBoardMember: true });
-        serve(() => answer(200, { households: 7, opened: 5, failed: 2 }));
-        renderPage();
-        fireEvent.click(await screen.findByRole("button", { name: "Fix pending background checks" }));
-        fireEvent.click(await screen.findByRole("button", { name: "Re-check" }));
-        await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({
-            color: "yellow",
-            message: "Re-checked 7 household(s); 5 moved on. 2 failed: see System Status.",
-            autoClose: false,
-        })));
-    });
-
-    it("shows the server's refusal in a red chip that does not close itself", async () => {
-        setSession({ id: 99, householdId: 99, isBoardMember: true });
-        serve(() => answer(403, { error: "Forbidden" }));
-        renderPage();
-        fireEvent.click(await screen.findByRole("button", { name: "Fix pending background checks" }));
-        fireEvent.click(await screen.findByRole("button", { name: "Re-check" }));
-        await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({
-            color: "red",
-            title: "Fix pending background checks",
-            message: "Forbidden",
-            autoClose: false,
-        })));
     });
 });

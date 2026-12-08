@@ -2,6 +2,7 @@
  * Centralized environment & configuration management.
  * All process.env access should go through this module.
  */
+import { parseFiscalYearEndMonth } from '@checkin/utils/recordRetention';
 
 function requireEnv(name: string): string {
     const value = process.env[name];
@@ -293,6 +294,9 @@ export const config = {
     // Gates getOrCreateContractSigningUrl + syncContractStatus, rather than bare
     // zohoConfigured() checks, so the mock can drive them in dev.
     zohoAvailable: (): boolean => zohoConfiguredEnv() || zohoMockActiveEnv(),
+
+    // The month whose last day ends the org's fiscal year; must match s-read's FISCAL_YEAR_END_MONTH.
+    fiscalYearEndMonth: (): number => parseFiscalYearEndMonth(process.env.FISCAL_YEAR_END_MONTH),
 
     // The one org this deployment and its databases serve; must match the sole Org registry row.
     orgId: (): string => process.env.CHECKIN_ORG_ID || DEFAULT_ORG_ID,

@@ -10,6 +10,21 @@ import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 
 const CERTIFIER_LEVEL = ToolLevel.MAY_CERTIFY_OTHERS;
+const NOT_A_CERTIFIER_MESSAGE = "Forbidden: You are not authorized to certify users on this tool";
+const TARGET_NOT_MEMBER_MESSAGE = "Forbidden: target must belong to an active Treehouse Member household";
+
+// Rank, lowest first; it differs from the enum's declaration order (DOF ranks above CERTIFIED).
+const LEVEL_RANK: readonly ToolLevel[] = [
+    ToolLevel.BASIC,
+    ToolLevel.CERTIFIED,
+    ToolLevel.DOF,
+    ToolLevel.INSTRUCTOR,
+    ToolLevel.MAY_CERTIFY_OTHERS,
+];
+
+function isLowering(from: ToolLevel | undefined, to: ToolLevel): boolean {
+    return from !== undefined && LEVEL_RANK.indexOf(to) < LEVEL_RANK.indexOf(from);
+}
 
 /** Audit table for a refused change to a certifier's level, kept apart from ToolStatus edits. */
 const CERTIFIER_CHANGE_REFUSAL_TABLE = "CertifierChangeRefusal";
@@ -22,7 +37,12 @@ const CERT_COLUMNS = {
     tool: { select: { id: true, name: true } },
 } as const;
 
-type CertWrite = { kind: 'written'; cert: ToolStatus } | { kind: 'certifier' } | { kind: 'conflict' };
+type CertWrite =
+    | { kind: 'written'; cert: ToolStatus }
+    | { kind: 'certifier' }
+    | { kind: 'notCertifier' }
+    | { kind: 'targetNotMember' }
+    | { kind: 'conflict' };
 
 function isToolLevel(value: unknown): value is ToolLevel {
     return typeof value === 'string' && (Object.values(ToolLevel) as string[]).includes(value);
@@ -76,8 +96,9 @@ export const GET = handler('GET /api/shop/certifications', async ({ req, auth })
     return { ToolStatus: certifications };
 });
 
-// withAuth funnels the denied-household check at admission, then the
-// certifier (MAY_CERTIFY_OTHERS) authorization runs.
+// withAuth funnels the denied-household check at admission. Levels below
+// certifier need the caller to hold the certifier level on the tool; the
+// certifier level itself, and a certifier's level, stay with the Board.
 export const POST = withAuth({}, async (req, auth) => {
     const session = { user: auth.user };
 
@@ -95,38 +116,24 @@ export const POST = withAuth({}, async (req, auth) => {
 
         const currentUserId = session.user.id;
         const isSysAdminOrBoard = session.user?.isSysadmin || session.user?.isBoardMember;
-
-        let hasCertifierPermission = isSysAdminOrBoard;
-
-        if (!hasCertifierPermission) {
-            // Check if user is a certifier for this specific tool
-            const currentUserStatus = await prisma.toolStatus.findUnique({
-                where: {
-                    personId_toolId: {
-                        personId: currentUserId,
-                        toolId: parseInt(toolId, 10)
-                    }
-                }
-            });
-
-            if (currentUserStatus && currentUserStatus.level === "MAY_CERTIFY_OTHERS") {
-                hasCertifierPermission = true;
-            }
-        }
-
-        if (!hasCertifierPermission) {
-            return apiError("Forbidden: You are not authorized to certify users on this tool", 403);
-        }
-
-        // Only sysadmins/board may promote a user to MAY_CERTIFY_OTHERS. A tool
-        // certifier can change certification status up to (but not including)
-        // MAY_CERTIFY_OTHERS — they cannot mint new certifiers.
-        if (level === "MAY_CERTIFY_OTHERS" && !isSysAdminOrBoard) {
-            return apiError("Forbidden: Only admins and board members can grant the Certifier level", 403);
-        }
-
         const tId = parseInt(toolId, 10);
         const pId = parseInt(personId, 10);
+
+        const callerStatus = await prisma.toolStatus.findUnique({
+            where: { personId_toolId: { personId: currentUserId, toolId: tId } },
+            select: { level: true },
+        });
+        const isToolCertifier = callerStatus?.level === CERTIFIER_LEVEL;
+
+        if (!isToolCertifier && !isSysAdminOrBoard) {
+            return apiError(NOT_A_CERTIFIER_MESSAGE, 403);
+        }
+
+        // Only sysadmins/board may promote a user to MAY_CERTIFY_OTHERS; a tool
+        // certifier sets the levels below it and cannot mint new certifiers.
+        if (level === CERTIFIER_LEVEL && !isSysAdminOrBoard) {
+            return apiError("Forbidden: Only admins and board members can grant the Certifier level", 403);
+        }
 
         const target = await prisma.person.findUnique({ where: { id: pId }, select: { householdId: true } });
         if (await refuseSelfGrant(prisma, currentUserId, { personId: pId, householdId: target?.householdId ?? null }, {
@@ -136,19 +143,21 @@ export const POST = withAuth({}, async (req, auth) => {
             return apiError(`Forbidden: ${SELF_GRANT_REFUSAL_MESSAGE}`, 403);
         }
 
-        // Both actor and target must belong to an active member family.
-        // Sysadmin/board are exempt from the actor check (system-level role).
+        // The actor must belong to an active member family; sysadmin/board are exempt (system-level role).
         if (!isSysAdminOrBoard && !(await isActiveOrgMember(currentUserId))) {
-            return apiError("Forbidden: certifier must belong to an active member family", 403);
+            return apiError("Forbidden: certifier must belong to an active Treehouse Member household", 403);
         }
-        if (!(await isActiveOrgMember(pId))) {
-            return apiError("Forbidden: target must belong to an active member family", 403);
-        }
+        const targetIsActiveMember = await isActiveOrgMember(pId);
 
         const outcome = await prisma.$transaction(async (tx): Promise<CertWrite> => {
             const currentStatus = await tx.toolStatus.findUnique({
                 where: { personId_toolId: { personId: pId, toolId: tId } }
             });
+
+            // Lowering a level is allowed whatever the target's household standing; raising or a first level is not.
+            if (!targetIsActiveMember && !isLowering(currentStatus?.level, level)) {
+                return { kind: 'targetNotMember' };
+            }
 
             if (currentStatus?.level === CERTIFIER_LEVEL && !session.user.isBoardMember) {
                 await tx.auditLog.create({
@@ -163,6 +172,12 @@ export const POST = withAuth({}, async (req, auth) => {
                     }
                 });
                 return { kind: 'certifier' };
+            }
+
+            // A level below certifier on a non-certifier is set only by a certifier on this tool;
+            // the Board's demotion of a certifier is the one write that reaches here without it.
+            if (level !== CERTIFIER_LEVEL && currentStatus?.level !== CERTIFIER_LEVEL && !isToolCertifier) {
+                return { kind: 'notCertifier' };
             }
 
             // Compare-and-set on the level read above, so a concurrent change
@@ -200,6 +215,12 @@ export const POST = withAuth({}, async (req, auth) => {
 
         if (outcome.kind === 'certifier') {
             return apiError("Forbidden: Only the Board can change the level of a certifier", 403);
+        }
+        if (outcome.kind === 'targetNotMember') {
+            return apiError(TARGET_NOT_MEMBER_MESSAGE, 403);
+        }
+        if (outcome.kind === 'notCertifier') {
+            return apiError(NOT_A_CERTIFIER_MESSAGE, 403);
         }
         if (outcome.kind === 'conflict') {
             return apiError("This certification changed while you were editing it. Reload and try again.", 409);

@@ -38,6 +38,7 @@ import { GET as RENEWAL_STATUS_GET } from '@/app/api/membership/renewal-status/r
 import { GET as MEMBERSHIP_GET } from '@/app/api/membership/route';
 import { GET as HOUSEHOLD_INTAKE_GET } from '@/app/api/household/intake/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -119,7 +120,7 @@ describe('Ownership-boundary authorization', () => {
         return p.id;
     }
     async function mkPendingProcess(householdId: number, status: 'PENDING_PAYMENT' | 'PENDING_RENEWAL', kind: 'INITIAL' | 'RENEWAL') {
-        const m = await prisma.orgMembership.create({ data: { householdId, status: 'NONE', isVolunteerFamily: false } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'NONE', isVolunteerFamily: false } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind, status, contractSignedAt: new Date() } });
     }
 
@@ -398,15 +399,15 @@ describe('Ownership-boundary authorization', () => {
             expect((await GET(req())).status).toBe(401);
         });
         it("the lead gets their own household's details, and no other household's", async () => {
-            as(leadA, { householdId: hhA });
+            as(leadA, { householdId: hhA, householdLead: true });
             const res = await GET(req());
             expect(res.status).toBe(200);
             const body = await res.json();
             expect(body.isLead).toBe(true);
             expect(body.hasEmergencyContact).toBe(true);
-            expect(body.prefill.household.emergencyContactName).toEqual(expect.any(String));
-            expect(body.prefill.primaryParent).toEqual(expect.objectContaining({ id: leadA, dob: '1980-01-01', email: `leada-${TAG}@example.com` }));
-            expect(body.prefill.children).toEqual([expect.objectContaining({ id: memberA, allergies: 'peanuts' })]);
+            expect(body.household.emergencyContactName).toEqual(expect.any(String));
+            expect(body.primaryParent).toEqual(expect.objectContaining({ id: leadA, dob: '1980-01-01', email: `leada-${TAG}@example.com` }));
+            expect(body.children).toEqual([expect.objectContaining({ id: memberA, allergies: 'peanuts' })]);
             expect(JSON.stringify(body)).not.toContain('LeadB');
         });
         it('a non-lead member gets names and the address, but no ages, allergies, emails or emergency contact', async () => {
@@ -417,18 +418,18 @@ describe('Ownership-boundary authorization', () => {
             expect(body.hasHousehold).toBe(true);
             expect(body.isLead).toBe(false);
             expect(body.hasEmergencyContact).toBe(true);
-            expect(body.prefill.household).toEqual(expect.objectContaining({
-                emergencyContactName: null, emergencyContactPhone: null, emergencyContactEmail: null,
-            }));
-            const people = [body.prefill.primaryParent, body.prefill.secondaryParent, ...body.prefill.children].filter(Boolean);
+            for (const field of ['emergencyContactName', 'emergencyContactPhone', 'emergencyContactEmail']) {
+                expect(body.household).not.toHaveProperty(field);
+            }
+            const people = [body.primaryParent, body.secondaryParent, ...body.children].filter(Boolean);
             expect(people.map((p: { id: number }) => p.id).sort()).toEqual([leadA, memberA].sort());
-            for (const p of people) expect(p).toEqual(expect.objectContaining({ email: null, dob: null, over25: false, allergies: null }));
+            for (const p of people) expect(Object.keys(p).sort()).toEqual(['id', 'name']);
             expect(JSON.stringify(body)).not.toMatch(/Contact (One|Two)|555-555-|peanuts|1980-01-01|@example\.com/);
         });
         it("another household's lead sees none of HH_A", async () => {
-            as(leadB, { householdId: hhB });
+            as(leadB, { householdId: hhB, householdLead: true });
             const body = await (await GET(req())).json();
-            expect(body.prefill.primaryParent.id).toBe(leadB);
+            expect(body.primaryParent.id).toBe(leadB);
             expect(JSON.stringify(body)).not.toMatch(/LeadA|MemberA|Contact (One|Two)/);
         });
     });

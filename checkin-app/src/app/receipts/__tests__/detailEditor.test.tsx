@@ -42,7 +42,7 @@ let mockLandsIn = "financial_review";
 
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
-  useLoad: (path: string | null) => ({ data: path === "/r1" ? mockReceipt : path === "/r1/audit-logs" ? mockAudit : null, error: null, reload: mockReload }),
+  useLoad: (path: string | null) => ({ data: path === "/r1" ? { ReceiptView: mockReceipt } : path === "/r1/audit-logs" ? mockAudit : null, error: null, reload: mockReload }),
   useRoles: () => ({ isFinance: mockIsFinance, isBoard: false }),
   send: (...args: unknown[]) => mockSend(...args),
   api: (...args: unknown[]) => mockApi(...args),

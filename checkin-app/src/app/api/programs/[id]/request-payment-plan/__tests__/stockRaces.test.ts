@@ -11,6 +11,9 @@
  */
 import { POST as RequestPost } from "@/app/api/programs/[id]/request-payment-plan/route";
 import { POST as ApprovePost } from "@/app/api/finance-ops/payment-plans/route";
+import prisma from "@/lib/prisma";
+import { enqueueReviewTeam, enqueueScholarshipAck } from "@/lib/scholarshipEmails";
+import { deliverOutbox } from "@/lib/emailOutbox";
 
 type Rec = Record<string, unknown>;
 const mockDb: {
@@ -92,7 +95,7 @@ jest.mock("@/lib/prisma", () => {
     return { __esModule: true, default: root };
 });
 
-const mockUser = { id: 99, isBoardMember: true, isSysadmin: false };
+const mockUser = { id: 99, isBoardMember: true, isFinance: true, isSysadmin: false };
 jest.mock("@/lib/auth", () => ({
     withAuth: (_o: unknown, h: (req: unknown, auth: unknown, ctx: unknown) => unknown) =>
         (req: unknown, ctx: unknown) => h(req, { type: "session", user: mockUser }, ctx),
@@ -102,10 +105,11 @@ jest.mock("@/lib/orgMembership", () => ({ isActiveOrgMember: jest.fn().mockResol
 jest.mock("@/lib/conflictOfInterest", () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 jest.mock("@/lib/scholarshipEmails", () => ({
     resolveScholarshipRecipients: jest.fn().mockResolvedValue([]),
-    notifyReviewTeam: jest.fn(),
-    sendScholarshipAck: jest.fn(),
+    enqueueReviewTeam: jest.fn().mockResolvedValue([]),
+    enqueueScholarshipAck: jest.fn().mockResolvedValue([]),
 }));
 jest.mock("@/lib/email", () => ({ sendEmail: jest.fn() }));
+jest.mock("@/lib/emailOutbox", () => ({ ...jest.requireActual("@/lib/emailOutbox"), deliverOutbox: jest.fn() }));
 jest.mock("@/lib/logger", () => ({
     logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
     logIntegrationError: jest.fn(),
@@ -128,11 +132,11 @@ function seed() {
 }
 
 const requestHold = () => RequestPost(
-    new Request("http://x/api/programs/1/request-payment-plan", { method: "POST", body: JSON.stringify({ participantId: KID, kind: "SCHOLARSHIP" }) }),
+    new Request("http://x/api/programs/1/request-payment-plan", { method: "POST", body: JSON.stringify({ personId: KID, kind: "SCHOLARSHIP" }) }),
     { params: Promise.resolve({ id: String(PROGRAM) }) },
 );
 const approve = () => ApprovePost(
-    new Request("http://x/api/finance-ops/payment-plans", { method: "POST", body: JSON.stringify({ programId: PROGRAM, participantId: KID }) }),
+    new Request("http://x/api/finance-ops/payment-plans", { method: "POST", body: JSON.stringify({ programId: PROGRAM, personId: KID }) }),
 );
 
 /** Seats the store must not sell: ACTIVE, or PENDING with a hold. */
@@ -183,5 +187,46 @@ describe("a request whose -1 failed while a concurrent request placed the hold",
         mockDb.failCarry = true;
         mockDb.onRollback = async (db) => { db.pp.status = "ACTIVE"; };
         expect((await requestHold()).status).toBe(500);
+    });
+});
+
+describe("the request's emails", () => {
+    beforeEach(() => {
+        seed();
+        jest.clearAllMocks();
+    });
+
+    it("a fresh hold writes the review-team email and the acknowledgement in the hold's transaction, and sends them after it commits", async () => {
+        jest.mocked(enqueueReviewTeam).mockResolvedValueOnce([1]);
+        jest.mocked(enqueueScholarshipAck).mockResolvedValueOnce([2]);
+
+        expect((await requestHold()).status).toBe(200);
+
+        expect(jest.mocked(enqueueReviewTeam).mock.calls[0][0]).not.toBe(prisma);
+        expect(jest.mocked(enqueueScholarshipAck).mock.calls[0][2]).toBe("scholarship.ackProgram");
+        expect(deliverOutbox).toHaveBeenCalledWith([1, 2]);
+    });
+
+    it("a failed -1 drops the hold's emails and writes the hold-failed acknowledgement with the request", async () => {
+        mockDb.failCarry = true;
+        jest.mocked(enqueueReviewTeam).mockResolvedValueOnce([1]).mockResolvedValueOnce([3]);
+        jest.mocked(enqueueScholarshipAck).mockResolvedValueOnce([2]).mockResolvedValueOnce([4]);
+
+        expect((await requestHold()).status).toBe(200);
+
+        expect(jest.mocked(enqueueScholarshipAck).mock.calls[1][2]).toBe("scholarship.ackProgramHoldFailed");
+        expect(deliverOutbox).toHaveBeenCalledTimes(1);
+        expect(deliverOutbox).toHaveBeenCalledWith([3, 4]);
+    });
+
+    it("the request a concurrent one already recorded sends nothing", async () => {
+        mockDb.failCarry = true;
+        mockDb.onRollback = async (db) => {
+            Object.assign(db.pp, { isPaymentPlanRequested: true, inventoryHeldAt: new Date() });
+        };
+
+        expect((await requestHold()).status).toBe(200);
+
+        expect(deliverOutbox).toHaveBeenCalledWith([]);
     });
 });

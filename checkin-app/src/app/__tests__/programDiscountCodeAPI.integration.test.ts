@@ -11,6 +11,7 @@
  */
 import { POST } from '@/app/api/programs/[id]/discount-code/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import * as shopify from '@/lib/shopify/discounts';
@@ -35,7 +36,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 async function post(programId: number, participantIds: number[]) {
     const req = new Request(`http://localhost:4000/api/programs/${programId}/discount-code`, {
         method: 'POST',
-        body: JSON.stringify({ participantIds }),
+        body: JSON.stringify({ personIds: participantIds }),
         // CHECKIN_ENV=local also arms the keyless-kiosk fallback in
         // authenticateRequest, which hijacks any cookie-less request as kiosk
         // (403) before the session gate runs — see programsIdAPI's Shopify block.
@@ -72,7 +73,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
             await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: { in: memberships.map((m) => m.id) } } });
             await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
         }
-        await prisma.programParticipant.deleteMany({ where: { program: { name: { contains: TAG } } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { program: { name: { contains: TAG } } } });
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
         await prisma.household.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
@@ -93,7 +94,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
 
         // Unsettled member: ACTIVE membership, no renewal process — valid only
         // through the upcoming boundary.
-        const unsettled = await prisma.person.create({
+        const unsettled = await fixtureClient.person.create({
             data: {
                 email: `unsettled-${TAG}@example.com`, name: 'Unsettled Member', isHouseholdLead: true,
                 household: { create: { name: `Unsettled HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } },
@@ -105,7 +106,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
 
         // Settled member: ACTIVE membership + a terminal ACTIVE process stamped
         // inside the current renewal window — valid one boundary further.
-        const settled = await prisma.person.create({
+        const settled = await fixtureClient.person.create({
             data: {
                 email: `settled-${TAG}@example.com`, name: 'Settled Member', isHouseholdLead: true,
                 household: { create: { name: `Settled HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } },
@@ -173,7 +174,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         statedEarlierProgramId = statedEarlier.id;
 
         // Every checkout below pays for real unpaid claims.
-        await prisma.programParticipant.createMany({
+        await fixtureClient.programParticipant.createMany({
             data: [unsettledPersonId, settledPersonId, nonMemberPersonId].flatMap((personId) => [
                 { programId: coveredProgramId, personId, status: 'PENDING' as const },
                 { programId: uncoveredProgramId, personId, status: 'PENDING' as const },
@@ -276,7 +277,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         expect(mintSpy).not.toHaveBeenCalled();
     });
 
-    it('refuses a checkout without participantIds', async () => {
+    it('refuses a checkout without personIds', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: settledPersonId } });
         const res = await post(coveredProgramId, []);
         expect(res.status).toBe(400);
@@ -284,7 +285,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
     });
 
     it('refuses an ended program: no signature and no code, so no checkout opens', async () => {
-        const ended = await prisma.program.create({
+        const ended = await fixtureClient.program.create({
             data: {
                 appliesToYear: boundary.getUTCFullYear() - 1,
                 startAt: new Date('2026-01-01'),
@@ -304,7 +305,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
     });
 
     it('mints nothing for a member with no unpaid claim in the program', async () => {
-        await prisma.programParticipant.update({
+        await fixtureClient.programParticipant.update({
             where: { programId_personId: { programId: coveredProgramId, personId: settledPersonId } },
             data: { status: 'ACTIVE' },
         });

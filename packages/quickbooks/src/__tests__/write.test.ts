@@ -560,7 +560,7 @@ describe("createVendor", () => {
 });
 
 describe("findOrCreateInKindJournal", () => {
-  const IN_KIND_KEY = qbKey("in-kind", "org-1:receipt:42");
+  const IN_KIND_KEY = qbKey("in-kind", "receipt:42");
   const accounts = { INKIND_INCOME: "400", INKIND_CLEARING: "290", SHOPIFY_BANK: "35" };
   const jreq = (over: Partial<InKindJournalRequest> = {}): InKindJournalRequest => ({
     txnDate: "2025-03-05",

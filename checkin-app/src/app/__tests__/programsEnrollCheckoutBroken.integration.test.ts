@@ -9,6 +9,7 @@
  */
 import { POST as ENROLL } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 
@@ -27,7 +28,7 @@ describe('Enroll into a priced-but-unsellable program is rejected', () => {
     async function cleanup() {
         const progs = await prisma.program.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const progIds = progs.map(p => p.id);
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
         const members = await prisma.person.findMany({ where: { OR: [{ email: { contains: TAG } }, { programParticipants: { some: { programId: { in: progIds } } } }] }, select: { id: true, householdId: true } });
         const hhIds = [...new Set(members.map(m => m.householdId).filter((x): x is number => x != null))];
         await prisma.auditLog.deleteMany({ where: { actorId: { in: members.map(m => m.id) } } });
@@ -72,7 +73,7 @@ describe('Enroll into a priced-but-unsellable program is rejected', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: actor });
         const req = new Request(`http://localhost:4000/api/programs/${programId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId, ...body }),
+            body: JSON.stringify({ personId: participantId, ...body }),
         });
         return ENROLL(req as unknown as import('next/server').NextRequest, params(programId) as unknown as never);
     }

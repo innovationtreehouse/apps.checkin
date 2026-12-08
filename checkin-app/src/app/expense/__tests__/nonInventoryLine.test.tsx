@@ -40,10 +40,10 @@ async function openAssignDialog(line: { gtin13: string | null; nonInventory: boo
     "/expenses/e1": {
       id: "e1", vendorName: "Pizza Place", receiptDate: null, receiptTotalCents: 1000, currency: "USD", state: "assign_ownership",
       needsReimbursement: false, backfill: false,
-      lineItems: [{ id: 1, lineNumber: 1, description: "Pizza", partNumber: "PZ-LG", quantity: 1, totalPriceCents: 1000, isCapital: false, depreciationYears: null, capitalOwnerId: null, ...line }],
+      lineItems: [{ id: 1, lineNumber: 1, description: "Pizza", partNumber: "PZ-LG", quantity: 1, totalPriceCents: 1000, isCapital: false, depreciationYears: null, capitalBudgetOwnerId: null, ...line }],
       approvals: [],
     },
-    "/expenses/e1/line-item-approvals": [{ id: 10, lineItemId: 1, ownerId: null, status: "pending" }],
+    "/expenses/e1/line-item-approvals": [{ id: 10, lineItemId: 1, budgetOwnerId: null, status: "pending" }],
     "/local-owners": [{ id: 3, name: "Robotics", archivedAt: null }],
     "/expenses/e1/signoffs": [
       { lineItemId: 1, filled: [], missing: [], blocked: [], actions: [{ act: "assign-bucket", primary: true, noteRequired: false }], awaiting: [], mayRecordBoardAuthorization: false },

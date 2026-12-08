@@ -23,23 +23,23 @@ interface SeedExpense {
   vendorName: string;
   totalCents: number;
   needsReimbursement?: boolean;
-  approval: { ownerId: number | null; status: string };
+  approval: { budgetOwnerId: number | null; status: string };
   hold?: string;
   taxCents?: number;
 }
 
 const EXPENSES: SeedExpense[] = [
   // A program-bucket card charge waiting on its bucket approvers.
-  { id: "seed-expense-program", state: "owner_approval", vendorName: "TEST-Lumber Co", totalCents: 4200, approval: { ownerId: PROGRAM_BUCKET, status: "pending" } },
+  { id: "seed-expense-program", state: "owner_approval", vendorName: "TEST-Lumber Co", totalCents: 4200, approval: { budgetOwnerId: PROGRAM_BUCKET, status: "pending" } },
   // A line no part map placed: FINANCE assigns its bucket.
-  { id: "seed-expense-unassigned", state: "assign_ownership", vendorName: "TEST-Hardware Co", totalCents: 1500, approval: { ownerId: null, status: "pending" } },
+  { id: "seed-expense-unassigned", state: "assign_ownership", vendorName: "TEST-Hardware Co", totalCents: 1500, approval: { budgetOwnerId: null, status: "pending" } },
   // An org-level line held because no account rule matched, carrying tax no receipt approval covers.
   {
     id: "seed-expense-held",
     state: "qb_on_hold",
     vendorName: "TEST-Electric Co",
     totalCents: 9900,
-    approval: { ownerId: FACILITY_BUCKET, status: "approved" },
+    approval: { budgetOwnerId: FACILITY_BUCKET, status: "approved" },
     hold: "NO_MATCH",
     taxCents: 640,
   },
@@ -50,7 +50,7 @@ const EXPENSES: SeedExpense[] = [
     vendorName: "TEST-Supplies Co",
     totalCents: 2500,
     needsReimbursement: true,
-    approval: { ownerId: null, status: "pending" },
+    approval: { budgetOwnerId: null, status: "pending" },
   },
 ];
 

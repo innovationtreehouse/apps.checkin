@@ -53,6 +53,12 @@ interface Receipt extends ReceiptListRow {
   duplicateNotice?: { matchId: string; uploadedAt: string } | null;
 }
 
+/** The single-receipt read: the receipt, and why its outcome email is stuck when the viewer may see it. */
+interface ReceiptRead {
+  ReceiptView: Receipt;
+  ReceiptOutcomeNoticeView?: { failureReason: string | null } | null;
+}
+
 interface AuditRow {
   id: number;
   action: string;
@@ -145,7 +151,9 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   const fromReview = queueParam !== null && queueBase !== undefined;
   const viewer = useViewer();
   const { isFinance, isBoard } = useRoles();
-  const receipt = useLoad<Receipt>(`/${id}`);
+  const read = useLoad<ReceiptRead>(`/${id}`);
+  const receipt = { ...read, data: read.data?.ReceiptView ?? null };
+  const stuckNotice = read.data?.ReceiptOutcomeNoticeView ?? null;
   const audit = useLoad<AuditRow[]>(isFinance || isBoard ? `/${id}/audit-logs` : null);
   const ocrOff = useLoad<{ ocrEnabled: boolean }>("/settings/ocr").data?.ocrEnabled === false;
   const open = receipt.data != null && !TERMINAL.has(receipt.data.state);
@@ -389,6 +397,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
       ) : (
         r.validationNotes && <Alert color="yellow">{r.validationNotes}</Alert>
       )}
+      {stuckNotice && <Text size="sm" c="red">Outcome email not sent: {stuckNotice.failureReason ?? "no error recorded"}</Text>}
       {READING_STATES.has(r.state) && <ReadingNotice state={r.state} reload={reloadReceipt} />}
       <PurchaseOutcomePanel receipt={r} />
       {r.financialReviewReasons.length > 0 && (

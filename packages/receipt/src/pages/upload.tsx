@@ -220,7 +220,7 @@ export default function UploadPage() {
           )}
           {reimbursing && addsPeople && (
             <Checkbox
-              label="Not a member / not in the list"
+              label="Not a Treehouse Member / not in the list"
               checked={newPerson !== null}
               onChange={(e) => setNewPerson(e.currentTarget.checked ? { name: "", isAdult: false } : null)}
             />
@@ -229,7 +229,7 @@ export default function UploadPage() {
             <>
               <TextInput
                 label="Their full name"
-                description="Adds them as a non-member, who is reimbursed"
+                description="Adds them as someone who isn't a Treehouse Member"
                 maxLength={200}
                 value={newPerson.name}
                 onChange={(e) => setNewPerson({ ...newPerson, name: e.currentTarget.value })}

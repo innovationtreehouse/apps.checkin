@@ -38,8 +38,9 @@ enum AuditAction {
 ///   SCANNER        = physical kiosk badge — measured, exact.
 ///   TYPED          = a clock typed into a form (manual/dashboard entry) —
 ///                    asserted, not measured.
-///   LEAD_MARKED    = staff asserted presence; a roster mark writes BOTH fields
-///                    at the event window, so it is not arrival-only.
+///   LEAD_MARKED    = the program's leader or a volunteer asserted presence; a
+///                    roster mark writes BOTH fields at the event window, so it
+///                    is not arrival-only.
 ///   FACILITY_CLOSE = departure only; the building closed (last keyholder badged
 ///                    out) — stamped at the close moment, bounded by building hours.
 ///   AUTO_CLOSE     = departure only; the nightly cron swept an abandoned open
@@ -147,16 +148,13 @@ model Person {
   /// @sensitivity:internal
   lastBackgroundCheck  DateTime? @db.Date
   /// Set when Resend reports a bounce/complaint for this person's address
-  /// (webhooks/resend); cleared on a later `email.delivered` for the same
-  /// address (self-healing). Role/audit metadata about deliverability, not the
-  /// address itself. @sensitivity:internal
+  /// (webhooks/resend); nothing is sent to it while set. Cleared only by a
+  /// corrected address or a Dismiss on the System Status Problems list.
+  /// Role/audit metadata about deliverability, not the address itself.
+  /// @sensitivity:internal
   emailUndeliverableAt DateTime?
   /// @sensitivity:personal
   notificationSettings Json?
-
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:personal
-  emailSuppressed Boolean @default(false) @ignore
 
   /// @sensitivity:public
   householdId Int
@@ -212,9 +210,9 @@ model Person {
   bgAttestations      BackgroundCheckAttestation[] @relation("BgAttestations")
   bgAttestationsAsSubject BackgroundCheckAttestation[] @relation("BgAttestationSubject")
   personBgProcesses   OrgMembershipProcess[]       @relation("PersonBgSubject")
-  intakeNoteAcks      OrgMembershipProcess[]       @relation("IntakeNoteReads") @ignore
   zohoSigningRequests OrgMembershipProcess[]       @relation("ZohoSigner")
   agreementVersionsAdopted AgreementDocumentVersion[] @relation("AgreementVersionAdopter")
+  agreementMinimumChanges  AgreementMinimumChange[]   @relation("AgreementMinimumChanger")
   corporationLeads    CorporationLead[]
   corporationMembers  CorporationMember[]
   programVolunteers   ProgramVolunteer[]
@@ -356,10 +354,6 @@ model Household {
   state      String?
   /// @sensitivity:internal
   postalCode String?
-
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:pii
-  intakeNotes String? @ignore
 
   /// When the Board archived this idle family to hide it from its lists; null
   /// means not archived. A household member's sign-in unarchives it unless its
@@ -594,7 +588,9 @@ model OrgMembershipProcess {
   /// no PDF was sent.
   /// @sensitivity:internal
   agreementSha256       String?
-  /// How this row's signature was made. Null until signed.
+  /// How this row's signature was or will be made: ZOHO or MOCK from when its
+  /// request is created, BOARD_RECORDED once the Board records it, GRANDFATHERED
+  /// for a row the grandfather migration created with no request. Null with none.
   /// @sensitivity:internal
   signatureSource       AgreementSignatureSource?
   /// When the check was marked started outside, which puts this review in the
@@ -627,6 +623,12 @@ model OrgMembershipProcess {
   /// (2026 for 2026-2027). Set once when the process is paid; null reads as unsettled.
   /// @sensitivity:public
   appliesToYear         Int?
+  /// The membership year this joining application or renewal is for, as the year
+  /// its boundary opens in (2026 for 2026-2027). Set when the row is created and
+  /// never changed. Also set on an adult's PERSON_AGREEMENT and on a MEMBERSHIP_RESIGN,
+  /// the year it re-signs. Null on PERSON_BG and KEY_VOLUNTEER_AGREEMENT.
+  /// @sensitivity:public
+  membershipYear        Int?
   // The @map holds the physical column on its old name: most reads of this model
   // carry no select, so the previous release reads it through a rolling deploy's
   // drain window. Rename it in a later release (contract stage).
@@ -649,20 +651,12 @@ model OrgMembershipProcess {
   /// @sensitivity:hardship
   /// @financeMark
   scholarshipRequestKind ScholarshipRequestKind?
-  /// The membership year a payment-plan request is for: the live year when the
-  /// family asked. Approval certifies this year. Null on a request made before
-  /// this column, which is approved for the year live at approval.
+  /// The membership year a payment-plan request is for: the application's
+  /// membershipYear, set on every request. Approval certifies this year and
+  /// refuses a request without one.
   /// @sensitivity:hardship
   /// @financeMark
   paymentPlanYear       Int?
-  /// Unused columns awaiting their drop. Hidden from the client so no code reads or
-  /// writes them before the columns go. @sensitivity:pii
-  intakeNoteSnapshot    String?                 @ignore
-  /// @sensitivity:internal
-  noteAckById           Int?                    @ignore
-  noteAckBy             Person?                 @relation("IntakeNoteReads", fields: [noteAckById], references: [id]) @ignore
-  /// @sensitivity:internal
-  noteAckAt             DateTime?               @ignore
 
   attestations BackgroundCheckAttestation[]
   clearanceStepFailures ClearanceStepFailure[]
@@ -728,6 +722,32 @@ model AgreementDocumentVersion {
 
   @@unique([document, version])
   @@index([adoptedById])
+}
+
+/// A Board change to an agreement's minimum version without adopting a new file.
+/// Insert-only. The minimum in force is whichever is later: the newest change or
+/// the current version's adoption.
+model AgreementMinimumChange {
+  /// @sensitivity:public
+  id             Int                    @id @default(autoincrement())
+  /// @sensitivity:public
+  document       AgreementDocument
+  /// @sensitivity:public
+  minimumVersion Int
+  /// Membership only: when households re-sign, chosen when this change raised the minimum.
+  /// @sensitivity:internal
+  resignTiming   AgreementResignTiming?
+  /// @sensitivity:public
+  changedAt      DateTime               @default(now())
+  /// @sensitivity:internal
+  changedById    Int
+  changedBy      Person                 @relation("AgreementMinimumChanger", fields: [changedById], references: [id], onDelete: Restrict)
+  /// The Board's note on why the minimum changed.
+  /// @sensitivity:internal
+  note           String?
+
+  @@index([document, changedAt])
+  @@index([changedById])
 }
 
 enum AgreementDocument {
@@ -854,12 +874,6 @@ model BoardSettings {
   /// go to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
-  /// @deprecated Unread and unwritten; scholarship requests go to financeAlertEmailAddress.
-  /// @sensitivity:internal
-  scholarshipNotifyEmail     String?
-  /// @deprecated Unread and unwritten; finance alerts go to financeAlertEmailAddress.
-  /// @sensitivity:internal
-  alertEmailAddress          String?
   /// The Board's group address. @sensitivity:internal
   boardEmailAddress          String?
   /// The address members see for finance questions. @sensitivity:public
@@ -873,27 +887,6 @@ model BoardSettings {
   /// The background-check reviewers' group address: applications awaiting review.
   /// @sensitivity:internal
   bgReviewerEmailAddress     String?
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:internal
-  scholarshipAckSubject String? @ignore
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:internal
-  scholarshipAckMembershipBody String? @ignore
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:internal
-  scholarshipAckProgramBody String? @ignore
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:internal
-  outreachOpeningSubject String? @ignore
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:internal
-  outreachOpeningBody String? @ignore
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:internal
-  outreachReminderSubject String? @ignore
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:internal
-  outreachReminderBody String? @ignore
   /// @sensitivity:internal
   shopifyOrgMembershipProductId String?
   /// @sensitivity:internal
@@ -1317,9 +1310,9 @@ model ProgramInstance {
   leadMentorId     Int?
   leadMentor       Person?          @relation("InstanceLeadMentor", fields: [leadMentorId], references: [id])
   /// @sensitivity:public
-  startAt          DateTime?        @db.Date
+  startDate        DateTime?        @map("startAt") @db.Date
   /// @sensitivity:public
-  endAt            DateTime?        @db.Date
+  endDate          DateTime?        @map("endAt") @db.Date
   /// @sensitivity:public
   phase            ProgramPhase     @default(PLANNING)
   /// @sensitivity:public
@@ -1347,8 +1340,9 @@ model ProgramVolunteer {
   programId     Int
   /// @sensitivity:public
   personId Int
-  /// Program staff see who else is core on their own program. Personal, so a
-  /// lead or core-volunteer view needs no internal grant to carry it.
+  /// A program's leader and volunteers see who else is core on their own
+  /// program. Personal, so a lead or core-volunteer view needs no internal grant
+  /// to carry it.
   /// @sensitivity:personal
   isCore        Boolean @default(false)
 
@@ -1365,8 +1359,9 @@ model ProgramParticipant {
   personId             Int
   /// @sensitivity:public
   status               ProgramParticipantStatus @default(PENDING)
-  /// How a family pays is finance's and the Board's alone: program staff, sysadmins
-  /// and other staff roles see whether a place is paid, never how.
+  /// How a family pays is finance's and the Board's alone: a program's leader
+  /// and volunteers, sysadmins and other roles see whether a place is paid, never
+  /// how.
   /// @sensitivity:hardship
   /// @financeMark
   isPaymentPlanRequested Boolean                  @default(false)
@@ -1497,8 +1492,9 @@ model Event {
   /// @sensitivity:public
   description String?
 
-  /// The session page shows its staff whether attendance is confirmed. Personal,
-  /// so a lead or core-volunteer view needs no internal grant to carry it.
+  /// The session page shows the event's leader and volunteers whether attendance
+  /// is confirmed. Personal, so a lead or core-volunteer view needs no internal
+  /// grant to carry it.
   /// @sensitivity:personal
   attendanceConfirmedAt   DateTime?
   /// @sensitivity:internal
@@ -1674,7 +1670,7 @@ model Visit {
   @@index([personId, departedAt]) // Active visits lookup in /api/scan
   @@index([facilityCloseId])
   // Partial unique index "Visit_one_open_per_participant" — at most one open,
-  // live visit (departedAt IS NULL AND deletedAt IS NULL) per participant.
+  // live visit (departedAt IS NULL AND deletedAt IS NULL) per person.
   // Prisma's DSL can't express a partial unique index, so it lives in raw SQL
   // (20260726120000_visit_tombstone). DB-level backstop against
   // double check-in races.
@@ -1833,6 +1829,7 @@ model FinanceViewLog {
 model Account {
   /// @sensitivity:internal
   id                String  @id @default(cuid())
+  /// The column is named participant_id; it holds the Person id.
   /// @sensitivity:internal
   userId            Int     @map("participant_id")
   /// @sensitivity:internal
@@ -1866,6 +1863,7 @@ model Session {
   id           String      @id @default(cuid())
   /// @sensitivity:secret
   sessionToken String      @unique
+  /// The column is named participant_id; it holds the Person id.
   /// @sensitivity:internal
   userId       Int         @map("participant_id")
   /// @sensitivity:internal
@@ -2018,7 +2016,7 @@ model LifecycleDriftReport {
 }
 
 /// Permanent record of a participant merge, written by
-/// membership-ops/participants/merge in the merge transaction.
+/// membership-ops/people/merge in the merge transaction.
 ///
 /// The merge deletes the merged-away `Person` row, so this archive is what keeps a
 /// merged-away record answerable. Two readers depend on that — the kiosk scan path, which must still
@@ -2163,6 +2161,71 @@ enum PaymentExceptionStatus {
   RESOLVED
 }
 
+/// An order whose money went back. Once a row exists, no payment or clearance
+/// activates anything on this order. Only recordReversal writes it.
+model OrderReversal {
+  /// @sensitivity:internal
+  shopifyOrderId String   @id
+  /// The first reversal kind seen; null only on a row copied from a note that named none.
+  /// @sensitivity:internal
+  kind           String?
+  /// @sensitivity:internal
+  recordedAt     DateTime @default(now())
+}
+
+/// A refund that put store lines back in stock, recorded once per refund.
+model RefundRestock {
+  /// @sensitivity:internal
+  refundId      String              @id
+  /// @sensitivity:internal
+  orderLegacyId String
+  /// @sensitivity:internal
+  recordedAt    DateTime            @default(now())
+  lines         RefundRestockLine[]
+
+  @@index([orderLegacyId])
+}
+
+/// One restocked line of a refund. A refund can restock the same variant on
+/// two lines that name different children, so lines have no natural key.
+model RefundRestockLine {
+  /// @sensitivity:internal
+  id        Int           @id @default(autoincrement())
+  /// @sensitivity:internal
+  refundId  String
+  /// @sensitivity:internal
+  variantId String
+  /// @sensitivity:internal
+  quantity  Int
+  refund    RefundRestock @relation(fields: [refundId], references: [refundId], onDelete: Cascade)
+
+  @@index([refundId])
+}
+
+/// A refund's restocked seats, settled once per program.
+model RefundRestockSettlement {
+  /// @sensitivity:internal
+  refundId  String
+  /// @sensitivity:internal
+  programId Int
+  /// @sensitivity:internal
+  claimedAt DateTime @default(now())
+
+  @@id([refundId, programId])
+}
+
+/// A test order's seats, given back once per program.
+model TestOrderStockReturn {
+  /// @sensitivity:internal
+  orderLegacyId String
+  /// @sensitivity:internal
+  programId     Int
+  /// @sensitivity:internal
+  claimedAt     DateTime @default(now())
+
+  @@id([orderLegacyId, programId])
+}
+
 model PaymentException {
   /// @sensitivity:public
   id                   Int                      @id @default(autoincrement())
@@ -2196,6 +2259,9 @@ model PaymentException {
   /// reopens only when this changes.
   /// @sensitivity:internal
   evidence             String?
+  /// Why the problem was raised, in plain words for the Board. Never decides a reopen.
+  /// @sensitivity:internal
+  reason               String?
 
   // Idempotent re-detection: one row per (kind, order, person), so every person on
   // a multi-person order gets their own row. Two partial unique indexes in raw SQL
@@ -2252,11 +2318,15 @@ model BulkSendItem {
   /// "renew"; older rows may hold "join" from before outreach was renewal-only.
   /// @sensitivity:internal
   variant    String
-  /// "queued" | "sending" | "sent" | "failed" | "skipped_denied" | "skipped_not_member" | "skipped_not_audience"
+  /// "queued" | "sending" | "sent" | "failed" | "skipped_denied" | "skipped_not_member" | "skipped_not_audience".
+  /// A "sending" item has handed its message to the email outbox and counts by its outbox row
+  /// (key "outreach-item-<id>"); "sent" and "failed" are only on items from before the outbox.
   /// @sensitivity:internal
   status     String
+  /// Set only on items from before the outbox; the outbox row records when a message went.
   /// @sensitivity:internal
   sentAt     DateTime?
+  /// Set only on items from before the outbox; the outbox row records why a message failed.
   /// @sensitivity:internal
   error      String?
 
@@ -2399,6 +2469,68 @@ model ProblemDismissal {
   dismissedById Int
   /// @sensitivity:internal
   dismissedAt   DateTime @default(now())
+  /// What the person who pressed Dismiss wrote, if anything.
+  /// @sensitivity:internal
+  note          String?
 
   @@unique([library, step, itemId, failedAt])
+}
+
+/// How a decision-or-money email's send stands (lib/emailOutbox.ts).
+enum EmailOutboxStatus {
+  PENDING
+  SENT
+  FAILED
+  UNCONFIRMED
+  DISMISSED
+}
+
+/// One decision-or-money email, rendered when it was owed. A failed or unconfirmed row is a stuck item on
+/// the Problems list until a person retries or dismisses it; Retry resends the stored copy under the same
+/// idempotency key.
+model EmailOutbox {
+  /// @sensitivity:internal
+  id                Int               @id @default(autoincrement())
+  /// @sensitivity:internal
+  templateKey       String            @map("template_key")
+  /// Empty while the role list in `list` is unset; Retry reads the list's address again.
+  /// @sensitivity:pii
+  recipient         String
+  /// @sensitivity:internal
+  list              String?
+  /// @sensitivity:personal
+  subject           String
+  /// @sensitivity:personal
+  html              String
+  /// Extra message headers, as { name: value }, e.g. Auto-Submitted on a reply to mailed receipts.
+  /// @sensitivity:internal
+  headers           Json?
+  /// The Problems list's name for the email, e.g. "Payment-open email to the Smith household leads".
+  /// @sensitivity:personal
+  about             String
+  /// Sent as Resend's Idempotency-Key header, the same on every try.
+  /// @sensitivity:internal
+  idempotencyKey    String            @unique @map("idempotency_key")
+  /// @sensitivity:internal
+  status            EmailOutboxStatus @default(PENDING)
+  /// @sensitivity:internal
+  attempts          Int               @default(0)
+  /// Set while a send is out; a PENDING row claimed 15 minutes ago with no answer is unconfirmed.
+  /// @sensitivity:internal
+  claimedAt         DateTime?         @map("claimed_at")
+  /// @sensitivity:internal
+  firstFailedAt     DateTime?         @map("first_failed_at")
+  /// @sensitivity:internal
+  failureReason     String?           @map("failure_reason")
+  /// @sensitivity:internal
+  providerMessageId String?           @map("provider_message_id")
+  /// @sensitivity:internal
+  sentAt            DateTime?         @map("sent_at")
+  /// @sensitivity:internal
+  dismissedAt       DateTime?         @map("dismissed_at")
+  /// @sensitivity:internal
+  createdAt         DateTime          @default(now()) @map("created_at")
+
+  @@index([status, claimedAt])
+  @@map("email_outbox")
 }

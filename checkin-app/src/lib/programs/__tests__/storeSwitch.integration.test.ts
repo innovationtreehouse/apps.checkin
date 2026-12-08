@@ -6,6 +6,7 @@
  * Postgres and the CHECKIN_ENV=local Shopify stock mock.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { runMatchAudit, type MatchAuditResult } from '@/lib/finance/matchAudit';
 import { closeProgramStore, openProgramStore } from '@/lib/programs/storeSwitch';
 import { changeProgramStock, localMockStock, setProgramInventory, setProgramProductOffSale } from '@/lib/shopify/stock';
@@ -50,7 +51,7 @@ const closedAt = async () => (await prisma.boardSettings.findUniqueOrThrow({ whe
 
 async function cleanup() {
     const programs = await prisma.program.findMany({ where: { name: { startsWith: TAG } }, select: { id: true } });
-    await prisma.programParticipant.deleteMany({ where: { programId: { in: programs.map((p) => p.id) } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programs.map((p) => p.id) } } });
     await prisma.program.deleteMany({ where: { name: { startsWith: TAG } } });
     await prisma.person.deleteMany({ where: { email: { contains: 'store-switch-test' }, NOT: { id: actorId } } });
     await prisma.household.deleteMany({ where: { name: `${TAG} HH`, householdMembers: { none: {} } } });
@@ -165,7 +166,7 @@ describe('reopening the store', () => {
         const [open, ended] = await closedWith('reopen', 'ended');
         await prisma.program.update({ where: { id: ended.id }, data: { saleEndedAt: new Date('2026-01-02'), offSaleAt: new Date('2026-01-01') } });
         const kid = await prisma.person.create({ data: { name: 'Kid', email: 'kid-store-switch-test@example.com', household: { create: { name: `${TAG} HH` } } } });
-        await prisma.programParticipant.create({ data: { programId: open.id, personId: kid.id, status: 'ACTIVE' } });
+        await fixtureClient.programParticipant.create({ data: { programId: open.id, personId: kid.id, status: 'ACTIVE' } });
 
         const result = await openProgramStore(actorId);
 

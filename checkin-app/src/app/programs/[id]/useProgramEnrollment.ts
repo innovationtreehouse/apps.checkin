@@ -47,9 +47,13 @@ export type ProgramDetail = {
   viewerMemberPricingEligible?: boolean;
   // False while no lead of the viewer's household is a known adult: nobody in it enrolls.
   viewerHasAdultLead?: boolean;
+  // The one date every reservation on this run must be confirmed by.
+  confirmationDeadline?: string | null;
+  // Server-computed for a session caller: the viewer is one of the program's administrators.
+  viewerAdministers?: boolean;
 };
 
-type HouseholdMember = { id: number; name: string | null; dateOfBirth: string | null; isDeclaredAdult?: boolean };
+type HouseholdMember = { id: number; name: string | null; dateOfBirth: string | null; isDeclaredAdult?: boolean; isHouseholdLead?: boolean };
 type HouseholdAnswer = { household: { householdMembers?: HouseholdMember[] } | null };
 type CheckoutPlan = { enrolledIds: number[]; variantId: string; storeDomain: string | undefined; mockPay: boolean; pricingEligible: boolean };
 /** Who was refused and why, and the checkout for the rest (null when nobody was accepted). */
@@ -119,6 +123,9 @@ export function useProgramEnrollment(id: string) {
         return { reason: 'pending', label: 'Not paid yet — select to pay now' };
     }
     if (!program) return { reason: null, label: '' };
+    // Only a lead enrolls another member, and only a lead receives that member's age.
+    const viewerIsLead = householdLoad.data?.household?.householdMembers?.some((m) => m.id === viewer?.id && m.isHouseholdLead) ?? false;
+    if (member.id !== viewer?.id && !viewerIsLead) return { reason: 'lead', label: 'A household lead must enroll them' };
     // Same eligibility rule as the enroll route: a declared over-25 adult clears
     // a youth minimum like "16 and up" without a DOB on file.
     const check = checkProgramAge(member, { minAge: program.minAge, maxAge: program.maxAge, asOf: program.startAt ?? today() });
@@ -136,7 +143,7 @@ export function useProgramEnrollment(id: string) {
   const household = householdLoad.data?.household;
   const householdMembers: HouseholdMember[] = !householdLoad.data ? []
     : household?.householdMembers ?? (session ? [{ id: session.user.id, name: "Myself", dateOfBirth: null }] : []);
-  const memberName = (personId: number) => householdMembers.find((m) => m.id === personId)?.name || 'One member';
+  const memberName = (personId: number) => householdMembers.find((m) => m.id === personId)?.name || 'One household member';
   // After an intake save the picker waits for the re-read, so it never shows the household as it was.
   const [refreshingHousehold, setRefreshingHousehold] = useState(false);
   const loadingHousehold = refreshingHousehold || (!householdLoad.data && !householdLoad.error) || (!intakeLoad.data && !intakeLoad.error);
@@ -192,10 +199,10 @@ export function useProgramEnrollment(id: string) {
     let anyRequested = false;
 
     try {
-      for (const participantId of selectedParticipantIds) {
+      for (const personId of selectedParticipantIds) {
         const enrollRes = await attempt(api(`/api/programs/${id}/participants`, {
           method: 'POST',
-          body: JSON.stringify({ participantId }),
+          body: JSON.stringify({ personId }),
           invalidate: false,
         }));
 
@@ -209,16 +216,16 @@ export function useProgramEnrollment(id: string) {
           method: 'POST',
           // One choice covers the whole selected batch: the ask is the household's
           // situation, not the individual participant's.
-          body: JSON.stringify({ participantId, kind: planKind }),
+          body: JSON.stringify({ personId, kind: planKind }),
           invalidate: false,
         }));
 
         if (res.status === 200) {
           anyRequested = true;
         } else if (enrollRes.status === 200 && res.status >= 500) {
-          errors.push("Enrolled as pending, but failed to alert the Scholarship Review Team for one member. Please email them directly.");
+          errors.push("Enrolled as pending, but failed to alert the Scholarship Review Team for one household member. Please email them directly.");
         } else {
-          const name = householdMembers.find((m) => m.id === participantId)?.name ?? "One member";
+          const name = householdMembers.find((m) => m.id === personId)?.name ?? "One household member";
           errors.push(res.status < 500
             ? `${name}: ${res.error ?? "This request can't go ahead."}`
             : `${name}: We couldn't send your request to the Scholarship Review Team. Please email them directly.`);
@@ -252,7 +259,7 @@ export function useProgramEnrollment(id: string) {
     try {
       const data = await api<{ code?: string | null; signature?: string | null }>(`/api/programs/${id}/discount-code`, {
         method: 'POST',
-        body: JSON.stringify({ participantIds: enrolledIds }),
+        body: JSON.stringify({ personIds: enrolledIds }),
         invalidate: false,
       });
       discountCode = pricingEligible ? data.code ?? null : null;
@@ -270,7 +277,7 @@ export function useProgramEnrollment(id: string) {
       try {
         await api('/api/dev/shopify/orders-paid', {
           method: 'POST',
-          body: JSON.stringify({ programId: Number(id), participantIds: enrolledIds }),
+          body: JSON.stringify({ programId: Number(id), personIds: enrolledIds }),
           invalidate: false,
         });
         showSuccess("Payment mocked (local) — enrollment activated.");
@@ -356,18 +363,18 @@ export function useProgramEnrollment(id: string) {
 
       const outcomes: EnrollOutcome[] = [];
       wrote = true;
-      for (const participantId of selectedParticipantIds) {
+      for (const personId of selectedParticipantIds) {
         const res = await attempt(api(`/api/programs/${id}/participants`, {
           method: 'POST',
-          body: JSON.stringify({ participantId }),
+          body: JSON.stringify({ personId }),
           invalidate: false,
         }));
         // ok and 409 (already enrolled) are both treated as enrolled downstream.
-        outcomes.push({ participantId, ok: res.status === 200, status: res.status, error: res.error });
+        outcomes.push({ personId, ok: res.status === 200, status: res.status, error: res.error });
       }
 
       const { enrolledIds, refused } = aggregateEnrollOutcomes(outcomes);
-      const named = refused.map((r) => ({ name: memberName(r.participantId), reason: r.error }));
+      const named = refused.map((r) => ({ name: memberName(r.personId), reason: r.error }));
 
       if (enrolledIds.length > 0) notifyNavRefresh();
 
@@ -383,7 +390,7 @@ export function useProgramEnrollment(id: string) {
       }
 
       if (enrolledIds.length > 0) {
-        showSuccess(enrolledIds.length > 1 ? `Successfully enrolled ${enrolledIds.length} members!` : "Successfully enrolled!");
+        showSuccess(enrolledIds.length > 1 ? `Successfully enrolled ${enrolledIds.length} household members!` : "Successfully enrolled!");
       }
       named.forEach((r) => showError(`${r.name}: ${r.reason}`));
     } catch (e) {

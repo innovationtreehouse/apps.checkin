@@ -37,19 +37,20 @@
     "@checkin/pg-kit": "*",
     "@checkin/receipt-types": "*",
     "@checkin/workflows": "*",
-    "@prisma/adapter-pg": "^7.8.0",
-    "@prisma/client": "^7.8.0",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "xstate": "^5.32.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@checkin/pg-test-harness": "*",
     "@checkin/receipt-contract-fixtures": "*",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.0.0",
+    "@vitest/coverage-v8": "^4.1.12",
     "dotenv": "^17.0.0",
-    "prisma": "^7.8.0",
+    "prisma": "^7.10.1",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.12"
   }
 }

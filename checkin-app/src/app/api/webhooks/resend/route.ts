@@ -5,6 +5,7 @@ import { logger } from "@/lib/logger";
 import { config } from "@/lib/config";
 import { withWebhook } from "@/lib/webhookAuth";
 import { canonicalizeEmail } from "@/lib/emailNormalize";
+import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 
 /**
  * Verify Resend's inbound webhook — signed via Svix (svix-id/svix-timestamp/
@@ -47,36 +48,37 @@ function toAddresses(data: ResendWebhookEvent["data"]): string[] {
 }
 
 /**
- * Find every Person whose stored email matches `address` under the shared
- * Gmail/+tag-aware canonicalization (lib/emailNormalize) — Resend echoes back
- * exactly the address sendEmail submitted, so this is almost always an exact
- * hit; canonicalizing only matters for a stray case/punctuation difference.
+ * The people the reported address belongs to. Resend echoes back exactly the address sent, and
+ * Person.email is stored normalized, so a normalized match is the person mailed; only with no such
+ * match does the Gmail/+tag-aware canonical form (lib/emailNormalize) find a stored variant. Matching
+ * exactly first keeps one bounce from flagging a different person whose address shares a canonical form.
  *
- * ponytail: O(n) scan over people with an email set, no indexed normalized
- * column. Fine at this org's membership-list scale (bounce/complaint events
- * are rare and rate-limited); add an indexed column if the Person table grows
- * large enough for this to show up in practice.
+ * ponytail: the canonical fallback is an O(n) scan over people with an email set, no indexed
+ * canonical column. Fine at this org's membership-list scale (bounce/complaint events are rare and
+ * rate-limited); add an indexed column if the Person table grows large enough for this to show up.
  */
 async function findPersonIdsByEmail(address: string): Promise<number[]> {
-    const normalized = canonicalizeEmail(address);
+    const exact = await prisma.person.findMany({ where: { email: normalizeEmail(address) }, select: { id: true } });
+    if (exact.length > 0) return exact.map((p) => p.id);
+    const canonical = canonicalizeEmail(address);
     const people = await prisma.person.findMany({
         where: { email: { not: null } },
         select: { id: true, email: true },
     });
-    return people.filter((p) => p.email && canonicalizeEmail(p.email) === normalized).map((p) => p.id);
+    return people.filter((p) => p.email && canonicalizeEmail(p.email) === canonical).map((p) => p.id);
 }
 
 /**
  * POST /api/webhooks/resend — Resend email-deliverability events.
  *
- *   email.bounced / email.complained → stamp Person.emailUndeliverableAt (flag).
- *   email.delivered                  → clear it (self-healing: the address works again).
+ *   email.bounced / email.complained → stamp Person.emailUndeliverableAt (flag). Nothing is sent to
+ *                                      the address until it is corrected or the flag is cleared from
+ *                                      System Status (lib/emailUndeliverable.ts); a delivery report
+ *                                      never clears it, since it can arrive for an earlier send.
  *   email.delivery_delayed           → log only, no flag (a delay isn't a broken address).
  *   anything else                    → acknowledged and ignored, so Resend stops retrying.
  *
- * An address with no matching Person no-ops cleanly (still 200s). Setting/
- * clearing the same flag more than once is harmless — idempotent by design, no
- * dedupe bookkeeping needed.
+ * An address with no matching Person no-ops cleanly (still 200s). A repeat report re-stamps the flag.
  */
 export const POST = withWebhook({ provider: "resend", verify: verifyResendSignature }, async (_req, event: ResendWebhookEvent) => {
     const addresses = toAddresses(event.data);
@@ -88,14 +90,6 @@ export const POST = withWebhook({ provider: "resend", verify: verifyResendSignat
                 const ids = await findPersonIdsByEmail(address);
                 if (ids.length === 0) continue;
                 await prisma.person.updateMany({ where: { id: { in: ids } }, data: { emailUndeliverableAt: new Date() } });
-            }
-            return NextResponse.json({ ok: true });
-        }
-        case "email.delivered": {
-            for (const address of addresses) {
-                const ids = await findPersonIdsByEmail(address);
-                if (ids.length === 0) continue;
-                await prisma.person.updateMany({ where: { id: { in: ids } }, data: { emailUndeliverableAt: null } });
             }
             return NextResponse.json({ ok: true });
         }

@@ -52,7 +52,7 @@ interface LineSpec { actions?: Act[]; awaiting?: string[]; status?: string }
 
 const line = (id: number) => ({
   id, lineNumber: id, description: `Part ${id}`, partNumber: null, quantity: 1, unitPriceCents: 1000, totalPriceCents: 1000,
-  gtin13: null, isDelayed: false, isCapital: false, depreciationYears: null, capitalOwnerId: null,
+  gtin13: null, isDelayed: false, isCapital: false, depreciationYears: null, capitalBudgetOwnerId: null,
 });
 
 function load(specs: LineSpec[], expense: Record<string, unknown> = {}, loads: Record<string, unknown> = {}) {
@@ -64,7 +64,7 @@ function load(specs: LineSpec[], expense: Record<string, unknown> = {}, loads: R
       approvals: [],
       ...expense,
     },
-    "/expenses/e1/line-item-approvals": specs.map((s, i) => ({ id: 10 + i, lineItemId: i + 1, ownerId: 3, status: s.status ?? "pending" })),
+    "/expenses/e1/line-item-approvals": specs.map((s, i) => ({ id: 10 + i, lineItemId: i + 1, budgetOwnerId: 3, status: s.status ?? "pending" })),
     "/expenses/e1/signoffs": specs.map((s, i) => ({
       lineItemId: i + 1, filled: [], missing: ["SUBMITTER", "TREASURER"], blocked: [], actions: s.actions ?? [], awaiting: s.awaiting ?? [],
       mayRecordBoardAuthorization: false,
@@ -128,7 +128,7 @@ describe("a status without acts", () => {
         currency: "USD", submittedAt: "2026-10-01T00:00:00Z", state: "owner_approval", needsReimbursement: false, reimburseePersonId: null, backfill: false,
         lineItems: [line(1)], approvals: [],
       },
-      "/expenses/e1/line-item-approvals": [{ id: 10, lineItemId: 1, ownerId: 3, status: "pending" }],
+      "/expenses/e1/line-item-approvals": [{ id: 10, lineItemId: 1, budgetOwnerId: 3, status: "pending" }],
       "/expenses/e1/signoffs": [{ lineItemId: 1, filled: [], missing: ["SUBMITTER", "TREASURER"], blocked: [] }],
     };
     render(<MantineProvider><ExpenseDetailPage id="e1" /></MantineProvider>);

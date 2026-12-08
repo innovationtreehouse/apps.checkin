@@ -7,6 +7,7 @@
  * classify to its declared to-state afterwards, and a row it refuses must still classify.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import {
     ENROLLMENT_GUARDS,
     ENROLLMENT_WRITES,
@@ -38,11 +39,11 @@ describe('enrollment guards on real rows', () => {
             data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: TAG, enrollmentStatus: 'OPEN' },
         });
         programId = program.id;
-        await prisma.programParticipant.create({ data: { programId, personId, status: 'PENDING' } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId, status: 'PENDING' } });
     });
 
     afterAll(async () => {
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         await prisma.person.delete({ where: { id: personId } });
         await prisma.household.delete({ where: { id: householdId } });
@@ -52,7 +53,7 @@ describe('enrollment guards on real rows', () => {
 
     async function seed(shape: EnrollmentRow) {
         const now = new Date();
-        await prisma.programParticipant.update({
+        await fixtureClient.programParticipant.update({
             where: key(),
             data: {
                 status: shape.status,
@@ -74,7 +75,7 @@ describe('enrollment guards on real rows', () => {
             await seed(shape);
             let took = false;
             for (const step of guard.steps) {
-                const { count } = await prisma.programParticipant.updateMany({
+                const { count } = await fixtureClient.programParticipant.updateMany({
                     where: { programId, personId, ...writes[step].where },
                     data: writes[step].data(new Date()),
                 });

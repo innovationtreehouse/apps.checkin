@@ -72,6 +72,7 @@ Copy `.env.example` to `.env` (git-ignored) and fill it in:
 **Required Admin API scopes:**
 - `read_orders` — orders, line items, money, refunds.
 - `read_customers` — buyer email/name on orders.
+- `read_products` — each order line's `variant`, which ties a line to a membership year or a program. Without it Shopify refuses the whole orders query.
 - `read_shopify_payments_accounts` — access the `shopifyPaymentsAccount` object.
 - `read_shopify_payments_payouts` — the `payouts` + `balanceTransactions` connections.
 
@@ -79,6 +80,11 @@ Copy `.env.example` to `.env` (git-ignored) and fill it in:
 `read_shopify_payments_*` scopes above — you need both.) Add these to the app,
 **release a new version**, and **install/update** it on the store for the scopes to
 take effect.
+
+Each sync run first checks that the app holds every scope above
+(`REQUIRED_SCOPES` in `src/shopify/scopes.ts`, the source of this list) and fails
+naming any that are missing. checkin shows that failure on the system status
+Problems list and in the Shopify Mirror diagnostics.
 
 **Getting the token (new Dev Dashboard apps).** Shopify has removed the legacy
 "Develop apps → reveal Admin API access token" flow for many stores. Apps created in

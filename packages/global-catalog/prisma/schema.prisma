@@ -139,7 +139,7 @@ model ReferenceConflict {
   /// @sensitivity:public
   itemReferenceId  Int       @map("item_reference_id")
   /// @sensitivity:public
-  orgId            String?   @map("org_id")
+  orgId            String    @map("org_id")
   /// @sensitivity:public
   existingGtin13   String    @map("existing_gtin13")
   /// @sensitivity:public
@@ -326,7 +326,7 @@ model WorkflowTransitionLog {
   /// @sensitivity:public
   recordId             Int       @map("record_id")
   /// @sensitivity:public
-  orgId                String?   @map("org_id")
+  orgId                String    @map("org_id")
   /// @sensitivity:public
   fromStatus           String    @map("from_status")
   /// @sensitivity:public

@@ -9,6 +9,7 @@
  * shape, not a mocked approximation of it.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { computeRecipientSnapshot } from '@/lib/outreach/recipients';
 
@@ -49,7 +50,7 @@ async function makeLead(householdId: number, email: string | null) {
 /** A household whose membership is ACTIVE, with one lead; returns the membership id. */
 async function makeMember(label: string, email: string | null) {
     const hh = await makeHousehold(label);
-    const membership = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
     await makeLead(hh.id, email);
     return membership.id;
 }
@@ -75,10 +76,10 @@ describe('outreach recipient snapshot', () => {
         const none = await makeHousehold('NonMember');
         await makeLead(none.id, `nonmember-${TAG}@example.com`);
         const revoked = await makeHousehold('Revoked');
-        await prisma.orgMembership.create({ data: { householdId: revoked.id, status: 'REVOKED' } });
+        await fixtureClient.orgMembership.create({ data: { householdId: revoked.id, status: 'REVOKED' } });
         await makeLead(revoked.id, `revoked-${TAG}@example.com`);
         const applying = await makeHousehold('Applying');
-        const applyingMembership = await prisma.orgMembership.create({ data: { householdId: applying.id, status: 'NONE' } });
+        const applyingMembership = await fixtureClient.orgMembership.create({ data: { householdId: applying.id, status: 'NONE' } });
         await makeLead(applying.id, `applying-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: applyingMembership.id, kind: 'INITIAL', status: 'INTAKE' } });
 
@@ -182,7 +183,7 @@ describe('outreach recipient snapshot', () => {
     it('leaves out denied and archived households', async () => {
         await setBoundary(BOUNDARY);
         const denied = await makeHousehold('Denied');
-        await prisma.orgMembership.create({ data: { householdId: denied.id, status: 'DENIED' } });
+        await fixtureClient.orgMembership.create({ data: { householdId: denied.id, status: 'DENIED' } });
         await makeLead(denied.id, `denied-${TAG}@example.com`);
         const archivedId = await makeMember('Archived', `archived-${TAG}@example.com`);
         const archived = await prisma.orgMembership.findUniqueOrThrow({ where: { id: archivedId } });

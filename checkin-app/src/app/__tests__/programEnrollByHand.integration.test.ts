@@ -8,6 +8,7 @@
  */
 import { DELETE, POST } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { orderEntitlesEnrollment, type EntitlementOrder } from '@/lib/finance/reconcile/program';
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
@@ -48,7 +49,7 @@ const newOrderId = () => String(nextOrder++);
 
 function paidOrder(legacyId: string): MirrorOrder {
     return {
-        orderGid: `gid://shopify/Order/${legacyId}`, legacyId, customerEmail: null, financialStatus: 'PAID',
+        orderGid: `gid://shopify/Order/${legacyId}`, legacyId, name: null, customerEmail: null, financialStatus: 'PAID',
         totalCents: 1000, subtotalCents: 1000, totalRefundedCents: 0, discountCents: 0, discountCodes: [],
         cancelledAt: null, processedAt: null, updatedAt: new Date(), lastSyncedAt: new Date(), noteAttributes: null,
     };
@@ -83,7 +84,7 @@ describe('enroll by hand', () => {
         });
     }
     async function claim(personId: number, held = false): Promise<void> {
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: {
                 programId, personId, status: 'PENDING', pendingSince: new Date(),
                 ...(held && { isPaymentPlanRequested: true, inventoryHeldAt: new Date() }),
@@ -114,7 +115,7 @@ describe('enroll by hand', () => {
     afterAll(async () => {
         await prisma.paymentException.deleteMany({ where: { programId } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: programId } });
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         const people = await prisma.person.findMany({ where: { email: { endsWith: `${TAG}@example.com` } }, select: { id: true, householdId: true } });
         await prisma.emergencyContact.deleteMany({ where: { householdId: { in: people.map((p) => p.householdId) } } });
@@ -129,7 +130,7 @@ describe('enroll by hand', () => {
         await prisma.program.update({ where: { id: programId }, data: { offSaleAt: new Date('2000-01-01') } });
         try {
             as(financeId, { isFinance: true });
-            const { status, data } = await post({ participantId: c.id, basis: 'OUTSIDE_PAYMENT', note: 'check 1042' });
+            const { status, data } = await post({ personId: c.id, basis: 'OUTSIDE_PAYMENT', note: 'check 1042' });
             expect(status).toBe(200);
             expect(data.enrollment).toMatchObject({ status: 'ACTIVE', enrollmentBasis: 'OUTSIDE_PAYMENT', shopifyOrderId: null, pendingSince: null });
         } finally {
@@ -147,7 +148,7 @@ describe('enroll by hand', () => {
         const c = await child(financeHouseholdId);
         await claim(c.id);
         as(financeId, { isFinance: true });
-        const { status, data } = await post({ participantId: c.id, basis: 'COMP' });
+        const { status, data } = await post({ personId: c.id, basis: 'COMP' });
         expect(status).toBe(403);
         expect(data.error).toMatch(/own household/);
         expect((await rowOf(c.id)).status).toBe('PENDING');
@@ -156,8 +157,8 @@ describe('enroll by hand', () => {
     it('a sysadmin can no longer comp; with an override and no basis the place waits for payment', async () => {
         const c = await child();
         as(sysadminId, { isSysadmin: true });
-        expect((await post({ participantId: c.id, basis: 'COMP', override: true })).status).toBe(403);
-        const { status, data } = await post({ participantId: c.id, override: true });
+        expect((await post({ personId: c.id, basis: 'COMP', override: true })).status).toBe(403);
+        const { status, data } = await post({ personId: c.id, override: true });
         expect(status).toBe(200);
         expect(data.enrollment.status).toBe('PENDING');
     });
@@ -165,7 +166,7 @@ describe('enroll by hand', () => {
     it('the Board enrolls someone not yet on the roster as a comp', async () => {
         const c = await child();
         as(boardId, { isBoardMember: true });
-        const { status, data } = await post({ participantId: c.id, basis: 'COMP', override: true });
+        const { status, data } = await post({ personId: c.id, basis: 'COMP', override: true });
         expect(status).toBe(200);
         expect(data.enrollment).toMatchObject({ status: 'ACTIVE', enrollmentBasis: 'COMP' });
         expect((await rowOf(c.id)).seatTakenWithoutSaleAt).not.toBeNull();
@@ -176,21 +177,21 @@ describe('enroll by hand', () => {
         await claim(c.id);
         const oid = newOrderId();
         as(financeId, { isFinance: true });
-        const { status, data } = await post({ participantId: c.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid });
+        const { status, data } = await post({ personId: c.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid });
         expect(status).toBe(200);
         expect(data.enrollment).toMatchObject({ status: 'ACTIVE', enrollmentBasis: 'MATCHED_ORDER', shopifyOrderId: oid });
         expect(adjust).not.toHaveBeenCalled(); // the sale took its own unit
 
         const later: EntitlementOrder = { ...paidOrder(oid), lines: [LINE], checkoutSig: signCheckout(programId, [c.id], c.householdId) };
         const verdict = await orderEntitlesEnrollment(later, programId, [c.id]);
-        expect(verdict).toEqual({ ok: false, kind: null, personId: undefined, nothingAwaiting: true });
+        expect(verdict).toEqual({ ok: false, kind: null, personId: undefined, nothingAwaiting: true, why: { cause: 'nothing_awaiting' } });
     });
 
     it('a store order for someone already enrolled as paid outside the store IS raised as a duplicate', async () => {
         const c = await child();
         await claim(c.id);
         as(financeId, { isFinance: true });
-        expect((await post({ participantId: c.id, basis: 'OUTSIDE_PAYMENT' })).status).toBe(200);
+        expect((await post({ personId: c.id, basis: 'OUTSIDE_PAYMENT' })).status).toBe(200);
 
         const order: EntitlementOrder = { ...paidOrder(newOrderId()), lines: [LINE], checkoutSig: signCheckout(programId, [c.id], c.householdId) };
         const verdict = await orderEntitlesEnrollment(order, programId, [c.id]);
@@ -206,7 +207,7 @@ describe('enroll by hand', () => {
         await activateProgramEnrollment({ programId, personIds: [a.id], shopifyOrderId: oid, lines: [LINE] });
 
         as(financeId, { isFinance: true });
-        const { status } = await post({ participantId: b.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid });
+        const { status } = await post({ personId: b.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid });
         expect(status).toBe(409);
         expect((await rowOf(b.id)).status).toBe('PENDING');
     });
@@ -223,7 +224,7 @@ describe('enroll by hand', () => {
         })));
 
         as(financeId, { isFinance: true });
-        const { status, data } = await post({ participantId: b.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid });
+        const { status, data } = await post({ personId: b.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid });
         expect(status).toBe(409);
         expect(data.error).toMatch(/someone besides this person/);
         expect((await rowOf(b.id)).status).toBe('PENDING');
@@ -237,16 +238,16 @@ describe('enroll by hand', () => {
         const oid = newOrderId();
         await activateProgramEnrollment({ programId, personIds: [a.id], shopifyOrderId: oid, lines: [{ ...LINE, quantity: 2, currentQuantity: 2 }] });
         // a is removed (the audit keeps the order) and enrolls again.
-        await prisma.programParticipant.delete({ where: { programId_personId: { programId, personId: a.id } } });
+        await fixtureClient.programParticipant.delete({ where: { programId_personId: { programId, personId: a.id } } });
         await prisma.auditLog.create({ data: { actorId: boardId, action: 'DELETE', tableName: 'ProgramParticipant', affectedEntityId: a.id, secondaryAffectedEntity: programId, oldData: { programId, personId: a.id, status: 'ACTIVE', shopifyOrderId: oid } } });
         await claim(a.id);
         orderLines.mockResolvedValue([{ ...LINE, quantity: 2, currentQuantity: 2 }]);
 
         as(financeId, { isFinance: true });
-        expect((await post({ participantId: a.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid })).status).toBe(409);
+        expect((await post({ personId: a.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid })).status).toBe(409);
         const replay = await activateProgramEnrollment({ programId, personIds: [a.id], shopifyOrderId: oid, lines: [{ ...LINE, quantity: 2, currentQuantity: 2 }] });
         expect(replay.activatedCount).toBe(0);
-        expect((await post({ participantId: b.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid })).status).toBe(200);
+        expect((await post({ personId: b.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid })).status).toBe(200);
         expect((await rowOf(a.id)).status).toBe('PENDING');
     });
 
@@ -255,7 +256,7 @@ describe('enroll by hand', () => {
         await claim(c.id);
         await prisma.household.update({ where: { id: c.householdId }, data: { archivedAt: new Date() } });
         as(financeId, { isFinance: true });
-        expect((await post({ participantId: c.id, basis: 'OUTSIDE_PAYMENT' })).status).toBe(409);
+        expect((await post({ personId: c.id, basis: 'OUTSIDE_PAYMENT' })).status).toBe(409);
         expect((await rowOf(c.id)).status).toBe('PENDING');
     });
 
@@ -264,7 +265,7 @@ describe('enroll by hand', () => {
         await prisma.program.update({ where: { id: programId }, data: { orgMemberPriceCents: null, nonOrgMemberPriceCents: null } });
         try {
             as(boardId, { isBoardMember: true });
-            expect((await post({ participantId: c.id, basis: 'COMP' })).status).toBe(400);
+            expect((await post({ personId: c.id, basis: 'COMP' })).status).toBe(400);
         } finally {
             await prisma.program.update({ where: { id: programId }, data: { orgMemberPriceCents: 1000, nonOrgMemberPriceCents: 1000 } });
         }
@@ -274,12 +275,12 @@ describe('enroll by hand', () => {
         const c = await child();
         await claim(c.id);
         as(financeId, { isFinance: true });
-        expect((await post({ participantId: c.id, basis: 'OUTSIDE_PAYMENT' })).status).toBe(200);
+        expect((await post({ personId: c.id, basis: 'OUTSIDE_PAYMENT' })).status).toBe(200);
         await prisma.program.update({ where: { id: programId }, data: { orgMemberPriceCents: null, nonOrgMemberPriceCents: null } });
         try {
             as(sysadminId, { isSysadmin: true });
             const res = await DELETE(
-                new Request(`http://localhost:4000/api/programs/${programId}/participants`, { method: 'DELETE', body: JSON.stringify({ participantId: c.id }) }) as unknown as import('next/server').NextRequest,
+                new Request(`http://localhost:4000/api/programs/${programId}/participants`, { method: 'DELETE', body: JSON.stringify({ personId: c.id }) }) as unknown as import('next/server').NextRequest,
                 { params: Promise.resolve({ id: String(programId) }) } as unknown as never,
             );
             expect(res.status).toBe(403);
@@ -299,7 +300,7 @@ describe('enroll by hand', () => {
             await claim(c.id, true);
             as(financeId, { isFinance: true });
             const oid = newOrderId();
-            const { status, data } = await post({ participantId: c.id, basis, ...(basis === 'MATCHED_ORDER' && { shopifyOrderId: oid }) });
+            const { status, data } = await post({ personId: c.id, basis, ...(basis === 'MATCHED_ORDER' && { shopifyOrderId: oid }) });
             expect(status).toBe(200);
             expect(data.enrollment.inventoryHeldAt).toBeNull();
             expect(data.enrollment.seatTakenWithoutSaleAt !== null).toBe(stamped);

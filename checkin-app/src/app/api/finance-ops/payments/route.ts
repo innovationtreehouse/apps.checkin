@@ -4,15 +4,19 @@ import prisma from "@/lib/prisma";
 import { handler } from "@/security/handler";
 import { ordersByLegacyIds, type MirrorOrder } from "@/lib/shopifyRead/client";
 import { archivedPeople } from "@/lib/person/archivedPeople";
+import { diagnose, type Diagnosis } from "@/lib/finance/reconcile/diagnose";
+import { orderPanels, type OrderPanel } from "@/lib/finance/reconcile/orderPanel";
 
 /**
- * GET /api/finance-ops/payments — the board's queue of reconciler-detected
- * payment problems (PaymentException) still needing action: OPEN or ACKNOWLEDGED,
- * CRITICAL before WARN, newest first.
+ * GET /api/finance-ops/payments — the reconciler-detected payment problems
+ * (PaymentException) still needing action, which the board acts on and finance
+ * reads: OPEN or ACKNOWLEDGED, CRITICAL before WARN, newest first.
  *
  * Live order amounts are NOT stored on the row (they drift): we re-read them from
- * the s-read mirror by shopifyOrderId. A mirror-less env (unconfigured) just
- * yields no live block — the row still lists. See lib/shopifyRead/client.ts.
+ * the s-read mirror by shopifyOrderId, with the order's name and its panel (lines,
+ * checkout attributes, related orders). A row stored without a reason gets one worked
+ * out now. A mirror-less env (unconfigured) just yields no live block or panel — the
+ * row still lists. See lib/shopifyRead/client.ts.
  */
 export const GET = handler(
     "GET /api/finance-ops/payments",
@@ -72,8 +76,12 @@ export const GET = handler(
         }
         const programMap = new Map(programs.map((p) => [p.id, p]));
         const orderMap = new Map(orders.filter((o) => o.legacyId !== null).map((o) => [o.legacyId as string, o]));
+        const [panels, diagnoses] = await Promise.all([
+            buildPanels(orders),
+            Promise.all(exceptions.map((e) => (e.reason !== null ? null : diagnoseRow(e, e.shopifyOrderId !== null ? orderMap.get(e.shopifyOrderId) ?? null : null)))),
+        ]);
 
-        const rows = exceptions.map((e) => {
+        const rows = exceptions.map((e, i) => {
             const proc = e.processId !== null ? procMap.get(e.processId) : undefined;
             const household = proc?.orgMembership?.household;
             const lead = household?.householdMembers[0];
@@ -94,8 +102,10 @@ export const GET = handler(
                 familyName: person?.name ?? household?.name ?? null,
                 familyEmail: person?.email ?? lead?.email ?? null,
                 programName: program?.name ?? null,
-                // Only this kind stores Board-facing wording; other kinds' evidence is a reopen key.
-                detail: e.kind === "DUPLICATE_MEMBERSHIP_PAYMENT" ? e.evidence : null,
+                orderName: order?.name ?? null,
+                reason: e.reason ?? diagnoses[i]?.reason ?? null,
+                reasonAsOfNow: e.reason === null && !!diagnoses[i]?.asOfNow,
+                order: e.shopifyOrderId !== null ? panels.get(e.shopifyOrderId) ?? null : null,
                 live: order
                     ? {
                           financialStatus: order.financialStatus,
@@ -110,6 +120,26 @@ export const GET = handler(
         return { PaymentQueueRow: rows };
     }
 );
+
+/** Best-effort order panels; never throws (mirror down → no panels). */
+async function buildPanels(orders: MirrorOrder[]): Promise<Map<string, OrderPanel>> {
+    try {
+        return await orderPanels(orders);
+    } catch (error) {
+        logger.error("Failed to build payment-exception order panels:", error);
+        return new Map();
+    }
+}
+
+/** Best-effort reason for a row stored without one; never throws. */
+async function diagnoseRow(e: Parameters<typeof diagnose>[0], order: MirrorOrder | null): Promise<Diagnosis | null> {
+    try {
+        return await diagnose(e, order);
+    } catch (error) {
+        logger.error("Failed to work out a payment exception's reason:", error);
+        return null;
+    }
+}
 
 /** Best-effort live-amount lookup; never throws (mirror unconfigured or down → []). */
 async function hydrateOrders(orderIds: string[]): Promise<MirrorOrder[]> {

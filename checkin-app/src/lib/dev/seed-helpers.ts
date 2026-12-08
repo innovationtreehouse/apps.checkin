@@ -1,11 +1,11 @@
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { FixtureClient, FixtureTx } from "@/lib/dev/fixtureClient";
 import { addFoundingHouseholdLead, addHouseholdLead } from "@/lib/household/leads";
 import { KEY_VOLUNTEER_GATED_FLAGS, setRoleFlag, type RoleFlag } from "@/lib/roles";
 import { systemActor } from "@/lib/auditActor";
 import { programNameFields } from "@/lib/programs/nameKey";
 import { createKva, currentKvaVersion, findOpenKva, hasSignedCurrentKva } from "@/lib/membership/keyVolunteerProcess";
 import { mintPersonId } from "@/lib/person/mintId";
-import { withTx, type DbClient, type TxClient } from "@/lib/db-client";
+import { withTx, type DbClient } from "@/lib/db-client";
 import { nextBoundary, programYearsTouched } from "@/lib/programYear";
 import { APP_TIMEZONE, calendarDayIn } from "@/lib/time";
 import { normalizePhone } from "@/lib/phone";
@@ -22,8 +22,8 @@ import { householdHasValidContact } from "@/lib/emergencyContacts/valid";
  * fresh, uniquely-named rows so testers can stack scenarios; only the reset is destructive.
  */
 
-// Structural subset of PrismaClient — enough for these helpers, accepts both client flavors.
-type Db = PrismaClient;
+// The root client as a fixture client: the app's singleton or the seed script's own.
+type Db = FixtureClient;
 
 /** Short unique tag so stacked macro calls never collide on unique columns (e.g. email). */
 function uid(): string {
@@ -127,6 +127,8 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     // board/role writer (seeds included) must populate the table, not just the mirror.
     await seedRole(prisma, isBoardMember.id, "isSysadmin");
     await seedRole(prisma, isBoardMember.id, "isBoardMember");
+    // Staff roles give no rights inside one's own household, so the board persona leads its own.
+    await addFoundingHouseholdLead(prisma, isBoardMember.householdId, isBoardMember.id);
 
     const parentFamily = await prisma.person.upsert({
         where: { email: "parent.family@example.com" },
@@ -331,7 +333,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     await prisma.orgMembership.upsert({
         where: { householdId: memberPricingLead.householdId },
         update: { status: "ACTIVE" },
-        create: { householdId: memberPricingLead.householdId, status: "ACTIVE" },
+        create: { householdId: memberPricingLead.householdId, status: "ACTIVE", memberSince: await seedToday(prisma) },
     });
 
     // Two lead + non-lead adult households for flow tests: an ACTIVE member household
@@ -357,7 +359,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
             await prisma.orgMembership.upsert({
                 where: { householdId: household.id },
                 update: { status: "ACTIVE" },
-                create: { householdId: household.id, status: "ACTIVE" },
+                create: { householdId: household.id, status: "ACTIVE", memberSince: await seedToday(prisma) },
             });
         }
     }
@@ -515,11 +517,11 @@ async function seedProgramSpread(prisma: Db): Promise<void> {
     for (const spec of specs) {
         if (await prisma.program.findFirst({ where: { name: spec.name } })) continue;
         // One transaction per program, so a failed write leaves no half-built program for the next run to skip.
-        await withTx(prisma, (tx) => seedSpreadProgram(tx, spec, leadId, youthIds, today));
+        await prisma.$transaction((tx) => seedSpreadProgram(tx, spec, leadId, youthIds, today));
     }
 }
 
-async function seedSpreadProgram(tx: TxClient, spec: SeedProgram, leadId: number, youthIds: number[], today: Date): Promise<void> {
+async function seedSpreadProgram(tx: FixtureTx, spec: SeedProgram, leadId: number, youthIds: number[], today: Date): Promise<void> {
     const { events, enroll, saleEnded, ...fields } = spec;
     const program = await tx.program.create({
         data: {
@@ -611,7 +613,7 @@ export async function createFamily(prisma: Db): Promise<string> {
         data: { name: `Test Family ${tag}`, line1: `${tag} Maker Way` },
     });
     await prisma.orgMembership.create({
-        data: { householdId: household.id, status: "ACTIVE" },
+        data: { householdId: household.id, status: "ACTIVE", memberSince: await seedToday(prisma) },
     });
     // The + Family macro is click-repeatable, so it is the unbounded seed site —
     // it mints like production. (The fixed persona upserts below stay on the

@@ -6,6 +6,7 @@ import { Alert, Anchor, Badge, Button, Code, CloseButton, Group, Pagination, Seg
 import { formatGtinDisplay } from "../lib/gtin";
 import { errorMessage, lastPage, PAGE_SIZE, useCanSeeReceiving, useLoad } from "../components/api";
 import { LoadError, showError, useSetUrlFilters, useUrlPage } from "@checkin/component-ui";
+import { FailedStepNote } from "../components/FailedStepNote";
 
 interface LogRow {
   id: number;
@@ -230,6 +231,7 @@ function AppliesView({ status, onStatus, onReceipt, receivedReceiptIds }: {
           : rows.data.length === 0 ? <Text c="dimmed">{status === "failed" ? "No failed applies." : "No receipts or donations applied yet."}</Text>
             : (
               <>
+                {rows.data.some((r) => r.status === "failed") && <FailedStepNote />}
                 <Table striped highlightOnHover withTableBorder>
                   <Table.Thead>
                     <Table.Tr>

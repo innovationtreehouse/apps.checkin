@@ -17,15 +17,19 @@ import { logBackendError } from '@/lib/logger';
 import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import { openPersonAgreementForNewMember } from '@/lib/membership/personAgreementTriggers';
 import { householdHasDisputedCheck } from '@/lib/membership/checkStanding';
+import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from '@/lib/household/leads';
 import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
+import { apply } from '@/lib/lifecycle/machine';
 
 jest.mock('@/lib/prisma', () => {
     const mock = {
-        orgMembershipProcess: { findUnique: jest.fn(), updateMany: jest.fn() },
-        orgMembership: { updateMany: jest.fn() },
+        orgMembershipProcess: { findUnique: jest.fn(), updateMany: jest.fn(), findFirst: jest.fn() },
+        orgMembership: { updateMany: jest.fn(), update: jest.fn(), findUniqueOrThrow: jest.fn() },
+        appSettings: { findUnique: jest.fn().mockResolvedValue({ timezone: 'America/Chicago' }) },
         boardSettings: { findUnique: jest.fn() },
         auditLog: { create: jest.fn(), findFirst: jest.fn().mockResolvedValue(null) },
         paymentException: { findFirst: jest.fn().mockResolvedValue(null) },
+        orderReversal: { findUnique: jest.fn().mockResolvedValue(null) },
         clearanceStepFailure: { upsert: jest.fn().mockResolvedValue({}) },
         person: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn() },
         $queryRaw: jest.fn(),
@@ -39,27 +43,30 @@ jest.mock('@/lib/email', () => ({ sendEmail: jest.fn().mockResolvedValue(true) }
 jest.mock('@/lib/logger', () => ({ logger: { warn: jest.fn(), error: jest.fn(), info: jest.fn() }, logBackendError: jest.fn() }));
 jest.mock('@/lib/membership/personBgTriggers', () => ({ openPersonBgForNewMember: jest.fn() }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({ openPersonAgreementForNewMember: jest.fn() }));
-jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue(undefined) }));
-jest.mock('@/lib/emailRecipients', () => ({ emailHouseholdLeads: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([71]) }));
+jest.mock('@/lib/emailOutbox', () => ({ enqueueToHouseholdLeads: jest.fn().mockResolvedValue([81, 82]), deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
+jest.mock('@/lib/household/leads', () => ({ ...jest.requireActual('@/lib/household/leads'), hasLeadWithEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/checkStanding', () => ({ householdHasDisputedCheck: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/membership/householdStatus', () => ({
-    setHouseholdStatus: jest.fn().mockResolvedValue(true),
+    ...jest.requireActual('@/lib/membership/householdStatus'),
     raiseDeniedHouseholdActivity: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('@/lib/lifecycle/machine', () => ({ ...jest.requireActual('@/lib/lifecycle/machine'), apply: jest.fn() }));
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const prisma = require('@/lib/prisma').default;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { notifyBoardPaidReject } = require('@/lib/membership/boardAlerts');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { emailHouseholdLeads } = require('@/lib/emailRecipients');
+const { enqueueToHouseholdLeads: emailHouseholdLeads, deliverOutbox } = require('@/lib/emailOutbox');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { setHouseholdStatus, raiseDeniedHouseholdActivity } = require('@/lib/membership/householdStatus');
+const { HOUSEHOLD, raiseDeniedHouseholdActivity } = require('@/lib/membership/householdStatus');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { hasHouseholdConflict } = require('@/lib/conflictOfInterest');
 
+const householdMove = jest.mocked(apply);
 const PROCESS_ID = 5;
 let household: { householdId: number; status: string };
 const MEMBERSHIP_ID = 9;
@@ -73,9 +80,12 @@ beforeEach(() => {
         Promise.resolve(sql.join('?').includes('FROM "OrgMembership"') ? [household] : []));
     prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
     prisma.orgMembership.updateMany.mockResolvedValue({ count: 0 });
-    setHouseholdStatus.mockResolvedValue(true);
+    householdMove.mockResolvedValue({ applied: true, moved: true, from: 'NONE', to: 'ACTIVE' });
+    // An earlier ACTIVE application: the memberSince stamp stays out of tests not about it.
+    prisma.orgMembershipProcess.findFirst.mockResolvedValue({ id: 1 });
     hasHouseholdConflict.mockResolvedValue(false);
     jest.mocked(householdHasDisputedCheck).mockResolvedValue(false);
+    jest.mocked(hasLeadWithEmail).mockResolvedValue(true);
 });
 
 it('holds a cleared payment unactivated, unstamped, when someone in the household is disputed, then settles the household', async () => {
@@ -91,7 +101,7 @@ it('holds a cleared payment unactivated, unstamped, when someone in the househol
     expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ status: 'PENDING_BG_CLEARANCE', bgClearedAt: null }) }),
     );
-    expect(setHouseholdStatus).not.toHaveBeenCalled();
+    expect(householdMove).not.toHaveBeenCalled();
     expect(prisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
         data: expect.objectContaining({ newData: expect.objectContaining({ status: 'PENDING_BG_CLEARANCE', bgCleared: false, reason: expect.stringContaining('disputed') }) }),
     }));
@@ -106,7 +116,7 @@ it('holds a cleared, unsigned payment at the agreement step instead of activatin
     const { outcome } = await activateByProcessId(PROCESS_ID, 'order-unsigned', { appliesToYear: 2026 });
 
     expect(outcome).toBe('held');
-    expect(setHouseholdStatus).not.toHaveBeenCalled();
+    expect(householdMove).not.toHaveBeenCalled();
     expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ status: 'PENDING_EXTERNAL_ACTION' }) }),
     );
@@ -137,7 +147,7 @@ it('does NOT activate a PENDING_PAYMENT process when the order has no membership
 
     expect(outcome).toBe('no_item');
     expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
-    expect(setHouseholdStatus).not.toHaveBeenCalled();
+    expect(householdMove).not.toHaveBeenCalled();
     expect(prisma.auditLog.create).toHaveBeenCalledWith(
         expect.objectContaining({
             data: expect.objectContaining({
@@ -145,6 +155,53 @@ it('does NOT activate a PENDING_PAYMENT process when the order has no membership
             }),
         }),
     );
+});
+
+describe('memberSince on activation', () => {
+    // 02:00 UTC on Dec 8 is 20:00 on Dec 7 in America/Chicago.
+    const lateEvening = new Date('2026-12-08T02:00:00.000Z');
+    const createdDay = new Date('2026-11-02T00:00:00.000Z');
+    const paidApplication = { id: PROCESS_ID, kind: 'INITIAL', status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), bgClearedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, createdAt: lateEvening };
+
+    beforeEach(() => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue(paidApplication);
+        prisma.orgMembershipProcess.findFirst.mockResolvedValue(null);
+        prisma.orgMembership.findUniqueOrThrow.mockResolvedValue({ memberSince: createdDay });
+    });
+
+    it("a household's first activation stamps the org's day its application was started, and audits the change", async () => {
+        expect((await activateByProcessId(PROCESS_ID, 'order-joins', { appliesToYear: 2026 })).outcome).toBe('active');
+        expect(prisma.orgMembershipProcess.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: { orgMembershipId: MEMBERSHIP_ID, id: { not: PROCESS_ID }, status: 'ACTIVE' },
+        }));
+        expect(prisma.orgMembership.update).toHaveBeenCalledWith({ where: { id: MEMBERSHIP_ID }, data: { memberSince: new Date('2026-12-07T00:00:00.000Z') } });
+        expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            action: 'EDIT', tableName: 'OrgMembership', affectedEntityId: MEMBERSHIP_ID,
+            oldData: { memberSince: createdDay },
+            newData: expect.objectContaining({ memberSince: new Date('2026-12-07T00:00:00.000Z') }),
+        }) });
+    });
+
+    it('writes nothing when the row already holds that day', async () => {
+        prisma.orgMembership.findUniqueOrThrow.mockResolvedValue({ memberSince: new Date('2026-12-07T00:00:00.000Z') });
+
+        expect((await activateByProcessId(PROCESS_ID, 'order-same-day', { appliesToYear: 2026 })).outcome).toBe('active');
+        expect(prisma.orgMembership.update).not.toHaveBeenCalled();
+    });
+
+    it('a REVOKED household returning keeps its memberSince', async () => {
+        householdMove.mockResolvedValue({ applied: true, moved: true, from: 'REVOKED', to: 'ACTIVE' });
+
+        expect((await activateByProcessId(PROCESS_ID, 'order-returns', { appliesToYear: 2026 })).outcome).toBe('active');
+        expect(prisma.orgMembership.update).not.toHaveBeenCalled();
+    });
+
+    it('a member denied, restored to NONE and paid again keeps its memberSince', async () => {
+        prisma.orgMembershipProcess.findFirst.mockResolvedValue({ id: 2 });
+
+        expect((await activateByProcessId(PROCESS_ID, 'order-restored', { appliesToYear: 2026 })).outcome).toBe('active');
+        expect(prisma.orgMembership.update).not.toHaveBeenCalled();
+    });
 });
 
 it('activates a PENDING_PAYMENT process when the order contains the membership item', async () => {
@@ -161,9 +218,7 @@ it('activates a PENDING_PAYMENT process when the order contains the membership i
             data: expect.objectContaining({ status: 'ACTIVE' }),
         }),
     );
-    expect(setHouseholdStatus).toHaveBeenCalledWith(
-        prisma, MEMBERSHIP_ID, expect.objectContaining({ from: ['NONE', 'REVOKED', 'ACTIVE'], to: 'ACTIVE' }),
-    );
+    expect(householdMove).toHaveBeenCalledWith(prisma, HOUSEHOLD, MEMBERSHIP_ID, 'converge', expect.objectContaining({ actor: expect.anything() }));
     expect(notifyBoardPaidReject).not.toHaveBeenCalled();
 });
 
@@ -174,7 +229,7 @@ it('welcomes an INITIAL household on activation', async () => {
 
     await activateByProcessId(PROCESS_ID, 'order-3', { appliesToYear: 2026 });
 
-    expect(emailHouseholdLeads.mock.calls[0][1]).toBe('membership.welcome');
+    expect(emailHouseholdLeads.mock.calls[0][2]).toBe('membership.welcome');
 });
 
 it('thanks a RENEWAL household for renewing instead of welcoming it', async () => {
@@ -184,7 +239,37 @@ it('thanks a RENEWAL household for renewing instead of welcoming it', async () =
 
     await activateByProcessId(PROCESS_ID, 'order-4', { appliesToYear: 2026 });
 
-    expect(emailHouseholdLeads.mock.calls[0][1]).toBe('membership.renewed');
+    expect(emailHouseholdLeads.mock.calls[0][2]).toBe('membership.renewed');
+});
+
+describe('the activation email is written in the payment transaction', () => {
+    const paidReady = () => prisma.orgMembershipProcess.findUnique.mockResolvedValue({
+        id: PROCESS_ID, kind: 'INITIAL', status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), bgClearedAt: new Date(), orgMembershipId: MEMBERSHIP_ID,
+    });
+
+    it('writes it through the transaction client and sends it after commit', async () => {
+        paidReady();
+        const tx = Object.create(prisma);
+        prisma.$transaction.mockImplementationOnce((cb: (t: unknown) => unknown) => cb(tx));
+
+        await activateByProcessId(PROCESS_ID, 'order-tx', { appliesToYear: 2026 });
+
+        expect(emailHouseholdLeads).toHaveBeenCalledWith(tx, household.householdId, 'membership.welcome', expect.anything());
+        expect(deliverOutbox).toHaveBeenCalledWith([81, 82]);
+    });
+
+    it('sends nothing when the payment rolls back after the email is written', async () => {
+        paidReady();
+        prisma.$transaction.mockImplementationOnce(async (cb: (t: unknown) => unknown) => {
+            await cb(Object.create(prisma));
+            throw new Error('commit failed');
+        });
+
+        await expect(activateByProcessId(PROCESS_ID, 'order-rollback', { appliesToYear: 2026 })).rejects.toThrow('commit failed');
+
+        expect(emailHouseholdLeads).toHaveBeenCalled();
+        expect(deliverOutbox).not.toHaveBeenCalled();
+    });
 });
 
 describe("a won't-renew note on activation", () => {
@@ -257,7 +342,7 @@ describe('work after the payment commits', () => {
         const { outcome } = await activateByProcessId(PROCESS_ID, 'order-5', { appliesToYear: 2026 });
 
         expect(outcome).toBe('active');
-        expect(openAgreement).toHaveBeenCalledWith(3, expect.any(Date));
+        expect(openAgreement).toHaveBeenCalledWith(3, PROCESS_ID, expect.any(Date));
         expect(logBackendError).toHaveBeenCalledWith(failure, expect.stringContaining('background-check trigger'), { processId: PROCESS_ID, householdId: 3 });
         expect(prisma.clearanceStepFailure.upsert).toHaveBeenCalledTimes(1);
         expect(prisma.clearanceStepFailure.upsert).toHaveBeenCalledWith(expect.objectContaining({
@@ -322,7 +407,7 @@ describe('payments that land on nothing awaiting them', () => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue(proc(over));
         expect((await activateByProcessId(PROCESS_ID, 'order-2', { appliesToYear: 2026 })).outcome).toBe('nothing_due');
         expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
-        expect(setHouseholdStatus).not.toHaveBeenCalled();
+        expect(householdMove).not.toHaveBeenCalled();
     });
 
     it('a DENIED household changes nothing and raises the board item', async () => {
@@ -351,7 +436,7 @@ describe('payments that land on nothing awaiting them', () => {
 
     it('a deny that lands before the household write leaves the process untouched', async () => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue(proc({}));
-        setHouseholdStatus.mockResolvedValue(false);
+        householdMove.mockResolvedValue({ applied: false, at: 'DENIED' });
         expect((await activateByProcessId(PROCESS_ID, 'order-2', { appliesToYear: 2026 })).outcome).toBe('denied');
         expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
         expect(raiseDeniedHouseholdActivity).toHaveBeenCalled();
@@ -367,7 +452,20 @@ describe('BLOCKED', () => {
             data: expect.objectContaining({ shopifyOrderId: 'order-5' }),
         });
         expect(prisma.orgMembershipProcess.updateMany.mock.calls[0][0].data.appliesToYear).toBe(2026);
-        expect(notifyBoardPaidReject).toHaveBeenCalledWith(PROCESS_ID);
+        expect(notifyBoardPaidReject).toHaveBeenCalledWith(prisma, PROCESS_ID);
+        expect(deliverOutbox).toHaveBeenCalledWith([71]);
+    });
+
+    it('sends no paid-reject email when the payment rolls back', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'BLOCKED', paidAt: null, orgMembershipId: MEMBERSHIP_ID });
+        const tx = Object.create(prisma);
+        prisma.$transaction.mockImplementationOnce(async (cb: (t: unknown) => unknown) => {
+            await cb(tx);
+            throw new Error('commit failed');
+        });
+        await expect(activateByProcessId(PROCESS_ID, 'order-7', { appliesToYear: 2026 })).rejects.toThrow('commit failed');
+        expect(notifyBoardPaidReject).toHaveBeenCalledWith(tx, PROCESS_ID);
+        expect(deliverOutbox).not.toHaveBeenCalled();
     });
 
     it('checks the membership item before stamping paidAt', async () => {
@@ -380,14 +478,14 @@ describe('BLOCKED', () => {
 describe('certifyPaymentPlan checks under the row lock', () => {
     it('rejects a process that is no longer awaiting payment', async () => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'ARCHIVED', paidAt: null, orgMembershipId: MEMBERSHIP_ID });
-        await expect(certifyPaymentPlan(PROCESS_ID, 1)).rejects.toMatchObject({ code: 'wrong_phase' });
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 })).rejects.toMatchObject({ code: 'wrong_phase' });
         expect(prisma.$queryRaw).toHaveBeenCalled();
         expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
     });
 
     it('refuses an actor who is not a Board member, even a sysadmin', async () => {
         prisma.person.findUnique.mockResolvedValue({ isBoardMember: false });
-        await expect(certifyPaymentPlan(PROCESS_ID, 1)).rejects.toMatchObject({ code: 'forbidden' });
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 })).rejects.toMatchObject({ code: 'forbidden' });
         expect(prisma.person.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 1 } }));
         expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
     });
@@ -395,14 +493,14 @@ describe('certifyPaymentPlan checks under the row lock', () => {
     it("refuses the actor's own household", async () => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, orgMembership: { householdId: 3 } });
         hasHouseholdConflict.mockResolvedValue(true);
-        await expect(certifyPaymentPlan(PROCESS_ID, 1)).rejects.toMatchObject({ code: 'forbidden' });
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 })).rejects.toMatchObject({ code: 'forbidden' });
         expect(hasHouseholdConflict).toHaveBeenCalledWith(prisma, 1, 3);
         expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
     });
 
     it('reads the household status with FOR UPDATE, before the process lock', async () => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, orgMembership: { householdId: 3 } });
-        await certifyPaymentPlan(PROCESS_ID, 1);
+        await certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 });
         const sqls = prisma.$queryRaw.mock.calls.map(([sql]: [TemplateStringsArray]) => sql.join('?'));
         expect(sqls).toEqual([
             expect.stringMatching(/FROM "OrgMembership" WHERE id = \? FOR UPDATE/),
@@ -410,64 +508,74 @@ describe('certifyPaymentPlan checks under the row lock', () => {
         ]);
     });
 
+    it('refuses a household with no lead who has an email (HOUSEHOLD.3-d13)', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, orgMembership: { householdId: 3 } });
+        jest.mocked(hasLeadWithEmail).mockResolvedValue(false);
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 })).rejects.toMatchObject({ code: 'wrong_phase', message: GRANT_NEEDS_LEAD_EMAIL });
+        expect(hasLeadWithEmail).toHaveBeenCalledWith(prisma, 3);
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+
     it('refuses a DENIED household', async () => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID });
         household.status = 'DENIED';
-        await expect(certifyPaymentPlan(PROCESS_ID, 1)).rejects.toMatchObject({ code: 'wrong_phase' });
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 })).rejects.toMatchObject({ code: 'wrong_phase' });
         expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
     });
 });
 
 describe('the year a settlement records', () => {
-    const awaiting = { id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), bgClearedAt: null, orgMembershipId: MEMBERSHIP_ID };
+    const awaiting = { id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), bgClearedAt: null, orgMembershipId: MEMBERSHIP_ID, membershipYear: 2026, createdAt: new Date(Date.UTC(2026, 9, 1)) };
     const recordedYear = () => prisma.orgMembershipProcess.updateMany.mock.calls[0][0].data.appliesToYear;
 
     beforeEach(() => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue(awaiting);
         prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: new Date(Date.UTC(2000, 8, 1)) });
     });
-    afterEach(() => jest.useRealTimers());
-    const at = (date: Date) => jest.useFakeTimers({ now: date, doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'setTimeout'] });
 
     it('a Shopify payment records the year of its line', async () => {
         await activateByProcessId(PROCESS_ID, 'order-7', { appliesToYear: 2031 });
         expect(recordedYear()).toBe(2031);
     });
 
-    it.each([
-        ['the day before the renewal window opens', new Date(Date.UTC(2027, 5, 30, 12)), 2026],
-        ['the day the renewal window opens', new Date(Date.UTC(2027, 6, 1, 12)), 2027],
-    ])('a board certify with no year records the live year on %s', async (_label, now, year) => {
-        at(now);
-        await certifyPaymentPlan(PROCESS_ID, 1);
-        expect(recordedYear()).toBe(year);
-    });
-
     it('a board certify records the year it is given', async () => {
-        at(new Date(Date.UTC(2027, 6, 15)));
         await certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 });
         expect(recordedYear()).toBe(2026);
     });
 
-    it("a board grant's year and reason go on the certify's own audit row; a certify without a year adds none", async () => {
-        await certifyPaymentPlan(PROCESS_ID, 1, { year: 2026, reason: 'Paid by check' });
+    it("refuses a year other than the application's own without the acknowledgement, writing nothing", async () => {
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2027 })).rejects.toMatchObject({
+            code: 'wrong_phase',
+            message: expect.stringContaining('This application is for 2026-2027. You are recording a payment for 2027-2028.'),
+        });
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('records an acknowledged mismatched year, with both years and the acknowledgement on the audit row', async () => {
+        await certifyPaymentPlan(PROCESS_ID, 1, { year: 2027, acknowledgeYearMismatch: true });
+        expect(recordedYear()).toBe(2027);
+        expect(prisma.orgMembershipProcess.updateMany.mock.calls[0][0].data).not.toHaveProperty('membershipYear');
+        expect(prisma.auditLog.create.mock.calls[0][0].data.newData).toMatchObject({ appliesToYear: 2027, membershipYear: 2026, acknowledgeYearMismatch: true });
+    });
+
+    it('judges a row stored without a year by the live year at its creation', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...awaiting, membershipYear: null, createdAt: new Date(Date.UTC(2027, 6, 2)) });
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 })).rejects.toMatchObject({ message: expect.stringContaining('This application is for 2027-2028.') });
+    });
+
+    it("a board grant's year and reason go on the certify's own audit row; a certify adds no grantedYear", async () => {
+        await certifyPaymentPlan(PROCESS_ID, 1, { year: 2026, reason: 'Paid by check', grant: true });
         expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
         expect(prisma.auditLog.create.mock.calls[0][0].data).toMatchObject({
             secondaryAffectedEntity: expect.any(Number),
-            newData: { grantedYear: 2026, reason: 'Paid by check', certificationNote: 'Paid by check' },
+            newData: { grantedYear: 2026, reason: 'Paid by check', certificationNote: 'Paid by check', appliesToYear: 2026, membershipYear: 2026 },
         });
 
         prisma.auditLog.create.mockClear();
         prisma.orgMembershipProcess.findUnique.mockResolvedValue(awaiting);
-        await certifyPaymentPlan(PROCESS_ID, 1, { reason: 'Paid by check' });
+        await certifyPaymentPlan(PROCESS_ID, 1, { year: 2026, reason: 'Paid by check' });
         expect(prisma.auditLog.create.mock.calls[0][0].data.newData).not.toHaveProperty('grantedYear');
         expect(prisma.auditLog.create.mock.calls[0][0].data).not.toHaveProperty('secondaryAffectedEntity');
-    });
-
-    it('a board certify records no year when no boundary is set', async () => {
-        prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: null });
-        await certifyPaymentPlan(PROCESS_ID, 1);
-        expect(recordedYear()).toBeNull();
     });
 });
 
@@ -479,8 +587,33 @@ describe('a payment-plan approval certifies the request year', () => {
 
     beforeEach(() => {
         prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: new Date(Date.UTC(2000, 8, 1)) });
+        prisma.person.findUnique.mockResolvedValue({ isBoardMember: false, roles: [{ role: 'FINANCE' }] });
     });
     afterEach(() => jest.useRealTimers());
+
+    it('refuses a Board member who is not finance, writing nothing', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...request, paymentPlanYear: 2026, stageEnteredAt: request.createdAt });
+        prisma.person.findUnique.mockResolvedValue({ isBoardMember: true, roles: [] });
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { reason: 'Plan agreed', requireRequested: true }))
+            .rejects.toMatchObject({ code: 'forbidden', message: 'Only finance can decide a payment-plan request.' });
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("refuses a finance holder in the household's own household, writing nothing", async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...request, paymentPlanYear: 2026, stageEnteredAt: request.createdAt, orgMembership: { householdId: 3 } });
+        hasHouseholdConflict.mockResolvedValueOnce(true);
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { reason: 'Plan agreed', requireRequested: true }))
+            .rejects.toMatchObject({ code: 'forbidden' });
+        expect(hasHouseholdConflict).toHaveBeenCalledWith(prisma, 1, 3);
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses finance a certify that is not a request decision', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...request, isPaymentPlanRequested: false });
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026, reason: 'Paid by check' }))
+            .rejects.toMatchObject({ code: 'forbidden', message: 'Only a Board member can certify a payment.' });
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
 
     it('keeps the year it was requested for when approved after the live year moves on', async () => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...request, paymentPlanYear: 2026, stageEnteredAt: request.createdAt });
@@ -489,11 +622,18 @@ describe('a payment-plan approval certifies the request year', () => {
         expect(recordedYear()).toBe(2026);
     });
 
-    it('a request with no stored year is certified for the live year, never refused', async () => {
+    it('refuses a request with no stored year, writing nothing', async () => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...request, paymentPlanYear: null, stageEnteredAt: new Date(Date.UTC(2025, 5, 1)) });
-        at(new Date(Date.UTC(2027, 8, 2)));
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { reason: 'Plan agreed', requireRequested: true }))
+            .rejects.toMatchObject({ code: 'wrong_phase', message: 'This request has no membership year. Deny it; the family can ask again.' });
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("is never refused for a request year that differs from the application's", async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...request, membershipYear: 2025, paymentPlanYear: 2026, stageEnteredAt: request.createdAt });
+        at(new Date(Date.UTC(2027, 6, 15)));
         await certifyPaymentPlan(PROCESS_ID, 1, { reason: 'Plan agreed', requireRequested: true });
-        expect(recordedYear()).toBe(2027);
+        expect(recordedYear()).toBe(2026);
     });
 
     it('approves the stored year on the day before its cutoff', async () => {

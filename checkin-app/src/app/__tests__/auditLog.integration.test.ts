@@ -15,13 +15,14 @@ import { normalizeAuditData } from '@/lib/auditPayload';
 import { PATCH as updateProgramSettings } from '@/app/api/programs/[id]/route';
 import { POST as enrollParticipant } from '@/app/api/programs/[id]/participants/route';
 import { PATCH as editAttendance } from '@/app/api/events/[id]/route';
-import { PUT as editParticipant } from '@/app/api/membership-ops/participants/[id]/route';
-import { POST as reassignHousehold } from '@/app/api/membership-ops/participants/[id]/household/route';
+import { PUT as editParticipant } from '@/app/api/membership-ops/people/[id]/route';
+import { POST as reassignHousehold } from '@/app/api/membership-ops/people/[id]/household/route';
 import { PATCH as updateRoles } from '@/app/api/roles/route';
-import { POST as mergeParticipants } from '@/app/api/membership-ops/participants/merge/route';
+import { POST as mergeParticipants } from '@/app/api/membership-ops/people/merge/route';
 import { PATCH as updateHousehold } from '@/app/api/membership-ops/households/[id]/route';
 import { PATCH as updateVisit } from '@/app/api/facility/visits/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
@@ -34,6 +35,7 @@ jest.mock('next-auth/next', () => ({
 }));
 // Mock Notifications to avoid external calls
 jest.mock('@/lib/notifications', () => ({
+    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     sendNotification: jest.fn()
 }));
 
@@ -73,7 +75,7 @@ describe('AuditLog Integration Tests', () => {
         await prisma.auditLog.deleteMany({});
         await prisma.visit.deleteMany({});
         await prisma.rSVP.deleteMany({});
-        await prisma.programParticipant.deleteMany({});
+        await fixtureClient.programParticipant.deleteMany({});
         await prisma.programVolunteer.deleteMany({});
         await prisma.event.deleteMany({});
         await prisma.programInstance.deleteMany({});
@@ -123,7 +125,7 @@ describe('AuditLog Integration Tests', () => {
 
         if (testProgramId !== undefined) {
             await prisma.event.deleteMany({ where: { programId: testProgramId } });
-            await prisma.programParticipant.deleteMany({ where: { programId: testProgramId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: testProgramId } });
             await prisma.programInstance.deleteMany({ where: { programId: testProgramId } });
             await prisma.program.deleteMany({ where: { id: testProgramId } });
         }
@@ -218,7 +220,7 @@ describe('AuditLog Integration Tests', () => {
     it('should generate an AuditLog when an Admin enrolls a participant', async () => {
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: testParticipantId, override: true })
+            body: JSON.stringify({ personId: testParticipantId, override: true })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -259,7 +261,7 @@ describe('AuditLog Integration Tests', () => {
             method: 'PATCH',
             body: JSON.stringify({
                 action: 'manualEditAttendance',
-                participantId: testParticipantId,
+                personId: testParticipantId,
                 status: 'Present',
                 arrivedAt: arrivedAt.toISOString(),
                 departedAt: departedAt.toISOString()
@@ -298,7 +300,7 @@ describe('AuditLog Integration Tests', () => {
         // An email change is the board's.
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testAdminId, isSysadmin: true, isBoardMember: true } });
 
-        const req = new Request(`http://localhost:4000/api/membership-ops/participants/${testParticipantId}`, {
+        const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}`, {
             method: 'PUT',
             body: JSON.stringify({ name: 'Edited Audit Name', email: 'edited-audit-test@example.com', emailChangeReason: 'New address' })
         });
@@ -321,7 +323,7 @@ describe('AuditLog Integration Tests', () => {
 
         const newHousehold = await prisma.household.create({ data: { name: 'Audit Target Household', ...WITH_EMERGENCY_CONTACT } });
 
-        const req = new Request(`http://localhost:4000/api/membership-ops/participants/${testParticipantId}/household`, {
+        const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
             method: 'POST',
             body: JSON.stringify({ householdId: newHousehold.id })
         });
@@ -367,7 +369,7 @@ describe('AuditLog Integration Tests', () => {
         const keep = await makeParticipant('merge-keep');
         const merge = await makeParticipant('merge-from');
 
-        const req = new Request('http://localhost:4000/api/membership-ops/participants/merge', {
+        const req = new Request('http://localhost:4000/api/membership-ops/people/merge', {
             method: 'POST',
             // name differs and both carry a login identity (email) — real conflicts.
             // Resolve name + the identity unit to "keep" so this audit-log assertion

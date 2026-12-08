@@ -8,11 +8,14 @@
 
 import { GET, PATCH } from '@/app/api/programs/[id]/route';
 import { GET as getMine } from '@/app/api/programs/mine/route';
-import { emailList } from '@/lib/emailRecipients';
+import { enqueueToList } from '@/lib/emailOutbox';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings, setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { ORG_DOMAIN } from '@/lib/config';
+
+const savedProgram = (id: number) => prisma.program.findUniqueOrThrow({ where: { id } });
 
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
@@ -20,9 +23,10 @@ jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
-jest.mock('@/lib/emailRecipients', () => ({
-    ...jest.requireActual('@/lib/emailRecipients'),
-    emailList: jest.fn().mockResolvedValue(true),
+jest.mock('@/lib/emailOutbox', () => ({
+    ...jest.requireActual('@/lib/emailOutbox'),
+    enqueueToList: jest.fn().mockResolvedValue(0),
+    deliverOutbox: jest.fn(),
 }));
 describe('Individual Program API Integration Tests', () => {
     let adminId: number;
@@ -58,7 +62,7 @@ describe('Individual Program API Integration Tests', () => {
             where: { householdId: { in: existingHouseholdIds } }
         });
 
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { personId: { in: existingUserIds } }
         });
         await prisma.programVolunteer.deleteMany({
@@ -96,7 +100,7 @@ describe('Individual Program API Integration Tests', () => {
         commonId = commonUser.id;
 
         // Create Member User (household holds an active membership)
-        const memberUser = await prisma.person.create({
+        const memberUser = await fixtureClient.person.create({
             data: {
                 email: 'member-prog-id-api-test@example.com',
                 name: 'Member',
@@ -140,7 +144,7 @@ describe('Individual Program API Integration Tests', () => {
             select: { id: true, householdId: true }
         });
         enrolledId = enrolled.id;
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId: publicProgramId, personId: enrolledId, status: 'ACTIVE' }
         });
 
@@ -184,7 +188,7 @@ describe('Individual Program API Integration Tests', () => {
         if (validProgramIds.length > 0) {
             // ProgramParticipant/ProgramVolunteer have no cascade — clear the
             // roster rows before the program.
-            await prisma.programParticipant.deleteMany({
+            await fixtureClient.programParticipant.deleteMany({
                 where: { programId: { in: validProgramIds } }
             });
             await prisma.programVolunteer.deleteMany({
@@ -636,7 +640,7 @@ describe('Individual Program API Integration Tests', () => {
             const paidBeforeWindow = new Date(Date.now() - 90 * DAY_MS);
 
             beforeAll(async () => {
-                const person = await prisma.person.create({
+                const person = await fixtureClient.person.create({
                     data: {
                         email: 'paid-pending-prog-id-api-test@example.com',
                         name: 'Paid Pending',
@@ -730,7 +734,7 @@ describe('Individual Program API Integration Tests', () => {
         // A bad-parse id (malformed input) returns 400, matching GET — NOT the
         // 404 reserved for a valid id with no matching row. Checked before the
         // not-found/forbidden gates, so even an admin gets 400.
-        it('returns 400 for an unparseable program ID (not 404)', async () => {
+        it('refuses an unparseable program ID at admission, as every program-lead-mentor route does', async () => {
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
 
              const badParams = { params: Promise.resolve({ id: 'abc' }) };
@@ -739,7 +743,7 @@ describe('Individual Program API Integration Tests', () => {
                  body: JSON.stringify({ name: 'Nope' })
              });
              const res = await PATCH(req as unknown as import("next/server").NextRequest, badParams as unknown as never);
-             expect(res.status).toBe(400);
+             expect(res.status).toBe(403);
         });
 
         it('should block common users from updating a program', async () => {
@@ -764,7 +768,7 @@ describe('Individual Program API Integration Tests', () => {
              expect(res.status).toBe(200);
 
              const data = await res.json();
-             expect(data.program.maxParticipants).toBe(50);
+             expect((await savedProgram(publicProgramId)).maxParticipants).toBe(50);
              // No Shopify variant on this program — capacity propagation never engages.
              expect(data.warning).toBeUndefined();
         });
@@ -792,8 +796,7 @@ describe('Individual Program API Integration Tests', () => {
              const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(publicProgramId) as unknown as never);
              expect(res.status).toBe(200);
 
-             const data = await res.json();
-             expect(data.program.phase).toBe('FINISHED');
+             expect((await savedProgram(publicProgramId)).phase).toBe('FINISHED');
         });
 
         // publiclyVisible is meaningless for a public program; the route clamps it so
@@ -912,7 +915,7 @@ describe('Individual Program API Integration Tests', () => {
 
         afterAll(async () => {
             const ids = [noLeadProgramId, noEventsProgramId, finishedProgramId, validPublishProgramId].filter(Boolean);
-            await prisma.programParticipant.deleteMany({ where: { programId: { in: ids } } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: ids } } });
             await prisma.event.deleteMany({ where: { programId: { in: ids } } });
             await prisma.program.deleteMany({ where: { id: { in: ids } } });
             await prisma.auditLog.deleteMany({ where: { actorId: newLeadId } });
@@ -972,9 +975,8 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(validPublishProgramId) as unknown as never);
             expect(res.status).toBe(200);
 
-            const data = await res.json();
-            expect(data.program.phase).toBe('UPCOMING');
-            expect(data.program.enrollmentStatus).toBe('OPEN');
+            expect((await savedProgram(validPublishProgramId)).phase).toBe('UPCOMING');
+            expect((await savedProgram(validPublishProgramId)).enrollmentStatus).toBe('OPEN');
         });
 
         // ── maxParticipants ──
@@ -1001,7 +1003,7 @@ describe('Individual Program API Integration Tests', () => {
         });
 
         it('rejects shrinking maxParticipants below current enrollment', async () => {
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId: validPublishProgramId, personId: commonId, status: 'ACTIVE' },
                     { programId: validPublishProgramId, personId: adminId, status: 'PENDING' },
@@ -1116,8 +1118,7 @@ describe('Individual Program API Integration Tests', () => {
             });
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(validPublishProgramId) as unknown as never);
             expect(res.status).toBe(200);
-            const data = await res.json();
-            expect(data.program.leadMentorId).toBe(newLeadId);
+            expect((await savedProgram(validPublishProgramId)).leadMentorId).toBe(newLeadId);
         });
     });
 
@@ -1236,7 +1237,7 @@ describe('Individual Program API Integration Tests', () => {
             expect(res.status).toBe(200);
 
             const data = await res.json();
-            expect(data.program.maxParticipants).toBe(25);
+            expect((await savedProgram(cappedProgramId)).maxParticipants).toBe(25);
             expect(data.warning).toBeUndefined();
         });
 
@@ -1252,7 +1253,7 @@ describe('Individual Program API Integration Tests', () => {
             expect(res.status).toBe(200);
 
             const data = await res.json();
-            expect(data.program.maxParticipants).toBeNull();
+            expect((await savedProgram(cappedProgramId)).maxParticipants).toBeNull();
             expect(data.warning).toMatch(/capped and uncapped/i);
         });
 
@@ -1268,7 +1269,7 @@ describe('Individual Program API Integration Tests', () => {
             expect(res.status).toBe(200);
 
             const data = await res.json();
-            expect(data.program.maxParticipants).toBe(30);
+            expect((await savedProgram(uncappedProgramId)).maxParticipants).toBe(30);
             expect(data.warning).toMatch(/capped and uncapped/i);
         });
 
@@ -1296,7 +1297,7 @@ describe('Individual Program API Integration Tests', () => {
                 });
                 const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(ended.id) as unknown as never);
                 expect(res.status).toBe(200);
-                expect((await res.json()).program.maxParticipants).toBe(25);
+                expect((await savedProgram(ended.id)).maxParticipants).toBe(25);
                 expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('Would adjust inventory'));
             } finally {
                 logSpy.mockRestore();
@@ -1485,7 +1486,7 @@ describe('Individual Program API Integration Tests', () => {
             const people = await Promise.all(['active', 'held', 'unpaid'].map((k) => prisma.person.create({
                 data: { name: `Reopen ${k}`, email: `reopen-${k}-${ended.id}@example.com`, household: { create: { name: 'Reopen HH' } } },
             })));
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId: ended.id, personId: people[0].id, status: 'ACTIVE' },
                     { programId: ended.id, personId: people[1].id, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date() },
@@ -1504,7 +1505,7 @@ describe('Individual Program API Integration Tests', () => {
                 expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('Would adjust inventory'));
             } finally {
                 logSpy.mockRestore();
-                await prisma.programParticipant.deleteMany({ where: { programId: ended.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: ended.id } });
                 await prisma.program.delete({ where: { id: ended.id } });
                 const hh = people.map((p) => p.householdId);
                 await prisma.person.deleteMany({ where: { id: { in: people.map((p) => p.id) } } });
@@ -1630,9 +1631,8 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
             expect(res.status).toBe(200);
 
-            const data = await res.json();
-            expect(data.program.orgMemberPriceCents).toBe(1000);
-            expect(data.program.shopifyVariantId).toBe('shopify-raw-variant-ghi');
+            expect((await savedProgram(freeProgramId)).orgMemberPriceCents).toBe(1000);
+            expect((await savedProgram(freeProgramId)).shopifyVariantId).toBe('shopify-raw-variant-ghi');
         });
 
         it('allows clearing both prices and the variant together in the same request', async () => {
@@ -1645,9 +1645,8 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
             expect(res.status).toBe(200);
 
-            const data = await res.json();
-            expect(data.program.orgMemberPriceCents).toBeNull();
-            expect(data.program.shopifyVariantId).toBeNull();
+            expect((await savedProgram(freeProgramId)).orgMemberPriceCents).toBeNull();
+            expect((await savedProgram(freeProgramId)).shopifyVariantId).toBeNull();
         });
 
         it('allows nulling one priced tier when the other tier still covers the variant (effective state stays legal)', async () => {
@@ -1660,9 +1659,8 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedWithVariantProgramId) as unknown as never);
             expect(res.status).toBe(200);
 
-            const data = await res.json();
-            expect(data.program.orgMemberPriceCents).toBe(2500);
-            expect(data.program.nonOrgMemberPriceCents).toBeNull();
+            expect((await savedProgram(pricedWithVariantProgramId)).orgMemberPriceCents).toBe(2500);
+            expect((await savedProgram(pricedWithVariantProgramId)).nonOrgMemberPriceCents).toBeNull();
 
             // Restore for isolation from other tests in this block.
             await prisma.program.update({ where: { id: pricedWithVariantProgramId }, data: { nonOrgMemberPriceCents: 3500 } });
@@ -1705,7 +1703,7 @@ describe('Individual Program API Integration Tests', () => {
             });
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedWithVariantProgramId) as unknown as never);
             expect(res.status).toBe(200);
-            expect((await res.json()).program.orgMemberPriceCents).toBe(2000);
+            expect((await savedProgram(pricedWithVariantProgramId)).orgMemberPriceCents).toBe(2000);
 
             await prisma.program.update({ where: { id: pricedWithVariantProgramId }, data: { orgMemberPriceCents: 2500 } });
         });
@@ -1720,9 +1718,8 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedWithVariantProgramId) as unknown as never);
             expect(res.status).toBe(200);
 
-            const data = await res.json();
-            expect(data.program.maxParticipants).toBe(12);
-            expect(data.program.shopifyVariantId).toBe('dev-mock-variant-invariant-guard');
+            expect((await savedProgram(pricedWithVariantProgramId)).maxParticipants).toBe(12);
+            expect((await savedProgram(pricedWithVariantProgramId)).shopifyVariantId).toBe('dev-mock-variant-invariant-guard');
         });
 
         // A non-privileged caller's shopifyVariantId in the body is ignored entirely
@@ -1740,8 +1737,7 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
             expect(res.status).toBe(200);
 
-            const data = await res.json();
-            expect(data.program.shopifyVariantId).toBeNull();
+            expect((await savedProgram(freeProgramId)).shopifyVariantId).toBeNull();
         });
     });
 
@@ -1777,7 +1773,7 @@ describe('Individual Program API Integration Tests', () => {
             programId = (await prisma.program.create({
                 data: { appliesToYear: 2026, name: 'Pay Status Prog ID API Test', startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), phase: 'RUNNING', leadMentorId: leadId },
             })).id;
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId, personId: kidAId, status: 'PENDING' },
                     { programId, personId: kidA2Id, status: 'ACTIVE' },
@@ -1788,7 +1784,7 @@ describe('Individual Program API Integration Tests', () => {
 
         afterAll(async () => {
             const ids = [leadAId, kidAId, kidA2Id, leadBId, kidBId];
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.program.deleteMany({ where: { id: programId } });
             const hh = await prisma.person.findMany({ where: { id: { in: ids } }, select: { householdId: true } });
             await prisma.person.deleteMany({ where: { id: { in: ids } } });
@@ -1869,7 +1865,7 @@ describe('Individual Program API Integration Tests', () => {
             programId = (await prisma.program.create({
                 data: { appliesToYear: 2026, name: 'Roster Age Prog ID API Test', startAt: new Date('2026-03-01'), endAt: new Date('2026-08-31'), phase: 'UPCOMING', leadMentorId: leadId },
             })).id;
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId, personId: kidId, status: 'ACTIVE' },
                     { programId, personId: unknownId, status: 'ACTIVE' },
@@ -1878,7 +1874,7 @@ describe('Individual Program API Integration Tests', () => {
         });
 
         afterAll(async () => {
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.program.deleteMany({ where: { id: programId } });
             await prisma.person.deleteMany({ where: { id: { in: [kidId, unknownId] } } });
             await prisma.household.deleteMany({ where: { id: hhId } });
@@ -1910,7 +1906,7 @@ describe('Individual Program API Integration Tests', () => {
     describe('PATCH /api/programs/[id] — age re-check on date/age edits', () => {
         let programId: number;
         let kid10Id: number, kid15Id: number, hhId: number;
-        const emailSpy = emailList as jest.Mock;
+        const emailSpy = enqueueToList as jest.Mock;
 
         const patch = async (body: Record<string, unknown>) => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
@@ -1918,7 +1914,7 @@ describe('Individual Program API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(programId) as unknown as never);
             expect(res.status).toBe(200);
         };
-        const flaggedHtml = () => emailSpy.mock.calls.map(c => String(c[2].people)).join('\n');
+        const flaggedHtml = () => emailSpy.mock.calls.map(c => String(c[3].people)).join('\n');
 
         beforeAll(async () => {
             hhId = (await prisma.household.create({ data: { name: 'Age HH' } })).id;
@@ -1928,7 +1924,7 @@ describe('Individual Program API Integration Tests', () => {
             programId = (await prisma.program.create({
                 data: { appliesToYear: 2026, name: 'Age Recheck Prog ID API Test', startAt: new Date('2026-06-15'), endAt: new Date('2026-08-31'), phase: 'UPCOMING', leadMentorId: leadId },
             })).id;
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId, personId: kid10Id, status: 'ACTIVE' },
                     { programId, personId: kid15Id, status: 'PENDING' },
@@ -1939,7 +1935,7 @@ describe('Individual Program API Integration Tests', () => {
         beforeEach(() => emailSpy.mockClear());
 
         afterAll(async () => {
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.program.deleteMany({ where: { id: programId } });
             await prisma.person.deleteMany({ where: { id: { in: [kid10Id, kid15Id] } } });
             await prisma.household.deleteMany({ where: { id: hhId } });

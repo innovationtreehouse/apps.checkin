@@ -18,6 +18,7 @@
  */
 import { GET, PATCH } from '@/app/api/roles/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { ROLE_FLAGS } from '@/lib/roles';
 import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
 import { markContractSigned } from '@/lib/membership/external';
@@ -269,7 +270,7 @@ describe('Admin Roles API Integration Tests', () => {
         });
 
         it('board grants/revokes isKeyholder, isBackgroundCheckReviewer, isOperations -> 200', async () => {
-            await seedSignedKeyVolunteer(prisma, testTargetUserId);
+            await seedSignedKeyVolunteer(fixtureClient, testTargetUserId);
             asSession({ id: boardActorId, isBoardMember: true });
 
             const grant = await PATCH(patchReq({
@@ -345,7 +346,7 @@ describe('Admin Roles API Integration Tests', () => {
                 data: { email: `sysadmin-target-${TAG}@example.com`, name: 'Sysadmin Target', household: { create: { name: "Test HH" } } },
             });
             plainTargetId = plain.id;
-            await seedSignedKeyVolunteer(prisma, plainTargetId);
+            await seedSignedKeyVolunteer(fixtureClient, plainTargetId);
         });
 
         afterAll(async () => {
@@ -391,7 +392,7 @@ describe('Admin Roles API Integration Tests', () => {
             });
             deniedPersonId = person.id;
             deniedHouseholdId = person.householdId;
-            await prisma.orgMembership.create({ data: { householdId: deniedHouseholdId, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { householdId: deniedHouseholdId, status: 'DENIED' } });
         });
 
         afterAll(async () => {
@@ -424,8 +425,8 @@ describe('Admin Roles API Integration Tests', () => {
         });
 
         it('allows the grant once the household is restored', async () => {
-            await prisma.orgMembership.update({ where: { householdId: deniedHouseholdId }, data: { status: 'NONE' } });
-            await seedSignedKeyVolunteer(prisma, deniedPersonId);
+            await fixtureClient.orgMembership.update({ where: { householdId: deniedHouseholdId }, data: { status: 'NONE' } });
+            await seedSignedKeyVolunteer(fixtureClient, deniedPersonId);
             asSession({ id: testSysAdminId, isSysadmin: true });
             const res = await PATCH(patchReq({ targetUserId: deniedPersonId, isBoardMember: true }));
             expect(res.status).toBe(200);

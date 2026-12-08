@@ -82,7 +82,7 @@ test.describe("donations in the browser", () => {
     await dialog.getByLabel("Campaign (* for any)").fill("*");
     for (const picker of ["Donation account", "Match account"]) {
       await dialog.getByLabel(picker).click();
-      await page.getByRole("option", { name: "Donations:Benevity", exact: true }).click();
+      await page.getByRole("option", { name: "Contributed income:Corporate & foundation grants:Matching Funds", exact: true }).click();
     }
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect(row(page, b.company)).toBeVisible();

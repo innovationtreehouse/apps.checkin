@@ -1,12 +1,13 @@
 import { withAuth } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import type { Prisma, Visit } from "@/generated/prisma/client";
+import type { Visit } from "@/generated/prisma/client";
+import type { TxClient } from "@/lib/db-client";
 import { findAssociatedEventAt } from "@/lib/attendanceTransitions";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
-import { withinMaxDuration } from "@/lib/visitTimes";
+import { visitSpanError } from "@/lib/visitTimes";
 import { visitSubject } from "@/lib/visit/scope";
 import { appendPresenceEvent, PresenceClass } from "@/lib/presence/events";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
@@ -74,19 +75,14 @@ export const POST = withAuth({}, async (req, auth) => {
             departureTime.setTime(now.getTime());
         }
 
-        if (departureTime <= arrivalTime) {
-            return apiError("Departure time must be after arrival time", 400);
-        }
-
-        if (!withinMaxDuration(arrivalTime, departureTime)) {
-            return apiError("A visit cannot be longer than 24 hours.", 400);
-        }
+        const spanError = visitSpanError(arrivalTime, departureTime);
+        if (spanError) return apiError(spanError, 400);
 
         const eventId = await findAssociatedEventAt(subjectId, arrivalTime);
 
         // Same per-person advisory xact lock as every other visit write, keyed on
         // the SUBJECT.
-        const result = await prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<{ openSince: Date } | { visit: Visit }> => {
+        const result = await prisma.$transaction(async (tx: TxClient): Promise<{ openSince: Date } | { visit: Visit }> => {
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(${Number(subjectId)})`;
             await lockLiveHouseholdsOf(tx, [subjectId]);
 

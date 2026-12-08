@@ -203,8 +203,8 @@ class BackendClient:
             payload["scannedAt"] = scanned_at
         if replay:
             # Only the outbox drain sets this. The live attempt carries the same
-            # clientEventId (D4 try-first) but is NOT a replay, so the server
-            # cannot infer replay-ness from the id.
+            # clientEventId (a scan tries the server before queueing) but is NOT
+            # a replay, so the server cannot infer replay-ness from the id.
             payload["replay"] = True
         if intent in ("IN", "OUT"):
             payload["intent"] = intent
@@ -1424,7 +1424,7 @@ FORCE_CLOSE_CONFIRM_SECONDS = 15
 REPEAT_READ_SECONDS = 2.0
 CLOSING_ALONE_COPY = "You are closing the building. The building should be empty."
 # Yellow, never red: the kiosk can't re-verify two-deep itself, so it warns
-# and trusts the keyholder to clear the room (attendance-checkin.md).
+# and trusts the keyholder to clear the room.
 TWO_DEEP_CLOSE_WARNING = "Two-deep supervision may not be met -- make sure everyone is out before you close."
 
 

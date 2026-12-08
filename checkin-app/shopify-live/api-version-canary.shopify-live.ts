@@ -5,7 +5,7 @@
  * LIVE canary: the pinned Admin API version (lib/shopify/client.ts SHOPIFY_API_VERSION)
  * is still served as requested and not deprecation-flagged. Shopify sunsets
  * versions quarterly; when the pin lapses, requests get silently served by the
- * oldest supported version — this turns that into a red nightly instead of a
+ * oldest supported version — this turns that into a red weekly run instead of a
  * subtle prod behavior change.
  */
 jest.mock("@/lib/prisma", () => ({ __esModule: true, default: {} }));
@@ -19,7 +19,7 @@ describe("live: pinned API version canary", () => {
         ensureLiveStore();
     });
 
-    it(`shop.json answers on ${SHOPIFY_API_VERSION} without deprecation or version fallback`, async () => {
+    it(`[SHOP-01] shop.json answers on ${SHOPIFY_API_VERSION} without deprecation or version fallback`, async () => {
         const token = await getAccessToken();
         expect(token).not.toBeNull();
 

@@ -18,22 +18,23 @@ import type { Prisma } from "@/generated/prisma/client";
 // docs/architecture/PROGRAM_CAPACITY_AND_SCHOLARSHIPS.md).
 // A request whose hold failed has no seat to keep: denying it returns the row to
 // an ordinary unpaid claim, and only the audit log records the denial.
+// Finance decides a family's request; the route still refuses the decider's own household.
 export const POST = withAuth(
-    { roles: ['isBoardMember'] },
+    { roles: ['isFinance'] },
     async (req, auth) => {
         try {
             const body = await req.json();
             const programId = parseInt(body.programId, 10);
-            const participantId = parseInt(body.participantId, 10);
+            const personId = parseInt(body.personId, 10);
 
-            if (Number.isNaN(programId) || Number.isNaN(participantId)) {
-                return apiError("programId and participantId are required", 400);
+            if (Number.isNaN(programId) || Number.isNaN(personId)) {
+                return apiError("programId and personId are required", 400);
             }
 
 
             // Conflict of interest: mirrors approve — no actor may refuse their OWN
             // household's request either. No role bypasses this.
-            const target = await prisma.person.findUnique({ where: { id: participantId }, select: { householdId: true } });
+            const target = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } });
             if (await hasHouseholdConflict(prisma, auth.user.id, target?.householdId)) {
                 return apiError("You cannot refuse your own household's payment plan — someone outside your household must.", 403);
             }
@@ -46,14 +47,14 @@ export const POST = withAuth(
             // re-stamping paymentPlanDeniedAt.
             const denied = await prisma.$transaction(async (tx) => {
                 const held = await tx.programParticipant.updateMany({
-                    where: { programId, personId: participantId, ...ENROLLMENT_WRITES.denyHeld.where },
+                    where: { programId, personId, ...ENROLLMENT_WRITES.denyHeld.where },
                     data: ENROLLMENT_WRITES.denyHeld.data(deniedAt),
                 });
 
                 let auditData: Prisma.InputJsonObject = ENROLLMENT_WRITES.denyHeld.data(deniedAt);
                 if (held.count === 0) {
                     const noHold = await tx.programParticipant.updateMany({
-                        where: { programId, personId: participantId, ...ENROLLMENT_WRITES.denyUnheld.where },
+                        where: { programId, personId, ...ENROLLMENT_WRITES.denyUnheld.where },
                         data: ENROLLMENT_WRITES.denyUnheld.data(),
                     });
                     if (noHold.count === 0) return false;
@@ -65,7 +66,7 @@ export const POST = withAuth(
                         actorId: auth.user.id,
                         action: "EDIT",
                         tableName: "ProgramParticipant",
-                        affectedEntityId: participantId,
+                        affectedEntityId: personId,
                         secondaryAffectedEntity: programId,
                         newData: auditData,
                     },
@@ -78,8 +79,8 @@ export const POST = withAuth(
             }
 
             // Denial is deliberately silent — no automatic applicant email: the ack
-            // at request time is the only automatic applicant email; the board
-            // communicates decisions, including this one, manually.
+            // at request time is the only automatic applicant email; the
+            // Scholarship Review Team communicates decisions, including this one, manually.
 
             return NextResponse.json({ success: true });
         } catch (error) {

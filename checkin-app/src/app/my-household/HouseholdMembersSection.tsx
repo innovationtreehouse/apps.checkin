@@ -6,6 +6,7 @@ import { errorMessage, showError, showSuccess } from '@checkin/component-ui';
 import { Badge, Button, Card, Checkbox, Group, SimpleGrid, Stack, Text, TextInput, Title } from '@mantine/core';
 import { api } from '@/lib/api';
 import { calculateAge, isYouth } from '@/lib/time';
+import { isKnownAdult } from '@/lib/programAge';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { formatPhone } from '@/lib/phone';
 import { lockedEmailHelp } from '@/lib/person/signInEmail';
@@ -32,7 +33,7 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
   // the red ring never appears mid-typing.
   const [editErrors, setEditErrors] = useState<MemberFieldErrors>({});
 
-  const handleEditHouseholdMember = async (e: React.FormEvent, participantId: number, emailLocked: boolean) => {
+  const handleEditHouseholdMember = async (e: React.FormEvent, personId: number, emailLocked: boolean) => {
     e.preventDefault();
     onClearMessage();
     const errs = validateHouseholdMemberFields(editForm);
@@ -41,7 +42,7 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
     try {
       const data = await api<MemberAnswer>('/api/household/member', {
         method: 'PATCH',
-        body: JSON.stringify({ participantId, name: editForm.name, nickname: editForm.nickname, email: emailLocked ? undefined : editForm.email, dob: editForm.over25 ? "" : editForm.dob, phone: editForm.phone, isLead: editForm.isLead, over25: editForm.over25, allergies: editForm.allergies })
+        body: JSON.stringify({ personId, name: editForm.name, nickname: editForm.nickname, email: emailLocked ? undefined : editForm.email, dob: editForm.over25 ? "" : editForm.dob, phone: editForm.phone, isLead: editForm.isLead, over25: editForm.over25, allergies: editForm.allergies })
       });
       setEditErrors({});
       setEditingHouseholdMemberId(null);
@@ -59,10 +60,10 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
     }
   };
 
-  const handleMakeLead = async (participantId: number) => {
+  const handleMakeLead = async (personId: number) => {
     onClearMessage();
     try {
-      await api('/api/household/lead', { method: 'POST', body: JSON.stringify({ participantId }) });
+      await api('/api/household/lead', { method: 'POST', body: JSON.stringify({ personId }) });
       showSuccess("Household member promoted to lead successfully!");
     } catch (e) {
       showError(errorMessage(e));
@@ -87,10 +88,12 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
       <SimpleGrid cols={{ base: 1, sm: 2 }} mb="lg">
         {sortedHouseholdMembers.map((p) => {
           const householdMemberIsLead = isLead(p.id);
-          const isAdult = (p.dateOfBirth && calculateAge(p.dateOfBirth, today) >= 18) || p.isDeclaredAdult;
+          const isAdult = isKnownAdult({ dateOfBirth: p.dateOfBirth ?? null, isDeclaredAdult: p.isDeclaredAdult }, today);
           // A household lead needs a phone on file — flag the box so the
           // lead can see exactly which member to fix (mirrors the nav todo).
-          const leadMissingPhone = householdMemberIsLead && !p.phone;
+          const leadMissingPhone = viewerIsLead && householdMemberIsLead && !p.phone;
+          // A member who is not a lead gets only the others' names from the server.
+          const showsDetails = viewerIsLead || p.id === userId;
           return (
             <Card key={p.id} withBorder radius="md" padding="md" bg={leadMissingPhone ? 'var(--mantine-color-red-light)' : undefined}>
               {editingHouseholdMemberId === p.id ? (
@@ -118,13 +121,13 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
                 <>
                   <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
                     <Text fw={600} style={{ wordBreak: 'break-word' }}>{p.name || "Unnamed"}</Text>
-                    {(() => { const b = ageBadge(p, today); return <Badge color={b.color} variant={b.variant} style={{ flexShrink: 0 }}>{b.label}</Badge>; })()}
+                    {showsDetails && (() => { const b = ageBadge(p, today); return <Badge color={b.color} variant={b.variant} style={{ flexShrink: 0 }}>{b.label}</Badge>; })()}
                   </Group>
-                  {p.email && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>{p.email}</Text>}
-                  {p.phone && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>{formatPhone(p.phone)}</Text>}
-                  {p.allergies && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>Allergies: {p.allergies}</Text>}
+                  {showsDetails && p.email && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>{p.email}</Text>}
+                  {showsDetails && p.phone && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>{formatPhone(p.phone)}</Text>}
+                  {showsDetails && p.allergies && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>Allergies: {p.allergies}</Text>}
                   {leadMissingPhone && <Badge color="red" variant="filled" mt="xs">Add a phone number</Badge>}
-                  {p.bgStatus?.status && <Badge color={BG_STATUS_BADGE[p.bgStatus.status].color} variant="light" mt="xs" style={{ whiteSpace: 'normal', height: 'auto' }}>{BG_STATUS_BADGE[p.bgStatus.status].label}</Badge>}
+                  {showsDetails && p.bgStatus?.status && <Badge color={BG_STATUS_BADGE[p.bgStatus.status].color} variant="light" mt="xs" style={{ whiteSpace: 'normal', height: 'auto' }}>{BG_STATUS_BADGE[p.bgStatus.status].label}</Badge>}
                   <Group gap="xs" mt="sm">
                     {householdMemberIsLead && <Badge color="grape" variant="light">Household Lead</Badge>}
                     {!householdMemberIsLead && isAdult && viewerIsLead && (

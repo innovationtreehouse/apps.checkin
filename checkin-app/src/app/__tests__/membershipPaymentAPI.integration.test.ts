@@ -14,18 +14,27 @@ import { POST as CERTIFY } from '@/app/api/membership-ops/applications/certify-p
 import { GET as PAYMENT } from '@/app/api/membership/payment/route';
 import { ensurePaymentLink, ensurePaymentLinkForUser, activate } from '@/lib/membership/payment';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+// The checkout asks Shopify whether the year's variant still sells; the store here is a stand-in.
+jest.mock('@/lib/shopify/products', () => ({ ...jest.requireActual('@/lib/shopify/products'), variantSaleState: jest.fn().mockResolvedValue('sellable') }));
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
 }));
 
 const TAG = 'payment-test';
+
+/** The live membership year, a year a Board certify here may record. */
+async function liveYearNow(): Promise<number | null> {
+    const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
+    return liveMembershipYear(settings?.orgMembershipYearBoundary, new Date());
+}
 const WEBHOOK_SECRET = 'shopify-test-secret';
 const STORE_DOMAIN = 'shop.example';
 const VARIANT_ID = '4567';
@@ -69,12 +78,11 @@ describe('Membership payment API', () => {
 
     async function makeProc(label: string, isVolunteerFamily: boolean, withLead = false) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
-        if (withLead) {
-            const lead = await prisma.person.create({ data: { email: `lead-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
-            await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
-            leadId = lead.id;
-        }
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily } });
+        // Every household has a lead with an email: a certify refuses one without.
+        const lead = await prisma.person.create({ data: { email: `lead-${label}-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
+        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
+        if (withLead) leadId = lead.id;
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily } });
         // bgClearedAt set: the background check has already cleared, so paying
         // activates the membership (the BG-not-cleared path is covered by the
         // non-blocking flow test).
@@ -239,14 +247,15 @@ describe('Membership payment API', () => {
 
     it('board certify-payment activates without a Shopify payment', async () => {
         asBoard(boardId);
-        const res = await CERTIFY(new Request('http://localhost:4000/x', { method: 'POST', body: JSON.stringify({ processId: certProc, reason: 'Paid by check, deposited manually' }) }) as never);
+        const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
+        const year = liveMembershipYear(settings?.orgMembershipYearBoundary, new Date());
+        const res = await CERTIFY(new Request('http://localhost:4000/x', { method: 'POST', body: JSON.stringify({ processId: certProc, reason: 'Paid by check, deposited manually', year }) }) as never);
         expect(res.status).toBe(200);
         const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: certProc } });
         expect(proc?.status).toBe('ACTIVE');
         expect(proc?.manualPaymentById).toBe(boardId);
         expect(proc?.certificationNote).toBe('Paid by check, deposited manually');
-        const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
-        expect(proc?.appliesToYear).toBe(liveMembershipYear(settings?.orgMembershipYearBoundary, new Date()));
+        expect(proc?.appliesToYear).toBe(year);
 
         // The audit row records WHO recorded the payment — the acting board member, not SYSTEM_ACTOR.
         const audit = await prisma.auditLog.findFirst({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: certProc }, orderBy: { id: 'desc' } });
@@ -272,7 +281,7 @@ describe('Membership payment API', () => {
         const bg = await makeProc('Bg', false);
         await prisma.orgMembershipProcess.update({ where: { id: bg.processId }, data: { status: 'PENDING_BG_REVIEW' } });
 
-        const res = await CERTIFY(new Request('http://localhost:4000/x', { method: 'POST', body: JSON.stringify({ processId: bg.processId, reason: 'Board approved' }) }) as never);
+        const res = await CERTIFY(new Request('http://localhost:4000/x', { method: 'POST', body: JSON.stringify({ processId: bg.processId, reason: 'Board approved', year: await liveYearNow() }) }) as never);
         expect(res.status).toBe(409);
         expect((await res.json()).code).toBe('wrong_phase');
 
@@ -286,7 +295,7 @@ describe('Membership payment API', () => {
 
     it('certify on a non-existent process returns 404', async () => {
         asBoard(boardId);
-        const res = await CERTIFY(new Request('http://localhost:4000/x', { method: 'POST', body: JSON.stringify({ processId: 999999999, reason: 'Board approved' }) }) as never);
+        const res = await CERTIFY(new Request('http://localhost:4000/x', { method: 'POST', body: JSON.stringify({ processId: 999999999, reason: 'Board approved', year: await liveYearNow() }) }) as never);
         expect(res.status).toBe(404);
         expect((await res.json()).code).toBe('not_found');
     });
@@ -302,7 +311,7 @@ describe('Membership payment API', () => {
         const hh = await prisma.household.create({ data: { name: `Concurrent ${TAG}` } });
         const lead = await prisma.person.create({ data: { email: `concurrent-${TAG}@example.com`, name: 'C Lead', householdId: hh.id } });
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
         // bgClearedAt set so paying activates (and the one congrats email fires).
         const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() } });
 
@@ -316,7 +325,11 @@ describe('Membership payment API', () => {
 
         const auditRows = await prisma.auditLog.count({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: p.id } });
         expect(auditRows).toBe(1);
-        expect(sendEmail as jest.Mock).toHaveBeenCalledTimes(1);
+        // The welcome email goes through the email outbox.
+        const welcomes = { templateKey: 'membership.welcome', recipient: `concurrent-${TAG}@example.com` };
+        expect(await prisma.emailOutbox.count({ where: { ...welcomes, status: 'SENT' } })).toBe(1);
+        expect(await prisma.emailOutbox.count({ where: welcomes })).toBe(1);
+        await prisma.emailOutbox.deleteMany({ where: welcomes });
 
         const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: p.id } });
         expect(proc?.status).toBe('ACTIVE');

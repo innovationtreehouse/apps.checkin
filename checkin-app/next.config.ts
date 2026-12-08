@@ -1,15 +1,19 @@
 import type { NextConfig } from "next";
 import path from "node:path";
 import { MAX_UPLOAD_BODY_BYTES } from "./src/lib/requestBodyLimit";
+import libraries from "./libraries.json";
 
 const nextConfig: NextConfig = {
   output: 'standalone',
   // The repo-root AGENTS.md is the agent guide; stop `next dev` generating one here.
   agentRules: false,
-  // The checkin-hosted libraries ship raw TS/TSX — route factories
-  // off their `.` entry, client pages and nav off subpath exports — so Next must
-  // transpile them.
-  transpilePackages: ['@checkin/global-catalog', '@checkin/local-inventory', '@checkin/bulk-donation', '@checkin/expense', '@checkin/workflow-mapping', '@checkin/income', '@checkin/receipt', '@checkin/quickbooks', '@checkin/s-ingest-core', '@checkin/pg-kit', '@checkin/component-kit', '@checkin/component-ui'],
+  // The checkin-hosted libraries (libraries.json) and the shared packages below
+  // ship raw TS/TSX — route factories off their `.` entry, client pages and nav
+  // off subpath exports — so Next must transpile them.
+  transpilePackages: [
+    ...libraries.map((lib) => lib.package),
+    '@checkin/quickbooks', '@checkin/s-ingest-core', '@checkin/pg-kit', '@checkin/component-kit', '@checkin/component-ui',
+  ],
   // Deps hoist to the repo-root node_modules and future @checkin/* packages live
   // in ../packages. Point standalone file tracing at the repo root so it follows
   // those symlinks and bundles the linked code into the image (otherwise Next
@@ -27,7 +31,7 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: '/((?!api/).*)', headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'self'" }] }];
   },
-  // The program-leader home's former path, kept working for bookmarks.
+  // Former page paths, kept working for bookmarks.
   async redirects() {
     return [
       { source: '/my-programs/:path*', destination: '/programs-i-lead/:path*', permanent: true },
@@ -35,6 +39,7 @@ const nextConfig: NextConfig = {
       { source: '/expense/settings', destination: '/settings/finance', permanent: true },
       { source: '/inventory/in-kind', destination: '/donations/in-kind-gifts', permanent: true },
       { source: '/catalog/proposals', destination: '/catalog/item-reference-proposals', permanent: true },
+      { source: '/membership-ops/participants/:path*', destination: '/membership-ops/people/:path*', permanent: true },
     ];
   },
 };

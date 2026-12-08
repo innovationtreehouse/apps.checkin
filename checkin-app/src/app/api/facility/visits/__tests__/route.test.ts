@@ -8,17 +8,23 @@
  */
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
-import { GET } from '../route';
+import { GET, PATCH } from '../route';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const findMany = jest.fn();
 const findPeople = jest.fn();
+const findVisit = jest.fn();
+const updateVisit = jest.fn();
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
-        visit: { findMany: (...a: unknown[]) => findMany(...a) },
+        visit: { findMany: (...a: unknown[]) => findMany(...a), findUnique: (...a: unknown[]) => findVisit(...a) },
         person: { findMany: (...a: unknown[]) => findPeople(...a) },
+        $transaction: (fn: (t: unknown) => unknown) => fn({
+            $executeRaw: jest.fn(),
+            visit: { findUnique: (...a: unknown[]) => findVisit(...a), update: (...a: unknown[]) => updateVisit(...a) },
+        }),
     },
 }));
 
@@ -70,6 +76,27 @@ it('lists removed visits with when and by whom, and names each remover once', as
     const body = await res.json();
     expect(body.visits.Person).toEqual([{ id: 9, name: 'Bo Board' }]);
     expect(body.visits.Visit[0]).toMatchObject({ id: 1, deletedById: 9, deletedAt: deletedAt.toISOString() });
+});
+
+describe('PATCH', () => {
+    const stored = { id: 4, personId: 2, deletedAt: null, arrivedAt: new Date('2026-11-01T14:00:00Z'), departedAt: new Date('2026-11-01T16:00:00Z') };
+    const patch = (departedAt: string) => PATCH(new Request('http://localhost/api/facility/visits', {
+        method: 'PATCH',
+        body: JSON.stringify({ visitId: 4, departedAt }),
+    }) as unknown as NextRequest);
+
+    it.each([
+        ['a departure before the arrival', '2026-11-01T13:00:00Z', 'Departure time must be after arrival time'],
+        ['a visit longer than 24 hours', '2026-11-02T14:00:01Z', 'A visit cannot be longer than 24 hours.'],
+    ])('refuses %s with a 400 and changes nothing', async (_case, departedAt, message) => {
+        findVisit.mockResolvedValue(stored);
+
+        const res = await patch(departedAt);
+
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: message });
+        expect(updateVisit).not.toHaveBeenCalled();
+    });
 });
 
 it('the live list answers a bare array and never reads removers', async () => {

@@ -4,6 +4,7 @@ import { PrismaPg } from '@prisma/adapter-pg'
 import { emailNormalizeExtension } from '@/lib/prismaEmailNormalize'
 import { auroraResumeRetryExtension } from '@/lib/auroraResumeRetry'
 import { registerRootClient } from '@/lib/db-client'
+import type { SealedClient } from '@/lib/lifecycle/sealed'
 
 const connectionString = `${process.env.DATABASE_URL}`
 const isTest = process.env.NODE_ENV === 'test'
@@ -75,21 +76,20 @@ const adapter = new PrismaPg(pool, isTest ? { disposeExternalPool: true } : unde
 // column. The extension runs at runtime for every top-level person.* write
 // (incl. $transaction and tx.person.* inside interactive transactions).
 //
-// We cast the extended client back to PrismaClient for the exported type. A
-// $extends() result is a runtime superset but a DIFFERENT static type (it drops
-// $on and re-parameterizes $transaction/TransactionClient), so leaking it into
-// `ReturnType<typeof prismaClientSingleton>` would break every consumer typed
-// against PrismaClient / Prisma.TransactionClient / DbClient. The person.* API
-// is identical either way, so the cast hides nothing consumers use.
+// The extended client is exported as the sealed client (lib/lifecycle/sealed.ts):
+// Prisma's client without `$extends`, whose writes cannot set a state machine's
+// columns. A $extends() result is a runtime superset but a different static type
+// (it drops $on and re-parameterizes $transaction), so it is cast to that type.
+// The person.* API is identical either way.
 // The aurora-resume-retry extension (outermost, so it wraps everything) rides
 // out the shared cluster's ~30s auto-pause resume instead of surfacing P1001
 // as a generic 500 — see lib/auroraResumeRetry.ts and components/DbWakeNotice.tsx.
 // Tests skip it: test Postgres never pauses, and retrying a pool-acquire timeout
 // would turn an exhausted test pool into a 45s stall instead of an error.
-const prismaClientSingleton = (): PrismaClient => {
+const prismaClientSingleton = (): SealedClient => {
     const client = new PrismaClient({ adapter }).$extends(emailNormalizeExtension)
-    if (isTest) return client as unknown as PrismaClient
-    return client.$extends(auroraResumeRetryExtension) as unknown as PrismaClient
+    if (isTest) return client as unknown as SealedClient
+    return client.$extends(auroraResumeRetryExtension) as unknown as SealedClient
 }
 
 declare const globalThis: {

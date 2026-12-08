@@ -45,11 +45,11 @@ async function main(): Promise<void> {
         orgId: ORG_ID,
         companyName: "Acme Corp",
         corporatePeerCampaign: "*",
-        donationAccount: "Contributions:Corporate Giving",
-        matchAccount: "Contributions:Corporate Match",
-        // The local stand-in income account (LOCAL_QUICKBOOKS_ACCOUNTS in checkin).
-        donationAccountId: "8003",
-        matchAccountId: "8003",
+        donationAccount: "Contributed income:Corporate & foundation grants:Matching Funds",
+        matchAccount: "Contributed income:Corporate & foundation grants:Matching Funds",
+        // That Income account's id in checkin's local stand-in list (LOCAL_QUICKBOOKS_ACCOUNTS).
+        donationAccountId: "8031",
+        matchAccountId: "8031",
       },
     });
   }

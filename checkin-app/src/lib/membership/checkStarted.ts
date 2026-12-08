@@ -8,6 +8,7 @@ import { checkValidForApplication } from "@/lib/membership/checkStanding";
 import { advanceExternalIfComplete, ExternalError } from "@/lib/membership/external";
 import { fromWhere, openProcess, personBgOpen } from "@/lib/membership/lifecycle";
 import { notifyReviewers } from "@/lib/membership/review";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 
 /**
@@ -62,6 +63,7 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
     const now = new Date();
     if (isKnownMinor(subject, await orgToday(now))) throw new ExternalError("wrong_phase", "A person under 18 is never background-checked.");
 
+    const emails: number[] = [];
     const outcome = await prisma.$transaction(async (tx) => {
         // The membership row before the person: the order lib/lockOrder.ts states.
         if (subject.householdId !== null) {
@@ -91,6 +93,7 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
                     newData: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW", subjectPersonId, requestedForHouseholdId: subject.householdId, checkStarted: true },
                 },
             });
+            emails.push(...await notifyReviewers(tx));
             return { processId: created.id, stamped: true, settles: true };
         }
 
@@ -109,13 +112,14 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
                     newData: { checkStarted: true, ...(fillsHousehold ? { requestedForHouseholdId: subject.householdId } : {}) },
                 },
             });
+            emails.push(...await notifyReviewers(tx));
         } else if (fillsHousehold) {
             await tx.orgMembershipProcess.updateMany({ where: { id: review.id, requestedForHouseholdId: null }, data: { requestedForHouseholdId: subject.householdId } });
         }
         return { processId: review.id, stamped: count === 1, settles: true };
     });
 
-    if (outcome.stamped) await notifyReviewers();
+    await deliverOutbox(emails);
     if (outcome.settles && subject.householdId !== null) {
         await settleAfterEvent(subject.householdId, "check started", {}, { processId: outcome.processId });
         const app = await prisma.orgMembershipProcess.findFirst({
@@ -151,8 +155,7 @@ export async function checkStartedRows(callerId: number): Promise<CheckStartedRo
     const personSelect = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, isHouseholdLead: true, lastBackgroundCheck: true } as const;
     const caller = await prisma.person.findUnique({ where: { id: callerId }, select: { ...personSelect, householdId: true } });
     if (!caller) return [];
-    const now = new Date();
-    const today = await orgToday(now);
+    const today = await orgToday();
     const others = caller.isHouseholdLead && caller.householdId !== null
         ? (await prisma.person.findMany({ where: { householdId: caller.householdId, id: { not: callerId } }, orderBy: { id: "asc" }, select: personSelect })).filter((p) => !isKnownMinor(p, today))
         : [];
@@ -160,10 +163,10 @@ export async function checkStartedRows(callerId: number): Promise<CheckStartedRo
     const app = caller.householdId === null ? null : await prisma.orgMembershipProcess.findFirst({
         where: { orgMembership: { householdId: caller.householdId }, kind: { in: ["INITIAL", "RENEWAL"] }, ...openProcess.where },
         orderBy: { id: "desc" },
-        select: { appliesToYear: true, createdAt: true },
+        select: { appliesToYear: true, membershipYear: true, createdAt: true },
     });
     const [threshold, flagged] = await Promise.all([
-        checkValidForApplication(app ?? { appliesToYear: null, createdAt: now }),
+        checkValidForApplication(app ?? { appliesToYear: null, membershipYear: null, createdAt: today }),
         prisma.orgMembershipProcess.findMany({
             where: { kind: "PERSON_BG", ...personBgOpen.where, OR: startedReviewsWhere(people.map((p) => p.id), caller.householdId) },
             select: { subjectPersonId: true },

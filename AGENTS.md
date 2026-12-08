@@ -158,7 +158,7 @@ routes, auth, and DB together.
   server) — keep it that way; run it only via `npm run test:flow`.
 - `*.shopify-live.ts` (`checkin-app/shopify-live/`) hits the REAL Shopify
   dev store — excluded from every local/CI run; executed only by
-  `.github/workflows/shopify-live.yml` (`npm run test:shopify-live`). Dev-store-only
+  `.github/workflows/vendor-live.yml` (`npm run test:shopify-live`). Dev-store-only
   by a triple guard; see `docs/ops/shopify-live-tests.md`.
   Deliberately NOT named `*.test.ts`: that keeps them structurally invisible to
   every other jest invocation, including scripts that override ignore patterns
@@ -393,7 +393,7 @@ When a change would conflict with an organisational policy, stop and escalate to
 - `docs/backlog/CUJS.md` — **critical user journeys**, per step with state tags (the basis for flow tests); `docs/backlog/INDEX.md` is the gap inventory behind it.
 - `CONSTITUTION.md` — project principles//ground rules.
 - `docs/WRITING_STANDARD.md` — how agents write: docs prose, PR/issue bodies, review comments, session replies. Voice only; the Comments section above still governs code comments.
-- `GEMINI.md`, `.jules/sentinel.md` — instructions for other agents (Gemini, Jules); keep cross-consistent with this file.
+- `GEMINI.md` — instructions for another agent (Gemini); keep cross-consistent with this file.
 - `TRADEMARKS.md` — naming/brand constraints.
 
 **Operations** (`docs/ops/`)
@@ -415,6 +415,7 @@ When a change would conflict with an organisational policy, stop and escalate to
 **Architecture** (`docs/architecture/`)
 - `BACKGROUND_CHECKS.md` — how a clearance is recorded, and where a background-check date carried by a person merge came from (read before touching clearance or person-merge code).
 - `PROGRAM_CAPACITY_AND_SCHOLARSHIPS.md` — single-pool Shopify capacity model + the scholarship hold-ledger state machine (read before touching `Program`/`ProgramParticipant` capacity or payment-plan logic).
+- `PROGRAM_ROLLOVER.md` — the chain of runs, "Start next run", leader reservations and the family's confirm, and the nightly summary, reminders and release (read before touching `previousRunId`, `RESERVED` places or the reservation sweep).
 - `EMAIL_TEMPLATES.md` — how every email is sent through `sendTemplated`: registry defaults, Board overrides, what an editor can write, and what stays with the caller (read before adding or changing an email).
 - `RECEIPT_PIPELINE.md` — one receipt from arrival to its QuickBooks entry: each hand-off between the receipt, workflow-mapping, expense and bulk-donation libraries, and the host file that binds it.
 

@@ -151,7 +151,7 @@ describe('Cron Nightly API Integration Tests', () => {
 
             // 1. Verify Facility Close Logic
             expect(data.facilityClose.checkedOutCount).toBe(2); // Keyholder + Normal User
-            expect(data.facilityClose.boardNotified).toBe(true); // Because a isKeyholder was abandoned
+            expect(data.facilityClose.abandonedKeyholders).toBe(1);
 
             // 2. Verify Post-Event Email Logic
             expect(data.postEvents.processedEvents).toBe(1);
@@ -230,7 +230,7 @@ describe('Cron Nightly API Integration Tests', () => {
             }
         });
 
-        it('keeps checking out good visits when ONE visit fails, still notifies the board, and returns 200', async () => {
+        it('keeps checking out good visits when ONE visit fails, still lists the keyholder, and returns 200', async () => {
             await closeAllOpenVisits();
             await prisma.auditLog.deleteMany();
 
@@ -243,7 +243,7 @@ describe('Cron Nightly API Integration Tests', () => {
             });
 
             const badVisit = await prisma.visit.create({
-                data: { personId: keyholderId, arrivedAt } // isKeyholder -> triggers board notify
+                data: { personId: keyholderId, arrivedAt }
             });
             const goodVisitA = await prisma.visit.create({
                 data: { personId: normalUserId, arrivedAt }
@@ -268,9 +268,8 @@ describe('Cron Nightly API Integration Tests', () => {
                 expect(data.facilityClose.checkedOutCount).toBe(2);
                 expect(data.failed).toBe(1);
 
-                // Board still notified even though the isKeyholder's checkout failed
-                // (notification derives from the abandoned-visit list, not results).
-                expect(data.facilityClose.boardNotified).toBe(true);
+                // The keyholder is still listed even though its checkout failed.
+                expect(data.facilityClose.abandonedKeyholders).toBe(1);
                 expect(await systemNotifyCount()).toBe(1);
 
                 // Good visits really departedAt; the failed one stays open.
@@ -302,7 +301,7 @@ describe('Cron Nightly API Integration Tests', () => {
             expect(res1.status).toBe(200);
             const data1 = await res1.json();
             expect(data1.facilityClose.checkedOutCount).toBe(2);
-            expect(data1.facilityClose.boardNotified).toBe(true);
+            expect(data1.facilityClose.abandonedKeyholders).toBe(1);
             expect(data1.postEvents.emailsSent).toBe(1);
             expect(await systemNotifyCount()).toBe(1);
             expect(sendEmail).toHaveBeenCalledTimes(1);
@@ -314,14 +313,14 @@ describe('Cron Nightly API Integration Tests', () => {
             expect(res2.status).toBe(200);
             const data2 = await res2.json();
             expect(data2.facilityClose.checkedOutCount).toBe(0); // nothing left open
-            expect(data2.facilityClose.boardNotified).toBe(false); // no abandoned isKeyholder
+            expect(data2.facilityClose.abandonedKeyholders).toBe(0);
             expect(data2.postEvents.emailsSent).toBe(0); // email already sent
 
             expect(await systemNotifyCount()).toBe(1); // no NEW force-checkout audit row
             expect(sendEmail).not.toHaveBeenCalled(); // no duplicate board/post-event email
         });
 
-        it('notifies the board of every force-closed visit, not only keyholders', async () => {
+        it('records every force-closed visit in the notice, and lists no keyholder for a non-keyholder', async () => {
             await closeAllOpenVisits();
             await prisma.auditLog.deleteMany();
             mockBadVisitIds.clear();
@@ -333,7 +332,7 @@ describe('Cron Nightly API Integration Tests', () => {
             expect(res.status).toBe(200);
             const data = await res.json();
             expect(data.facilityClose.checkedOutCount).toBe(1);
-            expect(data.facilityClose.boardNotified).toBe(true);
+            expect(data.facilityClose.abandonedKeyholders).toBe(0);
 
             const notes = await prisma.auditLog.findMany({ where: { tableName: 'SYSTEM_NOTIFY' } });
             expect(notes).toHaveLength(1);

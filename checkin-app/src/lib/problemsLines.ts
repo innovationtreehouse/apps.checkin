@@ -4,3 +4,13 @@ export const unreadLine = (library: string): string => {
     if (library === "Shopify reader") return "The Shopify reader's runs could not be read.";
     return `Could not read the stuck items in ${library}.`;
 };
+
+/** The most of s-read's error text a Problems line or the payments page carries; Diagnostics shows all of it. */
+export const SHOPIFY_READ_ERROR_MAX_CHARS = 300;
+
+/** s-read's error text, cut to SHOPIFY_READ_ERROR_MAX_CHARS. */
+export const shopifyReadErrorText = (error: string): string =>
+    error.length > SHOPIFY_READ_ERROR_MAX_CHARS ? `${error.slice(0, SHOPIFY_READ_ERROR_MAX_CHARS)}…` : error;
+
+/** The longest note a Problems Dismiss keeps. */
+export const DISMISS_NOTE_MAX = 500;

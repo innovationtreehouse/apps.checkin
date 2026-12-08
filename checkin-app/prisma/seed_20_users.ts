@@ -2,6 +2,7 @@ import { PrismaClient } from '../src/generated/prisma/client'
 import { Pool } from 'pg'
 import { PrismaPg } from '@prisma/adapter-pg'
 import * as dotenv from 'dotenv'
+import { APP_TIMEZONE, calendarDayIn } from '../src/lib/time'
 
 dotenv.config()
 
@@ -12,6 +13,8 @@ const prisma = new PrismaClient({ adapter })
 
 async function main() {
     console.log("Adding 20 test members and marking them as present...")
+    const settings = await prisma.appSettings.findUnique({ where: { id: 1 }, select: { timezone: true } })
+    const memberSince = calendarDayIn(new Date(), settings?.timezone ?? APP_TIMEZONE)
     for (let i = 1; i <= 20; i++) {
         // Create household
         const household = await prisma.household.create({
@@ -37,7 +40,8 @@ async function main() {
         await prisma.orgMembership.create({
             data: {
                 status: 'ACTIVE',
-                householdId: household.id
+                householdId: household.id,
+                memberSince
             }
         })
 

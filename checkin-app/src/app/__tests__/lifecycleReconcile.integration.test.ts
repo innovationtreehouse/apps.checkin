@@ -10,24 +10,28 @@
  *    adjustProgramInventory, an AuditLog row records the heal, and the row then
  *    validates clean.
  *  - report-only: a non-I1 violation (membership `paidAt` on an INTAKE process)
- *    is reported in the drift digest but NEVER mutated.
- *  - digest: one email per run for many rows, split into new and still present,
- *    nothing through the Shopify failure channel.
+ *    is recorded for the Problems list but NEVER mutated.
+ *  - record: each off-diagram row keeps its first-reported time while it stays,
+ *    and gets a new one when it leaves and returns; nothing goes through the
+ *    Shopify failure channel.
+ *  - acknowledge: a Problems Dismiss, with its note, hides the row from Problems
+ *    and shows on the Lifecycle tab's row.
  *  - job history: a thrown heal records a failed item on the cron run.
  *  - clean: a row that validates clean produces no violation.
  *  - authz: the System Status GET rejects anon (401) and a plain user (403) —
  *    the negative-authz coverage authzRegistry.test.ts requires.
  *
- * Shopify and email are mocked (no network). The Shopify client mock exists to prove
+ * Shopify is mocked (no network). The Shopify client mock exists to prove
  * the reconciler never reports through it (SWC's non-configurable exports block jest.spyOn).
  */
 import { reportShopifyFailure } from '@/lib/shopify/client';
 import { adjustProgramInventory, changeProgramStockWith } from '@/lib/shopify/stock';
-import { sendTemplated } from '@/lib/email-templates/send';
 import { GET as CRON_GET } from '@/app/api/cron/lifecycle-reconcile/route';
-import { runLifecycleReconcile, scanLifecycleViolations } from '@/lib/lifecycleDrift';
+import { DRIFT_LIBRARY, driftProblemItems, runLifecycleReconcile, scanLifecycleViolations, withAcknowledgements } from '@/lib/lifecycleDrift';
+import { dismissProblem, withoutDismissed } from '@/lib/problems';
 import { GET as LIFECYCLE_GET } from '@/app/api/system-status/lifecycle/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { toRow, validate } from '@/lib/programs/enrollmentState';
 import { getServerSession } from 'next-auth/next';
@@ -43,23 +47,15 @@ jest.mock('@/lib/shopify/client', () => ({
     reportShopifyFailure: jest.fn(),
 }));
 
-jest.mock('@/lib/email-templates/send', () => ({
-    __esModule: true,
-    sendTemplated: jest.fn(),
-}));
-
 const adjustSpy = adjustProgramInventory as jest.Mock;
 const reportSpy = reportShopifyFailure as jest.Mock;
-const sendSpy = sendTemplated as jest.Mock;
 
 const TAG = 'lifecycle-reconcile-test';
 const VARIANT = `dev-mock-variant-${TAG}`;
 const ADMIN_EMAIL = `self-${TAG}@example.com`;
 
-/** The digests the sysadmin list received in this test. */
-const digests = () => sendSpy.mock.calls
-    .filter((c) => c[0] === 'lifecycle.driftDigest' && c[1] === ADMIN_EMAIL)
-    .map((c) => c[2] as { newList: string; stillPresentList: string });
+/** The recorded off-diagram rows, as `key: invariant`. */
+const recorded = async () => (await prisma.lifecycleDriftReport.findMany()).map((r) => `${r.key}: ${r.invariant}`);
 
 describe('lifecycle reconciler — invariant-driven sweep over a real DB', () => {
     let programId: number;
@@ -82,11 +78,11 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
 
     afterAll(async () => {
         await restoreBoardSettings();
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: programId } });
-        await prisma.integrationErrorLog.deleteMany({ where: { source: 'lifecycle-drift' } });
         await prisma.cronRunLog.deleteMany({ where: { job: 'lifecycle-reconcile' } });
+        await prisma.auditLog.deleteMany({ where: { tableName: 'PROBLEM_DISMISS', actorId: selfId } });
         await prisma.program.delete({ where: { id: programId } });
         const person = await prisma.person.findUnique({ where: { id: selfId }, select: { householdId: true } });
         await prisma.person.delete({ where: { id: selfId } });
@@ -98,18 +94,18 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         // Default: no network, calls succeed. Individual specs assert against these.
         adjustSpy.mockResolvedValue(true);
         reportSpy.mockResolvedValue(undefined);
-        sendSpy.mockResolvedValue(true);
     });
 
     afterEach(async () => {
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         if (processIds.length) await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
         processIds.length = 0;
         await prisma.lifecycleDriftReport.deleteMany({});
+        await prisma.problemDismissal.deleteMany({ where: { library: DRIFT_LIBRARY } });
     });
 
     it('I1: heals ACTIVE + stranded hold — clears held, fires +1, audit-logs, validates clean', async () => {
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId, personId: selfId, status: 'ACTIVE', inventoryHeldAt: new Date() },
         });
 
@@ -138,14 +134,13 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
 
         // A healed row is NOT also reported to the board.
         expect(summary.healed).toBeGreaterThanOrEqual(1);
-        const reportedMine = digests().some((d) => d.newList.includes(`person ${selfId}`));
-        expect(reportedMine).toBe(false);
+        expect((await recorded()).some((r) => r.includes(`person ${selfId}`))).toBe(false);
     });
 
     it('I1: once the sale has ended, clears the stranded hold without a +1', async () => {
         await prisma.program.update({ where: { id: programId }, data: { saleEndedAt: new Date() } });
         try {
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId, personId: selfId, status: 'ACTIVE', inventoryHeldAt: new Date() },
             });
 
@@ -169,7 +164,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
 
         await runLifecycleReconcile();
 
-        expect(digests()[0].newList).toContain(`process ${proc.id}: invariant intake-is-unpaid`);
+        expect(await recorded()).toContain(`process ${proc.id}: intake-is-unpaid`);
 
         // NOT mutated — a human resolves ambiguous violations.
         const after = await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: proc.id } });
@@ -185,33 +180,32 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         return proc.id;
     };
 
-    it('sends one digest for many rows, and nothing through the Shopify channel', async () => {
+    it('records many rows as Problems alerts, and nothing through the Shopify channel', async () => {
         const first = await offDiagramProcess();
         const second = await offDiagramProcess();
 
         await runLifecycleReconcile();
 
-        expect(digests()).toHaveLength(1);
-        expect(digests()[0].newList).toContain(`process ${first}:`);
-        expect(digests()[0].newList).toContain(`process ${second}:`);
+        const items = await driftProblemItems();
+        expect(items.map((i) => i.id)).toEqual(expect.arrayContaining([`process ${first}`, `process ${second}`]));
+        expect(items.every((i) => i.alert && i.href === '/system-status/lifecycle')).toBe(true);
         expect(reportSpy).not.toHaveBeenCalled();
         const logged = await prisma.integrationErrorLog.findMany({ where: { source: 'shopify', message: { contains: `process ${first}` } } });
         expect(logged).toEqual([]);
-        expect(await prisma.integrationErrorLog.count({ where: { source: 'lifecycle-drift' } })).toBeGreaterThanOrEqual(1);
     });
 
-    it('a second run lists an unchanged row as still present and a later one as new', async () => {
+    it('a second run keeps an unchanged row as first reported and adds a later one as new', async () => {
         const first = await offDiagramProcess();
         await runLifecycleReconcile();
+        const [before] = await prisma.lifecycleDriftReport.findMany({ where: { key: `process ${first}` } });
         const second = await offDiagramProcess();
-        sendSpy.mockClear();
 
-        await runLifecycleReconcile();
+        const summary = await runLifecycleReconcile();
 
-        const [digest] = digests();
-        expect(digest.stillPresentList).toContain(`process ${first}:`);
-        expect(digest.newList).not.toContain(`process ${first}:`);
-        expect(digest.newList).toContain(`process ${second}:`);
+        expect(summary.newViolations).toBe(1);
+        const [after] = await prisma.lifecycleDriftReport.findMany({ where: { key: `process ${first}` } });
+        expect(after.firstReportedAt).toEqual(before.firstReportedAt);
+        expect(await recorded()).toContain(`process ${second}: intake-is-unpaid`);
     });
 
     it('a row that leaves and returns is new again', async () => {
@@ -223,26 +217,28 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         expect(await prisma.lifecycleDriftReport.count({ where: { key: `process ${id}` } })).toBe(0);
 
         await prisma.orgMembershipProcess.update({ where: { id }, data: { paidAt: new Date() } });
-        sendSpy.mockClear();
-        await runLifecycleReconcile();
-
-        expect(digests()[0].newList).toContain(`process ${id}:`);
-    });
-
-    it('a digest nobody received fails the run and stays new', async () => {
-        const id = await offDiagramProcess();
-        sendSpy.mockResolvedValue(false);
-
         const summary = await runLifecycleReconcile();
 
-        expect(summary.failed).toBe(1);
-        expect(summary.reported).toBe(0);
-        expect(await prisma.lifecycleDriftReport.count({ where: { key: `process ${id}` } })).toBe(0);
+        expect(summary.newViolations).toBe(1);
+        expect(await recorded()).toContain(`process ${id}: intake-is-unpaid`);
     });
 
-    it('a thrown heal is a failed item on the job history, and the row stays in the digest', async () => {
+    it('a Problems Dismiss with a note hides the row from Problems and shows on the Lifecycle tab', async () => {
+        const id = await offDiagramProcess();
+        await runLifecycleReconcile();
+
+        await dismissProblem({ library: DRIFT_LIBRARY, step: 'intake-is-unpaid', id: `process ${id}` }, { userId: selfId }, 'Known legacy row');
+
+        const listed = await withoutDismissed((await driftProblemItems()).map((i) => ({ ...i, library: DRIFT_LIBRARY })));
+        expect(listed.map((i) => i.id)).not.toContain(`process ${id}`);
+        const { violations } = await scanLifecycleViolations();
+        const [mine] = (await withAcknowledgements(violations)).filter((v) => v.key === `process ${id}`);
+        expect(mine.acknowledgement).toMatchObject({ by: 'LCR Self', note: 'Known legacy row' });
+    });
+
+    it('a thrown heal is a failed item on the job history, and the row stays recorded', async () => {
         process.env.CRON_SECRET = 'test-secret';
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId, personId: selfId, status: 'ACTIVE', inventoryHeldAt: new Date() },
         });
         (changeProgramStockWith as jest.Mock).mockRejectedValueOnce(new Error('heal failed'));
@@ -258,7 +254,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         const run = await prisma.cronRunLog.findFirstOrThrow({ where: { job: 'lifecycle-reconcile' }, orderBy: { id: 'desc' } });
         expect(run.success).toBe(true);
         expect(run.error).toBe('1 item(s) failed');
-        expect(digests()[0].newList).toContain(`program ${programId} / person ${selfId}:`);
+        expect(await recorded()).toContain(`program ${programId} / person ${selfId}: I1`);
     });
 
     it('a settled PERSON_AGREEMENT is not a violation — the signature alone completes it', async () => {
@@ -276,7 +272,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
     });
 
     it('clean: a row that validates clean produces no violation', async () => {
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId, personId: selfId, status: 'ACTIVE', inventoryHeldAt: null },
         });
 

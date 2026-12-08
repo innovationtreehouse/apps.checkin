@@ -6,6 +6,7 @@
  * timed by its first failure; Retry re-runs only that step, and a repeated run raises once.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { raisePaymentException } from '@/lib/finance/reconcile/exceptions';
 import { retryClearanceStep, stuckClearanceSteps } from '@/lib/membership/clearanceSteps';
 import { openPersonAgreementForNewMember } from '@/lib/membership/personAgreementTriggers';
@@ -13,8 +14,8 @@ import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import { activate } from '@/lib/membership/payment';
 import { notifyClearanceOutcome } from '@/lib/membership/review';
 
-jest.mock('@/lib/membership/boardAlerts', () => ({ ...jest.requireActual('@/lib/membership/boardAlerts'), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined) }));
-jest.mock('@/lib/membership/payment', () => ({ ...jest.requireActual('@/lib/membership/payment'), sendCongrats: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ ...jest.requireActual('@/lib/membership/boardAlerts'), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]) }));
+jest.mock('@/lib/membership/payment', () => ({ ...jest.requireActual('@/lib/membership/payment'), enqueueCongrats: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/finance/reconcile/exceptions', () => {
     const actual = jest.requireActual('@/lib/finance/reconcile/exceptions');
     return { ...actual, raisePaymentException: jest.fn((...args: Parameters<typeof actual.raisePaymentException>) => actual.raisePaymentException(...args)) };
@@ -35,7 +36,7 @@ async function family(fields: { status: 'ACTIVE' | 'PENDING_BG_CLEARANCE' | 'PEN
     const n = seq++;
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: fields.status === 'ACTIVE' ? 'ACTIVE' : 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: fields.status === 'ACTIVE' ? 'ACTIVE' : 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', ...fields } });
     return { householdId: household.id, appId: app.id };
 }
@@ -85,7 +86,7 @@ describe('a failed step after a clearance', () => {
         jest.mocked(openPersonBgForNewMember).mockClear();
         await retryClearanceStep({ id: String(appId), step: 'person agreement trigger' });
 
-        expect(openPersonAgreementForNewMember).toHaveBeenLastCalledWith(householdId, row.failedAt);
+        expect(openPersonAgreementForNewMember).toHaveBeenLastCalledWith(householdId, appId, row.failedAt);
         expect(openPersonBgForNewMember).not.toHaveBeenCalled();
         expect(await stuckRows(appId)).toEqual([]);
         await expect(retryClearanceStep({ id: String(appId), step: 'person agreement trigger' })).rejects.toMatchObject({ status: 404 });
@@ -114,7 +115,7 @@ describe('a failed step after a clearance', () => {
         const [row] = await stuckRows(appId);
         expect(await stuckRows(appId)).toHaveLength(1);
         expect(row).toMatchObject({ step: 'PERSON_BG_TRIGGER', error: 'database went away' });
-        expect(openPersonAgreementForNewMember).toHaveBeenLastCalledWith(householdId, row.failedAt);
+        expect(openPersonAgreementForNewMember).toHaveBeenLastCalledWith(householdId, appId, row.failedAt);
 
         await retryClearanceStep({ id: String(appId), step: 'person background-check trigger' });
 

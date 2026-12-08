@@ -174,6 +174,20 @@ defineRoute({
     ],
 });
 
+// The public program catalog. Anonymous and signed-in callers alike get the
+// Program columns of tier `public` and why enrollment is closed; the route
+// decides which rows (drafts and hidden members-only programs) each caller sees.
+// Bag: { ProgramCatalogRow } with _count of participants, volunteers and events.
+defineRoute({
+    endpoint: 'GET /api/programs',
+    authorize: 'public',
+    envelope: null,
+    returns: ['ProgramCatalogRow'],
+    orderedView: [
+        ['anyone', ['public']],
+    ],
+});
+
 defineRoute({
     endpoint: 'GET /api/programs/[id]',
     authorize: 'public',
@@ -181,8 +195,9 @@ defineRoute({
     // Bag: { Program } with volunteers (ProgramVolunteer → participant Person),
     // participants (ProgramParticipant → participant Person → household Household
     // → emergencyContacts EmergencyContact), events (Event), leadMentor (Person);
-    // and { ProgramRosterAge }, each roster person's age at the program's start.
-    returns: ['Program', 'ProgramParticipant', 'ProgramVolunteer', 'Person', 'Household', 'EmergencyContact', 'Event', 'ProgramRosterAge'],
+    // { ProgramRosterAge }, each roster person's age at the program's start; and
+    // { ProgramReservationSetup }, whether the reminder schedule is saved.
+    returns: ['Program', 'ProgramParticipant', 'ProgramVolunteer', 'Person', 'Household', 'EmergencyContact', 'Event', 'ProgramRosterAge', 'ProgramReservationSetup'],
     // Each roster row says who is enrolled, though its fields are public tier:
     // only staff and an enrolled household receive these rows. The catalog fields and
     // _count (spots remaining) stay public.
@@ -206,9 +221,7 @@ defineRoute({
         // lead/core-vol receives for a parent volunteer.
         //
         // Still out of reach: the family's home address (Household.line1..postalCode
-        // are 'internal', above every token here) and Household.intakeNotes ('pii',
-        // but Household binds no scope beyond their_households, so a
-        // their_program_households token resolves to nothing on a Household row).
+        // are 'internal', above every token here).
         ['programLeadMentor',    ['their_program_participants:pii',
                                   'their_program_participants:personal',
                                   'their_program_households:pii',
@@ -229,6 +242,22 @@ defineRoute({
         ['programEnrolledHousehold', ['their_own:pii', 'their_own:personal', 'public', 'roster']],
         ['authenticated',        ['their_own:pii', 'their_own:personal', 'public']],
         ['anyone',               ['public']],
+    ],
+});
+
+// Edit program [id]: its lead mentor, a sysadmin or a board member.
+// lib/programs/update.ts decides which fields each of them may change. No
+// Program row ships back; the form reloads through the GET.
+// Bag: { ProgramSaved }.
+defineRoute({
+    endpoint: 'PATCH /api/programs/[id]',
+    authorize: 'program-lead-mentor',
+    envelope: null,
+    returns: ['ProgramSaved'],
+    orderedView: [
+        ['isSysadmin',        ['public']],
+        ['isBoardMember',     ['public']],
+        ['programLeadMentor', ['public']],
     ],
 });
 
@@ -310,12 +339,12 @@ const RESERVATION_STAFF_VIEW: readonly OrderedViewEntry[] = [
 ];
 
 // "Start next run": the Board creates the run that follows program [id].
-// Bag: { Program }, the new run.
+// Bag: { ProgramCopyNotice }, the new run's id and what the copy left out.
 defineRoute({
     endpoint: 'POST /api/programs/[id]/next-run',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
-    envelope: 'program',
-    returns: ['Program'],
+    envelope: null,
+    returns: ['ProgramCopyNotice'],
     orderedView: BOARD_PROGRAM_VIEW,
 });
 
@@ -348,6 +377,32 @@ defineRoute({
     authorize: 'program-reservation-staff',
     envelope: null,
     orderedView: RESERVATION_STAFF_VIEW,
+});
+
+// Move: reserve person [personId] on run [id] and remove their reservation on the
+// run the body's fromProgramId names. The caller is reservation staff on both runs.
+// Bag: { ReservationBatch }, the place on run [id].
+defineRoute({
+    endpoint: 'POST /api/programs/[id]/reservations/[personId]/move',
+    authorize: { programReservationStaff: { andProgram: { body: 'fromProgramId' } } },
+    envelope: null,
+    returns: ['ReservationBatch'],
+    orderedView: RESERVATION_STAFF_VIEW,
+});
+
+// The runs the caller may reserve on, for the roster's "Move to…" picker: the
+// runs they lead or administer, or every run for the Board and sysadmins. Any
+// session is admitted; the handler narrows the rows with reservationStaffRuns
+// (access-resolvers), the predicate the reservation staff gates admit by.
+// Bag: { Program } rows of id, name, phase and reservationsEnabled, all public.
+defineRoute({
+    endpoint: 'GET /api/programs/reservation-staffed',
+    authorize: 'authenticated',
+    envelope: 'programs',
+    returns: ['Program'],
+    orderedView: [
+        ['authenticated', ['public']],
+    ],
 });
 
 // A program's administrators: the leader appoints and removes them, and the Board
@@ -464,24 +519,9 @@ defineRoute({
     ],
 });
 
-// Board runs the waiting-application settle sweep once: every household
-// application waiting on its background check is settled, as the bg-settle cron
-// does. Board-only, as refund here and review-override's withAuth gate: settling
-// moves membership state. The bag is { ApplicationSettleCounts }, three counts,
-// sent unwrapped.
-defineRoute({
-    endpoint: 'POST /api/membership-ops/applications/settle-waiting',
-    authorize: { anyRole: ['isBoardMember'] },
-    envelope: null,
-    returns: ['ApplicationSettleCounts'],
-    orderedView: [
-        ['isBoardMember', ['everyones:internal', 'public']],
-    ],
-});
-
 // Board's temporary list of paid joining applications and renewals with no
 // appliesToYear, and the years the Board may set on one. Board only, as refund
-// and settle-waiting here: the year a payment bought is a membership decision.
+// here: the year a payment bought is a membership decision.
 // The bag is { OrgMembershipProcess } with orgMembership (OrgMembership →
 // household Household), plus { MembershipYearVariant } for the years offered.
 // The grant stops at internal: paidAt and shopifyOrderId are internal, the
@@ -789,6 +829,20 @@ defineRoute({
     ],
 });
 
+// Whether the conflict-of-interest rule bars the viewer from each link in the
+// board's queue, decided on the server from the viewer's own household contacts.
+defineRoute({
+    endpoint: 'GET /api/safety/trusted-adults/conflicts',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'conflicts',
+    // Bag: { TrustedAdultViewerConflict }.
+    returns: ['TrustedAdultViewerConflict'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:internal', 'public']],
+        ['isBoardMember', ['everyones:internal', 'public']],
+    ],
+});
+
 // Operational pickup view for keyholders (global) and program leads (the
 // households whose kids they oversee). They get the board's shared note + the
 // adult's name/contact (personal), but NOT the family's board-facing context
@@ -933,7 +987,7 @@ defineRoute({
 // their households, the collisions that block a merge, and the check date a
 // keeper would adopt. Sysadmin and board, the set withAuth admits today.
 defineRoute({
-    endpoint: 'GET /api/membership-ops/participants/merge/analyze',
+    endpoint: 'GET /api/membership-ops/people/merge/analyze',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
     envelope: null,
     // Bag: { MergeAnalysis } with participants (MergeSubject → household
@@ -1240,16 +1294,6 @@ defineRoute({
     orderedView: [],
 });
 
-// Daily household background-check catch-up (opens a check review where one is
-// due, settles applications waiting on their check). It writes membership state,
-// so it answers only to its own secret. Admission gate only: counts, no rows.
-defineRoute({
-    endpoint: 'GET /api/cron/bg-settle',
-    authorize: { cronSecret: 'bg-settle' },
-    envelope: null,
-    orderedView: [],
-});
-
 // Kiosk readings. SystemMetricLog rows are synthesized from in-memory task
 // state (`kiosk_last_seen`, `kiosk_clock_skew`), so they vanish when the task
 // restarts. KioskProtocolSeen rows are stored: one per kiosk key fingerprint,
@@ -1337,9 +1381,8 @@ defineRoute({
 // Any session is admitted, a caller with no household included (household null);
 // every sensitive field is gated to the caller's own household. A peer's
 // background-check status reaches only that person and a lead of their household
-// (their_own / led_households on HouseholdPeerBgStatus). A sysadmin counts as a
-// lead of their own household (householdLeadship's canManage), so a non-lead
-// sysadmin member reads it there too.
+// (their_own / led_households on HouseholdPeerBgStatus). A sysadmin who is not a
+// lead of the household does not read it.
 defineRoute({
     endpoint: 'GET /api/household',
     authorize: 'authenticated',
@@ -1438,7 +1481,7 @@ defineRoute({
     ],
 });
 
-// Email identity settings (From/Reply-To/scholarship notify) — admin surface.
+// Email identity settings (From/Reply-To and the group addresses) — admin surface.
 // BoardSettings singleton, narrow select in the handler.
 defineRoute({
     endpoint: 'GET /api/settings/email',
@@ -1464,23 +1507,11 @@ defineRoute({
     ],
 });
 
-// Board bumps the Key Volunteer Agreement version, opening a new agreement for
-// every current Key Volunteer. Board-only: the agreement is a Board document.
-// The response is the new version and the count opened; no person leaves.
-defineRoute({
-    endpoint: 'POST /api/settings/membership/key-volunteer-version',
-    authorize: { anyRole: ['isBoardMember'] },
-    envelope: null,
-    returns: ['KeyVolunteerVersionBump'],
-    orderedView: [
-        ['isBoardMember', ['everyones:internal', 'public']],
-    ],
-});
-
 // Adopted versions of the membership agreement and the Key Volunteer Agreement.
 // The list is the settings card's: membership settings is sysadmin-or-board, and
-// a sysadmin places each file. Adoption is the Board's alone, as the bump above;
-// a preview and a confirmed adoption share the response. No person leaves.
+// a sysadmin places each file. Adoption is the Board's alone: the agreements are
+// Board documents. A preview and a confirmed adoption share the response. No
+// person leaves.
 defineRoute({
     endpoint: 'GET /api/settings/membership/agreement-versions',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
@@ -1505,8 +1536,7 @@ defineRoute({
 
 // The Board's raises of an agreement's minimum version without a new file.
 // The list is the settings card's, sysadmin-or-board as the version list; the
-// raise is the Board's alone, as adoption is. A preview and a confirmed raise
-// share the response. No person leaves.
+// raise is the Board's alone, as adoption is. No person leaves.
 defineRoute({
     endpoint: 'GET /api/settings/membership/agreement-minimum',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
@@ -1653,11 +1683,9 @@ defineRoute({
 
 // The caller's household emergency contacts, for the lead who manages them.
 // Any session is admitted; the handler answers only a lead of the caller's
-// household or a sysadmin in it (leadHousehold). The view matches that: a lead
-// and a sysadmin see their own household's contacts, and anyone else is
-// granted nothing, so every row reads as absent.
-const LEAD_CONTACTS_TOKENS = ['their_households:personal', 'their_households:internal', 'public'] as const;
-
+// household (leadHousehold). The view matches that: a lead sees their own
+// household's contacts, and anyone else, a sysadmin who is not a lead included,
+// is granted nothing, so every row reads as absent.
 defineRoute({
     endpoint: 'GET /api/household/emergency-contacts',
     authorize: 'authenticated',
@@ -1665,8 +1693,7 @@ defineRoute({
     // Bag: { LeadEmergencyContact }.
     returns: ['LeadEmergencyContact'],
     orderedView: [
-        ['householdLead', LEAD_CONTACTS_TOKENS],
-        ['isSysadmin',    LEAD_CONTACTS_TOKENS],
+        ['householdLead', ['their_households:personal', 'their_households:internal', 'public']],
     ],
 });
 
@@ -1720,6 +1747,59 @@ defineRoute({
     orderedView: [
         ['authenticated', ['their_own:pii', 'their_own:personal', 'public']],
     ],
+});
+
+// The membership intake state (lib/membership/intake.ts getIntakeState): the
+// program first-time intake and the membership application page read the same
+// shape. Any session is admitted and the handler reads only the caller and
+// their own household. The caller's own state, agreement and check reach the
+// caller (their_own); the household's name, address, application status and
+// re-sign reach every member (their_households). Only a household lead's view carries
+// the emergency contact, the payment-plan flag and each member's email, date
+// of birth, age declaration and allergies; a sysadmin gets no lead rights. The
+// payment-plan flag is marked; the page is always the caller's own, so no view
+// of it is logged.
+const INTAKE_MEMBER_TOKENS = [
+    'their_own:personal', 'their_own:internal',
+    'their_households:pii', 'their_households:internal',
+    'public',
+] as const;
+const INTAKE_LEAD_TOKENS = [
+    ...INTAKE_MEMBER_TOKENS,
+    'their_households:personal', 'their_households:hardship',
+    'led_households:pii', 'led_households:personal', 'led_households:internal',
+] as const;
+const INTAKE_STATE_VIEW: readonly OrderedViewEntry[] = [
+    ['householdLead', INTAKE_LEAD_TOKENS],
+    ['authenticated', INTAKE_MEMBER_TOKENS],
+];
+// Bag: { IntakeState } with household (IntakeHousehold), primaryParent,
+// secondaryParent and children (IntakeMember), process (IntakeProcess),
+// external (IntakeExternal), personAgreement (IntakePersonAgreement),
+// householdResign (IntakeHouseholdResign) and ownBackgroundCheck
+// (IntakeOwnBackgroundCheck).
+const INTAKE_STATE_RETURNS = [
+    'IntakeState', 'IntakeHousehold', 'IntakeMember', 'IntakeProcess',
+    'IntakeExternal', 'IntakePersonAgreement', 'IntakeHouseholdResign',
+    'IntakeOwnBackgroundCheck',
+] as const;
+
+defineRoute({
+    endpoint: 'GET /api/household/intake',
+    authorize: 'authenticated',
+    envelope: null,
+    returns: INTAKE_STATE_RETURNS,
+    orderedView: INTAKE_STATE_VIEW,
+    financeView: { records: [{ key: 'IntakeState', id: 'process.id', model: 'OrgMembershipProcess' }] },
+});
+
+defineRoute({
+    endpoint: 'GET /api/membership',
+    authorize: 'authenticated',
+    envelope: null,
+    returns: INTAKE_STATE_RETURNS,
+    orderedView: INTAKE_STATE_VIEW,
+    financeView: { records: [{ key: 'IntakeState', id: 'process.id', model: 'OrgMembershipProcess' }] },
 });
 
 // A program lead's overlapping-visit conflicts. Any session is admitted and
@@ -1947,9 +2027,10 @@ defineOutbound({
     // packages/receipt/src/lib/gmail.ts → gmail.googleapis.com. Read-only by intent:
     // the token comes from gmail-refresher-function, whose consent CLI refuses any
     // scope but gmail.readonly. The app does not check the scope at runtime.
-    // List/get requests only: a date-window query string and message/attachment ids;
-    // no model data. Mail read back is tiered by the receipt models that store it.
-    tiers: [],
+    // History, profile, list and get requests only: the stored history ID ('internal'),
+    // a date-window query string and message ids. Mail read back is tiered by the
+    // receipt models that store it.
+    tiers: ['internal'],
 });
 
 defineOutbound({

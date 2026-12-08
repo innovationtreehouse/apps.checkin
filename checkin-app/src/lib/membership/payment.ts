@@ -1,24 +1,26 @@
 import prisma from "@/lib/prisma";
+import { logger } from "@/lib/logger";
 import { ServiceError } from "@checkin/component-kit";
 import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { emailHouseholdLeads } from "@/lib/emailRecipients";
-import { logBackendError, logger } from "@/lib/logger";
+import { deliverOutbox, enqueueToHouseholdLeads } from "@/lib/emailOutbox";
 import { notifyBoardPaidReject } from "@/lib/membership/boardAlerts";
 import { runClearanceStep } from "@/lib/membership/clearanceSteps";
 import { config, DEV_MOCK_MEMBERSHIP_VARIANT_ID } from "@/lib/config";
 import { systemActor, personOrSystemActor } from "@/lib/auditActor";
-import { asHouseholdProcess, fromWhere } from "@/lib/membership/lifecycle";
-import { setHouseholdStatus, raiseDeniedHouseholdActivity, type HouseholdStatus } from "@/lib/membership/householdStatus";
+import { asHouseholdProcess, fromWhere, openProcess } from "@/lib/membership/lifecycle";
+import { variantSaleState, type VariantSaleState } from "@/lib/shopify/products";
+import { HOUSEHOLD, raiseDeniedHouseholdActivity, stampMemberSinceOnJoin, type HouseholdStatus } from "@/lib/membership/householdStatus";
+import { apply } from "@/lib/lifecycle/machine";
 import { isOrderReversed } from "@/lib/finance/reconcile/exceptions";
 import { recordUnreportedReversal } from "@/lib/finance/reconcile/liveOrder";
-import { liveMembershipYear } from "@/lib/membership/renewal";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
-import { endedPaymentPlanYearRefusal } from "@/lib/programYear";
+import { applicationYear, endedPaymentPlanYearRefusal, membershipYearEnded, membershipYearLabel } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
 import { householdHasDisputedCheck } from "@/lib/membership/checkStanding";
-import type { Prisma } from "@/generated/prisma/client";
 import { lockProcessRows } from "@/lib/lockOrder";
+import type { DbClient, TxClient } from "@/lib/db-client";
+import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from "@/lib/household/leads";
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
 const settleModule = () => import("@/lib/membership/settleHouseholdBg");
@@ -26,8 +28,8 @@ const settleModule = () => import("@/lib/membership/settleHouseholdBg");
 /**
  * Payment phase (PENDING_PAYMENT -> ACTIVE).
  *
- * Every household pays through the live membership year's Shopify variant (a
- * MembershipYearVariant row). Volunteer households get the
+ * Every household pays through its application's membership year's Shopify
+ * variant (a MembershipYearVariant row). Volunteer households get the
  * board's discount code appended to that link so Shopify applies their discount
  * at checkout — our membership fee figures are only what applicants *see*. The membership
  * process id rides along as a cart attribute so the orders/paid webhook can
@@ -64,22 +66,80 @@ export function buildMembershipCheckoutUrl(
 }
 
 /**
- * The variant a checkout sells on `today`, an org calendar day: the live year's row, else the dev mock
+ * The variant a checkout for membership year `year` sells: that year's row, else the dev mock
  * variant while the Shopify mock is active, else null. Never another year's row.
  */
-export async function liveYearVariantId(boundary: Date | null | undefined, today: Date): Promise<string | null> {
-    const year = liveMembershipYear(boundary, today);
+export async function yearVariantId(year: number | null): Promise<string | null> {
     const row = year === null ? null : await prisma.membershipYearVariant.findUnique({ where: { membershipYear: year }, select: { shopifyVariantId: true } });
     return row?.shopifyVariantId ?? (config.shopifyMockActive() ? DEV_MOCK_MEMBERSHIP_VARIANT_ID : null);
 }
 
+/** Why a checkout can't be built for an application's year: the year ended, it has no product, or the store couldn't be asked. */
+type Unavailable = "ended" | "no_product" | "unreachable";
+
+/** What the family's payment page shows in place of a link for an application for `year`. */
+export function paymentUnavailableMessage(year: number, why: Unavailable): string {
+    if (why === "ended") return `This application is for ${membershipYearLabel(year)}, which has ended. Please contact the Board.`;
+    if (why === "unreachable") return "We couldn't reach the store to build your payment link. Please try again in a few minutes.";
+    return `Payment for ${membershipYearLabel(year)} isn't available right now. Please contact the Board.`;
+}
+
+/** A membership year's product the Board must fix before families with an application for that year can pay. */
+export type MembershipProductProblem = { year: number; cause: "missing" | "retired" | "unreachable"; message: string };
+
+/**
+ * Whether membership year `year` has a product a checkout can sell: its variant row, and
+ * outside the mock, a Shopify variant whose product is not archived. Null when it does.
+ */
+async function yearProductProblem(year: number): Promise<MembershipProductProblem | null> {
+    const label = membershipYearLabel(year);
+    const variantId = await yearVariantId(year);
+    if (!variantId) {
+        return { year, cause: "missing", message: `There is no ${label} membership product in the membership settings. Families with a ${label} application can't pay until one is set.` };
+    }
+    if (config.shopifyMockActive()) return null;
+    let state: VariantSaleState;
+    try {
+        state = await variantSaleState(variantId);
+    } catch (error) {
+        logger.error(`Shopify lookup of the ${label} membership variant failed:`, error);
+        return { year, cause: "unreachable", message: `Shopify couldn't be reached to check the ${label} membership product. Families with a ${label} application may not be able to pay; reload to check again.` };
+    }
+    if (state === "sellable") return null;
+    const what = state === "archived" ? "is archived in Shopify" : "no longer exists in Shopify";
+    return { year, cause: "retired", message: `The ${label} membership product ${what}. Families with a ${label} application can't pay until it is restored.` };
+}
+
+/**
+ * Each running membership year an unpaid household application is for whose product
+ * can't be sold, for the Board's chip. Nothing with no boundary set.
+ */
+export async function membershipProductProblems(): Promise<MembershipProductProblem[]> {
+    const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
+    const boundary = settings?.orgMembershipYearBoundary;
+    if (!boundary) return [];
+    const today = await orgToday();
+    const unpaid = await prisma.orgMembershipProcess.findMany({
+        where: { kind: { in: ["INITIAL", "RENEWAL"] }, paidAt: null, ...openProcess.where },
+        select: { membershipYear: true, createdAt: true },
+    });
+    const years = [...new Set(unpaid.map((p) => applicationYear(p, boundary)))]
+        .filter((y): y is number => y !== null && !membershipYearEnded(y, boundary, today))
+        .sort((a, b) => a - b);
+    const problems = await Promise.all(years.map(yearProductProblem));
+    return problems.filter((p): p is MembershipProductProblem => p !== null);
+}
+
+export type PaymentLink = { amountCents: number; checkoutUrl: string | null; unavailable: string | null };
+
 /**
  * Resolve the membership fee amount and the Shopify checkout link for a process in
- * PENDING_PAYMENT. The link is built from SHOPIFY_STORE_DOMAIN + liveYearVariantId,
- * with the volunteer discount code appended for volunteer households. If the store
- * domain or variant isn't configured, returns the amount with a null link.
+ * PENDING_PAYMENT. The link sells the application's own year's variant, with the
+ * volunteer discount code appended for volunteer households. An application whose
+ * year has ended, or whose year has no product, gets no link and says why. With no
+ * boundary or store domain configured, returns the amount with a null link.
  */
-export async function ensurePaymentLink(processId: number): Promise<{ amountCents: number; checkoutUrl: string | null }> {
+export async function ensurePaymentLink(processId: number): Promise<PaymentLink> {
     const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: processId } });
     if (!proc) throw new PaymentError("not_found", "Application not found.");
     if (proc.status !== "PENDING_PAYMENT") throw new PaymentError("wrong_phase", "This application is not awaiting payment.");
@@ -90,13 +150,22 @@ export async function ensurePaymentLink(processId: number): Promise<{ amountCent
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
     const amountCents = membership.isVolunteerFamily ? settings?.volunteerMembershipFeeCents ?? 0 : settings?.standardMembershipFeeCents ?? 0;
 
-    const variantId = await liveYearVariantId(settings?.orgMembershipYearBoundary, await orgToday());
+    const boundary = settings?.orgMembershipYearBoundary;
+    const year = applicationYear(proc, boundary);
+    if (year === null || !boundary) return { amountCents, checkoutUrl: null, unavailable: null };
+    if (membershipYearEnded(year, boundary, await orgToday())) {
+        return { amountCents, checkoutUrl: null, unavailable: paymentUnavailableMessage(year, "ended") };
+    }
     const storeDomain = config.shopifyStoreDomain();
-    if (!variantId || !storeDomain) return { amountCents, checkoutUrl: null };
+    const variantId = await yearVariantId(year);
+    if (!variantId) return { amountCents, checkoutUrl: null, unavailable: paymentUnavailableMessage(year, "no_product") };
+    if (!storeDomain) return { amountCents, checkoutUrl: null, unavailable: null };
+    const problem = await yearProductProblem(year);
+    if (problem) return { amountCents, checkoutUrl: null, unavailable: paymentUnavailableMessage(year, problem.cause === "unreachable" ? "unreachable" : "no_product") };
 
     // Anyone holding this code can redeem it; reconciliation flags unentitled use afterwards.
     const discountCode = membership.isVolunteerFamily ? settings?.volunteerFamilyDiscountCode ?? null : null;
-    return { amountCents, checkoutUrl: buildMembershipCheckoutUrl(storeDomain, variantId, processId, discountCode) };
+    return { amountCents, checkoutUrl: buildMembershipCheckoutUrl(storeDomain, variantId, processId, discountCode), unavailable: null };
 }
 
 /** Resolve the caller's household PENDING_PAYMENT process and ensure its payment link. */
@@ -113,9 +182,12 @@ export async function ensurePaymentLinkForUser(userId: number) {
 
 /**
  * `boundary` goes with `requireRequested`: the request's own year is then read
- * under the row lock and certified in place of `appliesToYear`.
+ * under the row lock and certified in place of `appliesToYear`. It also goes with
+ * `acknowledgeYearMismatch`: a Board-named year that differs from the application's
+ * own year is refused unless that is true. A payment-plan approval is never refused
+ * for a mismatch.
  */
-type SettleOpts = { via: "payment" | "manual"; actorId?: number; shopifyOrderId?: string; hasMembershipItem?: boolean; reason?: string; appliesToYear?: number | null; grantedYear?: number; requireRequested?: boolean; boundary?: Date | null };
+type SettleOpts = { via: "payment" | "manual"; actorId?: number; shopifyOrderId?: string; hasMembershipItem?: boolean; reason?: string; appliesToYear?: number | null; grantedYear?: number; requireRequested?: boolean; acknowledgeYearMismatch?: boolean; boundary?: Date | null };
 
 /**
  * What a payment did. `noop` is a redelivery of the order already recorded;
@@ -168,6 +240,7 @@ async function settle(
     // An application's membership is fixed at its creation, so this unlocked read stays true.
     const ref = await prisma.orgMembershipProcess.findUnique({ where: { id: processId }, select: { orgMembershipId: true } });
     const today = await orgToday();
+    const emails: number[] = [];
     const result = await prisma.$transaction(async (tx) => {
         // Membership, then application: the order lib/lockOrder.ts states. The membership
         // lock keeps a deny from committing between the DENIED check and the payment write.
@@ -181,15 +254,24 @@ async function settle(
         if (!membership) throw new PaymentError("not_found", "Membership not found.");
 
         let appliesToYear = opts.appliesToYear ?? null;
+        const appliedForYear = applicationYear(process, opts.boundary);
+        let yearMismatch = false;
         if (opts.via === "manual") {
             if (opts.requireRequested && !(process.isPaymentPlanRequested && process.status === "PENDING_PAYMENT")) {
                 throw new PaymentError("wrong_phase", "No pending payment-plan request");
             }
             if (opts.requireRequested) {
-                // A request with no stored year predates the column: it takes the live year and is never refused.
-                appliesToYear = process.paymentPlanYear ?? liveMembershipYear(opts.boundary, today);
+                if (process.paymentPlanYear === null) {
+                    throw new PaymentError("wrong_phase", "This request has no membership year. Deny it; the family can ask again.");
+                }
+                appliesToYear = process.paymentPlanYear;
                 const ended = endedPaymentPlanYearRefusal(process.paymentPlanYear, opts.boundary, today);
                 if (ended) throw new PaymentError("wrong_phase", ended);
+            } else if (appliesToYear !== null && appliedForYear !== null && appliesToYear !== appliedForYear) {
+                if (!opts.acknowledgeYearMismatch) {
+                    throw new PaymentError("wrong_phase", yearMismatchRefusal(appliedForYear, appliesToYear));
+                }
+                yearMismatch = true;
             }
             if (process.paidAt) throw new PaymentError("wrong_phase", "This application is already paid.");
             if (process.status !== "PENDING_PAYMENT") {
@@ -218,7 +300,10 @@ async function settle(
         const closesRequest = opts.via === "manual" && opts.requireRequested === true;
         const approvalAudit = closesRequest ? { paymentPlanApproved: true, isPaymentPlanRequested: false } : {};
         const isGrant = opts.via === "manual" && opts.grantedYear !== undefined;
-        const grantAudit = isGrant ? { grantedYear: opts.grantedYear, reason: opts.reason ?? null } : {};
+        const grantAudit = {
+            ...(isGrant ? { grantedYear: opts.grantedYear, reason: opts.reason ?? null } : {}),
+            ...(opts.via === "manual" ? { appliesToYear, membershipYear: appliedForYear, ...(yearMismatch ? { acknowledgeYearMismatch: true } : {}) } : {}),
+        };
 
         if (process.status === "BLOCKED") {
             // Checked before stamping paidAt: a board reset of a paid BLOCKED row
@@ -243,6 +328,7 @@ async function settle(
                     newData: { status: "BLOCKED", via: opts.via, paid: true, refundNeeded: true },
                 },
             });
+            emails.push(...await notifyBoardPaidReject(tx, processId));
             return { outcome: "paid_while_blocked" as const };
         }
 
@@ -265,13 +351,12 @@ async function settle(
         const activating = !!process.bgClearedAt && !disputed && !unsigned;
         const heldAt = unsigned ? "PENDING_EXTERNAL_ACTION" : "PENDING_BG_CLEARANCE";
         if (activating) {
-            const applied = await setHouseholdStatus(tx, process.orgMembershipId, {
-                from: ["NONE", "REVOKED", "ACTIVE"],
-                to: "ACTIVE",
+            const converged = await apply(tx, HOUSEHOLD, process.orgMembershipId, "converge", {
                 actor,
                 reason: `application #${processId} paid (${opts.via}) with background check cleared`,
             });
-            if (!applied) return { outcome: "denied" as const, householdId: membership.householdId };
+            if (!converged.applied) return { outcome: "denied" as const, householdId: membership.householdId };
+            await stampMemberSinceOnJoin(tx, process.orgMembershipId, converged, process, actor);
         }
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere("PENDING_PAYMENT"), paidAt: null, ...(closesRequest ? { isPaymentPlanRequested: true } : {}) },
@@ -297,6 +382,7 @@ async function settle(
         if (activating && process.kind === "INITIAL") {
             await clearNotRenewingInTx(tx, process.orgMembershipId, actor, `joining application #${processId} activated`);
         }
+        if (activating) emails.push(...await enqueueCongrats(tx, membership.householdId, process.kind === "INITIAL"));
         return activating
             ? { outcome: "active" as const, householdId: membership.householdId, isInitial: process.kind === "INITIAL" }
             : { outcome: "held" as const, ...(disputed ? { householdId: membership.householdId, disputed } : {}) };
@@ -304,9 +390,9 @@ async function settle(
 
     // Side effects outside the transaction: a slow/failed send must not roll back
     // the write, and only the call that actually recorded the change emits one.
+    await deliverOutbox(emails);
     if (result.outcome === "active" && "isInitial" in result) {
         const { householdId, isInitial } = result;
-        await afterActivationCommitted("congrats email", processId, householdId, () => sendCongrats(householdId, isInitial));
         // A brand-new (INITIAL) member just activated: open PERSON_BG for the
         // household's check-obligated adults, and the per-adult agreements. A failed
         // trigger becomes a stuck item on the Problems list.
@@ -324,7 +410,6 @@ async function settle(
             what: `Shopify membership payment (order ${opts.shopifyOrderId || "?"}) on application #${processId}`,
         });
     }
-    if (result.outcome === "paid_while_blocked") await notifyBoardPaidReject(processId);
     if ("disputed" in result && result.disputed && result.householdId !== undefined) {
         const { householdId } = result;
         await (await settleModule()).settleAfterEvent(householdId, "payment", {}, { processId });
@@ -332,22 +417,7 @@ async function settle(
     return result;
 }
 
-/**
- * Runs a step whose failure must not change what the settlement reports: the payment
- * has committed, and a retry finds it already recorded, so a throw would only report a
- * saved payment as failed.
- */
-async function afterActivationCommitted(step: string, processId: number, householdId: number, run: () => Promise<unknown>): Promise<void> {
-    try {
-        await run();
-    } catch (error) {
-        const context = { processId, householdId };
-        logger.error(`activation ${step} failed:`, context, error);
-        await logBackendError(error, `activation ${step}`, context);
-    }
-}
-
-async function auditNoItem(tx: Prisma.TransactionClient, processId: number, status: "BLOCKED" | "PENDING_PAYMENT", shopifyOrderId?: string) {
+async function auditNoItem(tx: TxClient, processId: number, status: "BLOCKED" | "PENDING_PAYMENT", shopifyOrderId?: string) {
     await tx.auditLog.create({
         data: {
             ...systemActor("webhook:shopify-order"),
@@ -369,19 +439,36 @@ export async function activate(
     return prisma.orgMembershipProcess.findUnique({ where: { id: processId } });
 }
 
+/** The refusal for a Board-named year that differs from the application's own, unacknowledged. */
+export function yearMismatchRefusal(appliedFor: number, paidFor: number): string {
+    return `This application is for ${membershipYearLabel(appliedFor)}. You are recording a payment for ${membershipYearLabel(paidFor)}. Confirm the year doesn't match the application to continue.`;
+}
+
+type CertifyOpts =
+    | { year: number; reason?: string; acknowledgeYearMismatch?: boolean; grant?: boolean; requireRequested?: never }
+    | { requireRequested: true; reason?: string };
+
 /**
- * Board override: certify a payment plan and activate without a Shopify payment.
- * Rejects (403) an actor who is not a Board member (a sysadmin is not enough) and
- * the actor's own household; activate() rejects (409) under the row lock unless
- * the process is awaiting payment. Records `year`, or with none the live year.
+ * Certify a payment plan and activate without a Shopify payment. Rejects (403) an
+ * actor without the deciding role and the actor's own household; activate()
+ * rejects (409) under the row lock unless the process is awaiting payment.
+ * Records the Board-named `year`; `grant` marks it as the grant action's.
  * `requireRequested` makes this the decision on an open payment-plan request (see
- * settle), which records the request's stored year and refuses one that has ended.
+ * settle), which records the request's stored year and refuses one that has none or has ended.
  */
-export async function certifyPaymentPlan(processId: number, actorId: number, opts?: { reason?: string; year?: number; requireRequested?: boolean }) {
-    // Only the Board certifies a payment (owner ruling 10-15). Checked here so every
-    // caller (grant, renewal grant, payment-plan approve, certify-payment) is covered.
-    const actor = await prisma.person.findUnique({ where: { id: actorId }, select: { isBoardMember: true } });
-    if (!actor?.isBoardMember) {
+export async function certifyPaymentPlan(processId: number, actorId: number, opts: CertifyOpts) {
+    // A finance holder decides a payment-plan request; only the Board certifies any
+    // other payment (a sysadmin is not enough). Checked here so every caller (grant,
+    // renewal grant, payment-plan approve, certify-payment) is covered.
+    const actor = await prisma.person.findUnique({
+        where: { id: actorId },
+        select: { isBoardMember: true, roles: { where: { role: "FINANCE" }, select: { role: true } } },
+    });
+    if (opts.requireRequested) {
+        if (!actor || actor.roles.length === 0) {
+            throw new PaymentError("forbidden", "Only finance can decide a payment-plan request.");
+        }
+    } else if (!actor?.isBoardMember) {
         throw new PaymentError("forbidden", "Only a Board member can certify a payment.");
     }
     const process = await prisma.orgMembershipProcess.findUnique({ where: { id: processId }, select: { orgMembership: { select: { householdId: true } } } });
@@ -390,10 +477,23 @@ export async function certifyPaymentPlan(processId: number, actorId: number, opt
     if (await hasHouseholdConflict(prisma, actorId, process.orgMembership?.householdId)) {
         throw new PaymentError("forbidden", "You cannot certify your own household's membership — someone outside your household must.");
     }
+    if (process.orgMembership && !(await hasLeadWithEmail(prisma, process.orgMembership.householdId))) {
+        throw new PaymentError("wrong_phase", GRANT_NEEDS_LEAD_EMAIL);
+    }
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
     const boundary = settings?.orgMembershipYearBoundary;
-    const appliesToYear = opts?.year ?? liveMembershipYear(boundary, await orgToday());
-    return activate(processId, { via: "manual", actorId, reason: opts?.reason, appliesToYear, grantedYear: opts?.year, requireRequested: opts?.requireRequested, boundary });
+    if (opts.requireRequested) {
+        return activate(processId, { via: "manual", actorId, reason: opts.reason, requireRequested: true, boundary });
+    }
+    return activate(processId, {
+        via: "manual",
+        actorId,
+        reason: opts.reason,
+        appliesToYear: opts.year,
+        grantedYear: opts.grant ? opts.year : undefined,
+        acknowledgeYearMismatch: opts.acknowledgeYearMismatch,
+        boundary,
+    });
 }
 
 /** An order's membership line and the year it buys; the year is null when no boundary is set. */
@@ -406,15 +506,10 @@ export async function activateByProcessId(processId: number, shopifyOrderId: str
 }
 
 /**
- * Send the one "your membership is active" email to a household's leads. A
- * renewal gets thanked for renewing — welcoming a family that has been here for
- * years reads as if we don't know them.
+ * Writes the one "your membership is active" email to a household's leads through `db`,
+ * in the activation's transaction; returns the outbox ids. A renewal gets thanked for
+ * renewing — welcoming a family that has been here for years reads as if we don't know them.
  */
-export async function sendCongrats(householdId: number, isInitial: boolean) {
-    await emailHouseholdLeads(
-        householdId,
-        isInitial ? "membership.welcome" : "membership.renewed",
-        { actionLink: config.baseUrl() },
-        "Congrats email failed:",
-    );
+export async function enqueueCongrats(db: DbClient, householdId: number, isInitial: boolean): Promise<number[]> {
+    return enqueueToHouseholdLeads(db, householdId, isInitial ? "membership.welcome" : "membership.renewed", { actionLink: config.baseUrl() });
 }

@@ -37,11 +37,7 @@ function JumpLink({ id, onJump }: { id: number; onJump: (id: number) => void }) 
 
 // The household card's line naming each check review it waits on.
 function CheckReviewWait({ r, rows, onJump }: { r: ProcessRow; rows: readonly ProcessRow[]; onJump: (id: number) => void }) {
-  const reviews = reviewsFor(r, rows);
-  if (reviews.length === 0) {
-    return <Text size="sm" c="dimmed" mt="md">Background check (in parallel) — waiting on the household&apos;s check review.</Text>;
-  }
-  return reviews.map((p) => (
+  return reviewsFor(r, rows).map((p) => (
     <Text key={p.id} size="sm" c="dimmed" mt="md">
       {p.subjectPerson ? (
         <>Background check — waiting on {p.subjectPerson.name || `Person #${p.subjectPerson.id}`}&apos;s review, <JumpLink id={p.id} onJump={onJump} /> ({approvals(p)} of 2 approvals).</>

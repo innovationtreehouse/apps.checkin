@@ -11,6 +11,7 @@ import { updateProgram } from '@/lib/programs/update';
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn() } }));
 jest.mock('@/lib/programAnnounce', () => ({ maybeAnnounceOnOpen: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/notifications', () => ({ notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/shopify/stock', () => ({ STOCK_BOOKKEEPING_RESET: {} }));
 jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
@@ -35,6 +36,7 @@ const tx = {
         update: jest.fn(({ data }: { data: Partial<Program> }) => Promise.resolve({ ...rowAtWrite, ...data })),
     },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
+    programParticipant: { findMany: jest.fn().mockResolvedValue([]) },
 };
 
 jest.mock('@/lib/prisma', () => ({
@@ -42,7 +44,6 @@ jest.mock('@/lib/prisma', () => ({
     default: {
         $transaction: (fn: (t: unknown) => unknown) => fn(tx),
         auditLog: { create: jest.fn().mockResolvedValue({}) },
-        programParticipant: { findMany: jest.fn().mockResolvedValue([]) },
         person: { findUnique: jest.fn().mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: true, householdId: 3, email: 'lead@example.com' }) },
     },
 }));
@@ -122,8 +123,7 @@ describe('updateProgram post-commit checks', () => {
 
     it('measures the age refit against the locked row', async () => {
         tx.program.findUnique.mockResolvedValueOnce(lockedRow);
-        const prisma = jest.requireMock('@/lib/prisma').default;
-        prisma.programParticipant.findMany.mockResolvedValueOnce([
+        tx.programParticipant.findMany.mockResolvedValueOnce([
             { status: 'ACTIVE', person: { name: 'Kid', dateOfBirth: new Date('2020-01-01'), isDeclaredAdult: false } },
         ]);
         const { emailList } = jest.requireMock('@/lib/emailRecipients');

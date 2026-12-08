@@ -7,7 +7,7 @@
  */
 import type { NextRequest } from "next/server";
 import prisma from "@/lib/prisma";
-import { notifyReviewTeam } from "@/lib/scholarshipEmails";
+import { enqueueReviewTeam } from "@/lib/scholarshipEmails";
 import { POST } from "../route";
 
 let caller: { id: number; isSysadmin: boolean; isBoardMember: boolean };
@@ -21,10 +21,11 @@ jest.mock("@/lib/prisma", () => ({
         person: { findUnique: jest.fn() },
         orgMembershipProcess: { findUnique: jest.fn(), updateMany: jest.fn() },
         boardSettings: { findUnique: jest.fn() },
+        $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(jest.requireMock("@/lib/prisma").default)),
     },
 }));
 jest.mock("@/lib/scholarshipEmails", () => ({
-    resolveScholarshipRecipients: jest.fn().mockResolvedValue([]), notifyReviewTeam: jest.fn(), sendScholarshipAck: jest.fn(),
+    resolveScholarshipRecipients: jest.fn().mockResolvedValue([]), enqueueReviewTeam: jest.fn().mockResolvedValue([]), enqueueScholarshipAck: jest.fn().mockResolvedValue([]),
 }));
 
 const LEAD_ID = 2;
@@ -65,7 +66,7 @@ it("lets a lead of the application's household file the request", async () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ success: true });
     expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledTimes(1);
-    expect(notifyReviewTeam).toHaveBeenCalledTimes(1);
+    expect(enqueueReviewTeam).toHaveBeenCalledTimes(1);
 });
 
 it.each([
@@ -80,7 +81,7 @@ it.each([
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: "Forbidden" });
     expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
-    expect(notifyReviewTeam).not.toHaveBeenCalled();
+    expect(enqueueReviewTeam).not.toHaveBeenCalled();
 });
 
 it.each([

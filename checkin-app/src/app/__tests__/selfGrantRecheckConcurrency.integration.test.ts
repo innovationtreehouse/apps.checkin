@@ -7,10 +7,11 @@
  * transaction on an outside connection holds the Household row and moves the actor in,
  * uncommitted, so the route's first check passes and only its locked re-check can refuse.
  */
-import { POST as addParticipant } from '@/app/api/membership-ops/participants/route';
+import { POST as addParticipant } from '@/app/api/membership-ops/people/route';
 import { POST as promoteLead } from '@/app/api/household/lead/route';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { Client } from 'pg';
 
@@ -66,7 +67,7 @@ async function joiner() {
 async function family() {
     const n = seq++;
     const home = await prisma.household.create({ data: { name: `${TAG} home ${n}` } });
-    await prisma.orgMembership.create({ data: { householdId: home.id, status: 'NONE' } });
+    await fixtureClient.orgMembership.create({ data: { householdId: home.id, status: 'NONE' } });
     await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: home.id, isHouseholdLead: true, isDeclaredAdult: true } });
     const adult = await prisma.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: home.id, isDeclaredAdult: true } });
     return { homeId: home.id, adultId: adult.id };
@@ -97,7 +98,7 @@ it('refuses adding a person to a household the actor joined while the add waited
     const actor = await joiner();
     const name = `Added ${seq++} ${TAG}`;
 
-    const res = await joinWhileWaiting(f.homeId, actor, () => addParticipant(new Request('http://localhost:4000/api/membership-ops/participants', {
+    const res = await joinWhileWaiting(f.homeId, actor, () => addParticipant(new Request('http://localhost:4000/api/membership-ops/people', {
         method: 'POST',
         body: JSON.stringify({ name, householdId: f.homeId, over25: true }),
     }) as unknown as Parameters<typeof addParticipant>[0]));
@@ -113,7 +114,7 @@ it('refuses promoting a lead in a household the actor joined while the promotion
 
     const res = await joinWhileWaiting(f.homeId, actor, () => promoteLead(new Request('http://localhost:4000/api/household/lead', {
         method: 'POST',
-        body: JSON.stringify({ participantId: f.adultId }),
+        body: JSON.stringify({ personId: f.adultId }),
     }) as unknown as Parameters<typeof promoteLead>[0]));
 
     expect(res.status).toBe(403);

@@ -9,9 +9,12 @@
 
 import { PATCH } from '@/app/api/programs/[id]/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { notifyNewProgramAnnounced } from '@/lib/notifications';
 import { logger } from '@/lib/logger';
+
+const savedProgram = (id: number) => prisma.program.findUniqueOrThrow({ where: { id } });
 
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
@@ -45,7 +48,7 @@ describe('Program Settings API Integration Tests', () => {
         });
         const existingUserIds = existingUsers.map(u => u.id);
 
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { personId: { in: existingUserIds } }
         });
         await prisma.programVolunteer.deleteMany({
@@ -100,14 +103,14 @@ describe('Program Settings API Integration Tests', () => {
 
         // Participant cleanup mirrors the program sweep below — id-scoped alone
         // would FK-block deletion if an announce-case program ever enrolls anyone.
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { program: { name: { contains: 'Settings API Test' } } }
         });
         await prisma.event.deleteMany({
             where: { program: { name: { contains: 'Settings API Test' } } }
         });
         if (targetProgramId) {
-            await prisma.programParticipant.deleteMany({
+            await fixtureClient.programParticipant.deleteMany({
                 where: { programId: targetProgramId }
             });
             await prisma.event.deleteMany({
@@ -174,9 +177,9 @@ describe('Program Settings API Integration Tests', () => {
              expect(res.status).toBe(200);
              
              const data = await res.json();
-             expect(data.success).toBe(true);
-             expect(data.program.maxParticipants).toBe(30);
-             expect(data.program.minAge).toBe(15);
+             expect(data.programId).toBe(targetProgramId);
+             expect((await savedProgram(targetProgramId)).maxParticipants).toBe(30);
+             expect((await savedProgram(targetProgramId)).minAge).toBe(15);
         });
 
         // The announce toggle is a lead-mentor setting: the route's gate allows lead mentors.
@@ -189,8 +192,7 @@ describe('Program Settings API Integration Tests', () => {
              });
              const onRes = await PATCH(onReq as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(onRes.status).toBe(200);
-             const onData = await onRes.json();
-             expect(onData.program.announceOnOpen).toBe(true);
+             expect((await savedProgram(targetProgramId)).announceOnOpen).toBe(true);
 
              const persisted = await prisma.program.findUnique({ where: { id: targetProgramId } });
              expect(persisted?.announceOnOpen).toBe(true);
@@ -201,8 +203,7 @@ describe('Program Settings API Integration Tests', () => {
              });
              const offRes = await PATCH(offReq as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(offRes.status).toBe(200);
-             const offData = await offRes.json();
-             expect(offData.program.announceOnOpen).toBe(false);
+             expect((await savedProgram(targetProgramId)).announceOnOpen).toBe(false);
         });
 
         it('should block the lead mentor from reassigning the leadMentorId', async () => {
@@ -243,9 +244,9 @@ describe('Program Settings API Integration Tests', () => {
              expect(res.status).toBe(200);
              
              const data = await res.json();
-             expect(data.success).toBe(true);
-             expect(data.program.leadMentorId).toBe(newLeadId);
-             expect(data.program.phase).toBe('RUNNING');
+             expect(data.programId).toBe(targetProgramId);
+             expect((await savedProgram(targetProgramId)).leadMentorId).toBe(newLeadId);
+             expect((await savedProgram(targetProgramId)).phase).toBe('RUNNING');
         });
 
         it('should reject a negative maxParticipants with 400', async () => {
@@ -272,7 +273,7 @@ describe('Program Settings API Integration Tests', () => {
 
         it('should reject shrinking maxParticipants below current enrollment and not persist it', async () => {
              // Enroll 2 participants.
-             await prisma.programParticipant.createMany({
+             await fixtureClient.programParticipant.createMany({
                  data: [
                      { programId: targetProgramId, personId: commonId, status: 'ACTIVE' },
                      { programId: targetProgramId, personId: leadId, status: 'PENDING' },
@@ -308,8 +309,7 @@ describe('Program Settings API Integration Tests', () => {
              const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(200);
 
-             const data = await res.json();
-             expect(data.program.maxAge).toBe(18);
+             expect((await savedProgram(targetProgramId)).maxAge).toBe(18);
 
              const persisted = await prisma.program.findUnique({ where: { id: targetProgramId } });
              expect(persisted?.maxAge).toBe(18);

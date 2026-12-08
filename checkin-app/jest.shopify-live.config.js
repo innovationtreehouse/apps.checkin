@@ -8,7 +8,7 @@ const createJestConfig = nextJest({ dir: './' });
 // real lib/shopify/ functions against the REAL dev store. Excluded from the
 // unit/CI/pre-commit runs (see testPathIgnorePatterns in jest.config.js); run
 // via `npm run test:shopify-live` where dev-store credentials are provisioned
-// (.github/workflows/shopify-live.yml). Serialized (maxWorkers 1) to respect
+// (.github/workflows/vendor-live.yml). Serialized (maxWorkers 1) to respect
 // the Admin API rate budget; generous timeout — each test is several real
 // network round trips.
 module.exports = createJestConfig({

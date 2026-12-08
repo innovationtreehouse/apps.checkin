@@ -121,6 +121,12 @@ export const classifications = {
     count: "internal",
     detail: "personal",
   },
+  // GET /api/expense/expenses/[id]: why the expense's outcome email was not handed to the
+  // email outbox. Raw error text, so `personal`: finance and the Board see it, a bucket
+  // approver (`everyones:internal` only) does not.
+  ExpenseOutcomeNoticeView: {
+    failureReason: "personal",
+  },
   // Expense list, queue and detail: the server's label for what an expense with an open hold waits on.
   ExpenseWaitingOn: {
     expenseId: "internal",

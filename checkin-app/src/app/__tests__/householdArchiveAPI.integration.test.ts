@@ -9,6 +9,7 @@
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import type PrismaSingleton from '@/lib/prisma';
+import type * as FixtureClientModule from '@/lib/dev/fixtureClient';
 import type * as ArchiveRoute from '@/app/api/membership-ops/households/[id]/archive/route';
 import type * as Archived from '@/lib/household/archived';
 import type * as BoardSettingsHelpers from '@/test-helpers/boardSettings';
@@ -20,6 +21,7 @@ process.env.DATABASE_URL = process.env.DML_DATABASE_URL;
 const TAG = `household-archive-api-${Date.now()}`;
 
 let prisma: typeof PrismaSingleton;
+let fixtureClient: typeof FixtureClientModule.fixtureClient;
 let archivePOST: typeof ArchiveRoute.POST;
 let unarchivePOST: typeof ArchiveRoute.POST;
 let withArchivedHouseholds: typeof Archived.withArchivedHouseholds;
@@ -45,7 +47,7 @@ async function household(status?: 'NONE' | 'ACTIVE' | 'DENIED' | 'REVOKED') {
         data: { email: `p${seq}-${TAG}@example.com`, name: `Member ${seq}`, household: { create: { name: `HH ${seq} ${TAG}` } } },
     });
     householdIds.push(person.householdId);
-    const membership = status ? await prisma.orgMembership.create({ data: { householdId: person.householdId, status } }) : null;
+    const membership = status ? await fixtureClient.orgMembership.create({ data: { householdId: person.householdId, status } }) : null;
     return { householdId: person.householdId, personId: person.id, membershipId: membership?.id ?? 0 };
 }
 
@@ -70,6 +72,7 @@ async function expectRefused(id: number, text: string) {
 
 beforeAll(async () => {
     prisma = (await import('@/lib/prisma')).default;
+    fixtureClient = (await import('@/lib/dev/fixtureClient')).fixtureClient;
     ({ POST: archivePOST } = await import('@/app/api/membership-ops/households/[id]/archive/route'));
     ({ POST: unarchivePOST } = await import('@/app/api/membership-ops/households/[id]/unarchive/route'));
     ({ withArchivedHouseholds } = await import('@/lib/household/archived'));
@@ -92,7 +95,7 @@ afterAll(async () => {
     await prisma.auditLog.deleteMany({ where: { actorId: { in: personIds } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: householdIds } } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { subjectPersonId: { in: personIds } } });
-    await prisma.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programAdministrator.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programInstance.deleteMany({ where: { program: { name: `Program ${TAG}` } } });
@@ -132,7 +135,7 @@ describe('archive refusals', () => {
 
     it('refuses a household with a current program enrollment', async () => {
         const { householdId, personId } = await household();
-        await prisma.programParticipant.create({ data: { programId: (await program()).id, personId } });
+        await fixtureClient.programParticipant.create({ data: { programId: (await program()).id, personId } });
         await expectRefused(householdId, 'enrolled in a program');
     });
 
@@ -164,7 +167,7 @@ describe('archive refusals', () => {
     it('archives a household whose member was enrolled in, volunteered on and led only finished programs', async () => {
         const { householdId, personId } = await household();
         const finished = await program({ phase: 'FINISHED', leadMentorId: personId });
-        await prisma.programParticipant.create({ data: { programId: finished.id, personId } });
+        await fixtureClient.programParticipant.create({ data: { programId: finished.id, personId } });
         await prisma.programVolunteer.create({ data: { programId: finished.id, personId } });
         await prisma.programInstance.create({ data: { programId: finished.id, name: `Run ${TAG}`, leadMentorId: personId, phase: 'FINISHED' } });
         asBoard();

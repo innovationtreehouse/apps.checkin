@@ -26,7 +26,7 @@ const OUTREACH_SAMPLE = { name: "Jordan Rivera", deadline: "2027-01-01", actionL
 
 export const REGISTRY = {
     // ── checkin (attendance) ────────────────────────────────────────────────
-    "checkin.receipt": {
+    "checkin.visit": {
         allowedTokens: { name: text, emoji: text, visitWord: text, action: text, date: text, time: text, via: text },
         sampleCtx: { name: "Alex Rivera", emoji: "✅", visitWord: "Started", action: "checked in to", date: "Saturday, March 7", time: "10:05 AM", via: "📍 via badge scan" },
         defaultSubject: "{{emoji}} {{name}} {{action}} Innovation Treehouse",
@@ -63,11 +63,68 @@ export const REGISTRY = {
             + "Thank you again for your commitment to teaching and fostering community with this upcoming program,\n\n"
             + "Sincerely,\nInnovation Treehouse",
     },
+    "program.leaderAssigned": {
+        allowedTokens: { name: text, programName: text, actionLink: link("here") },
+        sampleCtx: { name: "Alex Rivera", programName: "Robotics Club", actionLink: SAMPLE_URL },
+        defaultSubject: "You now lead {{programName}}",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are now the leader of the Innovation Treehouse program {{programName}}.\n\n"
+            + "You can manage it {{actionLink}}.\n\n"
+            + "Thank you for your commitment to teaching and fostering community with this program,\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
+    "program.leaderRemoved": {
+        allowedTokens: { name: text, programName: text },
+        sampleCtx: { name: "Alex Rivera", programName: "Robotics Club" },
+        defaultSubject: "You no longer lead {{programName}}",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are no longer the leader of the Innovation Treehouse program {{programName}}.\n\n"
+            + "Thank you for your commitment to teaching and fostering community with this program,\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
     "program.announced": {
         allowedTokens: { name: text, programName: text },
         sampleCtx: { name: "Alex Rivera", programName: "Robotics Club" },
         defaultSubject: "New program: {{programName}}",
         defaultBody: "Hi {{name}}, a new program \"{{programName}}\" is now open for enrollment.",
+    },
+    "program.reservation.changes": {
+        allowedTokens: { changes: text, link: link("Confirm or decline") },
+        sampleCtx: {
+            changes: "Alex Rivera: reserved on Robotics — Fall Training 2027 ($250.00 for Treehouse Members, $300.00 full price; confirm by Aug 15, 2027)",
+            link: SAMPLE_URL,
+        },
+        defaultSubject: "Changes to your household's reserved program places",
+        defaultBody: "The program's leader has changed the places held for your household:\n\n{{changes}}\n\n"
+            + "A reserved place holds a seat and owes nothing until you confirm it. Confirm or decline each one by its deadline; a place not confirmed by then is released.\n\n"
+            + "{{link}}",
+    },
+    "program.reservation.reminder": {
+        allowedTokens: { programName: text, people: text, price: text, deadline: text, daysLeft: text, link: link("Confirm or decline") },
+        sampleCtx: { programName: "Robotics — Fall Training 2027", people: "Alex Rivera", price: "$250.00 for Treehouse Members, $300.00 full price", deadline: "Aug 15, 2027", daysLeft: "14", link: SAMPLE_URL },
+        defaultSubject: "Reminder: confirm your place on {{programName}} by {{deadline}}",
+        defaultBody: "A place on {{programName}} is still reserved for {{people}}, and it needs your confirmation.\n\n"
+            + "Price: {{price}}\nConfirm by: {{deadline}} ({{daysLeft}} days left)\n\n"
+            + "A place not confirmed by the deadline is released.\n\n{{link}}",
+    },
+    "program.reservation.released": {
+        allowedTokens: { programName: text, people: text, link: link("Open the program") },
+        sampleCtx: { programName: "Robotics — Fall Training 2027", people: "Alex Rivera", link: SAMPLE_URL },
+        defaultSubject: "Your reserved place on {{programName}} was released",
+        defaultBody: "The confirmation deadline for {{programName}} has passed, so the place reserved for {{people}} was released.\n\n"
+            + "You may still enroll if a seat is left.\n\n{{link}}",
+    },
+    "program.reservation.releasedSummary": {
+        allowedTokens: { programName: text, count: text, people: text, link: link("Open the program") },
+        sampleCtx: { programName: "Robotics — Fall Training 2027", count: "2", people: "Alex Rivera\nSam Lee", link: SAMPLE_URL },
+        defaultSubject: "{{programName}}: {{count}} unconfirmed places released",
+        defaultBody: "The confirmation deadline for {{programName}} has passed. These reserved places were never confirmed and have been released; each household has been told it may still enroll if a seat is left:\n{{people}}\n\n{{link}}",
+    },
+    "program.ongoingNoNextRun": {
+        allowedTokens: { programName: text, endDate: text, link: link("Open the program") },
+        sampleCtx: { programName: "Robotics — Summer 2026", endDate: "Aug 31, 2026", link: SAMPLE_URL },
+        defaultSubject: "{{programName}} is ongoing and has no next run",
+        defaultBody: "{{programName}} is ongoing, ends {{endDate}} and has no next run. Start it, or turn off ongoing.\n\n{{link}}",
     },
     "event.postEvent": {
         allowedTokens: { eventName: text, rsvpCount: text, checkinCount: text, actionLink: link("Review & Confirm Attendance") },
@@ -206,7 +263,7 @@ export const REGISTRY = {
             actionLink: SAMPLE_URL,
         },
         defaultSubject: "Receipt flow: {{count}} problem(s) waiting on a person",
-        defaultBody: "These have been waiting more than a day. System Status lists each one with a link to its page where it has one.\n\n{{items}}\n\n{{actionLink}}",
+        defaultBody: "These are waiting on a person. System Status lists each one with a link to its page where it has one.\n\n{{items}}\n\n{{actionLink}}",
     },
 
     // ── finance ─────────────────────────────────────────────────────────────
@@ -322,15 +379,6 @@ export const REGISTRY = {
         sampleCtx: { name: "Alex Rivera", receipt: "your receipt", retailer: "Hardware Depot", date: "March 7, 2026", actionLink: SAMPLE_URL },
         defaultSubject: "Reimbursement approved",
         defaultBody: "Hi {{name}},\n\nFinance has signed off {{receipt}} and sent it to the books. The reimbursement is approved and with finance to pay; it has not been paid yet.\n\nRetailer: {{retailer}}\nDate: {{date}}\n\n{{actionLink}}",
-    },
-
-    // ── lifecycle ───────────────────────────────────────────────────────────
-    "lifecycle.driftDigest": {
-        allowedTokens: { newCount: text, stillPresentCount: text, newList: text, stillPresentList: text, actionLink: link("Open the Lifecycle panel") },
-        sampleCtx: { newCount: "1", stillPresentCount: "1", newList: "OrgMembershipProcess process 12: invariant intake-is-unpaid (status INTAKE)", stillPresentList: "ProgramParticipant program 3 / person 45: invariant I2 (status PENDING)", actionLink: SAMPLE_URL },
-        defaultSubject: "Lifecycle drift: {{newCount}} new, {{stillPresentCount}} still present",
-        defaultBody: "These records are off their lifecycle diagram and need a person to resolve them. Nothing was changed automatically.\n\n"
-            + "New since the last report\n{{newList}}\n\nStill present\n{{stillPresentList}}\n\n{{actionLink}}",
     },
 
     // ── shopify ─────────────────────────────────────────────────────────────

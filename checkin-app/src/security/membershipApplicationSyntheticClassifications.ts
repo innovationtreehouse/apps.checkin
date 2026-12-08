@@ -23,11 +23,6 @@
  * appliesToYear), why (`internal`) and the Board's message naming the year and
  * the cause (`internal`). No field names a household or person.
  *
- * ApplicationSettleCounts — the counts from one run of the waiting-
- * application settle sweep (POST /api/membership-ops/applications/settle-waiting):
- * households swept, check reviews opened, households that failed. All
- * `internal`, and no field names a household or person.
- *
  * MembersExport — the Board's current-members CSV (GET
  * /api/membership-ops/members/export): the CSV text, whose rows carry Person
  * email and name (`pii`), and its row count (`public`).
@@ -54,11 +49,6 @@ export const classifications = {
     year: "public",
     cause: "internal",
     message: "internal",
-  },
-  ApplicationSettleCounts: {
-    households: "internal",
-    opened: "internal",
-    failed: "internal",
   },
   MembersExport: {
     csv: "pii",

@@ -1,17 +1,16 @@
 /**
  * @jest-environment node
  */
-import prisma from "@/lib/prisma";
+import type { DbClient } from "@/lib/db-client";
 import { bgObligatedWhere } from "@/lib/person/filters";
 import { checkLapseDay, inLapseWarningWindow, nextYearStart, upcomingCheckLapses } from "../upcomingCheckLapses";
-
-jest.mock("@/lib/prisma", () => ({ __esModule: true, default: { person: { findMany: jest.fn() } } }));
 
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const BOUNDARY = day("2000-09-01");
 const SETTINGS = { orgMembershipYearBoundary: BOUNDARY, bgRecheckMonths: 24 };
 const adult = (lastBackgroundCheck: Date | null) => ({ dateOfBirth: day("1980-01-01"), isDeclaredAdult: false, lastBackgroundCheck });
-const findPeople = jest.mocked(prisma.person.findMany);
+const findPeople = jest.fn();
+const db = { person: { findMany: findPeople } } as unknown as DbClient;
 
 beforeEach(() => findPeople.mockReset());
 
@@ -75,15 +74,15 @@ describe("upcomingCheckLapses", () => {
     const today = day("2027-06-15");
 
     it("says the policy is unset, without reading anyone, when the recheck window or the boundary is unset", async () => {
-        await expect(upcomingCheckLapses({ orgMembershipYearBoundary: BOUNDARY, bgRecheckMonths: 0 }, today)).resolves.toEqual({ policySet: false });
-        await expect(upcomingCheckLapses({ orgMembershipYearBoundary: null, bgRecheckMonths: 24 }, today)).resolves.toEqual({ policySet: false });
-        await expect(upcomingCheckLapses(null, today)).resolves.toEqual({ policySet: false });
+        await expect(upcomingCheckLapses(db, { orgMembershipYearBoundary: BOUNDARY, bgRecheckMonths: 0 }, today)).resolves.toEqual({ policySet: false });
+        await expect(upcomingCheckLapses(db, { orgMembershipYearBoundary: null, bgRecheckMonths: 24 }, today)).resolves.toEqual({ policySet: false });
+        await expect(upcomingCheckLapses(db, null, today)).resolves.toEqual({ policySet: false });
         expect(findPeople).not.toHaveBeenCalled();
     });
 
     it("reads the check-obligated people with a check on file", async () => {
         findPeople.mockResolvedValue([]);
-        await upcomingCheckLapses(SETTINGS, today);
+        await upcomingCheckLapses(db, SETTINGS, today);
         expect(findPeople.mock.calls[0][0]?.where).toEqual({ ...bgObligatedWhere(today), lastBackgroundCheck: { not: null } });
     });
 
@@ -93,7 +92,7 @@ describe("upcomingCheckLapses", () => {
             { id: 2, name: "Still fresh", householdId: 11, ...adult(day("2026-01-01")) },
             { id: 3, name: "", householdId: 12, ...adult(day("2025-08-31")) },
         ] as never);
-        await expect(upcomingCheckLapses(SETTINGS, today)).resolves.toEqual({
+        await expect(upcomingCheckLapses(db, SETTINGS, today)).resolves.toEqual({
             policySet: true,
             boundary: "2027-09-01T00:00:00.000Z",
             people: [

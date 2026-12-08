@@ -25,7 +25,7 @@ import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { enrollByHandIn, isEnrollmentBasis, readMatchedOrder, type MatchedOrder } from "@/lib/programs/enrollByHand";
-import { parseParticipantId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
+import { parsePersonId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 
 export const POST = withAuth({}, async (req, auth, { params }: { params: Promise<{ id: string }> }) => {
@@ -35,7 +35,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         const programId = parseId(id, "program ID");
 
         const body = await readObjectBody(req);
-        const participantId = parseParticipantId(body.participantId);
+        const personId = parsePersonId(body.personId);
 
         // A basis asks to enroll by hand: no store payment, recording what the place stands for.
         const basis = body.basis ?? null;
@@ -59,12 +59,12 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         const today = await orgToday();
 
         const currentUserId = auth.user.id;
-        const isSelfEnrollment = currentUserId === participantId;
+        const isSelfEnrollment = currentUserId === personId;
         const isSysAdminOrBoard = auth.user.isSysadmin || auth.user.isBoardMember;
         const isBoardOrFinance = !!(auth.user.isBoardMember || auth.user.isFinance);
 
         const participantData = await prisma.person.findUnique({
-            where: { id: participantId },
+            where: { id: personId },
             select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true }
         });
 
@@ -117,7 +117,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // gets the 409 the program page folds back into its checkout. Once ended, the
         // Board settles it by hand.
         const existingClaim = await prisma.programParticipant.findUnique({
-            where: { programId_personId: { programId, personId: participantId } },
+            where: { programId_personId: { programId, personId } },
             select: { status: true },
         });
         if (existingClaim?.status === 'PENDING') {
@@ -126,8 +126,8 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             if (basis) {
                 const { result: enrollment, landed } = await changeProgramStockWith(currentProgram, "enroll-by-hand",
                     async (tx) => {
-                        await lockLiveHouseholdsOf(tx, [participantId]);
-                        const { row, delta } = await enrollByHandIn(tx, currentProgram, participantId, basis, order, currentUserId, note, today);
+                        await lockLiveHouseholdsOf(tx, [personId]);
+                        const { row, delta } = await enrollByHandIn(tx, currentProgram, personId, basis, order, currentUserId, note, today);
                         return { result: row, delta };
                     }, { inRequest: true });
                 return NextResponse.json({ success: true, enrollment, ...(!landed && { warning: STOCK_WARNING }) });
@@ -181,7 +181,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             // shown to non-members, so a non-member can reach the enroll button and
             // must be refused here. Fee-settled, not ACTIVE — it admits a paid
             // household awaiting background clearance, matching the read gates.
-            if (currentProgram.orgMemberOnly && !(await isMembershipFeeSettled(participantId))) {
+            if (currentProgram.orgMemberOnly && !(await isMembershipFeeSettled(personId))) {
                 return NextResponse.json({ error: "This program is for Treehouse Members only.", requiresOverride: true }, { status: 400 });
             }
 
@@ -242,10 +242,10 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // so a crash leaves all or none. What a crash can still leave is a recorded change
         // not yet pushed; it stays owed in the carry and the daily heal lands it.
         const byHand = (tx: TxClient) => basis && initialStatus === 'PENDING'
-            ? enrollByHandIn(tx, currentProgram, participantId, basis, order, currentUserId, note, today)
+            ? enrollByHandIn(tx, currentProgram, personId, basis, order, currentUserId, note, today)
             : null;
         const { result: enrollment, landed: stockLanded } = await changeProgramStockWith(currentProgram, "enroll", async (tx) => {
-            await lockLiveHouseholdsOf(tx, [participantId]);
+            await lockLiveHouseholdsOf(tx, [personId]);
             // Phase and capacity are judged under the row lock right before insert, so neither
             // a concurrent end, a cap cut nor another enroller can be raced past.
             await lockProgramForClaim(tx, programId, 1, enforceLimits);
@@ -253,14 +253,14 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
                 const row = await tx.programParticipant.create({
                     data: {
                         programId,
-                        personId: participantId,
+                        personId,
                         status: initialStatus,
                     }
                 });
                 await recordAudit(tx, personActor(currentUserId), {
                     action: 'CREATE',
                     tableName: 'ProgramParticipant',
-                    affectedEntityId: participantId,
+                    affectedEntityId: personId,
                     secondaryAffectedEntity: programId,
                     newData: row
                 });
@@ -272,7 +272,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             // clocks never join the new stint.
             const reenroll = initialStatus === 'ACTIVE' ? ENROLLMENT_WRITES.reenrollComp : ENROLLMENT_WRITES.reenrollPaid;
             const { count } = await tx.programParticipant.updateMany({
-                where: { programId, personId: participantId, ...reenroll.where },
+                where: { programId, personId, ...reenroll.where },
                 data: {
                     ...reenroll.data(),
                     endedAt: null,
@@ -285,11 +285,11 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
                 },
             });
             if (count === 0) return { result: null, delta: 0 };
-            const row = await tx.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId: participantId } } });
+            const row = await tx.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId } } });
             await recordAudit(tx, personActor(currentUserId), {
                 action: 'EDIT',
                 tableName: 'ProgramParticipant',
-                affectedEntityId: participantId,
+                affectedEntityId: personId,
                 secondaryAffectedEntity: programId,
                 newData: row
             });
@@ -301,8 +301,8 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         }
 
         // Trigger notification
-        await sendNotification(participantId, 'PROGRAM_ENROLLMENT', { programName: currentProgram.name });
-        await openPersonAgreementOnEngage(participantId);
+        await sendNotification(personId, 'PROGRAM_ENROLLMENT', { programName: currentProgram.name });
+        await openPersonAgreementOnEngage(personId);
 
         // The stock writer has already logged and emailed the board when a push failed.
         let warning: string | undefined;
@@ -321,7 +321,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         if (error instanceof ServiceError) {
             return apiError(error.message, error.status);
         }
-        // P2002 = unique violation on the @@id([programId, participantId]) PK.
+        // P2002 = unique violation on the @@id([programId, personId]) PK.
         // Benign double-submit (UI double-click) re-enrolls the same participant;
         // return 409 instead of a 500.
         if (isPrismaError(error, 'P2002')) {
@@ -342,10 +342,10 @@ async function owesShortfall(programId: number): Promise<boolean> {
     return (row?.shopifyStockCarry ?? 0) < 0;
 }
 
-async function isLeadOfParticipant(actorId: number, participantId: number): Promise<boolean> {
+async function isLeadOfParticipant(actorId: number, personId: number): Promise<boolean> {
     const hh = await householdLeadship(actorId);
-    if (!hh?.canManage) return false;
-    const participant = await prisma.person.findUnique({ where: { id: participantId }, select: { householdId: true } });
+    if (!hh?.isLead) return false;
+    const participant = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } });
     return sharesHousehold(hh.householdId, participant?.householdId);
 }
 
@@ -356,7 +356,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
         const programId = parseId(id, "program ID");
 
         const body = await readObjectBody(req);
-        const participantId = parseParticipantId(body.participantId);
+        const personId = parsePersonId(body.personId);
         const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
 
         if (reason.length > REMOVAL_REASON_MAX_LEN) {
@@ -375,7 +375,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
         }
 
         const currentUserId = auth.user.id;
-        const isSelfRemoval = currentUserId === participantId;
+        const isSelfRemoval = currentUserId === personId;
         const isLeadMentor = currentProgram.leadMentorId === currentUserId;
         const isSysAdminOrBoard = auth.user.isSysadmin || auth.user.isBoardMember;
 
@@ -397,7 +397,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
         // household's own unpaid withdrawal, and someone outside removes a paid place.
         const isStaff = isLeadMentor || isSysAdminOrBoard;
         const subject = isStaff && !isSelfRemoval
-            ? await prisma.person.findUnique({ where: { id: participantId }, select: { householdId: true } })
+            ? await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } })
             : null;
         const isConflictedStaff = isStaff
             && (isSelfRemoval || await hasHouseholdConflict(prisma, currentUserId, subject?.householdId));
@@ -409,7 +409,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
         const unpaidWhere: Prisma.ProgramParticipantWhereInput = isHouseholdLeadPath || !isFree
             ? { status: 'PENDING' }
             : { OR: [{ status: 'PENDING' }, { shopifyOrderId: null, wasOrgMemberAtApproval: null, OR: [{ enrollmentBasis: null }, { enrollmentBasis: 'COMP' }] }] };
-        if (isHouseholdLeadPath && !(await isLeadOfParticipant(currentUserId, participantId))) {
+        if (isHouseholdLeadPath && !(await isLeadOfParticipant(currentUserId, personId))) {
             return apiError("Forbidden: Not authorized to remove this participant", 403);
         }
 
@@ -418,7 +418,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
         // back to Shopify below — a financial side effect a youth must not fire.
         if (isSelfRemoval && !isSysAdminOrBoard) {
             const self = await prisma.person.findUnique({
-                where: { id: participantId },
+                where: { id: personId },
                 select: { dateOfBirth: true, isDeclaredAdult: true },
             });
             if (self && !isKnownAdult(self, await orgToday())) {
@@ -427,7 +427,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
         }
 
         const current = await prisma.programParticipant.findUnique({
-            where: { programId_personId: { programId, personId: participantId } },
+            where: { programId_personId: { programId, personId } },
             select: { status: true },
         });
         if (!current || current.status === 'WITHDRAWN') {
@@ -458,7 +458,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
                     actorId: currentUserId,
                     action: mode === 'withdraw' ? 'EDIT' : 'DELETE',
                     tableName: 'ProgramParticipant',
-                    affectedEntityId: participantId,
+                    affectedEntityId: personId,
                     secondaryAffectedEntity: programId,
                     ...(mode === 'withdraw'
                         ? { newData: { ...enrollment, ...(reason && { reason }) } }
@@ -469,15 +469,15 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
         let exit: Awaited<ReturnType<typeof withdrawParticipant>>;
         try {
             exit = mode === 'withdraw'
-                ? await withdrawParticipant(programId, participantId, currentProgram, only, exitOptions)
-                : await deleteAndReleaseHold(programId, participantId, currentProgram, only, exitOptions);
+                ? await withdrawParticipant(programId, personId, currentProgram, only, exitOptions)
+                : await deleteAndReleaseHold(programId, personId, currentProgram, only, exitOptions);
         } catch (error) {
             if (!isPrismaError(error, 'P2025')) throw error;
             exit = null;
         }
         if (!exit) {
             const row = await prisma.programParticipant.findUnique({
-                where: { programId_personId: { programId, personId: participantId } },
+                where: { programId_personId: { programId, personId } },
                 select: { status: true },
             });
             if (unpaidOnly && row?.status === 'ACTIVE') {

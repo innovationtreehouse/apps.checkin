@@ -211,6 +211,8 @@ export type Authorize =
     // The person params.personId, if an adult, or a lead of their household, read
     // from the database. No sysadmin or board admit.
     | 'person-or-household-lead'
+    // A lead of the caller's household, read from the session claim. No sysadmin
+    // or board admit.
     | 'household-lead'
     | 'household-member'
     // A lead of the caller's own household, read from the database. No sysadmin
@@ -219,6 +221,9 @@ export type Authorize =
     // A lead of the household whose membership application (OrgMembershipProcess)
     // id is the named field of the JSON request body. No sysadmin or board admit.
     | { householdLeadOnly: { application: { body: string } } }
+    // 'program-reservation-staff' on program params.id and also on the program
+    // whose id is the named field of the JSON request body.
+    | { programReservationStaff: { andProgram: { body: string } } }
     | 'kiosk'
     // A scheduled job holding the named machine secret (CRON_SECRET_ENV). Only
     // `Authorization: Bearer <secret>` admits; a session never does.
@@ -230,13 +235,15 @@ export type Authorize =
  */
 export const CRON_SECRET_ENV = {
     'qbo-posting': 'QBO_POSTING_CRON_SECRET',
-    'bg-settle': 'BG_SETTLE_CRON_SECRET',
 } as const;
 export type CronSecretName = keyof typeof CRON_SECRET_ENV;
 
 /** The JSON body field a gate reads its target id from, or null when the gate reads no body. */
 export function authorizeBodyField(authorize: Authorize): string | null {
-    return typeof authorize === 'object' && 'householdLeadOnly' in authorize ? authorize.householdLeadOnly.application.body : null;
+    if (typeof authorize !== 'object') return null;
+    if ('householdLeadOnly' in authorize) return authorize.householdLeadOnly.application.body;
+    if ('programReservationStaff' in authorize) return authorize.programReservationStaff.andProgram.body;
+    return null;
 }
 
 /**
@@ -252,8 +259,9 @@ export type OrderedViewEntry = readonly [Role, readonly Token[]];
 export const OUTSIDE_RECORD_NAMES = ['QuickBooks.Transaction', 'Benevity.Disbursement'] as const;
 
 /**
- * A declared record id: a field of the row, a nested path (`members[].id`, or `dismissed[]`
- * for a list of ids), several fields joined into one id, or a path param.
+ * A declared record id: a field of the row, a nested path (`members[].id`, `dismissed[]`
+ * for a list of ids, or `process.id` for one nested row), several fields joined into one
+ * id, or a path param.
  */
 export type FinanceViewId = string | readonly string[] | { readonly param: string };
 
@@ -425,7 +433,9 @@ function roleNeeds(role: Role): Partial<CtxNeeds> {
 
 function authorizeNeeds(authorize: Authorize): Partial<CtxNeeds> {
     // anyRole reads session flags; cronSecret reads a header; householdLeadOnly reads the database.
-    if (typeof authorize !== 'string') return {};
+    if (typeof authorize !== 'string') {
+        return 'programReservationStaff' in authorize ? { programs: true, administeredPrograms: true } : {};
+    }
     switch (authorize) {
         case 'public':
         case 'authenticated':
@@ -711,12 +721,16 @@ const tierMap = classifications as unknown as TierMap;
 const relationMap = relations as unknown as RelationMap;
 const ALL_SCOPES: ReadonlySet<Scope> = new Set(SCOPES);
 
-/** A declared id path: `list[].field`, `list[]`, or a plain `field`. */
-export function parseIdPath(path: string): { list: string | null; field: string | null } {
+/** A declared id path: `list[].field`, `list[]`, `object.field`, or a plain `field`. */
+export function parseIdPath(path: string): { list: string | null; object: string | null; field: string | null } {
     const at = path.indexOf('[]');
-    if (at === -1) return { list: null, field: path };
-    const rest = path.slice(at + 2);
-    return { list: path.slice(0, at), field: rest.startsWith('.') ? rest.slice(1) : null };
+    if (at !== -1) {
+        const rest = path.slice(at + 2);
+        return { list: path.slice(0, at), object: null, field: rest.startsWith('.') ? rest.slice(1) : null };
+    }
+    const dot = path.indexOf('.');
+    if (dot === -1) return { list: null, object: null, field: path };
+    return { list: null, object: path.slice(0, dot), field: path.slice(dot + 1) };
 }
 
 export function modelRelations(model: string): Readonly<Record<string, { model: string; isList: boolean }>> {
@@ -785,9 +799,16 @@ function recordErrors(spec: Pick<RouteSpec, 'endpoint' | 'orderedView' | 'return
         const paths: readonly string[] = typeof id === 'string' ? [id] : (id as readonly string[]);
         if (paths.length === 0) errors.push('id lists no field');
         const parsed = paths.map(parseIdPath);
-        const lists = new Set(parsed.map(p => p.list));
-        if (lists.size > 1) errors.push(`id fields ${paths.join(', ')} are not on one row`);
+        const holders = new Set(parsed.map(p => (p.list !== null ? `${p.list}[]` : p.object)));
+        if (holders.size > 1) errors.push(`id fields ${paths.join(', ')} are not on one row`);
         const list = parsed[0]?.list ?? null;
+        const object = parsed[0]?.object ?? null;
+        if (object !== null) {
+            const rel = modelRelations(key)[object];
+            if (!rel) errors.push(`'${object}' is not a relation of ${key}`);
+            else if (rel.isList) errors.push(`'${object}' is a list on ${key}; name its ids as ${object}[]`);
+            else elementModel = rel.model;
+        }
         if (list !== null) {
             const rel = modelRelations(key)[list];
             if (rel) {

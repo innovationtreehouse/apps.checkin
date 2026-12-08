@@ -5,7 +5,7 @@
  */
 import prisma from "@/lib/prisma";
 import { config } from "@/lib/config";
-import { sendTemplated } from "@/lib/email-templates/send";
+import { postKeyed } from "@/lib/emailOutbox";
 import { SIGN_IN_VERIFIED_PERSON } from "@/lib/person/filters";
 
 export type PurchaseOutcome = "receipt_rejected" | "expense_line_rejected" | "reimbursement_complete";
@@ -40,11 +40,11 @@ export function recipientOf(notice: PurchaseOutcomeNotice, to: OutcomeRecipient)
   return notice.reimburseePersonId;
 }
 
-/** Absent means on; turning off all email also stops these. */
+/** Absent means on. */
 export function wantsPurchaseOutcomes(notificationSettings: unknown): boolean {
   if (typeof notificationSettings !== "object" || notificationSettings === null) return true;
   const settings = notificationSettings as Record<string, unknown>;
-  return settings.email !== false && settings.emailPurchaseOutcomes !== false;
+  return settings.emailPurchaseOutcomes !== false;
 }
 
 function writtenDate(receiptDate: string | null): string {
@@ -55,30 +55,33 @@ function writtenDate(receiptDate: string | null): string {
   return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
+const ABOUT: Record<OutcomeRecipient, string> = { uploader: "uploader", reimbursee: "person reimbursed" };
+
 /**
- * Sends one copy of an outcome notice. True when the copy is done: sent, owed to no one, or
- * the recipient has no verified address or has opted out. False when a send or lookup failed
- * and the copy should be retried.
+ * Hands one copy of an outcome notice to the email outbox under `idempotencyKey`, which sends it.
+ * Writes nothing when the copy is owed to no one, or the recipient has no verified address or has
+ * opted out. Rejects when the lookup or the write failed, so the library hands it over again.
  */
-export async function sendPurchaseOutcome(notice: PurchaseOutcomeNotice, to: OutcomeRecipient): Promise<boolean> {
+export async function postPurchaseOutcome(notice: PurchaseOutcomeNotice, to: OutcomeRecipient, idempotencyKey: string): Promise<void> {
   const personId = recipientOf(notice, to);
-  if (personId === null) return true;
-  try {
-    const person = await prisma.person.findFirst({
-      where: { id: personId, ...SIGN_IN_VERIFIED_PERSON },
-      select: { email: true, name: true, notificationSettings: true },
-    });
-    if (!person?.email) return true;
-    if (!wantsPurchaseOutcomes(person.notificationSettings)) return true;
-    return await sendTemplated(TEMPLATE[notice.outcome], person.email, {
+  if (personId === null) return;
+  const person = await prisma.person.findFirst({
+    where: { id: personId, ...SIGN_IN_VERIFIED_PERSON },
+    select: { email: true, name: true, notificationSettings: true },
+  });
+  if (!person?.email) return;
+  if (!wantsPurchaseOutcomes(person.notificationSettings)) return;
+  await postKeyed({
+    key: TEMPLATE[notice.outcome],
+    to: person.email,
+    ctx: {
       name: person.name,
       receipt: RECEIPT_WORDING[to],
       retailer: notice.retailer ?? "—",
       date: writtenDate(notice.receiptDate),
       actionLink: `${config.baseUrl()}/receipts/${encodeURIComponent(notice.receiptId)}`,
-    });
-  } catch (err) {
-    console.error(`[purchase outcome] ${notice.outcome} for receipt ${notice.receiptId} not sent:`, err);
-    return false;
-  }
+    },
+    about: `to the ${ABOUT[to]} of receipt ${notice.receiptId}`,
+    idempotencyKey,
+  });
 }

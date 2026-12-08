@@ -3,7 +3,7 @@
  */
 import { createHash } from "node:crypto";
 import { PDFDocument } from "pdf-lib";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { SealedClient } from "@/lib/lifecycle/sealed";
 import type { TxClient } from "@/lib/db-client";
 import { AgreementUnavailableError } from "@/lib/membership/contract/agreementDocument";
 import {
@@ -102,7 +102,7 @@ describe("runAgreementVersionAdoption", () => {
             throw new AgreementUnavailableError(`${file.label} PDF not found at s3://bucket/${file.s3Key}.`);
         });
         await expect(
-            runAgreementVersionAdoption(client as unknown as PrismaClient, 5, { readFile, production: true }),
+            runAgreementVersionAdoption(client as unknown as SealedClient, 5, { readFile, production: true }),
         ).rejects.toThrow(new AdoptionRefused("Key Volunteer Agreement PDF not found at s3://bucket/agreements/key-volunteer/2.pdf."));
         expect(readFile).toHaveBeenCalledTimes(2);
         expect(client.$transaction).not.toHaveBeenCalled();
@@ -114,7 +114,7 @@ describe("runAgreementVersionAdoption", () => {
             throw new Error("AccessDenied");
         });
         await expect(
-            runAgreementVersionAdoption(client as unknown as PrismaClient, 5, { readFile, production: true }),
+            runAgreementVersionAdoption(client as unknown as SealedClient, 5, { readFile, production: true }),
         ).rejects.toThrow("AccessDenied");
         expect(client.$transaction).not.toHaveBeenCalled();
     });
@@ -123,7 +123,7 @@ describe("runAgreementVersionAdoption", () => {
         const client = db();
         client.$transaction.mockResolvedValue({ outcome: "already-adopted" });
         const readFile = jest.fn<Promise<Buffer>, [FirstVersion]>(() => pdf(1));
-        await runAgreementVersionAdoption(client as unknown as PrismaClient, 5, { readFile, production: true });
+        await runAgreementVersionAdoption(client as unknown as SealedClient, 5, { readFile, production: true });
         expect(readFile.mock.calls.map(([f]) => f.s3Key)).toEqual(["agreements/membership/7.pdf", "agreements/key-volunteer/2.pdf"]);
     });
 });

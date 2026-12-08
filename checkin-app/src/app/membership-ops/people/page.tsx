@@ -1,0 +1,300 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Box, Button, Card, Group, Stack, Text, TextInput } from "@mantine/core";
+import { useDebouncedValue } from "@mantine/hooks";
+import { clearError, errorMessage, HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { AdminEditHouseholdModal } from "@/components/admin/AdminEditHouseholdModal";
+import { useRequireRole } from "@/hooks/useRequireRole";
+import { api, useLoad } from "@/lib/api";
+import { MEMBERSHIP_PEOPLE_ROLES } from "@/lib/nav/sections/membershipOps";
+import { AddContactModal } from "./AddContactModal";
+import { AssignHouseholdModal } from "./AssignHouseholdModal";
+import { EditPersonModal } from "./EditPersonModal";
+import { PeopleTable } from "./PeopleTable";
+import { AgreementYearModal } from "@/components/membership/AgreementYearModal";
+import type { EditForm, PersonRow, SortColumn } from "./participants";
+
+export default function AdminParticipantsIndex() {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState<SortColumn>("id");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const router = useRouter();
+  // Client-side mirror of the write-verb matrix (UX only — the endpoints are the
+  // real guard). isStaff = full read/write access (household assign, edit-details,
+  // new person, roles). Operations gets the read-only directory
+  // plus add-contact (canAddContact mirrors POST /api/membership-ops/contacts'
+  // role gate: board + operations, sysadmin deliberately excluded there).
+  const { user: me, ready } = useRequireRole(MEMBERSHIP_PEOPLE_ROLES);
+  const isStaff = !!me?.isBoardMember || !!me?.isSysadmin;
+  const canAddContact = !!me?.isBoardMember || !!me?.isOperations;
+  // The email decides who signs in as a person, so only the board changes it (with a reason).
+  const canEditEmail = !!me?.isBoardMember;
+
+  const [debouncedQuery] = useDebouncedValue(searchQuery, 250);
+  const search = useLoad<{ people?: PersonRow[] }>(
+    ready ? `/api/people/search?q=${encodeURIComponent(debouncedQuery)}` : null,
+    { keepPrevious: true },
+  );
+  // A contact added here shows first even when the search would not find it.
+  const [added, setAdded] = useState<PersonRow[]>([]);
+  const found = search.data?.people ?? [];
+  const results = [
+    ...added.map((a) => found.find((p) => p.id === a.id) ?? a),
+    ...found.filter((p) => !added.some((a) => a.id === p.id)),
+  ];
+
+  const toggleSort = (col: SortColumn) => {
+    if (sortBy === col) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortBy(col);
+      setSortDir("asc");
+    }
+  };
+
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [selectedParticipant, setSelectedParticipant] = useState<PersonRow | null>(null);
+  const [householdId, setHouseholdId] = useState("");
+  const [householdSearch, setHouseholdSearch] = useState("");
+  const [assigning, setAssigning] = useState(false);
+  const [showingNewHouseholdConfirm, setShowingNewHouseholdConfirm] = useState(false);
+
+  // Edit Participant State
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editingParticipant, setEditingParticipant] = useState<PersonRow | null>(null);
+  const [editForm, setEditForm] = useState<EditForm>({ name: "", email: "", phone: "", isDeclaredAdult: false, emailChangeReason: "" });
+  const [openingAgreement, setOpeningAgreement] = useState(false);
+  const [savingDetails, setSavingDetails] = useState(false);
+
+  // Admin edit of household's own info (name, address, emergency contact)
+  const [editHouseholdId, setEditHouseholdId] = useState<number | null>(null);
+
+  // Add-contact modal state (board + operations — see canAddContact above).
+  const [addContactOpen, setAddContactOpen] = useState(false);
+  const [addContactName, setAddContactName] = useState("");
+  const [addContactEmail, setAddContactEmail] = useState("");
+  const [addContactSaving, setAddContactSaving] = useState(false);
+  const [addContactFieldErrors, setAddContactFieldErrors] = useState<{ email?: string }>({});
+
+  const closeAssign = () => {
+    setAssignModalOpen(false);
+    setSelectedParticipant(null);
+    setHouseholdSearch("");
+    setHouseholdId("");
+    setShowingNewHouseholdConfirm(false);
+  };
+
+  const handleAssignHousehold = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedParticipant) return;
+
+    // If pulling from an existing household into a NEW one, ask for confirmation
+    if (selectedParticipant.household && !householdId && !showingNewHouseholdConfirm) {
+      setShowingNewHouseholdConfirm(true);
+      return;
+    }
+
+    setAssigning(true);
+    clearError("assign-household");
+    try {
+      await api(`/api/membership-ops/people/${selectedParticipant.id}/household`, {
+        method: 'POST',
+        body: JSON.stringify({
+          householdId: householdId ? parseInt(householdId) : undefined,
+          createNew: !householdId
+        })
+      });
+      closeAssign();
+      showSuccess("Household assigned successfully!");
+    } catch (e) {
+      showError(errorMessage(e), { key: "assign-household" });
+    } finally {
+      setAssigning(false);
+    }
+  };
+
+  const closeEdit = () => {
+    setEditModalOpen(false);
+    setEditingParticipant(null);
+  };
+
+  const handleEditParticipant = (e: React.FormEvent) => {
+    e.preventDefault();
+    saveParticipant();
+  };
+
+  const saveParticipant = async () => {
+    if (!editingParticipant) return;
+    setSavingDetails(true);
+    clearError("save-person");
+    try {
+      await api(`/api/membership-ops/people/${editingParticipant.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(editForm)
+      });
+      setEditModalOpen(false);
+      setEditingParticipant(null);
+      showSuccess("Person updated successfully!");
+    } catch (e) {
+      showError(errorMessage(e), { key: "save-person" });
+    } finally {
+      setSavingDetails(false);
+    }
+  };
+
+  // The Board opens an individual agreement for any adult who isn't a household lead, for the year it picks.
+  const [agreementYearOpened, setAgreementYearOpened] = useState(false);
+  const openAgreement = async (year: number) => {
+    setAgreementYearOpened(false);
+    if (!editingParticipant) return;
+    setOpeningAgreement(true);
+    try {
+      await api("/api/membership-audit/person-agreement", { method: "POST", body: JSON.stringify({ personId: editingParticipant.id, year }) });
+      showSuccess("Individual agreement opened.");
+    } catch (e) {
+      showError(errorMessage(e));
+    } finally {
+      setOpeningAgreement(false);
+    }
+  };
+
+  const closeAddContact = () => {
+    setAddContactOpen(false);
+    setAddContactName("");
+    setAddContactEmail("");
+    setAddContactFieldErrors({});
+  };
+
+  const handleAddContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAddContactSaving(true);
+    setAddContactFieldErrors({});
+    clearError("add-contact");
+    try {
+      const { participant } = await api<{ participant: PersonRow }>('/api/membership-ops/contacts', {
+        method: 'POST',
+        body: JSON.stringify({ name: addContactName, email: addContactEmail }),
+      });
+      setAdded((a) => [participant, ...a]);
+      showSuccess("Contact added.");
+      closeAddContact();
+    } catch (e) {
+      if (e instanceof HttpError && e.fields.includes("email")) setAddContactFieldErrors({ email: e.message });
+      else showError(errorMessage(e), { key: "add-contact" });
+    } finally {
+      setAddContactSaving(false);
+    }
+  };
+
+  if (!ready) return null;
+
+  return (
+    <Stack maw={1000} mx="auto">
+      <Group justify="space-between" align="flex-start" wrap="wrap">
+        <div>
+          <Text c="dimmed">Search and manage system people and households.</Text>
+        </div>
+        <Group>
+          {isStaff && <Button onClick={() => router.push('/membership-ops/people/new')}>+ New Person</Button>}
+          {canAddContact && <Button variant="outline" onClick={() => setAddContactOpen(true)}>+ Add contact</Button>}
+        </Group>
+      </Group>
+
+      <Card withBorder radius="md" padding="lg">
+        <TextInput
+          placeholder="Search by name, email, or ID..."
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.currentTarget.value)}
+        />
+
+        <Box mt="lg">
+          {search.error ? (
+            <LoadError what="people" message={search.error} onRetry={search.reload} />
+          ) : results.length > 0 ? (
+            <PeopleTable
+              results={results}
+              sortBy={sortBy}
+              sortDir={sortDir}
+              onToggleSort={toggleSort}
+              isStaff={isStaff}
+              onEditHousehold={setEditHouseholdId}
+              onAssign={(p) => { setSelectedParticipant(p); setAssignModalOpen(true); }}
+              onDetails={(p) => {
+                setEditingParticipant(p);
+                setEditForm({ name: p.name || "", email: p.email || "", phone: p.phone || "", isDeclaredAdult: !!p.isDeclaredAdult, emailChangeReason: "" });
+                setEditModalOpen(true);
+              }}
+            />
+          ) : searchQuery && search.data && !search.loading ? (
+            <Text ta="center" c="dimmed">No people found.</Text>
+          ) : null}
+        </Box>
+      </Card>
+
+      {/* Add contact modal (board + operations) — email-only create, POST /api/membership-ops/contacts */}
+      <AddContactModal
+        opened={addContactOpen}
+        onClose={closeAddContact}
+        onSubmit={handleAddContact}
+        name={addContactName}
+        setName={setAddContactName}
+        email={addContactEmail}
+        setEmail={setAddContactEmail}
+        fieldErrors={addContactFieldErrors}
+        setFieldErrors={setAddContactFieldErrors}
+        saving={addContactSaving}
+      />
+
+      {/* Assign household modal */}
+      <AssignHouseholdModal
+        opened={assignModalOpen}
+        onClose={closeAssign}
+        participant={selectedParticipant}
+        householdId={householdId}
+        setHouseholdId={setHouseholdId}
+        householdSearch={householdSearch}
+        setHouseholdSearch={setHouseholdSearch}
+        showingConfirm={showingNewHouseholdConfirm}
+        setShowingConfirm={setShowingNewHouseholdConfirm}
+        assigning={assigning}
+        onSubmit={handleAssignHousehold}
+      />
+
+      {/* Edit participant modal */}
+      <AgreementYearModal opened={agreementYearOpened} onClose={() => setAgreementYearOpened(false)} onConfirm={openAgreement} />
+      <EditPersonModal
+        opened={editModalOpen}
+        onClose={closeEdit}
+        person={editingParticipant}
+        form={editForm}
+        setForm={setEditForm}
+        canEditEmail={canEditEmail}
+        isStaff={isStaff}
+        saving={savingDetails}
+        onSubmit={handleEditParticipant}
+        openingAgreement={openingAgreement}
+        onOpenAgreement={() => setAgreementYearOpened(true)}
+        onEditHousehold={(hid) => {
+          setEditModalOpen(false);
+          setEditingParticipant(null);
+          setEditHouseholdId(hid);
+        }}
+        onMoveHousehold={() => {
+          setEditModalOpen(false);
+          setSelectedParticipant(editingParticipant);
+          setEditingParticipant(null);
+          setAssignModalOpen(true);
+        }}
+      />
+
+      {/* Admin edit of household's own info */}
+      <AdminEditHouseholdModal
+        householdId={editHouseholdId}
+        opened={editHouseholdId !== null}
+        onClose={() => setEditHouseholdId(null)}
+      />
+    </Stack>
+  );
+}

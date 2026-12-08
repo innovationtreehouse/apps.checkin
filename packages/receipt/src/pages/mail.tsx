@@ -182,6 +182,8 @@ interface CapturedEmail {
   id: number;
   receivedAt: string;
   capturedAt: string;
+  /** Why its last processing failed; null when it has not failed. */
+  processError?: string | null;
   expired: boolean;
 }
 
@@ -190,7 +192,7 @@ type ReplayOutcome = { status: "processed" } | { status: "waiting" } | { status:
 const REPLAY_FAILED = "Couldn't process this email again";
 const REPLAY_WAITING_TITLE = "Processed; a file waits for a later run";
 const REPLAY_WAITING = "Processed again, but a file in it waits for a later run: a sender's daily upload limit or the held-mail limit put it off";
-const REPLAY_CRASHED = "Processing it again failed. The reason is recorded on the email, not shown here; try again later";
+const REPLAY_CRASHED = "Processing it again failed. The reason is shown on the email; try again later";
 
 /** The words a refused replay shows: the server's own reason, or fixed text when a server failure brings none. */
 function replayRefusal(err: unknown): string {
@@ -221,13 +223,14 @@ function CapturedEmails({ emails, onDone }: { emails: CapturedEmail[]; onDone: (
       <Text c="dimmed">These emails were saved from the mailbox but not yet turned into receipts or held mail.</Text>
       <Table>
         <Table.Thead>
-          <Table.Tr><Table.Th>Received</Table.Th><Table.Th>Captured</Table.Th><Table.Th /></Table.Tr>
+          <Table.Tr><Table.Th>Received</Table.Th><Table.Th>Captured</Table.Th><Table.Th>Last failure</Table.Th><Table.Th /></Table.Tr>
         </Table.Thead>
         <Table.Tbody>
           {emails.map((e) => (
             <Table.Tr key={e.id}>
               <Table.Td>{new Date(e.receivedAt).toLocaleString()}</Table.Td>
               <Table.Td>{new Date(e.capturedAt).toLocaleString()}</Table.Td>
+              <Table.Td>{e.processError && <Text size="sm" c="red">{e.processError}</Text>}</Table.Td>
               <Table.Td>
                 {e.expired ? (
                   <Text size="sm" c="dimmed">Expired, can&apos;t be replayed</Text>

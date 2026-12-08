@@ -19,15 +19,8 @@
 
 import { GET } from '@/app/api/cron/pending-participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
-
-jest.mock('@/lib/email');
-// `@/lib/email`'s real module has no __getSentEmails/__clearSentEmails — those
-// only exist on the manual mock (src/lib/__mocks__/email.ts) that jest.mock
-// above swaps in. jest.requireMock (not a direct import) fetches that swapped
-// instance so this typechecks against the mock's own shape.
-const { __getSentEmails, __clearSentEmails } =
-    jest.requireMock<typeof import('@/lib/__mocks__/email')>('@/lib/email');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Half-day offset puts each row safely inside its target day so floor() is stable.
@@ -45,10 +38,22 @@ beforeAll(async () => {
     restoreBoardSettings = await snapshotBoardSettings();
     await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: BOARD_LIST }, create: { id: 1, boardEmailAddress: BOARD_LIST } });
 });
-afterAll(() => restoreBoardSettings());
+afterAll(async () => {
+    await prisma.emailOutbox.deleteMany({ where: { OR: [{ recipient: BOARD_LIST }, { recipient: { contains: 'pending-cron' } }] } });
+    await restoreBoardSettings();
+});
+
+/** The Board digests written to the email outbox since `since`; the digest is sent through it, not the email mock. */
+const boardDigests = async (since: Date) =>
+    (await prisma.emailOutbox.findMany({ where: { templateKey: 'board.pendingDigest', recipient: BOARD_LIST, createdAt: { gte: since } } }))
+        .map((r) => ({ to: r.recipient, subject: r.subject, html: r.html, status: r.status }));
+
+/** Every email written to the outbox since `since`; the household warnings are sent through it. */
+const outboxSince = async (since: Date) =>
+    (await prisma.emailOutbox.findMany({ where: { createdAt: { gte: since } }, orderBy: { id: 'asc' } }))
+        .map((r) => ({ to: r.recipient, subject: r.subject, html: r.html, status: r.status, about: r.about }));
 
 describe('Cron Pending-Participants API Integration Tests', () => {
-    beforeEach(() => __clearSentEmails());
 
     describe('auth', () => {
         it('returns 401 when the Authorization header is missing', async () => {
@@ -86,7 +91,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
                 select: { id: true }
             });
             const leakedIds = leaked.map(u => u.id);
-            await prisma.programParticipant.deleteMany({ where: { personId: { in: leakedIds } } });
+            await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: leakedIds } } });
             await prisma.person.deleteMany({ where: { id: { in: leakedIds } } });
             await prisma.program.deleteMany({ where: { name: { contains: 'Pending Cron Test' } } });
 
@@ -104,7 +109,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             await mkParticipant('holdFailed'); // PENDING_HOLD_FAILED (req=true, held=null) -> also never swept
             await mkParticipant('denied'); // denied applicant -> the board's to settle, never this sweep's
 
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId, personId: ids.day1, status: 'PENDING', pendingSince: daysAgo(now, 1) },
                     { programId, personId: ids.day3, status: 'PENDING', pendingSince: daysAgo(now, 3) },
@@ -125,7 +130,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
         afterAll(async () => {
             const idList = Object.values(ids);
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.person.deleteMany({ where: { id: { in: idList } } });
             await prisma.program.deleteMany({ where: { id: programId } });
         });
@@ -166,7 +171,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
                 select: { id: true }
             });
             const leakedIds = leaked.map(u => u.id);
-            await prisma.programParticipant.deleteMany({ where: { personId: { in: leakedIds } } });
+            await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: leakedIds } } });
             await prisma.person.deleteMany({ where: { id: { in: leakedIds } } });
             await prisma.program.deleteMany({ where: { name: 'Pending Cron NoDigest Test Program' } });
 
@@ -182,25 +187,24 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
             // day-1 only: warned, but neither the "approaching" (day 3) nor
             // "overdue" (day 7+) digest tier.
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId, personId, status: 'PENDING', pendingSince: daysAgo(Date.now(), 1) }
             });
         });
 
         afterAll(async () => {
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.person.deleteMany({ where: { id: personId } });
             await prisma.program.deleteMany({ where: { id: programId } });
         });
 
         it('sends no leadership digest when nothing is at day-3/7+', async () => {
             process.env.CRON_SECRET = 'test-secret';
+            const since = new Date();
             const res = await GET(mkReq('Bearer test-secret'));
             expect(res.status).toBe(200);
 
-            const sent = __getSentEmails();
-            const digest = sent.filter((e) => e.subject.startsWith('Non-payment digest:') && e.to === BOARD_LIST);
-            expect(digest).toHaveLength(0);
+            expect(await boardDigests(since)).toHaveLength(0);
         });
     });
 
@@ -221,7 +225,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
                 select: { id: true }
             });
             const leakedIds = leaked.map(u => u.id);
-            await prisma.programParticipant.deleteMany({ where: { personId: { in: leakedIds } } });
+            await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: leakedIds } } });
             await prisma.person.deleteMany({ where: { id: { in: leakedIds } } });
             await prisma.program.deleteMany({ where: { name: 'Pending Cron Email Test Program' } });
 
@@ -275,7 +279,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             eids.board = board.id;
 
             const now = Date.now();
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId: emailProgramId, personId: eids.day6Child, status: 'PENDING', pendingSince: daysAgo(now, 6) },
                     { programId: emailProgramId, personId: eids.noEmailChild, status: 'PENDING', pendingSince: daysAgo(now, 3) },
@@ -286,7 +290,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
         afterAll(async () => {
             const idList = Object.values(eids);
-            await prisma.programParticipant.deleteMany({ where: { programId: emailProgramId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: emailProgramId } });
             await prisma.person.deleteMany({ where: { id: { in: idList } } });
             await prisma.program.deleteMany({ where: { id: emailProgramId } });
             await prisma.household.deleteMany({ where: { id: { in: [householdAId, householdBId, householdOverdueId, householdBoardId] } } });
@@ -294,10 +298,11 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
         it('sends real warning emails, once per rule, only for live rows, and never a removal email', async () => {
             process.env.CRON_SECRET = 'test-secret';
+            const since = new Date();
             const res = await GET(mkReq('Bearer test-secret'));
             expect(res.status).toBe(200);
 
-            const sent = __getSentEmails();
+            const sent = await outboxSince(since);
 
             // day-6 FINAL WARNING -> household lead AND the participant, both have email.
             const finalWarning = sent.filter((e) => e.subject === 'FINAL WARNING: 24 hours left to pay for Pending Cron Email Test Program');
@@ -307,6 +312,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             ]);
             expect(finalWarning[0].html).toContain('Pending Cron Email Test Program');
             expect(finalWarning[0].html).toContain('may be released by the board');
+            expect(finalWarning[0].about).toBe('Unpaid-place day-6 warning to the household of Day6 Child for Pending Cron Email Test Program');
 
             // day-3 reminder for the null-email child -> only the lead is resolved; no throw.
             const day3Warning = sent.filter((e) => e.subject === 'Please pay for Pending Cron Email Test Program within 4 days');
@@ -325,13 +331,15 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
         it('sends exactly one leadership digest to the board, covering the day-3 and day-8 people', async () => {
             process.env.CRON_SECRET = 'test-secret';
+            const since = new Date();
             const res = await GET(mkReq('Bearer test-secret'));
             expect(res.status).toBe(200);
 
-            const sent = __getSentEmails();
-            const digest = sent.filter((e) => e.subject.startsWith('Non-payment digest:') && e.to === BOARD_LIST);
+            const sent = await outboxSince(since);
+            const digest = await boardDigests(since);
             expect(digest).toHaveLength(1);
-            expect(digest[0].to).toBe(BOARD_LIST);
+            expect(digest[0]).toMatchObject({ to: BOARD_LIST, status: 'SENT' });
+            expect(digest[0].subject).toMatch(/^Non-payment digest:/);
             expect(sent.filter((e) => e.to === 'board-member-pending-cron-email-test@example.com')).toHaveLength(0);
             expect(digest[0].html).toContain('No Email Child — Pending Cron Email Test Program (day 3)');
             expect(digest[0].html).toContain('Overdue Person — Pending Cron Email Test Program (day 8)');
@@ -353,13 +361,13 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             const lead = await prisma.person.create({
                 data: { email: 'lead-pending-cron-ended-test@example.com', name: 'Ended Lead', householdId, isHouseholdLead: true }
             });
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId, personId: lead.id, status: 'PENDING', pendingSince: daysAgo(Date.now(), 6) }
             });
         });
 
         afterAll(async () => {
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.person.deleteMany({ where: { householdId } });
             await prisma.program.deleteMany({ where: { id: programId } });
             await prisma.household.deleteMany({ where: { id: householdId } });
@@ -367,10 +375,11 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
         it('sends the family no payment reminder', async () => {
             process.env.CRON_SECRET = 'test-secret';
+            const since = new Date();
             const res = await GET(mkReq('Bearer test-secret'));
             expect(res.status).toBe(200);
 
-            const sent = __getSentEmails();
+            const sent = await outboxSince(since);
             expect(sent.filter((e) => e.subject.includes('Pending Cron Ended Test Program'))).toHaveLength(0);
         });
     });

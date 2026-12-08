@@ -10,13 +10,15 @@
  */
 
 import { archiveApplication, closeHouseholdApplications, lockOpenApplications, unarchiveApplication } from '@/lib/membership/archive';
-import { setHouseholdStatus } from '@/lib/membership/householdStatus';
+import { HOUSEHOLD } from '@/lib/membership/householdStatus';
+import { apply } from '@/lib/lifecycle/machine';
 import { recordRefund } from '@/lib/membership/refund';
 import { findProcessByEnvelope, getOrCreateContractSigningUrl, markContractSigned, raiseDeniedClosedSignature } from '@/lib/membership/external';
 import { SYSTEM_ACTOR, personActor } from '@/lib/auditActor';
 import { normalizeAuditData } from '@/lib/auditPayload';
 import { createRequest, getEmbeddedSignUrl, getRequestStatus } from '@/lib/membership/contract/zohoClient';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/contract/zohoClient', () => ({
@@ -41,7 +43,7 @@ async function makePerson(role: string, data: { householdId?: number; isHousehol
 /** A household whose lead has an open signing request, closed by a board member from outside it. */
 async function closedApplication(data: Record<string, unknown> = {}) {
     const household = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const lead = await makePerson('lead', { householdId: household.id, isHouseholdLead: true });
     const requestId = `zoho-${crypto.randomUUID()}`;
     const process = await prisma.orgMembershipProcess.create({
@@ -63,7 +65,7 @@ async function closedApplication(data: Record<string, unknown> = {}) {
 /** Like closedApplication, but left open: the board's denial is what closes it. */
 async function openApplication(data: Record<string, unknown> = {}) {
     const household = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const lead = await makePerson('lead', { householdId: household.id, isHouseholdLead: true });
     const requestId = `zoho-${crypto.randomUUID()}`;
     const process = await prisma.orgMembershipProcess.create({
@@ -78,7 +80,7 @@ async function deny(membershipId: number, boardId: number) {
     const actor = personActor(boardId);
     await prisma.$transaction(async (tx) => {
         const open = await lockOpenApplications(tx, membershipId);
-        await setHouseholdStatus(tx, membershipId, { from: ['NONE'], to: 'DENIED', actor, reason: 'test deny' });
+        await apply(tx, HOUSEHOLD, membershipId, 'deny', { actor, reason: 'test deny' });
         await closeHouseholdApplications(tx, open, actor, 'deny');
     });
 }
@@ -86,7 +88,7 @@ async function deny(membershipId: number, boardId: number) {
 /** The board's deny, then its restore, which closes nothing. */
 async function denyThenRestore(membershipId: number, boardId: number) {
     await deny(membershipId, boardId);
-    await setHouseholdStatus(prisma, membershipId, { from: ['DENIED'], to: 'NONE', actor: personActor(boardId), reason: 'test restore' });
+    await apply(prisma, HOUSEHOLD, membershipId, 'restore', { actor: personActor(boardId), reason: 'test restore' });
 }
 
 const deniedActivity = (processId: number) => prisma.paymentException.count({ where: { kind: 'DENIED_HOUSEHOLD_ACTIVITY', processId } });
@@ -142,7 +144,8 @@ describe('a signature that lands while the application is closed', () => {
     });
 
     it('is recorded at reopen and advances the application, naming the signer and not the board member', async () => {
-        const { processId, requestId, leadId, boardId } = await closedApplication({ bgConsentAt: new Date() });
+        const { processId, requestId, leadId, boardId } = await closedApplication();
+        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: leadId, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } });
         expect(await findProcessByEnvelope(requestId)).toBeNull();
         mockGetRequestStatus.mockResolvedValue('completed');
 
@@ -291,7 +294,7 @@ describe('a signature that lands while the application is closed', () => {
             const refundClose = await prisma.auditLog.findFirst({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: processId }, orderBy: { id: 'desc' } });
             expect(normalizeAuditData(refundClose?.newData)).toMatchObject({ status: 'ARCHIVED', refundRecorded: true, closeReason: 'household denied' });
 
-            await setHouseholdStatus(prisma, membershipId, { from: ['DENIED'], to: 'NONE', actor: personActor(boardId), reason: 'test restore' });
+            await apply(prisma, HOUSEHOLD, membershipId, 'restore', { actor: personActor(boardId), reason: 'test restore' });
             mockGetRequestStatus.mockResolvedValue('completed');
             await expect(unarchiveApplication(processId, boardId)).resolves.toEqual({ status: 'PENDING_EXTERNAL_ACTION' });
 

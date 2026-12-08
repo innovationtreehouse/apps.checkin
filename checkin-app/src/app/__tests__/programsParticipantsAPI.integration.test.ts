@@ -8,6 +8,7 @@
 
 import { POST, DELETE } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteAndReleaseHold } from '@/lib/program/capacity';
 import { checkoutVariantId } from '@/lib/programs/variants';
 import { getServerSession } from 'next-auth/next';
@@ -50,7 +51,7 @@ describe('Program Participants API Integration Tests', () => {
         });
         const existingUserIds = existingUsers.map(u => u.id);
 
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { personId: { in: existingUserIds } }
         });
 
@@ -227,7 +228,7 @@ describe('Program Participants API Integration Tests', () => {
 
         // Treehouse Member (household carries the ACTIVE OrgMembership) + the
         // members-only program they are the only eligible enroller for.
-        const memberHousehold = await prisma.household.create({
+        const memberHousehold = await fixtureClient.household.create({
             data: { name: "Test HH", orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT }
         });
         memberHouseholdId = memberHousehold.id;
@@ -253,7 +254,7 @@ describe('Program Participants API Integration Tests', () => {
         const validProgramIds = [standardProgramId, freeProgramId, fullProgramId, exactAgeProgramId, memberOnlyProgramId].filter(id => id !== undefined);
 
         if (existingUserIds.length > 0) {
-            await prisma.programParticipant.deleteMany({
+            await fixtureClient.programParticipant.deleteMany({
                 where: { personId: { in: existingUserIds } }
             });
         }
@@ -287,7 +288,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: commonId })
+                 body: JSON.stringify({ personId: commonId })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(res.status).toBe(401);
@@ -298,7 +299,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: otherId }) // common trying to enroll other
+                 body: JSON.stringify({ personId: otherId }) // common trying to enroll other
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(res.status).toBe(403);
@@ -312,7 +313,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: commonId }) // self-enrollment
+                 body: JSON.stringify({ personId: commonId }) // self-enrollment
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -334,7 +335,7 @@ describe('Program Participants API Integration Tests', () => {
             };
             const enrol = (programId: number) => POST(new Request(`http://localhost:4000/api/programs/${programId}/participants`, {
                 method: 'POST',
-                body: JSON.stringify({ participantId: commonId }),
+                body: JSON.stringify({ personId: commonId }),
             }) as unknown as import("next/server").NextRequest, createParams(programId) as unknown as never);
 
             beforeEach(async () => {
@@ -345,7 +346,7 @@ describe('Program Participants API Integration Tests', () => {
                 await prisma.boardSettings.update({ where: { id: 1 }, data: { programStoreClosedAt: null } });
             });
             afterAll(async () => {
-                await prisma.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
                 await prisma.program.deleteMany({ where: { id: { in: programIds } } });
             });
 
@@ -371,7 +372,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: commonId }) // self-enrollment
+                 body: JSON.stringify({ personId: commonId }) // self-enrollment
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -387,7 +388,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${fullProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: commonId })
+                 body: JSON.stringify({ personId: commonId })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(fullProgramId) as unknown as never);
              expect(res.status).toBe(400); // 400 Bad Request
@@ -402,7 +403,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${exactAgeProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: otherId })
+                 body: JSON.stringify({ personId: otherId })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(exactAgeProgramId) as unknown as never);
              expect(res.status).toBe(400);
@@ -417,7 +418,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${exactAgeProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: otherId, override: true }) // ignoring age rules
+                 body: JSON.stringify({ personId: otherId, override: true }) // ignoring age rules
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(exactAgeProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -440,7 +441,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${fullProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: commonId, override: true })
+                 body: JSON.stringify({ personId: commonId, override: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(fullProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -462,7 +463,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${fullProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: adminId, override: true })
+                 body: JSON.stringify({ personId: adminId, override: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(fullProgramId) as unknown as never);
              expect(res.status).toBe(400);
@@ -484,7 +485,7 @@ describe('Program Participants API Integration Tests', () => {
              // depId is 25 — outside the exact-age program's [18, 21] band.
              const req = new Request(`http://localhost:4000/api/programs/${exactAgeProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: depId, override: true })
+                 body: JSON.stringify({ personId: depId, override: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(exactAgeProgramId) as unknown as never);
              expect(res.status).toBe(400);
@@ -508,7 +509,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: depId }) // no override
+                 body: JSON.stringify({ personId: depId }) // no override
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -527,7 +528,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: dep2Id, override: true })
+                 body: JSON.stringify({ personId: dep2Id, override: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -544,7 +545,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const compReq = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: otherId, basis: 'COMP' }) // not in board's household
+                 body: JSON.stringify({ personId: otherId, basis: 'COMP' }) // not in board's household
              });
              const compRes = await POST(compReq as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(compRes.status).toBe(200);
@@ -571,7 +572,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'POST',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: otherId, basis: 'COMP' }),
+                        body: JSON.stringify({ personId: otherId, basis: 'COMP' }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -590,7 +591,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -617,7 +618,7 @@ describe('Program Participants API Integration Tests', () => {
                 const res = await POST(
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'POST',
-                        body: JSON.stringify({ participantId: otherId, basis: 'COMP' }),
+                        body: JSON.stringify({ personId: otherId, basis: 'COMP' }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -637,7 +638,7 @@ describe('Program Participants API Integration Tests', () => {
                 const del = await DELETE(
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
-                        body: JSON.stringify({ participantId: otherId, reason: 'Comp withdrawn' }),
+                        body: JSON.stringify({ personId: otherId, reason: 'Comp withdrawn' }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -647,7 +648,7 @@ describe('Program Participants API Integration Tests', () => {
                 process.env.CHECKIN_ENV = prevCheckinEnv;
                 if (prevDomain === undefined) delete process.env.SHOPIFY_STORE_DOMAIN;
                 else process.env.SHOPIFY_STORE_DOMAIN = prevDomain;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -659,7 +660,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${memberOnlyProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: commonId })
+                 body: JSON.stringify({ personId: commonId })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(memberOnlyProgramId) as unknown as never);
              expect(res.status).toBe(400);
@@ -679,7 +680,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${memberOnlyProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: memberId })
+                 body: JSON.stringify({ personId: memberId })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(memberOnlyProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -693,7 +694,7 @@ describe('Program Participants API Integration Tests', () => {
         // program to — a household whose membership fee is paid and whose background check
         // is still with the board sees this program, so it must be able to enroll.
         it('should allow a household that has paid but is awaiting background clearance', async () => {
-             const paidPending = await prisma.person.create({
+             const paidPending = await fixtureClient.person.create({
                  data: {
                      email: 'paid-pending-partic-api-test@example.com',
                      name: 'Paid Pending',
@@ -720,7 +721,7 @@ describe('Program Participants API Integration Tests', () => {
 
                  const req = new Request(`http://localhost:4000/api/programs/${memberOnlyProgramId}/participants`, {
                      method: 'POST',
-                     body: JSON.stringify({ participantId: paidPending.id })
+                     body: JSON.stringify({ personId: paidPending.id })
                  });
                  const res = await POST(req as unknown as import("next/server").NextRequest, createParams(memberOnlyProgramId) as unknown as never);
                  expect(res.status).toBe(200);
@@ -728,7 +729,7 @@ describe('Program Participants API Integration Tests', () => {
                  const data = await res.json();
                  expect(data.success).toBe(true);
              } finally {
-                 await prisma.programParticipant.deleteMany({ where: { personId: paidPending.id } });
+                 await fixtureClient.programParticipant.deleteMany({ where: { personId: paidPending.id } });
                  await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: paidPending.householdId } } });
                  await prisma.orgMembership.deleteMany({ where: { householdId: paidPending.householdId } });
                  await prisma.person.delete({ where: { id: paidPending.id } });
@@ -742,7 +743,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${memberOnlyProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: otherId, override: true })
+                 body: JSON.stringify({ personId: otherId, override: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(memberOnlyProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -759,7 +760,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: otherId })
+                 body: JSON.stringify({ personId: otherId })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
              expect(res.status).toBe(403);
@@ -786,7 +787,7 @@ describe('Program Participants API Integration Tests', () => {
                  const res = await POST(
                      new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                          method: 'POST',
-                         body: JSON.stringify({ participantId: noAge.id })
+                         body: JSON.stringify({ personId: noAge.id })
                      }) as unknown as import("next/server").NextRequest,
                      createParams(freeProgramId) as unknown as never,
                  );
@@ -794,7 +795,7 @@ describe('Program Participants API Integration Tests', () => {
                  // Not the lead-required message: the remedy is to establish an age.
                  expect((await res.json()).error).toMatch(/date of birth|over 25/i);
              } finally {
-                 await prisma.programParticipant.deleteMany({ where: { personId: noAge.id } });
+                 await fixtureClient.programParticipant.deleteMany({ where: { personId: noAge.id } });
                  await prisma.person.deleteMany({ where: { id: { in: [noAge.id, noAgeLead.id] } } });
                  await prisma.household.deleteMany({ where: { householdMembers: { none: {} }, name: "Test HH" } });
              }
@@ -808,7 +809,7 @@ describe('Program Participants API Integration Tests', () => {
              const res = await POST(
                  new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                      method: 'POST',
-                     body: JSON.stringify({ participantId: youthDepId })
+                     body: JSON.stringify({ personId: youthDepId })
                  }) as unknown as import("next/server").NextRequest,
                  createParams(freeProgramId) as unknown as never,
              );
@@ -822,7 +823,7 @@ describe('Program Participants API Integration Tests', () => {
              const res = await POST(
                  new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                      method: 'POST',
-                     body: JSON.stringify({ participantId: commonId })
+                     body: JSON.stringify({ personId: commonId })
                  }) as unknown as import("next/server").NextRequest,
                  createParams(freeProgramId) as unknown as never,
              );
@@ -836,7 +837,7 @@ describe('Program Participants API Integration Tests', () => {
              const res = await POST(
                  new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                      method: 'POST',
-                     body: JSON.stringify({ participantId: dep2Id })
+                     body: JSON.stringify({ personId: dep2Id })
                  }) as unknown as import("next/server").NextRequest,
                  createParams(freeProgramId) as unknown as never,
              );
@@ -850,7 +851,7 @@ describe('Program Participants API Integration Tests', () => {
              const enroll = () => POST(
                  new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                      method: 'POST',
-                     body: JSON.stringify({ participantId: leadId }) // self-enroll into free program
+                     body: JSON.stringify({ personId: leadId }) // self-enroll into free program
                  }) as unknown as import("next/server").NextRequest,
                  createParams(freeProgramId) as unknown as never
              );
@@ -872,7 +873,7 @@ describe('Program Participants API Integration Tests', () => {
         });
 
         it('lets a family with a PENDING claim back to checkout (409) even once the program is full and closed', async () => {
-             const program = await prisma.program.create({
+             const program = await fixtureClient.program.create({
                  data: {
                      appliesToYear: 2026,
                      startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Pending Claim Partic API Test',
@@ -886,7 +887,7 @@ describe('Program Participants API Integration Tests', () => {
                  const res = await POST(
                      new Request(`http://localhost:4000/api/programs/${program.id}/participants`, {
                          method: 'POST',
-                         body: JSON.stringify({ participantId: commonId })
+                         body: JSON.stringify({ personId: commonId })
                      }) as unknown as import("next/server").NextRequest,
                      createParams(program.id) as unknown as never
                  );
@@ -894,13 +895,13 @@ describe('Program Participants API Integration Tests', () => {
                  expect((await res.json()).error).toMatch(/already enrolled/i);
                  expect(await prisma.programParticipant.count({ where: { programId: program.id } })).toBe(1);
              } finally {
-                 await prisma.programParticipant.deleteMany({ where: { programId: program.id } });
+                 await fixtureClient.programParticipant.deleteMany({ where: { programId: program.id } });
                  await prisma.program.delete({ where: { id: program.id } });
              }
         });
 
         it('refuses a PENDING claim on an ended program with a 400, so no checkout opens', async () => {
-             const program = await prisma.program.create({
+             const program = await fixtureClient.program.create({
                  data: {
                      appliesToYear: 2026,
                      startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Ended Pending Claim Partic API Test',
@@ -914,7 +915,7 @@ describe('Program Participants API Integration Tests', () => {
                  const res = await POST(
                      new Request(`http://localhost:4000/api/programs/${program.id}/participants`, {
                          method: 'POST',
-                         body: JSON.stringify({ participantId: commonId })
+                         body: JSON.stringify({ personId: commonId })
                      }) as unknown as import("next/server").NextRequest,
                      createParams(program.id) as unknown as never
                  );
@@ -922,7 +923,7 @@ describe('Program Participants API Integration Tests', () => {
                  expect((await res.json()).error).toMatch(/program has ended/i);
                  expect(await prisma.programParticipant.count({ where: { programId: program.id } })).toBe(1);
              } finally {
-                 await prisma.programParticipant.deleteMany({ where: { programId: program.id } });
+                 await fixtureClient.programParticipant.deleteMany({ where: { programId: program.id } });
                  await prisma.program.delete({ where: { id: program.id } });
              }
         });
@@ -934,7 +935,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: commonId })
+                 body: JSON.stringify({ personId: commonId })
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(res.status).toBe(401);
@@ -945,7 +946,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${exactAgeProgramId}/participants`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: otherId })
+                 body: JSON.stringify({ personId: otherId })
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest, createParams(exactAgeProgramId) as unknown as never);
              expect(res.status).toBe(403);
@@ -959,7 +960,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${standardProgramId}/participants`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: commonId }) // assigned lead removing common from standardProgram
+                 body: JSON.stringify({ personId: commonId }) // assigned lead removing common from standardProgram
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest, createParams(standardProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -984,7 +985,7 @@ describe('Program Participants API Integration Tests', () => {
                 return DELETE(
                     new Request(`http://localhost:4000/api/programs/${ledProgramId}/participants`, {
                         method: 'DELETE',
-                        body: JSON.stringify({ participantId: personId, reason }),
+                        body: JSON.stringify({ personId: personId, reason }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(ledProgramId) as unknown as never,
                 );
@@ -999,12 +1000,12 @@ describe('Program Participants API Integration Tests', () => {
                     data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Own HH Partic API Test', phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), leadMentorId: boardNonLeadId, orgMemberPriceCents: 1000, nonOrgMemberPriceCents: 1500, shopifyVariantId: 'dev-mock-variant-own-hh-partic' },
                 });
                 ledProgramId = program.id;
-                await prisma.programParticipant.createMany({
+                await fixtureClient.programParticipant.createMany({
                     data: [depId, commonId].map(personId => ({ programId: ledProgramId, personId, status: 'ACTIVE' as const })),
                 });
             });
             afterEach(async () => {
-                await prisma.programParticipant.deleteMany({ where: { programId: ledProgramId } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: ledProgramId } });
                 await prisma.program.delete({ where: { id: ledProgramId } });
             });
 
@@ -1069,7 +1070,7 @@ describe('Program Participants API Integration Tests', () => {
             });
 
             it("still lets the program leader and a sysadmin remove an unpaid place without a reason", async () => {
-                await prisma.programParticipant.update({
+                await fixtureClient.programParticipant.update({
                     where: { programId_personId: { programId: ledProgramId, personId: commonId } },
                     data: { status: 'PENDING' },
                 });
@@ -1077,14 +1078,14 @@ describe('Program Participants API Integration Tests', () => {
                 expect(res.status).toBe(200);
                 expect(await placeOf(commonId)).toBeNull();
 
-                await prisma.programParticipant.create({ data: { programId: ledProgramId, personId: commonId, status: 'PENDING' } });
+                await fixtureClient.programParticipant.create({ data: { programId: ledProgramId, personId: commonId, status: 'PENDING' } });
                 const res2 = await removeAs({ id: adminId, isSysadmin: true }, commonId);
                 expect(res2.status).toBe(200);
                 expect(await placeOf(commonId)).toBeNull();
             });
 
             it("lets the program leader and a board member remove their own household's unpaid place", async () => {
-                await prisma.programParticipant.update({
+                await fixtureClient.programParticipant.update({
                     where: { programId_personId: { programId: ledProgramId, personId: depId } },
                     data: { status: 'PENDING' },
                 });
@@ -1092,7 +1093,7 @@ describe('Program Participants API Integration Tests', () => {
                 expect(res.status).toBe(200);
                 expect(await placeOf(depId)).toBeNull();
 
-                await prisma.programParticipant.create({ data: { programId: ledProgramId, personId: depId, status: 'PENDING' } });
+                await fixtureClient.programParticipant.create({ data: { programId: ledProgramId, personId: depId, status: 'PENDING' } });
                 await prisma.person.update({ where: { id: boardId }, data: { isBoardMember: true } });
                 try {
                     const res2 = await removeAs({ id: boardId, isBoardMember: true }, depId);
@@ -1112,7 +1113,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${fullProgramId}/participants`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: otherId })
+                 body: JSON.stringify({ personId: otherId })
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest, createParams(fullProgramId) as unknown as never);
              expect(res.status).toBe(403);
@@ -1128,7 +1129,7 @@ describe('Program Participants API Integration Tests', () => {
         it('should allow an adult to drop out of their own program', async () => {
              // An earlier POST test may already have seated them; make the fixture
              // independent of test order.
-             await prisma.programParticipant.upsert({
+             await fixtureClient.programParticipant.upsert({
                  where: { programId_personId: { programId: freeProgramId, personId: commonId } },
                  create: { programId: freeProgramId, personId: commonId, status: 'ACTIVE' },
                  update: { status: 'ACTIVE' },
@@ -1137,7 +1138,7 @@ describe('Program Participants API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: commonId }) // self-removal
+                 body: JSON.stringify({ personId: commonId }) // self-removal
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -1158,7 +1159,7 @@ describe('Program Participants API Integration Tests', () => {
              // commonId already withdrew from freeProgram in the test above; a second exit must stay 200.
              const req = new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: commonId })
+                 body: JSON.stringify({ personId: commonId })
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -1167,7 +1168,7 @@ describe('Program Participants API Integration Tests', () => {
         });
 
         it('removes an active place outright when staff choose remove, and rejects an unknown mode', async () => {
-             await prisma.programParticipant.upsert({
+             await fixtureClient.programParticipant.upsert({
                  where: { programId_personId: { programId: freeProgramId, personId: otherId } },
                  create: { programId: freeProgramId, personId: otherId, status: 'ACTIVE' },
                  update: { status: 'ACTIVE', endedAt: null },
@@ -1175,7 +1176,7 @@ describe('Program Participants API Integration Tests', () => {
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
              const del = (mode: string) => DELETE(new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: otherId, mode }),
+                 body: JSON.stringify({ personId: otherId, mode }),
              }) as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
 
              expect((await del('erase')).status).toBe(400);
@@ -1186,7 +1187,7 @@ describe('Program Participants API Integration Tests', () => {
         });
 
         it('returns 409 and keeps the place when it is paid between the read and an explicit remove', async () => {
-             await prisma.programParticipant.upsert({
+             await fixtureClient.programParticipant.upsert({
                  where: { programId_personId: { programId: freeProgramId, personId: otherId } },
                  create: { programId: freeProgramId, personId: otherId, status: 'ACTIVE', shopifyOrderId: '9900777' },
                  update: { status: 'ACTIVE', shopifyOrderId: '9900777', endedAt: null },
@@ -1199,7 +1200,7 @@ describe('Program Participants API Integration Tests', () => {
              try {
                  const res = await DELETE(new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                      method: 'DELETE',
-                     body: JSON.stringify({ participantId: otherId, mode: 'remove', reason: 'Never attended' }),
+                     body: JSON.stringify({ personId: otherId, mode: 'remove', reason: 'Never attended' }),
                  }) as unknown as import("next/server").NextRequest, createParams(freeProgramId) as unknown as never);
                  expect(res.status).toBe(409);
              } finally {
@@ -1209,7 +1210,7 @@ describe('Program Participants API Integration Tests', () => {
                  where: { programId_personId: { programId: freeProgramId, personId: otherId } },
              });
              expect(row?.status).toBe('ACTIVE');
-             await prisma.programParticipant.delete({ where: { programId_personId: { programId: freeProgramId, personId: otherId } } });
+             await fixtureClient.programParticipant.delete({ where: { programId_personId: { programId: freeProgramId, personId: otherId } } });
         });
 
         // Paid while priced, then the Board zeroed the price.
@@ -1218,7 +1219,7 @@ describe('Program Participants API Integration Tests', () => {
             ['an approved scholarship', { wasOrgMemberAtApproval: false }],
             ['an outside payment', { enrollmentBasis: 'OUTSIDE_PAYMENT' as const }],
         ])('refuses self-withdrawal of a place paid by %s even when the program is free now', async (_label, paid) => {
-             await prisma.programParticipant.upsert({
+             await fixtureClient.programParticipant.upsert({
                  where: { programId_personId: { programId: freeProgramId, personId: commonId } },
                  create: { programId: freeProgramId, personId: commonId, status: 'ACTIVE', ...paid },
                  update: { status: 'ACTIVE', shopifyOrderId: null, wasOrgMemberAtApproval: null, enrollmentBasis: null, endedAt: null, ...paid },
@@ -1228,7 +1229,7 @@ describe('Program Participants API Integration Tests', () => {
                  const res = await DELETE(
                      new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                          method: 'DELETE',
-                         body: JSON.stringify({ participantId: commonId }),
+                         body: JSON.stringify({ personId: commonId }),
                      }) as unknown as import("next/server").NextRequest,
                      createParams(freeProgramId) as unknown as never,
                  );
@@ -1237,13 +1238,13 @@ describe('Program Participants API Integration Tests', () => {
                      where: { programId_personId: { programId: freeProgramId, personId: commonId } },
                  }))?.status).toBe('ACTIVE');
              } finally {
-                 await prisma.programParticipant.deleteMany({ where: { programId: freeProgramId, personId: commonId } });
+                 await fixtureClient.programParticipant.deleteMany({ where: { programId: freeProgramId, personId: commonId } });
              }
         });
 
         it('refuses the leader and a non-Board sysadmin removing an order-paid place on a now-free program', async () => {
              // Paid while priced (order on the place), then the Board zeroed the price.
-             await prisma.programParticipant.upsert({
+             await fixtureClient.programParticipant.upsert({
                  where: { programId_personId: { programId: freeProgramId, personId: commonId } },
                  create: { programId: freeProgramId, personId: commonId, status: 'ACTIVE', shopifyOrderId: '9900124' },
                  update: { status: 'ACTIVE', shopifyOrderId: '9900124', endedAt: null },
@@ -1253,7 +1254,7 @@ describe('Program Participants API Integration Tests', () => {
                  return DELETE(
                      new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                          method: 'DELETE',
-                         body: JSON.stringify({ participantId: commonId, reason: 'Family request' }),
+                         body: JSON.stringify({ personId: commonId, reason: 'Family request' }),
                      }) as unknown as import("next/server").NextRequest,
                      createParams(freeProgramId) as unknown as never,
                  );
@@ -1269,7 +1270,7 @@ describe('Program Participants API Integration Tests', () => {
                  });
                  expect(row?.status).toBe('ACTIVE');
              } finally {
-                 await prisma.programParticipant.deleteMany({ where: { programId: freeProgramId, personId: commonId } });
+                 await fixtureClient.programParticipant.deleteMany({ where: { programId: freeProgramId, personId: commonId } });
              }
         });
 
@@ -1285,7 +1286,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Withdraw Shopify Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-withdraw-partic' },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: {
                         programId: shopifyProgram.id,
                         personId: commonId,
@@ -1304,7 +1305,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1330,7 +1331,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1340,7 +1341,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1358,7 +1359,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Notice Shopify Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 5, shopifyVariantId: 'dev-mock-variant-notice-partic' },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'ACTIVE' },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } }); // staff removal
@@ -1367,7 +1368,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1385,7 +1386,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1398,7 +1399,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2099-12-31'), name: 'Notice Sale Ended Partic API Test', enrollmentStatus: 'CLOSED', maxParticipants: 5, shopifyVariantId: 'dev-mock-variant-notice-ended', saleEndedAt: new Date() },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'ACTIVE' },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
@@ -1407,7 +1408,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1418,7 +1419,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1428,7 +1429,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2099-12-31'), name: 'Notice Over Capacity Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 5, shopifyVariantId: 'dev-mock-variant-notice-over', shopifyStockCarry: -2 },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'ACTIVE' },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
@@ -1437,14 +1438,14 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
                 expect(res.status).toBe(200);
                 expect((await res.json()).notice).toBeUndefined();
             } finally {
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1469,7 +1470,7 @@ describe('Program Participants API Integration Tests', () => {
                 },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'ACTIVE', shopifyOrderId, seatTakenWithoutSaleAt },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardRemoverId, isBoardMember: true } });
@@ -1478,7 +1479,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId, reason: 'Board decision' }),
+                        body: JSON.stringify({ personId: commonId, reason: 'Board decision' }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1491,7 +1492,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1507,7 +1508,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Notice Lead Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 5, shopifyVariantId: 'dev-mock-variant-notice-lead', leadMentorId: leadId },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'ACTIVE' },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } }); // lead-mentor removal
@@ -1516,7 +1517,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1533,7 +1534,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1549,7 +1550,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Notice Self Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 5, shopifyVariantId: 'dev-mock-variant-notice-self' },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'ACTIVE' },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } }); // self-removal
@@ -1558,7 +1559,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1575,7 +1576,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1587,7 +1588,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Notice Pending Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 5, shopifyVariantId: 'dev-mock-variant-notice-pending' },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'PENDING' },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } }); // self-removal
@@ -1595,7 +1596,7 @@ describe('Program Participants API Integration Tests', () => {
                 const res = await DELETE(
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1603,7 +1604,7 @@ describe('Program Participants API Integration Tests', () => {
                 const data = await res.json();
                 expect(data.notice).toBeUndefined();
             } finally {
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1618,7 +1619,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Notice Uncapped Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: null, shopifyVariantId: 'dev-mock-variant-notice-uncapped' },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: uncappedProgram.id, personId: commonId, status: 'ACTIVE' },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } }); // self-removal
@@ -1627,7 +1628,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${uncappedProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(uncappedProgram.id) as unknown as never,
                 );
@@ -1638,7 +1639,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: uncappedProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: uncappedProgram.id } });
                 await prisma.program.delete({ where: { id: uncappedProgram.id } });
             }
         });
@@ -1647,7 +1648,7 @@ describe('Program Participants API Integration Tests', () => {
             ['PENDING', 200],
             ['ACTIVE', 403],
         ] as const)('lets a household lead withdraw their own %s child only while unpaid (%i)', async (status, expected) => {
-            await prisma.programParticipant.upsert({
+            await fixtureClient.programParticipant.upsert({
                 where: { programId_personId: { programId: freeProgramId, personId: youthDepId } },
                 create: { programId: freeProgramId, personId: youthDepId, status },
                 update: { status },
@@ -1658,7 +1659,7 @@ describe('Program Participants API Integration Tests', () => {
             const res = await DELETE(
                 new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
                     method: 'DELETE',
-                    body: JSON.stringify({ participantId: youthDepId }),
+                    body: JSON.stringify({ personId: youthDepId }),
                 }) as unknown as import("next/server").NextRequest,
                 createParams(freeProgramId) as unknown as never,
             );
@@ -1669,7 +1670,7 @@ describe('Program Participants API Integration Tests', () => {
             if (expected === 403) {
                 expect((await res.json()).error).toMatch(/ask the board/i);
                 expect(row).not.toBeNull();
-                await prisma.programParticipant.delete({ where: { programId_personId: { programId: freeProgramId, personId: youthDepId } } });
+                await fixtureClient.programParticipant.delete({ where: { programId_personId: { programId: freeProgramId, personId: youthDepId } } });
             } else {
                 expect(row).toBeNull();
             }
@@ -1683,13 +1684,13 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Self Withdraw Priced ${status} Partic API Test`, enrollmentStatus: 'OPEN', nonOrgMemberPriceCents: 5000 },
             });
             try {
-                await prisma.programParticipant.create({ data: { programId: priced.id, personId: commonId, status } });
+                await fixtureClient.programParticipant.create({ data: { programId: priced.id, personId: commonId, status } });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } }); // self-removal
 
                 const res = await DELETE(
                     new Request(`http://localhost:4000/api/programs/${priced.id}/participants`, {
                         method: 'DELETE',
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(priced.id) as unknown as never,
                 );
@@ -1704,7 +1705,7 @@ describe('Program Participants API Integration Tests', () => {
                     expect(row).toBeNull();
                 }
             } finally {
-                await prisma.programParticipant.deleteMany({ where: { programId: priced.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: priced.id } });
                 await prisma.program.delete({ where: { id: priced.id } });
             }
         });
@@ -1712,7 +1713,7 @@ describe('Program Participants API Integration Tests', () => {
         // The lead path's paid check lives in the delete itself, so a row that
         // turned ACTIVE after any earlier read is still refused, never deleted.
         it('refuses the unpaid-only delete once the row is ACTIVE, keeping the row', async () => {
-            await prisma.programParticipant.upsert({
+            await fixtureClient.programParticipant.upsert({
                 where: { programId_personId: { programId: freeProgramId, personId: youthDepId } },
                 create: { programId: freeProgramId, personId: youthDepId, status: 'ACTIVE' },
                 update: { status: 'ACTIVE' },
@@ -1725,7 +1726,7 @@ describe('Program Participants API Integration Tests', () => {
                 });
                 expect(row?.status).toBe('ACTIVE');
             } finally {
-                await prisma.programParticipant.deleteMany({ where: { programId: freeProgramId, personId: youthDepId } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: freeProgramId, personId: youthDepId } });
             }
         });
 
@@ -1735,7 +1736,7 @@ describe('Program Participants API Integration Tests', () => {
             const res = await DELETE(
                 new Request(`http://localhost:4000/api/programs/${fullProgramId}/participants`, {
                     method: 'DELETE',
-                    body: JSON.stringify({ participantId: otherId }),
+                    body: JSON.stringify({ personId: otherId }),
                 }) as unknown as import("next/server").NextRequest,
                 createParams(fullProgramId) as unknown as never,
             );
@@ -1756,7 +1757,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Held Lead Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-held-lead', leadMentorId: leadId },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'PENDING', inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date() },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } });
@@ -1765,7 +1766,7 @@ describe('Program Participants API Integration Tests', () => {
                     new Request(`http://localhost:4000/api/programs/${shopifyProgram.id}/participants`, {
                         method: 'DELETE',
                         headers: { cookie: 'session=test' },
-                        body: JSON.stringify({ participantId: commonId }),
+                        body: JSON.stringify({ personId: commonId }),
                     }) as unknown as import("next/server").NextRequest,
                     createParams(shopifyProgram.id) as unknown as never,
                 );
@@ -1776,7 +1777,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });

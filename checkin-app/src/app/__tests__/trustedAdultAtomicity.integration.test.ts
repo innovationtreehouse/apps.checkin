@@ -27,6 +27,14 @@ jest.mock('@/lib/email', () => ({
     sendEmail: (...a: unknown[]) => sendEmail(...a),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
 }));
+// An outbox send reaches the same mock as a direct send: recipient, subject and html. Like the
+// real transport it never rejects: a false or a rejection answers failed.
+jest.mock('@/lib/emailTransport', () => ({
+    deliverEmail: async (to: string, subject: string, html: string) => {
+        const sent = await Promise.resolve(sendEmail(to, subject, html)).catch(() => false);
+        return sent ? { outcome: 'sent', messageId: null } : { outcome: 'failed', reason: 'mock send failed' };
+    },
+}));
 
 const TAG = 'trustedadult-atomicity-test';
 
@@ -182,7 +190,7 @@ describe('Trusted Adults — mutation + audit are atomic', () => {
         const auditBefore = await prisma.auditLog.count();
 
         const spy = breakAuditInTransaction();
-        await expect(runExpirySweep(new Date())).rejects.toThrow('forced audit failure');
+        expect(await runExpirySweep(new Date())).toMatchObject({ expired: 0, failed: 1 });
         spy.mockRestore();
 
         const after = await prisma.trustedAdultReview.findUnique({ where: { id: reviewId } });
