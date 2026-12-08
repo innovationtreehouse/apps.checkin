@@ -7,6 +7,7 @@ import { processVisitCheckout } from '@/lib/attendanceTransitions';
 import { runPersonAgreementSweep } from '@/lib/membership/personAgreementTriggers';
 import { sendProblemsDigest } from '@/lib/problems';
 import { checkAgreementFiles } from '@/lib/membership/agreementFileCheck';
+import { processPostEventEmails } from '@/lib/postEventEmails';
 import { inRun, newRun } from '@/lib/finishRun';
 import {
     releaseExpiredReservations,
@@ -29,7 +30,7 @@ jest.mock('@/lib/attendance/nightlyClose', () => ({ duringNightlyRun: (run: () =
 jest.mock('@/lib/attendance/close', () => ({ executePendingCloses: jest.fn(), logCloseDepartures: jest.fn() }));
 jest.mock('@/lib/attendanceTransitions', () => ({ processVisitCheckout: jest.fn() }));
 jest.mock('@/lib/specTrace', () => ({ traceOnCommit: (run: () => unknown) => run() }));
-jest.mock('@/lib/postEventEmails', () => ({ processPostEventEmails: jest.fn().mockResolvedValue({}) }));
+jest.mock('@/lib/postEventEmails', () => ({ processPostEventEmails: jest.fn().mockResolvedValue({ processedEvents: 0, emailsSent: 0, failed: 0 }) }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({ runPersonAgreementSweep: jest.fn() }));
 jest.mock('@/lib/problems', () => ({ sendProblemsDigest: jest.fn() }));
 jest.mock('@/lib/membership/agreementFileCheck', () => ({ checkAgreementFiles: jest.fn().mockResolvedValue({ checked: 0, failures: 0 }) }));
@@ -103,6 +104,16 @@ describe('nightly cron failures', () => {
 
         expect(await res.json()).toMatchObject({ failed: 1, agreementFiles: null });
         expect(sendProblemsDigest).toHaveBeenCalledTimes(1);
+    });
+
+    it('counts a failed post-event send', async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(processPostEventEmails).mockResolvedValueOnce({ processedEvents: 1, emailsSent: 2, failed: 1 });
+
+        const res = await GET(new Request('http://localhost/api/cron/nightly'));
+
+        expect(await res.json()).toMatchObject({ failed: 1, postEvents: { failed: 1 } });
     });
 
     it('sends the reservation summary before the release, and a step that throws leaves the rest to run', async () => {
