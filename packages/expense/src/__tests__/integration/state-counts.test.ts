@@ -23,4 +23,12 @@ describeDb("expenseStateCounts", () => {
     expect(countOf(states, "qb_error")).toBe(1);
     expect(countOf(states, "qb_complete")).toBe(0);
   });
+
+  it("counts a qb_pending expense the outbox holds as Awaiting sign-off, not Ready to post", async () => {
+    await seedExpense({ state: "qb_pending" });
+    await seedExpense({ state: "qb_pending", needsReimbursement: true });
+    const states = await expenseStateCounts();
+    expect(countOf(states, "awaiting_signoff")).toBe(1);
+    expect(countOf(states, "qb_pending")).toBe(1);
+  });
 });
