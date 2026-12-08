@@ -114,7 +114,7 @@ defineRoute({ endpoint: 'POST /api/receipts/mail-items/catch-up', authorize: 'fi
 // people: FINANCE only. The answer is the outcome, never the email, its key or headers.
 defineRoute({ endpoint: 'POST /api/receipts/mail-messages/[id]/replay', authorize: 'finance', envelope: null, returns: ['ReceiptMailReplay'], orderedView: FINANCE_VIEW });
 // The captured emails a replay can act on, for the mail page: FINANCE only. Each
-// row is its id, times and whether its copy expired, never the key or the error.
+// row is its id, times, whether its copy expired and its processing error, never the storage key.
 defineRoute({ endpoint: 'GET /api/receipts/mail-messages', authorize: 'finance', envelope: null, returns: ['ReceiptMailMessageView'], orderedView: FINANCE_VIEW });
 
 // Mail aliases: the extra addresses a person's
