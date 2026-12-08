@@ -7,7 +7,7 @@ import { apiError } from "@/lib/api-response";
 import { isComponentHttpError, parseId } from "@checkin/component-kit";
 import { isKnownAdult } from "@/lib/programAge";
 import { changeProgramStockWith, StockNotRecordedError } from "@/lib/shopify/stock";
-import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
+import { requestPaymentPlanWithHold, requestPaymentPlanWithoutHold, retryPaymentPlanWithoutHold } from "@/lib/programs/enrollmentCommands";
 import { ScholarshipRequestKind } from "@/generated/prisma/client";
 import { scholarshipRequestKindLabel } from "@/lib/scholarshipRequestKind";
 import { resolveScholarshipRecipients, enqueueReviewTeam, enqueueScholarshipAck, type ScholarshipRecipient } from "@/lib/scholarshipEmails";
@@ -145,20 +145,14 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // double-submit notifies once: the loser sees the flag already set and matches 0.
         // The flip, the hold stamp and the -1 commit in one transaction: a finance approval
         // never sees the request flag without its hold, and the -1 is owed the moment the hold is.
+        const key = { programId, personId };
         const outcome = { flipped: 0, held: 0 };
         const emails: number[] = [];
         let warning: string | undefined;
         try {
             await changeProgramStockWith(participant.program, "scholarship-hold", async (tx) => {
                 emails.length = 0;
-                outcome.flipped = (await tx.programParticipant.updateMany({
-                    where: { programId, personId, ...ENROLLMENT_WRITES.requestFlag.where },
-                    data: ENROLLMENT_WRITES.requestFlag.data(),
-                })).count;
-                outcome.held = (await tx.programParticipant.updateMany({
-                    where: { programId, personId, ...ENROLLMENT_WRITES.takeHold.where },
-                    data: { ...ENROLLMENT_WRITES.takeHold.data(new Date()), ...kindData },
-                })).count;
+                Object.assign(outcome, await requestPaymentPlanWithHold(tx, key, kindData));
                 if (outcome.flipped > 0 && outcome.held > 0) emails.push(...(await requestEmails(tx, false)));
                 return { result: null, delta: outcome.held > 0 ? -1 : 0 };
             }, { inRequest: true });
@@ -175,18 +169,12 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             // the 7-day non-payment sweep (which filters isPaymentPlanRequested:false) never
             // auto-kicks it. inventoryHeldAt: null keeps a held row (denied or not) untouched.
             outcome.flipped = await prisma.$transaction(async (tx) => {
-                const { count } = await tx.programParticipant.updateMany({
-                    where: { programId, personId, ...ENROLLMENT_WRITES.requestWithoutHold.where },
-                    data: { ...ENROLLMENT_WRITES.requestWithoutHold.data(), ...kindData },
-                });
+                const count = await requestPaymentPlanWithoutHold(tx, key, kindData);
                 if (count > 0) emails.push(...(await requestEmails(tx, true)));
                 return count;
             });
             // A hold-failed retry: the request is already recorded; a stated kind still overwrites.
-            const retried = outcome.flipped > 0 || (await prisma.programParticipant.updateMany({
-                where: { programId, personId, ...ENROLLMENT_WRITES.retryWithoutHold.where },
-                data: { ...ENROLLMENT_WRITES.retryWithoutHold.data(), ...kindData },
-            })).count > 0;
+            const retried = outcome.flipped > 0 || (await retryPaymentPlanWithoutHold(prisma, key, kindData)) > 0;
             if (retried) {
                 // Applicant-facing: never tell them to retry — the request is
                 // recorded and the board finalizes it. Nothing is required of them.

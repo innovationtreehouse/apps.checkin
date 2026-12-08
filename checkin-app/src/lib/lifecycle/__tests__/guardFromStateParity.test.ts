@@ -158,21 +158,21 @@ type UnbuiltWrite = 'confirmPaid' | 'confirmComp';
 
 /** Every site that performs a declared enrollment write by name; re-enrolment picks its write first. */
 const ENROLLMENT_WRITE_SITES: Record<Exclude<EnrollmentWriteName, 'reenrollPaid' | 'reenrollComp' | UnbuiltWrite>, string> = {
-    requestFlag: 'app/api/programs/[id]/request-payment-plan/route.ts',
-    takeHold: 'app/api/programs/[id]/request-payment-plan/route.ts',
-    requestWithoutHold: 'app/api/programs/[id]/request-payment-plan/route.ts',
-    retryWithoutHold: 'app/api/programs/[id]/request-payment-plan/route.ts',
-    manualHold: 'app/api/finance-ops/payment-plans/manual-hold/route.ts',
-    activateHeld: 'lib/programs/activateEnrollment.ts',
-    activateUnheld: 'lib/programs/activateEnrollment.ts',
-    approveHeld: 'app/api/finance-ops/payment-plans/route.ts',
-    approveUnheld: 'app/api/finance-ops/payment-plans/route.ts',
-    enrollByHandHeld: 'lib/programs/enrollByHand.ts',
-    enrollByHandUnheld: 'lib/programs/enrollByHand.ts',
-    denyHeld: 'app/api/finance-ops/payment-plans/refuse/route.ts',
-    denyUnheld: 'app/api/finance-ops/payment-plans/refuse/route.ts',
-    withdraw: 'lib/program/capacity.ts',
-    releaseWithdrawnHold: 'lib/program/capacity.ts',
+    requestFlag: 'lib/programs/enrollmentCommands.ts',
+    takeHold: 'lib/programs/enrollmentCommands.ts',
+    requestWithoutHold: 'lib/programs/enrollmentCommands.ts',
+    retryWithoutHold: 'lib/programs/enrollmentCommands.ts',
+    manualHold: 'lib/programs/enrollmentCommands.ts',
+    activateHeld: 'lib/programs/enrollmentCommands.ts',
+    activateUnheld: 'lib/programs/enrollmentCommands.ts',
+    approveHeld: 'lib/programs/enrollmentCommands.ts',
+    approveUnheld: 'lib/programs/enrollmentCommands.ts',
+    enrollByHandHeld: 'lib/programs/enrollmentCommands.ts',
+    enrollByHandUnheld: 'lib/programs/enrollmentCommands.ts',
+    denyHeld: 'lib/programs/enrollmentCommands.ts',
+    denyUnheld: 'lib/programs/enrollmentCommands.ts',
+    withdraw: 'lib/programs/enrollmentCommands.ts',
+    releaseWithdrawnHold: 'lib/programs/enrollmentCommands.ts',
 };
 
 describe('enrollment guards ↔ TRANSITIONS', () => {

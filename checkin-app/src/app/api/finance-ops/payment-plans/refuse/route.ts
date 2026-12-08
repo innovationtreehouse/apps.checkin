@@ -4,8 +4,7 @@ import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
-import type { Prisma } from "@/generated/prisma/client";
+import { denyPaymentPlan } from "@/lib/programs/enrollmentCommands";
 
 // Denies a pending scholarship / payment-plan request — the sibling of
 // POST /api/finance-ops/payment-plans (approve).
@@ -45,34 +44,7 @@ export const POST = withAuth(
             // request is a no-op error, mirroring approve's guard. Transactional
             // true->false guard: a double-refuse (already false) 409s instead of
             // re-stamping paymentPlanDeniedAt.
-            const denied = await prisma.$transaction(async (tx) => {
-                const held = await tx.programParticipant.updateMany({
-                    where: { programId, personId, ...ENROLLMENT_WRITES.denyHeld.where },
-                    data: ENROLLMENT_WRITES.denyHeld.data(deniedAt),
-                });
-
-                let auditData: Prisma.InputJsonObject = ENROLLMENT_WRITES.denyHeld.data(deniedAt);
-                if (held.count === 0) {
-                    const noHold = await tx.programParticipant.updateMany({
-                        where: { programId, personId, ...ENROLLMENT_WRITES.denyUnheld.where },
-                        data: ENROLLMENT_WRITES.denyUnheld.data(),
-                    });
-                    if (noHold.count === 0) return false;
-                    auditData = { ...ENROLLMENT_WRITES.denyUnheld.data(), deniedAt: deniedAt.toISOString(), reason: "payment_plan_denied_no_hold" };
-                }
-
-                await tx.auditLog.create({
-                    data: {
-                        actorId: auth.user.id,
-                        action: "EDIT",
-                        tableName: "ProgramParticipant",
-                        affectedEntityId: personId,
-                        secondaryAffectedEntity: programId,
-                        newData: auditData,
-                    },
-                });
-                return true;
-            });
+            const denied = await prisma.$transaction((tx) => denyPaymentPlan(tx, { programId, personId }, auth.user.id, deniedAt));
 
             if (!denied) {
                 return apiError("No pending payment-plan request", 409);

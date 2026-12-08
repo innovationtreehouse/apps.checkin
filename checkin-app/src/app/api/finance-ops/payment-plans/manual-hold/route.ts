@@ -3,7 +3,7 @@ import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
-import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
+import { confirmManualHold } from "@/lib/programs/enrollmentCommands";
 
 // Board manual-hold confirmation for a PENDING_HOLD_FAILED row (the apply-time
 // Shopify -1 failed, so { status: PENDING, inventoryHeldAt: null,
@@ -39,25 +39,7 @@ export const POST = withAuth(
             // that is still PENDING, still requested, and still unheld flips. A
             // concurrent approve/deny/manual-hold that already moved it 409s
             // instead of double-stamping.
-            const confirmed = await prisma.$transaction(async (tx) => {
-                const { count } = await tx.programParticipant.updateMany({
-                    where: { programId, personId, ...ENROLLMENT_WRITES.manualHold.where },
-                    data: ENROLLMENT_WRITES.manualHold.data(heldAt),
-                });
-                if (count === 0) return false;
-
-                await tx.auditLog.create({
-                    data: {
-                        actorId: auth.user.id,
-                        action: "EDIT",
-                        tableName: "ProgramParticipant",
-                        affectedEntityId: personId,
-                        secondaryAffectedEntity: programId,
-                        newData: ENROLLMENT_WRITES.manualHold.data(heldAt),
-                    },
-                });
-                return true;
-            });
+            const confirmed = await prisma.$transaction((tx) => confirmManualHold(tx, { programId, personId }, auth.user.id, heldAt));
 
             if (!confirmed) {
                 return apiError("No hold-failed request to reconcile", 409);

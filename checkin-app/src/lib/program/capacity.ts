@@ -4,7 +4,8 @@ import prisma from "@/lib/prisma";
 import { changeProgramStockWith, type StockWriteOptions } from "@/lib/shopify/stock";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { isSaleEnded } from "@/lib/programs/saleState";
-import { ENROLLMENT_WRITES, STATES as ENROLLMENT_STATES } from "@/lib/programs/enrollmentState";
+import { STATES as ENROLLMENT_STATES } from "@/lib/programs/enrollmentState";
+import { removeEnrollment, withdrawEnrollment } from "@/lib/programs/enrollmentCommands";
 import { ServiceError } from "@checkin/component-kit";
 import { orgToday } from "@/lib/appSettings";
 
@@ -112,9 +113,7 @@ export async function deleteAndReleaseHold(
 ): Promise<{ enrollment: ProgramParticipant; released: boolean; shopifyOk: boolean }> {
     const today = await orgToday();
     const { result, landed } = await changeProgramStockWith({ id: programId, shopifyVariantId: program.shopifyVariantId }, "hold-release", async (tx) => {
-        const enrollment = await tx.programParticipant.delete({
-            where: { programId_personId: { programId, personId }, ...onlyWhere(only) },
-        });
+        const enrollment = await removeEnrollment(tx, { programId, personId }, onlyWhere(only));
         await clearFutureRsvps(tx, programId, personId);
         await audit?.(tx, enrollment);
         const unsoldPlace = enrollment.status === "ACTIVE" && enrollment.seatTakenWithoutSaleAt !== null;
@@ -144,16 +143,10 @@ export async function withdrawParticipant(
 ): Promise<{ enrollment: ProgramParticipant; released: boolean; shopifyOk: boolean } | null> {
     const today = await orgToday();
     const { result, landed } = await changeProgramStockWith({ id: programId, shopifyVariantId: program.shopifyVariantId }, "hold-release", async (tx) => {
-        const { count: won } = await tx.programParticipant.updateMany({
-            where: { programId, personId, AND: [ENROLLMENT_WRITES.withdraw.where, onlyWhere(only)] },
-            data: { ...ENROLLMENT_WRITES.withdraw.data(), endedAt: new Date() },
-        });
-        if (won === 0) return { result: null, delta: 0 };
+        const withdrawn = await withdrawEnrollment(tx, { programId, personId }, onlyWhere(only), new Date());
+        if (!withdrawn) return { result: null, delta: 0 };
         await clearFutureRsvps(tx, programId, personId);
-        const { count: heldReleased } = await tx.programParticipant.updateMany({
-            where: { programId, personId, ...ENROLLMENT_WRITES.releaseWithdrawnHold.where },
-            data: ENROLLMENT_WRITES.releaseWithdrawnHold.data(),
-        });
+        const { heldReleased } = withdrawn;
         const enrollment = await tx.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId } } });
         await audit?.(tx, enrollment);
         const released = heldReleased === 1 || enrollment.seatTakenWithoutSaleAt !== null;
