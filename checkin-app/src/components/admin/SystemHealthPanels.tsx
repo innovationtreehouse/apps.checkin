@@ -2,11 +2,11 @@
 
 import { useState, useEffect } from "react";
 import { useSession } from "next-auth/react";
-import { Anchor, Badge, Button, Card, Center, Code, Group, List, Loader, Stack, Text, Title } from "@mantine/core";
+import { Anchor, Badge, Button, Card, Center, Code, Group, List, Loader, Stack, Text, TextInput, Title } from "@mantine/core";
 import type { ConfigCheck } from "@/lib/configHealth";
 import { LoadError, showError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
-import { unreadLine } from "@/lib/problemsLines";
+import { DISMISS_NOTE_MAX, unreadLine } from "@/lib/problemsLines";
 import { mayRetry } from "@/lib/problemsRetryRoles";
 
 type DailyStat = {
@@ -164,7 +164,7 @@ function problemsData({ problems, cronJobs }: ConfigHealthPayload): ProblemsData
  * with a link to its own page (which shows the error) or a line saying what it is and why, when it failed and its Retry and Dismiss buttons, then every scheduled job
  * that has not run on time or whose latest run reported failures (without the run's error text). From GET
  * /api/system-status/config-health; Retry and Retry all POST /api/system-status/problems/retry, Dismiss POST
- * /api/system-status/problems/dismiss. An expired item offers Dismiss only, and so does an alert, whose line is red. An item
+ * /api/system-status/problems/dismiss, with an optional note asked for after the press. An expired item offers Dismiss only, and so does an alert, whose line is red. An item
  * Retry dismissed unsent, because it is no longer owed, gets an information line saying why.
  */
 export function ProblemsBox() {
@@ -176,6 +176,7 @@ export function ProblemsBox() {
   const [retrying, setRetrying] = useState<{ done: number; total: number } | null>(null);
   const [retried, setRetried] = useState<{ summary: string; dismissed: string[] } | null>(null);
   const [dismissing, setDismissing] = useState<string | null>(null);
+  const [noting, setNoting] = useState<{ key: string; note: string } | null>(null);
 
   // One item at a time, in list order; a failed item stays listed after the refresh, and so does a 403 one, which stale session roles can still cause.
   // An item Retry dismissed unsent leaves the list, with a line saying why.
@@ -201,18 +202,19 @@ export function ProblemsBox() {
     await load();
   };
 
-  const dismiss = async (i: StuckItem) => {
+  const dismiss = async (i: StuckItem, note: string) => {
     setDismissing(itemKey(i));
     const res = await fetch('/api/system-status/problems/dismiss', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ library: i.library, step: i.step, id: i.id }),
+      body: JSON.stringify({ library: i.library, step: i.step, id: i.id, ...(note.trim() ? { note } : {}) }),
     }).catch(() => null);
     const body: { results?: { ok?: unknown }[] } | null = res?.ok ? await res.json().catch(() => null) : null;
     if (body?.results?.[0]?.ok !== true) {
       showError(dismissFailure(res?.status ?? null), { key: `dismiss-${itemKey(i)}`, title: `Could not dismiss ${i.library}, ${i.step}: ${i.id}` });
     }
     setDismissing(null);
+    setNoting(null);
     await load();
   };
 
@@ -270,12 +272,31 @@ export function ProblemsBox() {
                     Retry
                   </Button>
                 )}
-                {mayRetry(viewer, i) && (
-                  <Button size="compact-xs" variant="subtle" color="gray" disabled={busy} loading={dismissing === itemKey(i)} onClick={() => dismiss(i)}>
+                {mayRetry(viewer, i) && noting?.key !== itemKey(i) && (
+                  <Button size="compact-xs" variant="subtle" color="gray" disabled={busy} onClick={() => setNoting({ key: itemKey(i), note: '' })}>
                     Dismiss
                   </Button>
                 )}
               </Group>
+              {noting?.key === itemKey(i) && (
+                <Group gap="xs" mt={4}>
+                  <TextInput
+                    size="xs"
+                    w={320}
+                    aria-label="Dismiss note"
+                    placeholder="Note (optional): why it can be left"
+                    maxLength={DISMISS_NOTE_MAX}
+                    value={noting.note}
+                    onChange={(e) => setNoting({ key: itemKey(i), note: e.currentTarget.value })}
+                  />
+                  <Button size="compact-xs" color="gray" disabled={busy} loading={dismissing === itemKey(i)} onClick={() => dismiss(i, noting.note)}>
+                    Confirm dismiss
+                  </Button>
+                  <Button size="compact-xs" variant="subtle" color="gray" disabled={busy} onClick={() => setNoting(null)}>
+                    Cancel
+                  </Button>
+                </Group>
+              )}
               {i.detail && <Text size={i.alert ? 'sm' : 'xs'} c={i.alert ? 'red' : undefined}>{i.detail}</Text>}
               <Text size="xs" c="dimmed" title={i.failedAt}>{i.alert ? 'Raised' : 'Failed'} {timeAgo(i.failedAt)}</Text>
             </List.Item>

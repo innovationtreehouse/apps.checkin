@@ -458,11 +458,33 @@ describe("ProblemsBox", () => {
     renderWithProviders(<ProblemsBox />);
 
     fireEvent.click((await screen.findAllByRole("button", { name: "Dismiss" }))[2]);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
 
     await act(async () => {});
     expect(dismissBodies(fetchFn)).toEqual([{ library: "receipt", step: "flow", id: "r9" }]);
     expect(fetchFn.mock.calls.filter(([url]) => String(url).includes("config-health"))).toHaveLength(2);
     expect(notificationsStore.getState().notifications).toEqual([]);
+  });
+
+  it("sends the note written after pressing Dismiss, and Cancel dismisses nothing", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const fetchFn = mockFetchJson({
+      "/api/system-status/config-health": { problems: { items: [stuck[2]], unread: [], notices: [] }, cronJobs: [] },
+      "/api/system-status/problems/dismiss": { results: [{ step: "flow", id: "r9", ok: true }] },
+    });
+    renderWithProviders(<ProblemsBox />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("textbox", { name: "Dismiss note" })).not.toBeInTheDocument();
+    expect(dismissBodies(fetchFn)).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Dismiss note" }), { target: { value: "Known legacy row" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
+
+    await act(async () => {});
+    expect(dismissBodies(fetchFn)).toEqual([{ library: "receipt", step: "flow", id: "r9", note: "Known legacy row" }]);
   });
 
   it("shows Dismiss only where the viewer may retry", async () => {
@@ -524,6 +546,7 @@ describe("ProblemsBox", () => {
     renderWithProviders(<ProblemsBox />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
 
     await act(async () => {});
     expect(dismissBodies(fetchFn)).toEqual([{ library: "receipt", step: "mail history expired", id: "4" }]);
@@ -536,6 +559,7 @@ describe("ProblemsBox", () => {
     renderWithProviders(<ProblemsBox />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
 
     await act(async () => {});
     expect(dismissBodies(fetchFn)).toHaveLength(1);

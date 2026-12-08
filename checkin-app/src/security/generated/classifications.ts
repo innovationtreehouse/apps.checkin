@@ -673,6 +673,7 @@ export const classifications = {
         failedAt: 'internal',
         dismissedById: 'internal',
         dismissedAt: 'internal',
+        note: 'internal',
     },
     EmailOutbox: {
         id: 'internal',
