@@ -163,7 +163,7 @@ export const DEV_SEED_ROLE_ACCOUNTS: Record<BooksMapRole, string> = {
 
 const SPONSORED = "Sponsored Programs:";
 
-/** The org-level buckets, each named as its Class. Capital, Clearing and Restricted Funds are Classes with no bucket. */
+/** The org-level buckets, each named as its Class. Capital, Clearing, Restricted Funds and the Sponsored Programs parent are Classes with no bucket. */
 export const DEV_SEED_ORG_LEVEL_BUCKETS = ["Facility", "Shop", "Administrative", "Free Member Programs"] as const;
 
 /** Each seeded bucket's sandbox Class: bucket name → the Class's full name. Woodworking's bucket keeps the flow tests' program name. */
