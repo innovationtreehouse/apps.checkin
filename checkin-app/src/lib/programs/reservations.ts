@@ -18,6 +18,7 @@ import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { sendNotification } from "@/lib/notifications";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { insideReminderWindow, reservationRefusal } from "@/lib/programs/reservationRules";
+import { lockProgramRow } from "@/lib/shopify/stock";
 
 /** How a person on the previous run stands against the new one. Only "eligible" and "membership" may be reserved. */
 export type CarryOverVerdict = "eligible" | "membership" | "too young" | "too old" | "no date of birth" | "already on run" | "withdrew from run" | "household archived";
@@ -149,24 +150,27 @@ export async function reservePlaces(programId: number, personIds: readonly numbe
             const locked = await tx.program.findUniqueOrThrow({ where: { id: programId } });
             const lockedRefusal = reservationRefusal(locked, today);
             if (lockedRefusal) throw new ServiceError(409, lockedRefusal);
-            for (const personId of ids) {
-                const row = await tx.programParticipant.create({
-                    data: { programId, personId, status: "RESERVED", pendingSince: null, reservedById: actorId, reservedAt },
-                });
-                await recordAudit(tx, personActor(actorId), {
-                    action: "CREATE",
-                    tableName: "ProgramParticipant",
-                    affectedEntityId: personId,
-                    secondaryAffectedEntity: programId,
-                    newData: row,
-                });
-                await tx.reservationNotice.create({ data: { personId, programId, kind: "RESERVED" } });
-            }
+            for (const personId of ids) await createReservation(tx, programId, personId, actorId, reservedAt);
         });
     } catch (e) {
         throw claimRefusal(e);
     }
     return batchOn(run, ids.length, today);
+}
+
+/** The RESERVED row, its audit row and the notice for the household's nightly summary. */
+async function createReservation(tx: TxClient, programId: number, personId: number, actorId: number, reservedAt: Date): Promise<void> {
+    const row = await tx.programParticipant.create({
+        data: { programId, personId, status: "RESERVED", pendingSince: null, reservedById: actorId, reservedAt },
+    });
+    await recordAudit(tx, personActor(actorId), {
+        action: "CREATE",
+        tableName: "ProgramParticipant",
+        affectedEntityId: personId,
+        secondaryAffectedEntity: programId,
+        newData: row,
+    });
+    await tx.reservationNotice.create({ data: { personId, programId, kind: "RESERVED" } });
 }
 
 /** A capacity or duplicate-row failure while reserving, as the refusal the leader reads. */
@@ -204,7 +208,6 @@ export async function movePlace(fromProgramId: number, toProgramId: number, pers
     if (!judged) throw new ServiceError(404, "Person not found");
     if (!RESERVABLE.has(judged.verdict)) throw new ServiceError(409, verdictRefusal(judged.verdict, judged.person.name));
 
-    const actor = personActor(actorId);
     try {
         await prisma.$transaction(async (tx) => {
             // Both program rows are locked in ascending id order, so a move the other way cannot deadlock with this one.
@@ -222,7 +225,7 @@ export async function movePlace(fromProgramId: number, toProgramId: number, pers
             // A RESERVED row holds no Shopify stock, so removing it owes no stock change.
             const removed = await tx.programParticipant.delete({ where: { programId_personId: { programId: fromProgramId, personId }, status: "RESERVED" } });
             await clearFutureRsvps(tx, fromProgramId, personId);
-            await recordAudit(tx, actor, {
+            await recordAudit(tx, personActor(actorId), {
                 action: "DELETE",
                 tableName: "ProgramParticipant",
                 affectedEntityId: personId,
@@ -231,27 +234,13 @@ export async function movePlace(fromProgramId: number, toProgramId: number, pers
             });
             await tx.reservationNotice.create({ data: { personId, programId: fromProgramId, kind: "RELEASED" } });
 
-            const row = await tx.programParticipant.create({
-                data: { programId: toProgramId, personId, status: "RESERVED", pendingSince: null, reservedById: actorId, reservedAt: new Date() },
-            });
-            await recordAudit(tx, actor, {
-                action: "CREATE",
-                tableName: "ProgramParticipant",
-                affectedEntityId: personId,
-                secondaryAffectedEntity: toProgramId,
-                newData: row,
-            });
-            await tx.reservationNotice.create({ data: { personId, programId: toProgramId, kind: "RESERVED" } });
+            await createReservation(tx, toProgramId, personId, actorId, new Date());
         });
     } catch (e) {
         if (isPrismaError(e, "P2025")) throw new ServiceError(409, "This place changed meanwhile. Reload and try again.");
         throw claimRefusal(e);
     }
     return batchOn(to, 1, today);
-}
-
-async function lockProgramRow(tx: TxClient, programId: number): Promise<void> {
-    await tx.$queryRaw`SELECT id FROM "Program" WHERE id = ${programId} FOR UPDATE`;
 }
 
 /** Remove a reservation (a RESERVED row only), queuing a notice for the household's nightly summary. */

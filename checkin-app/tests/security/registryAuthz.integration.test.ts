@@ -485,4 +485,28 @@ describe('Registry route admission gates', () => {
             });
         });
     }
+
+    // The move gate needs reservation staff on run [id] AND on the body's fromProgramId.
+    it('POST /api/programs/[id]/reservations/[personId]/move rejects a leader of run [id] only with 403', async () => {
+        const leader = await prisma.person.create({ data: { name: 'Authz Move Leader', email: `move-leader-${TAG}@example.com`, household: { create: { name: `Move ${TAG}` } } } });
+        participantIds.push(leader.id);
+        householdIds.push(leader.householdId);
+        const run = { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31') };
+        const target = await prisma.program.create({ data: { ...run, name: `Authz Move Target ${TAG}`, leadMentorId: leader.id } });
+        const source = await prisma.program.create({ data: { ...run, name: `Authz Move Source ${TAG}` } });
+        try {
+            mockSession.mockResolvedValue({ user: { ...plainUser, id: leader.id, email: leader.email ?? '', householdId: leader.householdId } });
+            const mod = (await import('@/app/api/programs/[id]/reservations/[personId]/move/route')) as Record<string, unknown>;
+            const POST = mod.POST as (req: Request, ctx?: unknown) => Promise<Response>;
+            const req = new Request(`http://localhost/api/programs/${target.id}/reservations/${otherPersonId}/move`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ fromProgramId: source.id }),
+            });
+            const res = await POST(req, { params: Promise.resolve({ id: String(target.id), personId: String(otherPersonId) }) });
+            expect(res.status).toBe(403);
+        } finally {
+            await prisma.program.deleteMany({ where: { id: { in: [target.id, source.id] } } });
+        }
+    });
 });
