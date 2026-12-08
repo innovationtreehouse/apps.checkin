@@ -23,11 +23,6 @@
  * appliesToYear), why (`internal`) and the Board's message naming the year and
  * the cause (`internal`). No field names a household or person.
  *
- * ApplicationSettleCounts — the counts from one run of the waiting-
- * application settle sweep (POST /api/membership-ops/applications/settle-waiting):
- * households swept, check reviews opened, households that failed. All
- * `internal`, and no field names a household or person.
- *
  * Hand-authored, not generated: this describes an API response, not a table.
  * This is a security-boundary artifact — changes ship in a boundary PR.
  */
@@ -50,11 +45,6 @@ export const classifications = {
     year: "public",
     cause: "internal",
     message: "internal",
-  },
-  ApplicationSettleCounts: {
-    households: "internal",
-    opened: "internal",
-    failed: "internal",
   },
 } as const;
 
