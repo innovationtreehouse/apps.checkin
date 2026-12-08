@@ -23,6 +23,7 @@ import { orgToday } from "@/lib/appSettings";
 import { liveMembershipYear } from "@/lib/membership/renewal";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { householdLeadsWhere } from "@/lib/household/leads";
+import { openPaymentProblems } from "@/lib/membership/notifications";
 
 /**
  * Aggregate "things to do" counts for the left-nav badges. Every count is scoped
@@ -464,15 +465,6 @@ export async function liveYearVariantUnset(boundary: Date | null | undefined, to
     if (live === null) return 0;
     const row = await prisma.membershipYearVariant.findUnique({ where: { membershipYear: live }, select: { membershipYear: true } });
     return row ? 0 : 1;
-}
-
-/**
- * Reconciler-detected payment problems still open or acknowledged, for the green pill on the
- * Payment problems tab. Only the Board acts on one, so everyone else gets 0.
- */
-export async function openPaymentProblems(user: Pick<AuthenticatedUser, "isBoardMember">): Promise<number> {
-    if (!user.isBoardMember) return 0;
-    return prisma.paymentException.count({ where: { status: { in: ["OPEN", "ACKNOWLEDGED"] } } });
 }
 
 /** Board surface: the board's own queue plus infra health. Callers gate on sysadmin or board. */
