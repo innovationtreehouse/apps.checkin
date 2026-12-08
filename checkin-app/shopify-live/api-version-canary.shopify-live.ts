@@ -19,7 +19,7 @@ describe("live: pinned API version canary", () => {
         ensureLiveStore();
     });
 
-    it(`shop.json answers on ${SHOPIFY_API_VERSION} without deprecation or version fallback`, async () => {
+    it(`[SHOP-01] shop.json answers on ${SHOPIFY_API_VERSION} without deprecation or version fallback`, async () => {
         const token = await getAccessToken();
         expect(token).not.toBeNull();
 

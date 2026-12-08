@@ -40,7 +40,7 @@ describe("live: member discount price-rule contract", () => {
         await cleanupTracked();
     });
 
-    it("mints a code whose stored discount is fixed-amount, per-unit, scoped to the variant, single-use", async () => {
+    it("[SHOP-09] mints a code whose stored discount is fixed-amount, per-unit, scoped to the variant, single-use", async () => {
         // programId from the janitor-recognizable reserved range (PRG9999999xx-…).
         const code = await mintMemberDiscountCode({ id: CITEST_PROGRAM_ID_BASE + 1, shopifyVariantId: variantId }, 1, 1000);
         expect(code).toMatch(new RegExp(`^PRG${CITEST_PROGRAM_ID_BASE + 1}-H1-[0-9A-F]{8}$`));
@@ -64,7 +64,7 @@ describe("live: member discount price-rule contract", () => {
         expect(windowMs).toBeLessThan(49 * 60 * 60 * 1000);
     });
 
-    it("returns null (no discount) for a zero discount", async () => {
+    it("[SHOP-09] returns null (no discount) for a zero discount", async () => {
         expect(await mintMemberDiscountCode({ id: CITEST_PROGRAM_ID_BASE + 2, shopifyVariantId: variantId }, 1, 0)).toBeNull();
     });
 });

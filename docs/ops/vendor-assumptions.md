@@ -1,0 +1,309 @@
+# Vendor assumptions
+
+The app hands money, stock and mail to four outside services: the Shopify store,
+QuickBooks Online, a Gmail mailbox and, once group sync ships, Google Workspace
+Groups. Much of what it does safely depends on those services behaving a
+particular way. This register lists each such assumption once, under a stable
+ID, with the code that breaks if the assumption fails and the check that proves
+it. Mocked tests repeat what we believe a vendor does; only a check against the
+vendor's test account notices when the vendor changes.
+
+Other services the app calls (Resend, Zoho Sign, the OCR model) are out of scope
+and get no rows.
+
+## How to read and edit the register
+
+Each vendor has one table. Each row has:
+
+| Column | Meaning |
+|---|---|
+| ID | `SHOP-nn`, `QBO-nn`, `GMAIL-nn` or `GWS-nn`. Never renumbered; a retired row is deleted and its number never reused. |
+| Assumption | What the vendor does, in one sentence a reader can check against the vendor's docs. |
+| Relied on by | The file (and function) whose behaviour is wrong if the assumption fails. |
+| Check | The live check's file name, or one of `unchecked: <reason>`, `covered: <where>` (something else fails loudly when it breaks) or `manual: <cadence>`. A `GWS-nn` row may say `pending: group-sync` until the group-sync code merges. |
+
+A live check's test title starts with its ID in brackets, for example
+`it("[SHOP-03] adjust: … applies once", …)`. A test carries one ID; one ID may
+have several tests. A row whose check is planned but not built says
+`unchecked: planned, <what>` until the PR that builds it names the file.
+
+Code paths are relative to `checkin-app/src/` unless they start with a workspace
+or package name. A PR that adds code relying on a vendor's behaviour adds the
+row.
+
+**The drift test.** `checkin-app/src/lib/__tests__/vendorAssumptionsDrift.test.ts`
+runs in the normal unit run. It reads this file and every live-check file
+(`*.shopify-live.ts`, `*.shopify-checkout.ts`, `*.qbo-live.ts`, `*.gmail-live.ts`,
+`*.workspace-live.ts`) as text, and fails when a test title does not start with
+an ID this register holds, when a row's Check names a file with no test carrying
+that ID, when two rows share an ID, or when a Check follows none of the forms
+above. It imports nothing from the suites, so it needs no credentials.
+
+## Shopify (the dev store)
+
+| ID | Assumption | Relied on by | Check |
+|---|---|---|---|
+| SHOP-01 | The pinned Admin API version (`2026-01`) is served as itself, with no deprecation header and no fallback to another version. | `lib/shopify/client.ts` `SHOPIFY_API_VERSION` | `api-version-canary.shopify-live.ts` |
+| SHOP-02 | The inventory API version (`2026-04`) is served as itself. | `lib/shopify/client.ts` `SHOPIFY_INVENTORY_API_VERSION` | unchecked: planned, a second case in the canary |
+| SHOP-03 | Resending `inventoryActivate` or `inventoryAdjustQuantities` under the same idempotency key returns the first result and does not apply the change twice. | `lib/shopify/stock.ts` | `idempotency.shopify-live.ts` |
+| SHOP-04 | Shopify keeps an idempotency key for 24 hours. | `lib/shopify/stock.ts` (parks a pending write older than that) | unchecked: proving a lower bound needs a 24-hour wait inside one run; Shopify's docs |
+| SHOP-05 | `IDEMPOTENCY_CONCURRENT_REQUEST` is the transient code for a resend that overlaps the first. | `lib/shopify/stock.ts` | unchecked: cannot be provoked reliably |
+| SHOP-06 | An inventory write at an inactive or unknown location is rejected. | `lib/shopify/stock.ts` | unchecked: the dev store has one location |
+| SHOP-07 | A tracked variant with the `deny` inventory policy refuses to oversell. | `lib/shopify/products.ts` | unchecked: the suite reads back that the variant is stored with `deny`, but only a checkout can show the refusal; planned with the SHOP-14 checkout |
+| SHOP-08 | Creating a product with its variant inline avoids Shopify's "Default Title" variant colliding with it. | `lib/shopify/products.ts` `createShopifySingleVariantProgram` | `product-inventory.shopify-live.ts` |
+| SHOP-09 | A fixed-amount discount with `appliesOnEachItem: true` takes the amount off every unit, not once per cart. | `lib/shopify/discounts.ts` | `discount.shopify-live.ts` |
+| SHOP-10 | `discountCodeBasicCreate` needs `write_discounts` only, not the REST `write_price_rules` scope. | `lib/shopify/discounts.ts` | covered: the SHOP-09 mint in `discount.shopify-live.ts` runs with only `write_discounts` granted and fails without it |
+| SHOP-11 | The client-credentials token lasts 24 hours. | `lib/shopify/client.ts` (caches for 23 h 55 min) | unchecked: planned, assert the grant's `expires_in`, when present, is at least 86,100 s |
+| SHOP-12 | The install's granted scopes read back through `currentAppInstallation`, and a `write_X` grant includes `read_X`. | `lib/shopify/accessScopes.ts` | unchecked: planned, run `checkShopifyScopes` against the dev store and expect nothing missing |
+| SHOP-13 | `productUpdate` sets status `UNLISTED`, which the REST product resource cannot. | `lib/shopify/products.ts` (reserved-seat product) | unchecked: planned, set a `citest-` product UNLISTED and read the status back |
+| SHOP-14 | A test-mode checkout takes the bought seat out of stock, as a real order does. | `app/api/webhooks/shopify/route.ts` → `lib/finance/reconcile/reversals.ts` `returnTestOrderStock` | unchecked: planned, the checkout spec `checkout.shopify-checkout.ts` |
+| SHOP-15 | Cart-link attributes arrive on the order as `note_attributes`; the order carries `test: true`, `line_items[].current_quantity`, line `properties` and `discount_codes` in the shapes the handler reads. | `app/api/webhooks/shopify/route.ts`, `…/reversals/route.ts` | unchecked: planned, the checkout spec reads the order back at the pinned version |
+| SHOP-16 | A refund with restock puts the seat back in stock without the app's help. | `app/api/webhooks/shopify/reversals/route.ts` | unchecked: planned, the checkout spec refunds its order with restock and expects `available` back up |
+| SHOP-17 | `orders/paid` and the four reversal topics reach ops-dev, signed with the store's webhook secret. | `lib/webhookAuth.ts`, webhook routes | unchecked: the dev store's subscriptions were made in the store admin, which the Admin API cannot list; ops-dev's delivery log (Settings → Shopify Webhook) shows each delivery |
+| SHOP-18 | Shopify waits 5 seconds for a webhook reply and stops retrying within 48 hours. | `lib/shopifyWebhookReceipt.ts`, `lib/shopify/stock.ts` (deferred push) | unchecked: Shopify's docs |
+| SHOP-19 | "Send test notification" uses the fixed sample order id `820982911946154508`. | `lib/shopifyWebhookReceipt.ts` `isShopifyTestNotification` | unchecked: Shopify's docs; a changed id makes a sample delivery look real, which the handler then refuses for lack of cart attributes |
+| SHOP-20 | Orders older than the app's read window come back as null, not as an error. | `lib/finance/reconcile/liveOrder.ts` | unchecked: needs an order older than 60 days on the dev store |
+| SHOP-21 | The app's stored variant and product ids match the store's. | `MembershipYearVariant`, `Program.shopifyVariantId` | covered: the in-app scope health check, the checkout's variant-match guard, and the dev reset's by-name link, which fails naming the missing product |
+| SHOP-22 | One bulk operation runs at a time; a second start answers a `userError`. | `s-read-function/src/shopify/bulk.ts` | unchecked: s-read fails loudly on it |
+| SHOP-23 | The payouts summary field is `refundsFeeGross`, and an unknown field rejects the whole query. | `s-read-function/src/shopify/queries.ts` | covered: s-read's own sync fails on the first run after a rename |
+| SHOP-24 | GraphQL throttling follows the published cost-bucket formula. | `s-read-function/src/shopify/client.ts` | unchecked: Shopify's docs |
+| SHOP-25 | `inventoryAdjustQuantities` applies a signed delta to a variant's `available` count at the location, once the item is activated there. | `lib/shopify/stock.ts`, `adjustProgramInventory` | `product-inventory.shopify-live.ts` |
+
+Two tests in the Shopify suite guard app-side behaviour under their file's ID:
+the zero-amount mint (SHOP-09) and the free-program create (SHOP-08) make no
+Shopify call.
+
+## QuickBooks Online (the dev sandbox company)
+
+| ID | Assumption | Relied on by | Check |
+|---|---|---|---|
+| QBO-01 | Requests at `minorversion=70` are served at 70. | `packages/quickbooks/src/client.ts` `MINOR_VERSION` | unchecked: planned, the QBO-01 canary below |
+| QBO-02 | Development keys cannot open a production company. | `packages/quickbooks/src/guard.ts` `assertQboClientId` | unchecked: Intuit's docs; the guard's other two layers stand without it |
+| QBO-03 | A create replayed with the same `requestid` inside the dedup window returns the first entity. | `packages/quickbooks/src/write.ts` | unchecked: planned, create, replay, compare `Id` |
+| QBO-04 | A 50-character `requestid` is accepted. | `packages/quickbooks/src/client.ts` `qbKey` | unchecked: planned, create with a key of exactly 50 characters |
+| QBO-05 | `PrivateNote` keeps the `[checkin:<key>]` marker verbatim. | `packages/quickbooks/src/client.ts` `appKeyOf` | unchecked: planned, read each created entry back |
+| QBO-06 | `Preferences` reads as one row, and `BookCloseDate` reads as the closing date once the books are closed. | `packages/quickbooks/src/client.ts` `bookCloseDate` | manual: `packages/quickbooks/scripts/sandbox-checks.ts`, by hand; weekly in `sandbox.qbo-live.ts` is planned |
+| QBO-07 | A create dated in a closed period, closed with "Required password", fails with fault 6210. | `packages/quickbooks/src/write.ts` `CLOSED_PERIOD_FAULT` | manual: `sandbox-checks.ts`, by hand; weekly in `sandbox.qbo-live.ts` is planned |
+| QBO-08 | `MetaData.CreateTime` can be filtered and ordered on `Deposit`, `Purchase`, `Bill` and `JournalEntry`, oldest first. | `packages/quickbooks/src/client.ts` `createdSince` | manual: `sandbox-checks.ts`, by hand; weekly in `sandbox.qbo-live.ts` is planned |
+| QBO-09 | A query returns 100 rows unless `MAXRESULTS` says otherwise, and at most 1,000. | `packages/quickbooks/src/client.ts` `PAGE_SIZE`, id lookup | manual: `sandbox-checks.ts` checks the 100 default by hand; the 1,000 ceiling is unchecked |
+| QBO-10 | The writer's bodies are accepted for each writable entity: non-Check `Purchase`, `Bill`, `Deposit`, `Vendor`, and a balanced in-kind `JournalEntry`. | `packages/quickbooks/src/write.ts`, `findOrCreateInKindJournal` | unchecked: planned, one create of each per run |
+| QBO-11 | A vendor name a Customer already holds is refused, so `createVendor` adds " (Vendor)". | `packages/quickbooks/src/write.ts` `createVendor` | unchecked: planned, create a vendor named after the sandbox Customer `TEST-Vendorcheck Customer` |
+| QBO-12 | `FullyQualifiedName` finds a nested class or account as `Parent:Child`. | `classNamed`, `accountNamed` | unchecked: planned, look up a nested sample-company class |
+| QBO-13 | Intuit allows 500 requests a minute and 10 a second per company, and answers over-limit with 429 and `Retry-After`. | `packages/quickbooks/src/pacer.ts` | unchecked: Intuit's docs; the owner ruled against provoking a 429 |
+| QBO-14 | The Builder tier allows 500,000 metered calls a month. | `packages/quickbooks/src/pacer.ts` (daily count log) | manual: quarterly, from Intuit's developer dashboard |
+| QBO-15 | Access tokens last about an hour; refresh tokens rotate and last about 100 days, and a weekly keepalive keeps an idle grant alive. | `qbo-refresher-function` | covered: the refresher's `invalid_grant` alarm, and every run's token fetch (a failure opens "could not run") |
+| QBO-16 | The sandbox company stays alive and keeps its sample data. | the checks themselves | covered: "could not run" |
+| QBO-17 | QuickBooks may shift an entry's date by a day or two. | `packages/quickbooks/src/match.ts` (date grace) | unchecked: no way to provoke it |
+| QBO-18 | With the books never closed, `BookCloseDate` is absent. | `packages/quickbooks/src/client.ts` `bookCloseDate` | manual: once, before the sandbox books are closed; a closed sandbox cannot show it again |
+
+**The QBO-01 canary.** Shopify's canary reads a deprecation header; QuickBooks
+has no published equivalent. The check sends one read at `minorversion=70` and
+one at a version below Intuit's floor, and compares them: if both answer the
+same shape and neither carries a warning, QuickBooks no longer distinguishes
+versions, which means 70 is not what we get. If QuickBooks gives no usable
+signal, QBO-01 becomes a quarterly manual check of Intuit's minor-version page.
+
+## Gmail (the dev receipt mailbox)
+
+The grant is `gmail.readonly`. If intake ever moves to `gmail.modify`, label
+assumptions get rows then.
+
+| ID | Assumption | Relied on by | Check |
+|---|---|---|---|
+| GMAIL-01 | The refresher's token names its mailbox and carries exactly `gmail.readonly`. | `gmail-refresher-function`, `lib/receipt/gmailToken.ts` | unchecked: planned, Google's token-validation endpoint (`oauth2.googleapis.com/tokeninfo`); an error there fails the check |
+| GMAIL-02 | With that token, changing a label is refused. | `docs/architecture/RECEIPT.md` "never labels, moves or deletes" | unchecked: planned, a `modify` call on the newest message expects 403 |
+| GMAIL-03 | A request naming another mailbox as the Gmail user is refused. | `packages/receipt/src/lib/gmail.ts` `createGmailReader` | unchecked: planned, `users/<other>/profile` expects 4xx |
+| GMAIL-04 | `users.getProfile` returns `historyId` as a decimal string of an unsigned 64-bit number. | `packages/receipt/src/services/mailCheckpoint.ts` `isAfter` (BigInt compare) | unchecked: planned |
+| GMAIL-05 | `history.list` from an unusable start id answers 404, or 400 naming `startHistoryId`. | `packages/receipt/src/lib/gmail.ts` | unchecked: planned, start from id 1 |
+| GMAIL-06 | `history.list` pages hold up to 500 records, oldest first. | `packages/receipt/src/services/mailIntake.ts` | unchecked: planned, one page read; order checked when it holds two or more records |
+| GMAIL-07 | `messages.list` accepts `newer_than:30d -in:sent -in:drafts` and lists newest first. | `packages/receipt/src/lib/gmail.ts` `listRecent` | unchecked: planned |
+| GMAIL-08 | The system labels `SENT`, `DRAFT`, `SPAM` and `TRASH` exist under those ids. | `packages/receipt/src/lib/gmail.ts` | unchecked: planned, `labels.list` |
+| GMAIL-09 | `format=raw` returns the whole RFC 822 message, base64url. | `packages/receipt/src/services/mailIntake.ts` capture | unchecked: planned, on the newest inbound message |
+| GMAIL-10 | The topmost `Authentication-Results` header on inbound mail is Google's (`mx.google.com`), with one dmarc result and parseable dkim results. | `packages/receipt/src/services/mailIntake.ts` `dmarcAligned` | unchecked: planned, on the newest inbound message |
+| GMAIL-11 | Gmail keeps about a week of history. | `packages/receipt/src/services/mailIntake.ts` (sweep fallback) | unchecked: Google's docs |
+
+**No sample.** GMAIL-02, 09 and 10 need a real inbound message. The dev mailbox
+deletes mail after seven days, so a quiet week leaves nothing to read. Then the
+check reports "no sample" rather than pass or fail; three runs in a row with no
+sample open an issue for that ID, since three weeks with no mail most likely
+means delivery to the dev mailbox broke.
+
+## Google Workspace Groups
+
+These rows come from the membership-sync design and are checked against its
+code once it merges; until then each Check reads `pending: group-sync`.
+
+| ID | Assumption | Relied on by | Check |
+|---|---|---|---|
+| GWS-01 | The consent token carries only group-membership and read-only audit-report scopes. | the Google consent tool and refresher | pending: group-sync; tokeninfo |
+| GWS-02 | A Groups-limited admin can list, insert and delete members of a group in the domain. | `@checkin/google-workspace` | pending: group-sync; on `citest-sync-1` |
+| GWS-03 | Inserting a member twice answers 409, and deleting an absent one answers 404. | the group-sync apply step | pending: group-sync |
+| GWS-04 | The Reports API (`activities.list`, groups application) records each change with its actor and time, within minutes. | group-sync ordering and attribution | pending: group-sync; find the run's own insert and delete and record the delay |
+| GWS-05 | The Groups API cannot tell a self-removal from an admin removal. | group-sync removal handling | pending: group-sync; covered by GWS-04's actor field, once observed |
+| GWS-06 | Directory write quotas are as Google documents them. | group-sync batching | pending: group-sync; unchecked, Google's docs |
+| GWS-07 | Google removes a bouncing address from a group on its own. | group-sync bounce handling | pending: group-sync; unchecked, needs a real bounce |
+
+## How the checks run
+
+Today only the Shopify suite runs, nightly, from
+`.github/workflows/shopify-live.yml`; `docs/ops/shopify-live-tests.md` covers it.
+The rest of this section describes the weekly runner each vendor joins as its
+checks are built. Nothing here touches a production account, and the checks
+gate no deploy.
+
+### One workflow
+
+One workflow, `vendor-live.yml`, runs every vendor's checks on Mondays at 08:17
+UTC and on demand (`workflow_dispatch`), one run at a time.
+
+| Job | Gate | Runs |
+|---|---|---|
+| `shopify` | `vars.SHOPIFY_LIVE_ENABLED` | janitor (pre), `npm run test:shopify-live`, then the Playwright checkout, janitor (post, `always()`) |
+| `quickbooks` | `vars.QBO_LIVE_ENABLED` | `vitest run --config vitest.live.config.ts` in `packages/quickbooks` |
+| `gmail` | `vars.GMAIL_LIVE_ENABLED` | `vitest run --config vitest.live.config.ts` in `packages/receipt` |
+| `workspace` | `vars.GWS_LIVE_ENABLED` | `vitest run --config vitest.live.config.ts` in `packages/google-workspace` |
+| `report` | `always()` | files and closes issues (see Failure path) |
+
+Each live suffix has its own runner config, and only that config matches it:
+
+| Suffix | Config |
+|---|---|
+| `*.shopify-live.ts` | `checkin-app/jest.shopify-live.config.js` |
+| `*.shopify-checkout.ts` | `checkin-app/playwright.shopify-live.config.ts` |
+| `*.qbo-live.ts` | `packages/quickbooks/vitest.live.config.ts` |
+| `*.gmail-live.ts` | `packages/receipt/vitest.live.config.ts` |
+| `*.workspace-live.ts` | `packages/google-workspace/vitest.live.config.ts` |
+
+Every other run stays blind to these files: the app's jest configs match
+`*.test.ts`, each package's `vitest.config.ts` matches only its own `*.test.ts`
+folders, and `playwright.config.ts` matches `*.e2e.ts`. Each runner writes a
+JSON report, uploaded as an artifact the `report` job reads.
+
+A vendor whose enable variable is not `true` is skipped. Once a vendor is on, it
+stays on; if one is switched off anyway, `report` comments "checks disabled" on
+that vendor's open issues and closes them, so a later re-enable starts from what
+its first run finds.
+
+A `workflow_dispatch` run on a branch can run only the `shopify` job. The
+`quickbooks`, `gmail` and `workspace` jobs name the `vendor-live` environment,
+which is limited to `main`, so GitHub refuses them on any other branch.
+
+### The Shopify checkout (SHOP-14, 15, 16)
+
+A Playwright spec, `checkin-app/shopify-live/checkout.shopify-checkout.ts`:
+
+1. Creates a `citest-` product with one tracked variant, stock 3, `deny` policy,
+   and reads `available`.
+2. Opens the dev store's password-protected storefront, follows a cart link
+   built the way the app builds one, with `Program_ID` and
+   `CheckMeIn_Account_ID` attributes in the reserved `citest` id range, and pays
+   with Shopify's Bogus gateway.
+3. Finds the order through the Admin API by the product id, at the pinned API
+   version, and asserts SHOP-15's fields.
+4. Reads `available` again; SHOP-14 passes when it dropped by one.
+5. Refunds the order with restock and reads `available` once more (SHOP-16).
+6. Cancels and deletes the order; the janitor deletes the product.
+
+The spec never solves a bot challenge. If Shopify shows one, the spec stops and
+the job reports "could not run". The checkout is retired if, in its first four
+weekly runs, two or more end red or "could not run" for a cause in the spec or
+in Shopify's checkout pages (a changed selector, a timeout, a bot challenge)
+rather than in a vendor assumption a person confirms. Then one person runs the
+same checkout once by hand, the register records it as
+`manual: <date>, redo yearly`, and SHOP-15 and 16 become unchecked.
+
+Steps 3, 5 and 6 need `write_orders` on the dev store's app; the production app
+does not get it.
+
+### Guards: three per vendor
+
+Each vendor's checks refuse to start unless all three of its guards pass. Every
+guard is a pure function covered by the normal unit run, as
+`checkin-app/shopify-live/guard.ts` is, so what keeps the checks off production
+is itself tested in CI.
+
+| Vendor | 1. Never production | 2. Two keys | 3. Shape |
+|---|---|---|---|
+| Shopify | the production domain, a code constant, is refused | `SHOPIFY_STORE_DOMAIN` (pinned in the workflow) equals the `SHOPIFY_LIVE_ALLOWED_DOMAIN` variable | `*.myshopify.com` |
+| QuickBooks | `assertQboTarget` with `CHECKIN_ENV=dev`: only the sandbox API host | the realm the refresher answers equals the `QBO_SANDBOX_REALM_ALLOWED` variable | `assertQboClientId`: the token is from development keys; `assertPayloadMarked` on every write |
+| Gmail | the mailbox is not the `RECEIPT_PROD_MAILBOX_ADDRESS` variable | the mailbox the refresher answers equals the `GMAIL_LIVE_ALLOWED_MAILBOX` variable, which equals the one the workflow pins | tokeninfo shows exactly `gmail.readonly`, so even a wrong mailbox cannot be changed |
+| Workspace | the group is neither the members-list nor the newsletter address (variables) | the group equals one entry of the `GWS_LIVE_ALLOWED_GROUPS` variable, a comma-separated list of addresses compared whole and case-insensitively | the group's local part starts with `citest-` |
+
+Collapsing any vendor's guards into one setting is the change to refuse: one
+mistaken value would point a check at a live account.
+
+**QuickBooks sandbox state.** Two one-time steps by a person, in this order:
+
+1. With the sandbox books never closed, run `sandbox-checks.ts` by hand once and
+   record the result as QBO-18's evidence: `BookCloseDate` absent. A closed
+   sandbox can never show this again.
+2. Close the sandbox books at 2020-12-31, with "Required password", and create
+   one Customer named `TEST-Vendorcheck Customer` for QBO-11. On the sandbox
+   `createVendor` adds `TEST-` before it looks, so a sample customer's name
+   would match nothing.
+
+After that every weekly run checks the closed path (a create dated 2020-12-31
+fails with 6210, QBO-07; `BookCloseDate` reads 2020-12-31, QBO-06) and the open
+path (a create dated today succeeds). The checks' entries are keyed under their
+own lane (`vendorcheck:<run>-<case>`), so the dev app's matcher never takes them
+for its own. They stay in the sandbox, about ten a week; the client is
+create-only, and a delete path only for tests would widen it.
+
+### Credentials
+
+QuickBooks refresh tokens rotate, and each dev refresher Lambda is the only
+holder of its vendor's refresh token, so the checks never hold one. A GitHub
+OIDC role, `checkin-ci-vendor-live-dev`, may only call `lambda:InvokeFunction`
+on the dev QuickBooks and Gmail refreshers (and the dev Workspace refresher once
+it exists), and the jobs ask each for `{"action": "current"}`. The role trusts
+only jobs in the `vendor-live` GitHub environment, which is limited to `main`, so
+a branch cannot assume it. GitHub creates a missing environment, unprotected,
+the first time a job names it; the environment must exist with its branch limit
+before the role trusts it.
+
+| What | Kind | Who sets it |
+|---|---|---|
+| `SHOPIFY_LIVE_CLIENT_ID`, `SHOPIFY_LIVE_CLIENT_SECRET` | secret | repo admin |
+| `SHOPIFY_LIVE_ALLOWED_DOMAIN`, `SHOPIFY_LIVE_ENABLED` | variable | repo admin |
+| `SHOPIFY_LIVE_STOREFRONT_PASSWORD` | secret | repo admin |
+| `write_orders` on the dev store app; Bogus gateway on | store setting | dev-store admin |
+| `checkin-ci-vendor-live-dev` role | infra | infra repo, applied by the infra operator |
+| `vendor-live` environment, limited to `main` | repo setting | repo admin |
+| `QBO_LIVE_ENABLED`, `QBO_SANDBOX_REALM_ALLOWED`, `QBO_DEV_CLIENT_ID`, `QBO_LIVE_REFRESHER_FN` | variable | repo admin, values from the dev task definition |
+| Sandbox books closed at 2020-12-31 | QuickBooks setting | Finance or the owner, once |
+| `GMAIL_LIVE_ENABLED`, `GMAIL_LIVE_ALLOWED_MAILBOX`, `RECEIPT_PROD_MAILBOX_ADDRESS`, `GMAIL_LIVE_REFRESHER_FN` | variable | repo admin |
+| `GWS_LIVE_ENABLED`, `GWS_LIVE_ALLOWED_GROUPS`, the two list addresses, `GWS_LIVE_REFRESHER_FN` | variable | repo admin, after group sync merges |
+| `citest-sync-1`, `citest-sync-2` groups | Workspace | a Workspace admin, once |
+
+Mailbox and group addresses are variables, never code constants, so no real
+address is committed.
+
+A run costs about 15 runner-minutes, free because the repository is public; one
+Bogus-gateway checkout on the free dev store; about 100 QuickBooks sandbox calls;
+a few dozen Gmail and Workspace calls inside the free quotas; and three or four
+Lambda invokes.
+
+### Failure path
+
+The `report` job runs `.github/scripts/vendor-issues.mjs`, which uses `gh` the
+way the nightly browser-test job does.
+
+- **Per assumption.** For each ID with a failing test, the script finds the open
+  issue titled `Vendor assumption failing: <ID>` (label `vendor-assumption`) and
+  comments on it, or creates it. For each ID whose tests all pass, it comments
+  that the check passes again and closes the issue.
+- **Could not run.** A vendor job that failed before its runner wrote a report
+  (a guard refused, the token fetch failed, the checkout hit a bot challenge)
+  opens or updates `Vendor checks could not run: <vendor>`, closed by that
+  vendor's next run that reports. A vendor that could not run touches none of
+  its per-assumption issues, so a dead runner neither opens nor closes them.
+- **No sample.** The script reads the previous two runs' reports (artifacts are
+  kept 90 days); an ID with "no sample" in all three opens its issue with that
+  reason.
+- **Public text only.** The repository is public, so an issue body carries the
+  ID, the assumption's one sentence, the test title, the run link and the
+  commit; never a vendor's response body, since a QuickBooks fault or a Gmail
+  message could carry names.
+
+Only scheduled runs file issues; a `workflow_dispatch` run reports in its own
+log, so checking a branch by hand never closes an issue `main` still fails.
