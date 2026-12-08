@@ -187,6 +187,14 @@ describe('listQuickBooksAccounts', () => {
         await expect(listQuickBooksAccounts()).resolves.toEqual(LOCAL_QUICKBOOKS_ACCOUNTS);
         expect(getQuickBooks).not.toHaveBeenCalled();
     });
+
+    // packages/bulk-donation/prisma/seed.ts hard-codes this id for its account rule.
+    it('keeps 8031 as the Matching Funds Income account', () => {
+        expect(LOCAL_QUICKBOOKS_ACCOUNTS.find((a) => a.id === '8031')).toMatchObject({
+            name: expect.stringMatching(/Matching Funds$/),
+            accountType: 'Income',
+        });
+    });
 });
 
 describe('booksMap port', () => {
