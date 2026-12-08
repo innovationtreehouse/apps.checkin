@@ -73,7 +73,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
             await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: { in: memberships.map((m) => m.id) } } });
             await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
         }
-        await prisma.programParticipant.deleteMany({ where: { program: { name: { contains: TAG } } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { program: { name: { contains: TAG } } } });
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
         await prisma.household.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
@@ -174,7 +174,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         statedEarlierProgramId = statedEarlier.id;
 
         // Every checkout below pays for real unpaid claims.
-        await prisma.programParticipant.createMany({
+        await fixtureClient.programParticipant.createMany({
             data: [unsettledPersonId, settledPersonId, nonMemberPersonId].flatMap((personId) => [
                 { programId: coveredProgramId, personId, status: 'PENDING' as const },
                 { programId: uncoveredProgramId, personId, status: 'PENDING' as const },
@@ -285,7 +285,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
     });
 
     it('refuses an ended program: no signature and no code, so no checkout opens', async () => {
-        const ended = await prisma.program.create({
+        const ended = await fixtureClient.program.create({
             data: {
                 appliesToYear: boundary.getUTCFullYear() - 1,
                 startAt: new Date('2026-01-01'),
@@ -305,7 +305,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
     });
 
     it('mints nothing for a member with no unpaid claim in the program', async () => {
-        await prisma.programParticipant.update({
+        await fixtureClient.programParticipant.update({
             where: { programId_personId: { programId: coveredProgramId, personId: settledPersonId } },
             data: { status: 'ACTIVE' },
         });

@@ -1,11 +1,11 @@
-import type { FixtureClient } from "@/lib/dev/fixtureClient";
+import type { FixtureClient, FixtureTx } from "@/lib/dev/fixtureClient";
 import { addFoundingHouseholdLead, addHouseholdLead } from "@/lib/household/leads";
 import { KEY_VOLUNTEER_GATED_FLAGS, setRoleFlag, type RoleFlag } from "@/lib/roles";
 import { systemActor } from "@/lib/auditActor";
 import { programNameFields } from "@/lib/programs/nameKey";
 import { createKva, currentKvaVersion, findOpenKva, hasSignedCurrentKva } from "@/lib/membership/keyVolunteerProcess";
 import { mintPersonId } from "@/lib/person/mintId";
-import { withTx, type DbClient, type TxClient } from "@/lib/db-client";
+import { withTx, type DbClient } from "@/lib/db-client";
 import { nextBoundary, programYearsTouched } from "@/lib/programYear";
 import { APP_TIMEZONE, calendarDayIn } from "@/lib/time";
 import { normalizePhone } from "@/lib/phone";
@@ -517,11 +517,11 @@ async function seedProgramSpread(prisma: Db): Promise<void> {
     for (const spec of specs) {
         if (await prisma.program.findFirst({ where: { name: spec.name } })) continue;
         // One transaction per program, so a failed write leaves no half-built program for the next run to skip.
-        await withTx(prisma, (tx) => seedSpreadProgram(tx, spec, leadId, youthIds, today));
+        await prisma.$transaction((tx) => seedSpreadProgram(tx, spec, leadId, youthIds, today));
     }
 }
 
-async function seedSpreadProgram(tx: TxClient, spec: SeedProgram, leadId: number, youthIds: number[], today: Date): Promise<void> {
+async function seedSpreadProgram(tx: FixtureTx, spec: SeedProgram, leadId: number, youthIds: number[], today: Date): Promise<void> {
     const { events, enroll, saleEnded, ...fields } = spec;
     const program = await tx.program.create({
         data: {

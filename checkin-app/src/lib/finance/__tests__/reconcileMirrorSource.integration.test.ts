@@ -107,7 +107,7 @@ async function enrollment(email: string) {
     const program = await prisma.program.create({
         data: { appliesToYear: 2026, name: `Program ${TAG} ${email}`, startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
     });
-    await prisma.programParticipant.create({ data: { programId: program.id, personId: person.id, status: "PENDING" } });
+    await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: person.id, status: "PENDING" } });
     return { programId: program.id, personId: person.id, variantId, checkoutSig: signCheckout(program.id, [person.id], hh.id) };
 }
 
@@ -144,7 +144,7 @@ afterAll(async () => {
     await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
     await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
-    await prisma.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
     await prisma.program.deleteMany({ where: { id: { in: programIds } } });
     await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });

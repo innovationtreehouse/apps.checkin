@@ -96,7 +96,7 @@ async function attachToProgram(slug: string, personId: number, dates: Span = IN_
     const program = await prisma.program.create({
         data: { appliesToYear: dates.startAt.getUTCFullYear(), name: `${TAG} ${slug} program`, startAt: dates.startAt, endAt: dates.endAt },
     });
-    await prisma.programParticipant.create({ data: { programId: program.id, personId } });
+    await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
     return program.id;
 }
 
@@ -115,7 +115,7 @@ async function cleanup() {
             select: { id: true },
         });
         const pids = procs.map((p) => p.id);
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
         await prisma.programVolunteer.deleteMany({ where: { programId: { in: progIds } } });
         await prisma.program.deleteMany({ where: { id: { in: progIds } } });
         await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: pids } } });

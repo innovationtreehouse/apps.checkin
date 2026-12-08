@@ -19,6 +19,7 @@
 
 import { GET } from '@/app/api/cron/pending-participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -90,7 +91,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
                 select: { id: true }
             });
             const leakedIds = leaked.map(u => u.id);
-            await prisma.programParticipant.deleteMany({ where: { personId: { in: leakedIds } } });
+            await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: leakedIds } } });
             await prisma.person.deleteMany({ where: { id: { in: leakedIds } } });
             await prisma.program.deleteMany({ where: { name: { contains: 'Pending Cron Test' } } });
 
@@ -108,7 +109,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             await mkParticipant('holdFailed'); // PENDING_HOLD_FAILED (req=true, held=null) -> also never swept
             await mkParticipant('denied'); // denied applicant -> the board's to settle, never this sweep's
 
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId, personId: ids.day1, status: 'PENDING', pendingSince: daysAgo(now, 1) },
                     { programId, personId: ids.day3, status: 'PENDING', pendingSince: daysAgo(now, 3) },
@@ -129,7 +130,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
         afterAll(async () => {
             const idList = Object.values(ids);
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.person.deleteMany({ where: { id: { in: idList } } });
             await prisma.program.deleteMany({ where: { id: programId } });
         });
@@ -170,7 +171,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
                 select: { id: true }
             });
             const leakedIds = leaked.map(u => u.id);
-            await prisma.programParticipant.deleteMany({ where: { personId: { in: leakedIds } } });
+            await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: leakedIds } } });
             await prisma.person.deleteMany({ where: { id: { in: leakedIds } } });
             await prisma.program.deleteMany({ where: { name: 'Pending Cron NoDigest Test Program' } });
 
@@ -186,13 +187,13 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
             // day-1 only: warned, but neither the "approaching" (day 3) nor
             // "overdue" (day 7+) digest tier.
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId, personId, status: 'PENDING', pendingSince: daysAgo(Date.now(), 1) }
             });
         });
 
         afterAll(async () => {
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.person.deleteMany({ where: { id: personId } });
             await prisma.program.deleteMany({ where: { id: programId } });
         });
@@ -224,7 +225,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
                 select: { id: true }
             });
             const leakedIds = leaked.map(u => u.id);
-            await prisma.programParticipant.deleteMany({ where: { personId: { in: leakedIds } } });
+            await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: leakedIds } } });
             await prisma.person.deleteMany({ where: { id: { in: leakedIds } } });
             await prisma.program.deleteMany({ where: { name: 'Pending Cron Email Test Program' } });
 
@@ -278,7 +279,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             eids.board = board.id;
 
             const now = Date.now();
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId: emailProgramId, personId: eids.day6Child, status: 'PENDING', pendingSince: daysAgo(now, 6) },
                     { programId: emailProgramId, personId: eids.noEmailChild, status: 'PENDING', pendingSince: daysAgo(now, 3) },
@@ -289,7 +290,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
         afterAll(async () => {
             const idList = Object.values(eids);
-            await prisma.programParticipant.deleteMany({ where: { programId: emailProgramId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: emailProgramId } });
             await prisma.person.deleteMany({ where: { id: { in: idList } } });
             await prisma.program.deleteMany({ where: { id: emailProgramId } });
             await prisma.household.deleteMany({ where: { id: { in: [householdAId, householdBId, householdOverdueId, householdBoardId] } } });
@@ -360,13 +361,13 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             const lead = await prisma.person.create({
                 data: { email: 'lead-pending-cron-ended-test@example.com', name: 'Ended Lead', householdId, isHouseholdLead: true }
             });
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId, personId: lead.id, status: 'PENDING', pendingSince: daysAgo(Date.now(), 6) }
             });
         });
 
         afterAll(async () => {
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.person.deleteMany({ where: { householdId } });
             await prisma.program.deleteMany({ where: { id: programId } });
             await prisma.household.deleteMany({ where: { id: householdId } });

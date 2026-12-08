@@ -72,7 +72,7 @@ describe('supervising adults (integration)', () => {
     }
 
     async function enrol(key: string, programId: number) {
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId, personId: people[key].id, status: 'ACTIVE', pendingSince: null },
         });
     }
@@ -148,7 +148,7 @@ describe('supervising adults (integration)', () => {
     afterAll(async () => {
         const ids = ownIds();
         await prisma.visit.deleteMany({ where: { personId: { in: ids } } });
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.event.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.program.deleteMany({ where: { id: { in: programIds } } });
         await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });

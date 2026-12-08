@@ -22,6 +22,7 @@ import { loadCompliancePolicy } from '@/lib/membership/compliance/policy';
 import { peopleOwingCheck } from '@/lib/membership/compliance/people';
 import { attest, eligibleReviewProcessIds } from '@/lib/membership/review';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
@@ -65,7 +66,7 @@ async function makePerson(slug: string, householdId: number, data: Partial<{ dat
 }
 async function attachToProgram(slug: string, personId: number) {
     const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `${TAG} ${slug} program` } });
-    await prisma.programParticipant.create({ data: { programId: program.id, personId } });
+    await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
     return program.id;
 }
 function personBgFor(personId: number) {
@@ -99,7 +100,7 @@ async function cleanup() {
     });
     const pids = procs.map((p) => p.id);
     await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: pids } } });
-    await prisma.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
     await prisma.programVolunteer.deleteMany({ where: { programId: { in: progIds } } });
     await prisma.program.deleteMany({ where: { id: { in: progIds } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: pids } } });

@@ -24,6 +24,7 @@ import { PATCH, DELETE as VISITS_DELETE } from '@/app/api/facility/visits/route'
 import { PATCH as MANUAL_PATCH } from '@/app/api/attendance/manual/[id]/route';
 import { POST as INSERT_POST } from '@/app/api/facility/visits/insert/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { getAppSettings } from '@/lib/appSettings';
 import { fromZonedTime, toZonedTime } from 'date-fns-tz';
@@ -102,7 +103,7 @@ describe('Facility trends API', () => {
         eventId = event.id;
 
         // Enroll the adult in `programId` (ACTIVE) — this, not their age, makes them a participant.
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId, personId: enrolledAdultId, status: 'ACTIVE' },
         });
 
@@ -167,7 +168,7 @@ describe('Facility trends API', () => {
 
     afterAll(async () => {
         await prisma.visit.deleteMany({ where: { id: { in: visitIds } } });
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.programVolunteer.deleteMany({ where: { personId: { in: [adminId, volunteerId, enrolledAdultId, youthId] } } });
         await prisma.event.deleteMany({ where: { id: { in: [eventId, untaggedEventId] } } });
         await prisma.program.deleteMany({ where: { id: { in: [programId, otherProgramId, untaggedProgramId] } } });

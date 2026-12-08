@@ -18,6 +18,7 @@
  */
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { toRow, classify, validate } from '@/lib/programs/enrollmentState';
 import { adjustProgramInventory } from '@/lib/shopify/stock';
 
@@ -46,7 +47,7 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
     });
 
     afterAll(async () => {
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         const p = await prisma.person.findUniqueOrThrow({ where: { id: personId }, select: { householdId: true } });
         await prisma.person.delete({ where: { id: personId } });
@@ -57,7 +58,7 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
 
     it('activates a held PENDING row → ACTIVE + held null (clean, no I1), +1 fired once; redelivery is a no-op', async () => {
         // Seed PENDING_HELD (a seat held): the −1 landed at apply time.
-        await prisma.programParticipant.upsert({
+        await fixtureClient.programParticipant.upsert({
             where: { programId_personId: { programId, personId } },
             update: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date(), paymentPlanDeniedAt: null, pendingSince: new Date() },
             create: { programId, personId, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date(), pendingSince: new Date() },
@@ -100,7 +101,7 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
     it('releases the hold without a +1 once the sale has ended', async () => {
         await prisma.program.update({ where: { id: programId }, data: { saleEndedAt: new Date() } });
         try {
-            await prisma.programParticipant.upsert({
+            await fixtureClient.programParticipant.upsert({
                 where: { programId_personId: { programId, personId } },
                 update: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date(), paymentPlanDeniedAt: null, pendingSince: new Date() },
                 create: { programId, personId, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date(), pendingSince: new Date() },
@@ -120,7 +121,7 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
             data: { saleEndedAt: new Date(), maxParticipants: 10, claimantShopifyVariantId: 'dev-mock-claimant-redeliv' },
         });
         try {
-            await prisma.programParticipant.upsert({
+            await fixtureClient.programParticipant.upsert({
                 where: { programId_personId: { programId, personId } },
                 update: { status: 'PENDING', isPaymentPlanRequested: false, inventoryHeldAt: null, paymentPlanDeniedAt: null, pendingSince: new Date() },
                 create: { programId, personId, status: 'PENDING', pendingSince: new Date() },

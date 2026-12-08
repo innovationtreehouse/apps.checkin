@@ -56,7 +56,7 @@ describe('Admin Households API Integration Tests', () => {
         });
 
         // Clean up any leaked state
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { program: { name: { contains: 'Households API Test' } } }
         });
         await prisma.program.deleteMany({
@@ -127,14 +127,14 @@ describe('Admin Households API Integration Tests', () => {
             data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Households API Test Program' }
         });
         testProgramId = program.id;
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId: testProgramId, personId: testUserId, status: 'ACTIVE' }
         });
     });
 
     afterAll(async () => {
         // Clean up — scope membership deletes to this test's households
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { programId: testProgramId }
         });
         await prisma.program.deleteMany({

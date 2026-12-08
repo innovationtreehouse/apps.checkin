@@ -64,8 +64,8 @@ describe('membership year fill (release 1)', () => {
         personId = (await prisma.person.create({ data: { name: `${TAG} adult`, email: `adult-${TAG}@example.com`, householdId } })).id;
 
         type Row = Prisma.OrgMembershipProcessUncheckedCreateInput;
-        const app = (data: Omit<Row, 'orgMembershipId'>) => prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, ...data } });
-        const agreement = (data: Omit<Row, 'kind' | 'subjectPersonId'>) => prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: personId, ...data } });
+        const app = (data: Omit<Row, 'orgMembershipId'>) => fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, ...data } });
+        const agreement = (data: Omit<Row, 'kind' | 'subjectPersonId'>) => fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: personId, ...data } });
 
         ids.paid = (await app({ kind: 'RENEWAL', status: 'ACTIVE', paidAt: new Date('2025-07-30T12:00:00Z'), appliesToYear: 2024 })).id;
         ids.unpaidJoin = (await app({ kind: 'INITIAL', status: 'ARCHIVED', createdAt: new Date('2025-06-20T12:00:00Z') })).id;

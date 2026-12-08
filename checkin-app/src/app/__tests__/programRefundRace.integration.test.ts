@@ -9,6 +9,7 @@
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
 import { raiseReversalByOrderId } from '@/lib/finance/reconcile/reversals';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { Client } from 'pg';
 
 jest.mock('@/lib/email', () => ({
@@ -40,7 +41,7 @@ describe('a refund recorded during activation', () => {
 
     async function pendingChild(): Promise<number> {
         const p = await prisma.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } });
-        await prisma.programParticipant.create({ data: { programId, personId: p.id, status: 'PENDING', pendingSince: new Date() } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: p.id, status: 'PENDING', pendingSince: new Date() } });
         return p.id;
     }
     const statusOf = async (personId: number) =>
@@ -57,7 +58,7 @@ describe('a refund recorded during activation', () => {
     afterAll(async () => {
         await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
         await prisma.orderReversal.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         await prisma.person.deleteMany({ where: { householdId } });
         await prisma.household.delete({ where: { id: householdId } });

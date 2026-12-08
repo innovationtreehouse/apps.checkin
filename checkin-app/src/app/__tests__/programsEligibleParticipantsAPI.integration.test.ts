@@ -44,7 +44,7 @@ describe('Eligible Participants API Integration Tests', () => {
             .map(u => u.householdId)
             .filter((id): id is number => id !== null && id !== undefined);
 
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { personId: { in: existingUserIds } }
         });
 
@@ -169,7 +169,7 @@ describe('Eligible Participants API Integration Tests', () => {
         const validProgramIds = [publicProgramId, orgMemberOnlyProgramId].filter(id => id !== undefined);
 
         if (existingUserIds.length > 0) {
-            await prisma.programParticipant.deleteMany({
+            await fixtureClient.programParticipant.deleteMany({
                 where: { personId: { in: existingUserIds } }
             });
 
@@ -281,13 +281,13 @@ describe('Eligible Participants API Integration Tests', () => {
         it('lists a person who withdrew from the program, so they can be enrolled again', async () => {
              const where = { programId_personId: { programId: publicProgramId, personId: alreadyEnrolledId } };
              const before = await prisma.programParticipant.findUniqueOrThrow({ where });
-             await prisma.programParticipant.update({ where, data: { status: 'WITHDRAWN', endedAt: new Date() } });
+             await fixtureClient.programParticipant.update({ where, data: { status: 'WITHDRAWN', endedAt: new Date() } });
              try {
                  (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } });
                  const data = await (await GET(createReq(publicProgramId, 'Candidate'), createParams(publicProgramId))).json();
                  expect(data.members.map((m: { name: string }) => m.name)).toContain('Already Enrolled Candidate');
              } finally {
-                 await prisma.programParticipant.update({ where, data: { status: before.status, endedAt: null } });
+                 await fixtureClient.programParticipant.update({ where, data: { status: before.status, endedAt: null } });
              }
         });
 

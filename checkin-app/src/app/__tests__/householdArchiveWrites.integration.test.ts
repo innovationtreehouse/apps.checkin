@@ -30,6 +30,7 @@ afterAll(() => holder.$disconnect());
 const TAG = `household-archive-writes-${Date.now()}`;
 
 let prisma: typeof PrismaSingleton;
+let fixtureClient: FixtureClientModule.FixtureClient;
 let withArchivedHouseholds: typeof Archived.withArchivedHouseholds;
 let archiveHousehold: typeof ArchiveAction.archiveHousehold;
 let unarchiveHousehold: typeof ArchiveAction.unarchiveHousehold;
@@ -83,7 +84,8 @@ let restoreBoardSettings: () => Promise<void> = async () => {};
 
 beforeAll(async () => {
     prisma = (await import('@/lib/prisma')).default;
-    const { asFixtureClient } = await import('@/lib/dev/fixtureClient');
+    const { asFixtureClient, fixtureClient: appFixtureClient } = await import('@/lib/dev/fixtureClient');
+    fixtureClient = appFixtureClient;
     holder = asFixtureClient(new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) }));
     ({ withArchivedHouseholds } = await import('@/lib/household/archived'));
     ({ archiveHousehold, unarchiveHousehold } = await import('@/lib/household/archiveAction'));
@@ -106,7 +108,7 @@ afterAll(async () => {
     await prisma.trustedAdultReview.deleteMany({ where: { householdId: { in: householdIds } } });
     await prisma.trustedAdult.deleteMany({ where: { householdId: { in: householdIds } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: householdIds } } } });
-    await prisma.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.program.deleteMany({ where: { id: { in: programIds } } });
     await prisma.personRole.deleteMany({ where: { personId: { in: personIds } } });

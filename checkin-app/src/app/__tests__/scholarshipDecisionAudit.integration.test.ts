@@ -10,6 +10,7 @@ import { POST as approve } from '@/app/api/finance-ops/payment-plans/route';
 import { POST as refuse } from '@/app/api/finance-ops/payment-plans/refuse/route';
 import { POST as manualHold } from '@/app/api/finance-ops/payment-plans/manual-hold/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -31,7 +32,7 @@ describe('scholarship decisions and their audit rows', () => {
     const key = () => ({ programId_personId: { programId, personId: applicantId } });
     const signInAs = (id: number) =>
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id, isBoardMember: true, isFinance: true } });
-    const request = (inventoryHeldAt: Date | null) => prisma.programParticipant.create({
+    const request = (inventoryHeldAt: Date | null) => fixtureClient.programParticipant.create({
         data: { programId, personId: applicantId, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt },
     });
     const auditFor = (actor: number) => prisma.auditLog.findFirstOrThrow({
@@ -68,7 +69,7 @@ describe('scholarship decisions and their audit rows', () => {
 
     afterEach(async () => {
         jest.restoreAllMocks();
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
     });
 
     afterAll(async () => {

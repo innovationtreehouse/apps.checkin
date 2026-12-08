@@ -80,7 +80,7 @@ describe('compliance report — person BG buckets', () => {
     const cleanup = async () => {
         const progs = await prisma.program.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const progIds = progs.map(p => p.id);
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
         await prisma.programVolunteer.deleteMany({ where: { programId: { in: progIds } } });
         await prisma.programInstance.deleteMany({ where: { programId: { in: progIds } } });
         // Drop the leadMentor FK before deleting the lead person.
@@ -125,9 +125,9 @@ describe('compliance report — person BG buckets', () => {
 
         const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `${TAG} program`, leadMentorId: leadId } });
         programId = program.id;
-        await prisma.programParticipant.create({ data: { programId, personId: participantId } });
-        await prisma.programParticipant.create({ data: { programId, personId: freshId } });
-        await prisma.programParticipant.create({ data: { programId, personId: missingDobId } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: participantId } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: freshId } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: missingDobId } });
         await prisma.programVolunteer.create({ data: { programId, personId: volunteerId } });
         await prisma.programVolunteer.create({ data: { programId, personId: minorId } });
         // Adult, no check → NEEDED. Leads a run of the program and nothing else.

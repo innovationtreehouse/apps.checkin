@@ -11,6 +11,7 @@
 import { findAssociatedEventAt, processVisitCheckout } from '@/lib/attendanceTransitions';
 import { MAX_VISIT_MS } from '@/lib/visitTimes';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const TAG = 'attendance-transitions-test';
 const HOUR = 60 * 60 * 1000;
@@ -32,7 +33,7 @@ describe('attendanceTransitions', () => {
         });
         participantId = p.id;
         householdIds.push(p.householdId);
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId, personId: participantId, status: 'ACTIVE', pendingSince: null },
         });
 
@@ -49,7 +50,7 @@ describe('attendanceTransitions', () => {
     });
 
     afterAll(async () => {
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         await prisma.person.deleteMany({ where: { id: { in: [participantId, unenrolledId] } } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
