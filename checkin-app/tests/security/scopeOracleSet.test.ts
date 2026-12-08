@@ -97,6 +97,7 @@ const ORACLES = [
     'receipt-routes.test.ts',
     'receipt-strip.test.ts',
     'reference-conflict-strip.test.ts',
+    'reservation-staffed-route.test.ts',
     'review-queue-strip.test.ts',
     'roles-route.test.ts',
     'roster-token.test.ts',
