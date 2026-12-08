@@ -31,6 +31,16 @@ describe("AdminEventSchema", () => {
     expect(result.error?.issues[0]?.message).toBe("since must be an ISO-8601 timestamp");
   });
 
+  it.each(["2026-12-07T10:30", "2026-12-07T10:30:00", "2026-12-07T10:30:00+02:00", "2026-12-07T10:30+02:00"])(
+    "rejects a since or to that is not UTC: %s",
+    (value) => {
+      expect(AdminEventSchema.safeParse({ ...base, since: value }).success).toBe(false);
+      expect(AdminEventSchema.safeParse({ ...base, mode: "reset-watermark", objectType: "PAYOUT", to: value }).success).toBe(
+        false,
+      );
+    },
+  );
+
   it("rejects an invalid objectType", () => {
     expect(() => AdminEventSchema.parse({ ...base, objectType: "WIDGET" })).toThrow();
   });
