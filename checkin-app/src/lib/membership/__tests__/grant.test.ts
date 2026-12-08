@@ -6,6 +6,7 @@ import { grantMembership, grantMessage, refuseGrantIfDenied, type GrantResult } 
 import { raiseDeniedHouseholdActivity } from '@/lib/membership/householdStatus';
 import { createRenewalProcess } from '@/lib/membership/renewal';
 import { certifyPaymentPlan, yearVariantId } from '@/lib/membership/payment';
+import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from '@/lib/household/leads';
 
 jest.mock('@/lib/prisma', () => {
     const db = {
@@ -26,6 +27,10 @@ jest.mock('@/lib/membership/payment', () => ({
     ...jest.requireActual('@/lib/membership/payment'),
     certifyPaymentPlan: jest.fn().mockResolvedValue(undefined),
     yearVariantId: jest.fn(),
+}));
+jest.mock('@/lib/household/leads', () => ({
+    ...jest.requireActual('@/lib/household/leads'),
+    hasLeadWithEmail: jest.fn().mockResolvedValue(true),
 }));
 jest.mock('@/lib/membership/householdStatus', () => ({
     ...jest.requireActual('@/lib/membership/householdStatus'),
@@ -58,6 +63,16 @@ describe('refuseGrantIfDenied', () => {
 
 describe('grantMembership opening an application', () => {
     beforeEach(() => jest.clearAllMocks());
+
+    it('refuses a household with no lead who has an email, before touching its membership (HOUSEHOLD.3-d13)', async () => {
+        findUnique.mockResolvedValue(null);
+        jest.mocked(hasLeadWithEmail).mockResolvedValueOnce(false);
+
+        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, 2026)).rejects.toThrow(GRANT_NEEDS_LEAD_EMAIL);
+        expect(hasLeadWithEmail).toHaveBeenCalledWith(prisma, 7);
+        expect(prisma.orgMembership.createMany).not.toHaveBeenCalled();
+        expect(certifyPaymentPlan).not.toHaveBeenCalled();
+    });
 
     it('refuses when a deny lands between the pre-check and the row lock', async () => {
         findUnique.mockResolvedValue({ status: 'NONE' } as Awaited<ReturnType<typeof prisma.orgMembership.findUnique>>);

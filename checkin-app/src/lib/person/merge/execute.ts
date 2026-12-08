@@ -9,6 +9,7 @@ import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { LEAD_WITH_EMAIL_REQUIRED, leavesNoLeadWithEmail } from "@/lib/household/leads";
 import { KIND_TO_FLAG, setRoleFlag, lockBoardRoles, RoleMatrixError, trustStatus } from "@/lib/roles";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
@@ -166,13 +167,15 @@ async function ownHouseholdRefusal(db: DbClient, actor: AuthenticatedUser, keep:
 
 /**
  * A merge whose keeper ends with no email while a program it leads, or one it takes
- * over from the merged-away side, hasn't finished, as a refusal, or null.
+ * over from the merged-away side, hasn't finished, or while it is its household's only
+ * lead with an email, as a refusal, or null.
  */
 async function leaderEmailMergeRefusal(db: DbClient, keep: KeepSubject, merge: MergeSubject, keeperUpdate: Record<string, unknown>): Promise<MergeRefusal | null> {
     const finalEmail = "email" in keeperUpdate ? keeperUpdate.email : keep.email;
     if (!isBlankEmail(finalEmail ?? null)) return null;
     if (!isBlankEmail(keep.email) && await leadsUnfinishedProgram(db, [keep.id])) return { status: 409, error: LEADER_EMAIL_REQUIRED };
     if (await leadsUnfinishedProgram(db, [merge.id])) return { status: 409, error: LEADER_NEEDS_EMAIL };
+    if (keep.isHouseholdLead && await leavesNoLeadWithEmail(db, keep.householdId, keep.id, { email: null })) return { status: 409, error: LEAD_WITH_EMAIL_REQUIRED };
     return null;
 }
 

@@ -20,6 +20,7 @@ import { orgToday } from "@/lib/appSettings";
 import { householdHasDisputedCheck } from "@/lib/membership/checkStanding";
 import { lockProcessRows } from "@/lib/lockOrder";
 import type { DbClient, TxClient } from "@/lib/db-client";
+import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from "@/lib/household/leads";
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
 const settleModule = () => import("@/lib/membership/settleHouseholdBg");
@@ -475,6 +476,9 @@ export async function certifyPaymentPlan(processId: number, actorId: number, opt
     // No actor may certify (mark paid + activate) their own household's membership. No role bypasses this.
     if (await hasHouseholdConflict(prisma, actorId, process.orgMembership?.householdId)) {
         throw new PaymentError("forbidden", "You cannot certify your own household's membership — someone outside your household must.");
+    }
+    if (process.orgMembership && !(await hasLeadWithEmail(prisma, process.orgMembership.householdId))) {
+        throw new PaymentError("wrong_phase", GRANT_NEEDS_LEAD_EMAIL);
     }
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
     const boundary = settings?.orgMembershipYearBoundary;

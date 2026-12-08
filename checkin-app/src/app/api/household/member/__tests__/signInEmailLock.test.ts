@@ -30,6 +30,7 @@ jest.mock("@/lib/household/leads", () => ({
     ...jest.requireActual("@/lib/household/leads"),
     householdLeadship: jest.fn(),
     setsHouseholdAges: jest.fn().mockResolvedValue(true),
+    refuseLeavingNoLeadWithEmail: jest.fn(),
 }));
 
 const tx = {

@@ -12,7 +12,7 @@ describe("SystemStatusHealthPage", () => {
     it("reads config health once for the Problems, Integration Config and Scheduled Jobs boxes", async () => {
         const fetchFn = mockFetchJson({
             "/api/system-status/kiosk-version": { version: "dev" },
-            "/api/system-status/health": { days: [] },
+            "/api/system-status/health": { days: [], leadEmail: { households: 2, programs: 0 } },
             "/api/system-status/kiosk-heartbeat": { heartbeat: { SystemMetricLog: [], KioskProtocolSeen: [] } },
             "/api/system-status/config-health": {
                 checks: [{ id: "email", label: "Email transport", ok: true, detail: "SMTP set" }],
@@ -26,6 +26,8 @@ describe("SystemStatusHealthPage", () => {
         expect(await screen.findByText("Email transport")).toBeInTheDocument();
         expect(await screen.findByText("nightly")).toBeInTheDocument();
         expect(await screen.findByText("Badge Scan Response Times (Last 30 Days)")).toBeInTheDocument();
+        expect(await screen.findByText("Member households with no lead who has an email")).toBeInTheDocument();
+        expect(screen.getByText("2")).toBeInTheDocument();
         expect(fetchFn.mock.calls.filter(([url]) => String(url).includes("config-health"))).toHaveLength(1);
     });
 
