@@ -5,7 +5,7 @@
  * packages/income/prisma/seed.ts). The flow stack has no store mirror and no
  * QuickBooks, so matching itself is covered by the library's DB tier.
  */
-import { loginAs, api, type Session } from "./helpers";
+import { loginAs, api, accountOfType, type Session } from "./helpers";
 
 const FINANCE = "finance@example.com";
 const BOARD = "boardmember@example.com";
@@ -119,13 +119,14 @@ describe("income — finance journey", () => {
     expect(mapped.status).toBe(200);
     expect(mapped.json).toMatchObject({ variantId: variant, budgetOwnerId: null });
     expect((await send(f, "PUT", `/api/income/items/${variant}/category`, { budgetOwnerId: null, quickBooksAccountId: "Sales" })).status).toBe(400);
-    // The ids are LOCAL_QUICKBOOKS_ACCOUNTS': 8001 is Bank, which a store sale can't book to; 8002 is Income.
-    expect((await send(f, "PUT", `/api/income/items/${variant}/category`, { budgetOwnerId: null, quickBooksAccountId: "8001" })).status).toBe(400);
-    const withAccount = await send(f, "PUT", `/api/income/items/${variant}/category`, { budgetOwnerId: null, quickBooksAccountId: "8002" });
+    // A store sale can't book to a Bank account; it books to an Income account.
+    const [bank, income] = await Promise.all([accountOfType(f, "Bank"), accountOfType(f, "Income")]);
+    expect((await send(f, "PUT", `/api/income/items/${variant}/category`, { budgetOwnerId: null, quickBooksAccountId: bank })).status).toBe(400);
+    const withAccount = await send(f, "PUT", `/api/income/items/${variant}/category`, { budgetOwnerId: null, quickBooksAccountId: income });
     expect(withAccount.status).toBe(200);
-    expect(withAccount.json).toMatchObject({ quickBooksAccountId: "8002" });
+    expect(withAccount.json).toMatchObject({ quickBooksAccountId: income });
     const items = await api<ItemRow[]>(f, "/api/income/items");
-    expect(items.json.find((i) => i.variantId === variant)).toMatchObject({ decision: "general", budgetOwnerId: null, budgetOwnerName: null, quickBooksAccountId: "8002" });
+    expect(items.json.find((i) => i.variantId === variant)).toMatchObject({ decision: "general", budgetOwnerId: null, budgetOwnerName: null, quickBooksAccountId: income });
     expect((await send(f, "DELETE", `/api/income/items/${variant}/category`)).status).toBe(200);
     expect((await send(f, "DELETE", `/api/income/items/${variant}/category`)).status).toBe(404);
 

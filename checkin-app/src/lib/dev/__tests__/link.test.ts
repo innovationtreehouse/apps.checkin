@@ -84,12 +84,13 @@ it("names every role's account in the local stand-in list under a type the role 
     }
 });
 
-it("links the buckets on local from the stand-ins and leaves Shopify to the mock", async () => {
+it("links each bucket to the Class its name maps to, on local from the stand-ins, and leaves Shopify to the mock", async () => {
     env.mockReturnValue("local");
     await expect(linkDevExternalIds()).resolves.toMatch(/Shopify left to the local mock/);
     expect(refresh).not.toHaveBeenCalled();
-    expect(tx.budgetOwner.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { quickBooksClassId: "9001" } });
-    expect(tx.budgetOwner.update).toHaveBeenCalledWith({ where: { id: 2 }, data: { quickBooksClassId: "9006" } });
+    const classId = (name: string) => LOCAL_QUICKBOOKS_CLASSES.find((c) => c.name === name)!.id;
+    expect(tx.budgetOwner.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { quickBooksClassId: classId("Facility") } });
+    expect(tx.budgetOwner.update).toHaveBeenCalledWith({ where: { id: 2 }, data: { quickBooksClassId: classId("Sponsored Programs:Woodworking") } });
     expect(tx.membershipYearVariant.upsert).not.toHaveBeenCalled();
 });
 
@@ -112,12 +113,12 @@ it("fails naming each missing object, and writes nothing", async () => {
     env.mockReturnValue("dev");
     stockDevStore();
     products.delete(devSeedProgramHandle("Woodworking 101", "claimant"));
-    classes.mockResolvedValue(LOCAL_QUICKBOOKS_CLASSES.filter((c) => c.name !== "Woodworking 101"));
-    accounts.mockResolvedValue(LOCAL_QUICKBOOKS_ACCOUNTS.filter((a) => a.name !== "Merchant fees"));
+    classes.mockResolvedValue(LOCAL_QUICKBOOKS_CLASSES.filter((c) => c.name !== "Sponsored Programs:Woodworking"));
+    accounts.mockResolvedValue(LOCAL_QUICKBOOKS_ACCOUNTS.filter((a) => a.name !== "Office expenses:Merchant account fees"));
     const failure = linkDevExternalIds();
     await expect(failure).rejects.toThrow(DevLinkError);
     await expect(failure).rejects.toThrow(
-        /QuickBooks Class "Woodworking 101".*QuickBooks account "Merchant fees".*SHOPIFY_FEES.*"dev-seed-program-woodworking-101-reserved-seat".*Run the dev sandbox and dev-store setup scripts/,
+        /QuickBooks Class "Sponsored Programs:Woodworking" for bucket "Woodworking 101".*QuickBooks account "Office expenses:Merchant account fees".*SHOPIFY_FEES.*"dev-seed-program-woodworking-101-reserved-seat".*Run the dev sandbox and dev-store setup scripts/,
     );
     for (const model of Object.values(tx)) for (const fn of Object.values(model)) expect(fn).not.toHaveBeenCalled();
 });
