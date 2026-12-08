@@ -18,7 +18,7 @@ jest.mock("@checkin/receipt/components/ReceiptEditor", () => ({ __esModule: true
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
   useLoad: (path: string | null) => ({
-    data: path === "/r1" ? { ...receipt, state: mockState } : path === null ? null : path.endsWith("/duplicate-group") ? { members: [], dismissed: [] } : [],
+    data: path === "/r1" ? { ReceiptView: { ...receipt, state: mockState } } : path === null ? null : path.endsWith("/duplicate-group") ? { members: [], dismissed: [] } : [],
     error: null,
     reload: mockReload,
   }),

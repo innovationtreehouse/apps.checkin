@@ -490,6 +490,16 @@ describeDb("getGift", () => {
     expect(gift.events.map((e) => e.eventType)).toEqual(["MANUAL_IN_KIND_RECORDED"]);
   });
 
+  it("shows why the capital registration last failed, on either kind of gift, and null when it has not", async () => {
+    const receiptId = await receiptGift();
+    const { id: manualId } = await manualGift();
+    expect(await inKindAcceptService.getGift(orgId, "receipt", receiptId)).toMatchObject({ capitalLastError: null });
+    await db.inKindDonation.update({ where: { id: receiptId }, data: { capitalFirstFailedAt: new Date(), capitalLastError: "register refused line 1" } });
+    await db.manualInKindDonation.update({ where: { id: manualId }, data: { capitalFirstFailedAt: new Date(), capitalLastError: "register down" } });
+    expect(await inKindAcceptService.getGift(orgId, "receipt", receiptId)).toMatchObject({ capitalLastError: "register refused line 1" });
+    expect(await inKindAcceptService.getGift(orgId, "manual", manualId)).toMatchObject({ capitalLastError: "register down" });
+  });
+
   it("shows a failed inventory load as not loaded, with the reason inventory recorded", async () => {
     const asked: string[] = [];
     configure(

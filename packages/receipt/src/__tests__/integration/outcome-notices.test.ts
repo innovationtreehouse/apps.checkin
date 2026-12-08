@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { db } from "../../db";
 import type { OutcomeNotice } from "../../contract";
-import { oweOutcomeNotice, sweepOutcomeNotices } from "../../services/outcomeNotices";
+import { oweOutcomeNotice, stuckNoticeReason, sweepOutcomeNotices } from "../../services/outcomeNotices";
 import { receiptService } from "../../services/receiptService";
 import { retryStuckItem, stuckItems } from "../../stuckItems";
 import { describeDb } from "../helpers/db";
@@ -169,7 +169,9 @@ describeDb("receipt outcome notices", () => {
     expect(await sweepOutcomeNotices()).toEqual({ handedOver: 0, failed: 0 });
     expect(sent).toEqual([]);
 
+    expect(await stuckNoticeReason(id)).toEqual({ failureReason: "Not handed to the email outbox: outbox down" });
     await retryStuckItem({ id: String(row.id), step: "outcome email" });
+    expect(await stuckNoticeReason(id)).toBeNull();
     expect(sent.map((s) => s.key)).toEqual([`receipt-outcome-${id}-receipt_rejected-uploader`, `receipt-outcome-${id}-receipt_rejected-reimbursee`]);
     expect((await notices(id))[0].doneAt).not.toBeNull();
     expect(await stuckItems()).toEqual([]);

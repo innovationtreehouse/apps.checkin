@@ -273,14 +273,14 @@ export const mailQueueService = {
 
   /**
    * Every captured email not yet processed that no person has dismissed from the Problems list at its capture time,
-   * oldest capture first: its id, times, and whether its stored copy is past retention, when a replay can no longer
-   * process it. Never its key, error or content.
+   * oldest capture first: its id, times, why its last processing failed, and whether its stored copy is past
+   * retention, when a replay can no longer process it. Never its key or content.
    */
-  async listUnprocessed(): Promise<{ id: number; receivedAt: Date; capturedAt: Date; expired: boolean }[]> {
+  async listUnprocessed(): Promise<{ id: number; receivedAt: Date; capturedAt: Date; processError: string | null; expired: boolean }[]> {
     const now = Date.now();
     const rows = await db.receiptMailMessage.findMany({
       where: { orgId: await getOrgId(), processedAt: null },
-      select: { id: true, receivedAt: true, capturedAt: true },
+      select: { id: true, receivedAt: true, capturedAt: true, processError: true },
       orderBy: [{ capturedAt: "asc" }, { id: "asc" }],
     });
     const listed = await ports().problemDismissals.withoutDismissed(

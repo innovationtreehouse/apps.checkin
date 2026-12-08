@@ -206,6 +206,19 @@ describe("a stuck gift's last error", () => {
     expect(screen.queryByText(/Last error/)).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["a gift without a receipt", manual, ManualGiftPage],
+    ["a receipt gift", receipt, ReceiptGiftPage],
+  ])("shows why the capital registration failed on %s, and nothing once it has not", (_what, gift, Page) => {
+    mockGift = { ...gift, capitalLastError: "Capital register refused line 2" };
+    const { unmount } = wrap(<Page />);
+    expect(screen.getByText("Capital registration failed: Capital register refused line 2")).toBeInTheDocument();
+    unmount();
+    mockGift = { ...gift, capitalLastError: null };
+    wrap(<Page />);
+    expect(screen.queryByText(/Capital registration failed/)).not.toBeInTheDocument();
+  });
+
   it("shows a reader the route refuses no error line", () => {
     mockGift = { ...manual, ...STUCK };
     mockError = "You don't have permission to view this.";
