@@ -126,18 +126,23 @@ describe('reservationStaffRuns', () => {
 });
 
 describe('runsReservableBy', () => {
-    it("fetches the caller's led and administered runs", async () => {
+    beforeEach(() => {
         prisma.program.findMany = jest.fn().mockResolvedValue([{ id: LED, participants: [] }]);
         prisma.programVolunteer.findMany = jest.fn().mockResolvedValue([]);
         prisma.programAdministrator.findMany = jest.fn().mockResolvedValue([{ programId: ADMINISTERED, program: { participants: [] } }]);
         prisma.person.findMany = jest.fn().mockResolvedValue([]);
         prisma.event.findMany = jest.fn().mockResolvedValue([]);
+    });
 
+    it("fetches the caller's led and administered runs", async () => {
         expect(await runsReservableBy(session())).toEqual(new Set([LED, ADMINISTERED]));
     });
 
-    it('is every run for the Board', async () => {
+    it('is every run for the Board and sysadmins, with no fetch', async () => {
         expect(await runsReservableBy(session({ isBoardMember: true }))).toBe('every');
+        expect(await runsReservableBy(session({ isSysadmin: true }))).toBe('every');
+        expect(prisma.program.findMany).not.toHaveBeenCalled();
+        expect(prisma.programAdministrator.findMany).not.toHaveBeenCalled();
     });
 
     it('is no run for the unauthenticated', async () => {

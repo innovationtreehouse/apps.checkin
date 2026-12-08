@@ -367,12 +367,17 @@ async function actsForPerson(caller: { id: number; ageBand?: string }, personId:
  * this, and GET /api/programs/reservation-staffed lists it.
  */
 export function reservationStaffRuns(auth: AuthResult, callerContext: CallerContext): 'every' | ReadonlySet<number> {
-    if (auth.type === 'session' && (auth.user.isSysadmin || auth.user.isBoardMember)) return 'every';
+    if (reservesOnEveryRun(auth)) return 'every';
     return new Set([...callerContext.programsLed, ...(callerContext.programsAdministered ?? [])]);
 }
 
-/** reservationStaffRuns over a context fetched with the reservation staff gate's needs. */
+function reservesOnEveryRun(auth: AuthResult): boolean {
+    return auth.type === 'session' && (auth.user.isSysadmin || auth.user.isBoardMember);
+}
+
+/** reservationStaffRuns over a context fetched with the reservation staff gate's needs; no fetch for the Board and sysadmins. */
 export async function runsReservableBy(auth: AuthResult): Promise<'every' | ReadonlySet<number>> {
+    if (reservesOnEveryRun(auth)) return 'every';
     const needs = deriveCtxNeeds({ authorize: 'program-reservation-staff', orderedView: [] });
     return reservationStaffRuns(auth, await buildCallerContext(auth, needs));
 }
