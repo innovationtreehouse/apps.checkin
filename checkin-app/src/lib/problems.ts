@@ -397,16 +397,20 @@ async function quickBooksPostingLines(): Promise<string[]> {
     }
 }
 
+/** A line of the calling run's own for the daily email; `board` sends the Board copy that night. */
+export type TonightLine = { text: string; board?: boolean };
+
 /**
  * The daily email: while anything has been stuck more than a day, an alert is listed, a job has not run on time or its
  * latest run reported failures, or a library has a line of its own, the sysadmin list gets the list; the Board list gets a copy once anything has been stuck
  * or alerted more than two weeks, or a job late that long. Ids, steps, dates and the alerts' count lines only. An unset list sends nothing. Never throws.
- * `tonight` is the calling run's own failures, which its run record does not hold yet; `runStartedAt` is when
+ * `tonight` is the calling run's own failures, which its run record does not hold yet; a `board` line copies the Board
+ * that night. `runStartedAt` is when
  * the calling run started, where the failed-email count ends.
  *
  * ponytail: it sends on every nightly run, so a same-night rerun of the nightly job sends it twice.
  */
-export async function sendProblemsDigest(now = new Date(), tonight: string[] = [], runStartedAt = now): Promise<void> {
+export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[] = [], runStartedAt = now): Promise<void> {
     try {
         const emailWindow = await sinceLastDigest(runStartedAt).catch((err: unknown) => {
             logger.error("[problems] could not read the previous nightly run; counting failed emails over the last day:", err);
@@ -428,7 +432,7 @@ export async function sendProblemsDigest(now = new Date(), tonight: string[] = [
 
         const when = (at: Date) => formatDateTime(at, { timeZone, dateStyle: "medium", timeStyle: "short" });
         const lines = [
-            ...tonight,
+            ...tonight.map((t) => t.text),
             ...quickBooks,
             ...alerts.map((i) => i.detail ?? `${i.library}, ${i.step}: ${i.id}, raised ${when(i.failedAt)}`),
             ...stuck.map((i) => `${i.library}, ${i.step}: ${i.id}, stuck since ${when(i.failedAt)}`),
@@ -440,6 +444,7 @@ export async function sendProblemsDigest(now = new Date(), tonight: string[] = [
         const ctx = { count: String(lines.length), items: lines.join("\n"), actionLink: `${config.baseUrl()}/system-status/health` };
 
         const forBoard =
+            tonight.some((t) => t.board) ||
             [...alerts, ...stuck].some((i) => age(i.failedAt) > BOARD_AFTER_MS) ||
             stale.some((j) => age(j.lastSuccessAt) > BOARD_AFTER_MS) ||
             neverCompleted.some((firstRanAt) => age(firstRanAt) > BOARD_AFTER_MS);

@@ -661,10 +661,20 @@ describe("the upcoming check lapses line", () => {
 
 describe("sendProblemsDigest", () => {
     it("emails the calling run's own failures, which no run record holds yet", async () => {
-        await sendProblemsDigest(NOW, ["Nightly close could not check out visit 7, person 3"]);
+        await sendProblemsDigest(NOW, [{ text: "Nightly close could not check out visit 7, person 3" }]);
 
         expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
         expect(digestCtx().items).toBe("Nightly close could not check out visit 7, person 3");
+    });
+
+    it("copies the Board the same night when a tonight line is marked for the Board", async () => {
+        await sendProblemsDigest(NOW, [
+            { text: "Nightly close could not check out visit 7, person 3" },
+            { text: "Nightly close found keyholders still checked in, so the facility may have been left open: person 1 (visit 11)", board: true },
+        ]);
+
+        expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
+        expect(digestCtx().items).toBe("Nightly close could not check out visit 7, person 3\nNightly close found keyholders still checked in, so the facility may have been left open: person 1 (visit 11)");
     });
 
     it("emails the QuickBooks posting warnings in force, whichever run went first", async () => {
@@ -676,7 +686,7 @@ describe("sendProblemsDigest", () => {
     it("still sends when the QuickBooks posting warnings can't be read", async () => {
         currentPostingWarnings.mockRejectedValue(new Error("db down"));
         jest.spyOn(console, "error").mockImplementation(() => {});
-        await sendProblemsDigest(NOW, ["Nightly close could not check out visit 7, person 3"]);
+        await sendProblemsDigest(NOW, [{ text: "Nightly close could not check out visit 7, person 3" }]);
         expect(digestCtx().items).toBe("Nightly close could not check out visit 7, person 3");
     });
 
