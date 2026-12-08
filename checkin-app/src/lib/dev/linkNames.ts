@@ -21,7 +21,7 @@ export const DEV_SEED_CLASSES = [
     "Sponsored Programs:FLL",
     "Sponsored Programs:FLL Camp",
     "Sponsored Programs:FLL Explore",
-    "Sponsored Programs:FRC 9577 Recoil",
+    "Sponsored Programs:FRC Team",
     "Sponsored Programs:Informal Lego",
     "Sponsored Programs:Laser Cutter",
     "Sponsored Programs:Partner Programs",
