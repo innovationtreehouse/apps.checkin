@@ -246,13 +246,12 @@ describe('GET /api/cron/reconcile-shopify — expense catch-up step', () => {
         expect(prisma.cronRunLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ success: true, error: '3 item(s) failed' }) });
     });
 
-    it('records the cron run as failed for provisionals the inventory catch-up could not reconcile', async () => {
+    it('leaves provisionals the inventory catch-up could not reconcile to the Problems list', async () => {
         jest.mocked(catchUpInventoryEvents).mockResolvedValue({ ...INVENTORY_EVENTS, reconcileFailed: 2 });
 
         const body = await (await GET(req())).json();
 
-        expect(body).toMatchObject({ success: true, failed: 2 });
-        expect(prisma.cronRunLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ success: true, error: '2 item(s) failed' }) });
+        expect(body).toMatchObject({ success: true, failed: 0 });
     });
 
     it('records the cron run as failed for receipt rows the sweeps could not move', async () => {
@@ -296,13 +295,12 @@ describe('GET /api/cron/reconcile-shopify — expense catch-up step', () => {
         expect(prisma.cronRunLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ success: true, error: '1 item(s) failed' }) });
     });
 
-    it('records the cron run as failed for outcome email failures', async () => {
+    it('leaves outcome emails the hand-over could not hand over to the Problems list', async () => {
         jest.mocked(sweepOutcomeNotices).mockResolvedValue({ ...RECEIPT_OUTCOMES, failed: 3 });
 
         const body = await (await GET(req())).json();
 
-        expect(body).toMatchObject({ success: true, failed: 3 });
-        expect(prisma.cronRunLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ success: true, error: '3 item(s) failed' }) });
+        expect(body).toMatchObject({ success: true, failed: 0 });
     });
 
     it('records the cron run as failed for mail items and files the retention steps could not handle', async () => {
@@ -321,6 +319,17 @@ describe('GET /api/cron/reconcile-shopify — expense catch-up step', () => {
         const body = await (await GET(req())).json();
 
         expect(body).toMatchObject({ success: true, failed: 0 });
+    });
+
+    it('leaves failed catalog events to the Problems list, and records the run as failed for a catch-up that could not read the events', async () => {
+        jest.mocked(catchUpInventoryEvents).mockResolvedValue({ ...INVENTORY_EVENTS, failed: 1, unreadable: true });
+        jest.mocked(catchUpWorkflowEvents).mockResolvedValue({ ...WORKFLOW_EVENTS, failed: 2 });
+        jest.mocked(runExpenseCatchUp).mockResolvedValue({ ...EXPENSE, catalogEvents: { ...EXPENSE.catalogEvents, failed: 3, unreadable: true } });
+
+        const body = await (await GET(req())).json();
+
+        expect(body).toMatchObject({ success: true, failed: 2 });
+        expect(prisma.cronRunLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ success: true, error: '2 item(s) failed' }) });
     });
 
     it("records the cron run as failed when workflow-mapping could not read the catalog's events", async () => {

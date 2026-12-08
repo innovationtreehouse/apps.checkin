@@ -15,14 +15,14 @@
     "@aws-sdk/client-sns": "^3.700.0",
     "@checkin/monitoring-db": "*",
     "@checkin/telemetry": "*",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@checkin/pg-test-harness": "*",
     "@types/node": "^24.0.0",
-    "@vitest/coverage-v8": "^4.1.8",
+    "@vitest/coverage-v8": "^4.1.12",
     "tsx": "^4.19.0",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.12"
   }
 }

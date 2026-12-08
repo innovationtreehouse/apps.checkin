@@ -1,15 +1,19 @@
 import type { NextConfig } from "next";
 import path from "node:path";
 import { MAX_UPLOAD_BODY_BYTES } from "./src/lib/requestBodyLimit";
+import libraries from "./libraries.json";
 
 const nextConfig: NextConfig = {
   output: 'standalone',
   // The repo-root AGENTS.md is the agent guide; stop `next dev` generating one here.
   agentRules: false,
-  // The checkin-hosted libraries ship raw TS/TSX — route factories
-  // off their `.` entry, client pages and nav off subpath exports — so Next must
-  // transpile them.
-  transpilePackages: ['@checkin/global-catalog', '@checkin/local-inventory', '@checkin/bulk-donation', '@checkin/expense', '@checkin/workflow-mapping', '@checkin/income', '@checkin/receipt', '@checkin/quickbooks', '@checkin/s-ingest-core', '@checkin/pg-kit', '@checkin/component-kit', '@checkin/component-ui'],
+  // The checkin-hosted libraries (libraries.json) and the shared packages below
+  // ship raw TS/TSX — route factories off their `.` entry, client pages and nav
+  // off subpath exports — so Next must transpile them.
+  transpilePackages: [
+    ...libraries.map((lib) => lib.package),
+    '@checkin/quickbooks', '@checkin/s-ingest-core', '@checkin/pg-kit', '@checkin/component-kit', '@checkin/component-ui',
+  ],
   // Deps hoist to the repo-root node_modules and future @checkin/* packages live
   // in ../packages. Point standalone file tracing at the repo root so it follows
   // those symlinks and bundles the linked code into the image (otherwise Next

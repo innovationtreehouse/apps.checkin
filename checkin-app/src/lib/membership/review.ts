@@ -731,7 +731,7 @@ export async function boardResetReview(processId: number, actorId: number, opts:
             throw new ReviewError("wrong_phase", "This background-check review is neither blocked nor still in progress.");
         }
         const clearsSubject = !!opts.wrongPerson && fresh.subjectPersonId !== null;
-        const reviewStatus = blocked ? blockedResetStatus(fresh, await applicationCheckStarted(tx, process.orgMembershipId, fresh)) : fresh.status;
+        const reviewStatus = blocked ? blockedResetStatus(fresh, await applicationCheckStarted(tx, process.orgMembershipId)) : fresh.status;
         // The deleted attestations, a rejection and its note included, live on only in the audit row.
         const attestations = await tx.backgroundCheckAttestation.findMany({ where: { processId }, orderBy: { id: "asc" } });
         await tx.backgroundCheckAttestation.deleteMany({ where: { processId } });
@@ -931,17 +931,17 @@ type BlockedResetRow = {
 };
 
 /** `householdCheckStarted` for a household application's own household; false for a check review. */
-async function applicationCheckStarted(db: DbClient, orgMembershipId: number | null, app: { bgConsentAt: Date | null }): Promise<boolean> {
+async function applicationCheckStarted(db: DbClient, orgMembershipId: number | null): Promise<boolean> {
     if (orgMembershipId === null) return false;
     const membership = await db.orgMembership.findUnique({ where: { id: orgMembershipId }, select: { householdId: true } });
-    return !!membership && householdCheckStarted(db, membership.householdId, app);
+    return !!membership && householdCheckStarted(db, membership.householdId);
 }
 
 /**
  * The step a BLOCKED review or application resumes at when its block is lifted. A
  * check review returns to waiting for review. A paid, signed household application
  * waits at PENDING_BG_CLEARANCE whatever its check track says: payment is never asked
- * for again, and settleHouseholdBg opens a review if none is under way. Any other
+ * for again. Any other
  * goes back to the external step when its check is not started
  * (`householdCheckStarted`) or the agreement is missing, so it never reaches payment
  * or activation unsigned; an unpaid one otherwise goes to PENDING_PAYMENT.

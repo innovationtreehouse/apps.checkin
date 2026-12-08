@@ -333,6 +333,26 @@ describe("membership-ops/households page", () => {
     expect(screen.getAllByText("✉ Broken email")).toHaveLength(1);
   });
 
+  it("flags a current member household none of whose leads has an email (HOUSEHOLD.3-d12, HOUSEHOLD.6-d4)", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const lead = (id: number, email: string | null) => ({ id, name: `Lead ${id}`, email, isBoardMember: false, isHouseholdLead: true });
+    mockFetchJson({
+      "/api/membership-ops/households": {
+        households: [
+          { id: 4, name: "The Unreachables", orgMembership: { status: "ACTIVE" }, householdMembers: [lead(40, null), lead(41, "")] },
+          { id: 5, name: "The Reachables", orgMembership: { status: "ACTIVE" }, householdMembers: [lead(50, null), lead(51, "r@example.com")] },
+          { id: 6, name: "The Reimbursees", orgMembership: null, householdMembers: [lead(60, null)] },
+          { id: 7, name: "The Revoked", orgMembership: { status: "REVOKED" }, householdMembers: [lead(70, null)] },
+          { id: 8, name: "The Lapsed", orgMembership: { status: "ACTIVE" }, validUntil: "2000-01-01", householdMembers: [lead(80, null)] },
+        ],
+      },
+    });
+    renderWithProviders(<AdminHouseholdsPage />);
+    await screen.findByText("The Unreachables");
+
+    expect(screen.getAllByText("✉ No lead with email")).toHaveLength(1);
+  });
+
   it("labels a household that said it won't renew with the year and the date it said so", async () => {
     setSession({ id: 1, isBoardMember: true });
     mockFetchJson({

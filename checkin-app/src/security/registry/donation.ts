@@ -22,10 +22,11 @@ const FINANCE_OR_BOARD_VIEW: readonly OrderedViewEntry[] = [
     ['isBoardMember', FINANCE_TOKENS],
 ];
 const FINANCE_VIEW: readonly OrderedViewEntry[] = [['isFinance', FINANCE_TOKENS]];
-// A gift's page also gives finance alone the `finance` tier: a failed post's QuickBooks fault text.
+// A gift's page also gives finance and the Board the `personal` tier, for why its capital
+// registration last failed, and finance alone the `finance` tier: a failed post's QuickBooks fault text.
 const GIFT_DETAIL_VIEW: readonly OrderedViewEntry[] = [
-    ['isFinance', [...FINANCE_TOKENS, 'everyones:finance']],
-    ['isBoardMember', FINANCE_TOKENS],
+    ['isFinance', [...FINANCE_TOKENS, 'everyones:personal', 'everyones:finance']],
+    ['isBoardMember', [...FINANCE_TOKENS, 'everyones:personal']],
 ];
 const NO_PII_TOKENS = ['everyones:internal', 'public'] as const;
 const IN_KIND_READ_VIEW: readonly OrderedViewEntry[] = [

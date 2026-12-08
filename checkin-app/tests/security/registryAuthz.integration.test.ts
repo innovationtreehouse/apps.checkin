@@ -28,6 +28,7 @@ import * as path from 'path';
 import { allRoutes, authorizeBodyField, CRON_SECRET_ENV, getRoute, type Authorize, type SessionFlagRole } from '@/security/core';
 import type { AuthenticatedUser } from '@/types/auth';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { REGISTERED_BEFORE_HANDLER } from './registeredBeforeHandler';
 import { configureRuntime as configureBulkDonationRuntime } from '@/lib/bulkDonation/configure';
 import { configureRuntime as configureExpenseRuntime } from '@/lib/expense/configure';
@@ -88,9 +89,11 @@ function planAuthorize(authorize: Authorize): { gate: Gate; requiredRoles: Sessi
     }
     // Program-scoped gates: resolveAccess admits a lead/core-vol of THIS program
     // OR a sysadmin/board ('program-roster-staff' also Finance; it and
-    // 'program-reservation-staff' also the program's administrators). A plain
-    // authenticated user holds none of these → 403.
-    if (authorize === 'program-lead-mentor' || authorize === 'program-core-volunteer' || authorize === 'program-roster-staff' || authorize === 'program-reservation-staff') {
+    // 'program-reservation-staff' also the program's administrators; its
+    // { programReservationStaff } form needs that on the body's program too). A
+    // plain authenticated user holds none of these → 403.
+    if (authorize === 'program-lead-mentor' || authorize === 'program-core-volunteer' || authorize === 'program-roster-staff' || authorize === 'program-reservation-staff'
+        || (typeof authorize === 'object' && authorize !== null && 'programReservationStaff' in authorize)) {
         return { gate: 'program-scoped', requiredRoles: null };
     }
     // Catalog: 'catalog-viewer' admits any staff relationship (a plain
@@ -217,7 +220,7 @@ describe('Registry route admission gates', () => {
         participantIds.push(payingLead.id);
         householdIds.push(payingLead.householdId);
         payingLeadUser = { ...plainUser, id: payingLead.id, email: payingLead.email ?? '', householdId: payingLead.householdId };
-        const payingMembership = await prisma.orgMembership.create({ data: { householdId: payingLead.householdId, status: 'NONE' } });
+        const payingMembership = await fixtureClient.orgMembership.create({ data: { householdId: payingLead.householdId, status: 'NONE' } });
         payingMembershipId = payingMembership.id;
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: payingMembership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT' } });
 

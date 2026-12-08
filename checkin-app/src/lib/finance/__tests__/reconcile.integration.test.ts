@@ -9,6 +9,7 @@
  * PaymentException).
  */
 import prisma from "@/lib/prisma";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { snapshotBoardSettings } from "@/test-helpers/boardSettings";
 import { runReconcile } from "@/lib/finance/reconcile";
 import { raiseReversalByOrderId, returnTestOrderStock } from "@/lib/finance/reconcile/reversals";
@@ -116,7 +117,7 @@ async function makeApplicant(opts: {
     await prisma.person.create({
         data: { email: opts.email, name: `Lead ${opts.email}`, isHouseholdLead: true, householdId: hh.id },
     });
-    const m = await prisma.orgMembership.create({
+    const m = await fixtureClient.orgMembership.create({
         data: { householdId: hh.id, status: opts.household ?? (opts.status === "ACTIVE" ? "ACTIVE" : "NONE"), isVolunteerFamily: !!opts.isVolunteerFamily },
     });
     const proc = await prisma.orgMembershipProcess.create({
@@ -157,7 +158,7 @@ async function makeProgramEnrollment(opts: {
         data: { email: opts.email, name: `Lead ${opts.email}`, isHouseholdLead: true, householdId: hh.id },
     });
     if (opts.membership) {
-        await prisma.orgMembership.create({ data: { householdId: hh.id, status: opts.membership } });
+        await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: opts.membership } });
     }
     const variantId = `variant-prg-${opts.email}`;
     const program = await prisma.program.create({

@@ -3,6 +3,7 @@
  */
 import { POST } from '@/app/api/membership-ops/people/[id]/household/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
@@ -128,7 +129,7 @@ describe('Admin Participant Household API Integration Tests', () => {
         ] as const)('refuses moving someone %s -> 409, unchanged, and raises it to the board', async (_label, deniedSide) => {
             const subject = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId }, select: { householdId: true } });
             const deniedHouseholdId = deniedSide === 'source' ? subject.householdId : testHouseholdId;
-            await prisma.orgMembership.create({ data: { householdId: deniedHouseholdId, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { householdId: deniedHouseholdId, status: 'DENIED' } });
             try {
                 const res = await POST(moveReq(testParticipantId, { householdId: testHouseholdId }), { params: Promise.resolve({ id: String(testParticipantId) }) });
                 expect(res.status).toBe(409);
@@ -147,7 +148,7 @@ describe('Admin Participant Household API Integration Tests', () => {
             const spy = jest.spyOn(prisma, '$transaction').mockImplementationOnce((async (fn: unknown) => {
                 // A concurrent move into `denied` commits, then the household is denied.
                 await prisma.person.update({ where: { id: testParticipantId }, data: { householdId: denied.id } });
-                await prisma.orgMembership.upsert({ where: { householdId: denied.id }, create: { householdId: denied.id, status: 'DENIED' }, update: {} });
+                await fixtureClient.orgMembership.upsert({ where: { householdId: denied.id }, create: { householdId: denied.id, status: 'DENIED' }, update: {} });
                 return realTransaction(fn);
             }) as unknown as typeof prisma.$transaction);
             try {

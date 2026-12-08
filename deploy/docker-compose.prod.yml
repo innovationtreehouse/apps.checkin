@@ -1,6 +1,6 @@
 services:
   caddy:
-    image: caddy:2-alpine
+    image: public.ecr.aws/docker/library/caddy:2-alpine
     restart: unless-stopped
     ports:
       - "80:80"
@@ -60,7 +60,7 @@ services:
       - db
 
   db:
-    image: postgres:15
+    image: public.ecr.aws/docker/library/postgres:15
     restart: unless-stopped
     environment:
       POSTGRES_USER: prisma

@@ -13,6 +13,7 @@ import { membershipYearAt, UNSTAMPED_AGREEMENT_YEAR } from '@/lib/membership/per
 import { orgToday } from '@/lib/appSettings';
 import { complianceReport } from '@/lib/membership/compliance/report';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 
@@ -77,8 +78,8 @@ describe('GET /api/membership-audit/compliance — free-time check-ins with no a
             update: { orgMembershipYearBoundary: BOUNDARY_SEED },
         });
 
-        const hh = await prisma.household.create({ data: { name: `${TAG} family`, orgMembership: { create: { status: 'ACTIVE' } } } });
-        const archived = await prisma.household.create({ data: { name: `${TAG} archived`, archivedAt: NOW, orgMembership: { create: { status: 'ACTIVE' } } } });
+        const hh = await fixtureClient.household.create({ data: { name: `${TAG} family`, orgMembership: { create: { status: 'ACTIVE' } } } });
+        const archived = await fixtureClient.household.create({ data: { name: `${TAG} archived`, archivedAt: NOW, orgMembership: { create: { status: 'ACTIVE' } } } });
         const nonMember = await prisma.household.create({ data: { name: `${TAG} non-member` } });
         const board = await makePerson('board', hh.id, { dateOfBirth: ADULT_DOB });
         await prisma.person.update({ where: { id: board.id }, data: { isBoardMember: true } });
@@ -112,7 +113,7 @@ describe('GET /api/membership-audit/compliance — free-time check-ins with no a
             data: { kind: 'PERSON_AGREEMENT', subjectPersonId: id.signed, status: 'ACTIVE', membershipYear: paidYear, contractSignedAt: NOW, stageEnteredAt: NOW },
         });
         // A household paid for 2026 whose adult signed with no year stored: that agreement reads as 2026.
-        const unstampedHh = await prisma.household.create({ data: { name: `${TAG} unstamped`, orgMembership: { create: { status: 'ACTIVE' } } } });
+        const unstampedHh = await fixtureClient.household.create({ data: { name: `${TAG} unstamped`, orgMembership: { create: { status: 'ACTIVE' } } } });
         const unstampedMembership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: unstampedHh.id } });
         await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: unstampedMembership.id, kind: 'RENEWAL', status: 'ACTIVE', membershipYear: UNSTAMPED_AGREEMENT_YEAR, appliesToYear: UNSTAMPED_AGREEMENT_YEAR, paidAt: NOW },

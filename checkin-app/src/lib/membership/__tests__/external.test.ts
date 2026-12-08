@@ -195,13 +195,14 @@ describe('advanceExternalIfComplete', () => {
         orgMembershipId: 42,
         status: 'PENDING_EXTERNAL_ACTION',
         contractSignedAt: new Date(),
-        bgConsentAt: new Date(),
+        bgConsentAt: null,
         bgClearedAt: null,
     };
 
     beforeEach(() => {
         prisma.$transaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma));
         prisma.orgMembership.findUnique.mockResolvedValue({ householdId: 7 });
+        prisma.orgMembershipProcess.count.mockResolvedValue(1); // a lead's check is started
     });
 
     it('winner: applies the volunteer allowlist at the PENDING_PAYMENT transition; the check review pings reviewers, not this', async () => {
@@ -221,7 +222,7 @@ describe('advanceExternalIfComplete', () => {
     });
 
     it('winner with a prior valid check (bgClearedAt) still applies the allowlist but does not ping reviewers', async () => {
-        const cleared = { ...readyProcess, bgConsentAt: null, bgClearedAt: new Date() };
+        const cleared = { ...readyProcess, bgClearedAt: new Date() };
         prisma.orgMembershipProcess.findUnique
             .mockResolvedValueOnce(cleared)
             .mockResolvedValueOnce({ ...cleared, status: 'PENDING_PAYMENT' });
@@ -267,11 +268,8 @@ describe('advanceExternalIfComplete', () => {
     });
 
     describe('check started, read from the people', () => {
-        const unflagged = { ...readyProcess, bgConsentAt: null };
-
         it("advances when a lead's review has the check started, with no bgClearedAt clause in the CAS", async () => {
-            prisma.orgMembershipProcess.findUnique.mockResolvedValueOnce(unflagged).mockResolvedValueOnce({ ...unflagged, status: 'PENDING_PAYMENT' });
-            prisma.orgMembershipProcess.count.mockResolvedValue(1);
+            prisma.orgMembershipProcess.findUnique.mockResolvedValueOnce(readyProcess).mockResolvedValueOnce({ ...readyProcess, status: 'PENDING_PAYMENT' });
             prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
 
             await advanceExternalIfComplete(20);
@@ -285,23 +283,15 @@ describe('advanceExternalIfComplete', () => {
             expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
         });
 
-        it('stays put when no lead is started, no review waits to be named and there is no legacy flag', async () => {
-            prisma.orgMembershipProcess.findUnique.mockResolvedValueOnce(unflagged);
-            prisma.orgMembershipProcess.count.mockResolvedValue(0);
+        it("stays put when no lead is started and no review waits to be named, whatever the application's own bgConsentAt", async () => {
+            for (const bgConsentAt of [null, new Date()]) {
+                prisma.orgMembershipProcess.findUnique.mockResolvedValueOnce({ ...readyProcess, bgConsentAt });
+                prisma.orgMembershipProcess.count.mockResolvedValue(0);
 
-            await advanceExternalIfComplete(20);
+                await advanceExternalIfComplete(20);
 
-            expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
-        });
-
-        it('the legacy household flag advances without reading the people', async () => {
-            prisma.orgMembershipProcess.findUnique.mockResolvedValueOnce(readyProcess).mockResolvedValueOnce({ ...readyProcess, status: 'PENDING_PAYMENT' });
-            prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
-
-            await advanceExternalIfComplete(20);
-
-            expect(prisma.orgMembershipProcess.count).not.toHaveBeenCalled();
-            expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledTimes(1);
+                expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+            }
         });
     });
 
@@ -323,7 +313,7 @@ describe('advanceExternalIfComplete', () => {
         });
 
         it('a cleared paid row drops its stamp for settle to set again, and the audit row says so', async () => {
-            const cleared = { ...paidProcess, bgConsentAt: null, bgClearedAt: new Date() };
+            const cleared = { ...paidProcess, bgClearedAt: new Date() };
             prisma.orgMembershipProcess.findUnique.mockResolvedValueOnce(cleared).mockResolvedValueOnce(cleared);
             prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
 

@@ -9,8 +9,10 @@ import { clearUndeliverableAddress, retryUndeliverableAddress, UNDELIVERABLE_LIB
 import { EMAIL_FAILURE_SOURCES, logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { shopifyReadErrorText, unreadLine } from "@/lib/problemsLines";
+import { RetryDismissed } from "@/lib/problemRetryDismissed";
 import { currentPostingWarnings } from "@/lib/finance/postingRuns";
 import { checkEmailStuckItems, retryCheckEmail } from "@/lib/membership/positionCheck";
+import { DRIFT_LIBRARY, driftProblemItems, retryDrift } from "@/lib/lifecycleDrift";
 import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
 import { outreachNotOwed } from "@/lib/outreach/outbox";
 import { inLapseWarningWindow, nextYearStart, upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
@@ -39,11 +41,6 @@ type Retry = (item: { id: string; step: string }, by: ProblemRetrier) => Promise
 type Dismiss = (tx: TxClient, item: { id: string; step: string; failedAt: Date }) => Promise<void>;
 
 /**
- * Each receipt-flow library's "stuck items" and "retry" ports, and its own Problems lines where it
- * has them; one with no database configured is not read. A source with no `env` lives in the app's
- * own database and is always read.
- */
-/**
  * Resends one stuck outbox email. An outreach message whose recipient now fails the send-time checks
  * is dismissed in the name of the person who pressed Retry, not sent.
  */
@@ -51,11 +48,16 @@ async function retryOutbox(item: { id: string; step: string }, by: ProblemRetrie
     const notOwed = await outreachNotOwed(item.id);
     if (notOwed) {
         await dismissProblem({ library: OUTBOX_LIBRARY, ...item }, { userId: by.userId });
-        throw new ServiceError(409, `${notOwed}; the email is dismissed, not sent`);
+        throw new RetryDismissed(notOwed);
     }
     await retryOutboxEmail(item);
 }
 
+/**
+ * Each receipt-flow library's "stuck items" and "retry" ports, and its own Problems lines where it
+ * has them; one with no database configured is not read. A source with no `env` lives in the app's
+ * own database and is always read.
+ */
 const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem & { detail?: string; alert?: true })[]>; retry: Retry; dismiss?: Dismiss; notices?: () => Promise<Notice[]> }[] = [
     {
         library: RECEIPT_LIBRARY,
@@ -83,6 +85,12 @@ const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem &
         env: "BULK_DONATION_DATABASE_URL",
         read: async () => (await import("@checkin/bulk-donation")).stuckItems(),
         retry: async (item) => (await import("@checkin/bulk-donation")).retryStuckItem(item),
+    },
+    {
+        library: "income",
+        env: "INCOME_DATABASE_URL",
+        read: async () => (await import("@checkin/income")).stuckItems(),
+        retry: async (item, by) => (await import("@checkin/income")).retryStuckItem(item, by),
     },
     {
         library: "membership",
@@ -121,6 +129,11 @@ const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem &
         read: undeliverableAddressItems,
         retry: retryUndeliverableAddress,
         dismiss: clearUndeliverableAddress,
+    },
+    {
+        library: DRIFT_LIBRARY,
+        read: driftProblemItems,
+        retry: retryDrift,
     },
 ];
 
@@ -164,7 +177,8 @@ const lastDay = (now: Date): EmailWindow => ({ from: new Date(now.getTime() - DA
 
 /**
  * Email sends logged as failed (lib/emailTransport.ts, lib/notifications.ts, lib/postEventEmails.ts), as a count
- * only: those in `window`, or with no window every one not yet marked resolved on Link Status, whatever its age.
+ * only: those in `window` except a note written already resolved, or with no window every one not yet marked
+ * resolved on Link Status, whatever its age.
  */
 async function emailFailureNotices(window: EmailWindow | null): Promise<Notice[]> {
     const source = { in: [...EMAIL_FAILURE_SOURCES] };
@@ -172,7 +186,13 @@ async function emailFailureNotices(window: EmailWindow | null): Promise<Notice[]
         const open = await prisma.integrationErrorLog.count({ where: { source, resolvedAt: null } });
         return open > 0 ? [{ text: `Emails failed to send and not yet marked resolved: ${open}`, href: "/system-status/links" }] : [];
     }
-    const failed = await prisma.integrationErrorLog.count({ where: { source, timestamp: { gt: window.from, lte: window.to } } });
+    const failed = await prisma.integrationErrorLog.count({
+        where: {
+            source,
+            timestamp: { gt: window.from, lte: window.to },
+            OR: [{ resolvedAt: null }, { resolvedAt: { gt: prisma.integrationErrorLog.fields.timestamp } }],
+        },
+    });
     return failed > 0 ? [{ text: `Emails failed to send: ${failed} ${window.label}`, href: "/system-status/links" }] : [];
 }
 
@@ -280,18 +300,18 @@ export async function retryProblem({ library, step, id }: { library: string; ste
 type ProblemDismisser = { userId: number };
 
 /**
- * Takes one listed item off the Problems list until it fails again: the dismissal is kept against the item's
- * current `failedAt`, with its PROBLEM_DISMISS audit row in the same transaction. An item not listed now,
- * already dismissed included, answers 404.
+ * Takes one listed item off the Problems list until it fails again: the dismissal, with the optional note, is kept
+ * against the item's current `failedAt`, with its PROBLEM_DISMISS audit row in the same transaction. An item not
+ * listed now, already dismissed included, answers 404.
  */
-export async function dismissProblem({ library, step, id }: { library: string; step: string; id: string }, by: ProblemDismisser): Promise<void> {
+export async function dismissProblem({ library, step, id }: { library: string; step: string; id: string }, by: ProblemDismisser, note?: string): Promise<void> {
     const source = SOURCES.find((s) => s.library === library && isWired(s));
     if (!source) throw new ServiceError(404, "No such library on the Problems list");
     const [item] = await withoutDismissed((await source.read()).filter((i) => i.step === step && i.id === id).map((i) => ({ ...i, library })));
     if (!item) throw new ServiceError(404, "No such item on the Problems list");
     await prisma.$transaction(async (tx) => {
         const { count } = await tx.problemDismissal.createMany({
-            data: [{ library, step, itemId: id, failedAt: item.failedAt, dismissedById: by.userId }],
+            data: [{ library, step, itemId: id, failedAt: item.failedAt, dismissedById: by.userId, note }],
             skipDuplicates: true,
         });
         // A concurrent press dismissed it first, and wrote the audit row.
@@ -300,7 +320,7 @@ export async function dismissProblem({ library, step, id }: { library: string; s
             action: "CREATE",
             tableName: "PROBLEM_DISMISS",
             affectedEntityId: 0,
-            newData: { library, step, id },
+            newData: { library, step, id, note },
         });
         // Last, so a library writing to its own database does so only after every write that can still roll back.
         await source.dismiss?.(tx, { step, id, failedAt: item.failedAt });
@@ -359,6 +379,29 @@ export async function getProblems(
     return { items: listed, unread, notices };
 }
 
+/** How long the nav reuses one Problems count before reading the libraries again. */
+export const PROBLEMS_COUNT_TTL_MS = 60 * 1000;
+let cachedCount: { at: number; count: Promise<number> } | null = null;
+
+/**
+ * The listed items stuck more than a day, alerts included once a day old, for the nav's System Status pill. Dismissed
+ * items are already off the list; count lines are not items, so the live Shopify, QuickBooks and mailbox rows never count.
+ * Shared across viewers for `PROBLEMS_COUNT_TTL_MS`; a failed read is not kept.
+ */
+export function countProblems(now = new Date()): Promise<number> {
+    const age = cachedCount ? now.getTime() - cachedCount.at : -1;
+    if (cachedCount && age >= 0 && age < PROBLEMS_COUNT_TTL_MS) return cachedCount.count;
+    const entry = {
+        at: now.getTime(),
+        count: getProblems(now).then(({ items }) => items.filter((i) => now.getTime() - i.failedAt.getTime() > DAY_MS).length),
+    };
+    entry.count.catch(() => {
+        if (cachedCount === entry) cachedCount = null;
+    });
+    cachedCount = entry;
+    return entry.count;
+}
+
 /** A job whose latest run reported failures; a late job is listed as late instead. */
 export const failingJob = (j: CronJobStatus): j is CronJobStatus & { lastError: string; lastErrorAt: Date } =>
     Boolean(j.lastError && j.lastErrorAt) && !j.stale;
@@ -389,16 +432,20 @@ async function quickBooksPostingLines(): Promise<string[]> {
     }
 }
 
+/** A line of the calling run's own for the daily email; `board` sends the Board copy that night. */
+export type TonightLine = { text: string; board?: boolean };
+
 /**
  * The daily email: while anything has been stuck more than a day, an alert is listed, a job has not run on time or its
  * latest run reported failures, or a library has a line of its own, the sysadmin list gets the list; the Board list gets a copy once anything has been stuck
  * or alerted more than two weeks, or a job late that long. Ids, steps, dates and the alerts' count lines only. An unset list sends nothing. Never throws.
- * `tonight` is the calling run's own failures, which its run record does not hold yet; `runStartedAt` is when
+ * `tonight` is the calling run's own failures, which its run record does not hold yet; a `board` line copies the Board
+ * that night. `runStartedAt` is when
  * the calling run started, where the failed-email count ends.
  *
  * ponytail: it sends on every nightly run, so a same-night rerun of the nightly job sends it twice.
  */
-export async function sendProblemsDigest(now = new Date(), tonight: string[] = [], runStartedAt = now): Promise<void> {
+export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[] = [], runStartedAt = now): Promise<void> {
     try {
         const emailWindow = await sinceLastDigest(runStartedAt).catch((err: unknown) => {
             logger.error("[problems] could not read the previous nightly run; counting failed emails over the last day:", err);
@@ -420,7 +467,7 @@ export async function sendProblemsDigest(now = new Date(), tonight: string[] = [
 
         const when = (at: Date) => formatDateTime(at, { timeZone, dateStyle: "medium", timeStyle: "short" });
         const lines = [
-            ...tonight,
+            ...tonight.map((t) => t.text),
             ...quickBooks,
             ...alerts.map((i) => i.detail ?? `${i.library}, ${i.step}: ${i.id}, raised ${when(i.failedAt)}`),
             ...stuck.map((i) => `${i.library}, ${i.step}: ${i.id}, stuck since ${when(i.failedAt)}`),
@@ -432,6 +479,7 @@ export async function sendProblemsDigest(now = new Date(), tonight: string[] = [
         const ctx = { count: String(lines.length), items: lines.join("\n"), actionLink: `${config.baseUrl()}/system-status/health` };
 
         const forBoard =
+            tonight.some((t) => t.board) ||
             [...alerts, ...stuck].some((i) => age(i.failedAt) > BOARD_AFTER_MS) ||
             stale.some((j) => age(j.lastSuccessAt) > BOARD_AFTER_MS) ||
             neverCompleted.some((firstRanAt) => age(firstRanAt) > BOARD_AFTER_MS);

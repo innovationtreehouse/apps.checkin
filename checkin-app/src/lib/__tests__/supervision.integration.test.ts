@@ -12,6 +12,7 @@
  * (getFullAttendance).
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getFullAttendance } from '@/lib/getFullAttendance';
 import { processCheckin, processCheckout, type ScanOutcome } from '@/lib/attendance/scan';
 import { toResponse } from '@/app/api/scan/scanResponse';
@@ -50,7 +51,7 @@ describe('supervising adults (integration)', () => {
                 household: { create: { name: `${key} HH ${TAG}` } },
             },
         });
-        await prisma.orgMembership.create({ data: { householdId: person.householdId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.create({ data: { householdId: person.householdId, status: 'ACTIVE' } });
         householdIds.push(person.householdId);
         people[key] = person;
         return person;

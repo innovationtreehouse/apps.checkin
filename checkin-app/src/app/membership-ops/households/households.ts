@@ -19,7 +19,7 @@ export type Household = {
   // The live year is already settled: the member paid, or the Board granted it.
   settledForComingYear?: boolean;
   validUntil?: string | null;
-  householdMembers?: { id: number; name?: string | null; email?: string | null; isBoardMember?: boolean; emailUndeliverableAt?: string | null }[] | null;
+  householdMembers?: { id: number; name?: string | null; email?: string | null; isBoardMember?: boolean; isHouseholdLead?: boolean; emailUndeliverableAt?: string | null }[] | null;
   // An application (joining or renewing) is at PENDING_PAYMENT: granting certifies it.
   awaitingPayment?: boolean;
   // The year the application awaiting payment was opened for.

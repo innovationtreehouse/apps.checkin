@@ -2,15 +2,14 @@
  * @jest-environment node
  */
 /**
- * Person-based background-check review against a real database:
- * an application carrying the
- * legacy household flag (docs/in-design/BG_CHECK_STARTED-migration.md) opens a check
- * review with no person; its first decision, approve or reject, names the person;
- * every outcome settles the households it touches; the household application is
- * never reviewed itself.
+ * Person-based background-check review against a real database: a check review a
+ * household asked for names nobody until its first decision, approve or reject,
+ * names the person; every outcome settles the households it touches; the household
+ * application is never reviewed itself.
  */
 import type { OrgMembershipProcessStatus } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { advanceExternalIfComplete } from '@/lib/membership/external';
 import { attest, boardReopenWrongPersonClose, boardResetReview, eligibleReviewProcessIds, undoOwnApproval } from '@/lib/membership/review';
 import { activate } from '@/lib/membership/payment';
@@ -50,7 +49,7 @@ async function family(status: OrgMembershipProcessStatus = 'PENDING_EXTERNAL_ACT
     const lead = await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: opts.leadCheck ?? null } });
     const lead2 = await prisma.person.create({ data: { name: `Lead2 ${n}`, email: `lead2-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true } });
     const adult = await prisma.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: opts.membership ?? 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: opts.membership ?? 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
         data: {
             orgMembershipId: membership.id,
@@ -75,17 +74,10 @@ const audits = (id: number) => prisma.auditLog.findMany({ where: { tableName: 'O
 const standingOf = async (householdId: number, personId: number) =>
     (await householdCheckStandings(prisma, householdId, null)).members.find((m) => m.personId === personId)?.standing;
 
-/** Stamps the legacy household flag on an application, then settles and advances it as the old write did. */
-async function legacyFlag(appId: number) {
-    const app = await prisma.orgMembershipProcess.update({ where: { id: appId }, data: { bgConsentAt: new Date() }, select: { orgMembership: { select: { householdId: true } } } });
-    await settleHouseholdBg(app.orgMembership!.householdId);
-    await advanceExternalIfComplete(appId);
-}
-
-/** The legacy household flag on the family's application, returning the review it opened. */
-async function consent(f: Awaited<ReturnType<typeof family>>) {
-    await legacyFlag(f.appId);
-    const [review] = await requested(f.householdId);
+/** A check review the family's household asked for, naming nobody yet; the application advances on it. */
+async function unnamedReview(f: Awaited<ReturnType<typeof family>>) {
+    const review = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', requestedForHouseholdId: f.householdId, bgConsentAt: new Date() } });
+    await advanceExternalIfComplete(f.appId);
     return review.id;
 }
 
@@ -129,24 +121,22 @@ beforeEach(() => {
     jest.mocked(withdrawOutbox).mockClear();
 });
 
-describe('the legacy household flag opens a check review with no person', () => {
-    it('opens one review requested for the household, and a second stamp reuses it', async () => {
+describe('a check review the household asked for, naming nobody yet', () => {
+    it('moves the application on to payment, and settle opens no second one', async () => {
         const f = await family();
-        const reviewId = await consent(f);
-        await legacyFlag(f.appId);
+        const reviewId = await unnamedReview(f);
+        await settleHouseholdBg(f.householdId);
         const reviews = await requested(f.householdId);
         expect(reviews).toHaveLength(1);
         expect(reviews[0]).toMatchObject({ id: reviewId, subjectPersonId: null, status: 'PENDING_BG_REVIEW', requestedForHouseholdId: f.householdId });
-        expect(reviews[0].bgConsentAt).not.toBeNull();
         const app = await row(f.appId);
         expect(app.status).toBe('PENDING_PAYMENT');
-        expect(app.bgConsentAt).not.toBeNull();
         expect(app.bgClearedAt).toBeNull();
     });
 
     it('lists the review for reviewers outside the household and never the household application', async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         const queue = await eligibleReviewProcessIds(revA);
         expect(queue).toContain(reviewId);
         expect(queue).not.toContain(f.appId);
@@ -163,7 +153,7 @@ describe('the legacy household flag opens a check review with no person', () => 
 describe('the first decision names the person', () => {
     it('refuses an approval or a rejection that names nobody, or someone who is not a lead', async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         await expect(attest(revA, reviewId, { result: 'APPROVE' })).rejects.toMatchObject({ code: 'invalid_subject' });
         await expect(attest(revA, reviewId, { result: 'REJECT', note: 'concerning' })).rejects.toMatchObject({ code: 'invalid_subject' });
         await expect(attest(revA, reviewId, { result: 'APPROVE', subjectPersonIds: [f.adultId] })).rejects.toMatchObject({ code: 'invalid_subject' });
@@ -174,7 +164,7 @@ describe('the first decision names the person', () => {
 
     it('names the lead on the first approval, and the second approval clears that lead and the household', async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         await attest(revA, reviewId, { result: 'APPROVE', subjectPersonIds: [f.leadId] });
         expect((await row(reviewId)).subjectPersonId).toBe(f.leadId);
         expect((await audits(reviewId)).some((a) => (a.newData as { action?: string } | null)?.action === 'subject named')).toBe(true);
@@ -191,7 +181,7 @@ describe('the first decision names the person', () => {
 
     it("names the lead on a first rejection, blocks the review and the household's application, and alerts on a paid one", async () => {
         const f = await family('PENDING_EXTERNAL_ACTION');
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         await activate(f.appId, { via: 'manual', actorId: board });
         expect((await row(f.appId)).status).toBe('PENDING_BG_CLEARANCE');
 
@@ -208,7 +198,7 @@ describe('the first decision names the person', () => {
 
     it("closes the named person's own empty review in favour of this one", async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         // The sweep opens the lead's own review after the household's.
         const own = await ownReview(f.leadId);
         await attest(revA, reviewId, { result: 'APPROVE', subjectPersonIds: [f.leadId] });
@@ -219,7 +209,7 @@ describe('the first decision names the person', () => {
     it('refuses naming a person whose own review has a decision, is blocked, or was sent back (gap 2)', async () => {
         for (const prepare of ['decided', 'blocked', 'sentBack'] as const) {
             const f = await family();
-            const reviewId = await consent(f);
+            const reviewId = await unnamedReview(f);
             const own = await ownReview(f.leadId, prepare === 'blocked' ? 'BLOCKED' : 'PENDING_BG_REVIEW');
             if (prepare === 'decided') await attest(revC, own, { result: 'APPROVE' });
             if (prepare === 'sentBack') {
@@ -233,12 +223,13 @@ describe('the first decision names the person', () => {
     });
 });
 
-describe("a lead's own review and the legacy household flag", () => {
+describe("a lead's own review and an unnamed review", () => {
     it("opens no unnamed review while the lead's own review is under way, and clears when that review does", async () => {
-        const f = await family();
+        const f = await family('PENDING_EXTERNAL_ACTION', { consent: true });
         const own = await ownReview(f.leadId);
         await attest(revC, own, { result: 'APPROVE' });
-        await legacyFlag(f.appId);
+        await settleHouseholdBg(f.householdId);
+        await advanceExternalIfComplete(f.appId);
         expect(await requested(f.householdId)).toHaveLength(0);
         expect((await row(f.appId)).status).toBe('PENDING_PAYMENT');
 
@@ -249,7 +240,7 @@ describe("a lead's own review and the legacy household flag", () => {
 
     it("closes an unnamed review once the lead's own review clears the household", async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         const own = await ownReview(f.leadId);
         await attest(revC, own, { result: 'APPROVE' });
         await attest(revA, own, { result: 'APPROVE' });
@@ -259,7 +250,7 @@ describe("a lead's own review and the legacy household flag", () => {
 
     it('refuses closing an unnamed review that still carries a rejection a wrong-person reset left', async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         await attest(revA, reviewId, { result: 'REJECT', note: 'concerning', subjectPersonIds: [f.leadId] });
         await boardResetReview(reviewId, board, { reason: 'the other parent', wrongPerson: true });
         await expect(archiveApplication(reviewId, board)).rejects.toMatchObject({ code: 'wrong_phase' });
@@ -270,7 +261,7 @@ describe("a lead's own review and the legacy household flag", () => {
 describe('ruling D: the Volunteer Family tick', () => {
     it('writes Volunteer Family on the requested household at once, on a rejection too, audited, never stored on the review', async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         await attest(revA, reviewId, { result: 'REJECT', note: 'concerning', isMarkedVolunteerFamily: true, subjectPersonIds: [f.leadId] });
         expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: f.orgMembershipId } })).isVolunteerFamily).toBe(true);
         const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'OrgMembership', affectedEntityId: f.orgMembershipId } });
@@ -289,7 +280,7 @@ describe('ruling D: the Volunteer Family tick', () => {
 describe('rulings A and B: who stays disputed', () => {
     it('A: a rejection changed to approve stays disputed through an undo until two new approvals', async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         await attest(revA, reviewId, { result: 'REJECT', note: 'concerning', subjectPersonIds: [f.leadId] });
         await attest(revA, reviewId, { result: 'APPROVE' });
         expect((await row(reviewId)).status).toBe('PENDING_BG_REVIEW');
@@ -308,14 +299,14 @@ describe('rulings A and B: who stays disputed', () => {
 
     it('B: a Board reset of a rejection disputes; a reset of a review in progress is a plain start-over', async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         await attest(revA, reviewId, { result: 'REJECT', note: 'concerning', subjectPersonIds: [f.leadId] });
         await boardResetReview(reviewId, board, { reason: 'recheck' });
         expect((await row(reviewId)).subjectPersonId).toBe(f.leadId);
         expect(await standingOf(f.householdId, f.leadId)).toBe('DISPUTED');
 
         const g = await family();
-        const other = await consent(g);
+        const other = await unnamedReview(g);
         await attest(revA, other, { result: 'APPROVE', subjectPersonIds: [g.leadId] });
         await boardResetReview(other, board, { reason: 'misclick' });
         expect((await row(other)).subjectPersonId).toBe(g.leadId);
@@ -326,7 +317,7 @@ describe('rulings A and B: who stays disputed', () => {
 describe('gap 1: only the wrong-person reset clears the person', () => {
     it('clears the subject with an audit row carrying the reason and subjectPersonId: null', async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         await attest(revA, reviewId, { result: 'APPROVE', subjectPersonIds: [f.leadId] });
         await boardResetReview(reviewId, board, { reason: 'report is the other parent', wrongPerson: true });
         expect((await row(reviewId)).subjectPersonId).toBeNull();
@@ -347,14 +338,14 @@ describe('gap 1: only the wrong-person reset clears the person', () => {
 
     it('keeps the earlier rejection when the cleared person is named again, and starts fresh for someone else (#3201 note)', async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         await attest(revA, reviewId, { result: 'REJECT', note: 'concerning', subjectPersonIds: [f.leadId] });
         await boardResetReview(reviewId, board, { reason: 'maybe the wrong report', wrongPerson: true });
         await attest(revB, reviewId, { result: 'APPROVE', subjectPersonIds: [f.leadId] });
         expect(await standingOf(f.householdId, f.leadId)).toBe('DISPUTED');
 
         const g = await family();
-        const other = await consent(g);
+        const other = await unnamedReview(g);
         await attest(revA, other, { result: 'REJECT', note: 'concerning', subjectPersonIds: [g.leadId] });
         await boardResetReview(other, board, { reason: 'the other parent', wrongPerson: true });
         await attest(revB, other, { result: 'APPROVE', subjectPersonIds: [g.lead2Id] });
@@ -410,16 +401,13 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
 
     it('closes an unnamed review still holding a rejection, so the household no longer waits on it', async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         await attest(revA, reviewId, { result: 'REJECT', note: 'concerning', subjectPersonIds: [f.leadId] });
         await boardResetReview(reviewId, board, { reason: 'not this lead', wrongPerson: true });
         expect((await householdCheckStandings(prisma, f.householdId, null)).awaitingNaming).toBe(true);
         await close(reviewId);
         expect(await row(reviewId)).toMatchObject({ status: 'ARCHIVED', subjectPersonId: null });
-        // The legacy clause opens a fresh review for the household; the closed one no longer holds it.
-        const open = (await requested(f.householdId)).filter((r) => r.status === 'PENDING_BG_REVIEW');
-        expect(open.map((r) => r.id)).not.toContain(reviewId);
-        expect(await prisma.backgroundCheckAttestation.count({ where: { processId: { in: open.map((r) => r.id) } } })).toBe(0);
+        expect((await requested(f.householdId)).filter((r) => r.status === 'PENDING_BG_REVIEW')).toHaveLength(0);
         expect((await row(f.appId)).status).not.toBe('BLOCKED');
     });
 
@@ -428,7 +416,7 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
         await expect(close(own, board, '  ')).rejects.toMatchObject({ code: 'invalid_input' });
         await prisma.person.update({ where: { id: f.lead2Id }, data: { isBoardMember: true } });
         await expect(close(own, f.lead2Id)).rejects.toMatchObject({ code: 'same_household_applicant' });
-        await prisma.orgMembership.update({ where: { id: f.orgMembershipId }, data: { status: 'DENIED' } });
+        await fixtureClient.orgMembership.update({ where: { id: f.orgMembershipId }, data: { status: 'DENIED' } });
         await expect(close(own)).rejects.toMatchObject({ code: 'wrong_phase' });
         expect((await row(own)).status).toBe('BLOCKED');
     });
@@ -503,12 +491,10 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
 
     it('refuses to reopen an unnamed review once the household has a newer review, or a lead has cleared', async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         await attest(revA, reviewId, { result: 'REJECT', note: 'concerning', subjectPersonIds: [f.leadId] });
         await boardResetReview(reviewId, board, { reason: 'not this lead', wrongPerson: true });
         await close(reviewId);
-        // Set aside the review the legacy clause reopens for the household, so only the trace below decides.
-        await prisma.orgMembershipProcess.updateMany({ where: { kind: 'PERSON_BG', requestedForHouseholdId: f.householdId, id: { not: reviewId } }, data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_BG_REVIEW', createdAt: new Date(0) } });
         // The model's trace: a named review for a lead of the same household after the close.
         const named = await ownReview(f.lead2Id);
         await expect(reopen(reviewId)).rejects.toMatchObject({ code: 'wrong_phase' });
@@ -516,11 +502,10 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
         await expect(reopen(reviewId)).rejects.toMatchObject({ code: 'wrong_phase' });
 
         const g = await family();
-        const other = await consent(g);
+        const other = await unnamedReview(g);
         await attest(revA, other, { result: 'REJECT', note: 'concerning', subjectPersonIds: [g.leadId] });
         await boardResetReview(other, board, { reason: 'not this lead', wrongPerson: true });
         await close(other);
-        await prisma.orgMembershipProcess.updateMany({ where: { kind: 'PERSON_BG', requestedForHouseholdId: g.householdId, id: { not: other } }, data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_BG_REVIEW', createdAt: new Date(0) } });
         await prisma.person.update({ where: { id: g.lead2Id }, data: { lastBackgroundCheck: new Date() } });
         await expect(reopen(other)).rejects.toMatchObject({ code: 'wrong_phase' });
         expect((await row(other)).status).toBe('ARCHIVED');
@@ -528,7 +513,7 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
 
     it('treats a person a wrong-person reset cleared off the review as its subject', async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         await attest(revA, reviewId, { result: 'REJECT', note: 'concerning', subjectPersonIds: [f.leadId] });
         await boardResetReview(reviewId, board, { reason: 'not this lead', wrongPerson: true });
         await attest(revB, reviewId, { result: 'APPROVE', subjectPersonIds: [f.lead2Id] });
@@ -632,24 +617,10 @@ describe('gap 4: blocking from the early steps and resuming where it was', () =>
     });
 });
 
-describe('gap 5: the opener counts only reviews that still serve the household', () => {
-    it("opens a new review when the household's review named someone who has since left", async () => {
-        const f = await family();
-        const reviewId = await consent(f);
-        await attest(revA, reviewId, { result: 'APPROVE', subjectPersonIds: [f.leadId] });
-        const elsewhere = await prisma.household.create({ data: { name: `${TAG} moved ${seq++}` } });
-        await prisma.person.update({ where: { id: f.leadId }, data: { householdId: elsewhere.id } });
-        expect(await settleHouseholdBg(f.householdId)).toContain('opened');
-        const reviews = await requested(f.householdId);
-        expect(reviews).toHaveLength(2);
-        expect(reviews[1].subjectPersonId).toBeNull();
-    });
-});
-
 describe('gap 6: the Board self-reset bar covers the requested household', () => {
     it("refuses a Board member resetting a review their own household asked for", async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         await prisma.person.update({ where: { id: f.lead2Id }, data: { isBoardMember: true } });
         await expect(boardResetReview(reviewId, f.lead2Id, { reason: 'x' })).rejects.toMatchObject({ code: 'same_household_applicant' });
     });
@@ -662,7 +633,7 @@ describe('gap 8: household rows blocked before cutover', () => {
         await prisma.orgMembershipProcess.update({ where: { id: f.appId }, data: { status: 'BLOCKED' } });
         await prisma.auditLog.create({ data: { actorId: revA, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId: f.appId, oldData: { status: 'PENDING_PAYMENT' }, newData: { status: 'BLOCKED', reason: 'reviewer reject' } } });
         await boardResetReview(f.appId, board, { reason: 'legacy cleanup' });
-        expect((await row(f.appId)).status).toBe('PENDING_PAYMENT');
+        expect((await row(f.appId)).status).toBe('PENDING_EXTERNAL_ACTION');
         expect(await prisma.backgroundCheckAttestation.count({ where: { processId: f.appId } })).toBe(0);
 
         const g = await family('PENDING_PAYMENT', { consent: true });
@@ -680,9 +651,9 @@ describe('gap 8: household rows blocked before cutover', () => {
 });
 
 describe('an outcome settles both households', () => {
-    it("blocks the subject's new household and reopens a review for the one that asked", async () => {
+    it("blocks the subject's new household and leaves the one that asked unblocked", async () => {
         const f = await family();
-        const reviewId = await consent(f);
+        const reviewId = await unnamedReview(f);
         await attest(revA, reviewId, { result: 'APPROVE', subjectPersonIds: [f.leadId] });
         const g = await family('PENDING_PAYMENT', { consent: true });
         await prisma.person.update({ where: { id: f.leadId }, data: { householdId: g.householdId } });
@@ -690,20 +661,6 @@ describe('an outcome settles both households', () => {
         await expect(attest(revB, reviewId, { result: 'REJECT', note: 'concerning' })).resolves.toMatchObject({ status: 'BLOCKED' });
         expect((await row(g.appId)).status).toBe('BLOCKED');
         expect((await row(f.appId)).status).not.toBe('BLOCKED');
-        expect((await requested(f.householdId)).filter((r) => r.subjectPersonId === null)).toHaveLength(1);
-    });
-});
-
-describe('cutover: the daily settle opens a review for an application already waiting', () => {
-    it('opens one for an application with consent and no review, leaving its old attestations as history', async () => {
-        const f = await family('PENDING_PAYMENT', { consent: true });
-        await prisma.backgroundCheckAttestation.create({ data: { processId: f.appId, reviewerId: revA, result: 'APPROVE', subjectPersonId: f.leadId } });
-        const result = await settleApplicationsAwaitingCheck();
-        expect(result.opened).toBeGreaterThanOrEqual(1);
-        expect(await requested(f.householdId)).toHaveLength(1);
-        expect(await prisma.backgroundCheckAttestation.count({ where: { processId: f.appId } })).toBe(1);
-        expect((await row(f.appId)).bgClearedAt).toBeNull();
-        expect((await settleApplicationsAwaitingCheck()).opened).toBe(0);
     });
 });
 

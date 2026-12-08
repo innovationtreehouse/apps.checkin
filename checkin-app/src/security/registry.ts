@@ -379,6 +379,17 @@ defineRoute({
     orderedView: RESERVATION_STAFF_VIEW,
 });
 
+// Move: reserve person [personId] on run [id] and remove their reservation on the
+// run the body's fromProgramId names. The caller is reservation staff on both runs.
+// Bag: { ReservationBatch }, the place on run [id].
+defineRoute({
+    endpoint: 'POST /api/programs/[id]/reservations/[personId]/move',
+    authorize: { programReservationStaff: { andProgram: { body: 'fromProgramId' } } },
+    envelope: null,
+    returns: ['ReservationBatch'],
+    orderedView: RESERVATION_STAFF_VIEW,
+});
+
 // A program's administrators: the leader appoints and removes them, and the Board
 // and sysadmins may too. Bag: { ProgramAdministrator } with person (Person). The
 // leader sees names; the Board's view adds contact details.

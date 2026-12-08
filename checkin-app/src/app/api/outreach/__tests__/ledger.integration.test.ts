@@ -14,6 +14,7 @@ import { POST as PROCESS_BATCH } from '@/app/api/outreach/process-batch/route';
 import { GET as STATUS_GET, POST as STATUS_POST } from '@/app/api/outreach/status/route';
 import { POST as TEST_SEND } from '@/app/api/outreach/test-send/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
@@ -66,7 +67,7 @@ async function setBoundary(date: Date | null) {
 }
 
 async function makeMemberLead(label: string, email: string) {
-    const hh = await prisma.household.create({ data: { name: `${label} ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
+    const hh = await fixtureClient.household.create({ data: { name: `${label} ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
     await prisma.person.create({ data: { name: label, email, householdId: hh.id, isHouseholdLead: true } });
     return hh;
 }
@@ -264,7 +265,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         await PROCESS_BATCH(req('POST', { bulkSendId: created.bulkSend.id }));
         const item = await prisma.bulkSendItem.findFirstOrThrow({ where: { bulkSendId: created.bulkSend.id, email: `deniedsince-${TAG}@example.com` } });
         const row = await prisma.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey: outreachOutboxKey(item.id) } });
-        await prisma.orgMembership.update({ where: { householdId: hh.id }, data: { status: 'DENIED' } });
+        await fixtureClient.orgMembership.update({ where: { householdId: hh.id }, data: { status: 'DENIED' } });
         (deliverEmail as jest.Mock).mockClear();
         (deliverEmail as jest.Mock).mockResolvedValue({ outcome: 'sent', messageId: null });
 
@@ -383,7 +384,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
 
     it('a DENIED household lead is left out of the snapshot entirely', async () => {
         const hh = await makeMemberLead('Denied', `denied-${TAG}@example.com`);
-        await prisma.orgMembership.update({ where: { householdId: hh.id }, data: { status: 'DENIED' } });
+        await fixtureClient.orgMembership.update({ where: { householdId: hh.id }, data: { status: 'DENIED' } });
         const person = await prisma.person.findFirstOrThrow({ where: { householdId: hh.id } });
         asBoard(boardId);
 
@@ -401,7 +402,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         const item = await prisma.bulkSendItem.findFirstOrThrow({ where: { bulkSendId, personId: person.id } });
         expect(item.status).toBe('queued');
 
-        await prisma.orgMembership.update({ where: { householdId: hh.id }, data: { status: 'DENIED' } });
+        await fixtureClient.orgMembership.update({ where: { householdId: hh.id }, data: { status: 'DENIED' } });
 
         let remaining = created.counts.queued;
         let guard = 0;
@@ -421,7 +422,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         const created = await (await SEND(req('POST', { emailType: 'opening' }))).json();
         const bulkSendId = created.bulkSend.id;
         const item = await prisma.bulkSendItem.findFirstOrThrow({ where: { bulkSendId, personId: revokedPerson.id } });
-        await prisma.orgMembership.update({ where: { householdId: revoked.id }, data: { status: 'REVOKED' } });
+        await fixtureClient.orgMembership.update({ where: { householdId: revoked.id }, data: { status: 'REVOKED' } });
 
         // A join item left by a send queued before this rule, for a household with no membership.
         const legacyHh = await prisma.household.create({ data: { name: `LegacyJoin ${TAG}` } });

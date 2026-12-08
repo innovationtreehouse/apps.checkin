@@ -6,13 +6,14 @@ import { TRANSITIONS as PROCESS_TX } from '../../membership/lifecycle';
  * Ratchet: no machine-column write outside the declared helpers, flag-only writes included.
  *
  * Scans src/ for every Prisma write that sets a machine column on ProgramParticipant,
- * OrgMembership, OrgMembershipProcess or Program, or whose data the scan cannot read (a variable
- * or a spread), and fails on any (file, table) whose count isn't what ALLOWLIST says.
+ * OrgMembershipProcess or Program, or whose data the scan cannot read (a variable or a spread),
+ * and fails on any (file, table) whose count isn't what ALLOWLIST says. Raw SQL updates of
+ * OrgMembership count too: the sealed client refuses its status through Prisma's model
+ * methods, and `$executeRaw` is the one path it leaves open.
  *
  * Declared, so not counted:
  * - ProgramParticipant: a write taking both `where` and `data` from one ENROLLMENT_WRITES
  *   entry, named or picked into a const by a ternary, with no machine column written beside it.
- * - OrgMembership: `setHouseholdStatus`, its one status writer.
  * - OrgMembershipProcess: a status write that is a CAS on the table (`...fromWhere(<from>)`
  *   or a StateSet's `...x.where`), or a create landing on a ∅-entry state.
  * - Program: the program PATCH writer and the daily sale sweep, the sale lifecycle's guard sites,
@@ -27,12 +28,13 @@ import { TRANSITIONS as PROCESS_TX } from '../../membership/lifecycle';
 
 const SRC = join(__dirname, '../../..'); // .../src
 
-type Table = 'ProgramParticipant' | 'OrgMembership' | 'OrgMembershipProcess' | 'Program';
+/** Tables whose model-method writes the scan reads. */
+type ScannedTable = 'ProgramParticipant' | 'OrgMembershipProcess' | 'Program';
+type Table = ScannedTable | 'OrgMembership';
 type Entry = { file: string; table: Table; count: number; reason: string };
 
-const MACHINE_COLUMNS: Record<Table, readonly string[]> = {
+const MACHINE_COLUMNS: Record<ScannedTable, readonly string[]> = {
     ProgramParticipant: ['status', 'inventoryHeldAt', 'isPaymentPlanRequested', 'paymentPlanDeniedAt'],
-    OrgMembership: ['status'],
     OrgMembershipProcess: ['status', 'contractSignedAt', 'bgConsentAt', 'bgClearedAt', 'paidAt'],
     Program: ['phase', 'enrollmentStatus', 'offSaleAt', 'saleEndedAt'],
 };
@@ -43,7 +45,6 @@ const programWriterKey = (key: string) => key.endsWith('|Program') && key.slice(
 
 /** Files that own status writes by design, or never run in prod. */
 const EXEMPT = new Set([
-    'lib/membership/householdStatus.ts', // the household-status writer itself
     'lib/dev/seed-helpers.ts', // dev seed macros
 ]);
 
@@ -61,8 +62,8 @@ const ALLOWLIST: Entry[] = [
     { file: 'lib/shopify/stock.ts', table: 'Program', count: 2, reason: 'stock bookkeeping passed as data; no sale column' },
 ];
 
-const CALL = /\b(programParticipant|orgMembership|orgMembershipProcess|program)\.(update|updateMany|upsert|create|createMany)\s*\(/g;
-const NESTED = /\b(programParticipants?|program|orgMembership|orgMembershipProcess|processes)\s*:\s*\{\s*(create|createMany|upsert|update|updateMany|connectOrCreate)\s*:/g;
+const CALL = /\b(programParticipant|orgMembershipProcess|program)\.(update|updateMany|upsert|create|createMany)\s*\(/g;
+const NESTED = /\b(programParticipants?|program|orgMembershipProcess|processes)\s*:\s*\{\s*(create|createMany|upsert|update|updateMany|connectOrCreate)\s*:/g;
 const RAW = /UPDATE\s+"(ProgramParticipant|OrgMembership|OrgMembershipProcess|Program)"/g;
 
 /** The balanced `(...)`/`{...}` block opening at `open`, exclusive of the delimiters. */
@@ -100,7 +101,7 @@ const opaqueData = (args: string) => {
     return /\.\.\./.test(write) || /\b(data|create|update)\s*(?:[,}]|:\s*[^\s{])/.test(write);
 };
 
-const touchesMachine = (args: string, table: Table) => setsColumn(args, MACHINE_COLUMNS[table]) || opaqueData(args);
+const touchesMachine = (args: string, table: ScannedTable) => setsColumn(args, MACHINE_COLUMNS[table]) || opaqueData(args);
 
 /** Both halves from one ENROLLMENT_WRITES entry, and no machine column written beside it. */
 function declaredEnrollmentWrite(args: string, src = ''): boolean {
@@ -121,10 +122,8 @@ function declaredProcessWrite(method: string, args: string): boolean {
     const status = /\bstatus\s*:\s*["'](\w+)["']/.exec(writePart(args))?.[1];
     return method === 'create' && status !== undefined && PROCESS_ENTRY.has(status);
 }
-const tableOf = (name: string): Table =>
-    name.startsWith('programParticipant') ? 'ProgramParticipant'
-        : name === 'program' ? 'Program'
-        : name === 'orgMembership' ? 'OrgMembership' : 'OrgMembershipProcess';
+const tableOf = (name: string): ScannedTable =>
+    name.startsWith('programParticipant') ? 'ProgramParticipant' : name === 'program' ? 'Program' : 'OrgMembershipProcess';
 
 function files(dir: string): string[] {
     return readdirSync(dir).flatMap((name) => {
@@ -214,9 +213,4 @@ describe('no raw machine-column writes', () => {
         expect(found).toEqual(PROGRAM_WRITERS);
     });
 
-    it('the household-status helper is the one OrgMembership status writer it claims to be', () => {
-        const src = readFileSync(join(SRC, 'lib/membership/householdStatus.ts'), 'utf8');
-        const writes = [...src.matchAll(CALL)].filter((m) => m[1] === 'orgMembership' && setsColumn(block(src, m.index! + m[0].length - 1), ['status']));
-        expect(writes).toHaveLength(1);
-    });
 });

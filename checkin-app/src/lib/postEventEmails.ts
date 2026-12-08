@@ -38,7 +38,8 @@ const NO_RECIPIENT_COUNTS_FOR_MS = 7 * 24 * 60 * 60_000;
 /**
  * Ends the tries of an event's email and notes it on Link Status in one transaction, where
  * `where` still matches. A claim still set at the cap means no note yet, so only the run whose
- * write lands writes one. `resolved` writes the note already marked resolved.
+ * write lands writes one. `resolved` writes the note already marked resolved, its `resolvedAt`
+ * equal to its `timestamp`, which keeps it out of the daily Problems email's count.
  */
 async function giveUp(
     event: { id: number; name: string },
@@ -49,12 +50,13 @@ async function giveUp(
     await prisma.$transaction(async (tx) => {
         const cleared = await tx.event.updateMany({ where, data: { ...data, postEventEmailClaimedAt: null } });
         if (cleared.count !== 1) return;
+        const writtenAt = new Date();
         await tx.integrationErrorLog.create({
             data: {
                 source: "post-event-email",
                 message: `Post-event email for "${event.name}" (event ${event.id}) ${why}; no more attempts. ${closing}`,
                 context: { eventId: event.id },
-                ...(resolved && { resolvedAt: new Date() }),
+                ...(resolved && { timestamp: writtenAt, resolvedAt: writtenAt }),
             },
         });
     });
@@ -63,8 +65,8 @@ async function giveUp(
 /**
  * Sweeps the database for finished events that haven't had their confirmation emails sent
  * to the program lead. By default, it waits 1 hour after the event ends to ensure all
- * attendance data has settled. A run that fails is logged as a failed email on System Status
- * > Link Status, and rejects.
+ * attendance data has settled. A send that fails below the attempt cap counts in `failed`. A run that fails is logged
+ * as a failed email on System Status > Link Status, and rejects.
  */
 export async function processPostEventEmails(options: ProcessPostEventEmailsOptions = {}) {
     try {
@@ -84,6 +86,7 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
     const cutoffTime = forceImmediate ? now : new Date(now.getTime() - 1 * 60 * 60 * 1000);
 
     let emailsSent = 0;
+    let failed = 0;
     let processedEventsCount = 0;
     let cursorId: number | undefined = undefined;
 
@@ -222,7 +225,9 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
                 where: { ...mine, postEventEmailAttempts: { lt: POST_EVENT_EMAIL_MAX_ATTEMPTS - 1 } },
                 data: { postEventEmailClaimedAt: null, ...counted },
             });
+            // At the cap the give-up note is the failure's Problems item, so only a release below it counts.
             if (released.count === 0) await giveUp(event, mine, `failed ${POST_EVENT_EMAIL_MAX_ATTEMPTS} times`, { data: counted });
+            else failed++;
         }
 
         // Update cursor to the last fetched event ID
@@ -247,5 +252,5 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
         );
     }
 
-    return { processedEvents: processedEventsCount, emailsSent };
+    return { processedEvents: processedEventsCount, emailsSent, failed };
 }

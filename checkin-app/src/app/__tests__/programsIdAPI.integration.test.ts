@@ -10,6 +10,7 @@ import { GET, PATCH } from '@/app/api/programs/[id]/route';
 import { GET as getMine } from '@/app/api/programs/mine/route';
 import { enqueueToList } from '@/lib/emailOutbox';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings, setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { ORG_DOMAIN } from '@/lib/config';
@@ -99,7 +100,7 @@ describe('Individual Program API Integration Tests', () => {
         commonId = commonUser.id;
 
         // Create Member User (household holds an active membership)
-        const memberUser = await prisma.person.create({
+        const memberUser = await fixtureClient.person.create({
             data: {
                 email: 'member-prog-id-api-test@example.com',
                 name: 'Member',
@@ -639,7 +640,7 @@ describe('Individual Program API Integration Tests', () => {
             const paidBeforeWindow = new Date(Date.now() - 90 * DAY_MS);
 
             beforeAll(async () => {
-                const person = await prisma.person.create({
+                const person = await fixtureClient.person.create({
                     data: {
                         email: 'paid-pending-prog-id-api-test@example.com',
                         name: 'Paid Pending',

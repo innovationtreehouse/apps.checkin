@@ -254,6 +254,8 @@ describe("processPostEventEmails", () => {
         expect(prisma.integrationErrorLog.create).toHaveBeenCalledWith({
             data: expect.objectContaining({ source: "post-event-email", context: { eventId: 17 }, resolvedAt: expect.any(Date) }),
         });
+        const { timestamp, resolvedAt } = (prisma.integrationErrorLog.create as jest.Mock).mock.calls[0][0].data;
+        expect(resolvedAt).toBe(timestamp);
     });
 
     it("skips a lead whose address the mail provider flagged, without counting a try", async () => {
@@ -329,6 +331,7 @@ describe("processPostEventEmails", () => {
         });
         expect(prisma.integrationErrorLog.create).not.toHaveBeenCalled();
         expect(result.emailsSent).toBe(0);
+        expect(result.failed).toBe(1);
     });
 
     it("counts the last failed attempt and notes the Board when the release would pass the cap", async () => {
@@ -347,7 +350,9 @@ describe("processPostEventEmails", () => {
             .mockResolvedValueOnce({ count: 1 }) // claim
             .mockResolvedValueOnce({ count: 0 }); // release refused at the cap
 
-        await processPostEventEmails();
+        const result = await processPostEventEmails();
+
+        expect(result.failed).toBe(0);
 
         expect(prisma.event.updateMany).toHaveBeenLastCalledWith({
             where: { id: 16, postEventEmailClaimedAt: expect.any(Date) },

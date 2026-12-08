@@ -6,6 +6,8 @@ import { notifications } from "@mantine/notifications";
 import { renderWithProviders, resetRtl, router, setPathname, setSearchParams } from "@/test-helpers/rtl";
 import InventoryLogPage, { applySource, parseDelta } from "@checkin/local-inventory/pages/inventoryLog";
 
+const FAILED_STEP_NOTE =
+  "These steps failed. Each one is on the Problems list in System Status, where a sysadmin will retry or fix it.";
 const loaded: string[] = [];
 let data: Record<string, unknown> = {};
 let canSeeReceiving = true;
@@ -89,6 +91,17 @@ describe("inventory log, by receipt or donation", () => {
     expect(within(failed).getByText("Digi-Key")).toBeInTheDocument();
     expect(within(failed).getByText("1 to receive queue")).toBeInTheDocument();
     expect(screen.getByText("Donation #7")).toBeInTheDocument();
+  });
+
+  it("says where a failed apply is retried, and says nothing when every apply succeeded", () => {
+    setSearchParams("view=applies");
+    const view = renderWithProviders(<InventoryLogPage />);
+    expect(screen.getByText(FAILED_STEP_NOTE)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /retry/i })).not.toBeInTheDocument();
+    view.unmount();
+    data["/received-inventory-deltas"] = [APPLIES[1]];
+    renderWithProviders(<InventoryLogPage />);
+    expect(screen.queryByText(FAILED_STEP_NOTE)).not.toBeInTheDocument();
   });
 
   it("links a receipt to its Part mapping page when the host resolves it", async () => {

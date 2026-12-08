@@ -11,6 +11,7 @@ import { activateByProcessId, certifyPaymentPlan } from '@/lib/membership/paymen
 import { grantMembership } from '@/lib/membership/grant';
 import { DUPLICATE_MEMBERSHIP_WORDING, raiseMembershipPaymentOutcome } from '@/lib/finance/reconcile/membership';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -27,7 +28,7 @@ let boardId: number;
 async function makeApplicant(status: 'PENDING_PAYMENT' | 'PENDING_BG_REVIEW') {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG} ${Math.random()}` } });
     const lead = await prisma.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: true } });
-    const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const now = new Date();
     const proc = await prisma.orgMembershipProcess.create({
         data: { orgMembershipId: m.id, kind: 'INITIAL', status, contractSignedAt: now, bgConsentAt: now },

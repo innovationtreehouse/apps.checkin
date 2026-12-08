@@ -304,7 +304,7 @@ export interface OutboxHold {
  * Each expense's outbox holds: tax waiting on finance, or, outside a backfill, an unknown
  * reimbursee or a line with an unfilled sign-off. Each clears when the missing step is done.
  */
-export async function outboxHolds(db: Db, expenses: OutboxExpense[]): Promise<Map<string, OutboxHold>> {
+export async function outboxHolds(db: Db, expenses: OutboxExpense[], { readOnly = false } = {}): Promise<Map<string, OutboxHold>> {
   if (expenses.length === 0) return new Map();
   const taxes = await db.expense.findMany({
     where: { id: { in: expenses.map((e) => e.id) } },
@@ -317,12 +317,12 @@ export async function outboxHolds(db: Db, expenses: OutboxExpense[]): Promise<Ma
   });
   const taxWaits = new Set(taxes.filter((t) => taxWaitsOnFinance(t.taxCents, t.receiptReview, t.taxApproval?.taxCents ?? null)).map((t) => t.id));
   const signed = expenses.filter((e) => !e.backfill);
-  const unsigned = await unsignedLinesForExpenses(db, signed);
+  const unsigned = await unsignedLinesForExpenses(db, signed, { readOnly });
   return new Map(
     expenses.map((e) => [
       e.id,
       {
-        reimburseeUnknown: !e.backfill && reimburseeUnknown(e),
+        reimburseeUnknown: reimburseeUnknown(e),
         taxWaits: taxWaits.has(e.id),
         lines: [...(unsigned.get(e.id)?.values() ?? [])].flat(),
       },
@@ -330,10 +330,15 @@ export async function outboxHolds(db: Db, expenses: OutboxExpense[]): Promise<Ma
   );
 }
 
+/** Whether the hold keeps its expense out of the QB outbox. */
+export function holdsOutbox(h: OutboxHold): boolean {
+  return h.reimburseeUnknown || h.taxWaits || h.lines.length > 0;
+}
+
 /** The expenses the QB outbox holds back, by `outboxHolds`. */
 export async function outboxHeldIds(db: Db, expenses: OutboxExpense[]): Promise<Set<string>> {
   const holds = await outboxHolds(db, expenses);
-  return new Set([...holds].filter(([, h]) => h.reimburseeUnknown || h.taxWaits || h.lines.length > 0).map(([id]) => id));
+  return new Set([...holds].filter(([, h]) => holdsOutbox(h)).map(([id]) => id));
 }
 
 /**

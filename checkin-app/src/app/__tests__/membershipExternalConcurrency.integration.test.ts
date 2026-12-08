@@ -17,6 +17,7 @@ import { markCheckStarted } from '@/lib/membership/checkStarted';
 import { normalizeAuditData } from '@/lib/auditPayload';
 import { notifyReviewers } from '@/lib/membership/review';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 // Bare stubs, deliberately NOT a requireActual spread: review.ts sits on an
@@ -40,7 +41,7 @@ async function makeExternalProcess(data: Record<string, unknown> = {}): Promise<
 async function makeApplicant(data: Record<string, unknown> = {}) {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
     const lead = await prisma.person.create({ data: { name: `Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
-    const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const proc = await prisma.orgMembershipProcess.create({
         data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', ...data },
     });

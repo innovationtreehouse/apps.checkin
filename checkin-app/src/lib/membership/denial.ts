@@ -4,7 +4,7 @@
  *   - program ties go to the board's payment-problems queue for removal by hand.
  *     Nothing in that group is removed here.
  *
- * Called only by `setHouseholdStatus`, the one writer of a DENIED status.
+ * Called only as the household machine's on-enter hook for DENIED, so it runs in the move's transaction.
  */
 import type { TrustedAdultReviewStatus } from "@/generated/prisma/client";
 import type { DbClient, TxClient } from "@/lib/db-client";
@@ -120,7 +120,7 @@ const DENIED_PROGRAM_TIE = "The household was denied while this person still hol
 
 /**
  * Writes one board email per denial that left the board program ties to remove. Call
- * in the deny's transaction, after `setHouseholdStatus` has written the queue rows;
+ * in the deny's transaction, after the move to DENIED has written the queue rows;
  * returns the outbox ids to send after commit.
  */
 export async function notifyBoardOfDenial(db: DbClient, householdId: number): Promise<number[]> {

@@ -11,6 +11,7 @@ import { PATCH } from '@/app/api/membership/intake/route';
 import { POST as SUBMIT } from '@/app/api/membership/intake/submit/route';
 import { createRenewalProcess, beginRenewal } from '@/lib/membership/renewal';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
@@ -74,7 +75,7 @@ describe('Membership Intake API', () => {
         });
         nonLeadId = nonLead.id;
 
-        const activeLead = await prisma.person.create({
+        const activeLead = await fixtureClient.person.create({
             data: {
                 email: `active-${TAG}@example.com`,
                 name: 'Active Lead',
@@ -222,7 +223,7 @@ describe('Membership Intake API', () => {
     });
 
     it('createRenewalProcess writes a SYSTEM_ACTOR CREATE; beginRenewal a person-actor EDIT', async () => {
-        const owner = await prisma.person.create({
+        const owner = await fixtureClient.person.create({
             data: {
                 email: `renew-lead-${TAG}@example.com`, name: 'Renew Lead',
                 household: { create: { name: 'Renew HH', orgMembership: { create: { status: 'ACTIVE' } } } },

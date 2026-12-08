@@ -93,6 +93,10 @@ function fakeDb(rows: Row[], opts: { beforeUpdate?: (row: Row) => void } = {}) {
                 const row = rows.find((r) => r.id === where.id);
                 return row ? { ...row } : null;
             },
+            findFirst: async ({ where }: { where: { id: number } }) => {
+                const row = rows.find((r) => r.id === where.id);
+                return row ? { ...row } : null;
+            },
             updateMany: async ({ where, data }: { where: Where; data: Partial<Row> }) => {
                 const row = rows.find((r) => r.id === where.id);
                 if (row) opts.beforeUpdate?.(row);
@@ -219,6 +223,33 @@ describe("apply", () => {
                 newData: { decisionId: 4, status: "REVOKED", reason: "board revoked" },
             },
         ]);
+    });
+
+    it("writes the caller's audit row, for the row as the move left it", async () => {
+        const { db, audit } = fakeDb([{ id: 1, status: "NONE", householdId: 9, isVolunteerFamily: false }]);
+        await apply(db, GATE, 1, "open", {
+            actor,
+            with: { isVolunteerFamily: true },
+            record: (row) => ({ action: "CREATE", newData: { status: row.status, volunteer: row.isVolunteerFamily } }),
+        });
+        expect(audit).toEqual([
+            {
+                ...actor,
+                action: "CREATE",
+                tableName: "OrgMembership",
+                affectedEntityId: 1,
+                secondaryAffectedEntity: 9,
+                newData: { status: "ACTIVE", volunteer: true },
+            },
+        ]);
+    });
+
+    it("writes no audit row when the caller asks for none, and still runs the hook", async () => {
+        const { db, rows, audit } = fakeDb([{ id: 1, status: "ACTIVE", householdId: 9, isVolunteerFamily: false }]);
+        await apply(db, GATE, 1, "bar", { actor, record: "none" });
+        expect(rows[0].status).toBe("DENIED");
+        expect(audit).toHaveLength(0);
+        expect(entered).toEqual([{ id: 1, householdId: 9 }]);
     });
 
     it("runs the on-enter hook for the destination, with the secondary column", async () => {

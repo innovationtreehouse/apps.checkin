@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import type { Prisma } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { membershipYearLabel } from '@/lib/programYear';
 
@@ -28,7 +29,7 @@ async function setBoundary(boundary: Date | null): Promise<void> {
 
 async function newMembership(): Promise<number> {
     const household = await prisma.household.create({ data: { name: `${TAG} household` } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'ACTIVE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'ACTIVE' } });
     return membership.id;
 }
 

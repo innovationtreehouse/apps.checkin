@@ -77,7 +77,6 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "scholarship.ackProgram": "Payment-plan request acknowledgement",
     "scholarship.ackProgramHoldFailed": "Payment-plan request acknowledgement",
     "shopify.error": "Shopify store-write failure alert",
-    "lifecycle.driftDigest": "Lifecycle drift digest",
     "finance.receiptMailCeiling": "Mailed-receipt hold ceiling alert",
     "finance.receiptMailAgeing": "Mailed-receipt ageing alert",
     "finance.expensePaymentAccount": "Expense payment-account alert",

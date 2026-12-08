@@ -4,6 +4,7 @@ import { Badge, Group, Table, Text, TextInput, Title } from "@mantine/core";
 import { formatGtinDisplay } from "../lib/gtin";
 import { useLoad } from "../components/api";
 import { LoadError } from "@checkin/component-ui";
+import { FailedStepNote } from "../components/FailedStepNote";
 
 interface ProvisionalRow {
   id: number;
@@ -45,6 +46,7 @@ export default function ProvisionalItemsPage() {
       </Group>
       <TextInput placeholder="Search name, Part ID, or resolved to…" value={search} onChange={(e) => setSearch(e.currentTarget.value)} mb="md" />
       {items.error && <LoadError what="provisional items" message={items.error} onRetry={items.reload} />}
+      {stuck.length > 0 && <FailedStepNote />}
       {stuck.length > 0 && (
         <Table withTableBorder mb="md" aria-label="Catalog decisions not applied">
           <Table.Thead>

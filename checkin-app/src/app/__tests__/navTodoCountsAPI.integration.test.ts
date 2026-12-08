@@ -14,6 +14,7 @@
 
 import { GET } from '@/app/api/nav/todo-counts/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { CRON_STALE_AFTER_MS, getCronJobStatuses } from '@/lib/cronRuns';
 
@@ -61,7 +62,7 @@ describe('Nav todo-counts API', () => {
 
         // Membership with one member-actionable process (PENDING_PAYMENT) and one
         // reviewer-owned process (PENDING_BG_REVIEW).
-        const membership = await prisma.orgMembership.create({
+        const membership = await fixtureClient.orgMembership.create({
             data: { householdId: householdAId, status: 'ACTIVE' },
         });
         orgMembershipId = membership.id;
@@ -317,13 +318,13 @@ describe('Nav todo-counts API', () => {
         expect(typeof data.admin.unclaimedHouseholds).toBe('number'); // households with an unclaimed account
     });
 
-    it('zeroes the finance counts for a sysadmin who is not on the Board', async () => {
-        const res = await callAs({ id: boardId, householdId: householdBId, isSysadmin: true });
+    it('zeroes the payment-problems count for a finance sysadmin who is not on the Board', async () => {
+        const res = await callAs({ id: leadId, householdId: householdAId, isSysadmin: true, isFinance: true });
         expect(res.status).toBe(200);
         const data = await res.json();
         expect(data.admin).toBeDefined();
         expect(data.admin.openPaymentExceptions).toBe(0);
-        expect(data.finance).toBeUndefined();
+        expect(data.finance).toBeDefined(); // finance still gets its own queue
     });
 
     it('gives the payment-plan queue to finance, not to a Board member who is not finance', async () => {
@@ -348,7 +349,7 @@ describe('Nav todo-counts API', () => {
         // `orgMembershipId` — that one already holds an in-flight INITIAL and an in-flight
         // RENEWAL process from beforeAll, and membership_one_inflight_initial /
         // membership_one_inflight_renewal each allow only one per membership.
-        const reviewerMembership = await prisma.orgMembership.create({ data: { householdId: householdBId, status: 'ACTIVE' } });
+        const reviewerMembership = await fixtureClient.orgMembership.create({ data: { householdId: householdBId, status: 'ACTIVE' } });
         const reviewerProcs = await prisma.$transaction([
             prisma.orgMembershipProcess.create({ data: { orgMembershipId: reviewerMembership.id, kind: 'INITIAL', status: 'PENDING_BG_REVIEW', contractSignedAt: new Date() } }),
             prisma.orgMembershipProcess.create({ data: { orgMembershipId: reviewerMembership.id, kind: 'RENEWAL', status: 'RENEWAL_PENDING_BG' } }),

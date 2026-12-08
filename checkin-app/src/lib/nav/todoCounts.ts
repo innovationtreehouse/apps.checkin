@@ -9,6 +9,7 @@ import { getLeadConflicts } from "@/lib/attendanceConflicts";
 import { pickAddress, validateAddress } from "@/lib/address";
 import { emailAddressChecks, getConfigHealth, openConfigIssues, REQUIRED_EMAIL_SELECT } from "@/lib/configHealth";
 import { countUnhealthyCronJobs } from "@/lib/cronRuns";
+import { countProblems } from "@/lib/problems";
 import { programCheckoutBrokenWhere } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { BROKEN_HOUSEHOLD_WHERE, UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE } from "@/lib/household/filters";
@@ -22,6 +23,7 @@ import { orgToday } from "@/lib/appSettings";
 import { liveMembershipYear } from "@/lib/membership/renewal";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { householdLeadsWhere } from "@/lib/household/leads";
+import { openPaymentProblems } from "@/lib/membership/notifications";
 
 /**
  * Aggregate "things to do" counts for the left-nav badges. Every count is scoped
@@ -93,7 +95,7 @@ export type TodoCounts = {
     // (paid enrollment silently can't check out). Red pill on the Program Ops Programs tab.
     // `openPaymentExceptions` = reconciler-detected payment problems (OPEN or
     // ACKNOWLEDGED) awaiting board action — green pill on the Finance Ops Payment
-    // problems tab. Same count as getMembershipNotifications.openPaymentExceptions.
+    // problems tab; 0 for anyone off the Board.
     admin?: { membership: number; applicationsTotal: number; applicationsIncomplete: number; applicationsAwaitingRefund: number; trustedAdults: number; householdsMissingContact: number; unclaimedHouseholds: number; brokenHouseholds: number; brokenEmails: number; settingsMisconfig: number; programsMisconfig: number; openPaymentExceptions: number };
     // Finance holders' queue: open scholarship / payment-plan requests they decide,
     // `paymentPlanPending` on a program place and `membershipPaymentPlanPending` on
@@ -108,7 +110,9 @@ export type TodoCounts = {
     // Both mean "go look at Scheduled Jobs"; the panel says which. Computed here
     // rather than in getConfigHealth() because it needs a DB read and that function
     // is deliberately synchronous. See lib/cronRuns.ts.
-    configHealth?: { openIssues: number; unhealthyCronJobs: number };
+    // `stuckProblems` = Problems list items stuck more than a day, undismissed
+    // (countProblems in lib/problems.ts).
+    configHealth?: { openIssues: number; unhealthyCronJobs: number; stuckProblems: number };
     // Background-check reviewer surface (reviewers + board, per-viewer). `canActOn`
     // = applications this reviewer may attest now (green). `approvedAwaitingSecond`
     // = ones they approved that still need a second reviewer (gray).
@@ -465,9 +469,7 @@ export async function liveYearVariantUnset(boundary: Date | null | undefined, to
 
 /** Board surface: the board's own queue plus infra health. Callers gate on sysadmin or board. */
 async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoCounts, "admin" | "configHealth">>> {
-    // Finance counts are Board/Finance reads; a sysadmin off the Board gets zeros.
-    const seesFinance = !!user.isBoardMember || !!user.isFinance;
-    const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs] = await Promise.all([
+    const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs, stuckProblems] = await Promise.all([
         prisma.orgMembershipProcess.count({
             where: { status: { in: BOARD_ACTIONABLE_MEMBERSHIP } },
         }),
@@ -524,9 +526,7 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         // silently can't check out. Same condition as the list/detail UI, shared via
         // programCheckoutBrokenWhere (see lib/programCheckout.ts).
         isProgramStoreClosed().then((closed) => prisma.program.count({ where: programCheckoutBrokenWhere(closed) })),
-        // Reconciler-detected payment problems still needing board action
-        // (OPEN or ACKNOWLEDGED). Green pill on the Finance Ops Payment problems tab.
-        seesFinance ? prisma.paymentException.count({ where: { status: { in: ["OPEN", "ACKNOWLEDGED"] } } }) : 0,
+        openPaymentProblems(user),
         // Required membership settings — count how many are still unset so the board
         // sees a red pill until all are configured. Empty string counts as unset for
         // the Shopify fields; isRecheckPolicySet says whether the re-check interval is set;
@@ -539,6 +539,7 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         // schedule lives in a separate infra repo, so this is the app's only way to
         // notice its own nightly sweep stopped working. See lib/cronRuns.ts.
         countUnhealthyCronJobs(),
+        countProblems(),
     ]);
     const settingsMisconfig =
         (await liveYearVariantUnset(boardSettings?.orgMembershipYearBoundary, await orgToday())) +
@@ -548,9 +549,9 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
     return {
         admin: { membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, settingsMisconfig, programsMisconfig, openPaymentExceptions },
         // Env-var/deploy gaps and unset Settings → Email addresses (presence checks), cron sweeps that
-        // stopped running or stopped working all fold into the single red
-        // System Status pill.
-        configHealth: { openIssues: openConfigIssues([...getConfigHealth(), ...emailAddressChecks(boardSettings)]), unhealthyCronJobs },
+        // stopped running or stopped working, and Problems stuck more than a day all fold into the
+        // single red System Status pill.
+        configHealth: { openIssues: openConfigIssues([...getConfigHealth(), ...emailAddressChecks(boardSettings)]), unhealthyCronJobs, stuckProblems },
     };
 }
 
