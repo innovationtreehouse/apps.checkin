@@ -19,7 +19,7 @@ import { constantTimeEqual } from '@/lib/signatureCompare';
 import { householdLeadship } from '@/lib/household/leads';
 import { isAcceptedSession } from '@/lib/session/acceptedSession';
 import type { AuthResult } from '@/types/auth';
-import { CRON_SECRET_ENV, type Authorize, type CronSecretName, type CtxNeeds, type Role } from './core';
+import { CRON_SECRET_ENV, deriveCtxNeeds, type Authorize, type CronSecretName, type CtxNeeds, type Role } from './core';
 import { ENROLLED_PARTICIPANT } from '@/lib/person/filters';
 import { LIVE_VISIT } from '@/lib/visit/filters';
 import { canSeeCatalog, isTreehouseVolunteer } from '@/lib/volunteer';
@@ -362,6 +362,22 @@ async function actsForPerson(caller: { id: number; ageBand?: string }, personId:
 }
 
 /**
+ * The runs the caller may reserve on: every run for the Board and sysadmins,
+ * else the runs they lead or administer. The reservation staff gates admit by
+ * this, and GET /api/programs/reservation-staffed lists it.
+ */
+export function reservationStaffRuns(auth: AuthResult, callerContext: CallerContext): 'every' | ReadonlySet<number> {
+    if (auth.type === 'session' && (auth.user.isSysadmin || auth.user.isBoardMember)) return 'every';
+    return new Set([...callerContext.programsLed, ...(callerContext.programsAdministered ?? [])]);
+}
+
+/** reservationStaffRuns over a context fetched with the reservation staff gate's needs. */
+export async function runsReservableBy(auth: AuthResult): Promise<'every' | ReadonlySet<number>> {
+    const needs = deriveCtxNeeds({ authorize: 'program-reservation-staff', orderedView: [] });
+    return reservationStaffRuns(auth, await buildCallerContext(auth, needs));
+}
+
+/**
  * `Authorization: Bearer <secret>` against the named secret's env var. Unset or
  * empty fails closed.
  */
@@ -411,8 +427,10 @@ export async function resolveAccess(
     if (isRefusedSession(auth, { allowJoinPending: ctx.allowJoinPending })) return { allowed: authorize === 'public' };
 
     const isAdmin = auth.type === 'session' && (auth.user.isSysadmin || auth.user.isBoardMember);
-    const reservesOn = (id: number) =>
-        callerContext.programsLed.has(id) || callerContext.programsAdministered?.has(id) === true || isAdmin;
+    const reservesOn = (id: number) => {
+        const runs = reservationStaffRuns(auth, callerContext);
+        return runs === 'every' || runs.has(id);
+    };
 
     if (typeof authorize === 'string') {
         switch (authorize) {

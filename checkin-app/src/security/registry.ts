@@ -390,6 +390,21 @@ defineRoute({
     orderedView: RESERVATION_STAFF_VIEW,
 });
 
+// The runs the caller may reserve on, for the roster's "Move to…" picker: the
+// runs they lead or administer, or every run for the Board and sysadmins. Any
+// session is admitted; the handler narrows the rows with reservationStaffRuns
+// (access-resolvers), the predicate the reservation staff gates admit by.
+// Bag: { Program } rows of id, name, phase and reservationsEnabled, all public.
+defineRoute({
+    endpoint: 'GET /api/programs/reservation-staffed',
+    authorize: 'authenticated',
+    envelope: 'programs',
+    returns: ['Program'],
+    orderedView: [
+        ['authenticated', ['public']],
+    ],
+});
+
 // A program's administrators: the leader appoints and removes them, and the Board
 // and sysadmins may too. Bag: { ProgramAdministrator } with person (Person). The
 // leader sees names; the Board's view adds contact details.
