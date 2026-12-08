@@ -44,7 +44,7 @@ Prisma 7's driver-adapter mode is Rust-free: the query compiler ships as a porta
 A generated client is version-locked to its `@prisma/client` runtime. The pins in
 [`nodejs/package.json`](./nodejs/package.json) **must exactly match** the `prisma`
 version used by `prisma generate` in `packages/s-ingest-core` and
-`packages/monitoring-db` (currently `7.8.0`). Bump all of them together.
+`packages/monitoring-db` (currently `7.10.1`). Bump all of them together.
 
 `pg`, and through `overrides` its sub-dependencies `pg-pool`, `pg-protocol`,
 `pg-connection-string` and `pg-cloudflare`, are pinned to the exact versions the root
