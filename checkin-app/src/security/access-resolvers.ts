@@ -411,6 +411,8 @@ export async function resolveAccess(
     if (isRefusedSession(auth, { allowJoinPending: ctx.allowJoinPending })) return { allowed: authorize === 'public' };
 
     const isAdmin = auth.type === 'session' && (auth.user.isSysadmin || auth.user.isBoardMember);
+    const reservesOn = (id: number) =>
+        callerContext.programsLed.has(id) || callerContext.programsAdministered?.has(id) === true || isAdmin;
 
     if (typeof authorize === 'string') {
         switch (authorize) {
@@ -486,8 +488,7 @@ export async function resolveAccess(
             case 'program-reservation-staff': {
                 const id = parseInt(params.id ?? '', 10);
                 if (isNaN(id)) return { allowed: false };
-                const administers = callerContext.programsAdministered?.has(id) === true;
-                return { allowed: callerContext.programsLed.has(id) || administers || isAdmin };
+                return { allowed: reservesOn(id) };
             }
             case 'person-or-household-lead': {
                 if (auth.type !== 'session') return { allowed: false };
@@ -516,6 +517,11 @@ export async function resolveAccess(
     } else if ('anyRole' in authorize) {
         if (auth.type !== 'session') return { allowed: false };
         return { allowed: authorize.anyRole.some(r => auth.user[r] === true) };
+    } else if ('programReservationStaff' in authorize) {
+        const id = parseInt(params.id ?? '', 10);
+        const otherId = bodyIdField(ctx.body, authorize.programReservationStaff.andProgram.body);
+        if (isNaN(id) || otherId === null) return { allowed: false };
+        return { allowed: reservesOn(id) && reservesOn(otherId) };
     } else if ('householdLeadOnly' in authorize) {
         if (auth.type !== 'session') return { allowed: false };
         const processId = bodyIdField(ctx.body, authorize.householdLeadOnly.application.body);
