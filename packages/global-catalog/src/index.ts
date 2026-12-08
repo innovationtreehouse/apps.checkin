@@ -10,6 +10,7 @@ export * as conflictResolutionService from "./services/conflictResolutionService
 export * as orgEventService from "./services/orgEventService";
 export * as readService from "./services/readService";
 export { prisma, db, getPrisma, initDb } from "./db";
+export { seedCatalog } from "./seed";
 export * from "./db/schema";
 
 // Route + runtime surface the host (checkin) wires in. Exposed
