@@ -324,7 +324,7 @@ describe('Nav todo-counts API', () => {
         const data = await res.json();
         expect(data.admin).toBeDefined();
         expect(data.admin.openPaymentExceptions).toBe(0);
-        expect(data.finance).toBeUndefined();
+        expect(data.finance).toBeDefined(); // finance still gets its own queue
     });
 
     it('gives the payment-plan queue to finance, not to a Board member who is not finance', async () => {
