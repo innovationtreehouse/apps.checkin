@@ -93,8 +93,8 @@ a seat still held against it — long after the process that produced it exited.
 ## We name the role, not the vendor
 
 - **A rule that governs agents says "agent", never a product name.** More than
-  one works in this repo: `AGENTS.md` is the shared contract, and `CLAUDE.md`,
-  `GEMINI.md` and `.jules/sentinel.md` carry what is specific to each. A
+  one works in this repo: `AGENTS.md` is the shared contract, and `CLAUDE.md`
+  and `GEMINI.md` carry what is specific to each. A
   convention written against one product binds that product alone — every other
   agent is exempt from it while appearing to be covered.
 
