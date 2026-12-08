@@ -350,7 +350,9 @@ describe("processPostEventEmails", () => {
             .mockResolvedValueOnce({ count: 1 }) // claim
             .mockResolvedValueOnce({ count: 0 }); // release refused at the cap
 
-        await processPostEventEmails();
+        const result = await processPostEventEmails();
+
+        expect(result.failed).toBe(0);
 
         expect(prisma.event.updateMany).toHaveBeenLastCalledWith({
             where: { id: 16, postEventEmailClaimedAt: expect.any(Date) },

@@ -29,6 +29,6 @@ it("counts a day-1 warning that could not be written in the run's `failed`", asy
 
     const res = await GET(new Request('http://localhost/api/cron/pending-participants', { headers: { authorization: `Bearer ${SECRET}` } }));
 
-    expect(await res.json()).toMatchObject({ warned: 2, failed: 1 });
+    expect(await res.json()).toMatchObject({ warned: 1, failed: 1 });
     expect(recordRun.mock.calls[0][0].data).toMatchObject({ job: 'pending-participants', success: true, error: '1 item(s) failed' });
 });

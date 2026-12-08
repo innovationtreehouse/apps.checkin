@@ -111,6 +111,8 @@ async function postAll(): Promise<string[]> {
     }
     try {
         for (const { lane, cause, text } of await currentPostingWarnings()) {
+            // A lane that crashed in this run is already recorded by its own step.
+            if (cause === "crashed" && failed.includes(lane)) continue;
             reportTo("quickbooks")({ lane: "posting-slot", kind: cause === "throttled" ? "connection" : "system", faultCodes: [`qb_${cause}`], detail: `${lane}: ${text}` });
             failed.push(`${lane} posting warning`);
         }

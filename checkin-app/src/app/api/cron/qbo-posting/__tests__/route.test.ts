@@ -239,4 +239,16 @@ describe('GET /api/cron/qbo-posting', () => {
 
         expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: in-kind posting warning', failuresByKind: { system: 1 } });
     });
+
+    it('records a lane that crashed in this run once, not again as a posting warning', async () => {
+        const lastRuns = { 'in-kind': { endedAt: '2026-11-18T13:00:00.000Z', ended: 'crashed', created: 0, matched: 0, capped: null, yieldsInRow: 0 } };
+        prisma.quickBooksPostingSlot.findUnique = jest.fn().mockResolvedValue({ orgId: 'org-1', holder: null, runId: null, until: new Date(0), lastRuns });
+        jest.mocked(runInKindQbPosting).mockRejectedValue(new Error('donation db down'));
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        await GET(req());
+
+        expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: in-kind' });
+        expect(create.mock.calls[0][0].data.failuresByKind).toEqual({ bug: 1 });
+    });
 });

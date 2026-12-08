@@ -92,13 +92,13 @@ export const GET = withCron(async () => {
                 overdueDigest.push({ name: record.person.name ?? "(no name on file)", programName: record.program.name, diffDays });
             } else if (record.program.phase !== "FINISHED" && (diffDays === 6 || diffDays === 3 || diffDays === 1)) {
                 // An ended program offers no payment, so its families get no reminder to pay.
-                warnedCount++;
                 const key = diffDays === 6
                     ? "participant.pendingWarning.day6"
                     : diffDays === 3
                         ? "participant.pendingWarning.day3"
                         : "participant.pendingWarning.day1";
-                if (!(await notifyHousehold(record.person.householdId, record.personId, record.person.name ?? `person #${record.personId}`, key, record.program.name))) failed++;
+                if (await notifyHousehold(record.person.householdId, record.personId, record.person.name ?? `person #${record.personId}`, key, record.program.name)) warnedCount++;
+                else failed++;
                 if (diffDays === 3) {
                     approachingDigest.push({ name: record.person.name ?? "(no name on file)", programName: record.program.name, diffDays });
                 }

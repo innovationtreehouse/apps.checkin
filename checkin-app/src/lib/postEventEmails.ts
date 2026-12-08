@@ -65,7 +65,7 @@ async function giveUp(
 /**
  * Sweeps the database for finished events that haven't had their confirmation emails sent
  * to the program lead. By default, it waits 1 hour after the event ends to ensure all
- * attendance data has settled. A send that fails counts in `failed`. A run that fails is logged
+ * attendance data has settled. A send that fails below the attempt cap counts in `failed`. A run that fails is logged
  * as a failed email on System Status > Link Status, and rejects.
  */
 export async function processPostEventEmails(options: ProcessPostEventEmailsOptions = {}) {
@@ -218,7 +218,6 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
                 continue;
             }
 
-            failed++;
             const counted = { postEventEmailAttempts: { increment: 1 } };
             const mine = { id: event.id, postEventEmailClaimedAt: claimedAt };
             // Below the cap: release the claim so the next run retries.
@@ -226,7 +225,9 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
                 where: { ...mine, postEventEmailAttempts: { lt: POST_EVENT_EMAIL_MAX_ATTEMPTS - 1 } },
                 data: { postEventEmailClaimedAt: null, ...counted },
             });
+            // At the cap the give-up note is the failure's Problems item, so only a release below it counts.
             if (released.count === 0) await giveUp(event, mine, `failed ${POST_EVENT_EMAIL_MAX_ATTEMPTS} times`, { data: counted });
+            else failed++;
         }
 
         // Update cursor to the last fetched event ID
