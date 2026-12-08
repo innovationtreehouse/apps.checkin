@@ -12,6 +12,7 @@ import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
 import { emailAfterAssignment, gatePositionCheck, type Position } from "@/lib/membership/positionCheck";
 import { QUICKBOOKS_LIST_STALE, UPDATE_NOW_HINT } from "@checkin/quickbooks";
+import { DEV_SEED_CLASSES } from "@/lib/dev/linkNames";
 
 // Budget-owner buckets and their approvers. FINANCE manages buckets;
 // the BOARD sets each bucket's owner and treasurers.
@@ -35,14 +36,11 @@ export async function listBudgetOwners(includeArchived: boolean) {
     });
 }
 
-// Stand-in Classes for CHECKIN_ENV=local; ids are digits, as the bucket form requires.
+// Stand-in Classes for CHECKIN_ENV=local: the dev seed's names, with digit ids as the bucket form
+// requires, and one inactive Class so the inactive path can be tried locally.
 export const LOCAL_QUICKBOOKS_CLASSES = [
-    { id: "9001", name: "Facility", active: true },
-    { id: "9002", name: "Operations", active: true },
-    { id: "9003", name: "Programs:Robotics", active: true },
-    { id: "9004", name: "Programs:Woodshop", active: true },
-    { id: "9005", name: "Retired", active: false },
-    { id: "9006", name: "Woodworking 101", active: true },
+    ...DEV_SEED_CLASSES.map((name, i) => ({ id: String(9001 + i), name, active: true })),
+    { id: "9900", name: "Retired", active: false },
 ];
 
 /** Every Class in the app's QuickBooks list by its full name, inactive ones flagged, for the bucket form's picker. */

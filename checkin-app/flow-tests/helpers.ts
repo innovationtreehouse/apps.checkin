@@ -60,6 +60,14 @@ export function newClassId(): string {
     return `${Date.now()}${Math.floor(Math.random() * 1e6)}`;
 }
 
+/** The id of an active account of `accountType` in the server's QuickBooks account list. */
+export async function accountOfType(finance: Session, accountType: string): Promise<string> {
+    const accounts = await api<{ id: string; accountType: string; active: boolean }[]>(finance, "/api/books-map/quickbooks-accounts");
+    const found = accounts.json.find((a) => a.accountType === accountType && a.active);
+    if (!found) throw new Error(`No active ${accountType} account in the QuickBooks list`);
+    return found.id;
+}
+
 /** Fetch JSON from the running server, attaching a session's cookies when given. */
 export async function api<T = unknown>(
     session: Session | null,
