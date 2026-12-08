@@ -1,6 +1,6 @@
 /**
  * Catalog dev/test seed CLI: writes the dev seed's catalog (src/seed.ts) against
- * CATALOG_DATABASE_URL. Only the local/flow env seeds from here; other callers of
+ * CATALOG_DATABASE_URL. Only CHECKIN_ENV=local seeds from here; other callers of
  * seedCatalog gate their own environment.
  */
 import * as dotenv from "dotenv";

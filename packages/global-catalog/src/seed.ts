@@ -51,7 +51,7 @@ export async function seedCatalog(): Promise<Map<string, string>> {
         const subcategory = (await db.subcategory.findFirst({ where: { categoryId: category.id, number: subNumber } }))
             ?? (await repo.createSubcategory({ name: subName, number: subNumber, categoryId: category.id }));
         for (const item of c.items) {
-            const gtin13 = (await db.item.findFirst({ where: { name: item.name } }))?.gtin13
+            const gtin13 = (await db.item.findFirst({ where: { name: item.name, archivedAt: null } }))?.gtin13
                 ?? (await createItem({ name: item.name, categoryId: category.id, subcategoryId: subcategory.id, usageBehavior: item.usage, createdByUserId: 0, createdByUsername: "seed" })).gtin13;
             gtins.set(item.name, gtin13);
             if (!(await db.itemReference.findFirst({ where: { gtin13, partNumber: item.partNumber } }))) {

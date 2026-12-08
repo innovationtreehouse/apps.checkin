@@ -12,6 +12,8 @@ describeDb("seedCatalog", () => {
     const counts = async () => [await prisma.category.count(), await prisma.item.count(), await prisma.itemReference.count()];
     const after = await counts();
     expect(after).toEqual([3, first.size, first.size]);
+    const bolt = await prisma.itemReference.findFirst({ where: { gtin13: first.get("Hex bolt 1/4-20 x 1in") } });
+    expect(bolt).toMatchObject({ partNumber: "SH-HB1420", manufacturer: "Seed Hardware", conversionFactor: 50 });
 
     const second = await seedCatalog();
     expect(second).toEqual(first);
