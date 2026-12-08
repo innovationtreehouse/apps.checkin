@@ -9,8 +9,8 @@ set -euo pipefail
 TIER="${1:-flow}"
 cd "$(dirname "$0")/.."
 
-# The old image: the newest release the commit under test does not already contain.
-OLD_IMAGE_TAG="$(git tag -l 'v*' --sort=-v:refname --no-contains HEAD | head -n1)"
+# The old image: the newest vMAJOR.MINOR.PATCH release the commit under test does not already contain.
+OLD_IMAGE_TAG="$(git tag -l 'v*' --sort=-v:refname --no-contains HEAD | grep -E -m1 '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)"
 
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-kiosk-flow-$(basename "$PWD" | tr A-Z a-z | tr -cd a-z0-9_-)}"
 compose() { docker compose -f deploy/docker-compose.flow.yml -f deploy/docker-compose.flow-kiosk.yml "$@"; }
