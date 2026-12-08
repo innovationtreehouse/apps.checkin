@@ -318,13 +318,13 @@ describe('Nav todo-counts API', () => {
         expect(typeof data.admin.unclaimedHouseholds).toBe('number'); // households with an unclaimed account
     });
 
-    it('zeroes the finance counts for a sysadmin who is not on the Board', async () => {
-        const res = await callAs({ id: boardId, householdId: householdBId, isSysadmin: true });
+    it('zeroes the payment-problems count for a finance sysadmin who is not on the Board', async () => {
+        const res = await callAs({ id: leadId, householdId: householdAId, isSysadmin: true, isFinance: true });
         expect(res.status).toBe(200);
         const data = await res.json();
         expect(data.admin).toBeDefined();
         expect(data.admin.openPaymentExceptions).toBe(0);
-        expect(data.finance).toBeUndefined();
+        expect(data.finance).toBeDefined(); // finance still gets its own queue
     });
 
     it('gives the payment-plan queue to finance, not to a Board member who is not finance', async () => {

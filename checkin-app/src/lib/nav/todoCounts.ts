@@ -23,6 +23,7 @@ import { orgToday } from "@/lib/appSettings";
 import { liveMembershipYear } from "@/lib/membership/renewal";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { householdLeadsWhere } from "@/lib/household/leads";
+import { openPaymentProblems } from "@/lib/membership/notifications";
 
 /**
  * Aggregate "things to do" counts for the left-nav badges. Every count is scoped
@@ -94,7 +95,7 @@ export type TodoCounts = {
     // (paid enrollment silently can't check out). Red pill on the Program Ops Programs tab.
     // `openPaymentExceptions` = reconciler-detected payment problems (OPEN or
     // ACKNOWLEDGED) awaiting board action — green pill on the Finance Ops Payment
-    // problems tab. Same count as getMembershipNotifications.openPaymentExceptions.
+    // problems tab; 0 for anyone off the Board.
     admin?: { membership: number; applicationsTotal: number; applicationsIncomplete: number; applicationsAwaitingRefund: number; trustedAdults: number; householdsMissingContact: number; unclaimedHouseholds: number; brokenHouseholds: number; brokenEmails: number; settingsMisconfig: number; programsMisconfig: number; openPaymentExceptions: number };
     // Finance holders' queue: open scholarship / payment-plan requests they decide,
     // `paymentPlanPending` on a program place and `membershipPaymentPlanPending` on
@@ -468,8 +469,6 @@ export async function liveYearVariantUnset(boundary: Date | null | undefined, to
 
 /** Board surface: the board's own queue plus infra health. Callers gate on sysadmin or board. */
 async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoCounts, "admin" | "configHealth">>> {
-    // Finance counts are Board/Finance reads; a sysadmin off the Board gets zeros.
-    const seesFinance = !!user.isBoardMember || !!user.isFinance;
     const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs, stuckProblems] = await Promise.all([
         prisma.orgMembershipProcess.count({
             where: { status: { in: BOARD_ACTIONABLE_MEMBERSHIP } },
@@ -527,9 +526,7 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         // silently can't check out. Same condition as the list/detail UI, shared via
         // programCheckoutBrokenWhere (see lib/programCheckout.ts).
         isProgramStoreClosed().then((closed) => prisma.program.count({ where: programCheckoutBrokenWhere(closed) })),
-        // Reconciler-detected payment problems still needing board action
-        // (OPEN or ACKNOWLEDGED). Green pill on the Finance Ops Payment problems tab.
-        seesFinance ? prisma.paymentException.count({ where: { status: { in: ["OPEN", "ACKNOWLEDGED"] } } }) : 0,
+        openPaymentProblems(user),
         // Required membership settings — count how many are still unset so the board
         // sees a red pill until all are configured. Empty string counts as unset for
         // the Shopify fields; isRecheckPolicySet says whether the re-check interval is set;

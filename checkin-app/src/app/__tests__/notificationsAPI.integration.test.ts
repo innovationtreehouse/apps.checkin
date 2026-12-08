@@ -33,6 +33,7 @@ describe('Membership notifications API', () => {
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
+        await prisma.paymentException.deleteMany({ where: { evidence: TAG } });
     }
 
     beforeAll(async () => {
@@ -50,6 +51,9 @@ describe('Membership notifications API', () => {
         const blkHh = await prisma.household.create({ data: { name: `Blk HH ${TAG}` } });
         const m2 = await fixtureClient.orgMembership.create({ data: { householdId: blkHh.id, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m2.id, kind: 'INITIAL', status: 'BLOCKED' } });
+
+        // An open payment problem (for the Board only).
+        await prisma.paymentException.create({ data: { kind: 'ACTIVE_WITHOUT_PAYMENT', evidence: TAG } });
     });
 
     afterAll(async () => {
@@ -69,6 +73,14 @@ describe('Membership notifications API', () => {
         const data = await (await NOTIFS(req())).json();
         expect(data.membership.blocked).toBeGreaterThanOrEqual(1);
         expect(data.membership.pendingReviews).toBeGreaterThanOrEqual(1); // board is an implicit reviewer
+        expect(data.membership.openPaymentExceptions).toBeGreaterThanOrEqual(1);
+    });
+
+    it('a sysadmin off the Board sees the blocked count but no payment problems', async () => {
+        as(plainId, { isSysadmin: true });
+        const data = await (await NOTIFS(req())).json();
+        expect(data.membership.blocked).toBeGreaterThanOrEqual(1);
+        expect(data.membership.openPaymentExceptions).toBe(0);
     });
 
     it('a plain user sees nothing', async () => {
