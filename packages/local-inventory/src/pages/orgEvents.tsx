@@ -3,6 +3,7 @@ import { Badge, Code, Table, Text, Title } from "@mantine/core";
 import { useLoad } from "../components/api";
 import { formatGtinDisplay } from "../lib/gtin";
 import { LoadError } from "@checkin/component-ui";
+import { FailedStepNote } from "../components/FailedStepNote";
 
 type Status = "pending" | "processed" | "failed";
 interface EventRow {
@@ -40,6 +41,7 @@ export default function OrgEventsPage() {
       <Title order={3} mb="md">Received Org Events</Title>
       <Text size="sm" c="dimmed" mb="md">Catalog decisions about provisional items, as this inventory received them.</Text>
       {events.error && <LoadError what="org events" message={events.error} onRetry={events.reload} />}
+      {events.data?.some((e) => e.status === "failed") && <FailedStepNote />}
       {events.data === null ? <Text c="dimmed">Loading…</Text>
         : events.data.length === 0 ? <Text c="dimmed">No events received yet.</Text>
         : (
