@@ -22,8 +22,9 @@ import { apply } from '@/lib/lifecycle/machine';
 
 jest.mock('@/lib/prisma', () => {
     const mock = {
-        orgMembershipProcess: { findUnique: jest.fn(), updateMany: jest.fn() },
-        orgMembership: { updateMany: jest.fn() },
+        orgMembershipProcess: { findUnique: jest.fn(), updateMany: jest.fn(), findFirst: jest.fn() },
+        orgMembership: { updateMany: jest.fn(), update: jest.fn(), findUniqueOrThrow: jest.fn() },
+        appSettings: { findUnique: jest.fn().mockResolvedValue({ timezone: 'America/Chicago' }) },
         boardSettings: { findUnique: jest.fn() },
         auditLog: { create: jest.fn(), findFirst: jest.fn().mockResolvedValue(null) },
         paymentException: { findFirst: jest.fn().mockResolvedValue(null) },
@@ -78,6 +79,8 @@ beforeEach(() => {
     prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
     prisma.orgMembership.updateMany.mockResolvedValue({ count: 0 });
     householdMove.mockResolvedValue({ applied: true, moved: true, from: 'NONE', to: 'ACTIVE' });
+    // An earlier ACTIVE application: the memberSince stamp stays out of tests not about it.
+    prisma.orgMembershipProcess.findFirst.mockResolvedValue({ id: 1 });
     hasHouseholdConflict.mockResolvedValue(false);
     jest.mocked(householdHasDisputedCheck).mockResolvedValue(false);
 });
@@ -149,6 +152,53 @@ it('does NOT activate a PENDING_PAYMENT process when the order has no membership
             }),
         }),
     );
+});
+
+describe('memberSince on activation', () => {
+    // 02:00 UTC on Dec 8 is 20:00 on Dec 7 in America/Chicago.
+    const lateEvening = new Date('2026-12-08T02:00:00.000Z');
+    const createdDay = new Date('2026-11-02T00:00:00.000Z');
+    const paidApplication = { id: PROCESS_ID, kind: 'INITIAL', status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), bgClearedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, createdAt: lateEvening };
+
+    beforeEach(() => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue(paidApplication);
+        prisma.orgMembershipProcess.findFirst.mockResolvedValue(null);
+        prisma.orgMembership.findUniqueOrThrow.mockResolvedValue({ memberSince: createdDay });
+    });
+
+    it("a household's first activation stamps the org's day its application was started, and audits the change", async () => {
+        expect((await activateByProcessId(PROCESS_ID, 'order-joins', { appliesToYear: 2026 })).outcome).toBe('active');
+        expect(prisma.orgMembershipProcess.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: { orgMembershipId: MEMBERSHIP_ID, id: { not: PROCESS_ID }, status: 'ACTIVE' },
+        }));
+        expect(prisma.orgMembership.update).toHaveBeenCalledWith({ where: { id: MEMBERSHIP_ID }, data: { memberSince: new Date('2026-12-07T00:00:00.000Z') } });
+        expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            action: 'EDIT', tableName: 'OrgMembership', affectedEntityId: MEMBERSHIP_ID,
+            oldData: { memberSince: createdDay },
+            newData: expect.objectContaining({ memberSince: new Date('2026-12-07T00:00:00.000Z') }),
+        }) });
+    });
+
+    it('writes nothing when the row already holds that day', async () => {
+        prisma.orgMembership.findUniqueOrThrow.mockResolvedValue({ memberSince: new Date('2026-12-07T00:00:00.000Z') });
+
+        expect((await activateByProcessId(PROCESS_ID, 'order-same-day', { appliesToYear: 2026 })).outcome).toBe('active');
+        expect(prisma.orgMembership.update).not.toHaveBeenCalled();
+    });
+
+    it('a REVOKED household returning keeps its memberSince', async () => {
+        householdMove.mockResolvedValue({ applied: true, moved: true, from: 'REVOKED', to: 'ACTIVE' });
+
+        expect((await activateByProcessId(PROCESS_ID, 'order-returns', { appliesToYear: 2026 })).outcome).toBe('active');
+        expect(prisma.orgMembership.update).not.toHaveBeenCalled();
+    });
+
+    it('a member denied, restored to NONE and paid again keeps its memberSince', async () => {
+        prisma.orgMembershipProcess.findFirst.mockResolvedValue({ id: 2 });
+
+        expect((await activateByProcessId(PROCESS_ID, 'order-restored', { appliesToYear: 2026 })).outcome).toBe('active');
+        expect(prisma.orgMembership.update).not.toHaveBeenCalled();
+    });
 });
 
 it('activates a PENDING_PAYMENT process when the order contains the membership item', async () => {

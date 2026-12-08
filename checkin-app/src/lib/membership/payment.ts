@@ -10,7 +10,7 @@ import { config, DEV_MOCK_MEMBERSHIP_VARIANT_ID } from "@/lib/config";
 import { systemActor, personOrSystemActor } from "@/lib/auditActor";
 import { asHouseholdProcess, fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { variantSaleState, type VariantSaleState } from "@/lib/shopify/products";
-import { HOUSEHOLD, raiseDeniedHouseholdActivity, type HouseholdStatus } from "@/lib/membership/householdStatus";
+import { HOUSEHOLD, raiseDeniedHouseholdActivity, stampMemberSinceOnJoin, type HouseholdStatus } from "@/lib/membership/householdStatus";
 import { apply } from "@/lib/lifecycle/machine";
 import { isOrderReversed } from "@/lib/finance/reconcile/exceptions";
 import { recordUnreportedReversal } from "@/lib/finance/reconcile/liveOrder";
@@ -350,11 +350,12 @@ async function settle(
         const activating = !!process.bgClearedAt && !disputed && !unsigned;
         const heldAt = unsigned ? "PENDING_EXTERNAL_ACTION" : "PENDING_BG_CLEARANCE";
         if (activating) {
-            const { applied } = await apply(tx, HOUSEHOLD, process.orgMembershipId, "converge", {
+            const converged = await apply(tx, HOUSEHOLD, process.orgMembershipId, "converge", {
                 actor,
                 reason: `application #${processId} paid (${opts.via}) with background check cleared`,
             });
-            if (!applied) return { outcome: "denied" as const, householdId: membership.householdId };
+            if (!converged.applied) return { outcome: "denied" as const, householdId: membership.householdId };
+            await stampMemberSinceOnJoin(tx, process.orgMembershipId, converged, process, actor);
         }
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere("PENDING_PAYMENT"), paidAt: null, ...(closesRequest ? { isPaymentPlanRequested: true } : {}) },

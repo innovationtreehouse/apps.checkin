@@ -333,7 +333,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     await prisma.orgMembership.upsert({
         where: { householdId: memberPricingLead.householdId },
         update: { status: "ACTIVE" },
-        create: { householdId: memberPricingLead.householdId, status: "ACTIVE" },
+        create: { householdId: memberPricingLead.householdId, status: "ACTIVE", memberSince: await seedToday(prisma) },
     });
 
     // Two lead + non-lead adult households for flow tests: an ACTIVE member household
@@ -359,7 +359,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
             await prisma.orgMembership.upsert({
                 where: { householdId: household.id },
                 update: { status: "ACTIVE" },
-                create: { householdId: household.id, status: "ACTIVE" },
+                create: { householdId: household.id, status: "ACTIVE", memberSince: await seedToday(prisma) },
             });
         }
     }
@@ -613,7 +613,7 @@ export async function createFamily(prisma: Db): Promise<string> {
         data: { name: `Test Family ${tag}`, line1: `${tag} Maker Way` },
     });
     await prisma.orgMembership.create({
-        data: { householdId: household.id, status: "ACTIVE" },
+        data: { householdId: household.id, status: "ACTIVE", memberSince: await seedToday(prisma) },
     });
     // The + Family macro is click-repeatable, so it is the unbounded seed site —
     // it mints like production. (The fixed persona upserts below stay on the
