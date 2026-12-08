@@ -42,6 +42,14 @@ describe('netReservationChanges beyond the table', () => {
         expect(netReservationChanges([reserved, released])).toEqual([{ kind: 'moved', fromProgramId: A, toProgramId: B }]);
     });
 
+    it('reads a move written in one transaction, both notices stamped the same instant, as a move', () => {
+        const at = new Date(Date.UTC(2027, 6, 1, 20));
+        expect(netReservationChanges([
+            { kind: 'RELEASED', programId: A, createdAt: at },
+            { kind: 'RESERVED', programId: B, createdAt: at },
+        ])).toEqual([{ kind: 'moved', fromProgramId: A, toProgramId: B }]);
+    });
+
     it('lists runs one by one when the change is not a single move', () => {
         expect(netReservationChanges(notices(['RESERVED', A], ['RESERVED', B]))).toEqual([
             { kind: 'reserved', programId: A },
