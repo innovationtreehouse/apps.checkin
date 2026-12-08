@@ -91,7 +91,9 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
           const isAdult = isKnownAdult({ dateOfBirth: p.dateOfBirth ?? null, isDeclaredAdult: p.isDeclaredAdult }, today);
           // A household lead needs a phone on file — flag the box so the
           // lead can see exactly which member to fix (mirrors the nav todo).
-          const leadMissingPhone = householdMemberIsLead && !p.phone;
+          const leadMissingPhone = viewerIsLead && householdMemberIsLead && !p.phone;
+          // A member who is not a lead gets only the others' names from the server.
+          const showsDetails = viewerIsLead || p.id === userId;
           return (
             <Card key={p.id} withBorder radius="md" padding="md" bg={leadMissingPhone ? 'var(--mantine-color-red-light)' : undefined}>
               {editingHouseholdMemberId === p.id ? (
@@ -119,13 +121,13 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
                 <>
                   <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
                     <Text fw={600} style={{ wordBreak: 'break-word' }}>{p.name || "Unnamed"}</Text>
-                    {(() => { const b = ageBadge(p, today); return <Badge color={b.color} variant={b.variant} style={{ flexShrink: 0 }}>{b.label}</Badge>; })()}
+                    {showsDetails && (() => { const b = ageBadge(p, today); return <Badge color={b.color} variant={b.variant} style={{ flexShrink: 0 }}>{b.label}</Badge>; })()}
                   </Group>
-                  {p.email && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>{p.email}</Text>}
-                  {p.phone && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>{formatPhone(p.phone)}</Text>}
-                  {p.allergies && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>Allergies: {p.allergies}</Text>}
+                  {showsDetails && p.email && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>{p.email}</Text>}
+                  {showsDetails && p.phone && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>{formatPhone(p.phone)}</Text>}
+                  {showsDetails && p.allergies && <Text size="sm" c="dimmed" style={{ wordBreak: 'break-word' }}>Allergies: {p.allergies}</Text>}
                   {leadMissingPhone && <Badge color="red" variant="filled" mt="xs">Add a phone number</Badge>}
-                  {p.bgStatus?.status && <Badge color={BG_STATUS_BADGE[p.bgStatus.status].color} variant="light" mt="xs" style={{ whiteSpace: 'normal', height: 'auto' }}>{BG_STATUS_BADGE[p.bgStatus.status].label}</Badge>}
+                  {showsDetails && p.bgStatus?.status && <Badge color={BG_STATUS_BADGE[p.bgStatus.status].color} variant="light" mt="xs" style={{ whiteSpace: 'normal', height: 'auto' }}>{BG_STATUS_BADGE[p.bgStatus.status].label}</Badge>}
                   <Group gap="xs" mt="sm">
                     {householdMemberIsLead && <Badge color="grape" variant="light">Household Lead</Badge>}
                     {!householdMemberIsLead && isAdult && viewerIsLead && (

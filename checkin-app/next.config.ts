@@ -27,7 +27,7 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: '/((?!api/).*)', headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'self'" }] }];
   },
-  // The program-leader home's former path, kept working for bookmarks.
+  // Former page paths, kept working for bookmarks.
   async redirects() {
     return [
       { source: '/my-programs/:path*', destination: '/programs-i-lead/:path*', permanent: true },
@@ -35,6 +35,7 @@ const nextConfig: NextConfig = {
       { source: '/expense/settings', destination: '/settings/finance', permanent: true },
       { source: '/inventory/in-kind', destination: '/donations/in-kind-gifts', permanent: true },
       { source: '/catalog/proposals', destination: '/catalog/item-reference-proposals', permanent: true },
+      { source: '/membership-ops/participants/:path*', destination: '/membership-ops/people/:path*', permanent: true },
     ];
   },
 };

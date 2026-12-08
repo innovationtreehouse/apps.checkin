@@ -234,8 +234,11 @@ each also failing on its own:
 - `drainExpenseOutbox`: every outboxed expense not yet in QuickBooks, oldest receipt
   first, then the orphan sweep.
 - `checkQbDrift`: the drift check below.
-- `sweepOutcomeNotices`: the outcome emails still owed to a receipt's uploader and
-  the person reimbursed, at most 50, each given up after three failed sends.
+- `sweepOutcomeNotices`: hands the outcome emails still owed to a receipt's uploader
+  and the person reimbursed to checkin's email outbox, at most 50. A failed send is the
+  outbox's stuck item; the sweep never resends one. A hand-over that fails leaves the
+  notice stuck on the Problems list (`outcome email`, with Retry) and fails the run's
+  `outcomeNotices` part; the sweep never hands a stuck notice over again.
 
 Expense's non-QuickBooks catch-up, `runExpenseCatchUp` (intake replay and catalog
 events), runs from `/api/cron/reconcile-shopify` instead.

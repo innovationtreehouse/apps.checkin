@@ -1,5 +1,3 @@
-import { MAX_VISIT_MS } from '@/lib/visitTimes';
-
 export type VisitSource = 'SCANNER' | 'WEB' | 'TYPED' | 'LEAD_MARKED' | 'FACILITY_CLOSE' | 'AUTO_CLOSE';
 
 export type Visit = {
@@ -17,15 +15,6 @@ export type Visit = {
 };
 
 export type RemovedAnswer = { visits: { Visit: Visit[]; Person: { id: number; name: string }[] } };
-
-// What is wrong with a departure given its arrival, or undefined when either is blank or the pair is fine.
-export const departureError = (arrivedAt: string, departedAt: string) => {
-  if (!arrivedAt || !departedAt) return undefined;
-  const span = Date.parse(departedAt) - Date.parse(arrivedAt);
-  if (span <= 0) return 'Departure time must be after arrival time';
-  if (span > MAX_VISIT_MS) return 'A visit cannot be longer than 24 hours.';
-  return undefined;
-};
 
 export type AddErrors = { personId?: string; arrivedAt?: string; departedAt?: string };
 

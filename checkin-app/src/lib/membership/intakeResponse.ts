@@ -3,6 +3,7 @@ import { config } from "@/lib/config";
 import { IntakeError } from "@/lib/membership/intake";
 import { EmergencyContactError } from "@/lib/emergencyContacts/service";
 import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
+import { ApiResponseError } from "@/security/handler";
 
 const STATUS_FOR: Record<IntakeError["code"], number> = {
     no_household: 400,
@@ -21,6 +22,7 @@ const STATUS_FOR: Record<IntakeError["code"], number> = {
     treehouse_account: 409,
     no_adult_lead: 403,
     own_age_unknown: 400,
+    no_boundary: 409,
 };
 
 /**
@@ -57,4 +59,10 @@ export function intakeErrorResponse(error: unknown, logContext: string) {
     console.error(`${logContext}:`, error);
     const detail = config.isDevInstance() ? (error instanceof Error ? error.message : String(error)) : undefined;
     return NextResponse.json({ error: "Internal Server Error", ...(detail ? { detail } : {}) }, { status: 500 });
+}
+
+/** An intake-service error as the handler() error carrying the same status, code and fields; anything else unchanged. */
+export function intakeApiError(error: unknown): unknown {
+    if (error instanceof IntakeError) return new ApiResponseError(STATUS_FOR[error.code], error.message, error.code, error.fields);
+    return error;
 }

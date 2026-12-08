@@ -6,7 +6,7 @@ import { z } from "zod";
 import { isServiceError, KindedError, kindOf, ServiceError } from "@checkin/component-kit";
 import { isUniqueConstraintError } from "@checkin/pg-kit";
 import { db } from "../db";
-import { isNoticeMessageId, type MailboxReader, type MailMessage, type MailPart, type MailRefusal, type MailRefusalReason, type ReceiptPrincipal } from "../contract";
+import { isNoticeMessageId, MailMessageGone, type MailboxReader, type MailHistoryRecord, type MailMessage, type MailPart, type MailRefusal, type MailRefusalReason, type ReceiptPrincipal } from "../contract";
 import type { Prisma } from "../generated/prisma/client";
 import { ACCEPTED_TYPES, checkReceiptFile, MAX_FILE_BYTES } from "../lib/file-type";
 import { deleteStoredFiles, newMailItemFileKey, newRawMailKey, readStoredFile, sha256Hex } from "../lib/fileStorage";
@@ -18,9 +18,10 @@ import { OrgUploadLimitError } from "../lib/insert";
 import type { Actor } from "../repositories/receipt";
 import { byDeadline, DeadlineError } from "../lib/deadline";
 import { isAutomated, sendMailReplies } from "./mailReplies";
+import { raiseMailIntakeAlert } from "../mailIntakeAlerts";
+import { backlogGrowing, checkpointKey, isAfter, loadCheckpoint, moveCheckpoint, recordBacklog, startCheckpoint, type MailCheckpoint } from "./mailCheckpoint";
 
-// ponytail: no stored cursor; the ledger and the captured rows make re-listing free. Ceiling is a cron outage
-// longer than 30 days, or a flood bigger than a run's capture budget drains inside 30 days; widen the window then.
+/** Days the windowed sweep lists, on a first run or an expired history; an at-risk message older than this is no longer retried. */
 export const MAIL_WINDOW_DAYS = 30;
 /** New receipts per run, oldest mail first; the rest wait for the next run, inside the window. Held items do not count. */
 export const MAIL_CAP = 10;
@@ -53,7 +54,7 @@ export type MailIntakeResult =
   | MailRunCounts;
 
 export type MailRunCounts = {
-      /** `listing_failed`: the mailbox could not be listed, or an outside call ran past its deadline and ended the run's reading. */
+      /** `listing_failed`: the mailbox's history or listing could not be read, or an outside call ran past its deadline and ended the run's reading. */
       status: "ok" | "listing_failed";
       /** Captured messages processed this run, from their stored copies. */
       messages: number;
@@ -70,7 +71,7 @@ export type MailRunCounts = {
       overLimit: number;
       /** Files not held because the held ceiling was reached. */
       overCeiling: number;
-      /** Messages not captured or not processed, past the time budget, the raw byte cap or with every cap spent; taken up next run. */
+      /** Captured messages not processed, plus the backlog: mail in the history or the retry ledger not yet captured. Taken up next run. */
       unread: number;
       /** Files never receipts: inline images under the floor, trivial bodies, and files on the ignore list. */
       ignored: number;
@@ -677,7 +678,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
     const oweReply = (tx: Prisma.TransactionClient | typeof db) => tx.receiptMailReply.createMany({ data: [reply], skipDuplicates: true });
     /**
      * Written once. Reopens a row already finished, since its acknowledgement may have gone out on an
-     * earlier pass, but never one left claimed by a crash: that could resend its acknowledgement.
+     * earlier pass, but never one claimed and unfinished: that was tried outside the outbox.
      */
     const oweRefusals = async () => {
       if (!sender || !reply.replyToSender || refused.length === 0) return;
@@ -685,7 +686,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
       await oweReply(db);
       await db.receiptMailReply.updateMany({
         where: { gmailMessageId: msg.id, refusals: { equals: [] }, refusalSentAt: null, OR: [{ claimedAt: null }, { doneAt: { not: null } }] },
-        data: { refusals, doneAt: null, claimedAt: null, attempts: 0 },
+        data: { refusals, doneAt: null, claimedAt: null },
       });
     };
     /**
@@ -939,14 +940,35 @@ export async function processCapturedMessage(id: number, askedBy: Actor | null =
 export const MAIL_RAW_BYTES = 100 * 1024 * 1024;
 /** How long after the capture budget the run's end-of-run calls (dating mail, alerts, acknowledgements) may run. */
 const CAPTURE_END_MS = 15_000;
+/** How long after the capture budget a capture started inside it may take to finish; one not done by then counts as hung. */
+export const CAPTURE_GRACE_MS = 10_000;
 
 /**
- * The deadlines (epoch ms) of a run's capture and processing calls: they end with its budget, and its
- * end-of-run calls shortly after, never past the lease's own call deadlines.
+ * The deadlines (epoch ms) of a run's calls: processing ends with its budget, a capture started
+ * inside the budget may finish a little after it, and the end-of-run calls shortly after that,
+ * never past the lease's own call deadlines.
  */
 export const captureDeadlines = (started: number, budgetMs: number, leaseUntil: number) => {
   const lease = callDeadlines(leaseUntil);
-  return { read: Math.min(started + budgetMs, lease.read), end: Math.min(started + budgetMs + CAPTURE_END_MS, lease.end) };
+  return {
+    read: Math.min(started + budgetMs, lease.read),
+    capture: Math.min(started + budgetMs + CAPTURE_GRACE_MS, lease.read),
+    end: Math.min(started + budgetMs + CAPTURE_END_MS, lease.end),
+  };
+};
+
+/** Mail found in the history after the checkpoint and not yet taken in; `exact` false when the count stopped short. */
+type Waiting = { count: number; exact: boolean };
+
+/** What a run's reading came to: whether it read cleanly, where it left the checkpoint, and how to count what it left. */
+type Reading = {
+  ok: boolean;
+  /** The checkpoint as this run last read or wrote it; null when the mailbox has none. */
+  at: string | null;
+  /** The checkpoint as the run found it; null on a first run. */
+  before: MailCheckpoint | null;
+  /** Counts the history left unread, inside the end-of-run time; null when the run could not read the history. */
+  waiting: (() => Promise<Waiting>) | null;
 };
 
 async function readLeased(
@@ -958,16 +980,23 @@ async function readLeased(
   leaseUntil: number,
 ): Promise<MailRunCounts> {
   const deadlines = captureDeadlines(started, budgetMs, leaseUntil);
-  const reader = readerBy(mailboxReader, deadlines.read);
+  const captureReader = readerBy(mailboxReader, deadlines.capture);
   const endReader = readerBy(mailboxReader, deadlines.end);
   const pass = await createPass(orgId, cap, deadlines, mailboxReader.address, started + budgetMs);
   const { counts, capped, outOfTime, holdsSpent, stored } = pass;
+  const key = checkpointKey(orgId, mailboxReader.address);
 
   await pass.retryDeferred();
 
   // Mail received before this is out of the window by the next daily run.
   const lastChance = started - (MAIL_WINDOW_DAYS - 1) * DAY_MS;
-  /** Stored as soon as it happens, so a run that dies later still leaves the message to alert on. */
+  // An alerted at-risk message received before this, or first stored before it when its age is unknown, is no longer retried.
+  const windowStart = started - MAIL_WINDOW_DAYS * DAY_MS;
+  // Only an alerted row is given up on: before the ageing alert re-dates it from its message, a stored date may be only the oldest unread message's.
+  const stillRetried: Prisma.ReceiptMailAtRiskWhereInput = {
+    OR: [{ alertedAt: null }, { receivedAt: { gte: new Date(windowStart) } }, { receivedAt: null, createdAt: { gte: new Date(windowStart) } }],
+  };
+  /** Stored as soon as it happens, so a run that dies later still leaves the message to alert on and retry. */
   const leftUnread = (gmailMessageId: string, receivedAt: Date | null) =>
     db.receiptMailAtRisk.upsert({
       where: { gmailMessageId },
@@ -975,83 +1004,243 @@ async function readLeased(
       update: receivedAt ? { receivedAt } : {},
     });
 
+  let rawBytes = 0;
+  const budgetSpent = () => rawBytes >= MAIL_RAW_BYTES || outOfTime();
+
   /**
-   * Listed messages the ledger shows finished from before capture, which are not fetched: at least one
-   * ledger row, none of them deferred, and no at-risk row.
+   * Fetches one message and stores its raw copy, then its row, and clears any at-risk row for it. A
+   * failure leaves it at risk. `gone` when Gmail no longer has the message: deleted mail can't be
+   * lost, so it is not put at risk. `timeout` when a call was still unanswered past the capture
+   * grace, which ends the run's reading.
    */
-  async function finishedMessages(ids: string[]): Promise<Map<string, number>> {
-    const [items, open] = await Promise.all([
-      db.receiptMailItem.findMany({ where: { orgId, gmailMessageId: { in: ids } }, select: { gmailMessageId: true, status: true } }),
-      db.receiptMailAtRisk.findMany({ where: { gmailMessageId: { in: ids } }, select: { gmailMessageId: true } }),
-    ]);
-    const unfinished = new Set([...open.map((r) => r.gmailMessageId), ...items.flatMap((r) => (r.status === "deferred" ? [r.gmailMessageId] : []))]);
-    const files = new Map<string, number>();
-    for (const { gmailMessageId } of items) if (!unfinished.has(gmailMessageId)) files.set(gmailMessageId, (files.get(gmailMessageId) ?? 0) + 1);
-    return files;
+  async function capture(id: string): Promise<"captured" | "failed" | "gone" | "timeout"> {
+    let receivedAt: Date | null = null;
+    try {
+      const { raw, internalDate } = await captureReader.getRaw(id);
+      receivedAt = new Date(Number(internalDate));
+      rawBytes += raw.length;
+      const rawKey = newRawMailKey();
+      const rawSha256 = sha256Hex(raw);
+      await byDeadline(deadlines.capture, "the file store", () => fileStore().put(rawKey, raw, rawSha256));
+      try {
+        await db.receiptMailMessage.create({ data: { orgId, gmailMessageId: id, receivedAt, rawKey, rawSha256, rawSize: raw.length } });
+      } catch (err) {
+        // A concurrent run captured it first; this copy expires with the rest.
+        if (!isUniqueConstraintError(err)) throw err;
+      }
+      counts.captured++;
+      await db.receiptMailAtRisk.deleteMany({ where: { orgId, gmailMessageId: id } });
+      return "captured";
+    } catch (err) {
+      if (err instanceof MailMessageGone) return "gone";
+      counts.failed++;
+      console.error(`[receipt] mail capture failed for one message (${kindOf(err)}):`, err);
+      await leftUnread(id, receivedAt);
+      return err instanceof DeadlineError ? "timeout" : "failed";
+    }
   }
 
   /**
-   * Captures each listed message not captured and not finished, oldest first: its raw copy to the store,
-   * then its row. A message not captured stays at risk for the ageing alert. False when an outside call
-   * ran past its deadline, which ends the run's reading.
+   * What the ledger already holds of these messages: `taken` are captured, finished from before
+   * capture, or waiting in the retry ledger, and are never fetched again; `finishedFiles` counts the
+   * files of each finished message not still waiting to be processed.
    */
-  async function captureListed(listed: string[]): Promise<boolean> {
-    const finished = await finishedMessages(listed);
-    const capturedRows = await db.receiptMailMessage.findMany({ where: { orgId, gmailMessageId: { in: listed } }, select: { gmailMessageId: true, processedAt: true } });
-    const captured = new Set(capturedRows.map((r) => r.gmailMessageId));
+  async function ledgerOf(ids: string[]): Promise<{ taken: Set<string>; finishedFiles: Map<string, number> }> {
+    if (ids.length === 0) return { taken: new Set(), finishedFiles: new Map() };
+    const [items, open, capturedRows] = await Promise.all([
+      db.receiptMailItem.findMany({ where: { orgId, gmailMessageId: { in: ids } }, select: { gmailMessageId: true, status: true } }),
+      db.receiptMailAtRisk.findMany({ where: { gmailMessageId: { in: ids } }, select: { gmailMessageId: true } }),
+      db.receiptMailMessage.findMany({ where: { orgId, gmailMessageId: { in: ids } }, select: { gmailMessageId: true, processedAt: true } }),
+    ]);
+    const atRisk = open.map((r) => r.gmailMessageId);
+    const unfinished = new Set([...atRisk, ...items.flatMap((r) => (r.status === "deferred" ? [r.gmailMessageId] : []))]);
     // A captured message still to process counts its skipped files when it is processed.
     const pending = new Set(capturedRows.flatMap((r) => (r.processedAt ? [] : [r.gmailMessageId])));
-    for (const [id, files] of finished) if (!pending.has(id)) counts.skipped += files;
-    const ids = listed.filter((id) => !finished.has(id) && !captured.has(id));
-    const capturedNow: string[] = [];
-    let rawBytes = 0;
-    /** Stores the messages from `from` on as unread and at risk, for the next run and the ageing alert. */
+    const finishedFiles = new Map<string, number>();
+    for (const { gmailMessageId } of items) {
+      if (!unfinished.has(gmailMessageId) && !pending.has(gmailMessageId)) finishedFiles.set(gmailMessageId, (finishedFiles.get(gmailMessageId) ?? 0) + 1);
+    }
+    const finished = items.flatMap((r) => (unfinished.has(r.gmailMessageId) ? [] : [r.gmailMessageId]));
+    return { taken: new Set([...capturedRows.map((r) => r.gmailMessageId), ...finished, ...atRisk]), finishedFiles };
+  }
+
+  /**
+   * Step 2: fetches each message in the retry ledger, oldest first, under capture's budgets. An
+   * alerted message Gmail no longer has, or older than the window, is dropped instead. False when an
+   * outside call ran past its deadline.
+   */
+  async function retryAtRisk(): Promise<boolean> {
+    await db.receiptMailAtRisk.deleteMany({ where: { orgId, NOT: stillRetried } });
+    const rows = await db.receiptMailAtRisk.findMany({
+      where: { orgId },
+      orderBy: [{ receivedAt: { sort: "asc", nulls: "last" } }, { id: "asc" }],
+      select: { id: true, gmailMessageId: true, alertedAt: true },
+    });
+    const captured = new Set(
+      (await db.receiptMailMessage.findMany({ where: { orgId, gmailMessageId: { in: rows.map((r) => r.gmailMessageId) } }, select: { gmailMessageId: true } })).map(
+        (r) => r.gmailMessageId,
+      ),
+    );
+    for (const row of rows) {
+      if (captured.has(row.gmailMessageId)) {
+        await db.receiptMailAtRisk.deleteMany({ where: { id: row.id } });
+        continue;
+      }
+      if (budgetSpent()) return true;
+      const outcome = await capture(row.gmailMessageId);
+      if (outcome === "gone" && row.alertedAt) await db.receiptMailAtRisk.deleteMany({ where: { id: row.id } });
+      if (outcome === "timeout") return false;
+    }
+    return true;
+  }
+
+  /**
+   * The windowed sweep: today's 30-day listing, captured oldest first, for a first run or an expired
+   * history. The mailbox's position is read before the listing, so mail arriving during the sweep
+   * is read from the history next run. Every listed message ends with a ledger row, captured or at
+   * risk, before the checkpoint moves to that position. Listing takes no fetch, so it may run past
+   * the capture budget, inside the end-of-run time.
+   */
+  async function sweep(before: MailCheckpoint | null): Promise<Reading> {
+    let position: string;
+    let listed: string[];
+    try {
+      position = await endReader.currentHistoryId();
+      listed = await endReader.listRecent(MAIL_WINDOW_DAYS);
+    } catch (err) {
+      // The cron run counts `listing_failed` as a failure, so the Problems list shows it.
+      console.error(`[receipt] mailbox listing failed (${kindOf(err)}):`, err);
+      return { ok: false, at: before?.historyId ?? null, before, waiting: null };
+    }
+    const { taken, finishedFiles } = await ledgerOf(listed);
+    for (const files of finishedFiles.values()) counts.skipped += files;
+    const ids = listed.filter((id) => !taken.has(id));
+    /** Stores the messages from `from` on in the retry ledger, dated by the oldest, for later runs and the ageing alert. */
     const leaveRestUnread = async (from: number) => {
       const unread = ids.slice(from);
-      counts.unread += unread.length;
       if (unread.length === 0) return;
-      // Oldest first, so the first unread message dates them all.
       const receivedAt = await endReader.getRaw(unread[0]).then((m) => new Date(Number(m.internalDate)), () => null);
       await db.receiptMailAtRisk.createMany({ data: unread.map((gmailMessageId) => ({ orgId, gmailMessageId, receivedAt })), skipDuplicates: true });
     };
     let timedOut = false;
     for (const [i, id] of ids.entries()) {
-      if (rawBytes >= MAIL_RAW_BYTES || outOfTime()) {
+      if (budgetSpent()) {
         await leaveRestUnread(i);
         break;
       }
-      let receivedAt: Date | null = null;
-      try {
-        const { raw, internalDate } = await reader.getRaw(id);
-        receivedAt = new Date(Number(internalDate));
-        rawBytes += raw.length;
-        const rawKey = newRawMailKey();
-        const rawSha256 = sha256Hex(raw);
-        await byDeadline(deadlines.read, "the file store", () => fileStore().put(rawKey, raw, rawSha256));
-        try {
-          await db.receiptMailMessage.create({ data: { orgId, gmailMessageId: id, receivedAt, rawKey, rawSha256, rawSize: raw.length } });
-        } catch (err) {
-          // A concurrent run captured it first; this copy expires with the rest.
-          if (!isUniqueConstraintError(err)) throw err;
-        }
-        counts.captured++;
-        capturedNow.push(id);
-      } catch (err) {
-        counts.failed++;
-        console.error(`[receipt] mail capture failed for one message (${kindOf(err)}):`, err);
-        await leftUnread(id, receivedAt);
-        if (err instanceof DeadlineError) {
-          // An outside call is not answering, so the reading ends here.
-          timedOut = true;
-          await leaveRestUnread(i + 1);
-          break;
-        }
+      if ((await capture(id)) === "timeout") {
+        timedOut = true;
+        await leaveRestUnread(i + 1);
+        break;
       }
     }
-    await db.receiptMailAtRisk.deleteMany({
-      where: { orgId, OR: [{ gmailMessageId: { in: capturedNow } }, { alertedAt: { not: null }, gmailMessageId: { notIn: listed } }] },
-    });
-    return !timedOut;
+    const placed = before ? await moveCheckpoint(key, before.historyId, position) : await startCheckpoint(key, position);
+    if (!placed) {
+      console.error("[receipt] another mail run moved the mailbox's checkpoint; this run leaves it");
+      return { ok: !timedOut, at: null, before, waiting: null };
+    }
+    if (before) {
+      await raiseMailIntakeAlert(orgId, "history_expired", { checkpointAgeMs: Math.max(0, Date.now() - before.updatedAt.getTime()) }).catch((err: unknown) =>
+        console.error("[receipt] raising the mail history alert failed:", err),
+      );
+    } else {
+      console.info("[receipt] the mailbox's checkpoint was started from a 30-day sweep");
+    }
+    return { ok: !timedOut, at: position, before, waiting: async () => ({ count: 0, exact: true }) };
+  }
+
+  /**
+   * Step 3: reads the history after the checkpoint, record by record, capturing each arrival the
+   * ledger does not hold. The checkpoint moves past a record only once each of its messages has a
+   * ledger row. A run that stops on its budgets keeps its place; only a run that reads every page
+   * moves it to the mailbox's current position. Null when Gmail no longer keeps history from there.
+   * Pages are read inside the end-of-run time, so a run whose budget is spent still counts its backlog.
+   */
+  async function readHistory(before: MailCheckpoint): Promise<Reading | null> {
+    let at = before.historyId;
+    const seen = new Set<string>();
+    /** Moves the stored checkpoint forward to `to`; false when another writer moved it first. */
+    const advance = async (to: string): Promise<boolean> => {
+      if (!isAfter(to, at)) return true;
+      if (!(await moveCheckpoint(key, at, to))) {
+        console.error("[receipt] another mail run moved the mailbox's checkpoint; this run stops reading");
+        return false;
+      }
+      at = to;
+      return true;
+    };
+    const failed = (): Reading => ({ ok: false, at, before, waiting: null });
+    let pageToken: string | undefined;
+    for (;;) {
+      let page: Awaited<ReturnType<MailboxReader["history"]>>;
+      try {
+        page = await endReader.history(before.historyId, pageToken);
+      } catch (err) {
+        console.error(`[receipt] mailbox listing failed (${kindOf(err)}):`, err);
+        return failed();
+      }
+      if (page.status === "expired") return at === before.historyId ? null : failed();
+      const { taken, finishedFiles } = await ledgerOf(page.records.flatMap((r) => r.arrivals));
+      let handled = at;
+      for (const [i, record] of page.records.entries()) {
+        for (const id of record.arrivals) {
+          if (seen.has(id)) continue;
+          counts.skipped += finishedFiles.get(id) ?? 0;
+          finishedFiles.delete(id);
+        }
+        const fresh = record.arrivals.filter((id) => !seen.has(id) && !taken.has(id));
+        if (fresh.length === 0) {
+          handled = record.id;
+          continue;
+        }
+        /** Keeps the place before this record, whose arrivals not yet captured are left to the next run. */
+        const stop = async (): Promise<Reading> => {
+          const rest = page.records.slice(i);
+          const nextPageToken = page.nextPageToken;
+          if (!(await advance(handled))) return { ok: true, at, before, waiting: null };
+          return { ok: true, at, before, waiting: () => countWaiting(before.historyId, rest, nextPageToken, seen) };
+        };
+        for (const id of fresh) {
+          if (budgetSpent()) return stop();
+          seen.add(id);
+          if ((await capture(id)) === "timeout") {
+            await advance(handled);
+            return failed();
+          }
+        }
+        handled = record.id;
+        if (!(await advance(handled))) return { ok: true, at, before, waiting: null };
+      }
+      if (!page.nextPageToken) {
+        if (!(await advance(page.mailboxHistoryId))) return { ok: true, at, before, waiting: null };
+        return { ok: true, at, before, waiting: async () => ({ count: 0, exact: true }) };
+      }
+      if (!(await advance(handled))) return { ok: true, at, before, waiting: null };
+      pageToken = page.nextPageToken;
+    }
+  }
+
+  /**
+   * The arrivals left in the history once reading stopped, not in the ledger, each once: the rest
+   * of the page it stopped on, then the pages after, read without fetching inside the end-of-run time.
+   */
+  async function countWaiting(startId: string, records: MailHistoryRecord[], pageToken: string | undefined, seen: Set<string>): Promise<Waiting> {
+    const waiting = new Set<string>();
+    try {
+      for (;;) {
+        const ids = [...new Set(records.flatMap((r) => r.arrivals))].filter((id) => !seen.has(id));
+        const { taken } = await ledgerOf(ids);
+        for (const id of ids) if (!taken.has(id)) waiting.add(id);
+        if (!pageToken) return { count: waiting.size, exact: true };
+        const page = await endReader.history(startId, pageToken);
+        if (page.status === "expired") return { count: waiting.size, exact: false };
+        records = page.records;
+        pageToken = page.nextPageToken;
+      }
+    } catch (err) {
+      console.error(`[receipt] counting the mail backlog stopped short (${kindOf(err)}):`, err);
+      return { count: waiting.size, exact: false };
+    }
   }
 
   /** Processes captured messages not yet done, oldest first, inside retention; false when an outside call ran past its deadline. */
@@ -1091,6 +1280,7 @@ async function readLeased(
     });
     // A capped run stores only a lower bound, so each due row is re-dated from its own message, one at a time to spare Gmail; one that cannot be fetched keeps its stored date.
     const dated: typeof due = [];
+    const redated = new Set<number>();
     for (const row of due) {
       const message = await endReader.getRaw(row.gmailMessageId).catch(() => null);
       if (!message) {
@@ -1101,6 +1291,7 @@ async function readLeased(
       dated.push({ ...row, receivedAt });
       await db.receiptMailAtRisk
         .update({ where: { id: row.id }, data: { receivedAt } })
+        .then(() => redated.add(row.id))
         .catch((err) => console.error(`[receipt] mail ageing re-date failed for row ${row.id}:`, err));
     }
     const rows = dated.filter((r) => !r.receivedAt || r.receivedAt.getTime() < lastChance);
@@ -1112,21 +1303,46 @@ async function readLeased(
         messages: rows.length,
         oldestReceivedAt: dates.length > 0 ? new Date(Math.min(...dates)) : null,
       }));
-      await db.receiptMailAtRisk.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { alertedAt: new Date() } });
+      const alertedAt = new Date();
+      // A row not re-dated may hold only the oldest unread message's date; stamped with an unknown age, it is retried until 30 days after it was stored.
+      await db.receiptMailAtRisk.updateMany({ where: { id: { in: rows.flatMap((r) => (redated.has(r.id) ? [r.id] : [])) } }, data: { alertedAt } });
+      await db.receiptMailAtRisk.updateMany({ where: { id: { in: rows.flatMap((r) => (redated.has(r.id) ? [] : [r.id])) } }, data: { alertedAt, receivedAt: null } });
     } catch (err) {
       console.error("[receipt] mail ageing alert failed:", err);
     }
   }
 
-  let ids: string[] | null = null;
-  try {
-    ids = await reader.listRecent(MAIL_WINDOW_DAYS);
-  } catch (err) {
-    const kind = kindOf(err);
-    // The cron run counts `listing_failed` as a failure, so the Problems list shows it.
-    console.error(`[receipt] mailbox listing failed (${kind}):`, err);
+  /**
+   * Stores the backlog beside the checkpoint and raises the backlog alert when it grew on two runs
+   * in a row. The backlog is the history left unread plus the retry ledger still being retried.
+   */
+  async function recordIntakeBacklog(reading: Reading): Promise<number> {
+    const retrying = await db.receiptMailAtRisk.count({ where: { orgId, ...stillRetried } });
+    const waiting = reading.waiting ? await reading.waiting() : null;
+    const backlog = waiting ? { count: waiting.count + retrying, exact: waiting.exact } : null;
+    const { at, before } = reading;
+    if (at === null) return backlog?.count ?? retrying;
+    const prior = before ?? { historyId: at, updatedAt: new Date(), backlog: null, priorBacklog: null };
+    try {
+      await recordBacklog(key, at, prior, backlog);
+      if (backlog && backlogGrowing(prior, backlog.count)) {
+        await raiseMailIntakeAlert(orgId, "backlog_growing", { backlog: backlog.count, priorBacklog: prior.backlog ?? 0, backlogExact: backlog.exact });
+      }
+    } catch (err) {
+      console.error("[receipt] recording the mail backlog failed:", err);
+    }
+    return backlog?.count ?? retrying;
   }
-  const listedAll = ids ? await captureListed(ids) : false;
+
+  /** Steps 2 and 3: the retry ledger, then the history after the checkpoint, or the sweep when there is none or it expired. */
+  async function read(): Promise<Reading> {
+    const before = await loadCheckpoint(key);
+    if (!(await retryAtRisk())) return { ok: false, at: before?.historyId ?? null, before, waiting: null };
+    if (!before) return sweep(null);
+    return (await readHistory(before)) ?? sweep(before);
+  }
+
+  const reading = await read();
   const processedAll = await processPending();
   await alertAtRisk();
 
@@ -1146,5 +1362,6 @@ async function readLeased(
       console.error("[receipt] mail hold ceiling alert failed:", err);
     }
   }
-  return { status: listedAll && processedAll ? "ok" : "listing_failed", ...counts, replied: replies.sent, replyFailed: replies.failed };
+  counts.unread += await recordIntakeBacklog(reading);
+  return { status: reading.ok && processedAll ? "ok" : "listing_failed", ...counts, replied: replies.sent, replyFailed: replies.failed };
 }

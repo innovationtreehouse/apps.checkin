@@ -10,7 +10,7 @@ import { currentKvaVersion, findOpenKva } from "@/lib/membership/keyVolunteerPro
 
 /**
  * The Key Volunteer Agreement's self-service signing. Granting and removing the
- * role is `setRoleFlag` (lib/roles.ts).
+ * role is `setRoleFlag` (lib/roles.ts); adopting a version is agreementAdoption.ts.
  */
 
 const KVA_DOCUMENT: SigningDocument = {
@@ -71,9 +71,9 @@ export async function syncKeyVolunteerSignature(personId: number): Promise<KeyVo
 }
 
 /**
- * Best-effort recall of Zoho requests whose agreements were archived. A failed
- * recall is logged and left: the archived agreement no longer matches the
- * webhook, so a late signature changes nothing.
+ * Best-effort recall of Zoho requests the app no longer holds: their agreement
+ * was archived or the request was cleared from it. A failed recall is logged and
+ * left: nothing matches the request at the webhook, so a late signature changes nothing.
  */
 export async function recallSigningRequests(requestIds: readonly string[]): Promise<void> {
     if (requestIds.length === 0 || !config.zohoAvailable()) return;

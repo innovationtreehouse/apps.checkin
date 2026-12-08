@@ -446,8 +446,7 @@ export async function resolveAccess(
                 // sysadmin grants themselves the role; no admin auto-admit here).
                 return { allowed: auth.type === 'session' && auth.user.isInventoryManager === true };
             case 'finance':
-                // FINANCE only; sysadmins are not auto-admitted
-                // (revenue.md: Finance Ops excludes sysadmins).
+                // FINANCE only: finance work excludes sysadmins, so they are not auto-admitted.
                 return { allowed: auth.type === 'session' && auth.user.isFinance === true };
             case 'finance-or-board':
                 // FINANCE or BOARD; still no sysadmin.

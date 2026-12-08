@@ -209,9 +209,9 @@ model Person {
   bgAttestations      BackgroundCheckAttestation[] @relation("BgAttestations")
   bgAttestationsAsSubject BackgroundCheckAttestation[] @relation("BgAttestationSubject")
   personBgProcesses   OrgMembershipProcess[]       @relation("PersonBgSubject")
-  intakeNoteAcks      OrgMembershipProcess[]       @relation("IntakeNoteReads") @ignore
   zohoSigningRequests OrgMembershipProcess[]       @relation("ZohoSigner")
   agreementVersionsAdopted AgreementDocumentVersion[] @relation("AgreementVersionAdopter")
+  agreementMinimumChanges  AgreementMinimumChange[]   @relation("AgreementMinimumChanger")
   corporationLeads    CorporationLead[]
   corporationMembers  CorporationMember[]
   programVolunteers   ProgramVolunteer[]
@@ -353,10 +353,6 @@ model Household {
   state      String?
   /// @sensitivity:internal
   postalCode String?
-
-  /// Unused column awaiting its drop. Hidden from the client so no code reads or
-  /// writes it before the column goes. @sensitivity:pii
-  intakeNotes String? @ignore
 
   /// When the Board archived this idle family to hide it from its lists; null
   /// means not archived. A household member's sign-in unarchives it unless its
@@ -592,8 +588,8 @@ model OrgMembershipProcess {
   /// @sensitivity:internal
   agreementSha256       String?
   /// How this row's signature was or will be made: ZOHO or MOCK from when its
-  /// request is created, BOARD_RECORDED once the Board records it. Null with
-  /// neither.
+  /// request is created, BOARD_RECORDED once the Board records it, GRANDFATHERED
+  /// for a row the grandfather migration created with no request. Null with none.
   /// @sensitivity:internal
   signatureSource       AgreementSignatureSource?
   /// When the check was marked started outside, which puts this review in the
@@ -626,6 +622,12 @@ model OrgMembershipProcess {
   /// (2026 for 2026-2027). Set once when the process is paid; null reads as unsettled.
   /// @sensitivity:public
   appliesToYear         Int?
+  /// The membership year this joining application or renewal is for, as the year
+  /// its boundary opens in (2026 for 2026-2027). Set when the row is created and
+  /// never changed. Also set on an adult's PERSON_AGREEMENT and on a MEMBERSHIP_RESIGN,
+  /// the year it re-signs. Null on PERSON_BG and KEY_VOLUNTEER_AGREEMENT.
+  /// @sensitivity:public
+  membershipYear        Int?
   // The @map holds the physical column on its old name: most reads of this model
   // carry no select, so the previous release reads it through a rolling deploy's
   // drain window. Rename it in a later release (contract stage).
@@ -648,20 +650,12 @@ model OrgMembershipProcess {
   /// @sensitivity:hardship
   /// @financeMark
   scholarshipRequestKind ScholarshipRequestKind?
-  /// The membership year a payment-plan request is for: the live year when the
-  /// family asked. Approval certifies this year. Null on a request made before
-  /// this column, which is approved for the year live at approval.
+  /// The membership year a payment-plan request is for: the application's
+  /// membershipYear, set on every request. Approval certifies this year and
+  /// refuses a request without one.
   /// @sensitivity:hardship
   /// @financeMark
   paymentPlanYear       Int?
-  /// Unused columns awaiting their drop. Hidden from the client so no code reads or
-  /// writes them before the columns go. @sensitivity:pii
-  intakeNoteSnapshot    String?                 @ignore
-  /// @sensitivity:internal
-  noteAckById           Int?                    @ignore
-  noteAckBy             Person?                 @relation("IntakeNoteReads", fields: [noteAckById], references: [id]) @ignore
-  /// @sensitivity:internal
-  noteAckAt             DateTime?               @ignore
 
   attestations BackgroundCheckAttestation[]
   clearanceStepFailures ClearanceStepFailure[]
@@ -727,6 +721,32 @@ model AgreementDocumentVersion {
 
   @@unique([document, version])
   @@index([adoptedById])
+}
+
+/// A Board change to an agreement's minimum version without adopting a new file.
+/// Insert-only. The minimum in force is whichever is later: the newest change or
+/// the current version's adoption.
+model AgreementMinimumChange {
+  /// @sensitivity:public
+  id             Int                    @id @default(autoincrement())
+  /// @sensitivity:public
+  document       AgreementDocument
+  /// @sensitivity:public
+  minimumVersion Int
+  /// Membership only: when households re-sign, chosen when this change raised the minimum.
+  /// @sensitivity:internal
+  resignTiming   AgreementResignTiming?
+  /// @sensitivity:public
+  changedAt      DateTime               @default(now())
+  /// @sensitivity:internal
+  changedById    Int
+  changedBy      Person                 @relation("AgreementMinimumChanger", fields: [changedById], references: [id], onDelete: Restrict)
+  /// The Board's note on why the minimum changed.
+  /// @sensitivity:internal
+  note           String?
+
+  @@index([document, changedAt])
+  @@index([changedById])
 }
 
 enum AgreementDocument {
@@ -853,11 +873,6 @@ model BoardSettings {
   /// go to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
-  /// Unused columns awaiting their drop. Hidden from the client so no code reads or
-  /// writes them before the columns go. @sensitivity:internal
-  scholarshipNotifyEmail     String? @ignore
-  /// @sensitivity:internal
-  alertEmailAddress          String? @ignore
   /// The Board's group address. @sensitivity:internal
   boardEmailAddress          String?
   /// The address members see for finance questions. @sensitivity:public
@@ -2000,7 +2015,7 @@ model LifecycleDriftReport {
 }
 
 /// Permanent record of a participant merge, written by
-/// membership-ops/participants/merge in the merge transaction.
+/// membership-ops/people/merge in the merge transaction.
 ///
 /// The merge deletes the merged-away `Person` row, so this archive is what keeps a
 /// merged-away record answerable. Two readers depend on that — the kiosk scan path, which must still
@@ -2243,6 +2258,9 @@ model PaymentException {
   /// reopens only when this changes.
   /// @sensitivity:internal
   evidence             String?
+  /// Why the problem was raised, in plain words for the Board. Never decides a reopen.
+  /// @sensitivity:internal
+  reason               String?
 
   // Idempotent re-detection: one row per (kind, order, person), so every person on
   // a multi-person order gets their own row. Two partial unique indexes in raw SQL
@@ -2476,6 +2494,9 @@ model EmailOutbox {
   subject           String
   /// @sensitivity:personal
   html              String
+  /// Extra message headers, as { name: value }, e.g. Auto-Submitted on a reply to mailed receipts.
+  /// @sensitivity:internal
+  headers           Json?
   /// The Problems list's name for the email, e.g. "Payment-open email to the Smith household leads".
   /// @sensitivity:personal
   about             String

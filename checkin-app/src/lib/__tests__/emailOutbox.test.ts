@@ -8,6 +8,7 @@ type OutboxRow = {
     list: string | null;
     subject: string;
     html: string;
+    headers: Record<string, string> | null;
     about: string;
     idempotencyKey: string;
     status: string;
@@ -56,10 +57,19 @@ const outbox = {
         const row: OutboxRow = {
             id: nextId++, list: null, status: "PENDING", attempts: 0, claimedAt: null, firstFailedAt: null, failureReason: null,
             providerMessageId: null, sentAt: null, dismissedAt: null, createdAt: new Date(), templateKey: "", recipient: "", subject: "",
-            html: "", about: "", idempotencyKey: "", ...data,
+            html: "", headers: null, about: "", idempotencyKey: "", ...data,
         };
         rows.push(row);
         return { id: row.id };
+    }),
+    createMany: jest.fn(async ({ data, skipDuplicates }: { data: Partial<OutboxRow>[]; skipDuplicates?: boolean }) => {
+        let count = 0;
+        for (const d of data) {
+            if (skipDuplicates && rows.some((r) => r.idempotencyKey === d.idempotencyKey)) continue;
+            await outbox.create({ data: d });
+            count++;
+        }
+        return { count };
     }),
     update: jest.fn(async ({ where, data }: { where: Where; data: Record<string, unknown> }) => {
         const row = rows.find((r) => matches(r, where));
@@ -71,6 +81,11 @@ const outbox = {
         const hit = rows.filter((r) => matches(r, where));
         hit.forEach((r) => apply(r, data));
         return { count: hit.length };
+    }),
+    deleteMany: jest.fn(async ({ where }: { where: Where }) => {
+        const before = rows.length;
+        rows = rows.filter((r) => !matches(r, where));
+        return { count: before - rows.length };
     }),
     findMany: jest.fn(async ({ where }: { where: Where }) => rows.filter((r) => matches(r, where)).map((r) => ({ ...r }))),
     findFirst: jest.fn(async ({ where }: { where: Where }) => {
@@ -113,15 +128,17 @@ jest.mock("@/lib/logger", () => ({
 import {
     deliverOutbox,
     dismissOutboxEmail,
-    emailHouseholdLeadsDecision,
     emailListDecision,
     enqueueTemplated,
+    enqueueToHouseholdLeads,
     enqueueToList,
     FAILED_STEP,
     outboxStuckItems,
+    postKeyed,
     retryOutboxEmail,
     sweepEmailOutbox,
     UNCONFIRMED_STEP,
+    withdrawOutbox,
 } from "@/lib/emailOutbox";
 import type { TxClient } from "@/lib/db-client";
 import type { PrismaClient } from "@/generated/prisma/client";
@@ -188,16 +205,79 @@ describe("enqueue and send", () => {
 
     it("writes one row per lead address, named for the household", async () => {
         mockDeliver.mockResolvedValue({ outcome: "sent", messageId: null });
-        await emailHouseholdLeadsDecision(7, "membership.welcome", ctx);
+        await deliverOutbox(await enqueueToHouseholdLeads(db, 7, "membership.welcome", ctx));
         expect(rows.map((r) => r.recipient)).toEqual(["lead@example.org", "other@example.org"]);
         expect(rows[0].about).toBe("Welcome email to the Smith household leads");
         expect(rows.every((r) => r.status === "SENT")).toBe(true);
+    });
+
+    it("withdraws a row no send has taken, and leaves one a send already claimed", async () => {
+        const unsent = await enqueue();
+        const claimed = await enqueue();
+        row(claimed).claimedAt = new Date();
+        await withdrawOutbox([unsent, claimed]);
+        expect(rows.map((r) => r.id)).toEqual([claimed]);
     });
 
     it("writes the row in the caller's transaction client", async () => {
         const tx = mockPrisma as unknown as TxClient;
         const id = await enqueueToList(tx, "board", "board.paidReject", { processId: "318", actionLink: "https://example.org" });
         expect(row(id)).toMatchObject({ recipient: "board@example.org", list: "board", about: "Paid-application-blocked email to the Board address", status: "PENDING" });
+    });
+});
+
+describe("a library's hand-over", () => {
+    const handOver = () => postKeyed({
+        key: "receipt.mailRefused",
+        to: "pat@example.org",
+        ctx: { when: "October 27, 2026" },
+        about: "for the email received October 27, 2026",
+        idempotencyKey: "receipt-mail-m1.refusalSentAt",
+        headers: { "Auto-Submitted": "auto-replied" },
+        appendix: "big.pdf: it is over the 10 MB limit",
+    });
+
+    it("writes the email under the library's key, with its headers and fixed text, and sends it with them", async () => {
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_1" });
+        await handOver();
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+            idempotencyKey: "receipt-mail-m1.refusalSentAt",
+            about: "Mailed-receipt refusal email for the email received October 27, 2026",
+            headers: { "Auto-Submitted": "auto-replied" },
+            status: "SENT",
+        });
+        expect(rows[0].html).toContain("over the 10 MB limit");
+        expect(mockDeliver).toHaveBeenCalledWith("pat@example.org", rows[0].subject, rows[0].html, {
+            headers: { "Auto-Submitted": "auto-replied" },
+            idempotencyKey: "receipt-mail-m1.refusalSentAt",
+            logFailures: false,
+        });
+    });
+
+    it("writes and sends nothing more when the same key is handed over again", async () => {
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_1" });
+        await handOver();
+        await handOver();
+        expect(rows).toHaveLength(1);
+        expect(mockDeliver).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves a failed copy stuck when it is handed over again, for a person's Retry", async () => {
+        mockDeliver.mockResolvedValue({ outcome: "failed", reason: "rate limited" });
+        await handOver();
+        await handOver();
+        expect(mockDeliver).toHaveBeenCalledTimes(1);
+        expect(rows[0].status).toBe("FAILED");
+    });
+
+    it("sends a copy written by an earlier hand-over that no send took", async () => {
+        await outbox.create({ data: { idempotencyKey: "receipt-mail-m1.refusalSentAt", recipient: "pat@example.org", subject: "s", html: "h" } });
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_2" });
+        await handOver();
+        expect(rows).toHaveLength(1);
+        expect(mockDeliver).toHaveBeenCalledWith("pat@example.org", "s", "h", expect.anything());
+        expect(rows[0].status).toBe("SENT");
     });
 });
 

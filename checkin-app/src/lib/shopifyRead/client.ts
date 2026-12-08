@@ -102,6 +102,8 @@ export interface MirrorOrder {
     orderGid: string;
     /** Numeric order id — joins to OrgMembershipProcess/ProgramParticipant.shopifyOrderId. */
     legacyId: string | null;
+    /** Shopify order name, e.g. "#1042" — what the board sees in Shopify admin. */
+    name: string | null;
     customerEmail: string | null;
     /** Shopify displayFinancialStatus, verbatim (uppercase): PAID, REFUNDED, … */
     financialStatus: string | null;
@@ -135,6 +137,7 @@ export interface MirrorOrder {
 const ORDER_SELECT = {
     shopifyGid: true,
     legacyId: true,
+    name: true,
     customerEmail: true,
     financialStatus: true,
     totalCents: true,
@@ -177,7 +180,7 @@ function apiSource() {
 }
 
 /** Read one cart attribute off a mirrored order. Null when absent. */
-export function orderAttr(o: MirrorOrder, key: string): string | null {
+export function orderAttr(o: Pick<MirrorOrder, "noteAttributes">, key: string): string | null {
     return o.noteAttributes?.find((a) => a.key === key)?.value ?? null;
 }
 
@@ -309,6 +312,8 @@ export async function latestSyncRun(): Promise<MirrorSyncRun | null> {
 export interface ScheduledReadState {
     /** The status the latest finished scheduled read ended in, or null when none has finished. */
     latestStatus: string | null;
+    /** s-read's error text on that latest finished scheduled read, or null when it recorded none. */
+    latestError: string | null;
     /** When a scheduled read last completed, or null when none has. */
     lastCompletedAt: Date | null;
 }
@@ -321,7 +326,7 @@ export async function scheduledReadState(): Promise<ScheduledReadState | null> {
         db.syncRun.findFirst({
             where: { kind: "INCREMENTAL", status: { not: "RUNNING" } },
             orderBy: { startedAt: "desc" },
-            select: { status: true },
+            select: { status: true, error: true },
         }),
         db.syncRun.findFirst({
             where: { kind: "INCREMENTAL", status: "COMPLETED" },
@@ -329,7 +334,7 @@ export async function scheduledReadState(): Promise<ScheduledReadState | null> {
             select: { finishedAt: true },
         }),
     ]);
-    return { latestStatus: latest?.status ?? null, lastCompletedAt: completed?.finishedAt ?? null };
+    return { latestStatus: latest?.status ?? null, latestError: latest?.error ?? null, lastCompletedAt: completed?.finishedAt ?? null };
 }
 
 const SYNC_RUN_SELECT = { status: true, kind: true, startedAt: true, finishedAt: true, counts: true, error: true } as const;
@@ -424,6 +429,7 @@ export interface MirrorAuditOrder {
     totalCents: number;
     totalRefundedCents: number;
     cancelledAt: Date | null;
+    processedAt: Date | null;
     /** Order-level coupon codes (shop_order.discount_codes text[] @default([])). */
     discountCodes: string[];
     /** Which of the requested variant ids this order's lines matched. */
@@ -464,9 +470,24 @@ export async function ordersForVariants(variantIds: string[]): Promise<MirrorAud
             totalRefundedCents: true,
             discountCodes: true,
             cancelledAt: true,
+            processedAt: true,
         },
     });
     return orders.map(({ shopifyGid, ...o }) => ({ ...o, matchedVariantIds: [...(matched.get(shopifyGid) ?? [])].sort() }));
+}
+
+/** Every non-test order whose buyer email is one of `emails`, compared case-insensitively. */
+export async function ordersByCustomerEmails(emails: string[]): Promise<MirrorOrder[]> {
+    const wanted = [...new Set(emails.map((e) => e.trim()).filter(Boolean))];
+    if (wanted.length === 0) return [];
+    const db = await getClient();
+    if (!db) return [];
+    const rows = await db.shopOrder.findMany({
+        where: { test: false, AND: [apiSource(), { OR: wanted.map((email) => ({ customerEmail: { equals: email, mode: "insensitive" as const } })) }] },
+        orderBy: { legacyId: { sort: "asc", nulls: "last" } },
+        select: ORDER_SELECT,
+    });
+    return rows.map(toMirrorOrder);
 }
 
 /**

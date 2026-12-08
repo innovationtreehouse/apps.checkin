@@ -9,13 +9,13 @@
 import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
-import { POST as addParticipant } from "@/app/api/membership-ops/participants/route";
-import { POST as moveParticipant } from "@/app/api/membership-ops/participants/[id]/household/route";
-import { POST as mergeParticipants } from "@/app/api/membership-ops/participants/merge/route";
-import { GET as analyzeMerge } from "@/app/api/membership-ops/participants/merge/analyze/route";
+import { POST as addParticipant } from "@/app/api/membership-ops/people/route";
+import { POST as moveParticipant } from "@/app/api/membership-ops/people/[id]/household/route";
+import { POST as mergeParticipants } from "@/app/api/membership-ops/people/merge/route";
+import { GET as analyzeMerge } from "@/app/api/membership-ops/people/merge/analyze/route";
 import { PATCH as addHouseholdMember } from "@/app/api/household/route";
 import { PATCH as editHouseholdMember } from "@/app/api/household/member/route";
-import { PUT as editParticipant } from "@/app/api/membership-ops/participants/[id]/route";
+import { PUT as editParticipant } from "@/app/api/membership-ops/people/[id]/route";
 import { TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL } from "@/lib/household/treehouseAccount";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
@@ -70,7 +70,7 @@ beforeEach(async () => {
 afterAll(cleanup);
 
 describe("Board participant add", () => {
-    const add = (body: Record<string, unknown>) => addParticipant(jsonReq("/api/membership-ops/participants", "POST", body));
+    const add = (body: Record<string, unknown>) => addParticipant(jsonReq("/api/membership-ops/people", "POST", body));
 
     it("refuses adding a person to a Treehouse account's household, creating nobody", async () => {
         const res = await add({ name: `${TAG} Kid`, over25: true, householdId: staffHouseholdId });
@@ -107,7 +107,7 @@ describe("Board participant add", () => {
 
 describe("Board household move", () => {
     const move = (personId: number, householdId: number) =>
-        moveParticipant(jsonReq(`/api/membership-ops/participants/${personId}/household`, "POST", { householdId }), { params: Promise.resolve({ id: String(personId) }) });
+        moveParticipant(jsonReq(`/api/membership-ops/people/${personId}/household`, "POST", { householdId }), { params: Promise.resolve({ id: String(personId) }) });
 
     it("refuses moving a person into a Treehouse account's household, leaving them where they were", async () => {
         const res = await move(loneId, staffHouseholdId);
@@ -127,8 +127,8 @@ describe("Board household move", () => {
 
 describe("Board person merge", () => {
     const merge = (keepId: number, mergeId: number, fieldChoices: Record<string, string> = { name: "keep" }) =>
-        mergeParticipants(jsonReq("/api/membership-ops/participants/merge", "POST", { keepId, mergeId, fieldChoices }));
-    const analyze = (a: number, b: number) => analyzeMerge(jsonReq(`/api/membership-ops/participants/merge/analyze?a=${a}&b=${b}`, "GET"));
+        mergeParticipants(jsonReq("/api/membership-ops/people/merge", "POST", { keepId, mergeId, fieldChoices }));
+    const analyze = (a: number, b: number) => analyzeMerge(jsonReq(`/api/membership-ops/people/merge/analyze?a=${a}&b=${b}`, "GET"));
 
     it("refuses merging a record that shares a household with others into a Treehouse account, and analyze reports it", async () => {
         const kin = await prisma.person.create({ data: { name: `${TAG} Kin`, isDeclaredAdult: true, householdId: familyHouseholdId } });
@@ -181,7 +181,7 @@ describe("Board person merge", () => {
 
 describe("Board email edit", () => {
     const edit = (personId: number, email: string) =>
-        editParticipant(jsonReq(`/api/membership-ops/participants/${personId}`, "PUT", { email, emailChangeReason: "Address changed" }), { params: Promise.resolve({ id: String(personId) }) });
+        editParticipant(jsonReq(`/api/membership-ops/people/${personId}`, "PUT", { email, emailChangeReason: "Address changed" }), { params: Promise.resolve({ id: String(personId) }) });
 
     it("refuses giving someone in a family's household a Treehouse address", async () => {
         const res = await edit(familyLeadId, `lead-${TAG}@innovationtreehouse.org`);
@@ -275,7 +275,7 @@ describe("a family household that already holds a Treehouse account", () => {
 
     it("refuses the Board giving a second member a Treehouse address", async () => {
         const res = await editParticipant(
-            jsonReq(`/api/membership-ops/participants/${kinId}`, "PUT", { email: `kin-${TAG}@innovationtreehouse.org`, emailChangeReason: "Address changed" }),
+            jsonReq(`/api/membership-ops/people/${kinId}`, "PUT", { email: `kin-${TAG}@innovationtreehouse.org`, emailChangeReason: "Address changed" }),
             { params: Promise.resolve({ id: String(kinId) }) },
         );
         expect(res.status).toBe(409);

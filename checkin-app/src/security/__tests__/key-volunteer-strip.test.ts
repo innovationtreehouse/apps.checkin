@@ -4,7 +4,7 @@
 /**
  * Boundary coverage for the Key Volunteer Agreement synthetic views. The
  * caller's own status and sign URL reach them through their_own; anyone else's
- * row keeps only its public personId. The Board's version bump is internal.
+ * row keeps only its public personId.
  */
 import { stripValue } from '@/security/stripper';
 import type { CallerContext } from '@/security/access-resolvers';
@@ -28,7 +28,6 @@ const ctx: CallerContext = {
 };
 
 const SELF_VIEW: readonly Token[] = ['their_own:internal', 'public'];
-const BOARD_VIEW: readonly Token[] = ['everyones:internal', 'public'];
 
 const strip = (model: string, row: object, tokens: readonly Token[]) =>
     stripValue(model, row, tokens, ctx) as Record<string, unknown>;
@@ -73,12 +72,6 @@ describe('key volunteer synthetic views', () => {
         expect(strip('KeyVolunteerSigning', { signUrl: 'https://sign.example/abc' }, SELF_VIEW)).toEqual({});
     });
 
-    it('the version bump reaches the Board whole, and nobody on a public view', () => {
-        const bump = { agreementVersion: 3, agreementsOpened: 12 };
-        expect(strip('KeyVolunteerVersionBump', bump, BOARD_VIEW)).toEqual(bump);
-        expect(strip('KeyVolunteerVersionBump', bump, ['public'])).toEqual({});
-    });
-
     it('registers the self routes for any signed-in caller with their_own grants only', () => {
         for (const endpoint of SELF_ENDPOINTS) {
             const route = getRoute(endpoint);
@@ -88,12 +81,5 @@ describe('key volunteer synthetic views', () => {
         expect(getRoute('GET /api/membership/key-volunteer')?.returns).toEqual(['KeyVolunteerSelfStatus']);
         expect(getRoute('POST /api/membership/key-volunteer/sign')?.returns).toEqual(['KeyVolunteerSigning']);
         expect(getRoute('POST /api/membership/key-volunteer/sync')?.returns).toEqual(['KeyVolunteerSelfStatus']);
-    });
-
-    it('registers the version bump for the Board alone', () => {
-        const route = getRoute('POST /api/settings/membership/key-volunteer-version');
-        expect(route?.authorize).toEqual({ anyRole: ['isBoardMember'] });
-        expect(route?.returns).toEqual(['KeyVolunteerVersionBump']);
-        expect(route?.orderedView).toEqual([['isBoardMember', BOARD_VIEW]]);
     });
 });

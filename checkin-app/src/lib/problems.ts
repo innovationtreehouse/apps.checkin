@@ -17,10 +17,15 @@ import { formatDate, formatDateOnly, formatDateTime } from "@/lib/time";
 /** The name the Problems list gives the receipt library's items. */
 export const RECEIPT_LIBRARY = "receipt";
 
-/** One stuck item on the Problems list, named by the library that holds it, with a line saying what it is where the library gives one. */
+/**
+ * One stuck item on the Problems list, named by the library that holds it, with a line saying what it is where the library gives one.
+ * An `alert` is a raised condition rather than a failed step: nothing to retry, so it offers Dismiss only, and the daily email lists it
+ * by its line from when it is raised.
+ */
 export interface Problem extends StuckItem {
     library: string;
     detail?: string;
+    alert?: true;
 }
 
 /** The person who pressed Retry. */
@@ -28,7 +33,7 @@ type ProblemRetrier = { userId: number; username: string | null };
 
 type Retry = (item: { id: string; step: string }, by: ProblemRetrier) => Promise<void>;
 
-/** A library's own record of a dismissal, written in the dismissal's transaction. */
+/** A library's own record of a dismissal, written in the dismissal's transaction, or in its own database as its last write. */
 type Dismiss = (tx: TxClient, item: { id: string; step: string }) => Promise<void>;
 
 /**
@@ -36,12 +41,13 @@ type Dismiss = (tx: TxClient, item: { id: string; step: string }) => Promise<voi
  * has them; one with no database configured is not read. A source with no `env` lives in the app's
  * own database and is always read.
  */
-const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem & { detail?: string })[]>; retry: Retry; dismiss?: Dismiss; notices?: () => Promise<Notice[]> }[] = [
+const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem & { detail?: string; alert?: true })[]>; retry: Retry; dismiss?: Dismiss; notices?: () => Promise<Notice[]> }[] = [
     {
         library: RECEIPT_LIBRARY,
         env: "RECEIPT_DATABASE_URL",
         read: async () => (await import("@checkin/receipt")).stuckItems(),
         retry: async (item, by) => (await import("@checkin/receipt")).retryStuckItem(item, by),
+        dismiss: async (_tx, item) => (await import("@checkin/receipt")).dismissStuckItem(item),
         notices: async () => (await (await import("@checkin/receipt")).problemNotices()).map((text) => ({ text, href: null })),
     },
     {
@@ -158,14 +164,31 @@ async function sinceLastDigest(runStartedAt: Date): Promise<EmailWindow> {
 export const SHOPIFY_READ_STALE_AFTER_MS = 26 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
-/** The Shopify reader's line: its latest scheduled read failed, or none has completed recently or ever. */
+/** Where the system status page shows the Shopify reader's diagnostics, with its latest run's full error. */
+export const SHOPIFY_READER_DIAGNOSTICS_HREF = "/system-status/health#shopify-reader";
+/** The most of s-read's error text a Problems line carries; Diagnostics shows all of it. */
+export const SHOPIFY_READ_ERROR_MAX_CHARS = 300;
+
+/** s-read's error text, cut to SHOPIFY_READ_ERROR_MAX_CHARS. */
+function readerErrorText(error: string): string {
+    return error.length > SHOPIFY_READ_ERROR_MAX_CHARS ? `${error.slice(0, SHOPIFY_READ_ERROR_MAX_CHARS)}…` : error;
+}
+
+/**
+ * The Shopify reader's line: its latest scheduled read failed or was cut off, which
+ * links to its diagnostics; or none has completed recently or ever, which links to
+ * the payments page, where a sync can be started.
+ */
 async function shopifyReaderNotices(now: Date): Promise<Notice[]> {
     const { scheduledReadState } = await import("@/lib/shopifyRead/client");
     const state = await scheduledReadState();
     if (!state) return [];
     const line = (text: string): Notice[] => [{ text, href: "/finance-ops/payments" }];
-    const { latestStatus, lastCompletedAt } = state;
-    if (latestStatus === "FAILED" || latestStatus === "ABANDONED") return line(`Shopify read failed: ${latestStatus.toLowerCase()}`);
+    const { latestStatus, latestError, lastCompletedAt } = state;
+    if (latestStatus === "FAILED" || latestStatus === "ABANDONED") {
+        const what = latestStatus === "FAILED" ? "Shopify daily read failed" : "Shopify daily read was cut off before it finished";
+        return [{ text: latestError ? `${what}: ${readerErrorText(latestError)}` : what, href: SHOPIFY_READER_DIAGNOSTICS_HREF }];
+    }
     if (!lastCompletedAt) return line("Shopify store copy has never been read");
     const age = now.getTime() - lastCompletedAt.getTime();
     return age > SHOPIFY_READ_STALE_AFTER_MS ? line(`Shopify store copy is ${Math.floor(age / HOUR_MS)} hours old`) : [];
@@ -195,6 +218,7 @@ const COUNT_SOURCES: { library: string; notices: (now: Date, emailWindow: EmailW
     { library: "email", notices: (_now, emailWindow) => emailFailureNotices(emailWindow) },
     { library: "Shopify reader", notices: shopifyReaderNotices },
     { library: "Shopify payouts", notices: unpaidPayoutNotices },
+    { library: "agreement files", notices: async () => (await import("@/lib/membership/agreementFileCheck")).agreementFileNotices() },
 ];
 
 /** Where the compliance page lists the checks that lapse before the next membership year. */
@@ -251,13 +275,14 @@ export async function dismissProblem({ library, step, id }: { library: string; s
         });
         // A concurrent press dismissed it first, and wrote the audit row.
         if (count === 0) throw new ServiceError(404, "No such item on the Problems list");
-        await source.dismiss?.(tx, { step, id });
         await recordAudit(tx, personActor(by.userId), {
             action: "CREATE",
             tableName: "PROBLEM_DISMISS",
             affectedEntityId: 0,
             newData: { library, step, id },
         });
+        // Last, so a library writing to its own database does so only after every write that can still roll back.
+        await source.dismiss?.(tx, { step, id });
     });
 }
 
@@ -279,8 +304,8 @@ export async function withoutDismissed<T extends DismissalKey>(items: T[]): Prom
 /**
  * Every stuck item across the receipt flow and membership that no person has dismissed, oldest first, and the
  * count lines (`notices`): the libraries' own, failed email sends in `emailWindow` (the day before `now` unless
- * given), the Shopify reader's, and unpaid Shopify payouts, plus the page-only lines when `forPage` is set. A
- * source whose read fails is named in `unread`.
+ * given), the Shopify reader's, unpaid Shopify payouts, and agreement files failing the nightly check, plus the
+ * page-only lines when `forPage` is set. A source whose read fails is named in `unread`.
  */
 export async function getProblems(
     now = new Date(),
@@ -344,9 +369,9 @@ async function quickBooksPostingLines(): Promise<string[]> {
 }
 
 /**
- * The daily email: while anything has been stuck more than a day, a job has not run on time or its
- * latest run reported failures, or a library has a line of its own, the sysadmin list gets the list; the Board list gets a copy once anything has been stuck more than
- * two weeks, or a job late that long. Ids, steps and dates only. An unset list sends nothing. Never throws.
+ * The daily email: while anything has been stuck more than a day, an alert is listed, a job has not run on time or its
+ * latest run reported failures, or a library has a line of its own, the sysadmin list gets the list; the Board list gets a copy once anything has been stuck
+ * or alerted more than two weeks, or a job late that long. Ids, steps, dates and the alerts' count lines only. An unset list sends nothing. Never throws.
  * `tonight` is the calling run's own failures, which its run record does not hold yet; `runStartedAt` is when
  * the calling run started, where the failed-email count ends.
  *
@@ -365,16 +390,18 @@ export async function sendProblemsDigest(now = new Date(), tonight: string[] = [
             resolveDisplayTimezone(),
         ]);
         const age = (at: Date) => now.getTime() - at.getTime();
-        const stuck = items.filter((i) => age(i.failedAt) > DAY_MS);
+        const alerts = items.filter((i) => i.alert);
+        const stuck = items.filter((i) => !i.alert && age(i.failedAt) > DAY_MS);
         const stale = jobs.filter((j): j is CronJobStatus & { lastSuccessAt: Date } => j.stale && j.lastSuccessAt !== null);
         const failing = jobs.filter(failingJob);
         const neverCompleted = await firstRunOfNeverCompleted(jobs);
-        if (stuck.length === 0 && stale.length === 0 && failing.length === 0 && unread.length === 0 && notices.length === 0 && tonight.length === 0 && quickBooks.length === 0) return;
+        if (alerts.length === 0 && stuck.length === 0 && stale.length === 0 && failing.length === 0 && unread.length === 0 && notices.length === 0 && tonight.length === 0 && quickBooks.length === 0) return;
 
         const when = (at: Date) => formatDateTime(at, { timeZone, dateStyle: "medium", timeStyle: "short" });
         const lines = [
             ...tonight,
             ...quickBooks,
+            ...alerts.map((i) => i.detail ?? `${i.library}, ${i.step}: ${i.id}, raised ${when(i.failedAt)}`),
             ...stuck.map((i) => `${i.library}, ${i.step}: ${i.id}, stuck since ${when(i.failedAt)}`),
             ...stale.map((j) => `Scheduled job ${j.job}: last ran ${when(j.lastSuccessAt)}`),
             ...failing.map((j) => `Scheduled job ${j.job}: last run reported failures, ${when(j.lastErrorAt)}`),
@@ -384,7 +411,7 @@ export async function sendProblemsDigest(now = new Date(), tonight: string[] = [
         const ctx = { count: String(lines.length), items: lines.join("\n"), actionLink: `${config.baseUrl()}/system-status/health` };
 
         const forBoard =
-            stuck.some((i) => age(i.failedAt) > BOARD_AFTER_MS) ||
+            [...alerts, ...stuck].some((i) => age(i.failedAt) > BOARD_AFTER_MS) ||
             stale.some((j) => age(j.lastSuccessAt) > BOARD_AFTER_MS) ||
             neverCompleted.some((firstRanAt) => age(firstRanAt) > BOARD_AFTER_MS);
         await emailList("sysadmin", "ops.problemsDigest", ctx);

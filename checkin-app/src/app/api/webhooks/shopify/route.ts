@@ -10,7 +10,8 @@ import { unentitledMemberCodeUse } from "@/lib/programs/memberDiscountCode";
 import { raisePaymentException } from "@/lib/finance/reconcile/exceptions";
 import { findMembershipLine, membershipVariantYears, raiseMembershipPaymentOutcome } from "@/lib/finance/reconcile/membership";
 import { isPaid } from "@/lib/finance/reconcile/orderStatus";
-import { orderEntitlesEnrollment, type EntitlementOrder } from "@/lib/finance/reconcile/program";
+import { MEMBER_CODE_UNENTITLED, orderEntitlesEnrollment, type EntitlementOrder } from "@/lib/finance/reconcile/program";
+import { explain } from "@/lib/finance/reconcile/reasons";
 import { returnTestOrderStock } from "@/lib/finance/reconcile/reversals";
 import { isShopifyTestNotification, logRejectedShopifyWebhook, recordShopifyWebhookReceipt } from "@/lib/shopifyWebhookReceipt";
 import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
@@ -139,7 +140,7 @@ export const POST = withWebhook({ provider: "shopify", verify: (req, rawBody) =>
                 // Seats this order paid for beyond the pending enrollments go to the board,
                 // whatever happens to the rest of the order.
                 if (entitlement.ok && entitlement.surplus) {
-                    await raisePaymentException(entitlement.surplus.kind, { shopifyOrderId: orderId, programId, personId: entitlement.surplus.personId ?? personIds[0] ?? null });
+                    await raisePaymentException(entitlement.surplus.kind, { shopifyOrderId: orderId, programId, personId: entitlement.surplus.personId ?? personIds[0] ?? null, reason: await explain(entitlement.surplus.why) });
                 }
                 if (!entitlement.ok && entitlement.kind === "REVERSED_BEFORE_ACTIVATION" && orderId) {
                     await refuseReversedActivation(programId, personIds, orderId);
@@ -149,13 +150,16 @@ export const POST = withWebhook({ provider: "shopify", verify: (req, rawBody) =>
                     outcome = `program ${programId}: order already spent on earlier enrollments — not activated`;
                 } else if (!entitlement.ok) {
                     logger.warn(`[SHOPIFY WEBHOOK] order ${orderId ?? "?"} does not entitle program ${programId} (${entitlement.kind}) — NOT activated`);
-                    if (entitlement.kind) await raisePaymentException(entitlement.kind, { shopifyOrderId: orderId, programId, personId: entitlement.personId ?? personIds[0] ?? null });
+                    if (entitlement.kind) {
+                        const reason = entitlement.why ? await explain(entitlement.why) : undefined;
+                        await raisePaymentException(entitlement.kind, { shopifyOrderId: orderId, programId, personId: entitlement.personId ?? personIds[0] ?? null, reason });
+                    }
                     outcome = entitlement.kind
                         ? `program ${programId}: ${entitlement.kind} — flagged, not activated`
                         : `program ${programId}: ${"nothingAwaiting" in entitlement ? "nothing awaiting payment" : "not paid"} — not activated`;
                 } else if (await unentitledMemberCodeUse(programId, personIds, codes, orderId)) {
                     logger.warn(`[SHOPIFY WEBHOOK] Program member discount code on a non-member order ${orderId ?? "?"} (program ${programId}) — flagged, NOT activated`);
-                    await raisePaymentException("DISCOUNT_UNAUTHORIZED", { shopifyOrderId: orderId, programId, personId: personIds[0] ?? null });
+                    await raisePaymentException("DISCOUNT_UNAUTHORIZED", { shopifyOrderId: orderId, programId, personId: personIds[0] ?? null, reason: MEMBER_CODE_UNENTITLED });
                     outcome = `program ${programId}: unentitled member discount code — flagged, not activated`;
                 } else {
                     // Shared choke point — same path the reconciler uses to recover a

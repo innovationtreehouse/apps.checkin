@@ -9,6 +9,7 @@
  */
 
 import { attest } from '@/lib/membership/review';
+import { notifyBoardCheckRejected, notifyBoardPaidReject } from '@/lib/membership/boardAlerts';
 import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import prisma from '@/lib/prisma';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
@@ -18,8 +19,8 @@ jest.mock('@/lib/email', () => ({
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
 }));
 jest.mock('@/lib/membership/boardAlerts', () => ({
-    notifyBoardPaidReject: jest.fn(),
-    notifyBoardCheckRejected: jest.fn(),
+    notifyBoardPaidReject: jest.fn().mockResolvedValue([]),
+    notifyBoardCheckRejected: jest.fn().mockResolvedValue([]),
 }));
 jest.mock('@/lib/membership/personBgTriggers', () => ({ openPersonBgForNewMember: jest.fn() }));
 
@@ -82,6 +83,8 @@ describe('after a clearance commits', () => {
     beforeEach(async () => {
         await wipe();
         jest.resetAllMocks();
+        jest.mocked(notifyBoardPaidReject).mockResolvedValue([]);
+        jest.mocked(notifyBoardCheckRejected).mockResolvedValue([]);
         revA = await makeReviewer('rev-a');
         revB = await makeReviewer('rev-b');
     });

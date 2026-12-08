@@ -18,8 +18,9 @@ import type { Prisma } from "@/generated/prisma/client";
 // docs/architecture/PROGRAM_CAPACITY_AND_SCHOLARSHIPS.md).
 // A request whose hold failed has no seat to keep: denying it returns the row to
 // an ordinary unpaid claim, and only the audit log records the denial.
+// Finance decides a family's request; the route still refuses the decider's own household.
 export const POST = withAuth(
-    { roles: ['isBoardMember'] },
+    { roles: ['isFinance'] },
     async (req, auth) => {
         try {
             const body = await req.json();
@@ -78,8 +79,8 @@ export const POST = withAuth(
             }
 
             // Denial is deliberately silent — no automatic applicant email: the ack
-            // at request time is the only automatic applicant email; the board
-            // communicates decisions, including this one, manually.
+            // at request time is the only automatic applicant email; the
+            // Scholarship Review Team communicates decisions, including this one, manually.
 
             return NextResponse.json({ success: true });
         } catch (error) {

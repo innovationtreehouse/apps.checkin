@@ -20,7 +20,7 @@ jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
     recordUnreportedReversalOnProcess: jest.fn().mockResolvedValue(undefined),
 }));
-jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue(undefined), notifyBoardPaymentException: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]) }));
 
 const TAG = 'paid-while-blocked-resolve-test';
 let seq = 0;
@@ -75,7 +75,6 @@ const row = (id: number) => prisma.orgMembershipProcess.findUniqueOrThrow({ wher
 const membershipStatus = async (id: number) => (await prisma.orgMembership.findUniqueOrThrow({ where: { id } })).status;
 
 async function wipe() {
-    await prisma.auditLog.deleteMany({ where: { tableName: 'ShopifyOrderReversal', newData: { path: ['shopifyOrderId'], string_starts_with: `${TAG}-` } } });
     await prisma.orderReversal.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     const exceptions = await prisma.paymentException.findMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } }, select: { id: true } });
     await prisma.auditLog.deleteMany({ where: { tableName: 'PaymentException', affectedEntityId: { in: exceptions.map((e) => e.id) } } });

@@ -80,7 +80,7 @@ describe('ledHouseholdMemberIds prefetch reads the lead flag from the DB', () =>
 
         expect(findUnique).toHaveBeenCalledWith({
             where: { id: 5 },
-            select: { householdId: true, isHouseholdLead: true, isSysadmin: true },
+            select: { householdId: true, isHouseholdLead: true },
         });
         expect(findMany).toHaveBeenCalledWith({
             where: { householdId: 2 },

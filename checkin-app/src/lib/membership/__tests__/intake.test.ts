@@ -112,6 +112,7 @@ beforeEach(() => {
     txQueryRaw.mockResolvedValue([{ value: MINTED_ID }]);
     prisma.person.findUnique.mockResolvedValue(user);
     ensureHouseholdMembership.mockResolvedValue({ id: 42, status: 'NONE' });
+    prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: new Date(Date.UTC(2000, 8, 1)) });
 });
 
 describe('startIntake race guard', () => {
@@ -198,9 +199,31 @@ describe('startIntake race guard', () => {
         expect(result).toBe(created);
         expect(ensureHouseholdMembership).toHaveBeenCalledWith(prisma, 7);
         expect(txMembershipProcess.create).toHaveBeenCalledWith({
-            data: { orgMembershipId: 42, kind: 'INITIAL', status: 'INTAKE' },
+            data: { orgMembershipId: 42, kind: 'INITIAL', status: 'INTAKE', membershipYear: expect.any(Number) },
         });
         expect(txAuditLog.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('stamps the live year on the org day it opens', async () => {
+        jest.useFakeTimers({ now: new Date(Date.UTC(2026, 5, 20, 15)), doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'setTimeout'] });
+        try {
+            underLock('NONE', []);
+            txMembershipProcess.create.mockResolvedValue({ id: 101 });
+
+            await startIntake(1);
+
+            expect(txMembershipProcess.create.mock.calls[0][0].data.membershipYear).toBe(2025);
+            expect(txAuditLog.create.mock.calls[0][0].data.newData).toMatchObject({ membershipYear: 2025 });
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it('no_boundary: refuses before its transaction when no membership year is set up', async () => {
+        prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: null });
+
+        await expect(startIntake(1)).rejects.toMatchObject({ code: 'no_boundary', message: "Membership year isn't set up yet; contact the Board." });
+        expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it('a REVOKED household with nothing open starts a joining application', async () => {
@@ -309,7 +332,7 @@ describe('getIntakeState', () => {
         const state = await getIntakeState(1);
 
         expect(getOwnBackgroundCheck).toHaveBeenCalledWith(1);
-        expect(state.ownBackgroundCheck).toEqual({ checkStarted: false, deepLinkUrl: 'https://averity.example/consent' });
+        expect(state.ownBackgroundCheck).toEqual({ personId: 1, checkStarted: false, deepLinkUrl: 'https://averity.example/consent' });
     });
 
     it('loads every household member, by id', async () => {
@@ -351,7 +374,7 @@ describe('getIntakeState', () => {
         expect(state.hasHousehold).toBe(true);
         expect(state.membershipStatus).toBe('NONE');
         // Highest-id non-ACTIVE process wins over the ACTIVE one.
-        expect(state.process).toEqual({ id: 11, kind: 'INITIAL', status: 'INTAKE' });
+        expect(state.process).toEqual({ householdId: 7, id: 11, kind: 'INITIAL', status: 'INTAKE' });
         expect(getExternalStatus).toHaveBeenCalledWith(expect.objectContaining({ id: 11 }));
         expect(state.primaryParent?.id).toBe(1);
         expect(state.primaryParent?.dob).toBe('2000-01-01');
@@ -513,7 +536,7 @@ describe('getIntakeState', () => {
 
         const state = await getIntakeState(1);
 
-        expect(state.process).toEqual({ id: 5, kind: 'INITIAL', status: 'PENDING_PAYMENT', isPaymentPlanRequested: true });
+        expect(state.process).toEqual({ householdId: 7, id: 5, kind: 'INITIAL', status: 'PENDING_PAYMENT', isPaymentPlanRequested: true });
     });
 
     it("a non-lead gets the process without the scholarship or payment-plan request", async () => {
@@ -521,7 +544,7 @@ describe('getIntakeState', () => {
 
         const state = await getIntakeState(1);
 
-        expect(state.process).toEqual({ id: 5, kind: 'INITIAL', status: 'PENDING_PAYMENT' });
+        expect(state.process).toEqual({ householdId: 7, id: 5, kind: 'INITIAL', status: 'PENDING_PAYMENT' });
         expect(state.process).not.toHaveProperty('isPaymentPlanRequested');
     });
 

@@ -250,6 +250,34 @@ describe("membership page", () => {
     expect(screen.queryByRole("button", { name: "Submit & continue" })).not.toBeInTheDocument();
   });
 
+  it("reads a non-lead's state, whose lead-only fields are absent rather than null", async () => {
+    setSession({ id: 2 });
+    mockFetchJson({
+      "/api/membership": {
+        personId: 2,
+        hasHousehold: true,
+        isLead: false,
+        hasAdultLead: true,
+        membershipStatus: "NONE",
+        membershipLapsed: false,
+        renewalNotOpenNotice: null,
+        hasEmergencyContact: true,
+        process: { householdId: 7, id: 1, kind: "INITIAL", status: "INTAKE" },
+        external: null,
+        personAgreement: null,
+        ownBackgroundCheck: { personId: 2, checkStarted: false, deepLinkUrl: null },
+        household: { id: 7, name: "Rivera", line1: "1 Elm St", line2: null, city: "Springfield", state: "OR", postalCode: "97477" },
+        primaryParent: null,
+        secondaryParent: null,
+        children: [{ id: 2, name: "Kit" }],
+      },
+    });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText("Membership application in progress")).toBeInTheDocument();
+    expect(screen.queryByText("Your household")).not.toBeInTheDocument();
+  });
+
   it("hides contract signing from a non-lead household member", async () => {
     setSession({ id: 2 });
     mockFetchJson({
@@ -353,6 +381,17 @@ describe("membership page", () => {
     expect(await screen.findByText("Your membership has lapsed")).toBeInTheDocument();
     expect(screen.getByText("Renewal for 2026-2027 isn't open yet. Please contact the board.")).toBeInTheDocument();
     expect(screen.queryByText("You're a member 🎉", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Renew" })).not.toBeInTheDocument();
+  });
+
+  it("tells a non-lead of a lapsed household with no renewal open that it has lapsed, not that it's active", async () => {
+    setSession({ id: 1 });
+    mockFetchJson({ "/api/membership": state({ membershipStatus: "ACTIVE", membershipLapsed: true, isLead: false }) });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText("Your membership has lapsed")).toBeInTheDocument();
+    expect(screen.getByText("Your household lead can renew it here", { exact: false })).toBeInTheDocument();
+    expect(screen.queryByText("Your household membership is active", { exact: false })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Renew" })).not.toBeInTheDocument();
   });
 

@@ -26,6 +26,8 @@ export interface ProcessRow {
   bgConsentAt: string | null;
   bgClearedAt: string | null;
   paidAt: string | null;
+  // The membership year the application was opened for; null on per-person kinds other than an agreement.
+  membershipYear: number | null;
   attestations: Attestation[];
   requestedForHouseholdId: number | null;
   requestedForHousehold: HouseholdView | null;

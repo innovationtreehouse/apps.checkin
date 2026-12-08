@@ -7,6 +7,7 @@ import { AlertBanner } from "@/components/admin/AlertBanner";
 import MembershipFlowStepper from "@/components/MembershipFlowStepper";
 import { useConfirmNav } from "@/components/UnsavedChangesProvider";
 import { PageLoader } from "@/components/ui/PageLoader";
+import { membershipYearLabel } from "@/lib/programYear";
 import { useMembershipPage } from "./useMembershipPage";
 import IntakePanel from "./IntakePanel";
 import ExternalActionPanel from "./ExternalActionPanel";
@@ -85,7 +86,9 @@ export default function MembershipPage() {
 
       {/* Your own agreement, not your household's: shown until signed, and it blocks nothing. */}
       {state?.personAgreement && (
-        <Alert color="yellow" variant="light" mb="lg" maw={640} title="Your individual membership agreement is unsigned">
+        <Alert color="yellow" variant="light" mb="lg" maw={640} title={state.personAgreement.membershipYear == null
+          ? "Your individual membership agreement is unsigned"
+          : `Your ${membershipYearLabel(state.personAgreement.membershipYear)} individual membership agreement is unsigned`}>
           <Text size="sm" mb="md">
             You sign your own membership agreement rather than being covered by your
             household&apos;s. Nothing is blocked while it&apos;s unsigned, but this stays here
@@ -94,6 +97,20 @@ export default function MembershipPage() {
           </Text>
           <Button disabled={saving} loading={saving} onClick={startSigning}>
             {state.personAgreement.started ? "Resume signing →" : "Sign your agreement →"}
+          </Button>
+        </Alert>
+      )}
+
+      {/* The household's re-sign of a newly adopted agreement: a lead signs it, and it blocks nothing. */}
+      {state?.householdResign && state.isLead && (
+        <Alert color="yellow" variant="light" mb="lg" maw={640} title="The membership agreement has changed">
+          <Text size="sm" mb="md">
+            The Board adopted a new version of the membership agreement and asked households to sign it now,
+            rather than at renewal. One household lead signs for the household. Your membership carries on
+            while it&apos;s unsigned.
+          </Text>
+          <Button disabled={saving} loading={saving} onClick={startSigning}>
+            {state.householdResign.started ? "Resume signing →" : "Sign the new version →"}
           </Button>
         </Alert>
       )}
@@ -114,6 +131,14 @@ export default function MembershipPage() {
           <Card withBorder radius="md" padding="xl" maw={640}>
             <Title order={2}>Your membership has lapsed</Title>
             <Text c="dimmed" mt="sm">{state.renewalNotOpenNotice}</Text>
+          </Card>
+        ) : isActive && isLapsed && !state.isLead ? (
+          <Card withBorder radius="md" padding="xl" maw={640}>
+            <Title order={2}>Your membership has lapsed</Title>
+            <Text c="dimmed" mt="sm">
+              Your household lead can renew it here. Once the renewal is confirmed and paid, your
+              membership is restored.
+            </Text>
           </Card>
         ) : isActive ? (
           <Card withBorder radius="md" padding="xl">

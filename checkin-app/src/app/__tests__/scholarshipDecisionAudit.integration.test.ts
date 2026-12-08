@@ -30,7 +30,7 @@ describe('scholarship decisions and their audit rows', () => {
 
     const key = () => ({ programId_personId: { programId, personId: applicantId } });
     const signInAs = (id: number) =>
-        (getServerSession as jest.Mock).mockResolvedValue({ user: { id, isBoardMember: true } });
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id, isBoardMember: true, isFinance: true } });
     const request = (inventoryHeldAt: Date | null) => prisma.programParticipant.create({
         data: { programId, personId: applicantId, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt },
     });

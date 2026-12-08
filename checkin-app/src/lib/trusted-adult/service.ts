@@ -4,7 +4,7 @@ import { isLiveHousehold } from "@/lib/household/archived";
 import { ARCHIVED_HOUSEHOLD_REFUSAL, ArchivedHouseholdError, lockHouseholdRows, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { TRUSTED_ADULT_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { personActor, systemActor, type AuditActor } from "@/lib/auditActor";
-import { emailList, emailHouseholdLeads } from "@/lib/emailRecipients";
+import { deliverOutbox, enqueueToHouseholdLeads, enqueueToList } from "@/lib/emailOutbox";
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
 import { trustedAdultConflictReason } from "@/lib/trusted-adult/conflict";
 import { recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
@@ -134,6 +134,7 @@ export async function createTrustedAdult(input: CreateInput) {
     const household = await prisma.household.findUnique({ where: { id: input.householdId }, select: { id: true } });
     if (!household) throw new TrustedAdultError("not_found", "Household not found.");
 
+    const emails: number[] = [];
     const ta = await prisma.$transaction(async (tx) => {
         // Locks the membership rows a denial updates: a concurrent deny either lands first and is seen here,
         // or waits and then revokes the review this creates. Membership rows before the household row,
@@ -160,10 +161,10 @@ export async function createTrustedAdult(input: CreateInput) {
             include: { reviews: true },
         });
         await audit(tx, personActor(input.disclosedById), created.id, {}, { created: true, status: "PENDING_BOARD_REVIEW" }, "CREATE");
+        emails.push(await notifyBoard(tx));
         return created;
     });
-
-    await notifyBoard();
+    await deliverOutbox(emails);
     return ta;
 }
 
@@ -179,6 +180,7 @@ export async function renewTrustedAdult(id: number, actorId: number) {
 
     // Lock the parent, re-read the latest review under the lock, then create. Without
     // the lock two concurrent renews both see a terminal latest and both open a review.
+    const emails: number[] = [];
     const review = await prisma.$transaction(async (tx) => {
         await lockLiveHousehold(tx, ta.householdId);
         await lockTrustedAdult(tx, ta.id);
@@ -206,9 +208,10 @@ export async function renewTrustedAdult(id: number, actorId: number) {
             data: { trustedAdultId: ta.id, householdId: ta.householdId, kind: "RENEWAL", status: "PENDING_BOARD_REVIEW" },
         });
         await audit(tx, personActor(actorId), ta.id, {}, { renewal: created.id, status: "PENDING_BOARD_REVIEW" }, "CREATE");
+        emails.push(await notifyBoard(tx));
         return created;
     });
-    await notifyBoard();
+    await deliverOutbox(emails);
     return review;
 }
 
@@ -245,6 +248,7 @@ export async function resubmitWithChanges(id: number, actorId: number, input: Re
     if (!ta) throw new TrustedAdultError("not_found", "Trusted adult not found.");
     await assertHouseholdLead(ta.householdId, actorId);
 
+    const emails: number[] = [];
     const review = await prisma.$transaction(async (tx) => {
         await lockLiveHousehold(tx, ta.householdId);
         await lockTrustedAdult(tx, ta.id);
@@ -268,9 +272,10 @@ export async function resubmitWithChanges(id: number, actorId: number, input: Re
             },
         });
         await audit(tx, personActor(actorId), ta.id, {}, { modified: created.id, status: "PENDING_BOARD_REVIEW" }, "CREATE");
+        emails.push(await notifyBoard(tx));
         return created;
     });
-    await notifyBoard();
+    await deliverOutbox(emails);
     return review;
 }
 
@@ -302,6 +307,7 @@ export async function answerInfoRequest(id: number, actorId: number, input: Answ
     if (!ta) throw new TrustedAdultError("not_found", "Trusted adult not found.");
     await assertHouseholdLead(ta.householdId, actorId);
 
+    const emails: number[] = [];
     const review = await prisma.$transaction(async (tx) => {
         await lockLiveHousehold(tx, ta.householdId);
         await lockTrustedAdult(tx, ta.id);
@@ -338,9 +344,10 @@ export async function answerInfoRequest(id: number, actorId: number, input: Answ
             { status: latest.status, reviewId: latest.id },
             { status: "PENDING_BOARD_REVIEW", reviewId: latest.id, answeredInfoRequest: true, reply, changedDetails: changed },
         );
+        emails.push(await notifyBoard(tx));
         return updated;
     });
-    await notifyBoard();
+    await deliverOutbox(emails);
     return review;
 }
 
@@ -629,7 +636,8 @@ export async function decideReview(reviewId: number, boardMemberId: number, inpu
     // Lock the parent TA, then re-read the review under the lock and check its phase.
     // Without this two board members both read PENDING_BOARD_REVIEW, both update, and
     // both write an audit row — the loser leaving an orphan audit that contradicts state.
-    const result = await conflictCheckedTransaction(async (tx) => {
+    const emails: number[] = [];
+    const decided = await conflictCheckedTransaction(async (tx) => {
         await lockAndRecheckConflict(tx, head.trustedAdultId, boardMemberId, reviewId, conflictMessage);
         const review = await tx.trustedAdultReview.findUnique({ where: { id: reviewId } });
         if (!review) throw new TrustedAdultError("not_found", "Review not found.");
@@ -691,46 +699,42 @@ export async function decideReview(reviewId: number, boardMemberId: number, inpu
                 }
             }
         }
-        return { updated, householdId: review.householdId };
+        emails.push(...(await decisionEmail(tx, review, head, input)));
+        return updated;
     });
+    await deliverOutbox(emails);
+    return decided;
+}
 
+/**
+ * The household's email for a Board decision, written in the decision's transaction: a request
+ * for more, or a denial worded by what survives it (a live approval left standing, nothing left,
+ * or a deliberate full revocation). An approval emails no one.
+ */
+async function decisionEmail(
+    tx: TxClient,
+    review: { householdId: number },
+    head: { trustedAdultId: number; trustedAdult: { trustedAdultName: string | null } },
+    input: DecideInput,
+): Promise<number[]> {
     if (input.decision === "REQUEST_INFO") {
-        await notifyHouseholdFamily(result.householdId, "trustedAdult.requestInfo", { note: input.note?.trim() ?? "", actionLink: trustedAdultsUrl() });
+        return notifyHouseholdFamily(tx, review.householdId, "trustedAdult.requestInfo", { note: input.note?.trim() ?? "", actionLink: trustedAdultsUrl() });
     }
-    // Every denial notifies the family. The message depends on what survives the deny:
-    // a live approval left standing (a rejected change), nothing left (a plain rejection),
-    // or a deliberate full revocation.
-    if (input.decision === "DENY") {
-        const name = head.trustedAdult.trustedAdultName?.trim() || "your trusted adult";
-        if (input.revokePriorApprovals) {
-            await notifyHouseholdFamily(
-                result.householdId,
-                "trustedAdult.deniedRevoked",
-                { adultName: name, actionLink: trustedAdultsUrl() },
-            );
-        } else {
-            // Mirror /operational's rule: a surviving authorized review keeps the adult listed.
-            const live = await prisma.trustedAdultReview.findFirst({
-                where: { trustedAdultId: head.trustedAdultId, ...authorizedReview(new Date()) },
-                orderBy: { reviewBy: "desc" },
-            });
-            if (live) {
-                const until = live.reviewBy ? ` (valid until ${live.reviewBy.toISOString().slice(0, 10)})` : "";
-                await notifyHouseholdFamily(
-                    result.householdId,
-                    "trustedAdult.changeNotApproved",
-                    { adultName: name, until, actionLink: trustedAdultsUrl() },
-                );
-            } else {
-                await notifyHouseholdFamily(
-                    result.householdId,
-                    "trustedAdult.notApproved",
-                    { adultName: name, actionLink: trustedAdultsUrl() },
-                );
-            }
-        }
+    if (input.decision !== "DENY") return [];
+    const name = head.trustedAdult.trustedAdultName?.trim() || "your trusted adult";
+    if (input.revokePriorApprovals) {
+        return notifyHouseholdFamily(tx, review.householdId, "trustedAdult.deniedRevoked", { adultName: name, actionLink: trustedAdultsUrl() });
     }
-    return result.updated;
+    // Mirror /operational's rule: a surviving authorized review keeps the adult listed.
+    const live = await tx.trustedAdultReview.findFirst({
+        where: { trustedAdultId: head.trustedAdultId, ...authorizedReview(new Date()) },
+        orderBy: { reviewBy: "desc" },
+    });
+    if (live) {
+        const until = live.reviewBy ? ` (valid until ${live.reviewBy.toISOString().slice(0, 10)})` : "";
+        return notifyHouseholdFamily(tx, review.householdId, "trustedAdult.changeNotApproved", { adultName: name, until, actionLink: trustedAdultsUrl() });
+    }
+    return notifyHouseholdFamily(tx, review.householdId, "trustedAdult.notApproved", { adultName: name, actionLink: trustedAdultsUrl() });
 }
 
 const OVERRIDE_CONFLICT_MESSAGE = "You can't override a trusted-adult review tied to your own household — someone outside your household must.";
@@ -754,6 +758,8 @@ async function overrideHead(reviewId: number, actorId: number) {
 export async function revokeReview(reviewId: number, actorId: number) {
     const head = await overrideHead(reviewId, actorId);
     const actor = personActor(actorId);
+    const name = head.trustedAdult.trustedAdultName?.trim() || "your trusted adult";
+    const emails: number[] = [];
     const updated = await conflictCheckedTransaction(async (tx) => {
         await lockAndRecheckConflict(tx, head.trustedAdultId, actorId, reviewId, OVERRIDE_CONFLICT_MESSAGE);
         const review = await tx.trustedAdultReview.findUnique({ where: { id: reviewId } });
@@ -775,6 +781,12 @@ export async function revokeReview(reviewId: number, actorId: number) {
                 await audit(tx, actor, review.trustedAdultId, { status: r.status, reviewId: r.id }, { status: "REVOKED", reviewId: r.id, override: "revoke", overrideOf: reviewId });
             }
         }
+        emails.push(...(await notifyHouseholdFamily(
+            tx,
+            head.trustedAdult.householdId,
+            "trustedAdult.overrideDecided",
+            { adultName: name, action: "revoked", actionLink: trustedAdultsUrl() },
+        )));
         if (settled) return review;
         const closed = await tx.trustedAdultReview.update({
             where: { id: reviewId },
@@ -783,12 +795,7 @@ export async function revokeReview(reviewId: number, actorId: number) {
         await audit(tx, actor, review.trustedAdultId, { status: review.status }, { status: "REVOKED", override: "revoke" });
         return closed;
     });
-    const name = head.trustedAdult.trustedAdultName?.trim() || "your trusted adult";
-    await notifyHouseholdFamily(
-        head.trustedAdult.householdId,
-        "trustedAdult.overrideDecided",
-        { adultName: name, action: "revoked", actionLink: trustedAdultsUrl() },
-    );
+    await deliverOutbox(emails);
     return updated;
 }
 
@@ -805,6 +812,7 @@ export async function resetReview(reviewId: number, actorId: number, reason: str
     if (!reason?.trim()) throw new TrustedAdultError("bad_input", "Give a reason for the reset.");
     const head = await overrideHead(reviewId, actorId);
 
+    const emails: number[] = [];
     const reset = await conflictCheckedTransaction(async (tx) => {
         await lockAndRecheckConflict(tx, head.trustedAdultId, actorId, reviewId, OVERRIDE_CONFLICT_MESSAGE);
         const review = await tx.trustedAdultReview.findUnique({ where: { id: reviewId } });
@@ -860,9 +868,10 @@ export async function resetReview(reviewId: number, actorId: number, reason: str
             },
             { reviewId, status: "PENDING_BOARD_REVIEW", override: "reset", reason: reason.trim() },
         );
+        emails.push(await notifyBoard(tx));
         return updated;
     });
-    await notifyBoard();
+    await deliverOutbox(emails);
     return reset;
 }
 
@@ -902,13 +911,15 @@ export async function runExpirySweep(now: Date) {
     let warned = 0;
     for (const r of expiring) {
         const due = r.reviewBy ? r.reviewBy.toISOString().slice(0, 10) : "soon";
-        await notifyHouseholdFamily(
-            r.householdId,
-            "trustedAdult.expiring",
-            { deadline: due, actionLink: trustedAdultsUrl() },
-        );
-        await prisma.trustedAdultReview.update({ where: { id: r.id }, data: { expiryWarningSentAt: now } });
+        // The stamp and the email commit together; a send that fails is the outbox's stuck item.
+        const emails = await prisma.$transaction(async (tx) => {
+            const { count } = await tx.trustedAdultReview.updateMany({ where: { id: r.id, expiryWarningSentAt: null }, data: { expiryWarningSentAt: now } });
+            if (count === 0) return null;
+            return notifyHouseholdFamily(tx, r.householdId, "trustedAdult.expiring", { deadline: due, actionLink: trustedAdultsUrl() });
+        });
+        if (emails === null) continue;
         warned++;
+        await deliverOutbox(emails);
     }
 
     const lapsed = await prisma.trustedAdultReview.findMany({
@@ -924,34 +935,32 @@ export async function runExpirySweep(now: Date) {
                 where: { id: r.id, status: "APPROVED", reviewBy: { lte: now } },
                 data: { status: "EXPIRED" },
             });
-            if (count === 0) return false;
+            if (count === 0) return null;
             await audit(tx, systemActor("cron:trusted-adult-expiry"), r.trustedAdultId, { status: r.status }, { status: "EXPIRED" });
-            return true;
+            return { emails: await expiredEmail(tx, r) };
         });
         if (!flipped) continue;
         expired++;
-        // Notify only after the flip commits: the status change is the authoritative act,
-        // the email a courtesy on top, so a slow or failing provider can't hold the tx.
-        // The flip is its own dedup — an EXPIRED row is no longer selected by this query —
-        // and it also excludes this row from the authorization check below.
-        const approvalLeft = await prisma.trustedAdultReview.findFirst({
-            where: { trustedAdultId: r.trustedAdultId, status: "APPROVED" },
-            select: { id: true },
-        });
-        // One lapsed review is not a lapsed adult: another approval may still authorize
-        // them, or be lapsed too and flip later in this run. Only the flip that leaves the
-        // adult with no approval at all earns the de-authorization notice, so it goes once.
-        // Row security returns an archived household as null: it still lapses, but gets no email.
-        if (approvalLeft || !r.trustedAdult.household) continue;
-        const name = r.trustedAdult.trustedAdultName?.trim() || "your trusted adult";
-        await notifyHouseholdFamily(
-            r.householdId,
-            "trustedAdult.expired",
-            { adultName: name, actionLink: trustedAdultsUrl() },
-        );
+        await deliverOutbox(flipped.emails);
     }
 
     return { warned, expired };
+}
+
+/**
+ * The de-authorization email, written in the flip's transaction. One lapsed review is not a lapsed
+ * adult: another approval may still authorize them, or be lapsed too and flip later in the run.
+ * Only the flip that leaves the adult with no approval at all emails, so it goes once. Row security
+ * returns an archived household as null: it still lapses, but gets no email.
+ */
+async function expiredEmail(
+    tx: TxClient,
+    r: { trustedAdultId: number; householdId: number; trustedAdult: { trustedAdultName: string | null; household: { id: number } | null } },
+): Promise<number[]> {
+    const approvalLeft = await tx.trustedAdultReview.findFirst({ where: { trustedAdultId: r.trustedAdultId, status: "APPROVED" }, select: { id: true } });
+    if (approvalLeft || !r.trustedAdult.household) return [];
+    const name = r.trustedAdult.trustedAdultName?.trim() || "your trusted adult";
+    return notifyHouseholdFamily(tx, r.householdId, "trustedAdult.expired", { adultName: name, actionLink: trustedAdultsUrl() });
 }
 
 /** Actor must be a lead of the given household, and the household not archived. */
@@ -964,18 +973,14 @@ export async function assertHouseholdLead(householdId: number, actorId: number) 
     if (!(await isLiveHousehold(householdId))) throw new TrustedAdultError("wrong_phase", ARCHIVED_HOUSEHOLD_REFUSAL);
 }
 
-/** Email the Board list that a trusted-adult review is waiting. */
-async function notifyBoard(): Promise<void> {
-    await emailList(
-        "board",
-        "trustedAdult.boardReview",
-        { actionLink: `${config.baseUrl()}/safety/trusted-adults` },
-    );
+/** Writes the Board list's email that a trusted-adult review is waiting, in the caller's transaction. */
+function notifyBoard(tx: TxClient): Promise<number> {
+    return enqueueToList(tx, "board", "trustedAdult.boardReview", { actionLink: `${config.baseUrl()}/safety/trusted-adults` });
 }
 
-/** Email the household's leads (the "family"). */
-async function notifyHouseholdFamily<K extends TemplateKey>(householdId: number, key: K, ctx: TemplateCtx<K>): Promise<void> {
-    await emailHouseholdLeads(householdId, key, ctx, "Family trusted-adult ping failed:");
+/** Writes an email to each of the household's leads (the "family"), in the caller's transaction. */
+function notifyHouseholdFamily<K extends TemplateKey>(tx: TxClient, householdId: number, key: K, ctx: TemplateCtx<K>): Promise<number[]> {
+    return enqueueToHouseholdLeads(tx, householdId, key, ctx);
 }
 
 function trustedAdultsUrl(): string {

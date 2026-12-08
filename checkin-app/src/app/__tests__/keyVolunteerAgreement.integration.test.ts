@@ -4,7 +4,7 @@
 /**
  * The Key Volunteer Agreement outside the role write: the caller's own status,
  * which signatures count against the adopted minimum, and who may act on an
- * agreement by hand.
+ * agreement by hand. Adopting a version is agreementAdoption.integration.test.ts.
  */
 import prisma from '@/lib/prisma';
 import { POST as EXTERNAL_POST } from '@/app/api/membership-ops/applications/external/route';

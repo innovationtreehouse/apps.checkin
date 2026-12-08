@@ -144,7 +144,7 @@ export function HouseholdRow({
             variant="light"
             disabled={isStaffHousehold}
             title={isStaffHousehold ? "Staff households can't add people." : undefined}
-            onClick={() => navigate(`/membership-ops/participants/new?householdId=${household.id}`)}
+            onClick={() => navigate(`/membership-ops/people/new?householdId=${household.id}`)}
           >
             + Add Person
           </Button>
@@ -185,7 +185,7 @@ export function HouseholdRow({
                       ? ownHouseholdTitle
                       : inProgressRefusal ?? undefined
                 }
-                onClick={() => onOpenGrant(household.id, { effect: inProgressEffect, year: yearInProgress })}
+                onClick={() => onOpenGrant(household.id, { effect: inProgressEffect, year: yearInProgress, appliedFor: household.awaitingPaymentYear })}
               >
                 {EFFECT_VERB[inProgressEffect]} {yearInProgress.label}
               </Button>}
@@ -210,7 +210,7 @@ export function HouseholdRow({
             variant="light"
             disabled={settledForComingYear}
             title={settledForComingYear ? "This household is already set for this year." : undefined}
-            onClick={() => onOpenGrant(household.id, { effect: "grant", year: comingYear })}
+            onClick={() => onOpenGrant(household.id, { effect: "grant", year: comingYear, appliedFor: household.awaitingPaymentYear })}
           >
             {settledForComingYear ? "Granted" : "Grant"} {comingYear.label}
           </Button>

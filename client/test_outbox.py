@@ -583,7 +583,7 @@ class TestEnqueueBeforeSend(unittest.TestCase):
 
 
 class TestClockStepFlagsQueuedScans(unittest.TestCase):
-    """Rule ATT-046: a scan queued across a wall-clock step goes out
+    """A scan queued across a wall-clock step goes out
     clockSuspect, whether the drain or a restart comes before the next badge."""
 
     def _drain_once(self, ob, clock_check_fn=lambda: False):

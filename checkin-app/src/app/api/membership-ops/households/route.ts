@@ -7,12 +7,14 @@ import { apiError } from "@/lib/api-response";
 import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { membershipYearCycle, bgValidUntilBoundary, grantableYears, lastSettledYears, validThroughShown } from "@/lib/membership/renewal";
+import { applicationYear } from "@/lib/programYear";
 import { grantableApplicationWhere, settledThisCycleWhere } from "@/lib/membership/lifecycle";
-import { liveYearVariantId, PaymentError } from "@/lib/membership/payment";
+import { yearVariantId, PaymentError } from "@/lib/membership/payment";
 import { grantInFlightWhere, grantMembership, grantMessage } from "@/lib/membership/grant";
 import { liveMembershipYear, membershipYearLabel } from "@/lib/programYear";
 import { ensureHouseholdMembership, setHouseholdStatus } from "@/lib/membership/householdStatus";
 import { notifyBoardOfDenial } from "@/lib/membership/denial";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { personActor } from "@/lib/auditActor";
 import { closeHouseholdApplications, lockOpenApplications } from "@/lib/membership/archive";
 import { ReviewError } from "@/lib/membership/review";
@@ -215,7 +217,7 @@ export const GET = handler(
                                         settledThisCycleWhere(cycle?.cycleStart.getUTCFullYear() ?? null),
                                     ],
                                 },
-                                select: { id: true, status: true },
+                                select: { id: true, status: true, membershipYear: true, createdAt: true },
                             },
                         },
                     },
@@ -245,7 +247,8 @@ export const GET = handler(
                 // any other row is a fee-paid process, so the live year is settled.
                 const { processes = [], id: membershipId, notRenewingYear, ...orgMembership } = h.orgMembership ?? {};
                 const notRenewingAt = membershipId === undefined ? undefined : notRenewingSince.get(membershipId);
-                const awaitingPayment = processes.some((p) => p.status === "PENDING_PAYMENT");
+                const awaiting = processes.find((p) => p.status === "PENDING_PAYMENT");
+                const awaitingPayment = !!awaiting;
                 const settledForComingYear = processes.some((p) => p.status !== "PENDING_PAYMENT");
                 // Household-level BG "valid until" — later lastBackgroundCheck among leads
                 // who passed; no per-member values in the list response.
@@ -257,6 +260,8 @@ export const GET = handler(
                     ...h,
                     orgMembership: h.orgMembership ? orgMembership : null,
                     awaitingPayment,
+                    // The year the application awaiting payment was opened for.
+                    awaitingPaymentYear: awaiting ? applicationYear(awaiting, settings?.orgMembershipYearBoundary) : null,
                     applicationStep: (membershipId !== undefined && applicationStep.get(membershipId)) || null,
                     settledForComingYear,
                     bgValidUntil,
@@ -272,7 +277,7 @@ export const GET = handler(
             });
 
             const liveYear = liveMembershipYear(settings?.orgMembershipYearBoundary, today);
-            const renewalProductMissing = liveYear !== null && !(await liveYearVariantId(settings?.orgMembershipYearBoundary, today))
+            const renewalProductMissing = liveYear !== null && !(await yearVariantId(liveYear))
                 ? membershipYearLabel(liveYear)
                 : null;
 
@@ -324,7 +329,7 @@ export const POST = withAuth(
     async (req, auth) => {
         try {
             const body = await req.json();
-            const { householdId, active, deny, year, reason } = body;
+            const { householdId, active, deny, year, reason, acknowledgeYearMismatch } = body;
 
             if (!householdId) {
                 return apiError("Household ID is required", 400);
@@ -343,6 +348,7 @@ export const POST = withAuth(
             // applications. Restore is "undeny": DENIED → NONE only, refused while a refund is owed.
             if (typeof deny === "boolean") {
                 if (!trimmedReason) return apiError(deny ? "A reason is required to deny a household's membership." : "A reason is required to restore a denied household.", 400);
+                const emails: number[] = [];
                 const outcome = await prisma.$transaction(async (tx) => {
                     if (deny) {
                         // Two separate legal actions → two separate software actions: a household
@@ -364,6 +370,7 @@ export const POST = withAuth(
                         const applied = await setHouseholdStatus(tx, membership.id, { from: ["NONE", "ACTIVE", "REVOKED"], to: "DENIED", actor, reason: trimmedReason });
                         if (!applied) return "notApplied" as const;
                         await closeHouseholdApplications(tx, openApplications, actor, "deny");
+                        emails.push(...await notifyBoardOfDenial(tx, householdId));
                         return membership.id;
                     }
                     const found = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true } });
@@ -388,7 +395,7 @@ export const POST = withAuth(
                 if (outcome === "notApplied") {
                     return apiError(deny ? "This household is already denied." : "Only a denied household can be restored.", 409);
                 }
-                if (deny) await notifyBoardOfDenial(prisma, householdId);
+                await deliverOutbox(emails);
                 return NextResponse.json({ success: true, membership: await prisma.orgMembership.findUnique({ where: { id: outcome } }) });
             }
 
@@ -400,7 +407,7 @@ export const POST = withAuth(
                     return apiError("That membership year can't be granted now. Reload the page and try again.", 400);
                 }
                 try {
-                    const result = await grantMembership(householdId, { actorId: auth.user.id, reason: trimmedReason }, year);
+                    const result = await grantMembership(householdId, { actorId: auth.user.id, reason: trimmedReason }, year, acknowledgeYearMismatch === true);
                     return NextResponse.json({
                         success: true,
                         ...result,

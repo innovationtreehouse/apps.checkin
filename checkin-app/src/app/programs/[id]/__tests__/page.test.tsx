@@ -67,7 +67,7 @@ const intakeWithContact = { hasEmergencyContact: true };
 const household = {
     household: {
         householdMembers: [
-            { id: 100, name: "Jamie Guardian", dateOfBirth: "1990-01-01" },
+            { id: 100, name: "Jamie Guardian", dateOfBirth: "1990-01-01", isHouseholdLead: true },
             { id: 101, name: "Kid One", dateOfBirth: "2015-01-01" },
             { id: 102, name: "Too Young", dateOfBirth: "2023-01-01" },
         ],
@@ -197,7 +197,7 @@ describe("ProgramEnrollmentPage", () => {
         setSession({ id: 300, ageBand: 'unknown', householdId: 7 });
         mockFetchJson({
             "/api/household/intake": intakeWithContact,
-            "/api/household": { household: { householdMembers: [{ id: 300, name: "New Adult", dateOfBirth: null }, { id: 101, name: "Kid One", dateOfBirth: "2015-01-01" }] } },
+            "/api/household": { household: { householdMembers: [{ id: 300, name: "New Adult", dateOfBirth: null, isHouseholdLead: true }, { id: 101, name: "Kid One", dateOfBirth: "2015-01-01" }] } },
             "/api/programs/10": baseProgram({
                 participants: [{ personId: 101, status: "PENDING", person: { name: "Kid One", householdId: 7 } }],
                 orgMemberPriceCents: 5000, minAge: null, maxAge: null,
@@ -221,7 +221,7 @@ describe("ProgramEnrollmentPage", () => {
     it("first-time user finishes household setup, then enrolls a child (auth-first)", async () => {
         setSession({ id: 500, ageBand: 'unknown' });
         let childAdded = false;
-        const adult = { id: 500, name: "New Parent", dateOfBirth: null };
+        const adult = { id: 500, name: "New Parent", dateOfBirth: null, isHouseholdLead: true };
         const child = { id: 501, name: "New Kid", dateOfBirth: "2015-01-01" };
         // Process-free intake state; the POST mutates it (child + emergency
         // contact now saved) so the subsequent EC probe reads them back.
@@ -329,13 +329,35 @@ describe("ProgramEnrollmentPage", () => {
         expect(screen.getByRole("button", { name: "Enroll" })).toBeInTheDocument();
     });
 
+    it("tells a member who is not a lead that a lead enrolls the others, without a DOB label", async () => {
+        setSession({ id: 101, ageBand: 'adult' });
+        mockFetchJson({
+            "/api/household/intake": intakeWithContact, "/api/household": {
+                household: {
+                    householdMembers: [
+                        { id: 103, name: "Robin Guardian", isHouseholdLead: true },
+                        { id: 101, name: "Adult Member", dateOfBirth: "1990-01-01", isHouseholdLead: false },
+                    ],
+                },
+            },
+            "/api/programs/10": baseProgram({ minAge: null, maxAge: null }),
+        });
+        renderPage();
+        await screen.findByText("Robotics Club");
+        fireEvent.click(screen.getByRole("button", { name: "Enroll" }));
+        await screen.findByText("Which of your household wants to enroll?");
+
+        expect(await screen.findByText("(A household lead must enroll them)")).toBeInTheDocument();
+        expect(screen.queryByText("(DOB missing)")).not.toBeInTheDocument();
+    });
+
     it("over-25 adult with only an already-enrolled child sees a no-eligible message, not a DOB error", async () => {
         setSession({ id: 200, ageBand: 'adult' });
         mockFetchJson({
             "/api/household/intake": intakeWithContact, "/api/household": {
                 household: {
                     householdMembers: [
-                        { id: 200, name: "Parent Adult", dateOfBirth: null, isDeclaredAdult: true },
+                        { id: 200, name: "Parent Adult", dateOfBirth: null, isDeclaredAdult: true, isHouseholdLead: true },
                         { id: 201, name: "Only Kid", dateOfBirth: "2015-01-01" },
                     ],
                 },
@@ -627,7 +649,7 @@ describe("ProgramEnrollmentPage", () => {
     // a sysadmin. Offering Force Enroll would be a button that always re-fails —
     // the refusal reason is shown instead, and the request never carries `override`.
     it("offers no force-enroll on a requiresOverride refusal — shows the reason instead", async () => {
-        setSession({ id: 5, isSysadmin: true, ageBand: 'adult' });
+        setSession({ id: 100, isSysadmin: true, ageBand: 'adult' });
         const bodies: string[] = [];
         global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = typeof input === "string" ? input : input.toString();
@@ -637,7 +659,7 @@ describe("ProgramEnrollmentPage", () => {
                 bodies.push(String(init?.body ?? ""));
                 return res({ error: "Too young for this program.", requiresOverride: true }, 400);
             }
-            if (url.includes("/api/programs/10")) return res(baseProgram({ minAge: null, maxAge: null, leadMentorId: 5 }), 200);
+            if (url.includes("/api/programs/10")) return res(baseProgram({ minAge: null, maxAge: null, leadMentorId: 100 }), 200);
             return res({}, 404);
         });
         renderPage();
@@ -854,7 +876,7 @@ describe("ProgramEnrollmentPage", () => {
         // resume case: nobody new to enroll, payment still owed. The viewer is an
         // adult: only a known adult may finish a checkout.
         const memberHousehold = { household: {
-            householdMembers: [{ id: 100, name: "Jamie Guardian", dateOfBirth: "1990-01-01" }],
+            householdMembers: [{ id: 100, name: "Jamie Guardian", dateOfBirth: "1990-01-01", isHouseholdLead: true }],
             orgMembership: { status: "ACTIVE" },
         } };
         const fetchMock = mockFetchJson({
@@ -1277,7 +1299,7 @@ describe("ProgramEnrollmentPage", () => {
                     ? res({ error: "That emergency contact is in your household.", fields: ["emergencyContact"] }, 400)
                     : res(intakeState);
             }
-            if (url.includes("/api/household")) return res({ household: { householdMembers: [{ id: 300, name: "New Adult", dateOfBirth: null }] } });
+            if (url.includes("/api/household")) return res({ household: { householdMembers: [{ id: 300, name: "New Adult", dateOfBirth: null, isHouseholdLead: true }] } });
             if (url.includes("/api/programs/10")) return res(baseProgram({ participants: [], minAge: null, maxAge: null }));
             return res({}, 404);
         });
@@ -1329,7 +1351,7 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     it("pre-checks nobody, so the enroll button starts disabled", async () => {
-        setSession({ id: 999, ageBand: 'adult' });
+        setSession({ id: 100, ageBand: 'adult' });
         mockFetchJson({ "/api/household/intake": intakeWithContact, "/api/household": household, "/api/programs/10": baseProgram({ minAge: null, maxAge: null }) });
         renderPage();
         await screen.findByText("Robotics Club");
@@ -1341,7 +1363,7 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     it("priced program: the scholarship request button starts disabled until someone is selected", async () => {
-        setSession({ id: 999, ageBand: 'adult' });
+        setSession({ id: 100, ageBand: 'adult' });
         mockFetchJson({ "/api/household/intake": intakeWithContact, "/api/household": household, "/api/programs/10": baseProgram({ orgMemberPriceCents: 5000, minAge: null, maxAge: null }) });
         renderPage();
         await screen.findByText("Robotics Club");
