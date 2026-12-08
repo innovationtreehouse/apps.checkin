@@ -1,5 +1,5 @@
 /**
- * Income dev/test seed: one OPEN NO_DEPOSIT reconciliation row the screens and flow tests
+ * Income dev/test seed: two OPEN and three settled reconciliation rows the screens and flow tests
  * exercise without a store mirror or QuickBooks. Idempotent, so a re-run is safe.
  */
 import * as dotenv from "dotenv";

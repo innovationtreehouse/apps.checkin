@@ -1,7 +1,7 @@
 /**
  * Income in the browser. Finance and the Board see income; only finance matches payouts and
  * settles problems, recording why. The flow stack has no store
- * mirror or QuickBooks, so the seed's one open reconciliation row is what the screens work on
+ * mirror or QuickBooks, so the seed's open and settled reconciliation rows are what the screens work on
  * (packages/income/prisma/seed.ts).
  */
 import { expect, test } from "@playwright/test";
