@@ -76,19 +76,6 @@ async function seatReturnDelta(tx: TxClient, programId: number, released: boolea
 }
 
 /**
- * Delete the RSVPs a departing participant holds for this program's events that
- * have not started. Started and past events keep theirs for attendance, and
- * someone who also volunteers on or leads the program keeps theirs.
- */
-export async function clearFutureRsvps(tx: TxClient, programId: number, personId: number): Promise<void> {
-    const staffs = await tx.program.count({
-        where: { id: programId, OR: [{ leadMentorId: personId }, { volunteers: { some: { personId } } }] },
-    });
-    if (staffs > 0) return;
-    await tx.rSVP.deleteMany({ where: { personId, event: { programId, startAt: { gt: new Date() } } } });
-}
-
-/**
  * Delete a participant who never really took part (the never-there exit) and
  * put its seat back on sale (+1) when the seat was taken out of Shopify without
  * a payment, exactly once: a scholarship hold (inventoryHeldAt set), or a
@@ -114,7 +101,6 @@ export async function deleteAndReleaseHold(
     const today = await orgToday();
     const { result, landed } = await changeProgramStockWith({ id: programId, shopifyVariantId: program.shopifyVariantId }, "hold-release", async (tx) => {
         const enrollment = await removeEnrollment(tx, { programId, personId }, onlyWhere(only));
-        await clearFutureRsvps(tx, programId, personId);
         await audit?.(tx, enrollment);
         const unsoldPlace = enrollment.status === "ACTIVE" && enrollment.seatTakenWithoutSaleAt !== null;
         const released = !!enrollment.inventoryHeldAt || unsoldPlace;
@@ -145,7 +131,6 @@ export async function withdrawParticipant(
     const { result, landed } = await changeProgramStockWith({ id: programId, shopifyVariantId: program.shopifyVariantId }, "hold-release", async (tx) => {
         const withdrawn = await withdrawEnrollment(tx, { programId, personId }, onlyWhere(only), new Date());
         if (!withdrawn) return { result: null, delta: 0 };
-        await clearFutureRsvps(tx, programId, personId);
         const { heldReleased } = withdrawn;
         const enrollment = await tx.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId } } });
         await audit?.(tx, enrollment);

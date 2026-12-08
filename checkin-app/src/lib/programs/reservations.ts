@@ -11,7 +11,7 @@ import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
 import { isMembershipFeeSettledThrough, programCoverageDate } from "@/lib/orgMembership";
 import { checkProgramAge, isKnownAdult } from "@/lib/programAge";
-import { clearFutureRsvps, deleteAndReleaseHold, lockProgramForClaim, ProgramCapacityError } from "@/lib/program/capacity";
+import { deleteAndReleaseHold, lockProgramForClaim, ProgramCapacityError } from "@/lib/program/capacity";
 import { confirmReservedPlace, removeEnrollment, reservePlace } from "@/lib/programs/enrollmentCommands";
 import { isProgramCheckoutBroken } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
@@ -215,7 +215,6 @@ export async function movePlace(fromProgramId: number, toProgramId: number, pers
             if (old.status !== "RESERVED") throw new ServiceError(409, NOT_RESERVED);
             // A RESERVED row holds no Shopify stock, so removing it owes no stock change.
             const removed = await removeEnrollment(tx, { programId: fromProgramId, personId }, { status: "RESERVED" });
-            await clearFutureRsvps(tx, fromProgramId, personId);
             await recordAudit(tx, personActor(actorId), {
                 action: "DELETE",
                 tableName: "ProgramParticipant",

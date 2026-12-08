@@ -195,9 +195,23 @@ export async function activateByHand(
 }
 
 /**
- * Withdraw a place matching `only`, then clear a hold it still carries. The status
- * write is the atomicity boundary: exactly one concurrent caller wins, and the
- * rest get null. `heldReleased` is 1 when the withdrawal cleared a hold.
+ * Delete the RSVPs a departing participant holds for this program's events that
+ * have not started. Started and past events keep theirs for attendance, and
+ * someone who also volunteers on or leads the program keeps theirs.
+ */
+async function clearFutureRsvps(tx: TxClient, programId: number, personId: number): Promise<void> {
+    const staffs = await tx.program.count({
+        where: { id: programId, OR: [{ leadMentorId: personId }, { volunteers: { some: { personId } } }] },
+    });
+    if (staffs > 0) return;
+    await tx.rSVP.deleteMany({ where: { personId, event: { programId, startAt: { gt: new Date() } } } });
+}
+
+/**
+ * Withdraw a place matching `only`, clear its future RSVPs, then clear a hold it
+ * still carries. The status write is the atomicity boundary: exactly one concurrent
+ * caller wins, and the rest get null. `heldReleased` is 1 when the withdrawal
+ * cleared a hold.
  */
 export async function withdrawEnrollment(tx: TxClient, key: EnrollmentKey, only: Where, endedAt: Date): Promise<{ heldReleased: number } | null> {
     const { count: won } = await tx.programParticipant.updateMany({
@@ -205,6 +219,7 @@ export async function withdrawEnrollment(tx: TxClient, key: EnrollmentKey, only:
         data: { ...ENROLLMENT_WRITES.withdraw.data(), endedAt },
     });
     if (won === 0) return null;
+    await clearFutureRsvps(tx, key.programId, key.personId);
     const { count: heldReleased } = await tx.programParticipant.updateMany({
         where: { ...key, ...ENROLLMENT_WRITES.releaseWithdrawnHold.where },
         data: ENROLLMENT_WRITES.releaseWithdrawnHold.data(),
@@ -212,9 +227,11 @@ export async function withdrawEnrollment(tx: TxClient, key: EnrollmentKey, only:
     return { heldReleased };
 }
 
-/** Delete a place matching `only`. A missing or non-matching row throws P2025. */
-export function removeEnrollment(tx: TxClient, key: EnrollmentKey, only: Where): Promise<ProgramParticipant> {
-    return tx.programParticipant.delete({ where: { ...keyOf(key), ...only } });
+/** Delete a place matching `only`, then its future RSVPs. A missing or non-matching row throws P2025. */
+export async function removeEnrollment(tx: TxClient, key: EnrollmentKey, only: Where): Promise<ProgramParticipant> {
+    const removed = await tx.programParticipant.delete({ where: { ...keyOf(key), ...only } });
+    await clearFutureRsvps(tx, key.programId, key.personId);
+    return removed;
 }
 
 /** Reserve a place for a person: a RESERVED row and its audit row. */
