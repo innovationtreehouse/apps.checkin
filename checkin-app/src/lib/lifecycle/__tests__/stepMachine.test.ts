@@ -9,7 +9,7 @@ import { systemActor } from "@/lib/auditActor";
 import type { DbClient } from "@/lib/db-client";
 import type { Equal, Expect } from "..";
 import { checkAdmission, matchesWhere } from "../admission";
-import { applySteps, createAs, defineStepMachine, remove, stepTransitionsOf, type Step, type StepsApplied } from "../machine";
+import { applySteps, createAs, defineStepMachine, remove, stepTransitionsOf, type Step, type StepApplyOptions, type StepsApplied } from "../machine";
 import type { SealedTx } from "../sealed";
 
 type Row = {
@@ -70,6 +70,9 @@ export type _StatesInferred = Expect<Equal<SeatState, "OPEN" | "HELD" | "DONE" |
 type Assignable<A, B> = [A] extends [B] ? true : false;
 export type _ApplyTakesSealedTx = Expect<Equal<Assignable<SealedTx, Parameters<typeof applySteps>[0]>, true>>;
 export type _MatchedByStep = Expect<Equal<StepsApplied<SeatState, "a" | "b">["matched"], Partial<Record<"a" | "b", number>>>>;
+type SeatWith = NonNullable<StepApplyOptions<"ProgramParticipant", (typeof SEAT.columns)[number]>["with"]>;
+export type _WithRefusesStateColumns = Expect<Equal<[Assignable<{ status: "ACTIVE" }, SeatWith>, Assignable<{ inventoryHeldAt: Date }, SeatWith>], [false, false]>>;
+export type _WithTakesOtherColumns = Expect<Equal<Assignable<{ endedAt: Date; reservedById: null }, SeatWith>, true>>;
 
 const actor = systemActor("system:dev-seed");
 const HELD_AT = new Date("2026-01-01T00:00:00Z");
@@ -85,9 +88,15 @@ function seat(status: ProgramParticipantStatus, held: boolean, extra: Partial<Ro
 /** An in-memory ProgramParticipant table behind the delegate methods the engine calls. */
 function fakeDb(rows: Row[], opts: { beforeUpdate?: (row: Row) => void } = {}) {
     const audit: Record<string, unknown>[] = [];
+    const calls: string[] = [];
     const tx = {
+        $queryRawUnsafe: async (sql: string, ...values: unknown[]) => {
+            calls.push(`${sql} ${JSON.stringify(values)}`);
+            return [];
+        },
         programParticipant: {
             findFirst: async ({ where }: { where: object }) => {
+                calls.push("findFirst");
                 const row = rows.find((r) => matchesWhere(r, where));
                 return row ? { ...row } : null;
             },
@@ -117,7 +126,7 @@ function fakeDb(rows: Row[], opts: { beforeUpdate?: (row: Row) => void } = {}) {
         },
         $transaction: <T>(fn: (inner: unknown) => Promise<T>) => fn(tx),
     };
-    return { db: tx as unknown as DbClient, rows, audit };
+    return { db: tx as unknown as DbClient, rows, audit, calls };
 }
 
 const KEY = { programId: 7, personId: 3 };
@@ -251,6 +260,12 @@ describe("applySteps", () => {
         });
         expect(await applySteps(db, SEAT, KEY, "finishOpen", { actor, reason: "x" })).toEqual({ matched: { finishOpen: 0 }, applied: false, at: "DONE" });
         expect(audit).toHaveLength(0);
+    });
+
+    it("locks the row by its key before it reads the state", async () => {
+        const { db, calls } = fakeDb([seat("PENDING", false)]);
+        await applySteps(db, SEAT, KEY, "finishOpen", { actor, reason: "x" });
+        expect(calls.slice(0, 2)).toEqual(['SELECT 1 FROM "ProgramParticipant" WHERE "programId" = $1 AND "personId" = $2 FOR UPDATE [7,3]', "findFirst"]);
     });
 
     it("refuses a missing row", async () => {
