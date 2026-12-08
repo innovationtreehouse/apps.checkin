@@ -31,6 +31,7 @@ import { DRIFT_LIBRARY, driftProblemItems, runLifecycleReconcile, scanLifecycleV
 import { dismissProblem, withoutDismissed } from '@/lib/problems';
 import { GET as LIFECYCLE_GET } from '@/app/api/system-status/lifecycle/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { toRow, validate } from '@/lib/programs/enrollmentState';
 import { getServerSession } from 'next-auth/next';
@@ -77,7 +78,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
 
     afterAll(async () => {
         await restoreBoardSettings();
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: programId } });
         await prisma.cronRunLog.deleteMany({ where: { job: 'lifecycle-reconcile' } });
@@ -96,7 +97,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
     });
 
     afterEach(async () => {
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         if (processIds.length) await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
         processIds.length = 0;
         await prisma.lifecycleDriftReport.deleteMany({});
@@ -104,7 +105,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
     });
 
     it('I1: heals ACTIVE + stranded hold — clears held, fires +1, audit-logs, validates clean', async () => {
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId, personId: selfId, status: 'ACTIVE', inventoryHeldAt: new Date() },
         });
 
@@ -139,7 +140,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
     it('I1: once the sale has ended, clears the stranded hold without a +1', async () => {
         await prisma.program.update({ where: { id: programId }, data: { saleEndedAt: new Date() } });
         try {
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId, personId: selfId, status: 'ACTIVE', inventoryHeldAt: new Date() },
             });
 
@@ -237,7 +238,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
 
     it('a thrown heal is a failed item on the job history, and the row stays recorded', async () => {
         process.env.CRON_SECRET = 'test-secret';
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId, personId: selfId, status: 'ACTIVE', inventoryHeldAt: new Date() },
         });
         (changeProgramStockWith as jest.Mock).mockRejectedValueOnce(new Error('heal failed'));
@@ -271,7 +272,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
     });
 
     it('clean: a row that validates clean produces no violation', async () => {
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId, personId: selfId, status: 'ACTIVE', inventoryHeldAt: null },
         });
 

@@ -15,6 +15,7 @@ import { GET as OPERATIONAL } from '@/app/api/trusted-adults/operational/route';
 import { POST as DECISION } from '@/app/api/safety/trusted-adults/decision/route';
 import { POST as OVERRIDE } from '@/app/api/safety/trusted-adults/override/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { runExpirySweep } from '@/lib/trusted-adult/service';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
@@ -57,7 +58,7 @@ describe('Trusted Adults API', () => {
             await prisma.trustedAdult.deleteMany({ where: { householdId: { in: ids } } });
             const parts = await prisma.person.findMany({ where: { householdId: { in: ids } }, select: { id: true } });
             const pids = parts.map((p) => p.id);
-            await prisma.programParticipant.deleteMany({ where: { personId: { in: pids } } });
+            await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: pids } } });
             await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         }
@@ -84,7 +85,7 @@ describe('Trusted Adults API', () => {
         // Program led by programLeadId with the family's child enrolled.
         const prog = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Prog ${TAG}`, leadMentorId: programLeadId } });
         programId = prog.id;
-        await prisma.programParticipant.create({ data: { programId, personId: childId, status: 'ACTIVE' } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: childId, status: 'ACTIVE' } });
     });
 
     afterAll(async () => {

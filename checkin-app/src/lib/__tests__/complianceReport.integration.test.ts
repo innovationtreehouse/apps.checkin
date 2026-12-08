@@ -53,7 +53,7 @@ async function cleanup() {
     await prisma.personMerge.deleteMany({ where: { toId: { in: personIds } } });
     await prisma.visit.deleteMany({ where: { personId: { in: personIds } } });
     const programs = { name: { contains: TAG } };
-    await prisma.programParticipant.deleteMany({ where: { program: programs } });
+    await fixtureClient.programParticipant.deleteMany({ where: { program: programs } });
     await prisma.program.deleteMany({ where: programs });
     await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
@@ -96,7 +96,7 @@ describe('compliance report library', () => {
         id.checked = await makePerson('checked', programHh.householdId, { lastBackgroundCheck: FRESH_CHECK });
         const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `${TAG} program` } });
         id.program = program.id;
-        for (const personId of [id.unchecked, id.noDob, id.checked]) await prisma.programParticipant.create({ data: { programId: program.id, personId } });
+        for (const personId of [id.unchecked, id.noDob, id.checked]) await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
 
         // A person whose own check review is blocked.
         const disputedHh = await makeHousehold('disputed');

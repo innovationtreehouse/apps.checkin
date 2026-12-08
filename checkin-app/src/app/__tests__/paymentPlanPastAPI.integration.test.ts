@@ -56,7 +56,7 @@ async function wipe() {
     const households = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
     const hhIds = households.map((h) => h.id);
     await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
-    await prisma.programParticipant.deleteMany({ where: { programId: { in: programs.map((p) => p.id) } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programs.map((p) => p.id) } } });
     await prisma.program.deleteMany({ where: { id: { in: programs.map((p) => p.id) } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: hhIds } } } });
     await prisma.orgMembership.deleteMany({ where: { householdId: { in: hhIds } } });
@@ -112,7 +112,7 @@ describe('program payment plans — Past', () => {
         refusedId = (await person('Refused')).id;
         stampOnlyId = (await person('Stamped')).id;
         pendingId = (await person('Pending')).id;
-        await prisma.programParticipant.createMany({
+        await fixtureClient.programParticipant.createMany({
             data: [
                 { ...requested, personId: approvedId },
                 { ...requested, personId: refusedId },

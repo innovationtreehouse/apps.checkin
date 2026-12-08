@@ -159,7 +159,7 @@ describe("Merge Participants API", () => {
         await prisma.toolStatus.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.rSVP.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.visit.deleteMany({ where: { personId: { in: personIds } } });
-        await prisma.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.programAdministrator.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.reservationNotice.deleteMany({ where: { personId: { in: personIds } } });
@@ -617,8 +617,8 @@ describe("Merge Participants API", () => {
         const process = await prisma.orgMembershipProcess.create({ data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW" } });
         createdProcessIds.push(process.id);
 
-        await prisma.programParticipant.create({ data: { programId: program.id, personId: pKeepId } });
-        await prisma.programParticipant.create({ data: { programId: program.id, personId: pMergeId } });
+        await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: pKeepId } });
+        await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: pMergeId } });
         await prisma.toolStatus.create({ data: { toolId: tool.id, personId: pKeepId, level: "BASIC" } });
         await prisma.toolStatus.create({ data: { toolId: tool.id, personId: pMergeId, level: "MAY_CERTIFY_OTHERS" } });
         await prisma.rSVP.create({ data: { eventId: futureEvent.id, personId: pKeepId, status: "ATTENDING" } });
@@ -722,7 +722,7 @@ describe("Merge Participants API", () => {
         extraPersonIds.push(child.id);
         await prisma.programAdministrator.create({ data: { programId: program.id, personId: pKeepId } });
         await prisma.programAdministrator.create({ data: { programId: program.id, personId: pMergeId } });
-        await prisma.programParticipant.create({ data: { programId: program.id, personId: child.id, status: "RESERVED", reservedById: pMergeId, reservedAt: new Date() } });
+        await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: child.id, status: "RESERVED", reservedById: pMergeId, reservedAt: new Date() } });
         await prisma.reservationNotice.create({ data: { programId: program.id, personId: pMergeId, kind: "RESERVED" } });
 
         const res = await POST(mergeReq(pKeepId, pMergeId));
@@ -822,7 +822,7 @@ describe("Merge Participants API", () => {
         createdEventId = event.id;
 
         // Only the MERGE side has these — nothing for the keeper to collide with.
-        await prisma.programParticipant.create({ data: { programId: program.id, personId: pMergeId } });
+        await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: pMergeId } });
         await prisma.toolStatus.create({ data: { toolId: tool.id, personId: pMergeId, level: "CERTIFIED" } });
         await prisma.rSVP.create({ data: { eventId: event.id, personId: pMergeId, status: "MAYBE" } });
 
@@ -1177,8 +1177,8 @@ describe("Merge Participants API", () => {
         const tool = await prisma.tool.create({ data: { name: "Collision Analysis Tool" } });
         createdToolId = tool.id;
 
-        await prisma.programParticipant.create({ data: { programId: program.id, personId: pKeepId } });
-        await prisma.programParticipant.create({ data: { programId: program.id, personId: pMergeId } });
+        await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: pKeepId } });
+        await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: pMergeId } });
         await prisma.toolStatus.create({ data: { toolId: tool.id, personId: pKeepId, level: "BASIC" } });
         await prisma.toolStatus.create({ data: { toolId: tool.id, personId: pMergeId, level: "CERTIFIED" } });
 
@@ -2529,8 +2529,8 @@ describe("Merge Participants API", () => {
     it("enrollment collision refuses instead of leaving a seat on the merged-away record", async () => {
         const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Cap Gate Program", maxParticipants: 5 } });
         createdProgramId = program.id;
-        await prisma.programParticipant.create({ data: { programId: program.id, personId: pKeepId } });
-        await prisma.programParticipant.create({ data: { programId: program.id, personId: pMergeId } });
+        await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: pKeepId } });
+        await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: pMergeId } });
 
         const res = await POST(mergeReq(pKeepId, pMergeId));
         expect(res.status).toBe(409);
@@ -2542,7 +2542,7 @@ describe("Merge Participants API", () => {
     it("match-audit: a non-colliding enrollment migrates to the keeper normally", async () => {
         const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Match Audit Program", shopifyVariantId: "variant-match-audit" } });
         createdProgramId = program.id;
-        await prisma.programParticipant.create({ data: { programId: program.id, personId: pMergeId, status: "ACTIVE" } });
+        await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: pMergeId, status: "ACTIVE" } });
 
         const res = await POST(mergeReq(pKeepId, pMergeId));
         expect(res.status).toBe(200);

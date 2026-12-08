@@ -10,6 +10,7 @@
  */
 import { POST } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient, type FixtureTx } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { updateProgram } from '@/lib/programs/update';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
@@ -33,7 +34,7 @@ describe('capacity and phase are judged under the Program lock', () => {
     async function cleanup() {
         const people = await prisma.person.findMany({ where: { email: { contains: TAG } }, select: { id: true, householdId: true } });
         const ids = people.map((p) => p.id);
-        await prisma.programParticipant.deleteMany({ where: { personId: { in: ids } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: ids } } });
         const programs = await prisma.program.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: { in: [...ids, board.id] }, tableName: 'Program', affectedEntityId: { in: programs.map((p) => p.id) } }, { actorId: { in: ids } }] } });
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
@@ -52,10 +53,10 @@ describe('capacity and phase are judged under the Program lock', () => {
     });
 
     beforeEach(async () => {
-        await prisma.programParticipant.deleteMany({ where: { personId: { in: [seatedId, claimantId] } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: [seatedId, claimantId] } } });
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
         // Free and open, cap 2, one place already taken.
-        programId = (await prisma.program.create({
+        programId = (await fixtureClient.program.create({
             data: {
                 appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'),
                 name: `${TAG} program`, phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'),
@@ -73,9 +74,9 @@ describe('capacity and phase are judged under the Program lock', () => {
     );
 
     /** Hold the Program lock, start `waiter`, run `change` while it waits, then commit. */
-    async function underHeldLock<T>(waiter: () => Promise<T>, change: (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => Promise<unknown>): Promise<T> {
+    async function underHeldLock<T>(waiter: () => Promise<T>, change: (tx: FixtureTx) => Promise<unknown>): Promise<T> {
         let pending!: Promise<T>;
-        await prisma.$transaction(async (tx) => {
+        await fixtureClient.$transaction(async (tx) => {
             await tx.$queryRaw`SELECT id FROM "Program" WHERE id = ${programId} FOR UPDATE`;
             pending = waiter();
             await settle();

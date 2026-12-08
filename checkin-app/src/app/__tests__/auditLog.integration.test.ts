@@ -22,6 +22,7 @@ import { POST as mergeParticipants } from '@/app/api/membership-ops/people/merge
 import { PATCH as updateHousehold } from '@/app/api/membership-ops/households/[id]/route';
 import { PATCH as updateVisit } from '@/app/api/facility/visits/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
@@ -74,7 +75,7 @@ describe('AuditLog Integration Tests', () => {
         await prisma.auditLog.deleteMany({});
         await prisma.visit.deleteMany({});
         await prisma.rSVP.deleteMany({});
-        await prisma.programParticipant.deleteMany({});
+        await fixtureClient.programParticipant.deleteMany({});
         await prisma.programVolunteer.deleteMany({});
         await prisma.event.deleteMany({});
         await prisma.programInstance.deleteMany({});
@@ -124,7 +125,7 @@ describe('AuditLog Integration Tests', () => {
 
         if (testProgramId !== undefined) {
             await prisma.event.deleteMany({ where: { programId: testProgramId } });
-            await prisma.programParticipant.deleteMany({ where: { programId: testProgramId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: testProgramId } });
             await prisma.programInstance.deleteMany({ where: { programId: testProgramId } });
             await prisma.program.deleteMany({ where: { id: testProgramId } });
         }

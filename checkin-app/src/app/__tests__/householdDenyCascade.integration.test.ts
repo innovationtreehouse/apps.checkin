@@ -94,7 +94,7 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
             data: { name: `${TAG} Robotics`, startAt: new Date('2026-09-01'), endAt: new Date('2027-05-31'), appliesToYear: 2026, phase: 'RUNNING' },
         });
         programId = program.id;
-        await prisma.programParticipant.create({ data: { programId, personId: deniedChildId, status: 'ACTIVE' } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: deniedChildId, status: 'ACTIVE' } });
         await prisma.programVolunteer.create({ data: { programId, personId: deniedLeadId } });
     });
 
@@ -104,7 +104,7 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
         const households = people.map((p) => p.householdId);
         await prisma.paymentException.deleteMany({ where: { personId: { in: ids } } });
         await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.programVolunteer.deleteMany({ where: { programId } });
         await prisma.program.deleteMany({ where: { id: programId } });
         await prisma.trustedAdultReview.deleteMany({ where: { householdId: { in: households } } });
@@ -173,7 +173,7 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
         await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'ACTIVE' } });
         const own = await approvedTrustedAdult(lead.householdId, lead.id, null, 'Grandpa');
         const elsewhere = await approvedTrustedAdult(truster.householdId, truster.id, lead.id, 'Revoked Lead');
-        await prisma.programParticipant.create({ data: { programId, personId: lead.id, status: 'ACTIVE' } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: lead.id, status: 'ACTIVE' } });
 
         const res = await post({ householdId: lead.householdId, active: false, reason: 'did not pay' });
         expect(res.status).toBe(200);

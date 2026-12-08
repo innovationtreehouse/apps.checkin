@@ -20,6 +20,7 @@
 import { POST } from '@/app/api/programs/[id]/participants/route';
 import { POST as requestPlan } from '@/app/api/programs/[id]/request-payment-plan/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 
@@ -48,7 +49,7 @@ describe('Multi-select household enrollment (integration)', () => {
         });
         const ids = users.map(u => u.id);
         if (ids.length) {
-            await prisma.programParticipant.deleteMany({ where: { personId: { in: ids } } });
+            await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: ids } } });
             await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
         }
         await prisma.program.deleteMany({ where: { name: { contains: 'Household Enroll Test' } } });
@@ -143,7 +144,7 @@ describe('Multi-select household enrollment (integration)', () => {
         // ...while a genuinely new member in the same pass still enrolls. (depA..C
         // were all enrolled in (a); use the lead's re-pass shape: drop depB then
         // re-add to prove the new-row path coexists with the 409.)
-        await prisma.programParticipant.delete({
+        await fixtureClient.programParticipant.delete({
             where: { programId_personId: { programId: freeProgramId, personId: depBId } }
         });
         const fresh = await enroll(freeProgramId, depBId);
@@ -193,7 +194,7 @@ describe('Multi-select household enrollment (integration)', () => {
             pricedProgramId = (await prisma.program.create({
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Household Enroll Test Priced', phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), nonOrgMemberPriceCents: 5000 }
             })).id;
-            await prisma.programParticipant.create({ data: { programId: pricedProgramId, personId: depBId, status: 'PENDING', pendingSince: new Date() } });
+            await fixtureClient.programParticipant.create({ data: { programId: pricedProgramId, personId: depBId, status: 'PENDING', pendingSince: new Date() } });
             await prisma.person.update({ where: { id: leadId }, data: { dateOfBirth: null, isDeclaredAdult: false } });
             // A second, adult lead keeps the household able to enroll at all, so the refusal is about this lead's own age.
             await prisma.person.update({ where: { id: depAId }, data: { isHouseholdLead: true } });

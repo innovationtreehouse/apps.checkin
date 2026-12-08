@@ -62,7 +62,7 @@ describe('Individual Program API Integration Tests', () => {
             where: { householdId: { in: existingHouseholdIds } }
         });
 
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { personId: { in: existingUserIds } }
         });
         await prisma.programVolunteer.deleteMany({
@@ -144,7 +144,7 @@ describe('Individual Program API Integration Tests', () => {
             select: { id: true, householdId: true }
         });
         enrolledId = enrolled.id;
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId: publicProgramId, personId: enrolledId, status: 'ACTIVE' }
         });
 
@@ -188,7 +188,7 @@ describe('Individual Program API Integration Tests', () => {
         if (validProgramIds.length > 0) {
             // ProgramParticipant/ProgramVolunteer have no cascade — clear the
             // roster rows before the program.
-            await prisma.programParticipant.deleteMany({
+            await fixtureClient.programParticipant.deleteMany({
                 where: { programId: { in: validProgramIds } }
             });
             await prisma.programVolunteer.deleteMany({
@@ -915,7 +915,7 @@ describe('Individual Program API Integration Tests', () => {
 
         afterAll(async () => {
             const ids = [noLeadProgramId, noEventsProgramId, finishedProgramId, validPublishProgramId].filter(Boolean);
-            await prisma.programParticipant.deleteMany({ where: { programId: { in: ids } } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: ids } } });
             await prisma.event.deleteMany({ where: { programId: { in: ids } } });
             await prisma.program.deleteMany({ where: { id: { in: ids } } });
             await prisma.auditLog.deleteMany({ where: { actorId: newLeadId } });
@@ -1003,7 +1003,7 @@ describe('Individual Program API Integration Tests', () => {
         });
 
         it('rejects shrinking maxParticipants below current enrollment', async () => {
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId: validPublishProgramId, personId: commonId, status: 'ACTIVE' },
                     { programId: validPublishProgramId, personId: adminId, status: 'PENDING' },
@@ -1486,7 +1486,7 @@ describe('Individual Program API Integration Tests', () => {
             const people = await Promise.all(['active', 'held', 'unpaid'].map((k) => prisma.person.create({
                 data: { name: `Reopen ${k}`, email: `reopen-${k}-${ended.id}@example.com`, household: { create: { name: 'Reopen HH' } } },
             })));
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId: ended.id, personId: people[0].id, status: 'ACTIVE' },
                     { programId: ended.id, personId: people[1].id, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date() },
@@ -1505,7 +1505,7 @@ describe('Individual Program API Integration Tests', () => {
                 expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('Would adjust inventory'));
             } finally {
                 logSpy.mockRestore();
-                await prisma.programParticipant.deleteMany({ where: { programId: ended.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: ended.id } });
                 await prisma.program.delete({ where: { id: ended.id } });
                 const hh = people.map((p) => p.householdId);
                 await prisma.person.deleteMany({ where: { id: { in: people.map((p) => p.id) } } });
@@ -1773,7 +1773,7 @@ describe('Individual Program API Integration Tests', () => {
             programId = (await prisma.program.create({
                 data: { appliesToYear: 2026, name: 'Pay Status Prog ID API Test', startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), phase: 'RUNNING', leadMentorId: leadId },
             })).id;
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId, personId: kidAId, status: 'PENDING' },
                     { programId, personId: kidA2Id, status: 'ACTIVE' },
@@ -1784,7 +1784,7 @@ describe('Individual Program API Integration Tests', () => {
 
         afterAll(async () => {
             const ids = [leadAId, kidAId, kidA2Id, leadBId, kidBId];
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.program.deleteMany({ where: { id: programId } });
             const hh = await prisma.person.findMany({ where: { id: { in: ids } }, select: { householdId: true } });
             await prisma.person.deleteMany({ where: { id: { in: ids } } });
@@ -1865,7 +1865,7 @@ describe('Individual Program API Integration Tests', () => {
             programId = (await prisma.program.create({
                 data: { appliesToYear: 2026, name: 'Roster Age Prog ID API Test', startAt: new Date('2026-03-01'), endAt: new Date('2026-08-31'), phase: 'UPCOMING', leadMentorId: leadId },
             })).id;
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId, personId: kidId, status: 'ACTIVE' },
                     { programId, personId: unknownId, status: 'ACTIVE' },
@@ -1874,7 +1874,7 @@ describe('Individual Program API Integration Tests', () => {
         });
 
         afterAll(async () => {
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.program.deleteMany({ where: { id: programId } });
             await prisma.person.deleteMany({ where: { id: { in: [kidId, unknownId] } } });
             await prisma.household.deleteMany({ where: { id: hhId } });
@@ -1924,7 +1924,7 @@ describe('Individual Program API Integration Tests', () => {
             programId = (await prisma.program.create({
                 data: { appliesToYear: 2026, name: 'Age Recheck Prog ID API Test', startAt: new Date('2026-06-15'), endAt: new Date('2026-08-31'), phase: 'UPCOMING', leadMentorId: leadId },
             })).id;
-            await prisma.programParticipant.createMany({
+            await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId, personId: kid10Id, status: 'ACTIVE' },
                     { programId, personId: kid15Id, status: 'PENDING' },
@@ -1935,7 +1935,7 @@ describe('Individual Program API Integration Tests', () => {
         beforeEach(() => emailSpy.mockClear());
 
         afterAll(async () => {
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.program.deleteMany({ where: { id: programId } });
             await prisma.person.deleteMany({ where: { id: { in: [kid10Id, kid15Id] } } });
             await prisma.household.deleteMany({ where: { id: hhId } });

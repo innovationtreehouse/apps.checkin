@@ -27,6 +27,7 @@ import crypto from 'crypto';
 import { POST as programsPOST } from '@/app/api/programs/route';
 import { POST as webhookPOST } from '@/app/api/webhooks/shopify/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { DEV_MOCK_SHOPIFY_WEBHOOK_SECRET } from '@/lib/config';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
@@ -105,7 +106,7 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
     });
 
     afterAll(async () => {
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.auditLog.deleteMany({ where: { actorId: boardId } });
         await prisma.program.deleteMany({ where: { id: { in: programIds } } });
         await prisma.person.deleteMany({ where: { id: { in: [boardId, leadId, participantId] } } });
@@ -148,7 +149,7 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
 
         // Enroll the participant the normal PENDING-awaiting-payment way (what the
         // real enroll flow does before checkout; not the part under test here).
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId: data.program.id, personId: participantId, status: 'PENDING', pendingSince: new Date() },
         });
 

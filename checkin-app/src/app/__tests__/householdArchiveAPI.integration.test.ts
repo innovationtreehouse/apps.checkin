@@ -95,7 +95,7 @@ afterAll(async () => {
     await prisma.auditLog.deleteMany({ where: { actorId: { in: personIds } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: householdIds } } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { subjectPersonId: { in: personIds } } });
-    await prisma.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programAdministrator.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programInstance.deleteMany({ where: { program: { name: `Program ${TAG}` } } });
@@ -135,7 +135,7 @@ describe('archive refusals', () => {
 
     it('refuses a household with a current program enrollment', async () => {
         const { householdId, personId } = await household();
-        await prisma.programParticipant.create({ data: { programId: (await program()).id, personId } });
+        await fixtureClient.programParticipant.create({ data: { programId: (await program()).id, personId } });
         await expectRefused(householdId, 'enrolled in a program');
     });
 
@@ -167,7 +167,7 @@ describe('archive refusals', () => {
     it('archives a household whose member was enrolled in, volunteered on and led only finished programs', async () => {
         const { householdId, personId } = await household();
         const finished = await program({ phase: 'FINISHED', leadMentorId: personId });
-        await prisma.programParticipant.create({ data: { programId: finished.id, personId } });
+        await fixtureClient.programParticipant.create({ data: { programId: finished.id, personId } });
         await prisma.programVolunteer.create({ data: { programId: finished.id, personId } });
         await prisma.programInstance.create({ data: { programId: finished.id, name: `Run ${TAG}`, leadMentorId: personId, phase: 'FINISHED' } });
         asBoard();

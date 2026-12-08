@@ -12,6 +12,7 @@ import { deleteAndReleaseHold, withdrawParticipant } from '@/lib/program/capacit
 import { todoCounts } from '@/lib/nav/todoCounts';
 import type { AuthenticatedUser } from '@/types/auth';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const TAG = 'withdraw-rsvp-test';
 const HOUR = 60 * 60 * 1000;
@@ -34,7 +35,7 @@ describe('leaving a program clears future RSVPs', () => {
         await prisma.rSVP.deleteMany({ where: { personId: { in: ids } } });
         await prisma.event.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.programVolunteer.deleteMany({ where: { programId: { in: programIds } } });
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.program.deleteMany({ where: { id: { in: programIds } } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: people.map((p) => p.householdId).filter((h): h is number => h !== null) } } });
@@ -63,9 +64,9 @@ describe('leaving a program clears future RSVPs', () => {
         startedEventId = (await event(programId, -HOUR)).id;
         otherFutureEventId = (await event(otherProgramId, 24 * HOUR)).id;
         for (const pid of [programId, otherProgramId]) {
-            await prisma.programParticipant.create({ data: { programId: pid, personId: kidId, status: 'ACTIVE' } });
+            await fixtureClient.programParticipant.create({ data: { programId: pid, personId: kidId, status: 'ACTIVE' } });
         }
-        await prisma.programParticipant.create({ data: { programId, personId: helperId, status: 'ACTIVE' } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: helperId, status: 'ACTIVE' } });
         await prisma.programVolunteer.create({ data: { programId, personId: helperId } });
         for (const [eventId, personId] of [[futureEventId, kidId], [startedEventId, kidId], [otherFutureEventId, kidId], [futureEventId, helperId]]) {
             await rsvpYes(eventId, personId);
@@ -109,7 +110,7 @@ describe('leaving a program clears future RSVPs', () => {
     });
 
     it('deletes future RSVPs when an unpaid place is removed', async () => {
-        await prisma.programParticipant.update({ where: { programId_personId: { programId, personId: kidId } }, data: { status: 'PENDING' } });
+        await fixtureClient.programParticipant.update({ where: { programId_personId: { programId, personId: kidId } }, data: { status: 'PENDING' } });
         const p = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
 
         await deleteAndReleaseHold(programId, kidId, p);
@@ -121,8 +122,8 @@ describe('leaving a program clears future RSVPs', () => {
 
     it("leaves out a Yes kept by someone no longer enrolled, and still counts the lead's and volunteers'", async () => {
         await rsvpYes(futureEventId, leadId);
-        await prisma.programParticipant.update({ where: { programId_personId: { programId, personId: kidId } }, data: { status: 'WITHDRAWN', endedAt: new Date() } });
-        await prisma.programParticipant.update({ where: { programId_personId: { programId, personId: helperId } }, data: { status: 'WITHDRAWN', endedAt: new Date() } });
+        await fixtureClient.programParticipant.update({ where: { programId_personId: { programId, personId: kidId } }, data: { status: 'WITHDRAWN', endedAt: new Date() } });
+        await fixtureClient.programParticipant.update({ where: { programId_personId: { programId, personId: helperId } }, data: { status: 'WITHDRAWN', endedAt: new Date() } });
 
         const counts = await todoCounts({ id: leadId, isSysadmin: false, isBoardMember: false } as AuthenticatedUser);
         const upcoming = counts.lead?.programs.find((p) => p.id === programId)?.upcoming.find((e) => e.eventId === futureEventId);

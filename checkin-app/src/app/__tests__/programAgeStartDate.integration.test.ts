@@ -16,6 +16,7 @@
 
 import { POST as enrollParticipant } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 
@@ -38,7 +39,7 @@ describe('Program Age Start-Date Basis (authenticated route)', () => {
     let guardianId: number;
 
     beforeAll(async () => {
-        await prisma.programParticipant.deleteMany({ where: { person: { email: { contains: 'age-startdate-test' } } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { person: { email: { contains: 'age-startdate-test' } } } });
         await prisma.person.deleteMany({ where: { email: { contains: 'age-startdate-test' } } });
         await prisma.program.deleteMany({ where: { name: { contains: 'Age StartDate Test' } } });
 
@@ -79,13 +80,13 @@ describe('Program Age Start-Date Basis (authenticated route)', () => {
     });
 
     afterAll(async () => {
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.deleteMany({ where: { id: programId } });
         await prisma.person.deleteMany({ where: { id: { in: [userId, guardianId] } } });
     });
 
     afterEach(async () => {
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
     });
 
     it('admits a participant who is under minAge today but reaches it by the program start date', async () => {

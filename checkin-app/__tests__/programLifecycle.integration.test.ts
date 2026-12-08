@@ -2,6 +2,7 @@ import { POST as ParticipantPost } from '@/app/api/programs/[id]/participants/ro
 import { POST as ShopifyWebhook } from '@/app/api/webhooks/shopify/route';
 import { GET as CronPending } from '@/app/api/cron/pending-participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import crypto from 'crypto';
 import { signCheckout } from '@/lib/programs/checkoutSignature';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
@@ -95,7 +96,7 @@ describe('Program Lifecycle Integration Tests', () => {
     afterAll(async () => {
         // Teardown
         if (testProgramId) {
-            await prisma.programParticipant.deleteMany({ where: { programId: testProgramId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: testProgramId } });
             await prisma.program.delete({ where: { id: testProgramId } });
         }
 
@@ -149,7 +150,7 @@ describe('Program Lifecycle Integration Tests', () => {
     it('A Board Member adding a participant without a basis adds a place that waits for payment', async () => {
         mockGetSession.mockResolvedValue({ user: { id: boardAdminId, isBoardMember: true } });
 
-        await prisma.programParticipant.deleteMany({ where: { programId: testProgramId, personId: testParticipantId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: testProgramId, personId: testParticipantId } });
 
         const req = new Request(`http://localhost/api/programs/${testProgramId}/participants`, {
             method: 'POST',
@@ -165,7 +166,7 @@ describe('Program Lifecycle Integration Tests', () => {
         mockGetSession.mockResolvedValue({ user: { id: boardAdminId, isBoardMember: true } });
 
         // Clean previous runs
-        await prisma.programParticipant.deleteMany({ where: { programId: testProgramId, personId: testParticipantId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: testProgramId, personId: testParticipantId } });
 
         const req = new Request(`http://localhost/api/programs/${testProgramId}/participants`, {
             method: 'POST',
@@ -185,7 +186,7 @@ describe('Program Lifecycle Integration Tests', () => {
     it('Shopify Webhook should mark a PENDING participant as ACTIVE', async () => {
         // 1. Reset user to PENDING state manually to simulate self-enroll flow
         // First, recreate or ensure it exists from the previous test
-        await prisma.programParticipant.upsert({
+        await fixtureClient.programParticipant.upsert({
             where: { programId_personId: { programId: testProgramId, personId: testParticipantId } },
             update: { status: 'PENDING', pendingSince: new Date() },
             create: { programId: testProgramId, personId: testParticipantId, status: 'PENDING', pendingSince: new Date() }
@@ -237,7 +238,7 @@ describe('Program Lifecycle Integration Tests', () => {
         const eightDaysAgo = new Date();
         eightDaysAgo.setDate(eightDaysAgo.getDate() - 8);
 
-        await prisma.programParticipant.upsert({
+        await fixtureClient.programParticipant.upsert({
              where: { programId_personId: { programId: testProgramId, personId: testParticipantId } },
              update: { status: 'PENDING', pendingSince: eightDaysAgo, isPaymentPlanRequested: false },
              create: { programId: testProgramId, personId: testParticipantId, status: 'PENDING', pendingSince: eightDaysAgo, isPaymentPlanRequested: false }
@@ -266,7 +267,7 @@ describe('Program Lifecycle Integration Tests', () => {
         // 2. Flip the surviving row to isPaymentPlanRequested = true — the sweep
         // excludes requested rows entirely (scholarship applicants are the grace
         // flow's business, not the non-payment sweep's).
-        await prisma.programParticipant.update({
+        await fixtureClient.programParticipant.update({
             where: { programId_personId: { programId: testProgramId, personId: testParticipantId } },
             data: { isPaymentPlanRequested: true }
         });

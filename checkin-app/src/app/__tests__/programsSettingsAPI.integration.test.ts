@@ -9,6 +9,7 @@
 
 import { PATCH } from '@/app/api/programs/[id]/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { notifyNewProgramAnnounced } from '@/lib/notifications';
 import { logger } from '@/lib/logger';
@@ -47,7 +48,7 @@ describe('Program Settings API Integration Tests', () => {
         });
         const existingUserIds = existingUsers.map(u => u.id);
 
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { personId: { in: existingUserIds } }
         });
         await prisma.programVolunteer.deleteMany({
@@ -102,14 +103,14 @@ describe('Program Settings API Integration Tests', () => {
 
         // Participant cleanup mirrors the program sweep below — id-scoped alone
         // would FK-block deletion if an announce-case program ever enrolls anyone.
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { program: { name: { contains: 'Settings API Test' } } }
         });
         await prisma.event.deleteMany({
             where: { program: { name: { contains: 'Settings API Test' } } }
         });
         if (targetProgramId) {
-            await prisma.programParticipant.deleteMany({
+            await fixtureClient.programParticipant.deleteMany({
                 where: { programId: targetProgramId }
             });
             await prisma.event.deleteMany({
@@ -272,7 +273,7 @@ describe('Program Settings API Integration Tests', () => {
 
         it('should reject shrinking maxParticipants below current enrollment and not persist it', async () => {
              // Enroll 2 participants.
-             await prisma.programParticipant.createMany({
+             await fixtureClient.programParticipant.createMany({
                  data: [
                      { programId: targetProgramId, personId: commonId, status: 'ACTIVE' },
                      { programId: targetProgramId, personId: leadId, status: 'PENDING' },

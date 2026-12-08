@@ -8,6 +8,7 @@
  */
 import { DELETE, POST } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { orderEntitlesEnrollment, type EntitlementOrder } from '@/lib/finance/reconcile/program';
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
@@ -83,7 +84,7 @@ describe('enroll by hand', () => {
         });
     }
     async function claim(personId: number, held = false): Promise<void> {
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: {
                 programId, personId, status: 'PENDING', pendingSince: new Date(),
                 ...(held && { isPaymentPlanRequested: true, inventoryHeldAt: new Date() }),
@@ -114,7 +115,7 @@ describe('enroll by hand', () => {
     afterAll(async () => {
         await prisma.paymentException.deleteMany({ where: { programId } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: programId } });
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         const people = await prisma.person.findMany({ where: { email: { endsWith: `${TAG}@example.com` } }, select: { id: true, householdId: true } });
         await prisma.emergencyContact.deleteMany({ where: { householdId: { in: people.map((p) => p.householdId) } } });
@@ -237,7 +238,7 @@ describe('enroll by hand', () => {
         const oid = newOrderId();
         await activateProgramEnrollment({ programId, personIds: [a.id], shopifyOrderId: oid, lines: [{ ...LINE, quantity: 2, currentQuantity: 2 }] });
         // a is removed (the audit keeps the order) and enrolls again.
-        await prisma.programParticipant.delete({ where: { programId_personId: { programId, personId: a.id } } });
+        await fixtureClient.programParticipant.delete({ where: { programId_personId: { programId, personId: a.id } } });
         await prisma.auditLog.create({ data: { actorId: boardId, action: 'DELETE', tableName: 'ProgramParticipant', affectedEntityId: a.id, secondaryAffectedEntity: programId, oldData: { programId, personId: a.id, status: 'ACTIVE', shopifyOrderId: oid } } });
         await claim(a.id);
         orderLines.mockResolvedValue([{ ...LINE, quantity: 2, currentQuantity: 2 }]);

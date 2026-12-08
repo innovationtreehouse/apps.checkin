@@ -22,6 +22,7 @@ import { systemActor } from '@/lib/auditActor';
 import type { Prisma } from '@/generated/prisma/client';
 import type { TxClient } from '@/lib/db-client';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { Client } from 'pg';
 
 jest.mock('@/lib/shopify/stock', () => ({
@@ -71,7 +72,7 @@ let nextPerson = 0;
 
 async function child(status: 'PENDING' | 'ACTIVE', shopifyOrderId: string | null = null): Promise<number> {
     const p = await prisma.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } });
-    await prisma.programParticipant.create({ data: { programId, personId: p.id, status, pendingSince: status === 'PENDING' ? new Date() : null, shopifyOrderId } });
+    await fixtureClient.programParticipant.create({ data: { programId, personId: p.id, status, pendingSince: status === 'PENDING' ? new Date() : null, shopifyOrderId } });
     return p.id;
 }
 
@@ -94,7 +95,7 @@ afterAll(async () => {
     await prisma.refundRestock.deleteMany({ where: { refundId: { startsWith: `${TAG}-` } } });
     await prisma.refundRestockSettlement.deleteMany({ where: { refundId: { startsWith: `${TAG}-` } } });
     await prisma.testOrderStockReturn.deleteMany({ where: { orderLegacyId: { startsWith: `${TAG}-` } } });
-    await prisma.programParticipant.deleteMany({ where: { programId } });
+    await fixtureClient.programParticipant.deleteMany({ where: { programId } });
     await prisma.program.delete({ where: { id: programId } });
     await prisma.person.deleteMany({ where: { householdId } });
     await prisma.household.delete({ where: { id: householdId } });

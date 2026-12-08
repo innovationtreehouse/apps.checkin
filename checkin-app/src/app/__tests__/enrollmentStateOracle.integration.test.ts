@@ -21,6 +21,7 @@ import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
 import { deleteAndReleaseHold, withdrawParticipant } from '@/lib/program/capacity';
 import { POST as EnrollPost } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import * as shopify from '@/lib/shopify/stock';
 
 // Wrap only changeProgramStockWith (call-through) so one test can force a −1 that
@@ -69,7 +70,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
     });
 
     afterAll(async () => {
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         const ids = [selfId, boardId];
         const people = await prisma.person.findMany({ where: { id: { in: ids } }, select: { householdId: true } });
@@ -82,7 +83,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
     // Seed the FROM row directly (setup, not a transition-under-test).
     async function seed(fields: { req: boolean; held: boolean; den: boolean; status?: 'PENDING' | 'ACTIVE'; pendingSince?: Date }) {
         const now = new Date();
-        await prisma.programParticipant.upsert({
+        await fixtureClient.programParticipant.upsert({
             where: { programId_personId: { programId, personId: selfId } },
             update: {
                 status: fields.status ?? 'PENDING',
@@ -321,7 +322,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T14 re-enroll(paid): WITHDRAWN → PENDING_UNPAID reactivates the row and clears the last stint', async () => {
         await seed({ req: false, held: false, den: false, status: 'ACTIVE' });
-        await prisma.programParticipant.update({
+        await fixtureClient.programParticipant.update({
             where: { programId_personId: { programId, personId: selfId } },
             data: { shopifyOrderId: 'order-old-stint' },
         });
@@ -353,7 +354,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T15 re-enroll(comp): WITHDRAWN → ACTIVE reactivates the row and clears the last stint', async () => {
         await seed({ req: false, held: false, den: false, status: 'ACTIVE' });
-        await prisma.programParticipant.update({
+        await fixtureClient.programParticipant.update({
             where: { programId_personId: { programId, personId: selfId } },
             data: { shopifyOrderId: 'order-old-stint', wasOrgMemberAtApproval: true },
         });
@@ -374,7 +375,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
         // Reproduce ONLY activate's first updateMany (status→ACTIVE); crash before
         // the hold-release updateMany. The committed intermediate row holds a seat
         // while ACTIVE — the exact §7 two-step crash window.
-        await prisma.programParticipant.updateMany({
+        await fixtureClient.programParticipant.updateMany({
             where: { programId, personId: selfId, status: 'PENDING' },
             data: { status: 'ACTIVE', pendingSince: null, shopifyOrderId: 'order-crash' },
         });

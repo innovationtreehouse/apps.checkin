@@ -52,7 +52,7 @@ describe('membership year fill for paid rows', () => {
     let boundaryBefore: Date | null = null;
     // One membership per row: a membership holds only one in-flight application.
     const add = async (data: Omit<Prisma.OrgMembershipProcessUncheckedCreateInput, 'orgMembershipId'>) =>
-        prisma.orgMembershipProcess.create({ data: { orgMembershipId: await newMembership(), ...data } });
+        fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: await newMembership(), ...data } });
     const yearOf = async (id: number) =>
         (await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id } })).appliesToYear;
 
