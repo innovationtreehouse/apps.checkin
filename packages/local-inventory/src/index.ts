@@ -1,6 +1,7 @@
 // Public surface of the @checkin/local-inventory library: the domain, plus the
 // route factories and runtime seams below. Pages and nav are subpath exports.
 export * from "./lib/db";
+export { seedLocalInventory, type SeedStock } from "./seed";
 export * from "./lib/gtin";
 export * from "./lib/db/schema";
 
