@@ -31,7 +31,6 @@ const WRITES: Array<[string, string, unknown?]> = [
 
 type ReconRow = { id: number; payoutGid: string; status: string; kind: string | null; reason?: string | null };
 type ItemRow = { variantId: string; decision: string; budgetOwnerId: number | null; budgetOwnerName: string | null; quickBooksAccountId: string | null };
-type ExclusionRow = { id: number; qbTxnId: string; reason: string };
 
 const send = (s: Session | null, method: string, path: string, body?: unknown) =>
   api(s, path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -87,7 +86,7 @@ describe("income — route auth", () => {
 });
 
 describe("income — finance journey", () => {
-  it("runs reconciliation, maps an item, excludes a deposit and dismisses the seeded payout", async () => {
+  it("runs reconciliation, maps an item, refuses an exclusion without QuickBooks and dismisses the seeded payout", async () => {
     const f = await loginAs(FINANCE);
     const stamp = Date.now();
 
@@ -130,15 +129,12 @@ describe("income — finance journey", () => {
     expect((await send(f, "DELETE", `/api/income/items/${variant}/category`)).status).toBe(200);
     expect((await send(f, "DELETE", `/api/income/items/${variant}/category`)).status).toBe(404);
 
-    // Exclusions are permanent: a reason is required and an id is excluded once.
+    // An exclusion needs a reason. The seeded WAITING payout awaits a deposit, so excluding one
+    // must first read QuickBooks, which the flow stack lacks; the DB tier covers the exclusion itself.
     const qbTxnId = `flow-${stamp}`;
     expect((await send(f, "POST", "/api/income/qb-exclusions", { qbTxnId, reason: " " })).status).toBe(400);
-    const excluded = await send(f, "POST", "/api/income/qb-exclusions", { qbTxnId, reason: "Check deposit" });
-    expect(excluded.status).toBe(200);
-    expect(excluded.json).toMatchObject({ qbTxnId, reason: "Check deposit" });
-    expect((await send(f, "POST", "/api/income/qb-exclusions", { qbTxnId, reason: "again" })).status).toBe(409);
-    const exclusions = await api<ExclusionRow[]>(f, "/api/income/qb-exclusions");
-    expect(exclusions.json[0]).toMatchObject({ qbTxnId });
+    expect((await send(f, "POST", "/api/income/qb-exclusions", { qbTxnId, reason: "Check deposit" })).status).toBe(503);
+    expect((await api<unknown[]>(f, "/api/income/qb-exclusions")).json).toEqual([]);
 
     // Resolve: dismiss needs a reason, then the row leaves the queue for good.
     expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "nope" })).status).toBe(400);
