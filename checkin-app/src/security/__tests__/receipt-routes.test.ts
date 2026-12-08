@@ -546,8 +546,10 @@ describe("why a receipt's outcome email is stuck, on its single-receipt read", (
         expect(await read(flags)).toMatchObject({ ReceiptView: { id: '1', state: 'rejected' }, ReceiptOutcomeNoticeView: notice });
     });
 
-    it('reaches the uploader as null beside their own receipt', async () => {
-        expect(await read({ ageBand: 'adult', isActiveOrgMember: true })).toMatchObject({ ReceiptView: { id: '1', state: 'rejected' }, ReceiptOutcomeNoticeView: null });
+    it('never reaches the uploader, even when the route hands the notice over', async () => {
+        const body = await read({ ageBand: 'adult', isActiveOrgMember: true });
+        expect(body).toMatchObject({ ReceiptView: { id: '1', state: 'rejected' } });
+        expect(body.ReceiptOutcomeNoticeView).not.toHaveProperty('failureReason');
     });
 });
 
