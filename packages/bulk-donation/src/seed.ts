@@ -8,7 +8,8 @@ import { manualInKindService } from "./services/manualInKindService";
 // donors; account rules for three companies and none for a fourth, so its gifts hold; a donor
 // comment that directs a gift to a program; and a gift of goods given without a receipt.
 // The host passes the QuickBooks account ids, the bucket the comment names, the GTINs and the
-// acting person; the caller gates the environment. Idempotent: a seeded org is left alone.
+// acting person; the caller gates the environment. Each step skips what an earlier run wrote, so a
+// re-run finishes a partial seed. Ids differ from prisma/seed.ts so both can seed one org.
 
 export interface BulkDonationSeed {
     accounts: { individual: string; matching: string; volunteering: string };
@@ -25,9 +26,9 @@ const COMMENT = "For the robotics team";
 function flatExport(): string {
     const header = "Company Name,Corporate / Peer Campaign,Disbursement ID,Disbursement Date,Transaction ID,Donation Date,Donation Amount,Match Amount,Cause Support Fee,Merchant Fee,Check Fee,Donor First Name,Donor Last Name,Donor Comment";
     const rows = [
-        `Seed Software Inc,Giving Season,SEED-D1,${day(40)},seed-tx-1,${day(55)},100.00,100.00,0.00,2.50,0.00,Priya,Raman,`,
-        `Seed Software Inc,Giving Season,SEED-D1,${day(40)},seed-tx-2,${day(52)},25.00,25.00,0.00,0.75,0.00,Tomas,Varga,${COMMENT}`,
-        `Seed Retail Group,Match Month,SEED-D2,${day(40)},seed-tx-3,${day(50)},50.00,50.00,0.00,1.25,0.00,Grace,Mbeki,`,
+        `Seed Software Inc,Giving Season,DEV-D1,${day(40)},dev-tx-1,${day(55)},100.00,100.00,0.00,2.50,0.00,Priya,Raman,`,
+        `Seed Software Inc,Giving Season,DEV-D1,${day(40)},dev-tx-2,${day(52)},25.00,25.00,0.00,0.75,0.00,Tomas,Varga,${COMMENT}`,
+        `Seed Retail Group,Match Month,DEV-D2,${day(40)},dev-tx-3,${day(50)},50.00,50.00,0.00,1.25,0.00,Grace,Mbeki,`,
     ];
     return [header, ...rows].join("\n");
 }
@@ -49,15 +50,15 @@ function donationsReport(): string {
         `Period Ending,${day(10)}`,
         "Currency,USD",
         "Payment Method,EFT",
-        "Disbursement ID,SEED-D3",
+        "Disbursement ID,DEV-D3",
         "Note,Synthetic report for the dev seed.",
         '"#-------------------------------------------",',
         "",
         header,
-        gift("Seed Health Co", `${day(30)}T15:00:00Z`, "Lena", "Okoro", "", "", "seed-tx-4", "Donation", "User Donation", "200.00", "0.00"),
-        gift("Seed Health Co", `${day(30)}T15:00:00Z`, "Lena", "Okoro", "", "", "seed-tx-5", "Donation", "Match", "0.00", "200.00"),
-        gift("Seed Logistics", `${day(25)}T12:00:00Z`, "Arjun", "Mehta", "Volunteering", "", "seed-tx-6", "Volunteer", "Match", "150.00", "0.00"),
-        gift("Seed Health Co", `${day(20)}T09:00:00Z`, "Sofia", "Lindgren", "", COMMENT, "seed-tx-7", "Donation", "User Donation", "75.00", "0.00"),
+        gift("Seed Health Co", `${day(30)}T15:00:00Z`, "Lena", "Okoro", "", "", "dev-tx-4", "Donation", "User Donation", "200.00", "0.00"),
+        gift("Seed Health Co", `${day(30)}T15:00:00Z`, "Lena", "Okoro", "", "", "dev-tx-5", "Donation", "Match", "0.00", "200.00"),
+        gift("Seed Logistics", `${day(25)}T12:00:00Z`, "Arjun", "Mehta", "Volunteering", "", "dev-tx-6", "Volunteer", "Match", "150.00", "0.00"),
+        gift("Seed Health Co", `${day(20)}T09:00:00Z`, "Sofia", "Lindgren", "", COMMENT, "dev-tx-7", "Donation", "User Donation", "75.00", "0.00"),
         "Totals,,,,,,,,,,,,,,,,,,425.00,200.00,0.00,0.00",
         "Total Donations (Gross),625.00",
         "Check Fee,0.00",
@@ -67,26 +68,32 @@ function donationsReport(): string {
 }
 
 export async function seedBulkDonation(orgId: string, seed: BulkDonationSeed): Promise<void> {
-    if (await db.accountMap.findFirst({ where: { orgId, companyName: "Seed Software Inc" } })) return;
     const actor = { userId: seed.actor.id, username: seed.actor.name, correlationId: null };
     const { individual, matching, volunteering } = seed.accounts;
-    const rule = (companyName: string, donationAccountId: string, matchAccountId: string) =>
-        accountMapService.createAccountMap(orgId, { companyName, corporatePeerCampaign: "*", donationAccountId, matchAccountId }, actor);
+    const rule = async (companyName: string, donationAccountId: string, matchAccountId: string) => {
+        if (await db.accountMap.findFirst({ where: { orgId, companyName } })) return;
+        await accountMapService.createAccountMap(orgId, { companyName, corporatePeerCampaign: "*", donationAccountId, matchAccountId }, actor);
+    };
     await rule("Seed Software Inc", individual, matching);
     await rule("Seed Health Co", individual, matching);
     await rule("Seed Logistics", volunteering, volunteering);
 
-    await db.transactionCommentRule.create({ data: { orgId, comment: COMMENT, budgetOwnerId: seed.commentBucketId, createdByUserId: seed.actor.id } });
+    if (!(await db.transactionCommentRule.findFirst({ where: { orgId, comment: COMMENT } }))) {
+        await db.transactionCommentRule.create({ data: { orgId, comment: COMMENT, budgetOwnerId: seed.commentBucketId, createdByUserId: seed.actor.id } });
+    }
 
     for (const [name, text] of [["seed-benevity-export.csv", flatExport()], ["seed-donations-report.csv", donationsReport()]] as const) {
+        if (await db.uploadedFile.findFirst({ where: { orgId, originalFilename: name } })) continue;
         const buffer = Buffer.from(text);
         await uploadedFileService.processUpload(orgId, seed.actor.id, seed.actor.name, name, buffer, parseBenevityCsv(buffer), null);
     }
 
-    const gift = await manualInKindService.record(orgId, {
-        donor: { firstName: "Hannah", lastName: "Kowalczyk", companyName: "Seed Makerspace Supply" },
+    const donor = { firstName: "Hannah", lastName: "Kowalczyk", companyName: "Seed Makerspace Supply" };
+    const existing = await db.manualInKindDonation.findFirst({ where: { orgId, donorCompanyName: donor.companyName } });
+    const giftId = existing?.id ?? (await manualInKindService.record(orgId, {
+        donor,
         donationDate: day(14),
         lines: seed.goods,
-    }, { actorUserId: seed.actor.id, actorUsername: seed.actor.name });
-    await manualInKindService.loadInventory(orgId, gift.id);
+    }, { actorUserId: seed.actor.id, actorUsername: seed.actor.name })).id;
+    if (!existing?.inventoryLoadedAt) await manualInKindService.loadInventory(orgId, giftId);
 }
