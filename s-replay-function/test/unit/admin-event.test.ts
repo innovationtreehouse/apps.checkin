@@ -19,8 +19,16 @@ describe("AdminEventSchema", () => {
     expect(() => AdminEventSchema.parse({ mode: "replay", actor: "ops:jane" })).toThrow();
   });
 
-  it("rejects a non-ISO since", () => {
-    expect(() => AdminEventSchema.parse({ ...base, since: "yesterday" })).toThrow();
+  it("accepts since and to without seconds", () => {
+    expect(AdminEventSchema.parse({ ...base, since: "2026-12-07T10:30Z" }).since).toBe("2026-12-07T10:30Z");
+    expect(AdminEventSchema.parse({ ...base, mode: "reset-watermark", objectType: "PAYOUT", to: "2026-12-07T10:30Z" }).to).toBe(
+      "2026-12-07T10:30Z",
+    );
+  });
+
+  it("rejects a non-ISO since with its message", () => {
+    const result = AdminEventSchema.safeParse({ ...base, since: "yesterday" });
+    expect(result.error?.issues[0]?.message).toBe("since must be an ISO-8601 timestamp");
   });
 
   it("rejects an invalid objectType", () => {
