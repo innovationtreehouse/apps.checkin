@@ -12,7 +12,7 @@ import { systemActor } from "@/lib/auditActor";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { lockFacility } from "@/lib/facilityLock";
 import { duringNightlyRun } from "@/lib/attendance/nightlyClose";
-import { sendProblemsDigest } from "@/lib/problems";
+import { sendProblemsDigest, type TonightLine } from "@/lib/problems";
 import { sweepEmailOutbox } from "@/lib/emailOutbox";
 import { traceOnCommit } from "@/lib/specTrace";
 import { reportTo } from "@/lib/finishRun";
@@ -55,7 +55,7 @@ async function runReservationSteps(now: Date) {
 export const GET = withCron(() => duringNightlyRun(async () => {
     const runStartedAt = new Date();
     // Lines for tonight's Problems email: failed checkouts and abandoned keyholders.
-    const tonight: string[] = [];
+    const tonight: TonightLine[] = [];
     try {
         // A keyholder's recorded close whose sweep never ran departs people at
         // the keyholder's time, so it runs before this sweep stamps them at now.
@@ -137,7 +137,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
                     const detail = `visit ${visit.id}, person ${visit.personId}`;
                     reportTo("attendance")({ lane: "nightly-close", kind: kindOf(err), detail });
                     // It stays open until the next run departs it.
-                    tonight.push(`Nightly close could not check out ${detail}; it stays open until the next run`);
+                    tonight.push({ text: `Nightly close could not check out ${detail}; it stays open until the next run` });
                 }
             }
             // After every per-visit transaction commits: the checkout's own
@@ -147,7 +147,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
 
             // Every visit the sweep closed is a missed badge-out, recorded in the
             // SYSTEM_NOTIFY audit row. An abandoned keyholder means the facility may
-            // have been left open, so it also goes in tonight's Problems email, even
+            // have been left open, so it also goes in tonight's Problems email, copied to the Board, even
             // when its own checkout failed — but not when someone else departed the
             // visit before the sweep took the lock. The flag alone is not authority:
             // only those the shared keyholder filter keeps are named.
@@ -161,7 +161,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             abandonedKeyholders = keyholders.length;
             if (abandonedKeyholders > 0) {
                 const who = keyholders.map(v => `person ${v.personId} (visit ${v.id})`).join(', ');
-                tonight.push(`Nightly close found keyholders still checked in, so the facility may have been left open: ${who}`);
+                tonight.push({ text: `Nightly close found keyholders still checked in, so the facility may have been left open: ${who}`, board: true });
             }
             const keyholderNames = keyholders.map(nameOf).join(', ');
             const closedNames = forceClosed.map(nameOf).join(', ');

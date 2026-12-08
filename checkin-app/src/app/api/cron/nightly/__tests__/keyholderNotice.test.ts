@@ -80,7 +80,7 @@ it('names an ACTIVE household keyholder and not a REVOKED or DENIED one', async 
 it('puts the live abandoned keyholder in the Problems email by id, and still writes the audit row', async () => {
     const res = await run();
 
-    expect(tonight()).toEqual(['Nightly close found keyholders still checked in, so the facility may have been left open: person 1 (visit 11)']);
+    expect(tonight()).toEqual([{ text: 'Nightly close found keyholders still checked in, so the facility may have been left open: person 1 (visit 11)', board: true }]);
     expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
     expect(jest.mocked(prisma.auditLog.create).mock.calls[0][0].data.tableName).toBe('SYSTEM_NOTIFY');
     expect((await res.json()).facilityClose).toEqual({ checkedOutCount: 3, abandonedKeyholders: 1 });

@@ -86,7 +86,7 @@ describe('nightly cron failures', () => {
         expect(jest.mocked(processVisitCheckout).mock.calls.map(([visitId]) => visitId)).toEqual([7, 8]);
         expect((await res.json()).failed).toBe(1);
         expect(run.reports).toEqual([{ lane: 'attendance nightly-close', kind: 'bug', detail: 'visit 7, person 3' }]);
-        expect(jest.mocked(sendProblemsDigest).mock.calls.at(-1)?.[1]).toEqual([expect.stringContaining('visit 7, person 3')]);
+        expect(jest.mocked(sendProblemsDigest).mock.calls.at(-1)?.[1]).toEqual([{ text: expect.stringContaining('visit 7, person 3') }]);
         const [sentAt, , runStartedAt] = jest.mocked(sendProblemsDigest).mock.calls.at(-1) ?? [];
         expect(runStartedAt).toBeInstanceOf(Date);
         expect(Number(runStartedAt) <= Number(sentAt)).toBe(true);
