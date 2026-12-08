@@ -142,9 +142,11 @@ jobs:
           # *.md) → there's real app code to build and test. The kiosk signing
           # vector is the exception inside client/: both this repo's Python tests
           # AND the Node verifyKioskSignature test read it, so editing it alone
-          # must still run the Node tier.
+          # must still run the Node tier. The vendor assumptions register is read
+          # by a Node unit test, so editing it alone runs the Node tier too.
           if grep -qvE '(^client/|(^|/)docs/|\.md$)' <<<"$changed" \
-            || grep -qxF 'client/kiosk-signing-vector.test.json' <<<"$changed"; then
+            || grep -qxF 'client/kiosk-signing-vector.test.json' <<<"$changed" \
+            || grep -qxF 'docs/ops/vendor-assumptions.md' <<<"$changed"; then
             echo "App code changed — running full CI."
             echo "app=true" >> "$GITHUB_OUTPUT"
           else

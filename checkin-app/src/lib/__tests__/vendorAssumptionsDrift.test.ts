@@ -11,22 +11,23 @@ const LIVE_SUFFIX = /\.(shopify-live|shopify-checkout|qbo-live|gmail-live|worksp
 const ID = /^(SHOP|QBO|GMAIL|GWS)-\d{2}$/;
 const NON_FILE_CHECK = /^(unchecked|covered|manual): \S/;
 const PENDING_CHECK = /^pending: group-sync\b/;
-const FILE_CHECK = /^`[^`]+`(, `[^`]+`)*$/;
+const FILE_CHECK = /^`[^`/]+`(, `[^`/]+`)*$/;
 const TEST_TITLE = /\b(?:it|test)(?:\.(?:only|skip|fixme|fail))?\(\s*(["'`])(.*?)\1/g;
 const TITLE_ID = /^\[([A-Z]+-\d+)\] /;
 
 interface Row {
     id: string;
     check: string;
+    cellCount: number;
 }
 
 function registerRows(markdown: string): Row[] {
     return markdown
         .split('\n')
-        .filter((line) => /^\| [A-Z]+-\d+ \|/.test(line))
+        .filter((line) => /^\|\s*[A-Za-z]+-\d+\s*\|/.test(line))
         .map((line) => {
-            const cells = line.split('|').slice(1, -1).map((c) => c.trim());
-            return { id: cells[0], check: cells[cells.length - 1] };
+            const cells = line.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim());
+            return { id: cells[0], check: cells[cells.length - 1], cellCount: cells.length };
         });
 }
 
@@ -61,7 +62,8 @@ describe('vendor assumptions register drift', () => {
         expect(files.length).toBeGreaterThan(0);
     });
 
-    it('gives every row a well-formed, unique ID', () => {
+    it('gives every row a well-formed, unique ID and four cells', () => {
+        expect(rows.filter((r) => r.cellCount !== 4).map((r) => r.id)).toEqual([]);
         const ids = rows.map((r) => r.id);
         expect(ids.filter((id) => !ID.test(id))).toEqual([]);
         expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);

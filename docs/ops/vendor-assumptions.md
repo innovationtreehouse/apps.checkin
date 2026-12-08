@@ -22,6 +22,8 @@ Each vendor has one table. Each row has:
 | Relied on by | The file (and function) whose behaviour is wrong if the assumption fails. |
 | Check | The live check's file name, or one of `unchecked: <reason>`, `covered: <where>` (something else fails loudly when it breaks) or `manual: <cadence>`. A `GWS-nn` row may say `pending: group-sync` until the group-sync code merges. |
 
+A Check that names files gives their bare file names, not paths. A literal `|` inside a cell is written `\|`.
+
 A live check's test title starts with its ID in brackets, for example
 `it("[SHOP-03] adjust: … applies once", …)`. A test carries one ID; one ID may
 have several tests. A row whose check is planned but not built says
@@ -88,7 +90,7 @@ Shopify call.
 | QBO-09 | A query returns 100 rows unless `MAXRESULTS` says otherwise, and at most 1,000. | `packages/quickbooks/src/client.ts` `PAGE_SIZE`, id lookup | manual: `sandbox-checks.ts` checks the 100 default by hand; the 1,000 ceiling is unchecked |
 | QBO-10 | The writer's bodies are accepted for each writable entity: non-Check `Purchase`, `Bill`, `Deposit`, `Vendor`, and a balanced in-kind `JournalEntry`. | `packages/quickbooks/src/write.ts`, `findOrCreateInKindJournal` | unchecked: planned, one create of each per run |
 | QBO-11 | A vendor name a Customer already holds is refused, so `createVendor` adds " (Vendor)". | `packages/quickbooks/src/write.ts` `createVendor` | unchecked: planned, create a vendor named after the sandbox Customer `TEST-Vendorcheck Customer` |
-| QBO-12 | `FullyQualifiedName` finds a nested class or account as `Parent:Child`. | `classNamed`, `accountNamed` | unchecked: planned, look up a nested sample-company class |
+| QBO-12 | `FullyQualifiedName` finds a nested class or account as `Parent:Child`. | `packages/quickbooks/src/client.ts` `classNamed`, `accountNamed` | unchecked: planned, look up a nested sample-company class |
 | QBO-13 | Intuit allows 500 requests a minute and 10 a second per company, and answers over-limit with 429 and `Retry-After`. | `packages/quickbooks/src/pacer.ts` | unchecked: Intuit's docs; the owner ruled against provoking a 429 |
 | QBO-14 | The Builder tier allows 500,000 metered calls a month. | `packages/quickbooks/src/pacer.ts` (daily count log) | manual: quarterly, from Intuit's developer dashboard |
 | QBO-15 | Access tokens last about an hour; refresh tokens rotate and last about 100 days, and a weekly keepalive keeps an idle grant alive. | `qbo-refresher-function` | covered: the refresher's `invalid_grant` alarm, and every run's token fetch (a failure opens "could not run") |
