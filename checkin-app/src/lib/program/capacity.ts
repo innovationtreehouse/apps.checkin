@@ -27,6 +27,18 @@ export class ProgramCapacityError extends Error {
     }
 }
 
+/** Refusal texts for a new claim while the program is off sale; a Board override may seat past either. */
+export const ENROLLMENT_CLOSED = "Program enrollment is currently closed.";
+export const SALE_ENDED = "Sales for this program have ended.";
+
+/** Thrown by {@link lockProgramForClaim} when the locked row shows enrollment closed or the sale ended. */
+export class ProgramOffSaleError extends Error {
+    constructor(message: typeof ENROLLMENT_CLOSED | typeof SALE_ENDED) {
+        super(message);
+        this.name = "ProgramOffSaleError";
+    }
+}
+
 /** Refusal text for a new claim on a program that has ended. */
 export const PROGRAM_ENDED_NO_CLAIMS = "This program has ended, so it takes no new enrollments.";
 
@@ -38,17 +50,29 @@ export const PROGRAM_ENDED_NO_CLAIMS = "This program has ended, so it takes no n
  * before the lock is honoured and one waiting on it counts this claim. A count
  * outside the lock is a TOCTOU race under Read Committed; the `FOR UPDATE`
  * serializes claims and cap edits for the program until commit.
+ *
+ * With `onSaleOn`, the claim must also find enrollment open and the sale not
+ * ended on that day ({@link ProgramOffSaleError}). Callers that seat on a run
+ * still closed to the public, such as leader reservations, leave it out.
  */
 export async function lockProgramForClaim(
     tx: TxClient,
     programId: number,
     seats: number,
     enforceCapacity: boolean,
+    onSaleOn?: Date,
 ): Promise<void> {
     await tx.$queryRaw`SELECT id FROM "Program" WHERE id = ${programId} FOR UPDATE`;
-    const program = await tx.program.findUnique({ where: { id: programId }, select: { phase: true, maxParticipants: true } });
+    const program = await tx.program.findUnique({
+        where: { id: programId },
+        select: { phase: true, maxParticipants: true, enrollmentStatus: true, startAt: true, offSaleAt: true, saleEndedAt: true },
+    });
     if (!program) throw new ServiceError(404, "Program not found");
     if (program.phase === "FINISHED") throw new ServiceError(409, PROGRAM_ENDED_NO_CLAIMS);
+    if (onSaleOn) {
+        if (program.enrollmentStatus === "CLOSED") throw new ProgramOffSaleError(ENROLLMENT_CLOSED);
+        if (isSaleEnded(program, onSaleOn)) throw new ProgramOffSaleError(SALE_ENDED);
+    }
     if (!enforceCapacity || program.maxParticipants === null) return;
 
     const count = await tx.programParticipant.count({ where: { programId, ...ENROLLED_PARTICIPANT } });
