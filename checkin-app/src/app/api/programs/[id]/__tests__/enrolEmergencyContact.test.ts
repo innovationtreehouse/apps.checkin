@@ -301,7 +301,7 @@ describe("a household with an adult lead", () => {
 describe("a program that goes off sale while the claim is in flight", () => {
     beforeEach(() => db.emergencyContact.count.mockResolvedValue(1));
 
-    it.each([ENROLLMENT_CLOSED, SALE_ENDED])("refuses with the pre-check's response: %s", async (refusal) => {
+    it.each([ENROLLMENT_CLOSED, SALE_ENDED] as const)("refuses with the pre-check's response: %s", async (refusal) => {
         jest.mocked(lockProgramForClaim).mockRejectedValueOnce(new ProgramOffSaleError(refusal));
         const res = await enrol(post({ personId: CHILD }), params);
         expect(res.status).toBe(400);
