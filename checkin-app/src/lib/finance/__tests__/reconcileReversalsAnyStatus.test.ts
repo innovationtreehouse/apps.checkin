@@ -17,7 +17,7 @@ const ordersByLegacyIds = jest.fn();
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
-        orgMembershipProcess: { findMany: (args: { where: Record<string, unknown> }) => findProcesses(args) },
+        orgMembershipProcess: { findMany: (args: { where: Record<string, unknown> }) => findProcesses(args), findFirst: async () => ({ id: 1, status: "BLOCKED", paidAt: new Date() }) },
         programParticipant: { findMany: async () => [] },
         orgMembership: { findMany: async () => [{ id: 2, isVolunteerFamily: false }] },
         membershipYearVariant: { findMany: async () => [{ shopifyVariantId: "variant-membership", membershipYear: 2026 }] },
@@ -36,7 +36,7 @@ jest.mock("../reconcile/exceptions", () => ({ raisePaymentException: jest.fn(), 
 
 import { raisePaymentException, recordSettledPaymentException } from "../reconcile/exceptions";
 import { recordBlockedStoreRefund, recordDeniedStoreRefund } from "@/lib/membership/refund";
-import { reconcileReversals } from "../reconcile/reversals";
+import { raiseReversalByOrderId, reconcileReversals } from "../reconcile/reversals";
 
 function refunded(financialStatus: "REFUNDED" | "PARTIALLY_REFUNDED" = "REFUNDED"): MirrorOrder {
     return {
@@ -115,5 +115,13 @@ it("leaves a denied household's recorded full refund to the denied pass", async 
     await expect(reconcileReversals()).resolves.toBe(0);
     expect(recordDeniedStoreRefund).toHaveBeenCalledTimes(1);
     expect(recordSettledPaymentException).toHaveBeenCalledTimes(1);
+    expect(raisePaymentException).not.toHaveBeenCalled();
+});
+
+it("records a webhook's full refund on a BLOCKED application as expected, raising nothing", async () => {
+    jest.mocked(recordDeniedStoreRefund).mockResolvedValueOnce(false);
+    await expect(raiseReversalByOrderId("700", "REFUND")).resolves.toBe(true);
+    expect(recordBlockedStoreRefund).toHaveBeenCalledWith(1, "700");
+    expect(recordSettledPaymentException).toHaveBeenCalledWith("REFUND", expect.objectContaining({ processId: 1 }), expect.any(String));
     expect(raisePaymentException).not.toHaveBeenCalled();
 });

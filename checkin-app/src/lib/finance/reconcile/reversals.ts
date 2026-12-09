@@ -70,12 +70,12 @@ export async function raiseReversalByOrderId(
     await recordReversal(orderLegacyId, kind);
     let matched = false;
     const proc = await prisma.orgMembershipProcess.findFirst({ where: { shopifyOrderId: orderLegacyId }, select: { id: true, status: true, paidAt: true } });
-    if (proc && kind === "REFUND" && (await mirrorShowsFullRefund(orderLegacyId)) && (await recordDeniedStoreRefund(proc.id, orderLegacyId))) {
-        await recordSettledPaymentException("REFUND", { shopifyOrderId: orderLegacyId, processId: proc.id, reason: DENIED_REFUND_NOTE }, DENIED_REFUND_NOTE);
+    const settledNote = proc && kind === "REFUND" && (await mirrorShowsFullRefund(orderLegacyId)) ? await recordExpectedStoreRefund(proc.id, orderLegacyId) : null;
+    if (proc && settledNote) {
+        await recordSettledPaymentException("REFUND", { shopifyOrderId: orderLegacyId, processId: proc.id, reason: settledNote }, settledNote);
         matched = true;
     } else if (proc) {
-        // Paid and still waiting on its check: it must not activate, so the Board hears now.
-        const waiting = !!proc.paidAt && (proc.status === "PENDING_BG_CLEARANCE" || proc.status === "PENDING_BG_REVIEW");
+        const waiting = !!proc.paidAt && awaitsCheck(proc.status);
         await raisePaymentException(kind, { shopifyOrderId: orderLegacyId, processId: proc.id, reason: reversalReason(kind), ...(waiting ? { severity: "CRITICAL" as const } : {}) });
         matched = true;
     }
@@ -324,6 +324,13 @@ async function keepRefundedEnrollment(programId: number, personId: number, order
     }
     const active = await prisma.programParticipant.count({ where: { ...where, status: "ACTIVE" } });
     return active > 0 ? 1 : 0;
+}
+
+/** Records a full store refund the application expects (denied household, or BLOCKED); returns its settlement note, or null. */
+async function recordExpectedStoreRefund(processId: number, orderLegacyId: string): Promise<string | null> {
+    if (await recordDeniedStoreRefund(processId, orderLegacyId)) return DENIED_REFUND_NOTE;
+    if (await recordBlockedStoreRefund(processId, orderLegacyId)) return BLOCKED_REFUND_NOTE;
+    return null;
 }
 
 /**
