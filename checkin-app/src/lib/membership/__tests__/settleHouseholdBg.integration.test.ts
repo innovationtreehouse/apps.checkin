@@ -17,6 +17,7 @@ import { notifyBoardPaidReject, notifyBoardSettleStuck } from '@/lib/membership/
 import { recordUnreportedReversalOnProcess } from '@/lib/finance/reconcile/liveOrder';
 import { notRenewingTargetYear } from '@/lib/membership/notRenewing';
 import { computeRecipientSnapshot } from '@/lib/outreach/recipients';
+import { Client } from 'pg';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
@@ -77,6 +78,44 @@ async function closeAndReopen(id: number) {
 }
 
 const row = (id: number) => prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id } });
+
+/** Waits until another backend of this database is waiting on a row lock. */
+async function waitForBlocked(holder: Client) {
+    for (let i = 0; i < 200; i++) {
+        // Postgres caches pg_stat_activity for the transaction unless the snapshot is cleared.
+        await holder.query('SELECT pg_stat_clear_snapshot()');
+        const { rows } = await holder.query<{ blocked: number }>(
+            `SELECT count(*)::int AS blocked FROM pg_stat_activity
+             WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`,
+        );
+        if (rows[0].blocked >= 1) return;
+        await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error('Never saw a backend waiting on a lock.');
+}
+
+/**
+ * Holds `householdId`'s row on an outside connection and moves `actorId` into it,
+ * uncommitted, until `act` waits on the row: `act`'s first check passes, and only its
+ * re-check under the lock sees the move.
+ */
+async function joinWhileWaiting<T>(householdId: number, actorId: number, act: () => Promise<T>): Promise<T> {
+    const holder = new Client({ connectionString: process.env.DATABASE_URL });
+    await holder.connect();
+    let result!: Promise<T>;
+    try {
+        await holder.query('BEGIN');
+        await holder.query('SELECT id FROM "Household" WHERE id = $1 FOR UPDATE', [householdId]);
+        await holder.query('UPDATE "Person" SET "householdId" = $1 WHERE id = $2', [householdId, actorId]);
+        result = act();
+        result.catch(() => {});
+        await waitForBlocked(holder);
+        await holder.query('COMMIT');
+    } finally {
+        await holder.end();
+    }
+    return result;
+}
 
 async function wipe() {
     const households = await prisma.household.findMany({ where: { name: { startsWith: TAG } }, select: { id: true } });
@@ -463,6 +502,17 @@ describe('releaseDepartedRejection', () => {
         await expect(releaseDepartedRejection(d.id, sameNewHousehold.id, 'moved out')).rejects.toMatchObject({ code: 'same_household_applicant' });
         await expect(releaseDepartedRejection(d.id, d.otherId, 'moved out')).rejects.toMatchObject({ code: 'same_household_applicant' });
         expect(await prisma.auditLog.count({ where: { tableName: SELF_GRANT_REFUSAL_TABLE, actorId: { in: [d.leadId, sameNewHousehold.id, d.otherId] } } })).toBe(3);
+        expect((await row(d.id)).status).toBe('BLOCKED');
+    });
+
+    it.each([
+        ['the released household', (d: Awaited<ReturnType<typeof departed>>) => d.householdId],
+        ["the departed person's current household", (d: Awaited<ReturnType<typeof departed>>) => d.elsewhereId],
+    ])('is refused for an actor who joins %s while the release waits on its lock, with a refusal row', async (_label, joined) => {
+        const d = await departed();
+        await expect(joinWhileWaiting(joined(d), d.actorId, () => releaseDepartedRejection(d.id, d.actorId, 'moved out')))
+            .rejects.toMatchObject({ code: 'same_household_applicant' });
+        expect(await prisma.auditLog.count({ where: { tableName: SELF_GRANT_REFUSAL_TABLE, actorId: d.actorId } })).toBe(1);
         expect((await row(d.id)).status).toBe('BLOCKED');
     });
 

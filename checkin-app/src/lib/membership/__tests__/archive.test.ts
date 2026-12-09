@@ -43,6 +43,18 @@ jest.mock('@/lib/membership/external', () => ({
 const findUnique = jest.mocked(prisma.orgMembershipProcess.findUnique);
 jest.mocked(prisma.$transaction).mockImplementation(((cb: (t: typeof tx) => unknown) => cb(tx)) as unknown as typeof prisma.$transaction);
 
+/** The actor clears the bar on the read before the transaction, then has joined the household by the re-check under its lock. */
+function actorJoinsBeforeTheLock() {
+    jest.mocked(hasHouseholdConflict).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+}
+
+/** Whether a Household row was locked before the conflict check ran on the transaction client. */
+function householdLockedBeforeRecheck() {
+    const lock = tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.findIndex(([sql]) => String(sql).includes('"Household"'))];
+    const recheck = jest.mocked(hasHouseholdConflict).mock.calls.findIndex(([db]) => db === tx);
+    return lock !== undefined && recheck !== -1 && lock < jest.mocked(hasHouseholdConflict).mock.invocationCallOrder[recheck];
+}
+
 function row(over: Partial<OrgMembershipProcess>): OrgMembershipProcess {
     return { id: 1, kind: 'INITIAL', status: 'PENDING_PAYMENT', orgMembershipId: 9, subjectPersonId: null, paidAt: null, archivedFromStatus: null, ...over } as OrgMembershipProcess;
 }
@@ -131,6 +143,17 @@ describe('archiveApplication (Close application)', () => {
         expect(tx.auditLog.create).not.toHaveBeenCalled();
     });
 
+    it('refuses an actor who joined the household after the first check, under the household lock, writing nothing', async () => {
+        findUnique.mockResolvedValue(row({ status: 'INTAKE' }));
+        tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+        actorJoinsBeforeTheLock();
+        await expect(archiveApplication(1, 2)).rejects.toMatchObject({ code: 'same_household_applicant' });
+        expect(householdLockedBeforeRecheck()).toBe(true);
+        expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+        expect(settleAfterEvent).not.toHaveBeenCalled();
+    });
+
     it('loses to a concurrent close of the same application: succeeds as a no-op, no second audit row', async () => {
         findUnique.mockResolvedValue(row({ status: 'PENDING_PAYMENT' }));
         tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 0 });
@@ -215,6 +238,19 @@ describe('unarchiveApplication (Reopen)', () => {
         expect(tx.orgMembershipProcess.updateMany).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ status: 'BLOCKED', archivedFromStatus: null }),
         }));
+    });
+
+    it('refuses an actor who joined the household after the first check, under the household lock, writing nothing', async () => {
+        findUnique.mockResolvedValue(row({ status: 'ARCHIVED', archivedFromStatus: 'INTAKE' }));
+        tx.orgMembership.findUnique.mockResolvedValue({ status: 'NONE' });
+        tx.orgMembershipProcess.findFirst.mockResolvedValue(null);
+        tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+        actorJoinsBeforeTheLock();
+        await expect(unarchiveApplication(1, 2)).rejects.toMatchObject({ code: 'same_household_applicant' });
+        expect(householdLockedBeforeRecheck()).toBe(true);
+        expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+        expect(settleAfterEvent).not.toHaveBeenCalled();
     });
 
     it('a denied household reopens nothing', async () => {
