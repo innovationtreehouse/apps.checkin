@@ -10,7 +10,7 @@
 import { POST } from '@/app/api/scan/route';
 import prisma from '@/lib/prisma';
 import { authenticateRequest } from '@/lib/auth';
-import { executePendingCloses } from '@/lib/attendance/close';
+import { correctCloseTime, executePendingCloses } from '@/lib/attendance/close';
 import { getFullAttendance, invalidateAttendanceCache } from '@/lib/getFullAttendance';
 import type { Person, Visit } from '@/generated/prisma/client';
 
@@ -462,6 +462,51 @@ describe('close as one recorded event (real DB)', () => {
             const res = await scan({ participantId: k.id, clientEventId: `${TAG}-own-back`, scannedAt: back.toISOString(), replay: true, intent: 'IN', ...v7 });
             expect(await res.json()).toMatchObject({ type: 'checkin' });
             expect((await prisma.visit.findFirstOrThrow({ where: { personId: k.id, arrivedAt: back } })).departedAt).toBeNull();
+        });
+    });
+
+    describe('correcting a close to an earlier time', () => {
+        const MIN = 60_000;
+        // Recorded an hour ago (23:05); corrected to 70 minutes before that (21:55).
+        const recordedClose = () => prisma.facilityClose.create({
+            data: { closedAt: at(HOUR), closedById: k.id, via: 'KIOSK', executedAt: new Date() },
+        });
+        const correct = (close: { id: number; closedAt: Date; closedById: number | null }, newTime: Date) =>
+            prisma.$transaction(tx => correctCloseTime(tx, close, k.id, newTime));
+
+        it('pulls back a nightly departure stamped between the new and old times', async () => {
+            const close = await recordedClose();
+            const newTime = at(HOUR + 70 * MIN);
+            const mv = await open(m, at(3 * HOUR), { departedAt: at(HOUR + 5 * MIN), departedVia: 'AUTO_CLOSE' });
+
+            await correct(close, newTime);
+
+            expect(await reload(mv)).toMatchObject({ departedAt: newTime, departedVia: 'FACILITY_CLOSE', facilityCloseId: close.id });
+            const log = await prisma.auditLog.findFirstOrThrow({
+                where: { tableName: 'FacilityClose', affectedEntityId: close.id, secondaryAffectedEntity: mv.id },
+            });
+            expect(log.newData).toMatchObject({ via: 'WEB_CORRECTION', moved: true, departedVia: 'FACILITY_CLOSE' });
+        });
+
+        it('leaves a typed departure, and a visit that began after the new time', async () => {
+            const close = await recordedClose();
+            const newTime = at(HOUR + 70 * MIN);
+            const typed = await open(m, at(3 * HOUR), { departedAt: at(HOUR + 5 * MIN), departedVia: 'TYPED' });
+            const late = await open(k2, at(HOUR + 30 * MIN), { departedAt: at(HOUR), departedVia: 'FACILITY_CLOSE', facilityCloseId: close.id });
+
+            await correct(close, newTime);
+
+            expect(await reload(typed)).toMatchObject({ departedAt: typed.departedAt, departedVia: 'TYPED' });
+            expect(await reload(late)).toMatchObject({ departedAt: late.departedAt, departedVia: 'FACILITY_CLOSE' });
+        });
+
+        it('moves nobody when corrected to a later time', async () => {
+            const close = await recordedClose();
+            const mv = await open(m, at(3 * HOUR), { departedAt: at(HOUR - 5 * MIN), departedVia: 'AUTO_CLOSE' });
+
+            await correct(close, at(HOUR - 10 * MIN));
+
+            expect(await reload(mv)).toMatchObject({ departedAt: mv.departedAt, departedVia: 'AUTO_CLOSE', facilityCloseId: null });
         });
     });
 });
