@@ -9,7 +9,8 @@
  * audited update. The port drops rows whose role is unknown.
  */
 import { BOOKS_MAP_ROLES, QUICKBOOKS_LIST_STALE, UPDATE_NOW_HINT } from '@checkin/quickbooks';
-import { booksMap, listBooksMap, listQuickBooksAccounts, LOCAL_QUICKBOOKS_ACCOUNTS, misTypedRoleAccounts, setBooksMapAccount, setBooksMapClass } from '../booksMap';
+import { booksMap, listBooksMap, misTypedRoleAccounts, setBooksMapAccount, setBooksMapClass } from '../booksMap';
+import { listQuickBooksAccounts, LOCAL_QUICKBOOKS_ACCOUNTS } from '../quickBooksLists';
 import { updateBudgetOwner } from '../budgetOwners';
 import { getQuickBooks } from '@/lib/quickbooks/client';
 

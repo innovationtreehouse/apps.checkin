@@ -8,9 +8,10 @@
  * and on local reads the stand-in lists and leaves Shopify alone.
  */
 import { BOOKS_MAP_ROLES } from "@checkin/quickbooks";
-import { DevLinkError, linkDevExternalIds } from "@/lib/dev/link";
+import { linkDevExternalIds } from "@/lib/dev/link";
+import { DevLinkError } from "@/lib/dev/linkError";
 import { DEV_SEED_ROLE_ACCOUNTS, devSeedProgramHandle } from "@/lib/dev/linkNames";
-import { LOCAL_QUICKBOOKS_ACCOUNTS } from "@/lib/finance/booksMap";
+import { LOCAL_QUICKBOOKS_ACCOUNTS } from "@/lib/finance/quickBooksLists";
 import { LOCAL_QUICKBOOKS_CLASSES } from "@/lib/finance/budgetOwners";
 import type { AdminProduct } from "@/lib/shopify/products";
 
@@ -34,14 +35,14 @@ jest.mock("@/lib/config", () => ({
         resendApiKey: () => undefined,
     },
 }));
-jest.mock("@/lib/finance/quickBooksLists", () => ({ refreshQuickBooksLists: () => refresh() }));
+jest.mock("@/lib/finance/quickBooksLists", () => ({
+    ...jest.requireActual("@/lib/finance/quickBooksLists"),
+    refreshQuickBooksLists: () => refresh(),
+    listQuickBooksAccounts: () => accounts(),
+}));
 jest.mock("@/lib/finance/budgetOwners", () => ({
     ...jest.requireActual("@/lib/finance/budgetOwners"),
     listQuickBooksClasses: () => classes(),
-}));
-jest.mock("@/lib/finance/booksMap", () => ({
-    ...jest.requireActual("@/lib/finance/booksMap"),
-    listQuickBooksAccounts: () => accounts(),
 }));
 jest.mock("@/lib/shopify/client", () => ({ getAccessToken: async () => "token" }));
 jest.mock("@/lib/shopify/products", () => ({

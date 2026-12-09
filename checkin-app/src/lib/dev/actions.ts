@@ -5,7 +5,8 @@ import { fixtureClient, type FixtureClient } from "@/lib/dev/fixtureClient";
 import { assertDevActor } from "@/lib/dev/guard";
 import { truncateDevDatabases } from "@/lib/dev/reset";
 import { recordLedger, recentActivity, type LedgerEntry } from "@/lib/dev/ledger";
-import { DevLinkError, linkDevExternalIds } from "@/lib/dev/link";
+import { linkDevExternalIds } from "@/lib/dev/link";
+import { DevLinkError } from "@/lib/dev/linkError";
 import {
     seedBaseline,
     createFamily,
