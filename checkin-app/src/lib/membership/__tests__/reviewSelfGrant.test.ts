@@ -24,7 +24,7 @@ const db = prisma as unknown as {
 
 const anyState = { where: {} };
 
-const people: Record<number, number | null> = { 1: 10, 2: 10, 3: 20, 4: null }; // person id -> household id
+const people: Record<number, number | null> = { 1: 10, 2: 10, 3: 20, 4: null, 5: 30, 6: 40 }; // person id -> household id
 
 /** A tx double for one process: a PERSON_BG when `subjectPersonId` is set, else a household membership. */
 function fakeTx(process: { subjectPersonId: number | null; householdId: number }, householdStatus = "NONE") {
@@ -89,23 +89,28 @@ describe("clearBackgroundCheck self-grant guard", () => {
 
 describe("attest on a PERSON_BG", () => {
     /** Runs attest with reviewer `reviewerId` against a PERSON_BG whose subject is `subjectPersonId`. */
-    function attestAs(reviewerId: number, subjectPersonId: number, householdStatus = "NONE") {
+    function attestAs(
+        reviewerId: number,
+        subjectPersonId: number,
+        householdStatus = "NONE",
+        { movedTo = {}, attestations = [] }: { movedTo?: Record<number, number>; attestations?: { reviewerId: number; result: string; reviewer: { householdId: number } }[] } = {},
+    ) {
         db.person.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) =>
             where.id in people ? { id: where.id, householdId: people[where.id], isBackgroundCheckReviewer: true, isBoardMember: false } : null);
         db.orgMembershipProcess.findUnique.mockResolvedValue({ orgMembershipId: null, subjectPersonId, requestedForHouseholdId: null });
         const attestation = jest.fn();
         const tx = {
-            $queryRaw: jest.fn(async () => [{ status: householdStatus }]),
+            $queryRaw: jest.fn<Promise<{ status: string }[]>, [TemplateStringsArray, ...unknown[]]>(async () => [{ status: householdStatus }]),
             orgMembershipProcess: {
-                findUnique: async () => ({ id: 7, kind: "PERSON_BG", status: "PENDING_BG_REVIEW", bgConsentAt: new Date(), bgClearedAt: null, orgMembershipId: null, subjectPersonId, requestedForHouseholdId: null, attestations: [] }),
+                findUnique: async () => ({ id: 7, kind: "PERSON_BG", status: "PENDING_BG_REVIEW", bgConsentAt: new Date(), bgClearedAt: null, orgMembershipId: null, subjectPersonId, requestedForHouseholdId: null, attestations }),
                 update: jest.fn(),
             },
-            person: { findUnique: async ({ where }: { where: { id: number } }) => ({ householdId: people[where.id] ?? null }) },
+            person: { findUnique: async ({ where }: { where: { id: number } }) => ({ householdId: movedTo[where.id] ?? people[where.id] ?? null }) },
             backgroundCheckAttestation: { create: attestation },
             auditLog: { create: jest.fn() },
         };
         db.$transaction.mockImplementation((fn: (t: typeof tx) => unknown) => fn(tx));
-        return { result: attest(reviewerId, 7, { result: "APPROVE" }), attestation };
+        return { result: attest(reviewerId, 7, { result: "APPROVE" }), attestation, tx };
     }
 
     it.each([
@@ -129,5 +134,16 @@ describe("attest on a PERSON_BG", () => {
         const { result, attestation } = attestAs(1, 3, "DENIED");
         await expect(result).rejects.toMatchObject({ code: "wrong_phase", message: expect.stringMatching(/denied/) });
         expect(attestation).not.toHaveBeenCalled();
+    });
+
+    it("refuses a reviewer who moved into an earlier approver's household before the lock, saving nothing", async () => {
+        const earlierApprover = { reviewerId: 6, result: "APPROVE", reviewer: { householdId: 40 } };
+        const { result, attestation, tx } = attestAs(1, 5, "NONE", { movedTo: { 1: 40 }, attestations: [earlierApprover] });
+        await expect(result).rejects.toMatchObject({ code: "wrong_phase", message: expect.stringMatching(/household changed/) });
+        expect(attestation).not.toHaveBeenCalled();
+        const lockedHouseholds = tx.$queryRaw.mock.calls
+            .filter(([sql]) => sql.join("").includes('FROM "Household"'))
+            .map(([, id]) => id);
+        expect(lockedHouseholds).toContain(10);
     });
 });
