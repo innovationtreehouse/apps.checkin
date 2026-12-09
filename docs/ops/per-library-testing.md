@@ -118,6 +118,10 @@ related tests still runs them. Together they take a few seconds.
 A few tests that read only a fixture or a temporary file match too. That costs
 a little time and nothing else.
 
+A scanner is found only by those calls in the test file itself. Write a new
+scanner so the test file calls `readFileSync` or `readdirSync`, not a shared
+helper or the async `fs` API, or `test:affected` won't find it.
+
 Typical warm times: a library-package change about 8 s, a library-wiring change
 about 6 s, a shared-package change about 20 s. A fresh worktree adds about 6 s
 for `prisma generate` and about 13 s for a cold checkin tsc.
