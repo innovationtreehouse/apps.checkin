@@ -26,7 +26,7 @@ import { seedLibraries } from "@/lib/dev/seedLibraries";
  */
 
 export type ActionResult = { ok: true; summary: string };
-/** A reset whose link step failed: the databases are reseeded, the external ids are not. */
+/** A reset that could not reach QuickBooks or find what it names: the tester sees the message. */
 export type ResetResult = ActionResult | { ok: false; error: string };
 
 // ── Macros (additive scenario seeders) ─────────────────────────────────────
@@ -62,10 +62,11 @@ export async function resetDevInstance(): Promise<ResetResult> {
     } catch (e) {
         await recordLedger("reset", real, `failed: ${e instanceof Error ? e.message : String(e)}`);
         revalidatePath("/", "layout");
+        if (e instanceof DevLinkError) return { ok: false, error: e.message };
         throw e;
     }
 
-    // A link failure is returned, not thrown, because a production build hides a thrown server-action message.
+    // A DevLinkError is returned, not thrown, because a production build hides a thrown server-action message.
     let linked: string;
     try {
         linked = await linkDevExternalIds();

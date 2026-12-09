@@ -7,6 +7,7 @@ import { getOrg } from "@/lib/components/host";
 import { listQuickBooksAccounts } from "@/lib/finance/booksMap";
 import { refreshQuickBooksLists } from "@/lib/finance/quickBooksLists";
 import { config } from "@/lib/config";
+import { DevLinkError } from "@/lib/dev/link";
 
 // The library seeds, in dependency order, with the checkin ids and QuickBooks accounts each takes.
 // The caller gates the environment and binds the library runtimes.
@@ -22,7 +23,7 @@ const DONATION_ACCOUNTS = {
 // A reset has truncated the saved QuickBooks lists, so off local they are read again first.
 async function donationAccounts(): Promise<typeof DONATION_ACCOUNTS> {
     if (!config.quickBooksMockActive() && !(await refreshQuickBooksLists())) {
-        throw new Error("QuickBooks is not connected on this instance, so the library seeds cannot find the donation accounts.");
+        throw new DevLinkError("QuickBooks is not connected on this instance, so the library seeds cannot find the donation accounts.");
     }
     const accounts = (await listQuickBooksAccounts()).filter((a) => a.active);
     const missing: string[] = [];
@@ -32,7 +33,7 @@ async function donationAccounts(): Promise<typeof DONATION_ACCOUNTS> {
         return found?.id ?? "";
     };
     const ids = { individual: id(DONATION_ACCOUNTS.individual), matching: id(DONATION_ACCOUNTS.matching), volunteering: id(DONATION_ACCOUNTS.volunteering) };
-    if (missing.length) throw new Error(`The library seeds could not find QuickBooks account ${missing.join(", ")}. Run the dev sandbox setup script.`);
+    if (missing.length) throw new DevLinkError(`The library seeds could not find QuickBooks account ${missing.join(", ")}. Run the dev sandbox setup script.`);
     return ids;
 }
 
@@ -53,7 +54,6 @@ export async function seedLibraries(prisma: FixtureClient, { includeWaiting = fa
     const gtin = (name: string) => gtins.get(name)!;
     await seedLocalInventory(orgId, [
         { gtin13: gtin("Roborio v2"), quantity: 2, desired: 3, location: "Robotics cage" },
-        { gtin13: gtin("Power Distribution Hub"), quantity: 1, desired: 2, location: "Robotics cage" },
         { gtin13: gtin("Hex bolt 1/4-20 x 1in"), quantity: 120, desired: 200, location: "Fastener drawers" },
         { gtin13: gtin("Wood glue 16oz"), quantity: 3, desired: 4, location: "Woodshop shelf" },
         { gtin13: gtin("Safety glasses"), quantity: 18, desired: 20, location: "Woodshop shelf" },
