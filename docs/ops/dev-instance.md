@@ -193,7 +193,9 @@ and a reset that fails records its error there.
 Before anything is truncated, every connection must name the environment's own
 database (`<name>_dev` on dev; the local name on a local host), or the reset
 refuses. The library seeds run only when all four of their databases are
-configured.
+configured. Before writing any library, they refresh the saved QuickBooks lists
+off `local` and look up the donation accounts by name; a missing account fails
+the reset, naming it.
 
 On `local` the CLI seed (`prisma/seed.ts`) also runs the library seeds after
 the baseline, without the scenario and without the WAITING payout, whose

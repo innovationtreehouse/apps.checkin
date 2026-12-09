@@ -46,6 +46,8 @@ const programWriterKey = (key: string) => key.endsWith('|Program') && key.slice(
 /** Files that own status writes by design, or never run in prod. */
 const EXEMPT = new Set([
     'lib/dev/seed-helpers.ts', // dev seed macros
+    'lib/dev/seedScenario.ts', // dev seed scenario
+    'lib/dev/seedStates.ts', // dev seed states
 ]);
 
 const ALLOWLIST: Entry[] = [
