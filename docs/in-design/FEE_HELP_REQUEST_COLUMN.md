@@ -21,7 +21,7 @@ The database refuses every combination that means nothing. A place's ask is one 
 - **Families and finance:** one visible change. Refusing a request whose stock write failed now blocks a second request, as every other refusal already does. Every other screen, email, queue and count shows what it shows today; a request whose stock write failed still lands in the Board's holds queue, and a family refused without a held seat still gets the unpaid reminders.
 - **Storage:** `isPaymentPlanRequested` and `paymentPlanDeniedAt` on `ProgramParticipant` become one enum column, `feeHelpRequest`. `inventoryHeldAt` stays: it is live on `main` (see "The hold columns"). Two `CHECK` constraints make every meaningless shape unwritable; with the enum, exactly 8 named states remain storable: today's 7 and PENDING_DENIED, a refused place that never held a seat.
 - **Deliberately unchanged:** the membership side (`OrgMembershipProcess.isPaymentPlanRequested` is a different model), `scholarshipRequestKind`, the seven existing state names and every transition in `enrollmentState.ts` except the refusal of a hold-failed request, and the response field `isPaymentPlanRequested` that `/api/programs/mine` sends the family, so no security-boundary PR is needed.
-- **Cost:** four releases. The first two carry migrations; the third is code only; the fourth drops the two old columns. One gate needs a person: the nightly lifecycle report must show no I1–I3 enrollment violations in production before the second release merges.
+- **Cost:** four releases. The first two carry migrations; the third is code only; the fourth drops the two old columns. Two gates need a person: the nightly lifecycle report must show no I1–I3 enrollment violations in production before the second release merges, and refusals with no decision audit row must be counted before the fourth.
 
 ## The new shape
 
@@ -83,7 +83,7 @@ A `CHECK` in Postgres is checked per statement and can't be deferred. Every writ
 | Write | `where` gains | `data` gains |
 |---|---|---|
 | requestFlag | `feeHelpRequest: NONE` (replaces `req false, den null`) | `OPEN` |
-| takeHold | none | `OPEN` |
+| takeHold | `feeHelpRequest` in `NONE`, `OPEN` | `OPEN` |
 | requestWithoutHold | `feeHelpRequest: NONE` | `OPEN` |
 | retryWithoutHold, manualHold | `feeHelpRequest: OPEN` | none |
 | approveHeld, approveUnheld | `feeHelpRequest: OPEN` | `NONE` |
@@ -94,7 +94,7 @@ A `CHECK` in Postgres is checked per statement and can't be deferred. Every writ
 | reenrollPaid, reenrollComp, confirmPaid, confirmComp | none | `NONE` |
 | releaseWithdrawnHold | deleted; folded into withdraw | |
 
-`ENROLLMENT_GUARDS` admits PENDING_DENIED wherever it admits PENDING_UNPAID except `apply` and `holdFailed`: `activateUnheld`, `enrollByHandUnheld`, `withdraw`, and the removal transitions. `apply` and `holdFailed` match only `NONE` (and `apply` also HOLD_FAILED's `OPEN`), so a refused place can't re-request. The non-payment sweep's filter becomes PENDING_UNPAID or PENDING_DENIED.
+`ENROLLMENT_GUARDS` admits PENDING_DENIED wherever it admits PENDING_UNPAID except `apply` and `holdFailed`: `activateUnheld`, `enrollByHandUnheld`, `withdraw`, and the removal transitions. `apply` and `holdFailed` match only `NONE` (and `apply` also HOLD_FAILED's `OPEN`), so a refused place can't re-request. `takeHold` needs its own clause because the request path runs it after `requestFlag` in the same transaction (`requestPaymentPlanWithHold`, `lib/programs/enrollmentCommands.ts:27`). Today it matches any unheld PENDING row, which is safe only because every refused place is held. PENDING_DENIED is unheld, so without the clause a refusal that commits between the route's read and its write would be reopened as PENDING_HELD with a fresh -1. `OPEN` stays admitted so a hold-failed request can still take its hold. The non-payment sweep's filter becomes PENDING_UNPAID or PENDING_DENIED.
 
 ### What disappears
 
@@ -224,7 +224,7 @@ If review prefers a different tier for the new column than the flags it replaces
 
 | Release | Tests |
 |---|---|
-| 1 | `lib/lifecycle/__tests__/enrollmentGuards.integration.test.ts`: every write leaves `feeHelpRequest` as the table above says. New: withdrawal from a held place is one statement and returns +1 once; `denyUnheld` writes `DENIED`. `app/__tests__/enrollmentStateOracle.integration.test.ts`: the backfill maps every one of today's 32 shapes as the `CASE` says |
+| 1 | `lib/lifecycle/__tests__/enrollmentGuards.integration.test.ts`: every write leaves `feeHelpRequest` as the table above says. New: withdrawal from a held place is one statement and returns +1 once; `denyUnheld` writes `DENIED`; `takeHold` matches no PENDING_DENIED row. `app/__tests__/enrollmentStateOracle.integration.test.ts`: the backfill maps every one of today's 32 shapes as the `CASE` says |
 | 2 | `lib/programs/enrollmentState.test.ts`: `STATES`, `classify` over 24 shapes. New integration test: Postgres refuses each of the 16 illegal shapes by constraint name. `deniedRequest.test.ts` gains the hold-failed refusal: a second request answers 409. `cronPendingParticipants` warns a PENDING_DENIED place and still skips HELD_DENIED. Route and library tests that build fixtures or assert the flags: `programPaymentPlansAPI`, `scholarshipDecisionAudit`, `paymentPlanPastAPI`, `programsParticipantsAPI`, `programEnrollByHand`, `programOrderSeatCap`, `programsHouseholdEnrollment`, `programsIdAPI`, `webhookShopify`, `activateEnrollmentRedelivery`, `cronPendingParticipants`, `navTodoCountsAPI` (all `app/__tests__/*.integration.test.ts`), `__tests__/programLifecycle.integration.test.ts`, `request-payment-plan/__tests__/deniedRequest.test.ts` and `stockRaces.test.ts`, `lib/programs/__tests__/activateEnrollment.test.ts`, `lib/finance/__tests__/paymentPlanHistory.test.ts` (both audit shapes), `my-activities/programs/__tests__/page.test.tsx`. Security tests that list the fields: `hardship-tier-strip`, `program-participant-payment-method-strip`, `payment-plans-strip`, `finance-view-marks`, `my-activity-reads` |
 | 3 | `lifecycleReconcile.integration.test.ts` loses its enrollment cases; `noRawStatusWrites.test.ts` and `lifecycleStatusLiteralAllowlist.test.ts` drop the stranded-hold repair's entries; `lib/lifecycle/__tests__/stepMachine.test.ts` fixtures |
 | 4 | Remove the old fields from every fixture above |
