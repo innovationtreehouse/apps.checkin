@@ -12,8 +12,8 @@ legal states and its transition table:
   (paid and check cleared) makes it ACTIVE. Denying closes the household's
   unpaid applications in the same act; a paid one stays open until its refund
   is recorded, which closes it. The same act closes, unjudged, each waiting
-  check review of its people, or requested for it, that no reviewer has
-  rejected; a review carrying a rejection stays, since a check result follows
+  check review of its people, or requested for it and naming nobody yet,
+  that no reviewer has rejected; a review carrying a rejection stays, since a check result follows
   the person. DENIED's one exit is the board's restore to NONE, which reopens
   nothing and is refused while a refund is owed.
   Its four events (`converge`, `revoke`, `deny`, `restore`) are declared once

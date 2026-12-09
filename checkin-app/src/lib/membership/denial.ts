@@ -1,8 +1,9 @@
 /**
  * What a household's denial does beyond its status, inside the deny's transaction:
  *   - trusted-adult access is revoked at once, both directions;
- *   - its people's check reviews no reviewer has rejected close unjudged; a review
- *     with a rejection stays, since a check result follows the person;
+ *   - waiting check reviews of its people, or unnamed ones requested for it, that no
+ *     reviewer has rejected close unjudged; a review with a rejection stays, since a
+ *     check result follows the person;
  *   - program ties go to the board's payment-problems queue for removal by hand.
  *     Nothing in that group is removed here.
  *
@@ -46,8 +47,9 @@ export async function applyHouseholdDenial(tx: TxClient, householdId: number, ac
 }
 
 /**
- * Closes each waiting check review about a member, or requested for the household,
- * that carries no rejection, one audit row each. The deny already holds the
+ * Closes each waiting check review about a member, or requested for the household
+ * and naming nobody yet, that carries no rejection, one audit row each. A named
+ * review whose person lives elsewhere stays: that person's household still needs it. The deny already holds the
  * household's membership and household rows, which every path to these reviews
  * locks first, so the review rows lock here last.
  */
@@ -58,7 +60,7 @@ async function closeUnjudgedCheckReviews(tx: TxClient, householdId: number, memb
             status: "PENDING_BG_REVIEW",
             attestations: { none: { result: "REJECT" } },
             OR: [
-                { requestedForHouseholdId: householdId },
+                { requestedForHouseholdId: householdId, subjectPersonId: null },
                 ...(memberIds.length ? [{ subjectPersonId: { in: memberIds } }] : []),
             ],
         },

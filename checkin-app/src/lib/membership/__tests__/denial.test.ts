@@ -122,7 +122,7 @@ describe('applyHouseholdDenial — trusted adults', () => {
 });
 
 describe('applyHouseholdDenial — check reviews', () => {
-    it('asks for waiting, unrejected reviews of its members or requested for the household', async () => {
+    it('asks for waiting, unrejected reviews of its members, or requested for the household and naming nobody', async () => {
         const { tx, client } = fakeTx({ adults: [], reviews: [] });
         await applyHouseholdDenial(client, DENIED_HH, actor);
         expect(tx.orgMembershipProcess.findMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -130,7 +130,7 @@ describe('applyHouseholdDenial — check reviews', () => {
                 kind: 'PERSON_BG',
                 status: 'PENDING_BG_REVIEW',
                 attestations: { none: { result: 'REJECT' } },
-                OR: [{ requestedForHouseholdId: DENIED_HH }, { subjectPersonId: { in: [LEAD, CHILD] } }],
+                OR: [{ requestedForHouseholdId: DENIED_HH, subjectPersonId: null }, { subjectPersonId: { in: [LEAD, CHILD] } }],
             },
         }));
     });
