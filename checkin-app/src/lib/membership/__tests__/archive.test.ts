@@ -51,7 +51,7 @@ function actorJoinsBeforeTheLock() {
 /** Whether a Household row was locked before the conflict check ran on the transaction client. */
 function householdLockedBeforeRecheck() {
     const lock = tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.findIndex(([sql]) => String(sql).includes('"Household"'))];
-    const recheck = jest.mocked(hasHouseholdConflict).mock.calls.findIndex(([db]) => db === tx);
+    const recheck = jest.mocked(hasHouseholdConflict).mock.calls.findIndex(([db]) => (db as unknown) === tx);
     return lock !== undefined && recheck !== -1 && lock < jest.mocked(hasHouseholdConflict).mock.invocationCallOrder[recheck];
 }
 
