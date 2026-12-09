@@ -5,6 +5,7 @@ import type { TxClient } from "@/lib/db-client";
 import { OPEN_VISIT_REFUSAL, parseVisitTime, departureAfterArrival, withinMaxDuration, isUnchangedTime } from "@/lib/visitTimes";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { correctCloseTime } from "@/lib/attendance/close";
+import { lockFacility } from "@/lib/facilityLock";
 import { editSignificance, deleteSignificance } from "@/lib/visit/significance";
 import { visitSubject } from "@/lib/visit/scope";
 import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
@@ -121,6 +122,15 @@ export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]'
         if (overlaps.openSince) return { openSince: overlaps.openSince };
         // Scored from the in-lock row, so a write that raced the pre-check can't skew the flag.
         const significance = editSignificance(live, { arrivedAt: nextArrived, departedAt: nextDeparted }, { byProxy });
+        const close = departureEdited
+            ? await tx.facilityClose.findFirst({
+                where: { closerVisitId: visitId, closedById: userId },
+                select: { id: true, closedAt: true, closedById: true },
+            })
+            : null;
+        // A close correction locks other visits under the facility lock, so it
+        // takes that lock before writing any visit row.
+        if (close) await lockFacility(tx);
         // A corrected time becomes a typed clock: an edited arrival stamps
         // arrivedVia TYPED, an edited departure stamps departedVia TYPED.
         // Significance already read the pre-edit source above, so restamping
@@ -135,13 +145,7 @@ export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]'
             },
         });
         // The closer correcting their own departure corrects the close they made.
-        if (departureEdited) {
-            const close = await tx.facilityClose.findFirst({
-                where: { closerVisitId: visitId, closedById: userId },
-                select: { id: true, closedAt: true, closedById: true },
-            });
-            if (close) await correctCloseTime(tx, close, userId, nextDeparted!);
-        }
+        if (close) await correctCloseTime(tx, close, userId, nextDeparted!);
         await tx.auditLog.create({
             data: {
                 actorId: userId,
