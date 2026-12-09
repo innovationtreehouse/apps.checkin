@@ -407,7 +407,7 @@ export async function reconcileReversals(): Promise<number> {
         ...procs.map((p) => p.shopifyOrderId!),
         ...enrolls.map((e) => e.shopifyOrderId!),
     ];
-    if (orderIds.length === 0) return 0;
+    if (orderIds.length === 0) return denied.raised;
 
     const orders = await mirror.ordersByLegacyIds([...new Set(orderIds)]);
     const byLegacy = new Map(orders.map((o) => [o.legacyId ?? "", o]));
