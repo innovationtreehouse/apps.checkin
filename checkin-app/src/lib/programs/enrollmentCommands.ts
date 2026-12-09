@@ -91,8 +91,9 @@ export async function approvePaymentPlan(tx: TxClient, key: EnrollmentKey, actor
 
 /**
  * Deny a pending payment-plan request. A held seat stays held and the denial is
- * stamped; a request whose hold failed returns to an ordinary unpaid claim, and
- * only the audit row keeps the denial. False when no request was pending.
+ * stamped; a request whose hold failed keeps the refusal in feeHelpRequest and
+ * the audit row, while its old flags read as an ordinary unpaid claim. False when
+ * no request was pending.
  */
 export async function denyPaymentPlan(tx: TxClient, key: EnrollmentKey, actorId: number, deniedAt: Date): Promise<boolean> {
     const held = await tx.programParticipant.updateMany({
@@ -208,23 +209,22 @@ async function clearFutureRsvps(tx: TxClient, programId: number, personId: numbe
 }
 
 /**
- * Withdraw a place matching `only`, clear its future RSVPs, then clear a hold it
- * still carries. The status write is the atomicity boundary: exactly one concurrent
- * caller wins, and the rest get null. `heldReleased` is 1 when the withdrawal
- * cleared a hold.
+ * Withdraw a place matching `only`, clearing its hold in the same statement, then
+ * clear its future RSVPs. The row lock keeps a concurrent request from taking a
+ * hold between the read and the write; exactly one concurrent caller wins, and the
+ * rest get null. `heldReleased` is 1 when the withdrawal cleared a hold.
  */
 export async function withdrawEnrollment(tx: TxClient, key: EnrollmentKey, only: Where, endedAt: Date): Promise<{ heldReleased: number } | null> {
+    const locked = await tx.$queryRaw<{ inventoryHeldAt: Date | null }[]>`
+        SELECT "inventoryHeldAt" FROM "ProgramParticipant"
+        WHERE "programId" = ${key.programId} AND "personId" = ${key.personId} FOR UPDATE`;
     const { count: won } = await tx.programParticipant.updateMany({
         where: { ...key, AND: [ENROLLMENT_WRITES.withdraw.where, only] },
         data: { ...ENROLLMENT_WRITES.withdraw.data(), endedAt },
     });
     if (won === 0) return null;
     await clearFutureRsvps(tx, key.programId, key.personId);
-    const { count: heldReleased } = await tx.programParticipant.updateMany({
-        where: { ...key, ...ENROLLMENT_WRITES.releaseWithdrawnHold.where },
-        data: ENROLLMENT_WRITES.releaseWithdrawnHold.data(),
-    });
-    return { heldReleased };
+    return { heldReleased: locked[0]?.inventoryHeldAt ? 1 : 0 };
 }
 
 /** Delete a place matching `only`, then its future RSVPs. A missing or non-matching row throws P2025. */
