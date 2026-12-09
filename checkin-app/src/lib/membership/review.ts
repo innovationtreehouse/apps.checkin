@@ -252,7 +252,7 @@ export async function attest(reviewerId: number, processId: number, input: Attes
 
     type AttestOutcome = { status: OrgMembershipProcessStatus; approvals?: number; reopened?: true; rejected?: true; clearance?: ClearanceOutcome; households: number[] };
     const decide = async (tx: TxClient): Promise<AttestOutcome> => {
-        await lockReview(tx, lockedHouseholds, [lockedSubject], processId);
+        await lockReview(tx, lockedHouseholds, [lockedSubject], processId, [reviewer.householdId]);
 
         const process = await tx.orgMembershipProcess.findUnique({
             where: { id: processId },
@@ -275,7 +275,8 @@ export async function attest(reviewerId: number, processId: number, input: Attes
         await throwIfMoved(tx, target, lockedSubject, lockedHouseholds);
         if (naming) await throwIfOwnReview(tx, reviewerId, target, { attestation: input.result });
         if (process.attestations.some((a) => a.reviewerId === reviewerId)) throw new ReviewError("already_attested", "You have already reviewed this background check.");
-        if (process.attestations.some((a) => sharesHousehold(reviewer.householdId, a.reviewer.householdId))) throw new ReviewError("same_household_reviewer", "Another reviewer from your household has already reviewed this background check.");
+        const reviewerHouseholdId = await lockedReviewerHousehold(tx, reviewerId, reviewer.householdId);
+        if (process.attestations.some((a) => sharesHousehold(reviewerHouseholdId, a.reviewer.householdId))) throw new ReviewError("same_household_reviewer", "Another reviewer from your household has already reviewed this background check.");
 
         if (naming) await nameSubject(tx, reviewerId, processId, subjectPersonId);
         if (input.isMarkedVolunteerFamily) await markVolunteerFamily(tx, reviewerId, process.requestedForHouseholdId, processId, subjectPersonId);
@@ -910,11 +911,25 @@ async function reopenPeople(tx: DbClient, processId: number, subjectPersonId: nu
 }
 
 /** Locks the rows a review act reads, in the order lib/lockOrder.ts states. */
-async function lockReview(tx: TxClient, households: number[], people: (number | null)[], processId: number) {
+async function lockReview(tx: TxClient, households: number[], people: (number | null)[], processId: number, otherHouseholds: (number | null)[] = []) {
     await lockAndFindDeniedHousehold(tx, households);
-    await lockHouseholdRows(tx, households);
+    await lockHouseholdRows(tx, [...households, ...otherHouseholds.filter((id): id is number => id !== null)]);
     await lockPersonRows(tx, people);
     await lockProcessRows(tx, [processId]);
+}
+
+/**
+ * The acting reviewer's household as it stands under lockReview's lock on it, for the
+ * same-household reviewer bar. A household move locks the household it leaves, so
+ * while attest() holds that lock the reviewer cannot move; a move that committed
+ * before the lock is refused here rather than judged on the household they left.
+ */
+async function lockedReviewerHousehold(tx: TxClient, reviewerId: number, lockedHouseholdId: number | null): Promise<number | null> {
+    const now = await tx.person.findUnique({ where: { id: reviewerId }, select: { householdId: true } });
+    if ((now?.householdId ?? null) !== lockedHouseholdId) {
+        throw new ReviewError("wrong_phase", "Your household changed while you were reviewing. Reload and try again.");
+    }
+    return lockedHouseholdId;
 }
 
 /** The locks were chosen before they were taken; refuse if the review's person or households have changed since. */
