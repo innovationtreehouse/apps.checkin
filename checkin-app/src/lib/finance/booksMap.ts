@@ -1,12 +1,10 @@
 import prisma from "@/lib/prisma";
 import { badRequest, ApiResponseError } from "@/security/handler";
 import { personActor } from "@/lib/auditActor";
-import { config } from "@/lib/config";
-import { savedQuickBooksAccounts } from "@/lib/finance/quickBooksLists";
+import { listQuickBooksAccounts } from "@/lib/finance/quickBooksLists";
 import { updateBudgetOwner } from "@/lib/finance/budgetOwners";
 import { BOOKS_MAP_ROLE_ACCOUNT_TYPES, BOOKS_MAP_ROLES, QUICKBOOKS_LIST_STALE, isBooksMapRole, staleListRefusal, isQuickBooksId, type BooksMap, type BooksMapRole, type QboAccount } from "@checkin/quickbooks";
 import { BOOKS_MAP_ROLE_LABELS } from "@/lib/finance/booksMapLabels";
-import { DEV_SEED_ACCOUNTS } from "@/lib/dev/linkNames";
 
 // The books map (docs/ops/quickbooks-go-live.md): bucket -> QuickBooks Class,
 // stored on BudgetOwner, and named role -> QuickBooks account, stored in
@@ -79,19 +77,6 @@ export async function setBooksMapAccount(actorId: number, role: string, body: Re
         });
         return { role, quickBooksAccountId };
     });
-}
-
-// Stand-in accounts for CHECKIN_ENV=local: the dev seed's names, with digit ids as the role form
-// requires, and one inactive account so the inactive path can be tried locally.
-export const LOCAL_QUICKBOOKS_ACCOUNTS = [
-    ...DEV_SEED_ACCOUNTS.map((a, i) => ({ id: String(8001 + i), ...a, active: true })),
-    { id: "8900", name: "Old savings", accountType: "Bank", active: false },
-];
-
-/** Every account in the app's QuickBooks list by its full name, inactive ones flagged, for the role picker and every account check. */
-export async function listQuickBooksAccounts() {
-    if (config.quickBooksMockActive()) return LOCAL_QUICKBOOKS_ACCOUNTS.map((a) => ({ ...a }));
-    return savedQuickBooksAccounts();
 }
 
 const either = new Intl.ListFormat("en", { type: "disjunction" });
