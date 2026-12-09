@@ -933,7 +933,7 @@ async function lockedReviewerHousehold(tx: TxClient, reviewerId: number, lockedH
 }
 
 /** The locks were chosen before they were taken; refuse if the review's person or households have changed since. */
-async function throwIfMoved(tx: TxClient, fresh: ReviewTarget, lockedSubject: number | null, lockedHouseholds: number[]) {
+export async function throwIfMoved(tx: TxClient, fresh: ReviewTarget, lockedSubject: number | null, lockedHouseholds: number[]) {
     if (fresh.subjectPersonId !== lockedSubject) throw movedOn();
     const now = await reviewHouseholds(tx, fresh);
     if (now.length !== lockedHouseholds.length || now.some((id) => !lockedHouseholds.includes(id))) throw movedOn();

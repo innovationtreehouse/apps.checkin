@@ -8,13 +8,14 @@ import type { TxClient } from '@/lib/db-client';
 import type { OrgMembershipProcess } from '@/generated/prisma/client';
 import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
 import { pickUpMissedSignature } from '@/lib/membership/external';
-import { reviewHouseholds } from '@/lib/membership/review';
+import { reviewHouseholds, throwIfMoved } from '@/lib/membership/review';
 import { hasHouseholdConflict } from '@/lib/conflictOfInterest';
 
 const tx = {
     $queryRaw: jest.fn(),
     boardSettings: { findUnique: jest.fn() },
     orgMembership: { findUnique: jest.fn() },
+    person: { findUnique: jest.fn() },
     orgMembershipProcess: { findFirst: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn() },
     auditLog: { create: jest.fn(), findFirst: jest.fn() },
 };
@@ -30,6 +31,7 @@ jest.mock('@/lib/membership/review', () => ({
     ...jest.requireActual('@/lib/membership/review'),
     applicantHousehold: jest.fn().mockResolvedValue(5),
     reviewHouseholds: jest.fn().mockResolvedValue([5]),
+    throwIfMoved: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
@@ -53,6 +55,14 @@ function householdLockedBeforeRecheck() {
     const lock = tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.findIndex(([sql]) => String(sql).includes('"Household"'))];
     const recheck = jest.mocked(hasHouseholdConflict).mock.calls.findIndex(([db]) => (db as unknown) === tx);
     return lock !== undefined && recheck !== -1 && lock < jest.mocked(hasHouseholdConflict).mock.invocationCallOrder[recheck];
+}
+
+/** A check review whose subject (3) was in household 5 when read, and is in household 8 under the lock. */
+const movedReview = { kind: 'PERSON_BG', orgMembershipId: null, subjectPersonId: 3, requestedForHouseholdId: 7 } as const;
+function subjectMovesBeforeTheLock() {
+    jest.mocked(reviewHouseholds).mockResolvedValue([5, 7]);
+    jest.mocked(throwIfMoved).mockImplementationOnce(jest.requireActual('@/lib/membership/review').throwIfMoved);
+    tx.person.findUnique.mockResolvedValue({ householdId: 8 });
 }
 
 function row(over: Partial<OrgMembershipProcess>): OrgMembershipProcess {
@@ -188,6 +198,16 @@ describe('archiveApplication (Close application)', () => {
             expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
             expect(settleAfterEvent).not.toHaveBeenCalled();
         });
+
+        it('refuses a review whose subject moved household before the lock, writing nothing', async () => {
+            findUnique.mockResolvedValue(row({ ...movedReview, status: 'PENDING_BG_REVIEW' }));
+            subjectMovesBeforeTheLock();
+            await expect(archiveApplication(1, 2)).rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringContaining('changed while it was being reviewed') });
+            expect(tx.person.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 3 } }));
+            expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+            expect(tx.auditLog.create).not.toHaveBeenCalled();
+            expect(settleAfterEvent).not.toHaveBeenCalled();
+        });
     });
 });
 
@@ -248,6 +268,21 @@ describe('unarchiveApplication (Reopen)', () => {
         actorJoinsBeforeTheLock();
         await expect(unarchiveApplication(1, 2)).rejects.toMatchObject({ code: 'same_household_applicant' });
         expect(householdLockedBeforeRecheck()).toBe(true);
+        expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+        expect(settleAfterEvent).not.toHaveBeenCalled();
+    });
+
+    it('refuses a review whose subject moved household before the lock, writing nothing', async () => {
+        findUnique.mockResolvedValue(row({ ...movedReview, status: 'ARCHIVED', archivedFromStatus: 'PENDING_BG_REVIEW' }));
+        tx.orgMembershipProcess.findFirst.mockResolvedValue(null);
+        tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+        subjectMovesBeforeTheLock();
+        try {
+            await expect(unarchiveApplication(1, 2)).rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringContaining('changed while it was being reviewed') });
+        } finally {
+            jest.mocked(reviewHouseholds).mockResolvedValue([5]);
+        }
         expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
         expect(tx.auditLog.create).not.toHaveBeenCalled();
         expect(settleAfterEvent).not.toHaveBeenCalled();
