@@ -121,6 +121,8 @@ const ALLOWLIST: Record<string, string> = {
     // ── invariant-driven reconciler ──
     'lib/lifecycleDrift.ts':
         'I1 heal query: where status=ACTIVE,inventoryHeldAt not null — the off-diagram violation set itself (has no StateSet; it is precisely what validate() rejects).',
+    'lib/programs/enrollmentCommands.ts':
+        'I1 heal write (releaseStrandedHold): CAS where status=ACTIVE,inventoryHeldAt not null — the same off-diagram set as the heal query, which no ENROLLMENT_WRITES entry admits.',
 
     // ── multi-status read / query filters (not on a StateSet.where) ──
     'lib/nav/todoCounts.ts':

@@ -2,7 +2,8 @@ import prisma from "@/lib/prisma";
 import type { DbClient } from "@/lib/db-client";
 import { logger } from "@/lib/logger";
 import { changeProgramStockWith } from "@/lib/shopify/stock";
-import { ENROLLMENT_WRITES, fromWhere } from "@/lib/programs/enrollmentState";
+import { fromWhere } from "@/lib/programs/enrollmentState";
+import { activateOnPayment } from "@/lib/programs/enrollmentCommands";
 import { saleStockDelta } from "@/lib/programs/saleState";
 import { isOrderReversed, raisePaymentException, recordReversal } from "@/lib/finance/reconcile/exceptions";
 import { takeBackRestockedSeats } from "@/lib/finance/reconcile/reversals";
@@ -160,16 +161,8 @@ export async function activateProgramEnrollment(input: ActivateEnrollmentInput):
             // Guarded PENDING → ACTIVE: status flip and hold release in one write (invariant I1),
             // idempotent for a redelivery (the row is already ACTIVE → 0 rows). Whether a hold
             // was released is read off which guarded write matched, never off a pre-read.
-            const paid = { pendingSince: null, shopifyOrderId };
-            const released = (await tx.programParticipant.updateMany({
-                where: { programId, personId, ...ENROLLMENT_WRITES.activateHeld.where },
-                data: { ...ENROLLMENT_WRITES.activateHeld.data(), ...paid },
-            })).count;
-            const unheld = released ? 0 : (await tx.programParticipant.updateMany({
-                where: { programId, personId, ...ENROLLMENT_WRITES.activateUnheld.where },
-                data: { ...ENROLLMENT_WRITES.activateUnheld.data(), ...paid },
-            })).count;
-            if (!released && !unheld) {
+            const { activated, released } = await activateOnPayment(tx, { programId, personId }, shopifyOrderId);
+            if (!activated) {
                 logger.warn(`[enroll] Participant ${personId} not pending in program ${programId} — ignoring payment.`);
                 continue;
             }

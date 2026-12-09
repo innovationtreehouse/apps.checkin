@@ -19,7 +19,7 @@ import {
     validate as validateEnrollment,
 } from "@/lib/programs/enrollmentState";
 import { validate as validateMembership } from "@/lib/membership/lifecycle";
-import { recordAudit, systemActor } from "@/lib/auditActor";
+import { releaseStrandedHold } from "@/lib/programs/enrollmentCommands";
 import { changeProgramStockWith } from "@/lib/shopify/stock";
 import { isSaleEnded } from "@/lib/programs/saleState";
 import { orgToday } from "@/lib/appSettings";
@@ -153,29 +153,8 @@ async function healEnrollmentI1(): Promise<{ healed: number; failed: number }> {
                 { id: row.programId, shopifyVariantId: row.program.shopifyVariantId },
                 "reconcile-heal",
                 async (tx) => {
-                    const { count } = await tx.programParticipant.updateMany({
-                        where: {
-                            programId: row.programId,
-                            personId: row.personId,
-                            status: "ACTIVE",
-                            inventoryHeldAt: { not: null },
-                        },
-                        data: { inventoryHeldAt: null },
-                    });
-                    if (count !== 1) return { result: false, delta: 0 };
-                    await recordAudit(tx, systemActor("cron:lifecycle-reconcile"), {
-                        action: "EDIT",
-                        tableName: "ProgramParticipant",
-                        affectedEntityId: row.personId,
-                        secondaryAffectedEntity: row.programId,
-                        oldData: {
-                            status: "ACTIVE",
-                            inventoryHeldAt: row.inventoryHeldAt?.toISOString() ?? null,
-                            reason: "lifecycle-reconcile: enrollment I1 (stranded hold on ACTIVE)",
-                        },
-                        newData: { inventoryHeldAt: null, releaseSkippedSaleEnded: saleEnded },
-                    });
-                    return { result: true, delta: saleEnded ? 0 : 1 };
+                    const cleared = await releaseStrandedHold(tx, { programId: row.programId, personId: row.personId }, row.inventoryHeldAt, saleEnded);
+                    return cleared ? { result: true, delta: saleEnded ? 0 : 1 } : { result: false, delta: 0 };
                 },
             );
             if (!cleared) continue; // already cleared under us — not ours to release.

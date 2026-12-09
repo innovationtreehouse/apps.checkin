@@ -7,8 +7,8 @@ import { handler } from "@/security/handler";
 import { apiError } from "@/lib/api-response";
 import { isActiveOrgMember } from "@/lib/orgMembership";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { ENROLLMENT_WRITES, STATES } from "@/lib/programs/enrollmentState";
-import type { Prisma } from "@/generated/prisma/client";
+import { STATES } from "@/lib/programs/enrollmentState";
+import { approvePaymentPlan } from "@/lib/programs/enrollmentCommands";
 
 // Two DISJOINT queues over PENDING + isPaymentPlanRequested rows, split on
 // whether a Shopify seat is actually held (inventoryHeldAt):
@@ -108,42 +108,10 @@ export const POST = withAuth(
             // OrgMembership row. Reuses the canonical org-member check (lib/orgMembership.ts).
             const wasOrgMemberAtApproval = await isActiveOrgMember(personId);
 
-            const approval = { pendingSince: null, wasOrgMemberAtApproval };
-
             // Scope to the pending request so approving a non-pending/nonexistent
             // request is a no-op error, mirroring the GET queue's filter.
-            const participant = { programId, personId };
-            // A held seat carries over as seatTakenWithoutSaleAt, so withdrawal can
-            // return it. A request whose hold failed took no seat and records none.
-            const approved = await prisma.$transaction(async (tx) => {
-                const seatTakenWithoutSaleAt = new Date();
-                const held = await tx.programParticipant.updateMany({
-                    where: { ...participant, ...ENROLLMENT_WRITES.approveHeld.where },
-                    data: { ...ENROLLMENT_WRITES.approveHeld.data(), ...approval, seatTakenWithoutSaleAt },
-                });
-
-                let auditData: Prisma.InputJsonObject = { ...ENROLLMENT_WRITES.approveHeld.data(), ...approval, seatTakenWithoutSaleAt };
-                if (held.count === 0) {
-                    const unheld = await tx.programParticipant.updateMany({
-                        where: { ...participant, ...ENROLLMENT_WRITES.approveUnheld.where },
-                        data: { ...ENROLLMENT_WRITES.approveUnheld.data(), ...approval },
-                    });
-                    if (unheld.count === 0) return false;
-                    auditData = { ...ENROLLMENT_WRITES.approveUnheld.data(), ...approval, reason: "payment_plan_approved_no_hold" };
-                }
-
-                await tx.auditLog.create({
-                    data: {
-                        actorId: auth.user.id,
-                        action: "EDIT",
-                        tableName: "ProgramParticipant",
-                        affectedEntityId: personId,
-                        secondaryAffectedEntity: programId,
-                        newData: auditData,
-                    },
-                });
-                return true;
-            });
+            const approved = await prisma.$transaction((tx) =>
+                approvePaymentPlan(tx, { programId, personId }, auth.user.id, wasOrgMemberAtApproval));
 
             if (!approved) {
                 return apiError("No pending payment-plan request", 409);
