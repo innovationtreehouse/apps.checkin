@@ -11,9 +11,9 @@ CREATE TABLE "ProgramOrderSeat" (
 
 CREATE INDEX "ProgramOrderSeat_personId_idx" ON "ProgramOrderSeat"("personId");
 
-ALTER TABLE "ProgramOrderSeat" ADD CONSTRAINT "ProgramOrderSeat_programId_fkey" FOREIGN KEY ("programId") REFERENCES "Program"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "ProgramOrderSeat" ADD CONSTRAINT "ProgramOrderSeat_programId_fkey" FOREIGN KEY ("programId") REFERENCES "Program"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
-ALTER TABLE "ProgramOrderSeat" ADD CONSTRAINT "ProgramOrderSeat_personId_fkey" FOREIGN KEY ("personId") REFERENCES "Person"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "ProgramOrderSeat" ADD CONSTRAINT "ProgramOrderSeat_personId_fkey" FOREIGN KEY ("personId") REFERENCES "Person"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- Backfill every seat peopleSpentBy counts today: places still carrying their order,
 -- and places removed or withdrawn whose audit row names the order. An audited person
@@ -47,7 +47,6 @@ seats AS (
     FROM "ProgramParticipant"
     WHERE "shopifyOrderId" IS NOT NULL
       AND "status" IN ('ACTIVE', 'WITHDRAWN')
-      AND "inventoryHeldAt" IS NULL
     UNION ALL
     SELECT a."shopifyOrderId", a."programId", COALESCE(s."toId", a."personId"), a."seatedAt"
     FROM audited a LEFT JOIN survivor s ON s."fromId" = a."personId"

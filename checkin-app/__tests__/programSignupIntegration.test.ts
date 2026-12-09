@@ -100,6 +100,9 @@ jest.mock('@/lib/prisma', () => {
     auditLog: {
       create: jest.fn(),
     },
+    programOrderSeat: {
+      createMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     boardSettings: {
       findUnique: jest.fn().mockResolvedValue({ orgMembershipYearBoundary: new Date('2000-09-01T00:00:00Z') }),
     },

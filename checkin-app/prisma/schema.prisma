@@ -1448,8 +1448,8 @@ model ProgramOrderSeat {
   /// @sensitivity:internal
   seatedAt       DateTime @default(now())
 
-  program Program @relation(fields: [programId], references: [id])
-  person  Person  @relation(fields: [personId], references: [id])
+  program Program @relation(fields: [programId], references: [id], onDelete: Cascade)
+  person  Person  @relation(fields: [personId], references: [id], onDelete: Cascade)
 
   @@id([shopifyOrderId, programId, personId])
   @@index([personId])
