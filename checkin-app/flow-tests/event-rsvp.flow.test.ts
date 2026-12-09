@@ -7,14 +7,14 @@
  * events list and answers for an enrolled youth, and the lead's session roster follows each
  * answer. A household with no one in the program is refused both the RSVP and the roster.
  *
- * Personas: program.lead@example.com (lead of the seeded "Seed: running now" program),
+ * Personas: program.lead@example.com (lead of the seeded "FRC Team" program),
  * program.family@example.com (lead of the household whose two youths are enrolled in it) and
  * parent.family2@example.com (lead of a non-member household with no one enrolled).
  */
 
 import { loginAs, api } from "./helpers";
 
-const PROGRAM = "Seed: running now";
+const PROGRAM = "FRC Team";
 
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
