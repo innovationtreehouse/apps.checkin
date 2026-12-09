@@ -11,8 +11,11 @@ legal states and its transition table:
   member — NONE, ACTIVE, REVOKED or DENIED. Only a membership process converging
   (paid and check cleared) makes it ACTIVE. Denying closes the household's
   unpaid applications in the same act; a paid one stays open until its refund
-  is recorded, which closes it. DENIED's one exit is the board's restore to
-  NONE, which closes nothing and is refused while a refund is owed.
+  is recorded, which closes it. The same act closes, unjudged, each waiting
+  check review of its people, or requested for it, that no reviewer has
+  rejected; a review carrying a rejection stays, since a check result follows
+  the person. DENIED's one exit is the board's restore to NONE, which reopens
+  nothing and is refused while a refund is owed.
   Its four events (`converge`, `revoke`, `deny`, `restore`) are declared once
   and applied by the shared engine (`apply` in `src/lib/lifecycle/machine.ts`).
   The app's sealed database client makes a status write through a model method
