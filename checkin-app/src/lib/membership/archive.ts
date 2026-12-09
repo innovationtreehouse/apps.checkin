@@ -1,7 +1,7 @@
 import type { OrgMembershipProcess } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
-import { ReviewError, applicantHousehold, reviewHouseholds, wrongPersonClosedAt } from "@/lib/membership/review";
+import { ReviewError, applicantHousehold, reviewHouseholds, throwIfMoved, wrongPersonClosedAt } from "@/lib/membership/review";
 import { reviewHoldsRejection } from "@/lib/membership/checkStanding";
 import { CLOSABLE_STATUSES, DENY_CLOSE_REASON, HOUSEHOLD_CLOSABLE_STATUSES, RESTORABLE_STATUSES, fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { advanceExternalIfComplete, pickUpMissedSignature } from "@/lib/membership/external";
@@ -28,9 +28,13 @@ async function assertNoConflict(db: DbClient, process: OrgMembershipProcess, hou
     }
 }
 
-/** assertNoConflict again under the household locks a move into these households takes, so an actor who joined since the first check is refused. */
+/**
+ * assertNoConflict again under the household locks a move out of or into these households takes,
+ * so an actor who joined since the first check is refused, and so is a subject who moved since `households` was read.
+ */
 async function lockAndAssertNoConflict(tx: TxClient, process: OrgMembershipProcess, households: number[], actorId: number, verb: "close" | "reopen") {
     await lockHouseholdRows(tx, households);
+    await throwIfMoved(tx, process, process.subjectPersonId, households);
     await assertNoConflict(tx, process, households, actorId, verb);
 }
 
