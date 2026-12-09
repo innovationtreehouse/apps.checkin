@@ -141,7 +141,7 @@ export default function DevDashboard() {
             try {
                 const res = await resetDevInstance();
                 if (!res.ok) {
-                    flash(`⚠️ Reset reseeded the databases but could not link QuickBooks and Shopify: ${res.error}`);
+                    flash(`⚠️ Reset incomplete: ${res.error}`);
                     return;
                 }
                 // The reset reseeds participants with fresh ids, so the current minted session is

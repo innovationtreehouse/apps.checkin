@@ -5,6 +5,8 @@ import * as dotenv from 'dotenv'
 import { seedBaseline } from '../src/lib/dev/seed-helpers'
 import { registerRootClient } from '../src/lib/db-client'
 import { asFixtureClient } from '../src/lib/dev/fixtureClient'
+import { seedLibraries } from '../src/lib/dev/seedLibraries'
+import { bindLibraryRuntimes } from '../src/lib/dev/bindLibraries'
 
 dotenv.config()
 
@@ -15,7 +17,16 @@ const prisma = registerRootClient(asFixtureClient(new PrismaClient({ adapter }))
 
 // The seed logic lives in src/lib/dev/seed-helpers.ts so the dashboard reset/macros share one
 // source of truth with this CLI seed (docs/ops/dev-instance.md, "Macros").
-seedBaseline(prisma)
+async function main() {
+    await seedBaseline(prisma)
+    // The library seeds write fixture rows, so only a local instance seeds them from here.
+    if (process.env.CHECKIN_ENV !== 'local') return
+    bindLibraryRuntimes()
+    const missing = await seedLibraries(prisma)
+    if (missing.length) console.log(`Library seeds skipped, no database for: ${missing.join(', ')}`)
+}
+
+main()
     .catch((e) => {
         console.error(e)
         process.exit(1)

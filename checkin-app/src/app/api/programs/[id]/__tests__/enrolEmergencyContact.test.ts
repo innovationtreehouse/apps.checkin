@@ -10,6 +10,7 @@ import { NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
 import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 import { changeProgramStockWith } from "@/lib/shopify/stock";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
+import { ENROLLMENT_CLOSED, lockProgramForClaim, ProgramOffSaleError, SALE_ENDED } from "@/lib/program/capacity";
 import { POST as enrol } from "../participants/route";
 import { POST as requestPlan } from "../request-payment-plan/route";
 import { POST as discountCode } from "../discount-code/route";
@@ -293,5 +294,26 @@ describe("a household with an adult lead", () => {
         const res = await enrol(post({ personId: CHILD }), params);
         expect(res.status).toBe(200);
         expect(db.programParticipant.create).toHaveBeenCalledTimes(1);
+    });
+});
+
+// The pre-check read the program open and on sale; the row under the lock decides.
+describe("a program that goes off sale while the claim is in flight", () => {
+    beforeEach(() => db.emergencyContact.count.mockResolvedValue(1));
+
+    it.each([ENROLLMENT_CLOSED, SALE_ENDED] as const)("refuses with the pre-check's response: %s", async (refusal) => {
+        jest.mocked(lockProgramForClaim).mockRejectedValueOnce(new ProgramOffSaleError(refusal));
+        const res = await enrol(post({ personId: CHILD }), params);
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: refusal, requiresOverride: true });
+        expect(db.programParticipant.create).not.toHaveBeenCalled();
+        expect(lockProgramForClaim).toHaveBeenCalledWith(expect.anything(), program.id, 1, true, expect.any(Date));
+    });
+
+    it("lets a Board override seat past it", async () => {
+        mockSession.user = BOARD;
+        const res = await enrol(post({ personId: CHILD, override: true }), params);
+        expect(res.status).toBe(200);
+        expect(lockProgramForClaim).toHaveBeenCalledWith(expect.anything(), program.id, 1, false, undefined);
     });
 });

@@ -170,6 +170,7 @@ export const POST = withWebhook({ provider: "shopify", verify: (req, rawBody) =>
                         personIds,
                         shopifyOrderId: orderId ?? "",
                         lines: facts.lines,
+                        order: facts,
                     });
 
                     outcome = reversed

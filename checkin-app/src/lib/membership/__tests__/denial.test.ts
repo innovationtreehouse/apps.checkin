@@ -4,7 +4,7 @@
 import type { TxClient } from '@/lib/db-client';
 import { personActor } from '@/lib/auditActor';
 import type { DbClient } from '@/lib/db-client';
-import { applyHouseholdDenial, DENIAL_REVOKE_REASON, notifyBoardOfDenial } from '@/lib/membership/denial';
+import { applyHouseholdDenial, DENIAL_REVIEW_CLOSE_REASON, DENIAL_REVOKE_REASON, notifyBoardOfDenial } from '@/lib/membership/denial';
 import { enqueueBoardPaymentException } from '@/lib/membership/boardAlerts';
 import { recordPaymentException } from '@/lib/finance/reconcile/exceptions';
 
@@ -29,6 +29,9 @@ function fakeTx(opts: {
     volunteers?: { personId: number; programId: number }[];
     programsLed?: { id: number; leadMentorId: number }[];
     instancesLed?: { programId: number; leadMentorId: number }[];
+    checkReviews?: { id: number }[];
+    /** Audit rows per check review, read for a rejection it still carries. */
+    reviewAudits?: Record<number, { oldData: unknown; newData: unknown }[]>;
 }) {
     const tx = {
         person: {
@@ -40,7 +43,14 @@ function fakeTx(opts: {
                 Promise.resolve(opts.reviews.filter((r) => r.trustedAdultId === where.trustedAdultId && !where.status.notIn.includes(r.status)))),
             updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         },
-        auditLog: { create: jest.fn().mockResolvedValue({}) },
+        auditLog: {
+            create: jest.fn().mockResolvedValue({}),
+            findMany: jest.fn(({ where }: { where: { affectedEntityId: number } }) => Promise.resolve(opts.reviewAudits?.[where.affectedEntityId] ?? [])),
+        },
+        orgMembershipProcess: {
+            findMany: jest.fn().mockResolvedValue(opts.checkReviews ?? []),
+            updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
         programParticipant: { findMany: jest.fn().mockResolvedValue(opts.enrollments ?? []), update: jest.fn(), updateMany: jest.fn(), delete: jest.fn(), deleteMany: jest.fn() },
         programVolunteer: { findMany: jest.fn().mockResolvedValue(opts.volunteers ?? []), delete: jest.fn(), deleteMany: jest.fn() },
         program: { findMany: jest.fn().mockResolvedValue(opts.programsLed ?? []), update: jest.fn(), updateMany: jest.fn() },
@@ -107,6 +117,60 @@ describe('applyHouseholdDenial — trusted adults', () => {
         const outcome = await applyHouseholdDenial(client, DENIED_HH, actor);
         expect(outcome.revokedReviewIds).toEqual([]);
         expect(tx.trustedAdultReview.updateMany).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+    });
+});
+
+describe('applyHouseholdDenial — check reviews', () => {
+    it('asks for waiting, unrejected reviews of its members, or requested for the household and naming nobody', async () => {
+        const { tx, client } = fakeTx({ adults: [], reviews: [] });
+        await applyHouseholdDenial(client, DENIED_HH, actor);
+        expect(tx.orgMembershipProcess.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: {
+                kind: 'PERSON_BG',
+                status: 'PENDING_BG_REVIEW',
+                attestations: { none: { result: 'REJECT' } },
+                OR: [{ requestedForHouseholdId: DENIED_HH, subjectPersonId: null }, { subjectPersonId: { in: [LEAD, CHILD] } }],
+            },
+        }));
+    });
+
+    it('closes an unjudged review as unjudged, from the step it waited at', async () => {
+        const { tx, client } = fakeTx({ adults: [], reviews: [], checkReviews: [{ id: 31 }] });
+        const outcome = await applyHouseholdDenial(client, DENIED_HH, actor);
+        expect(outcome.closedCheckReviewIds).toEqual([31]);
+        expect(tx.orgMembershipProcess.updateMany).toHaveBeenCalledWith({
+            where: { id: 31, status: 'PENDING_BG_REVIEW', attestations: { none: { result: 'REJECT' } } },
+            data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_BG_REVIEW', stageEnteredAt: expect.any(Date) },
+        });
+        expect(tx.auditLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                actorId: 99,
+                tableName: 'OrgMembershipProcess',
+                affectedEntityId: 31,
+                oldData: { status: 'PENDING_BG_REVIEW' },
+                newData: { status: 'ARCHIVED', reason: DENIAL_REVIEW_CLOSE_REASON, deniedHouseholdId: DENIED_HH },
+            }),
+        });
+    });
+
+    it('keeps a review sent back after a rejection open', async () => {
+        const { tx, client } = fakeTx({
+            adults: [],
+            reviews: [],
+            checkReviews: [{ id: 32 }],
+            reviewAudits: { 32: [{ oldData: { status: 'BLOCKED' }, newData: { status: 'PENDING_BG_REVIEW', action: 'board reset' } }] },
+        });
+        const outcome = await applyHouseholdDenial(client, DENIED_HH, actor);
+        expect(outcome.closedCheckReviewIds).toEqual([]);
+        expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('skips a review that moved on before its lock', async () => {
+        const { tx, client } = fakeTx({ adults: [], reviews: [], checkReviews: [{ id: 33 }] });
+        tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 0 });
+        const outcome = await applyHouseholdDenial(client, DENIED_HH, actor);
+        expect(outcome.closedCheckReviewIds).toEqual([]);
         expect(tx.auditLog.create).not.toHaveBeenCalled();
     });
 });

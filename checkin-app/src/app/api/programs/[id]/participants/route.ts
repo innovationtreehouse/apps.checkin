@@ -7,7 +7,7 @@ import type { TxClient } from "@/lib/db-client";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { sendNotification } from "@/lib/notifications";
 import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
-import { deleteAndReleaseHold, type ExitOptions, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, ProgramCapacityError, withdrawParticipant } from "@/lib/program/capacity";
+import { deleteAndReleaseHold, ENROLLMENT_CLOSED, type ExitOptions, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, ProgramCapacityError, ProgramOffSaleError, SALE_ENDED, withdrawParticipant } from "@/lib/program/capacity";
 import { checkProgramAge, hasKnownAge, isKnownAdult } from "@/lib/programAge";
 import { hasHouseholdConflict, sharesHousehold } from "@/lib/conflictOfInterest";
 import { householdHasAdultLead, householdLeadship, householdLeadsWhere } from "@/lib/household/leads";
@@ -165,14 +165,14 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
 
         // Validation Checks
         if (enforceLimits) {
-            // Check Enrollment Status
+            // An early refusal, before the age and membership checks; the lock in the
+            // transaction below decides. The off-sale date closes new claims at once;
+            // the daily sweep only records it. Claims made in time returned 409 above and still pay.
             if (currentProgram.enrollmentStatus === 'CLOSED') {
-                return NextResponse.json({ error: "Program enrollment is currently closed.", requiresOverride: true }, { status: 400 });
+                return NextResponse.json({ error: ENROLLMENT_CLOSED, requiresOverride: true }, { status: 400 });
             }
-            // The off-sale date closes new claims at once; the daily sweep only
-            // records it. Claims made in time returned 409 above and still pay.
             if (isSaleEnded(currentProgram, today)) {
-                return NextResponse.json({ error: "Sales for this program have ended.", requiresOverride: true }, { status: 400 });
+                return NextResponse.json({ error: SALE_ENDED, requiresOverride: true }, { status: 400 });
             }
 
             // Members-only, judged on the PERSON being enrolled (a household lead
@@ -246,9 +246,9 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             : null;
         const { result: enrollment, landed: stockLanded } = await changeProgramStockWith(currentProgram, "enroll", async (tx) => {
             await lockLiveHouseholdsOf(tx, [personId]);
-            // Phase and capacity are judged under the row lock right before insert, so neither
-            // a concurrent end, a cap cut nor another enroller can be raced past.
-            await lockProgramForClaim(tx, programId, 1, enforceLimits);
+            // Phase, sale state and capacity are judged under the row lock right before insert, so
+            // neither a concurrent end, a close, a cap cut nor another enroller can be raced past.
+            await lockProgramForClaim(tx, programId, 1, enforceLimits, enforceLimits ? today : undefined);
             if (existingClaim?.status !== 'WITHDRAWN') {
                 const row = await tx.programParticipant.create({
                     data: {
@@ -317,6 +317,9 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         }
         if (error instanceof ProgramCapacityError) {
             return NextResponse.json({ error: "Program has reached maximum capacity.", requiresOverride: true }, { status: 400 });
+        }
+        if (error instanceof ProgramOffSaleError) {
+            return NextResponse.json({ error: error.message, requiresOverride: true }, { status: 400 });
         }
         if (error instanceof ServiceError) {
             return apiError(error.message, error.status);

@@ -2,7 +2,7 @@
 // Local per-area test runner (docs/ops/per-library-testing.md).
 // Maps the files changed against a base ref to areas and runs only the light
 // tiers for those areas, serially: tsc, eslint (checkin and packages), vitest unit (no DB container),
-// and the related checkin jest unit tests. Heavier tiers are opt-in and scoped
+// the related checkin jest unit tests, and the jest tests that read source from disk. Heavier tiers are opt-in and scoped
 // to the area. CI still runs every suite; this never replaces it.
 //
 // Usage: node scripts/test-affected.mjs [--base <ref>] [--db] [--flow] [--wide] [--dry-run]
@@ -199,6 +199,16 @@ function jestList(script) {
   return [...files].sort();
 }
 
+// Unit tests that read source from disk instead of importing it, which
+// --findRelatedTests cannot see. They read checkin-app and packages/*, so any
+// change there runs them, outside the cap.
+const SCANNED_TREES = ['checkin-app/', 'packages/'];
+const READS_DISK = /\b(readdirSync|readFileSync)\b/;
+function scannerList() {
+  if (!changed.some((f) => SCANNED_TREES.some((t) => f.startsWith(t)))) return [];
+  return listTests('test', []).filter((f) => READS_DISK.test(readFileSync(join(app, f), 'utf8'))).sort();
+}
+
 // ---- plan
 const steps = [];
 const add = (label, cmd, args, cwd, env) => steps.push({ label, cmd, args, cwd, env });
@@ -208,8 +218,10 @@ const strippedDbEnv = () => {
   return env;
 };
 
+const scanners = scannerList();
+
 // A fresh worktree has no checkin Prisma client (CI generates it before tsc).
-if (appReached && !existsSync(join(app, 'src/generated/prisma'))) add('prisma generate checkin-app', 'npx', ['prisma', 'generate'], app);
+if ((appReached || scanners.length) && !existsSync(join(app, 'src/generated/prisma'))) add('prisma generate checkin-app', 'npx', ['prisma', 'generate'], app);
 for (const dir of [...reached].sort()) {
   const w = byDir.get(dir);
   // Type-check only what CI type-checks: checkin and the workspaces with a typecheck script.
@@ -227,12 +239,14 @@ for (const dir of [...reached].sort()) {
   if (byDir.get(dir)?.vitest) add(`vitest unit ${dir}`, 'npx', ['vitest', 'run'], join(root, dir), strippedDbEnv());
 }
 
-const unit = jestList('test');
+const related = jestList('test');
 let refused = null;
-if (unit.length > UNIT_CAP && !opts.wide) {
-  refused = `${unit.length} related jest unit files exceed the local cap of ${UNIT_CAP}; that change is CI's to test. Re-run with --wide to run them anyway.`;
-} else if (unit.length) {
-  add(`jest unit (${unit.length} files)`, 'npm', ['test', '--', '--ci', '--forceExit', '--runTestsByPath', ...unit], app);
+if (related.length > UNIT_CAP && !opts.wide) {
+  refused = `${related.length} related jest unit files exceed the local cap of ${UNIT_CAP}; that change is CI's to test. Re-run with --wide to run them anyway.`;
+}
+const unit = [...new Set([...(refused ? [] : related), ...scanners])].sort();
+if (unit.length) {
+  add(`jest unit (${unit.length} files, ${scanners.length} source scanners)`, 'npm', ['test', '--', '--ci', '--forceExit', '--runTestsByPath', ...unit], app);
 }
 
 if (opts.db) {
@@ -272,7 +286,7 @@ steps.forEach((s, i) => {
   console.log(`  ${i + 1}. ${s.label}\n     (cd ${relative(root, s.cwd) || '.'} && ${s.cmd} ${args.join(' ')})`);
 });
 if (!steps.length) console.log('  (nothing to run)');
-if (unit.length && unit.length <= UNIT_CAP) console.log(`\njest unit files:\n  ${unit.join('\n  ')}`);
+if (unit.length) console.log(`\njest unit files (* = source scanner):\n  ${unit.map((f) => `${scanners.includes(f) ? '*' : ' '} ${f}`).join('\n  ')}`);
 if (refused) console.log(`\nSkipped: ${refused}`);
 if (opts.dry) process.exit(refused ? 1 : 0);
 

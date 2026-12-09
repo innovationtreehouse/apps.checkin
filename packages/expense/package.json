@@ -9,23 +9,28 @@
   "exports": {
     ".": {
       "types": "./src/index.ts",
-      "import": "./src/index.ts"
+      "import": "./src/index.ts",
+      "default": "./src/index.ts"
     },
     "./pages/*": {
       "types": "./src/pages/*.tsx",
-      "import": "./src/pages/*.tsx"
+      "import": "./src/pages/*.tsx",
+      "default": "./src/pages/*.tsx"
     },
     "./components/*": {
       "types": "./src/components/*.tsx",
-      "import": "./src/components/*.tsx"
+      "import": "./src/components/*.tsx",
+      "default": "./src/components/*.tsx"
     },
     "./nav": {
       "types": "./src/nav.ts",
-      "import": "./src/nav.ts"
+      "import": "./src/nav.ts",
+      "default": "./src/nav.ts"
     },
     "./qb-write": {
       "types": "./src/qb-write.ts",
-      "import": "./src/qb-write.ts"
+      "import": "./src/qb-write.ts",
+      "default": "./src/qb-write.ts"
     }
   },
   "scripts": {

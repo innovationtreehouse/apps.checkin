@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runnable check for test-affected.mjs's refusals: builds a throwaway repo with a
+# Runnable check for test-affected.mjs's refusals and source-scanner selection: builds a throwaway repo with a
 # fake checkin-app and library, then asserts the exit code and message per case.
 #
 #   scripts/test-test-affected.sh
@@ -23,6 +23,7 @@ setup() {
     > checkin-app/package.json
   echo '{"name":"@x/catalog","library":true}' > packages/catalog/package.json
   echo "$1" > checkin-app/libraries.json
+  echo "import { readFileSync } from 'node:fs';" > checkin-app/src/lib/catalog/a.test.ts
   git init -q -b main . && git add -A && git -c user.name=t -c user.email=t@t commit -qm base
   echo 'export const a = 1;' > checkin-app/src/lib/catalog/a.ts
 }
@@ -50,6 +51,13 @@ grep -qF 'libraries.json entry "catalog" (@x/missing) has no workspace.' <<<"$ou
 setup "$CATALOG"
 expect 0 "--dry-run --db without DATABASE_URL prints the plan" --dry-run --db
 grep -qF 'jest integration (1 files)' <<<"$out" || fail "plan lists the integration tier: $out"
+grep -qF 'jest unit (1 files, 1 source scanners)' <<<"$out" || fail "plan counts the source scanner: $out"
+grep -qF '* src/lib/catalog/a.test.ts' <<<"$out" || fail "plan marks the source scanner: $out"
+
+setup "$CATALOG"
+rm checkin-app/src/lib/catalog/a.ts; echo '# notes' > NOTES.md
+expect 0 "a change outside checkin-app and packages runs no source scanner" --dry-run
+grep -qF 'source scanner' <<<"$out" && fail "a scanner ran for a root-only change: $out"
 
 setup "$CATALOG"
 expect 2 "--db without DATABASE_URL is refused before anything runs" --db
