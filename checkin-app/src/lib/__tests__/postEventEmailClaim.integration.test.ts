@@ -66,29 +66,36 @@ describe("processPostEventEmails claims each event before sending", () => {
         expect(row.postEventEmailSent).toBe(true);
     });
 
-    it("never takes over a claim, fresh or stale", async () => {
+    it("leaves a claim newer than the stale window alone", async () => {
         (sendEmail as jest.Mock).mockResolvedValue(true);
-        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
-        const staleClaim = new Date(Date.now() - 60 * 60 * 1000);
-        const event = await createEndedEvent({ postEventEmailClaimedAt: new Date(Date.now() - 60_000), postEventEmailAttempts: 1 });
+        const freshClaim = new Date(Date.now() - 60_000);
+        const event = await createEndedEvent({ postEventEmailClaimedAt: freshClaim, postEventEmailAttempts: 1 });
 
-        let staleWarnings: unknown[][] = [];
-        try {
-            await processPostEventEmails({ forceImmediate: true });
-            await prisma.event.update({ where: { id: event.id }, data: { postEventEmailClaimedAt: staleClaim } });
-            await processPostEventEmails({ forceImmediate: true });
-            // mockRestore clears the recorded calls, so read them first.
-            staleWarnings = warn.mock.calls.filter(([message]) => String(message).includes(`event ${event.id} `));
-        } finally {
-            warn.mockRestore();
-        }
+        await processPostEventEmails({ forceImmediate: true });
 
         expect(sendsToLead()).toBe(0);
-        expect(staleWarnings).toHaveLength(1);
+        const row = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+        expect(row.postEventEmailClaimedAt).toEqual(freshClaim);
+        expect(row.postEventEmailAttempts).toBe(1);
+        const notes = await prisma.integrationErrorLog.findMany({ where: { source: "post-event-email", message: { contains: TAG } } });
+        expect(notes).toHaveLength(0);
+    });
+
+    it("notes a stale claim below the cap once and never resends it", async () => {
+        (sendEmail as jest.Mock).mockResolvedValue(true);
+        const event = await createEndedEvent({ postEventEmailClaimedAt: new Date(Date.now() - 60 * 60 * 1000), postEventEmailAttempts: 2 });
+
+        await processPostEventEmails({ forceImmediate: true });
+        await processPostEventEmails({ forceImmediate: true });
+
+        expect(sendsToLead()).toBe(0);
         const row = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
         expect(row.postEventEmailSent).toBe(false);
-        expect(row.postEventEmailClaimedAt).toEqual(staleClaim);
-        expect(row.postEventEmailAttempts).toBe(1);
+        expect(row.postEventEmailClaimedAt).toBeNull();
+        expect(row.postEventEmailAttempts).toBe(POST_EVENT_EMAIL_MAX_ATTEMPTS);
+        const notes = await prisma.integrationErrorLog.findMany({ where: { source: "post-event-email", message: { contains: TAG } } });
+        expect(notes).toHaveLength(1);
+        expect(notes[0].message).toContain("did not finish and may have sent; no more attempts");
     });
 
     it("does not send once attendance is confirmed after the run's read", async () => {
