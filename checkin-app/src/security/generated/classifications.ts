@@ -350,6 +350,12 @@ export const classifications = {
         reservedById: 'personal',
         reservedAt: 'personal',
     },
+    ProgramOrderSeat: {
+        shopifyOrderId: 'internal',
+        programId: 'public',
+        personId: 'public',
+        seatedAt: 'internal',
+    },
     ProgramAdministrator: {
         programId: 'public',
         personId: 'public',
@@ -717,6 +723,7 @@ export const relations = {
         budgetOwnerTreasurerships: { model: 'BudgetOwnerTreasurer', isList: true },
         mailAliases: { model: 'PersonMailAlias', isList: true },
         programParticipants: { model: 'ProgramParticipant', isList: true },
+        programOrderSeats: { model: 'ProgramOrderSeat', isList: true },
         placesReserved: { model: 'ProgramParticipant', isList: true },
         programsAdministered: { model: 'ProgramAdministrator', isList: true },
         reservationNotices: { model: 'ReservationNotice', isList: true },
@@ -823,6 +830,7 @@ export const relations = {
         volunteers: { model: 'ProgramVolunteer', isList: true },
         administrators: { model: 'ProgramAdministrator', isList: true },
         participants: { model: 'ProgramParticipant', isList: true },
+        orderSeats: { model: 'ProgramOrderSeat', isList: true },
         reservationNotices: { model: 'ReservationNotice', isList: true },
         events: { model: 'Event', isList: true },
         instances: { model: 'ProgramInstance', isList: true },
@@ -840,6 +848,10 @@ export const relations = {
         program: { model: 'Program', isList: false },
         person: { model: 'Person', isList: false },
         reservedBy: { model: 'Person', isList: false },
+    },
+    ProgramOrderSeat: {
+        program: { model: 'Program', isList: false },
+        person: { model: 'Person', isList: false },
     },
     ProgramAdministrator: {
         program: { model: 'Program', isList: false },

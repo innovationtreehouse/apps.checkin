@@ -12,12 +12,17 @@ const mockSnapshots = new Map<number, Row>();
 const mockStock: number[] = [];
 // People an earlier activation of the order seated: what seatsSpentBy reads back.
 const mockSpent: { personId: number }[] = [];
+// Seats written to ProgramOrderSeat on the activation's transaction.
+const mockSeatWrites: { shopifyOrderId: string; programId: number; personId: number }[] = [];
 
 jest.mock("@/lib/prisma", () => {
     const client = {
         program: { findUnique: jest.fn() },
         person: { findUnique: jest.fn(async () => ({ name: "Ava" })) },
         auditLog: { findMany: jest.fn(async () => []) },
+        programOrderSeat: {
+            createMany: jest.fn(async ({ data }: { data: typeof mockSeatWrites }) => { mockSeatWrites.push(...data); return { count: data.length }; }),
+        },
         programParticipant: {
             // peopleSpentBy asks by order; surplusSeats asks for the named people who are active.
             findMany: jest.fn(async ({ where }: { where: { shopifyOrderId?: string; personId?: { in: number[] } } }) =>
@@ -89,7 +94,21 @@ describe("activateProgramEnrollment public stock", () => {
         mockSnapshots.clear();
         mockStock.length = 0;
         mockSpent.length = 0;
+        mockSeatWrites.length = 0;
         (prisma.program.findUnique as jest.Mock).mockResolvedValue(program);
+    });
+
+    it("records the seat the order spent on each person it activates, and none on a redelivery", async () => {
+        seat(1, false);
+        seat(2, true);
+        await activateProgramEnrollment({ programId: 7, personIds: [1, 2], shopifyOrderId: "9", lines: [{ variantId: "pub", quantity: 2 }] });
+        expect(mockSeatWrites).toEqual([
+            { shopifyOrderId: "9", programId: 7, personId: 1 },
+            { shopifyOrderId: "9", programId: 7, personId: 2 },
+        ]);
+        mockSeatWrites.length = 0;
+        await activateProgramEnrollment({ programId: 7, personIds: [1, 2], shopifyOrderId: "9", lines: [{ variantId: "pub", quantity: 2 }] });
+        expect(mockSeatWrites).toEqual([]);
     });
 
     it("held seat paid on the public variant: releases the hold (+1)", async () => {
