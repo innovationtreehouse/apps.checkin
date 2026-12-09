@@ -27,13 +27,29 @@ export async function recordRefund(processId: number, actorId: number, reason: s
 /**
  * A full store refund on a DENIED household's paid application records itself, as
  * "Record refund" would; the caller has checked the refund is full. Returns true
- * when it recorded one; false when the order is
- * not this application's payment, the household is not DENIED, or nothing is left
- * to refund.
+ * when it recorded one; false when the order is not this application's payment,
+ * the household is not DENIED, or nothing is left to refund.
  */
 export async function recordDeniedStoreRefund(processId: number, shopifyOrderId: string): Promise<boolean> {
+    return recordStoreRefund(processId, shopifyOrderId, (p) => p.orgMembership?.status === "DENIED");
+}
+
+/**
+ * A full store refund on a BLOCKED application is the refund the Board asked for:
+ * it records itself and the application stays BLOCKED. Same contract as
+ * `recordDeniedStoreRefund`, for an application that is BLOCKED.
+ */
+export async function recordBlockedStoreRefund(processId: number, shopifyOrderId: string): Promise<boolean> {
+    return recordStoreRefund(processId, shopifyOrderId, (p) => p.status === "BLOCKED");
+}
+
+async function recordStoreRefund(
+    processId: number,
+    shopifyOrderId: string,
+    applies: (p: OrgMembershipProcess & { orgMembership: { status: string } | null }) => boolean,
+): Promise<boolean> {
     const process = await prisma.orgMembershipProcess.findUnique({ where: { id: processId }, include: { orgMembership: { select: { status: true } } } });
-    if (!process || process.orgMembership?.status !== "DENIED") return false;
+    if (!process || !applies(process)) return false;
     if (process.shopifyOrderId !== shopifyOrderId || !process.paidAt || !refundLandsIn(process.status)) return false;
     try {
         await applyRefund(process, systemActor("webhook:shopify-refund"), `Store refund on order ${shopifyOrderId}`);
