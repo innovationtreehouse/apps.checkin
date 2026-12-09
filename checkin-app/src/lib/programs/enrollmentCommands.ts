@@ -1,8 +1,8 @@
 /**
- * Every enrollment move except enroll and re-enroll, one command per outcome. Each
- * runs inside its caller's transaction, writes the compare-and-set from
- * ENROLLMENT_WRITES and the move's own audit row, and reports what matched. The
- * caller owns the stock change, which wraps the transaction.
+ * Every enrollment move, one command per outcome. Each runs inside its caller's
+ * transaction, writes the compare-and-set from ENROLLMENT_WRITES and the move's own
+ * audit row, and reports what matched. The caller owns the locks and the stock
+ * change, which wraps the transaction.
  */
 import type { Prisma, ProgramParticipant } from "@/generated/prisma/client";
 import type { DbClient, TxClient } from "@/lib/db-client";
@@ -232,6 +232,53 @@ export async function removeEnrollment(tx: TxClient, key: EnrollmentKey, only: W
     const removed = await tx.programParticipant.delete({ where: { ...keyOf(key), ...only } });
     await clearFutureRsvps(tx, key.programId, key.personId);
     return removed;
+}
+
+/** Create a first claim and its audit row: ACTIVE on a free program, PENDING on a priced one. */
+export async function enrollPlace(tx: TxClient, key: EnrollmentKey, isFree: boolean, actorId: number): Promise<ProgramParticipant> {
+    const row = await tx.programParticipant.create({
+        data: { ...key, status: isFree ? "ACTIVE" : "PENDING" },
+    });
+    await recordAudit(tx, personActor(actorId), {
+        action: "CREATE",
+        tableName: "ProgramParticipant",
+        affectedEntityId: key.personId,
+        secondaryAffectedEntity: key.programId,
+        newData: row,
+    });
+    return row;
+}
+
+/**
+ * Reactivate a withdrawn place: ACTIVE on a free program, PENDING on a priced one.
+ * It clears the last stint's fields, so its order, plan request and clocks never
+ * join the new stint. Null when the place is no longer withdrawn.
+ */
+export async function reenrollPlace(tx: TxClient, key: EnrollmentKey, isFree: boolean, actorId: number): Promise<ProgramParticipant | null> {
+    const reenroll = isFree ? ENROLLMENT_WRITES.reenrollComp : ENROLLMENT_WRITES.reenrollPaid;
+    const { count } = await tx.programParticipant.updateMany({
+        where: { ...key, ...reenroll.where },
+        data: {
+            ...reenroll.data(),
+            endedAt: null,
+            pendingSince: new Date(),
+            scholarshipRequestKind: null,
+            wasOrgMemberAtApproval: null,
+            shopifyOrderId: null,
+            seatTakenWithoutSaleAt: null,
+            enrollmentBasis: null,
+        },
+    });
+    if (count === 0) return null;
+    const row = await tx.programParticipant.findUniqueOrThrow({ where: keyOf(key) });
+    await recordAudit(tx, personActor(actorId), {
+        action: "EDIT",
+        tableName: "ProgramParticipant",
+        affectedEntityId: key.personId,
+        secondaryAffectedEntity: key.programId,
+        newData: row,
+    });
+    return row;
 }
 
 /** Reserve a place for a person: a RESERVED row and its audit row. */
