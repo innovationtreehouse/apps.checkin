@@ -32,7 +32,7 @@ describe('getProblems email failure line', () => {
     });
 
     it('has no line while no email send failed in the day before now', async () => {
-        await prisma.integrationErrorLog.create({ data: { source: 'email', message: TAG, timestamp: at(25) } });
+        await prisma.integrationErrorLog.create({ data: { source: 'email', message: TAG, timestamp: at(25), resolvedAt: at(24) } });
         expect((await getProblems(NOW)).notices).toEqual([]);
     });
 
@@ -41,7 +41,7 @@ describe('getProblems email failure line', () => {
             data: [
                 { source: 'email', message: TAG, timestamp: at(2), context: { to: 'j***@example.org', subject: 'Your receipt' } },
                 { source: 'email', message: TAG, timestamp: at(23) },
-                { source: 'email', message: TAG, timestamp: at(30) },
+                { source: 'email', message: TAG, timestamp: at(30), resolvedAt: at(29) },
                 { source: 'shopify', message: TAG, timestamp: at(1) },
             ],
         });
@@ -63,5 +63,22 @@ describe('getProblems email failure line', () => {
         const { notices } = await getProblems(NOW);
 
         expect(notices).toEqual([{ text: 'Emails failed to send: 1 in the last day', href: '/system-status/links' }]);
+    });
+
+    it('nudges about an unresolved failure two days old, and leaves out a resolved one and those in the last day', async () => {
+        await prisma.integrationErrorLog.createMany({
+            data: [
+                { source: 'email', message: TAG, timestamp: at(48) },
+                { source: 'email', message: TAG, timestamp: at(50), resolvedAt: at(40) },
+                { source: 'email', message: TAG, timestamp: at(3) },
+            ],
+        });
+
+        const { notices } = await getProblems(NOW);
+
+        expect(notices).toEqual([
+            { text: 'Emails failed to send: 1 in the last day', href: '/system-status/links' },
+            { text: 'Failed emails not yet resolved, older than a day: 1', href: '/system-status/links' },
+        ]);
     });
 });
