@@ -471,7 +471,7 @@ is cheap.
 **What stays on the website** besides the reads: exactly the Board's two
 things. The 11 PM auto-close, and the reconciliation screen as above, which
 includes the close-time correction (`correctCloseTime`, the Board moving a
-close's time moves everyone it closed out), members' own corrections and
+close's time earlier gives what a close recorded at that time would have), members' own corrections and
 program leaders' roster marks (see "How this design reads ruling 2"). Person
 merge is outside the check-in features and is untouched.
 
