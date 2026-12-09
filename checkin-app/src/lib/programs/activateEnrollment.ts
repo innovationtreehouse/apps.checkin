@@ -7,7 +7,9 @@ import { activateOnPayment } from "@/lib/programs/enrollmentCommands";
 import { saleStockDelta } from "@/lib/programs/saleState";
 import { isOrderReversed, raisePaymentException, recordReversal } from "@/lib/finance/reconcile/exceptions";
 import { takeBackRestockedSeats } from "@/lib/finance/reconcile/reversals";
-import { peopleSpentBy, surplusSeats, type Surplus } from "@/lib/finance/reconcile/program";
+import { orderEntitlesEnrollment, peopleSpentBy, surplusSeats, type EntitlementOrder, type Surplus } from "@/lib/finance/reconcile/program";
+import type { Cause } from "@/lib/finance/reconcile/reasons";
+import type { PaymentExceptionKind } from "@/lib/finance/reconcile/exceptions";
 import { programVariantIds } from "@/lib/programs/variants";
 import { explain } from "@/lib/finance/reconcile/reasons";
 import { formatCents } from "@checkin/money";
@@ -24,8 +26,9 @@ import { orgToday } from "@/lib/appSettings";
  * clearing the pending timer, stamping the paying order id, and squaring the
  * public variant's stock with the seats just filled (see {@link publicStockDelta}).
  *
- * Callers must first establish the order pays for these people
- * (orderEntitlesEnrollment in lib/finance/reconcile/program.ts); this function does not.
+ * Given the order, it judges it with orderEntitlesEnrollment (lib/finance/reconcile/program.ts)
+ * under the program's lock, and an order not entitled there activates nobody and is raised.
+ * Without it, callers must first establish the order pays for these people.
  * A reversed order activates nobody (see {@link refuseReversedActivation}).
  * Under the order's lock it activates no more people than the order has unspent seats,
  * and raises the rest for the Board (see {@link unspentSeats}). Seats it leaves unspent
@@ -41,6 +44,8 @@ export interface ActivateEnrollmentInput {
     shopifyOrderId: string;
     /** The paying order's lines; seats on the claimant variant never touched public stock. Omitted = all public, uncounted. */
     lines?: { variantId: string; quantity: number; currentQuantity?: number; unitPriceCents?: number | null }[];
+    /** The paying order, judged under the lock so a re-claim since the caller judged it cannot slip a short order through. */
+    order?: EntitlementOrder;
 }
 
 export interface ActivateEnrollmentResult {
@@ -127,8 +132,31 @@ export function priceMismatch(
     return paid == null ? null : `Paid ${formatCents(paid)} per seat; the program's price is ${formatCents(price)}. The family is seated; settle the difference by hand.`;
 }
 
+const NOBODY = {
+    activatedCount: 0,
+    activatedPersonIds: [] as number[],
+    releasedHoldCount: 0,
+    claimantSeatCount: 0,
+    delta: 0,
+    reversed: false,
+    refusedPersonIds: [] as number[],
+    surplus: undefined as Surplus | undefined,
+    seats: null as { seats: number; used: number } | null,
+    refusal: null as { kind: PaymentExceptionKind | null; why?: Cause } | null,
+};
+
+/** What to raise for the people an activation refused: the judgement's own kind, else a seat shortfall. Null raises nothing. */
+async function refusalRaise(
+    refusal: { kind: PaymentExceptionKind | null; why?: Cause } | null,
+    seats: { seats: number; used: number } | null,
+    waiting: number,
+): Promise<{ kind: PaymentExceptionKind; reason?: string } | null> {
+    if (refusal) return refusal.kind ? { kind: refusal.kind, reason: refusal.why ? await explain(refusal.why) : undefined } : null;
+    return { kind: "AMOUNT_MISMATCH", reason: seats ? await explain({ cause: "seat_shortfall", facts: { ...seats, waiting } }) : undefined };
+}
+
 export async function activateProgramEnrollment(input: ActivateEnrollmentInput): Promise<ActivateEnrollmentResult> {
-    const { programId, personIds, shopifyOrderId, lines = [] } = input;
+    const { programId, personIds, shopifyOrderId, lines = [], order } = input;
     const program = await prisma.program.findUnique({
         where: { id: programId },
         select: { shopifyVariantId: true, claimantShopifyVariantId: true, maxParticipants: true, startAt: true, offSaleAt: true, saleEndedAt: true, nonOrgMemberPriceCents: true },
@@ -145,7 +173,12 @@ export async function activateProgramEnrollment(input: ActivateEnrollmentInput):
     const { result, landed } = await changeProgramStockWith({ id: programId, shopifyVariantId: program?.shopifyVariantId ?? null }, "activation", async (tx) => {
         // Holds the order's reversal lock to commit: a refund is either seen here, or waits and then finds the flipped rows.
         if (shopifyOrderId && (await isOrderReversed(tx, shopifyOrderId))) {
-            return { result: { activatedCount: 0, activatedPersonIds: [] as number[], releasedHoldCount: 0, claimantSeatCount: 0, delta: 0, reversed: true, refusedPersonIds: [], surplus: undefined as Surplus | undefined, seats: null as { seats: number; used: number } | null }, delta: 0 };
+            return { result: { ...NOBODY, reversed: true }, delta: 0 };
+        }
+        const entitlement = order ? await orderEntitlesEnrollment(order, programId, personIds, tx) : null;
+        // With nobody awaiting payment nobody is seated anyway; the surplus count below raises any unused seats.
+        if (entitlement && !entitlement.ok && !entitlement.nothingAwaiting) {
+            return { result: { ...NOBODY, reversed: entitlement.kind === "REVERSED_BEFORE_ACTIVATION", refusedPersonIds: personIds, refusal: entitlement }, delta: 0 };
         }
         const cap = program ? await unspentSeats(tx, program, programId, shopifyOrderId, lines) : null;
         let activatedCount = 0;
@@ -177,23 +210,25 @@ export async function activateProgramEnrollment(input: ActivateEnrollmentInput):
         const claimantSeatCount = program?.maxParticipants != null ? Math.min(claimantPaid, activatedCount) : 0;
         // Once the sale has ended only a reduction goes through, so no seat goes back on sale.
         const delta = program ? saleStockDelta(program, publicStockDelta(releasedHoldCount, claimantSeatCount), today) : 0;
-        return { result: { activatedCount, activatedPersonIds, releasedHoldCount, claimantSeatCount, delta, reversed: false, refusedPersonIds, surplus, seats }, delta };
+        return { result: { activatedCount, activatedPersonIds, releasedHoldCount, claimantSeatCount, delta, reversed: false, refusedPersonIds, surplus, seats, refusal: null }, delta };
     }, { deferred: true });
 
-    const { activatedCount, activatedPersonIds, releasedHoldCount, claimantSeatCount, delta, reversed, refusedPersonIds, surplus, seats } = result;
+    const { activatedCount, activatedPersonIds, releasedHoldCount, claimantSeatCount, delta, reversed, refusedPersonIds, surplus, seats, refusal } = result;
     // After commit: the refusal records the reversal on its own connection, which needs the order's lock released.
     if (reversed) {
         await refuseReversedActivation(programId, personIds, shopifyOrderId);
         return { activatedCount: 0, releasedHoldCount: 0, claimantSeatCount: 0, reversed: true };
     }
-    // The same exception the order check raises for a shortfall; only a child still pending is raised.
-    const shortfall = seats && refusedPersonIds.length > 0 ? await explain({ cause: "seat_shortfall", facts: { ...seats, waiting: refusedPersonIds.length } }) : undefined;
-    for (const personId of refusedPersonIds) {
-        const pending = await prisma.programParticipant.findUnique({
-            where: { programId_personId: { programId, personId }, ...fromWhere("PENDING_UNPAID") },
-            select: { personId: true },
-        });
-        if (pending) await raisePaymentException("AMOUNT_MISMATCH", { shopifyOrderId, programId, personId, reason: shortfall });
+    // The same exception the order check raises; only a child still pending is raised.
+    const raise = refusedPersonIds.length > 0 ? await refusalRaise(refusal, seats, refusedPersonIds.length) : null;
+    if (raise) {
+        for (const personId of refusedPersonIds) {
+            const pending = await prisma.programParticipant.findUnique({
+                where: { programId_personId: { programId, personId }, ...fromWhere("PENDING_UNPAID") },
+                select: { personId: true },
+            });
+            if (pending) await raisePaymentException(raise.kind, { shopifyOrderId, programId, personId, reason: raise.reason });
+        }
     }
     // Keyed like the order check's own raise (kind, order, person), so a surplus it already raised is not raised twice.
     if (surplus) await raisePaymentException(surplus.kind, { shopifyOrderId, programId, personId: surplus.personId ?? personIds[0] ?? null, reason: await explain(surplus.why) });
