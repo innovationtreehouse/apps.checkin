@@ -65,6 +65,7 @@ The other workspaces are **shared packages** (`money`, `gtin`, `receipt-types`,
 | a shared package | eslint on the changed files; vitest unit for the package and its consumers; tsc for the package, checkin, and each consumer with a `typecheck` script; the app unit tests related to checkin files that import it |
 | security or boundary files (`src/security/`, `src/middleware.ts`, `prisma/schema.prisma`, `tests/security/`) | everything the area needs, plus the whole security unit tier |
 | checkin core | tsc for checkin; eslint on the changed files; app unit tests related to the changed files, found by jest's related-tests search |
+| anything under `checkin-app/` or `packages/` | also every source scanner (below), outside the caps |
 | docs, CI, deploy, root scripts | nothing |
 
 - **Fan-out follows runtime dependencies only.** A change to package A tests
@@ -77,8 +78,9 @@ The other workspaces are **shared packages** (`money`, `gtin`, `receipt-types`,
   areas. Related tests are used only for checkin core and for checkin files that
   import a changed shared package.
 - **Wide changes go to CI.** If the related-tests search returns more than 80
-  unit files, or more than 15 integration files, the command skips that step,
-  names the count, runs the rest of the plan and exits 1. `--wide` overrides
+  unit files, or more than 15 integration files, the command drops those files,
+  names the count, runs the rest of the plan and exits 1. Source scanners don't
+  count toward the 80 and still run. `--wide` overrides
   this. The 15-file cap is checked against the `--db` timings below; the
   80-file cap is still a guess, to be set from a few core-change dry runs.
 
@@ -96,7 +98,25 @@ The other workspaces are **shared packages** (`money`, `gtin`, `receipt-types`,
    `*DATABASE_URL` variable removed. The harness starts no container and each
    database suite skips itself.
 6. Jest unit tests as an explicit file list, built with `--listTests` so jest's
-   own ignore list still applies.
+   own ignore list still applies. The list is the area's tests, plus the
+   source scanners below.
+
+### Source scanners
+
+Some unit tests read source files from disk instead of importing them: the
+lifecycle scanners, the drift guards, the allowlist and registry tests. Jest's
+related-tests search follows imports, so it never finds them. A new file is
+the case they exist for, and nothing imports a new file yet.
+
+So `test:affected` treats every jest unit test that calls `readFileSync` or
+`readdirSync` as a source scanner, and runs all of them whenever the change
+touches `checkin-app/` or `packages/`. The test's own text marks it: a new
+scanner is picked up with no edit to the script. The plan marks scanners with
+`*`. They don't count toward the 80-file cap, so a change too wide for the
+related tests still runs them. Together they take a few seconds.
+
+A few tests that read only a fixture or a temporary file match too. That costs
+a little time and nothing else.
 
 Typical warm times: a library-package change about 8 s, a library-wiring change
 about 6 s, a shared-package change about 20 s. A fresh worktree adds about 6 s
