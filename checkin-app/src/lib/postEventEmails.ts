@@ -2,12 +2,12 @@ import { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { config } from "@/lib/config";
 import { sendTemplated } from "@/lib/email-templates/send";
-import { logIntegrationError, logger } from "@/lib/logger";
+import { logIntegrationError } from "@/lib/logger";
 
 /** Failed sends of one event's email before the runs give up and tell the Board. */
 export const POST_EVENT_EMAIL_MAX_ATTEMPTS = 5;
 
-/** A claim this old belongs to a run that died mid-send; it stays claimed, since the email may have gone. */
+/** A claim this old belongs to a run that died mid-send; its tries end with a note, never a resend, since the email may have gone. */
 const CLAIM_STALE_AFTER_MS = 15 * 60_000;
 
 /** Who a post-event email goes to. */
@@ -37,8 +37,8 @@ const NO_RECIPIENT_COUNTS_FOR_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * Ends the tries of an event's email and notes it on Link Status in one transaction, where
- * `where` still matches. A claim still set at the cap means no note yet, so only the run whose
- * write lands writes one. `resolved` writes the note already marked resolved, its `resolvedAt`
+ * `where` still matches. A claim still set means no note yet, so only the run whose write lands
+ * writes one. `resolved` writes the note already marked resolved, its `resolvedAt`
  * equal to its `timestamp`, which keeps it out of the daily Problems email's count.
  */
 async function giveUp(
@@ -191,13 +191,7 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
                 },
                 data: { postEventEmailClaimedAt: claimedAt },
             });
-            if (claim.count !== 1) {
-                const heldSince = event.postEventEmailClaimedAt;
-                if (heldSince && heldSince.getTime() < claimedAt.getTime() - CLAIM_STALE_AFTER_MS) {
-                    logger.warn(`Post-event email for event ${event.id} has been claimed since ${heldSince.toISOString()}; the try did not finish and may have sent, so it is not retried.`);
-                }
-                continue;
-            }
+            if (claim.count !== 1) continue;
 
             const baseUrl = config.baseUrl();
             const eventLink = `${baseUrl}/program-ops/sessions/${event.id}`;
@@ -234,11 +228,10 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
         cursorId = finishedEvents[finishedEvents.length - 1].id;
     }
 
-    // An event still claimed at the cap has no Board note yet.
+    // A stale claim is a try that died mid-send: it has no Board note yet, and is never resent.
     const stranded = await prisma.event.findMany({
         where: {
             postEventEmailSent: false,
-            postEventEmailAttempts: { gte: POST_EVENT_EMAIL_MAX_ATTEMPTS },
             attendanceConfirmedAt: null,
             postEventEmailClaimedAt: { lt: new Date(now.getTime() - CLAIM_STALE_AFTER_MS) },
         },
@@ -248,7 +241,8 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
         await giveUp(
             event,
             { id: event.id, postEventEmailClaimedAt: event.postEventEmailClaimedAt },
-            `reached ${POST_EVENT_EMAIL_MAX_ATTEMPTS} attempts; the last attempt did not finish, and the email may have sent`,
+            "had a try that did not finish and may have sent",
+            { data: { postEventEmailAttempts: POST_EVENT_EMAIL_MAX_ATTEMPTS } },
         );
     }
 
