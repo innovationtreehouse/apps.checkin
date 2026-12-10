@@ -23,6 +23,10 @@
  * appliesToYear), why (`internal`) and the Board's message naming the year and
  * the cause (`internal`). No field names a household or person.
  *
+ * MembersExport — the Board's current-members CSV (GET
+ * /api/membership-ops/members/export): the CSV text, whose rows carry Person
+ * email and name (`pii`), and its row count (`public`).
+ *
  * Hand-authored, not generated: this describes an API response, not a table.
  * This is a security-boundary artifact — changes ship in a boundary PR.
  */
@@ -45,6 +49,10 @@ export const classifications = {
     year: "public",
     cause: "internal",
     message: "internal",
+  },
+  MembersExport: {
+    csv: "pii",
+    count: "public",
   },
 } as const;
 
