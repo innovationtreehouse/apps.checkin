@@ -441,14 +441,15 @@ describe('close as one recorded event (real DB)', () => {
         });
 
         it.each([
-            ['an offline close keeps a replayed arrival 1 minute after it', 'KIOSK_OFFLINE', 60_000, null],
-            ['a live close departs a replayed arrival 1 minute after it', 'KIOSK', 60_000, 'FACILITY_CLOSE'],
-            ['an offline close departs a replayed arrival at its time', 'KIOSK_OFFLINE', 0, 'FACILITY_CLOSE'],
-            ['a live close departs a replayed arrival at its time', 'KIOSK', 0, 'FACILITY_CLOSE'],
-        ] as const)('a stalled close: %s', async (_, via, afterClose, departedVia) => {
+            ['an offline close keeps a replayed arrival 1 minute after it', 'KIOSK_OFFLINE', false, 60_000, null],
+            ['an offline close departs a live arrival 1 minute after it, recorded before the close', 'KIOSK_OFFLINE', true, 60_000, 'FACILITY_CLOSE'],
+            ['a live close departs a replayed arrival 1 minute after it', 'KIOSK', false, 60_000, 'FACILITY_CLOSE'],
+            ['an offline close departs a replayed arrival at its time', 'KIOSK_OFFLINE', false, 0, 'FACILITY_CLOSE'],
+            ['a live close departs a replayed arrival at its time', 'KIOSK', false, 0, 'FACILITY_CLOSE'],
+        ] as const)('a stalled close: %s', async (_, via, arrivedLive, afterClose, departedVia) => {
             const closedAt = at(2 * 60_000);
             await prisma.facilityClose.create({ data: { closedAt, closedById: k.id, via, executedAt: null } });
-            const mv = await open(m, new Date(closedAt.getTime() + afterClose), { arrivedLive: false });
+            const mv = await open(m, new Date(closedAt.getTime() + afterClose), { arrivedLive });
 
             await executePendingCloses();
 
