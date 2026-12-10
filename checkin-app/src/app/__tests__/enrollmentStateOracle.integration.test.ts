@@ -119,7 +119,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
         const row = await prisma.programParticipant.findUnique({
             where: { programId_personId: { programId, personId: selfId } },
         });
-        expect(row).toBeNull(); // UNENROLLED
+        expect(row).toBeNull(); // ∅
     }
 
     const reqReq = (kind?: string) => new Request(`http://localhost/api/programs/${programId}/request-payment-plan`, {
@@ -241,7 +241,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
     });
 
     // T7/T9 all funnel through the one shared exit (deleteAndReleaseHold);
-    // their end-state is UNENROLLED (row deleted), with +1 iff the row still held.
+    // their end-state is ∅ (row deleted), with +1 iff the row still held.
     it('T7 remove(unpaid): PENDING_UNPAID → ∅ (no hold, no +1)', async () => {
         await seed({ req: false, held: false, den: false }); // PENDING_UNPAID
         const program = await prisma.program.findUniqueOrThrow({ where: { id: programId } });

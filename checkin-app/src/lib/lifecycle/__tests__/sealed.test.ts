@@ -30,8 +30,10 @@ type HouseholdArgs = SealedWriteArgs<"Household", TestRegistry>;
 type PersonArgs = SealedWriteArgs<"Person", TestRegistry>;
 type VisitArgs = SealedWriteArgs<"Visit", TestRegistry>;
 
-// The app's registry seals the household status, so the app's clients refuse a direct household status write.
-export type _GovernedHousehold = Expect<Equal<Governed, { OrgMembership: "status" }>>;
+// The app's registry seals the household status and the enrollment columns, so the app's clients refuse a direct write of either.
+export type _Governed = Expect<
+    Equal<Governed, { OrgMembership: "status"; ProgramParticipant: "status" | "inventoryHeldAt" | "isPaymentPlanRequested" | "paymentPlanDeniedAt" }>
+>;
 export type _HouseholdSealed = Expect<Equal<Assignable<"OrgMembership" | "Household" | "Person", SealedModels<Governed>>, true>>;
 export type _AppTxNotFull = Expect<Equal<Assignable<SealedTx, Prisma.TransactionClient>, false>>;
 type AppMembership = SealedClient["orgMembership"];
@@ -43,8 +45,28 @@ export type _AppUpdateAccepts = Expect<
     Equal<Assignable<{ where: { id: 1 }; data: { notRenewingYear: null } }, Parameters<AppMembership["update"]>[0]>, true>
 >;
 export type _UnrelatedDelegateUnchanged = Expect<Equal<SealedClient["boardSettings"], PrismaClient["boardSettings"]>>;
-export type _NothingRemovedYet = Expect<Equal<Removed, never>>;
+export type _EnrollmentRemoved = Expect<Equal<Removed, "ProgramParticipant">>;
 export type _AppDeletes = Expect<Equal<Assignable<{ where: { id: 1 } }, Parameters<SealedTx["orgMembership"]["delete"]>[0]>, true>>;
+
+// Outside the enrollment machine, the app's clients cannot write an enrollment column or delete an enrollment row.
+type AppEnrollment = SealedTx["programParticipant"];
+type EnrollmentUpdate = Parameters<AppEnrollment["updateMany"]>[0];
+type EnrollmentKey = { programId_personId: { programId: 1; personId: 2 } };
+export type _AppEnrollmentColumnsRefused = Expect<
+    Equal<
+        [
+            Assignable<{ where: { programId: 1 }; data: { status: "WITHDRAWN" } }, EnrollmentUpdate>,
+            Assignable<{ where: { programId: 1 }; data: { inventoryHeldAt: Date } }, EnrollmentUpdate>,
+            Assignable<{ where: { programId: 1 }; data: { isPaymentPlanRequested: true } }, EnrollmentUpdate>,
+            Assignable<{ where: { programId: 1 }; data: { paymentPlanDeniedAt: Date } }, EnrollmentUpdate>,
+            Assignable<{ where: EnrollmentKey; data: { status: "ACTIVE" } }, Parameters<AppEnrollment["update"]>[0]>,
+            Assignable<{ data: { programId: 1; personId: 2; status: "ACTIVE" } }, Parameters<AppEnrollment["create"]>[0]>,
+        ],
+        [false, false, false, false, false, false]
+    >
+>;
+export type _AppEnrollmentOtherColumnsAccepted = Expect<Equal<Assignable<{ where: { programId: 1 }; data: { endedAt: null } }, EnrollmentUpdate>, true>>;
+export type _AppEnrollmentNoDelete = Expect<Equal<["delete" extends keyof AppEnrollment ? true : false, "deleteMany" extends keyof SealedClient["programParticipant"] ? true : false], [false, false]>>;
 
 // A removed model's delegate cannot delete, at the top level or through a nested relation write.
 type RemovedTx = SealedTxOf<Record<never, never>, "ProgramParticipant">;

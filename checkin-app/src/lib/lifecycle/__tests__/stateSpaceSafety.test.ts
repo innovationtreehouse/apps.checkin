@@ -44,7 +44,7 @@ const BOOLS = [false, true] as const;
 
 describe('enrollment — exhaustive state space', () => {
     // Reachable diagram nodes (statuses/state-names), following legal edges from ∅.
-    const reachable = new Set(bfsStates(ENROLLMENT_TRANSITIONS, ['UNENROLLED']));
+    const reachable = new Set(bfsStates(ENROLLMENT_TRANSITIONS, ['∅']));
     const realized = new Set<string>();
 
     test('every (status × held × req × den) tuple is on-diagram-clean or off-diagram-flagged', () => {
@@ -68,8 +68,8 @@ describe('enrollment — exhaustive state space', () => {
     test('every reachable node (bar ∅/no-row) is realized by some legal tuple', () => {
         const orphans = reachableStatesViolating(
             ENROLLMENT_TRANSITIONS,
-            ['UNENROLLED'],
-            (s) => s === 'UNENROLLED' || realized.has(s),
+            ['∅'],
+            (s) => s === '∅' || realized.has(s),
         );
         expect(orphans).toEqual([]);
     });

@@ -2,12 +2,6 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
-    TRANSITIONS as ENROLL_TX,
-    ENROLLMENT_GUARDS,
-    type EnrollmentGuard,
-    type EnrollmentWriteName,
-} from '../../programs/enrollmentState';
-import {
     TRANSITIONS as MEMB_TX,
     ALL_STATUSES as MEMB_STATES,
     fromWhere as membFromWhere,
@@ -18,8 +12,7 @@ import {
 
 /**
  * CAS guard ↔ TRANSITIONS from-state parity, for the application machine, whose guards are
- * not yet declared as data. Enrollment guards are data: this file ties them to the table and to
- * their sites, and enrollmentGuards.integration.test.ts runs them.
+ * not yet declared as data.
  *
  * Every spreading guard uses `...fromWhere(<fromState>)`, sourcing its
  * from-state `status` clause from the ONE definition. This test pins that link:
@@ -150,66 +143,5 @@ describe('CAS guard ↔ TRANSITIONS from-state parity', () => {
         expect(read('lib/membership/personBgTriggers.ts')).not.toMatch(/fromWhere\(/);
         expect([...personBgOpen.statuses].sort()).toEqual(['BLOCKED', 'PENDING_BG_REVIEW']);
         for (const s of personBgOpen.statuses) expect(MEMB_STATES).toContain(s);
-    });
-});
-
-/** Declared writes whose site is the rollover's confirm route, which has not shipped. */
-type UnbuiltWrite = 'confirmPaid' | 'confirmComp';
-
-/** Every site that performs a declared enrollment write by name; re-enrolment picks its write first. */
-const ENROLLMENT_WRITE_SITES: Record<Exclude<EnrollmentWriteName, 'reenrollPaid' | 'reenrollComp' | UnbuiltWrite>, string> = {
-    requestFlag: 'lib/programs/enrollmentCommands.ts',
-    takeHold: 'lib/programs/enrollmentCommands.ts',
-    requestWithoutHold: 'lib/programs/enrollmentCommands.ts',
-    retryWithoutHold: 'lib/programs/enrollmentCommands.ts',
-    manualHold: 'lib/programs/enrollmentCommands.ts',
-    activateHeld: 'lib/programs/enrollmentCommands.ts',
-    activateUnheld: 'lib/programs/enrollmentCommands.ts',
-    approveHeld: 'lib/programs/enrollmentCommands.ts',
-    approveUnheld: 'lib/programs/enrollmentCommands.ts',
-    enrollByHandHeld: 'lib/programs/enrollmentCommands.ts',
-    enrollByHandUnheld: 'lib/programs/enrollmentCommands.ts',
-    denyHeld: 'lib/programs/enrollmentCommands.ts',
-    denyUnheld: 'lib/programs/enrollmentCommands.ts',
-    withdraw: 'lib/programs/enrollmentCommands.ts',
-    releaseWithdrawnHold: 'lib/programs/enrollmentCommands.ts',
-};
-
-describe('enrollment guards ↔ TRANSITIONS', () => {
-    const guards: Record<string, EnrollmentGuard> = ENROLLMENT_GUARDS;
-
-    it('every row between two present states names a guard, and that guard covers the edge', () => {
-        for (const row of ENROLL_TX) {
-            const present = row.from !== 'UNENROLLED' && row.to !== 'UNENROLLED';
-            expect({ event: row.event, named: row.guard !== undefined }).toEqual({ event: row.event, named: present });
-            if (!row.guard) continue;
-            const guard = guards[row.guard];
-            expect({ event: row.event, to: guard.to }).toEqual({ event: row.event, to: row.to });
-            expect(guard.from).toContain(row.from);
-        }
-    });
-
-    it('every edge a guard takes has a row naming that guard', () => {
-        for (const [name, guard] of Object.entries(guards)) {
-            for (const from of guard.from) {
-                if (from === guard.to) continue;
-                const found = ENROLL_TX.some((t) => t.from === from && t.to === guard.to && t.guard === name);
-                expect({ name, from, found }).toEqual({ name, from, found: true });
-            }
-        }
-    });
-
-    it('every declared write is consumed at its site', () => {
-        for (const [name, file] of Object.entries(ENROLLMENT_WRITE_SITES)) {
-            expect({ name, used: read(file).includes(`ENROLLMENT_WRITES.${name}.data(`) }).toEqual({ name, used: true });
-        }
-    });
-
-    it('re-enrolment takes its filter and its data from the one write it picks', () => {
-        const commands = read('lib/programs/enrollmentCommands.ts');
-        expect(commands).toContain('const reenroll = isFree ? ENROLLMENT_WRITES.reenrollComp : ENROLLMENT_WRITES.reenrollPaid;');
-        expect(commands).toContain('...reenroll.where');
-        expect(commands).toContain('...reenroll.data()');
-        expect(commands).not.toMatch(/ENROLLMENT_WRITES\.reenroll(Paid|Comp)\.(where|data)/);
     });
 });

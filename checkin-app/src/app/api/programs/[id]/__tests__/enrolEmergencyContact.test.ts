@@ -28,10 +28,11 @@ jest.mock("@/lib/prisma", () => ({
     default: {
         program: { findUnique: jest.fn() },
         person: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn() },
-        programParticipant: { findUnique: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
+        programParticipant: { findUnique: jest.fn(), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(), updateMany: jest.fn() },
         emergencyContact: { count: jest.fn() },
         auditLog: { create: jest.fn() },
         boardSettings: { findUnique: jest.fn() },
+        $queryRawUnsafe: jest.fn().mockResolvedValue([]),
     },
 }));
 jest.mock("@/lib/shopify/stock", () => ({

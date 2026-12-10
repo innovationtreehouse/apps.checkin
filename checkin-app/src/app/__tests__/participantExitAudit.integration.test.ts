@@ -46,7 +46,7 @@ describe('participant exit and its audit commit together', () => {
 
     afterAll(wipe);
 
-    const failingAudit = async () => { throw new Error('audit write failed'); };
+    const failingAudit = { actor: systemActor('cron:nightly'), record: () => { throw new Error('audit write failed'); } };
     const enrollment = () => prisma.programParticipant.findUnique({ where: { programId_personId: { programId, personId } } });
     const audits = () => prisma.auditLog.count({ where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: programId } });
 
@@ -64,9 +64,7 @@ describe('participant exit and its audit commit together', () => {
 
     it('commits the removal and its DELETE audit together', async () => {
         await deleteAndReleaseHold(programId, personId, {}, undefined, {
-            audit: (tx, row) => tx.auditLog.create({
-                data: { ...systemActor('cron:nightly'), action: 'DELETE', tableName: 'ProgramParticipant', affectedEntityId: personId, secondaryAffectedEntity: programId, oldData: row },
-            }),
+            audit: { actor: systemActor('cron:nightly'), record: (row) => ({ action: 'DELETE', oldData: row }) },
         });
 
         expect(await enrollment()).toBeNull();
@@ -78,14 +76,19 @@ describe('participant exit and its audit commit together', () => {
         let restore: () => void = () => {};
         let consoleError: jest.SpyInstance;
 
-        /** Make the audit write inside every transaction throw. */
+        /** Make the audit write inside every transaction, and every savepoint in it, throw. */
         function breakTransactionAudits() {
             const fail = () => Promise.reject(new Error('audit write failed'));
+            const broken = (client: TxClient): TxClient => new Proxy(client, {
+                get: (target, prop) => {
+                    if (prop === 'auditLog') return { create: fail };
+                    if (prop === '$transaction') return (fn: (tx: TxClient) => Promise<unknown>) => target.$transaction((inner) => fn(broken(inner)));
+                    return Reflect.get(target, prop);
+                },
+            });
             const realTransaction = prisma.$transaction.bind(prisma) as (fn: (tx: TxClient) => unknown, options?: unknown) => unknown;
             const spy = jest.spyOn(prisma, '$transaction').mockImplementation(((fn: (tx: TxClient) => unknown, options?: unknown) =>
-                realTransaction((client) =>
-                    fn(new Proxy(client, { get: (target, prop) => (prop === 'auditLog' ? { create: fail } : Reflect.get(target, prop)) })),
-                options)) as unknown as typeof prisma.$transaction);
+                realTransaction((client) => fn(broken(client)), options)) as unknown as typeof prisma.$transaction);
             return () => spy.mockRestore();
         }
 

@@ -109,17 +109,18 @@ export type WhereOf<N extends ModelName> = ArgsOf<N, "updateMany"> extends { whe
 export type AuditShape = { action?: AuditAction; oldData?: Prisma.InputJsonValue; newData?: Prisma.InputJsonValue };
 
 /**
- * How a move is audited. With `reason`, the engine writes its own row: the state
- * left and entered, the reason, and `audit`'s extra fields. With `record`, it writes
- * the row a function returns for the row as the move left it (the deleted row, for
- * `remove`), or, for "none", no row.
+ * How a move is audited, and as whom. With `reason`, the engine writes its own row:
+ * the state left and entered, the reason, and `audit`'s extra fields. With `record`,
+ * it writes the row a function returns for the row as the move left it (the deleted
+ * row, for `remove`), or, for "none", no row; a "none" move names an actor only for
+ * an on-enter hook.
  */
 export type AuditChoice<Row> =
-    | { reason: string; audit?: Record<string, Prisma.InputJsonValue>; record?: undefined }
-    | { record: ((row: Row) => AuditShape) | "none"; reason?: undefined; audit?: undefined };
+    | { actor: AuditActor; reason: string; audit?: Record<string, Prisma.InputJsonValue>; record?: undefined }
+    | { actor: AuditActor; record: (row: Row) => AuditShape; reason?: undefined; audit?: undefined }
+    | { actor?: AuditActor; record: "none"; reason?: undefined; audit?: undefined };
 
 export type ApplyOptions<N extends MachineModel> = {
-    actor: AuditActor;
     /** Further compare-and-set conditions, e.g. `{ paidAt: null }`. */
     where?: WhereOf<N>;
     /** Columns the machine does not own, written in the same statement as the move. */
@@ -158,21 +159,21 @@ function withTable<N extends ModelName, T>(db: EngineClient, model: N, fn: (tx: 
 }
 
 /**
- * The audit row `opts` asks for, or null for none: the engine's own, from the state
- * left and the state entered (null for a deleted row), or the caller's, for the row
- * `reread` returns as the move left it.
+ * The audit row `opts` asks for and its actor, or null for none: the engine's own,
+ * from the state left and the state entered (null for a deleted row), or the
+ * caller's, for the row `reread` returns as the move left it.
  */
 async function auditEntry<Row>(
     opts: AuditChoice<Row>,
     from: string | null,
     to: string | null,
     reread: () => Promise<Row | null>,
-): Promise<AuditShape | null> {
-    if (opts.record === undefined) return { oldData: { status: from }, newData: { ...opts.audit, status: to, reason: opts.reason } };
+): Promise<{ actor: AuditActor; shape: AuditShape } | null> {
     if (opts.record === "none") return null;
+    if (opts.record === undefined) return { actor: opts.actor, shape: { oldData: { status: from }, newData: { ...opts.audit, status: to, reason: opts.reason } } };
     const row = await reread();
     if (!row) throw new Error("The moved row is gone from its own transaction.");
-    return opts.record(row);
+    return { actor: opts.actor, shape: opts.record(row) };
 }
 
 /** The state of a row the engine read, or null when there is no row. */
@@ -217,9 +218,9 @@ export async function apply<N extends MachineModel, S extends StatusOf<N>, E ext
         const secondaryId = secondary && row ? Number(row[secondary]) : null;
         const entry = await auditEntry(opts, at, to, () => table.findFirst({ where: { id } }));
         if (entry) {
-            await recordAudit(tx, opts.actor, {
-                ...entry,
-                action: entry.action ?? "EDIT",
+            await recordAudit(tx, entry.actor, {
+                ...entry.shape,
+                action: entry.shape.action ?? "EDIT",
                 tableName: machine.model,
                 affectedEntityId: id,
                 secondaryAffectedEntity: secondaryId,
@@ -227,6 +228,7 @@ export async function apply<N extends MachineModel, S extends StatusOf<N>, E ext
         }
         const hook = machine.onEnter?.[to];
         if (hook) {
+            if (!opts.actor) throw new Error(`${machine.model} runs a hook on entering ${to}, so the move needs an actor.`);
             const hookRow = (secondary ? { id, [secondary]: secondaryId } : { id }) as MachineRow<N, K>;
             await hook(tx, hookRow, opts.actor);
         }
@@ -374,11 +376,14 @@ export function stepTransitionsOf<
 }
 
 export type StepApplyOptions<N extends MachineModel, Col extends keyof Scalars<N> & string> = {
-    actor: AuditActor;
     /** Further conditions on the admitting step, e.g. `{ status: "ACTIVE" }`. */
     where?: WhereOf<N>;
     /** Columns the machine does not own, written in the admitting step's statement. */
     with?: WithoutColumns<FullData<N, "updateMany">, Col>;
+    /** The time the steps stamp; the engine's clock unless given. */
+    at?: Date;
+    /** Runs in the move's transaction once the admitting step takes the row, before the steps after it. */
+    afterAdmitting?: (tx: TxClient) => Promise<void>;
 } & AuditChoice<Scalars<N>>;
 
 /** What `applySteps` did, and how many rows each step that ran matched. */
@@ -417,7 +422,7 @@ async function lockRow(tx: TxClient, model: ModelName, key: readonly string[], v
  * state it reports leaving is the one the steps move. Each step is a
  * compare-and-set on its own filter. Steps before the admitting one always run;
  * the admitting step carries `opts.where` and `opts.with`, and the event took the
- * row when it matched; the steps after it run only then. A taken row gets its
+ * row when it matched; `opts.afterAdmitting` and the steps after it run only then. A taken row gets its
  * audit row; a refusal reports the state the row is in afterwards.
  */
 export async function applySteps<
@@ -444,7 +449,7 @@ export async function applySteps<
         await lockRow(tx, machine.model, machine.key, one);
         const before = await table.findFirst({ where: one });
         const from = before ? machine.classify(before) : null;
-        const now = new Date();
+        const now = opts.at ?? new Date();
         const matched: Partial<Record<St, number>> = {};
         let admitted = false;
         for (const name of spec.steps) {
@@ -456,14 +461,17 @@ export async function applySteps<
                 data: admitting ? Object.assign({}, opts.with, step.data(now)) : step.data(now),
             });
             matched[name] = count;
-            if (admitting) admitted = count === 1;
+            if (admitting) {
+                admitted = count === 1;
+                if (admitted) await opts.afterAdmitting?.(tx);
+            }
         }
         if (!admitted) {
             const after = await table.findFirst({ where: one });
             return { matched, applied: false, at: after ? machine.classify(after) : null };
         }
         const entry = await auditEntry(opts, from, spec.to, () => table.findFirst({ where: one }));
-        if (entry) await recordAudit(tx, opts.actor, { ...entry, action: entry.action ?? "EDIT", tableName: machine.model, ...auditIds(machine, key) });
+        if (entry) await recordAudit(tx, entry.actor, { ...entry.shape, action: entry.shape.action ?? "EDIT", tableName: machine.model, ...auditIds(machine, key) });
         return { matched, applied: true, from, to: spec.to };
     });
 }
@@ -494,7 +502,6 @@ export function createAs<
 }
 
 export type RemoveOptions<N extends MachineModel> = {
-    actor: AuditActor;
     /** Further conditions on the row, in the same statement as the delete. */
     where?: WhereOf<N>;
 } & AuditChoice<Scalars<N>>;
@@ -528,7 +535,7 @@ export async function remove<
         const row = await table.delete({ where: { ...uniqueWhere(machine.key, key), AND: [spec.where, opts.where ?? {}] } });
         const from = machine.classify(row);
         const entry = await auditEntry(opts, from, null, async () => row);
-        if (entry) await recordAudit(tx, opts.actor, { ...entry, action: entry.action ?? "DELETE", tableName: machine.model, ...auditIds(machine, key) });
+        if (entry) await recordAudit(tx, entry.actor, { ...entry.shape, action: entry.shape.action ?? "DELETE", tableName: machine.model, ...auditIds(machine, key) });
         return { row, from };
     });
 }

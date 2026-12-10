@@ -27,7 +27,7 @@ export type MachineSpec = {
     /** Designated legit resting states (a reachable terminal not here = dead-end).
      *  A resting state may still have outbound edges — ARCHIVED rests, unarchive leaves. */
     readonly accepting: readonly string[];
-    /** Pseudo-states rendered as mermaid `[*]` (e.g. `∅` / `UNENROLLED`). */
+    /** Pseudo-states rendered as mermaid `[*]` (e.g. `∅`). */
     readonly origins: readonly string[];
 };
 

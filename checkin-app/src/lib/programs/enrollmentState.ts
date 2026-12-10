@@ -1,10 +1,8 @@
 /**
- * ProgramParticipant enrollment lifecycle — ONE declarative definition.
- *
- * Instances the `@/lib/lifecycle` primitives. This is the
- * DEFINITION/VALIDATION layer only — it emits the
- * `where`/predicate the existing compare-and-set guards already hand-write; it
- * never executes a transition. Postgres stays the runtime authority.
+ * ProgramParticipant enrollment, declared once: its named states, its invariants,
+ * and the ENROLLMENT machine. The engine (`@/lib/lifecycle/machine`) runs the
+ * machine's steps; the sealed client refuses a write of its columns, or a delete of
+ * its rows, anywhere else.
  *
  * Client-safe — a Prisma value here would pull the generated client into a page
  * bundle. `no-restricted-imports` in `eslint.config.mjs` allows
@@ -21,10 +19,11 @@ import {
     type Expect,
     type Equal,
 } from '@/lib/lifecycle';
+import { defineStepMachine, stepTransitionsOf } from '@/lib/lifecycle/machine';
 import type { Prisma, ProgramParticipantStatus as PrismaStatus } from '@/generated/prisma/client';
 
-/** Local status union — the trunk `status` column. `UNENROLLED` (∅/no row) is
- *  not a status value; it appears only in the transition table. */
+/** Local status union — the trunk `status` column. `∅` (no row) is not a status
+ *  value; it appears only in the transition table. */
 export type ProgramParticipantStatus = 'PENDING' | 'ACTIVE' | 'WITHDRAWN' | 'RESERVED';
 
 // Parity: fails to compile if the schema enum and this union diverge.
@@ -138,8 +137,8 @@ export function fromWhere(from: FromStateName): Where {
 
 // ---- classify (total switch) --------------------------------------
 
-/** The named present-row states (UNENROLLED is the no-row state, so `classify`
- *  never returns it — it only sees existing rows). */
+/** The named present-row states. `classify` only sees existing rows, so it never
+ *  returns the no-row `∅`. */
 export type EnrollmentStateName =
     | 'PENDING_UNPAID'
     | 'PENDING_HOLD_FAILED'
@@ -208,132 +207,134 @@ const INVARIANTS: readonly Invariant<EnrollmentRow>[] = [
 /** Return `{ invariant }` for the first violated invariant, or null when clean. */
 export const validate = defineValidator(INVARIANTS);
 
-// ---- ENROLLMENT_WRITES / ENROLLMENT_GUARDS (every guarded write, as data) --
+// ---- ENROLLMENT (the machine) ---------------------------------------------
 
-export type EnrollmentWrite = {
-    readonly where: Where;
-    /** The machine columns the write sets. A site adds its other columns beside them. */
-    readonly data: (now: Date) => Prisma.ProgramParticipantUpdateManyMutationInput;
-};
+const PENDING_STATES = ['PENDING_UNPAID', 'PENDING_HOLD_FAILED', 'PENDING_HELD', 'PENDING_HELD_DENIED'] as const;
 
 /**
- * Each compare-and-set on ProgramParticipant: the filter and the machine columns it
- * writes. Sites spread these and add only the row's identity and non-machine columns;
- * enrollmentGuards.integration.test.ts runs them on Postgres over every row shape.
+ * The enrollment machine. Each step is one compare-and-set: the rows it may take and
+ * the state columns it writes; a command adds the row's other columns beside them.
+ * Each event's admitting step takes exactly the event's `from` states
+ * (`checkAdmission`, and enrollmentGuards.integration.test.ts on Postgres).
  */
-export const ENROLLMENT_WRITES = {
-    // A denied request is never re-flagged: the family follows up with finance instead.
-    requestFlag: {
-        where: { status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null },
-        data: () => ({ isPaymentPlanRequested: true }),
+export const ENROLLMENT = defineStepMachine('ProgramParticipant')({
+    key: ['programId', 'personId'],
+    entity: 'personId',
+    secondary: 'programId',
+    columns: ['status', 'inventoryHeldAt', 'isPaymentPlanRequested', 'paymentPlanDeniedAt'],
+    statuses: ['PENDING', 'ACTIVE', 'WITHDRAWN', 'RESERVED'],
+    states: ['PENDING_UNPAID', 'PENDING_HOLD_FAILED', 'PENDING_HELD', 'PENDING_HELD_DENIED', 'ACTIVE', 'WITHDRAWN', 'RESERVED'],
+    classify: (row) => classify(toRow(row)),
+    creates: {
+        enrollPaid: { to: 'PENDING_UNPAID', actor: 'user/admin', data: () => ({ status: 'PENDING' }) },
+        enrollComp: { to: 'ACTIVE', actor: 'user/admin', data: () => ({ status: 'ACTIVE' }) },
+        reserve: { to: 'RESERVED', actor: 'leader/administrator/board', data: () => ({ status: 'RESERVED' }) },
     },
-    takeHold: {
-        where: { status: 'PENDING', inventoryHeldAt: null },
-        data: (now: Date) => ({ isPaymentPlanRequested: true, inventoryHeldAt: now, paymentPlanDeniedAt: null }),
+    steps: {
+        // A denied request is never re-flagged: the family follows up with finance instead.
+        requestFlag: {
+            where: { status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null },
+            data: () => ({ isPaymentPlanRequested: true }),
+        },
+        takeHold: {
+            where: { status: 'PENDING', inventoryHeldAt: null },
+            data: (now) => ({ isPaymentPlanRequested: true, inventoryHeldAt: now, paymentPlanDeniedAt: null }),
+        },
+        requestWithoutHold: {
+            where: { status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: false },
+            data: () => ({ isPaymentPlanRequested: true }),
+        },
+        retryWithoutHold: {
+            where: { status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: true },
+            data: () => ({ isPaymentPlanRequested: true }),
+        },
+        manualHold: {
+            where: { status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: true },
+            data: (now) => ({ inventoryHeldAt: now }),
+        },
+        activateHeld: {
+            where: { status: 'PENDING', inventoryHeldAt: { not: null } },
+            data: () => ({ status: 'ACTIVE', inventoryHeldAt: null }),
+        },
+        activateUnheld: {
+            where: { status: 'PENDING', inventoryHeldAt: null },
+            data: () => ({ status: 'ACTIVE', inventoryHeldAt: null }),
+        },
+        approveHeld: {
+            where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: { not: null } },
+            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
+        },
+        approveUnheld: {
+            where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: null },
+            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
+        },
+        enrollByHandHeld: {
+            where: { status: 'PENDING', inventoryHeldAt: { not: null } },
+            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
+        },
+        enrollByHandUnheld: {
+            where: { status: 'PENDING', inventoryHeldAt: null },
+            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
+        },
+        denyHeld: {
+            where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: { not: null } },
+            data: (now) => ({ isPaymentPlanRequested: false, paymentPlanDeniedAt: now }),
+        },
+        denyUnheld: {
+            where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: null },
+            data: () => ({ isPaymentPlanRequested: false }),
+        },
+        // A reservation is removed outright, never withdrawn.
+        withdraw: { where: { status: { in: ['PENDING', 'ACTIVE'] } }, data: () => ({ status: 'WITHDRAWN' }) },
+        releaseWithdrawnHold: { where: { status: 'WITHDRAWN', inventoryHeldAt: { not: null } }, data: () => ({ inventoryHeldAt: null }) },
+        reenrollPaid: {
+            where: { status: 'WITHDRAWN' },
+            data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
+        },
+        reenrollComp: {
+            where: { status: 'WITHDRAWN' },
+            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
+        },
+        confirmPaid: {
+            where: { status: 'RESERVED' },
+            data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
+        },
+        confirmComp: {
+            where: { status: 'RESERVED' },
+            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
+        },
+        // An ACTIVE row with a hold is off-diagram (I1); only the reconciler's heal takes it.
+        releaseStrandedHold: { where: { status: 'ACTIVE', inventoryHeldAt: { not: null } }, data: () => ({ inventoryHeldAt: null }) },
     },
-    requestWithoutHold: {
-        where: { status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: false },
-        data: () => ({ isPaymentPlanRequested: true }),
+    events: {
+        apply: { steps: ['requestFlag', 'takeHold'], from: ['PENDING_UNPAID', 'PENDING_HOLD_FAILED'], to: 'PENDING_HELD', actor: 'user' },
+        holdFailed: { steps: ['requestWithoutHold'], from: ['PENDING_UNPAID'], to: 'PENDING_HOLD_FAILED', actor: 'user' },
+        holdFailedRetry: { steps: ['retryWithoutHold'], from: ['PENDING_HOLD_FAILED'], to: 'PENDING_HOLD_FAILED', actor: 'user' },
+        manualHold: { steps: ['manualHold'], from: ['PENDING_HOLD_FAILED'], to: 'PENDING_HELD', actor: 'admin' },
+        activateHeld: { steps: ['activateHeld'], from: ['PENDING_HELD', 'PENDING_HELD_DENIED'], to: 'ACTIVE', actor: 'shopify-webhook' },
+        activateUnheld: { steps: ['activateUnheld'], from: ['PENDING_UNPAID', 'PENDING_HOLD_FAILED'], to: 'ACTIVE', actor: 'shopify-webhook' },
+        approveHeld: { steps: ['approveHeld'], from: ['PENDING_HELD'], to: 'ACTIVE', actor: 'admin' },
+        approveUnheld: { steps: ['approveUnheld'], from: ['PENDING_HOLD_FAILED'], to: 'ACTIVE', actor: 'admin' },
+        enrollByHandHeld: { steps: ['enrollByHandHeld'], from: ['PENDING_HELD', 'PENDING_HELD_DENIED'], to: 'ACTIVE', actor: 'board/finance' },
+        enrollByHandUnheld: { steps: ['enrollByHandUnheld'], from: ['PENDING_UNPAID', 'PENDING_HOLD_FAILED'], to: 'ACTIVE', actor: 'board/finance' },
+        denyHeld: { steps: ['denyHeld'], from: ['PENDING_HELD'], to: 'PENDING_HELD_DENIED', actor: 'admin' },
+        denyUnheld: { steps: ['denyUnheld'], from: ['PENDING_HOLD_FAILED'], to: 'PENDING_UNPAID', actor: 'admin' },
+        withdraw: { steps: ['withdraw', 'releaseWithdrawnHold'], admittedBy: 'withdraw', from: [...PENDING_STATES, 'ACTIVE'], to: 'WITHDRAWN', actor: 'user/admin' },
+        reenrollPaid: { steps: ['reenrollPaid'], from: ['WITHDRAWN'], to: 'PENDING_UNPAID', actor: 'user/admin' },
+        reenrollComp: { steps: ['reenrollComp'], from: ['WITHDRAWN'], to: 'ACTIVE', actor: 'user/admin' },
+        confirmPaid: { steps: ['confirmPaid'], from: ['RESERVED'], to: 'PENDING_UNPAID', actor: 'user' },
+        confirmComp: { steps: ['confirmComp'], from: ['RESERVED'], to: 'ACTIVE', actor: 'user' },
+        healStrandedHold: { steps: ['releaseStrandedHold'], from: [], to: 'ACTIVE', actor: 'cron' },
     },
-    retryWithoutHold: {
-        where: { status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: true },
-        data: () => ({ isPaymentPlanRequested: true }),
+    removals: {
+        /** A place nobody really took up. */
+        remove: { from: [...PENDING_STATES, 'ACTIVE'], actor: 'user/admin', where: { status: { in: ['PENDING', 'ACTIVE'] } } },
+        /** A reservation declined, unreserved, moved or released at its deadline. */
+        dropReservation: { from: ['RESERVED'], actor: 'user/leader/cron', where: { status: 'RESERVED' } },
     },
-    manualHold: {
-        where: { status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: true },
-        data: (now: Date) => ({ inventoryHeldAt: now }),
-    },
-    activateHeld: {
-        where: { status: 'PENDING', inventoryHeldAt: { not: null } },
-        data: () => ({ status: 'ACTIVE', inventoryHeldAt: null }),
-    },
-    activateUnheld: {
-        where: { status: 'PENDING', inventoryHeldAt: null },
-        data: () => ({ status: 'ACTIVE', inventoryHeldAt: null }),
-    },
-    approveHeld: {
-        where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: { not: null } },
-        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
-    },
-    approveUnheld: {
-        where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: null },
-        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
-    },
-    enrollByHandHeld: {
-        where: { status: 'PENDING', inventoryHeldAt: { not: null } },
-        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
-    },
-    enrollByHandUnheld: {
-        where: { status: 'PENDING', inventoryHeldAt: null },
-        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
-    },
-    denyHeld: {
-        where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: { not: null } },
-        data: (now: Date) => ({ isPaymentPlanRequested: false, paymentPlanDeniedAt: now }),
-    },
-    denyUnheld: {
-        where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: null },
-        data: () => ({ isPaymentPlanRequested: false }),
-    },
-    // A reservation is removed outright, never withdrawn.
-    withdraw: { where: { status: { in: ['PENDING', 'ACTIVE'] } }, data: () => ({ status: 'WITHDRAWN' }) },
-    releaseWithdrawnHold: { where: { status: 'WITHDRAWN', inventoryHeldAt: { not: null } }, data: () => ({ inventoryHeldAt: null }) },
-    reenrollPaid: {
-        where: { status: 'WITHDRAWN' },
-        data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
-    },
-    reenrollComp: {
-        where: { status: 'WITHDRAWN' },
-        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
-    },
-    confirmPaid: {
-        where: { status: 'RESERVED' },
-        data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
-    },
-    confirmComp: {
-        where: { status: 'RESERVED' },
-        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
-    },
-} satisfies Record<string, EnrollmentWrite>;
+});
 
-export type EnrollmentWriteName = keyof typeof ENROLLMENT_WRITES;
-
-export type EnrollmentGuard = {
-    /** Writes run in order, in the site's transaction or fallback path. */
-    readonly steps: readonly EnrollmentWriteName[];
-    /** The step whose match means the guard took the row. The last step unless named. */
-    readonly admittedBy?: EnrollmentWriteName;
-    /** Exactly the on-diagram states the guard admits; a state may rest on itself. */
-    readonly from: readonly EnrollmentStateName[];
-    readonly to: EnrollmentStateName;
-};
-
-export const ENROLLMENT_GUARDS = {
-    apply: { steps: ['requestFlag', 'takeHold'], from: ['PENDING_UNPAID', 'PENDING_HOLD_FAILED'], to: 'PENDING_HELD' },
-    holdFailed: { steps: ['requestWithoutHold'], from: ['PENDING_UNPAID'], to: 'PENDING_HOLD_FAILED' },
-    holdFailedRetry: { steps: ['retryWithoutHold'], from: ['PENDING_HOLD_FAILED'], to: 'PENDING_HOLD_FAILED' },
-    manualHold: { steps: ['manualHold'], from: ['PENDING_HOLD_FAILED'], to: 'PENDING_HELD' },
-    activateHeld: { steps: ['activateHeld'], from: ['PENDING_HELD', 'PENDING_HELD_DENIED'], to: 'ACTIVE' },
-    activateUnheld: { steps: ['activateUnheld'], from: ['PENDING_UNPAID', 'PENDING_HOLD_FAILED'], to: 'ACTIVE' },
-    approveHeld: { steps: ['approveHeld'], from: ['PENDING_HELD'], to: 'ACTIVE' },
-    approveUnheld: { steps: ['approveUnheld'], from: ['PENDING_HOLD_FAILED'], to: 'ACTIVE' },
-    enrollByHandHeld: { steps: ['enrollByHandHeld'], from: ['PENDING_HELD', 'PENDING_HELD_DENIED'], to: 'ACTIVE' },
-    enrollByHandUnheld: { steps: ['enrollByHandUnheld'], from: ['PENDING_UNPAID', 'PENDING_HOLD_FAILED'], to: 'ACTIVE' },
-    denyHeld: { steps: ['denyHeld'], from: ['PENDING_HELD'], to: 'PENDING_HELD_DENIED' },
-    denyUnheld: { steps: ['denyUnheld'], from: ['PENDING_HOLD_FAILED'], to: 'PENDING_UNPAID' },
-    withdraw: {
-        steps: ['withdraw', 'releaseWithdrawnHold'],
-        admittedBy: 'withdraw',
-        from: ['PENDING_UNPAID', 'PENDING_HOLD_FAILED', 'PENDING_HELD', 'PENDING_HELD_DENIED', 'ACTIVE'],
-        to: 'WITHDRAWN',
-    },
-    reenrollPaid: { steps: ['reenrollPaid'], from: ['WITHDRAWN'], to: 'PENDING_UNPAID' },
-    reenrollComp: { steps: ['reenrollComp'], from: ['WITHDRAWN'], to: 'ACTIVE' },
-    confirmPaid: { steps: ['confirmPaid'], from: ['RESERVED'], to: 'PENDING_UNPAID' },
-    confirmComp: { steps: ['confirmComp'], from: ['RESERVED'], to: 'ACTIVE' },
-} as const satisfies Record<string, EnrollmentGuard>;
-
-export type EnrollmentGuardName = keyof typeof ENROLLMENT_GUARDS;
+export type EnrollmentEvent = keyof typeof ENROLLMENT.events;
 
 /** Every row shape the predicates can see: status × held × req × den. */
 export function enumerateEnrollmentRows(): EnrollmentRow[] {
@@ -347,18 +348,15 @@ export function enumerateEnrollmentRows(): EnrollmentRow[] {
     );
 }
 
-// ---- TRANSITIONS (as data — documentation + test oracle) ----------
+// ---- TRANSITIONS ----------------------------------------------------------
 
-/** Every declared state, including the no-row `UNENROLLED` (∅). */
-export type LifecycleState = EnrollmentStateName | 'UNENROLLED';
+/** Every declared state, including the no-row `∅`. */
+export type LifecycleState = EnrollmentStateName | '∅';
 
-/**
- * The transition table as data. Drives the coverage matrix / reachability /
- * BFS checks. NEVER executed: the guard `where`/`delete()`/`FOR UPDATE` at each
- * `guardSite` is the enforcement. `event` carries the transition's T-id. A row between
- * two present states names its guard; a create or delete has no ENROLLMENT_WRITES entry.
- */
-export const TRANSITIONS: readonly (Transition<LifecycleState> & { readonly guard?: EnrollmentGuardName })[] = [
+/** The transition table the machine's creations, events and removals imply. */
+export const TRANSITIONS = stepTransitionsOf(ENROLLMENT);
+
+export const LEGACY_TRANSITIONS: readonly (Transition<EnrollmentStateName | 'UNENROLLED'> & { readonly guard?: string })[] = [
     { event: 'T1 enroll(paid)', from: 'UNENROLLED', to: 'PENDING_UNPAID', actor: 'user/admin', guardSite: 'participantEnrollment.ts enrollParticipant → enrollmentCommands.ts enrollPlace — FOR UPDATE capacity lock' },
     { event: 'T2 enroll(comp)', from: 'UNENROLLED', to: 'ACTIVE', actor: 'user/admin', guardSite: 'participantEnrollment.ts enrollParticipant → enrollmentCommands.ts enrollPlace — entry status in same tx' },
     { event: 'T3 apply(−1 ok)', from: 'PENDING_UNPAID', to: 'PENDING_HELD', actor: 'user', guardSite: 'request-payment-plan/route.ts — CAS status:PENDING, held:null', guard: 'apply' },

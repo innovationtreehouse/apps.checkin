@@ -2,29 +2,21 @@
  * @jest-environment node
  */
 /**
- * Runs every declared enrollment guard on Postgres, over every on-diagram row shape.
- * The guard must admit exactly its declared from-states, each admitted row must
- * classify to its declared to-state afterwards, and a row it refuses must still classify.
+ * Runs the enrollment machine on Postgres, over every row shape. Each event must take
+ * exactly its declared from-states and land each on its to-state, leaving a refused
+ * row on the diagram; and every filter must take on Postgres exactly the rows the
+ * in-memory admission check says it takes.
  */
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
-import {
-    ENROLLMENT_GUARDS,
-    ENROLLMENT_WRITES,
-    classify,
-    enumerateEnrollmentRows,
-    toRow,
-    type EnrollmentGuard,
-    type EnrollmentRow,
-    type EnrollmentWrite,
-    type EnrollmentWriteName,
-} from '@/lib/programs/enrollmentState';
+import { matchesWhere } from '@/lib/lifecycle/admission';
+import { applySteps } from '@/lib/lifecycle/machine';
+import { ENROLLMENT, classify, enumerateEnrollmentRows, toRow, type EnrollmentEvent, type EnrollmentRow } from '@/lib/programs/enrollmentState';
 
 const TAG = 'enrollment-guards-test';
-const writes: Record<EnrollmentWriteName, EnrollmentWrite> = ENROLLMENT_WRITES;
-const guards: Record<string, EnrollmentGuard> = ENROLLMENT_GUARDS;
+const STAMP = new Date('2026-01-01T00:00:00Z');
 
-describe('enrollment guards on real rows', () => {
+describe('enrollment machine on real rows', () => {
     let programId: number;
     let personId: number;
     let householdId: number;
@@ -51,21 +43,22 @@ describe('enrollment guards on real rows', () => {
 
     const key = () => ({ programId_personId: { programId, personId } });
 
+    /** The row shape as the database holds it. */
+    const dbRow = (shape: EnrollmentRow) => ({
+        status: shape.status,
+        isPaymentPlanRequested: shape.isPaymentPlanRequested,
+        inventoryHeldAt: shape.inventoryHeldAt ? STAMP : null,
+        paymentPlanDeniedAt: shape.paymentPlanDeniedAt ? STAMP : null,
+    });
+
     async function seed(shape: EnrollmentRow) {
-        const now = new Date();
-        await fixtureClient.programParticipant.update({
-            where: key(),
-            data: {
-                status: shape.status,
-                isPaymentPlanRequested: shape.isPaymentPlanRequested,
-                inventoryHeldAt: shape.inventoryHeldAt ? now : null,
-                paymentPlanDeniedAt: shape.paymentPlanDeniedAt ? now : null,
-            },
-        });
+        await fixtureClient.programParticipant.update({ where: key(), data: dbRow(shape) });
     }
 
-    it.each(Object.entries(guards))('%s admits its from-states, lands on its to-state, and leaves a refused row on the diagram', async (_name, guard) => {
-        const admittedBy = guard.admittedBy ?? guard.steps[guard.steps.length - 1];
+    const state = async () => classify(toRow(await prisma.programParticipant.findUniqueOrThrow({ where: key() })));
+
+    it.each(Object.keys(ENROLLMENT.events) as EnrollmentEvent[])('%s takes its from-states, lands on its to-state, and leaves a refused row on the diagram', async (event) => {
+        const spec = ENROLLMENT.events[event];
         const admitted = new Set<string>();
         const refusedOffDiagram: string[] = [];
         const landed: Record<string, string | null> = {};
@@ -73,23 +66,33 @@ describe('enrollment guards on real rows', () => {
             const from = classify(shape);
             if (from === null) continue;
             await seed(shape);
-            let took = false;
-            for (const step of guard.steps) {
-                const { count } = await fixtureClient.programParticipant.updateMany({
-                    where: { programId, personId, ...writes[step].where },
-                    data: writes[step].data(new Date()),
-                });
-                if (step === admittedBy) took = count > 0;
-            }
-            if (!took) {
-                if (classify(toRow(await prisma.programParticipant.findUniqueOrThrow({ where: key() }))) === null) refusedOffDiagram.push(from);
+            const moved = await applySteps(prisma, ENROLLMENT, { programId, personId }, event, { record: 'none' });
+            if (!moved.applied) {
+                if ((await state()) === null) refusedOffDiagram.push(from);
                 continue;
             }
             admitted.add(from);
-            landed[from] = classify(toRow(await prisma.programParticipant.findUniqueOrThrow({ where: key() })));
+            landed[from] = await state();
         }
-        expect([...admitted].sort()).toEqual([...guard.from].sort());
-        expect(landed).toEqual(Object.fromEntries(guard.from.map((from) => [from, guard.to])));
+        const from: readonly string[] = spec.from;
+        expect([...admitted].sort()).toEqual([...from].sort());
+        expect(landed).toEqual(Object.fromEntries(from.map((f) => [f, spec.to])));
         expect(refusedOffDiagram).toEqual([]);
+    });
+
+    const filters = [
+        ...Object.entries(ENROLLMENT.steps).map(([name, step]) => [`step ${name}`, step.where] as const),
+        ...Object.entries(ENROLLMENT.removals).map(([name, removal]) => [`removal ${name}`, removal.where] as const),
+    ];
+
+    it.each(filters)('%s takes on Postgres exactly the rows the in-memory check says it takes', async (_name, where) => {
+        const disagreements: string[] = [];
+        for (const shape of enumerateEnrollmentRows()) {
+            await seed(shape);
+            const inMemory = matchesWhere(dbRow(shape), where);
+            const onPostgres = (await prisma.programParticipant.count({ where: { programId, personId, AND: [where] } })) === 1;
+            if (inMemory !== onPostgres) disagreements.push(`${JSON.stringify(shape)}: in memory ${inMemory}, on Postgres ${onPostgres}`);
+        }
+        expect(disagreements).toEqual([]);
     });
 });

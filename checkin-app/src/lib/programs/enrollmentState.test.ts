@@ -10,10 +10,14 @@ import {
     validate,
     toRow,
     TRANSITIONS,
+    LEGACY_TRANSITIONS,
+    ENROLLMENT,
+    enumerateEnrollmentRows,
     type EnrollmentRow,
     type LifecycleState,
 } from './enrollmentState';
 import { assertEnumParity, reachability, type Expect, type Equal } from '@/lib/lifecycle';
+import { checkAdmission, matchesWhere } from '@/lib/lifecycle/admission';
 
 const LOCAL_STATUSES = ['PENDING', 'ACTIVE', 'WITHDRAWN', 'RESERVED'] as const;
 type Status = (typeof LOCAL_STATUSES)[number];
@@ -232,10 +236,10 @@ describe('enum parity', () => {
 // ---- transitions ------------------------------------------------------------
 
 describe('TRANSITIONS (as data)', () => {
-    const ALL: LifecycleState[] = ['UNENROLLED', 'PENDING_UNPAID', 'PENDING_HOLD_FAILED', 'PENDING_HELD', 'PENDING_HELD_DENIED', 'ACTIVE', 'WITHDRAWN', 'RESERVED'];
+    const ALL: LifecycleState[] = ['∅', 'PENDING_UNPAID', 'PENDING_HOLD_FAILED', 'PENDING_HELD', 'PENDING_HELD_DENIED', 'ACTIVE', 'WITHDRAWN', 'RESERVED'];
 
     test('every state is reachable from ∅', () => {
-        const r = reachability(TRANSITIONS, ALL, ['UNENROLLED'], ['UNENROLLED', 'ACTIVE']);
+        const r = reachability(TRANSITIONS, ALL, ['∅'], ['∅', 'ACTIVE']);
         expect(r.unreachable).toEqual([]);
     });
 
@@ -248,7 +252,82 @@ describe('TRANSITIONS (as data)', () => {
 
     test('a reservation leaves only by removal or confirmation, never by withdrawal', () => {
         const exits = TRANSITIONS.filter((t) => t.from === 'RESERVED').map((t) => t.to).sort();
-        expect([...new Set(exits)]).toEqual(['ACTIVE', 'PENDING_UNPAID', 'UNENROLLED']);
-        expect(TRANSITIONS.filter((t) => t.to === 'RESERVED').map((t) => t.from)).toEqual(['UNENROLLED']);
+        expect([...new Set(exits)]).toEqual(['ACTIVE', 'PENDING_UNPAID', '∅']);
+        expect(TRANSITIONS.filter((t) => t.to === 'RESERVED').map((t) => t.from)).toEqual(['∅']);
+    });
+});
+
+// ---- the machine -------------------------------------------------------------
+
+/** Every row shape, as the database holds it: nullable timestamps as Date or null. */
+const DB_ROWS = enumerateEnrollmentRows().map((r) => ({
+    status: r.status,
+    inventoryHeldAt: r.inventoryHeldAt ? D : null,
+    isPaymentPlanRequested: r.isPaymentPlanRequested,
+    paymentPlanDeniedAt: r.paymentPlanDeniedAt ? D : null,
+}));
+
+describe('ENROLLMENT', () => {
+    test('each admitting filter takes exactly its event\'s from-states, and each removal its own', () => {
+        expect(checkAdmission(ENROLLMENT, DB_ROWS)).toEqual([]);
+    });
+
+    test('every filter uses only the operators the in-memory check reads', () => {
+        const filters = [...Object.values(ENROLLMENT.steps).map((s) => s.where), ...Object.values(ENROLLMENT.removals).map((r) => r.where)];
+        for (const where of filters) for (const row of DB_ROWS) expect(() => matchesWhere(row, where)).not.toThrow();
+    });
+
+    test('names the same state as classify for every row shape', () => {
+        for (const row of DB_ROWS) expect(ENROLLMENT.classify(row)).toBe(classify(toRow(row)));
+    });
+});
+
+/** Each event of the literal table, by the creation, event or removal that now makes the move. */
+const LEGACY_EVENT: Record<string, string> = {
+    'T1 enroll(paid)': 'enrollPaid',
+    'T2 enroll(comp)': 'enrollComp',
+    'T3 apply(−1 ok)': 'apply',
+    'T3f apply(−1 FAILS)': 'holdFailed',
+    'T3 apply(retry)': 'apply',
+    'T3m manual-hold': 'manualHold',
+    'T4 activate(payment)': 'activateUnheld',
+    'T4 activate(held)': 'activateHeld',
+    'T4 activate(denied)': 'activateHeld',
+    'T4 activate(hold failed)': 'activateUnheld',
+    'T5 approve': 'approveHeld',
+    'T5 approve(no hold)': 'approveUnheld',
+    'T6 deny': 'denyHeld',
+    'T6f deny(no hold)': 'denyUnheld',
+    'T7 remove(unpaid)': 'remove',
+    'T9 remove': 'remove',
+    'T9 remove(hold failed)': 'remove',
+    'T9 remove(denied)': 'remove',
+    'T11 remove(comp/approved)': 'remove',
+    'T12 withdraw': 'withdraw',
+    'T13 withdraw(held)': 'withdraw',
+    'T13 withdraw(unpaid)': 'withdraw',
+    'T13 withdraw(hold failed)': 'withdraw',
+    'T13 withdraw(denied)': 'withdraw',
+    'T14 re-enroll(paid)': 'reenrollPaid',
+    'T15 re-enroll(comp)': 'reenrollComp',
+    'T16 enroll-by-hand(unpaid)': 'enrollByHandUnheld',
+    'T16 enroll-by-hand(hold failed)': 'enrollByHandUnheld',
+    'T16 enroll-by-hand(held)': 'enrollByHandHeld',
+    'T16 enroll-by-hand(denied)': 'enrollByHandHeld',
+    'T17 reserve': 'reserve',
+    'T18 decline': 'dropReservation',
+    'T18 unreserve': 'dropReservation',
+    'T18 release': 'dropReservation',
+    'T19 confirm(paid)': 'confirmPaid',
+    'T19 confirm(comp)': 'confirmComp',
+};
+
+describe('derived TRANSITIONS', () => {
+    test('equal the literal table, edge for edge, under the event renaming', () => {
+        const state = (s: string) => (s === 'UNENROLLED' ? '∅' : s);
+        const edge = (t: { from: string; to: string; event: string }) => `${t.from} > ${t.to} by ${t.event}`;
+        const legacy = new Set(LEGACY_TRANSITIONS.map((t) => edge({ from: state(t.from), to: state(t.to), event: LEGACY_EVENT[t.event] })));
+        expect(Object.keys(LEGACY_EVENT).sort()).toEqual(LEGACY_TRANSITIONS.map((t) => t.event).sort());
+        expect(TRANSITIONS.map(edge).sort()).toEqual([...legacy].sort());
     });
 });
