@@ -172,7 +172,6 @@ const ENROLLMENT_WRITE_SITES: Record<Exclude<EnrollmentWriteName, 'reenrollPaid'
     denyHeld: 'lib/programs/enrollmentCommands.ts',
     denyUnheld: 'lib/programs/enrollmentCommands.ts',
     withdraw: 'lib/programs/enrollmentCommands.ts',
-    releaseWithdrawnHold: 'lib/programs/enrollmentCommands.ts',
 };
 
 describe('enrollment guards ↔ TRANSITIONS', () => {

@@ -43,6 +43,7 @@ const PAYMENT_METHOD_FIELDS = [
     'isPaymentPlanRequested',
     'scholarshipRequestKind',
     'paymentPlanDeniedAt',
+    'feeHelpRequest',
     'inventoryHeldAt',
     'seatTakenWithoutSaleAt',
     'wasOrgMemberAtApproval',
@@ -57,6 +58,7 @@ const deniedRow = {
     isPaymentPlanRequested: false,
     scholarshipRequestKind: 'SCHOLARSHIP',
     paymentPlanDeniedAt: '2026-01-08T00:00:00.000Z',
+    feeHelpRequest: 'DENIED',
     inventoryHeldAt: '2026-01-06T00:00:00.000Z',
     seatTakenWithoutSaleAt: null,
     wasOrgMemberAtApproval: null,
@@ -69,6 +71,7 @@ const approvedRow = {
     isPaymentPlanRequested: true,
     scholarshipRequestKind: 'PAYMENT_PLAN',
     paymentPlanDeniedAt: null,
+    feeHelpRequest: 'NONE',
     inventoryHeldAt: null,
     seatTakenWithoutSaleAt: '2026-01-09T00:00:00.000Z',
     wasOrgMemberAtApproval: true,
@@ -122,6 +125,7 @@ describe('ProgramParticipant payment method: finance and the Board see it on the
         expect(denied.scholarshipRequestKind).toBe('SCHOLARSHIP');
         expect(denied.paymentPlanDeniedAt).toBe('2026-01-08T00:00:00.000Z');
         expect(denied.inventoryHeldAt).toBe('2026-01-06T00:00:00.000Z');
+        expect(denied.feeHelpRequest).toBe('DENIED');
 
         const approved = strip(endpoint, role, approvedRow, ctx());
         expect(approved.isPaymentPlanRequested).toBe(true);

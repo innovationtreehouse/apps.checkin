@@ -34,7 +34,7 @@ type Table = ScannedTable | 'OrgMembership';
 type Entry = { file: string; table: Table; count: number; reason: string };
 
 const MACHINE_COLUMNS: Record<ScannedTable, readonly string[]> = {
-    ProgramParticipant: ['status', 'inventoryHeldAt', 'isPaymentPlanRequested', 'paymentPlanDeniedAt'],
+    ProgramParticipant: ['status', 'inventoryHeldAt', 'isPaymentPlanRequested', 'paymentPlanDeniedAt', 'feeHelpRequest'],
     OrgMembershipProcess: ['status', 'contractSignedAt', 'bgConsentAt', 'bgClearedAt', 'paidAt'],
     Program: ['phase', 'enrollmentStatus', 'offSaleAt', 'saleEndedAt'],
 };

@@ -20,6 +20,8 @@ import { POST as RefusePost } from '@/app/api/finance-ops/payment-plans/refuse/r
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
 import { deleteAndReleaseHold, withdrawParticipant } from '@/lib/program/capacity';
 import { POST as EnrollPost } from '@/app/api/programs/[id]/participants/route';
+import fs from 'fs';
+import path from 'path';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import * as shopify from '@/lib/shopify/stock';
@@ -30,7 +32,8 @@ jest.mock('@/lib/shopify/stock', () => {
     const actual = jest.requireActual('@/lib/shopify/stock');
     return { ...actual, changeProgramStockWith: jest.fn(actual.changeProgramStockWith) };
 });
-import { classify, validate, toRow, type EnrollmentStateName } from '@/lib/programs/enrollmentState';
+import { classify, validate, toRow, enumerateEnrollmentRows, type EnrollmentStateName } from '@/lib/programs/enrollmentState';
+import type { FeeHelpRequest } from '@/generated/prisma/client';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -39,6 +42,22 @@ jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
 const mockSession = require('next-auth/next').getServerSession;
 
 const TAG = 'enroll-oracle-test';
+
+const FEE_HELP_MIGRATION = path.join(__dirname, '../../../prisma/migrations/20261209120000_fee_help_request/migration.sql');
+
+/** The migration's backfill, scoped to one place by appending a WHERE. */
+function backfillForOnePlace(): string {
+    const block = fs.readFileSync(FEE_HELP_MIGRATION, 'utf8').split('-- >>> BACKFILL START')[1].split('-- >>> BACKFILL END')[0];
+    return `${block.trim().replace(/;$/, '')} WHERE "programId" = $1 AND "personId" = $2`;
+}
+
+/** What the backfill's CASE gives a row, read off the design. */
+function feeHelpFromFlags(row: { status: string; req: boolean; den: boolean }, current: FeeHelpRequest): FeeHelpRequest {
+    if (row.status !== 'PENDING') return 'NONE';
+    if (row.req) return 'OPEN';
+    if (current === 'DENIED' || row.den) return 'DENIED';
+    return 'NONE';
+}
 
 describe('enrollment state — validator oracle over real transitions', () => {
     let programId: number;
@@ -90,6 +109,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
                 isPaymentPlanRequested: fields.req,
                 inventoryHeldAt: fields.held ? now : null,
                 paymentPlanDeniedAt: fields.den ? now : null,
+                feeHelpRequest: feeHelpFromFlags({ status: fields.status ?? 'PENDING', req: fields.req, den: fields.den }, 'NONE'),
                 pendingSince: fields.pendingSince ?? now,
                 shopifyOrderId: null,
                 seatTakenWithoutSaleAt: null,
@@ -101,6 +121,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
                 isPaymentPlanRequested: fields.req,
                 inventoryHeldAt: fields.held ? now : null,
                 paymentPlanDeniedAt: fields.den ? now : null,
+                feeHelpRequest: feeHelpFromFlags({ status: fields.status ?? 'PENDING', req: fields.req, den: fields.den }, 'NONE'),
                 pendingSince: fields.pendingSince ?? now,
             },
         });
@@ -385,5 +406,34 @@ describe('enrollment state — validator oracle over real transitions', () => {
         const r = toRow(dbRow);
         expect(classify(r)).toBeNull(); // off-diagram
         expect(validate(r)).toEqual({ invariant: 'I1' });
+    });
+
+    it('the feeHelpRequest backfill maps every old-flag shape as its CASE says, from any prior value', async () => {
+        await seed({ req: false, held: false, den: false });
+        const sql = backfillForOnePlace();
+        const got: string[] = [];
+        const want: string[] = [];
+        for (const shape of enumerateEnrollmentRows()) {
+            for (const prior of ['NONE', 'OPEN', 'DENIED'] as const) {
+                const now = new Date();
+                await fixtureClient.programParticipant.update({
+                    where: { programId_personId: { programId, personId: selfId } },
+                    data: {
+                        status: shape.status,
+                        isPaymentPlanRequested: shape.isPaymentPlanRequested,
+                        inventoryHeldAt: shape.inventoryHeldAt ? now : null,
+                        paymentPlanDeniedAt: shape.paymentPlanDeniedAt ? now : null,
+                        feeHelpRequest: prior,
+                    },
+                });
+                await prisma.$executeRawUnsafe(sql, programId, selfId);
+                const row = await prisma.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId: selfId } } });
+                const label = `${JSON.stringify(shape)} from ${prior}`;
+                got.push(`${label} → ${row.feeHelpRequest}`);
+                want.push(`${label} → ${feeHelpFromFlags({ status: shape.status, req: shape.isPaymentPlanRequested, den: shape.paymentPlanDeniedAt }, prior)}`);
+            }
+        }
+        expect(got).toHaveLength(96);
+        expect(got).toEqual(want);
     });
 });

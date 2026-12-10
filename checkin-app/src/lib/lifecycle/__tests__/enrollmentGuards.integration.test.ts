@@ -8,6 +8,8 @@
  */
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import type { FeeHelpRequest } from '@/generated/prisma/client';
+import { withdrawEnrollment } from '@/lib/programs/enrollmentCommands';
 import {
     ENROLLMENT_GUARDS,
     ENROLLMENT_WRITES,
@@ -15,6 +17,7 @@ import {
     enumerateEnrollmentRows,
     toRow,
     type EnrollmentGuard,
+    type EnrollmentGuardName,
     type EnrollmentRow,
     type EnrollmentWrite,
     type EnrollmentWriteName,
@@ -23,6 +26,34 @@ import {
 const TAG = 'enrollment-guards-test';
 const writes: Record<EnrollmentWriteName, EnrollmentWrite> = ENROLLMENT_WRITES;
 const guards: Record<string, EnrollmentGuard> = ENROLLMENT_GUARDS;
+
+/** The release 1 backfill's mapping of the old flags. */
+function backfilled(shape: EnrollmentRow): FeeHelpRequest {
+    if (shape.status !== 'PENDING') return 'NONE';
+    if (shape.isPaymentPlanRequested) return 'OPEN';
+    return shape.paymentPlanDeniedAt ? 'DENIED' : 'NONE';
+}
+
+/** The feeHelpRequest each guard leaves on a row it takes. */
+const FEE_HELP_AFTER: Record<string, FeeHelpRequest> = {
+    apply: 'OPEN',
+    holdFailed: 'OPEN',
+    holdFailedRetry: 'OPEN',
+    manualHold: 'OPEN',
+    activateHeld: 'NONE',
+    activateUnheld: 'NONE',
+    approveHeld: 'NONE',
+    approveUnheld: 'NONE',
+    enrollByHandHeld: 'NONE',
+    enrollByHandUnheld: 'NONE',
+    denyHeld: 'DENIED',
+    denyUnheld: 'DENIED',
+    withdraw: 'NONE',
+    reenrollPaid: 'NONE',
+    reenrollComp: 'NONE',
+    confirmPaid: 'NONE',
+    confirmComp: 'NONE',
+} satisfies Record<EnrollmentGuardName, FeeHelpRequest>;
 
 describe('enrollment guards on real rows', () => {
     let programId: number;
@@ -51,7 +82,7 @@ describe('enrollment guards on real rows', () => {
 
     const key = () => ({ programId_personId: { programId, personId } });
 
-    async function seed(shape: EnrollmentRow) {
+    async function seed(shape: EnrollmentRow, feeHelpRequest: FeeHelpRequest = backfilled(shape)) {
         const now = new Date();
         await fixtureClient.programParticipant.update({
             where: key(),
@@ -60,15 +91,20 @@ describe('enrollment guards on real rows', () => {
                 isPaymentPlanRequested: shape.isPaymentPlanRequested,
                 inventoryHeldAt: shape.inventoryHeldAt ? now : null,
                 paymentPlanDeniedAt: shape.paymentPlanDeniedAt ? now : null,
+                feeHelpRequest,
             },
         });
     }
 
-    it.each(Object.entries(guards))('%s admits its from-states, lands on its to-state, and leaves a refused row on the diagram', async (_name, guard) => {
+    const unpaid: EnrollmentRow = { status: 'PENDING', inventoryHeldAt: false, isPaymentPlanRequested: false, paymentPlanDeniedAt: false };
+    const held: EnrollmentRow = { status: 'PENDING', inventoryHeldAt: true, isPaymentPlanRequested: true, paymentPlanDeniedAt: false };
+
+    it.each(Object.entries(guards))('%s admits its from-states, lands on its to-state with its feeHelpRequest, and leaves a refused row on the diagram', async (name, guard) => {
         const admittedBy = guard.admittedBy ?? guard.steps[guard.steps.length - 1];
         const admitted = new Set<string>();
         const refusedOffDiagram: string[] = [];
         const landed: Record<string, string | null> = {};
+        const feeHelp: Record<string, FeeHelpRequest> = {};
         for (const shape of enumerateEnrollmentRows()) {
             const from = classify(shape);
             if (from === null) continue;
@@ -86,10 +122,54 @@ describe('enrollment guards on real rows', () => {
                 continue;
             }
             admitted.add(from);
-            landed[from] = classify(toRow(await prisma.programParticipant.findUniqueOrThrow({ where: key() })));
+            const row = await prisma.programParticipant.findUniqueOrThrow({ where: key() });
+            landed[from] = classify(toRow(row));
+            feeHelp[from] = row.feeHelpRequest;
         }
         expect([...admitted].sort()).toEqual([...guard.from].sort());
         expect(landed).toEqual(Object.fromEntries(guard.from.map((from) => [from, guard.to])));
+        expect(feeHelp).toEqual(Object.fromEntries(guard.from.map((from) => [from, FEE_HELP_AFTER[name]])));
         expect(refusedOffDiagram).toEqual([]);
+    });
+
+    it('denyUnheld records DENIED while the old flags read as an unpaid claim', async () => {
+        await seed({ ...unpaid, isPaymentPlanRequested: true });
+        const { count } = await fixtureClient.programParticipant.updateMany({
+            where: { programId, personId, ...writes.denyUnheld.where },
+            data: writes.denyUnheld.data(new Date()),
+        });
+        const row = await prisma.programParticipant.findUniqueOrThrow({ where: key() });
+        expect(count).toBe(1);
+        expect(row.feeHelpRequest).toBe('DENIED');
+        expect(classify(toRow(row))).toBe('PENDING_UNPAID');
+    });
+
+    it('takeHold matches no refused place without a hold', async () => {
+        await seed(unpaid, 'DENIED');
+        const { count } = await fixtureClient.programParticipant.updateMany({
+            where: { programId, personId, ...writes.takeHold.where },
+            data: writes.takeHold.data(new Date()),
+        });
+        const row = await prisma.programParticipant.findUniqueOrThrow({ where: key() });
+        expect(count).toBe(0);
+        expect(row.inventoryHeldAt).toBeNull();
+        expect(row.feeHelpRequest).toBe('DENIED');
+    });
+
+    it('withdrawing a held place clears the hold in the same write and reports it once', async () => {
+        await seed(held);
+        const first = await prisma.$transaction((tx) => withdrawEnrollment(tx, { programId, personId }, {}, new Date()));
+        const second = await prisma.$transaction((tx) => withdrawEnrollment(tx, { programId, personId }, {}, new Date()));
+        const row = await prisma.programParticipant.findUniqueOrThrow({ where: key() });
+        expect(first).toEqual({ heldReleased: 1 });
+        expect(second).toBeNull();
+        expect({ status: row.status, inventoryHeldAt: row.inventoryHeldAt, feeHelpRequest: row.feeHelpRequest })
+            .toEqual({ status: 'WITHDRAWN', inventoryHeldAt: null, feeHelpRequest: 'NONE' });
+    });
+
+    it('withdrawing an unheld place releases nothing', async () => {
+        await seed(unpaid);
+        const result = await prisma.$transaction((tx) => withdrawEnrollment(tx, { programId, personId }, {}, new Date()));
+        expect(result).toEqual({ heldReleased: 0 });
     });
 });
