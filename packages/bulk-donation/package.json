@@ -51,7 +51,7 @@
   "devDependencies": {
     "@checkin/pg-test-harness": "*",
     "@checkin/receipt-contract-fixtures": "*",
-    "@types/node": "^22.0.0",
+    "@types/node": "^24.0.0",
     "@types/pg": "^8.0.0",
     "@vitest/coverage-v8": "^4.1.12",
     "dotenv": "^17.0.0",
