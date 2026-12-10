@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { MEMBERSHIP_OPS_ADMIN_ROLES } from '@/lib/nav/sections/membershipOps';
-import { Stack, Text, TextInput } from '@mantine/core';
+import { Button, Stack, Text, TextInput } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { clearError, errorMessage, LoadError, showError, showSuccess } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
@@ -118,6 +118,22 @@ export default function AdminHouseholdsPage() {
     await grant(householdId, reason, pendingGrant, grantAcknowledged);
   };
 
+  const exportMembers = async () => {
+    try {
+      const { csv } = await api<{ csv: string }>('/api/membership-ops/members/export');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `members-${orgToday().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (e) {
+      showError(errorMessage(e), { key: 'members-export' });
+    }
+  };
+
   if (authLoading) {
     return <PageLoader />;
   }
@@ -146,6 +162,8 @@ export default function AdminHouseholdsPage() {
         shop access and other organizational privileges. Denying membership blocks login for every
         member of the household — a household containing a board member must have that role removed first.
       </Text>
+
+      {isBoard && <Button variant="default" onClick={exportMembers} maw={260}>Download current members (CSV)</Button>}
 
       {error && <LoadError what="the households" message={error} onRetry={reload} />}
 

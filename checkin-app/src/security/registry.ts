@@ -608,6 +608,20 @@ defineRoute({
     ],
 });
 
+// Board downloads current members' addresses as CSV text. Board-only: the list
+// is every current member's email and name. The bag is { MembersExport }, the
+// CSV text (pii) and its row count, sent unwrapped. The route ships in a
+// follow-up PR; until then the entry is inert.
+defineRoute({
+    endpoint: 'GET /api/membership-ops/members/export',
+    authorize: { anyRole: ['isBoardMember'] },
+    envelope: null,
+    returns: ['MembersExport'],
+    orderedView: [
+        ['isBoardMember', ['everyones:pii', 'everyones:internal', 'public']],
+    ],
+});
+
 // The Roles screen: every person in a live household or holding a role, with
 // their email, role flags, youth flag and Key Volunteer Agreement standing.
 // Sysadmin and board only, the set that grants and revokes roles. 'personal'
