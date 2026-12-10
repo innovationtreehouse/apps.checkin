@@ -25,7 +25,7 @@ export type ByHandColumns = Pick<Columns, "pendingSince" | "enrollmentBasis" | "
 export type EnrollmentAudit = { actor: AuditActor; record: (row: ProgramParticipant) => AuditShape };
 
 /** The engine's audit choice for an exit: the caller's row, or none when the caller writes none. */
-const exitAudit = (audit?: EnrollmentAudit) => audit ?? { record: "none" as const };
+const exitAudit = (audit?: EnrollmentAudit): EnrollmentAudit | { record: "none" } => audit ?? { record: "none" };
 
 const keyOf = ({ programId, personId }: EnrollmentKey) => ({ programId_personId: { programId, personId } });
 
@@ -109,10 +109,10 @@ export async function confirmManualHold(tx: TxClient, key: EnrollmentKey, actorI
  * the activation cleared; neither matching means the place was not pending.
  */
 export async function activateOnPayment(tx: TxClient, key: EnrollmentKey, shopifyOrderId: string): Promise<{ activated: boolean; released: number }> {
-    const opts = { with: { pendingSince: null, shopifyOrderId }, record: "none" } as const;
-    const held = await applySteps(tx, ENROLLMENT, key, "activateHeld", opts);
-    const released = held.matched.activateHeld ?? 0;
-    const unheld = released ? 0 : (await applySteps(tx, ENROLLMENT, key, "activateUnheld", opts)).matched.activateUnheld ?? 0;
+    const activate = (event: "activateHeld" | "activateUnheld") =>
+        applySteps(tx, ENROLLMENT, key, event, { with: { pendingSince: null, shopifyOrderId }, record: "none" });
+    const released = (await activate("activateHeld")).matched.activateHeld ?? 0;
+    const unheld = released ? 0 : (await activate("activateUnheld")).matched.activateUnheld ?? 0;
     return { activated: released > 0 || unheld > 0, released };
 }
 
