@@ -211,7 +211,7 @@ export async function logCloseDepartures(
  *  instant is converted AT TIME ZONE 'UTC' or the comparison is off by the
  *  server's offset. */
 const closeMoment = (id: number, closedAt: Date) => Prisma.sql`t AS (
-    SELECT (${closedAt.toISOString()}::timestamptz AT TIME ZONE 'UTC') AS close_at, fc."createdAt" AS recorded_at
+    SELECT (${closedAt.toISOString()}::timestamptz AT TIME ZONE 'UTC') AS close_at, fc."createdAt" AS recorded_at, fc.via
     FROM "FacilityClose" fc WHERE fc.id = ${id}
 )`;
 
@@ -241,10 +241,14 @@ const machineDepartedAfterClose = Prisma.sql`(v."departedVia" IN ('AUTO_CLOSE'::
  *  An arrival up to {@link LATE_CLOSE_SKEW_MS} after the close is a kiosk clock
  *  disagreeing with the close's, so it departs too, unless the server stamped it
  *  (a live badge) after it recorded the close: that arrival came
- *  after the close. Further past the close is someone who came in after lock-up. */
+ *  after the close. Further past the close is someone who came in after lock-up.
+ *  A close from the kiosk's own queue gets no allowance: the facility's one kiosk
+ *  stamped it and any replayed arrival with the same clock, as the replayed-arrival
+ *  fence also assumes. */
 const closeSweeps = Prisma.sql`v."deletedAt" IS NULL
     AND (v."arrivedAt" <= t.close_at
          OR (v."arrivedAt" <= t.close_at + ${LATE_CLOSE_SKEW_MS}::double precision * interval '1 millisecond'
+             AND t.via <> 'KIOSK_OFFLINE'::"FacilityCloseVia"
              AND NOT (v."arrivedAt" > t.recorded_at
                       AND (v."arrivedVia" IS NOT DISTINCT FROM 'TYPED'::"VisitSource" OR ${liveBadgeArrival}))))
     AND (v."departedAt" IS NULL OR ${machineDepartedAfterClose})`;

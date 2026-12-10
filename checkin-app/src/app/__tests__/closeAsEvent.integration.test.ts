@@ -441,6 +441,21 @@ describe('close as one recorded event (real DB)', () => {
         });
 
         it.each([
+            ['an offline close keeps a replayed arrival 1 minute after it', 'KIOSK_OFFLINE', 60_000, null],
+            ['a live close departs a replayed arrival 1 minute after it', 'KIOSK', 60_000, 'FACILITY_CLOSE'],
+            ['an offline close departs a replayed arrival at its time', 'KIOSK_OFFLINE', 0, 'FACILITY_CLOSE'],
+            ['a live close departs a replayed arrival at its time', 'KIOSK', 0, 'FACILITY_CLOSE'],
+        ] as const)('a stalled close: %s', async (_, via, afterClose, departedVia) => {
+            const closedAt = at(2 * 60_000);
+            await prisma.facilityClose.create({ data: { closedAt, closedById: k.id, via, executedAt: null } });
+            const mv = await open(m, new Date(closedAt.getTime() + afterClose), { arrivedLive: false });
+
+            await executePendingCloses();
+
+            expect((await reload(mv)).departedVia).toBe(departedVia);
+        });
+
+        it.each([
             ['replayed, despite a badge log just before: held', false, false],
             ['unset, a badge log just before: departs (fallback)', null, true],
         ] as const)('a queued OUT behind a later open visit reads its arrivedLive: %s', async (_, arrivedLive, departs) => {
