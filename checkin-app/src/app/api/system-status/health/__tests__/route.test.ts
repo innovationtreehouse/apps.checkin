@@ -54,7 +54,7 @@ describe('GET /api/system-status/health day buckets', () => {
     });
 });
 
-describe('GET /api/system-status/health lead-email counts (HOUSEHOLD.3-d12, EMAIL.9-d11)', () => {
+describe('GET /api/system-status/health lead-email counts', () => {
     it('counts member households with no lead email and unfinished programs with no leader email', async () => {
         prisma.systemMetricLog.findMany = jest.fn().mockResolvedValue([]);
         prisma.systemMetricLog.deleteMany = jest.fn().mockResolvedValue({ count: 0 });
