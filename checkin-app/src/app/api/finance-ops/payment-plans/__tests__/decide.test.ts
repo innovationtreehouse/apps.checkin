@@ -22,7 +22,7 @@ const householdOf: Record<number, number> = { [ACTOR]: FINANCE_HOUSEHOLD, [KID]:
 
 const tx = {
     $queryRawUnsafe: jest.fn(),
-    programParticipant: { updateMany: jest.fn(), findFirst: jest.fn() },
+    programParticipant: { updateMany: jest.fn(), findFirst: jest.fn(), findUnique: jest.fn() },
     auditLog: { create: jest.fn() },
 };
 const prismaMock = {
@@ -59,7 +59,9 @@ beforeEach(() => {
     householdOf[KID] = FAMILY_HOUSEHOLD;
     tx.$queryRawUnsafe.mockResolvedValue([]);
     tx.programParticipant.updateMany.mockResolvedValue({ count: 1 });
-    tx.programParticipant.findFirst.mockResolvedValue({ status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date(), paymentPlanDeniedAt: null });
+    const held = { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date(), paymentPlanDeniedAt: null };
+    tx.programParticipant.findFirst.mockResolvedValue(held);
+    tx.programParticipant.findUnique.mockResolvedValue(held);
     tx.auditLog.create.mockResolvedValue({});
 });
 

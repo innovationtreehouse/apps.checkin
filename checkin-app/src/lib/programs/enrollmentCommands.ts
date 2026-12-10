@@ -29,6 +29,17 @@ const exitAudit = (audit?: EnrollmentAudit): EnrollmentAudit | { record: "none" 
 
 const keyOf = ({ programId, personId }: EnrollmentKey) => ({ programId_personId: { programId, personId } });
 
+/**
+ * Whether the row's last committed version carries a hold, read without waiting
+ * on its lock. A payment-plan decision tries its held event only then, so a hold
+ * still uncommitted elsewhere makes its unheld event wait for it and then refuse,
+ * leaving the new hold for a decision of its own.
+ */
+async function committedHold(tx: TxClient, key: EnrollmentKey): Promise<boolean> {
+    const row = await tx.programParticipant.findUnique({ where: keyOf(key), select: { inventoryHeldAt: true } });
+    return row?.inventoryHeldAt != null;
+}
+
 /** The audit row a payment-plan decision writes: the change the board made. */
 const decision = (newData: Prisma.InputJsonObject) => (): AuditShape => ({ action: "EDIT", newData });
 
@@ -59,12 +70,14 @@ export async function approvePaymentPlan(tx: TxClient, key: EnrollmentKey, actor
     const actor = personActor(actorId);
     const approval = { pendingSince: null, wasOrgMemberAtApproval };
     const seatTakenWithoutSaleAt = new Date();
-    const held = await applySteps(tx, ENROLLMENT, key, "approveHeld", {
-        actor,
-        with: { ...approval, seatTakenWithoutSaleAt },
-        record: decision({ ...ENROLLMENT.steps.approveHeld.data(seatTakenWithoutSaleAt), ...approval, seatTakenWithoutSaleAt }),
-    });
-    if (held.applied) return true;
+    if (await committedHold(tx, key)) {
+        const held = await applySteps(tx, ENROLLMENT, key, "approveHeld", {
+            actor,
+            with: { ...approval, seatTakenWithoutSaleAt },
+            record: decision({ ...ENROLLMENT.steps.approveHeld.data(seatTakenWithoutSaleAt), ...approval, seatTakenWithoutSaleAt }),
+        });
+        if (held.applied) return true;
+    }
     const unheld = await applySteps(tx, ENROLLMENT, key, "approveUnheld", {
         actor,
         with: approval,
@@ -80,12 +93,14 @@ export async function approvePaymentPlan(tx: TxClient, key: EnrollmentKey, actor
  */
 export async function denyPaymentPlan(tx: TxClient, key: EnrollmentKey, actorId: number, deniedAt: Date): Promise<boolean> {
     const actor = personActor(actorId);
-    const held = await applySteps(tx, ENROLLMENT, key, "denyHeld", {
-        actor,
-        at: deniedAt,
-        record: decision(ENROLLMENT.steps.denyHeld.data(deniedAt)),
-    });
-    if (held.applied) return true;
+    if (await committedHold(tx, key)) {
+        const held = await applySteps(tx, ENROLLMENT, key, "denyHeld", {
+            actor,
+            at: deniedAt,
+            record: decision(ENROLLMENT.steps.denyHeld.data(deniedAt)),
+        });
+        if (held.applied) return true;
+    }
     const unheld = await applySteps(tx, ENROLLMENT, key, "denyUnheld", {
         actor,
         at: deniedAt,

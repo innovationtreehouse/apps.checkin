@@ -128,9 +128,10 @@ export async function deleteAndReleaseHold(
 ): Promise<{ enrollment: ProgramParticipant; released: boolean; shopifyOk: boolean }> {
     const today = await orgToday();
     const { result, landed } = await changeProgramStockWith({ id: programId, shopifyVariantId: program.shopifyVariantId }, "hold-release", async (tx) => {
-        const where = onlyWhere(only);
-        const removal = where.status === "RESERVED" ? "dropReservation" : "remove";
-        const enrollment = await removeEnrollment(tx, { programId, personId }, removal, where, audit);
+        const key = { programId, personId };
+        const current = await tx.programParticipant.findUnique({ where: { programId_personId: key }, select: { status: true } });
+        const removal = current?.status === "RESERVED" ? "dropReservation" : "remove";
+        const enrollment = await removeEnrollment(tx, key, removal, onlyWhere(only), audit);
         await alsoInTx?.(tx);
         const unsoldPlace = enrollment.status === "ACTIVE" && enrollment.seatTakenWithoutSaleAt !== null;
         const released = !!enrollment.inventoryHeldAt || unsoldPlace;

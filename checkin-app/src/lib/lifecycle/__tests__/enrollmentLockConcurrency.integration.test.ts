@@ -7,6 +7,7 @@
  * and its returned `from` name that state, not the one the row was in when the
  * second move began.
  */
+import { Client } from 'pg';
 import prisma from '@/lib/prisma';
 import { systemActor } from '@/lib/auditActor';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
@@ -15,17 +16,28 @@ import { ENROLLMENT } from '@/lib/programs/enrollmentState';
 
 const TAG = 'enrollment-lock-race-test';
 
-/** Waits until some transaction in this database is blocked on a lock, or fails after `ms`. */
+/**
+ * Waits until some transaction in this database is blocked on a lock, or fails
+ * after `ms`. It polls on its own connection: the two moves hold the test pool's.
+ */
 async function untilALockWaits(ms = 10_000): Promise<void> {
-    const deadline = Date.now() + ms;
-    while (Date.now() < deadline) {
-        const [{ waiting }] = await prisma.$queryRaw<{ waiting: number }[]>`
-            SELECT count(*)::int AS waiting FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-            WHERE NOT l.granted AND a.datname = current_database()`;
-        if (waiting > 0) return;
-        await new Promise((resolve) => setTimeout(resolve, 50));
+    const probe = new Client({ connectionString: process.env.DATABASE_URL });
+    await probe.connect();
+    try {
+        const deadline = Date.now() + ms;
+        while (Date.now() < deadline) {
+            await probe.query('SELECT pg_stat_clear_snapshot()');
+            const { rows } = await probe.query<{ waiting: number }>(
+                `SELECT count(*)::int AS waiting FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+                 WHERE NOT l.granted AND a.datname = current_database()`,
+            );
+            if (rows[0].waiting > 0) return;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        throw new Error('No transaction waited on a lock.');
+    } finally {
+        await probe.end();
     }
-    throw new Error('No transaction waited on a lock.');
 }
 
 describe('two enrollment moves on one row', () => {

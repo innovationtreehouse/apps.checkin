@@ -92,6 +92,7 @@ jest.mock('@/lib/prisma', () => {
     programParticipant: {
       create: jest.fn(),
       findUnique: jest.fn(),
+      findFirst: jest.fn(),
       update: jest.fn(),
       updateMany: jest.fn(),
       deleteMany: jest.fn(),
@@ -112,6 +113,8 @@ jest.mock('@/lib/prisma', () => {
     // The household PATCH route also mints the new member's id through
     // mintPersonId(tx), which is one $queryRaw — hence the resolved row.
     $queryRaw: jest.fn().mockResolvedValue([{ value: 100000 }]),
+    // The engine locks the moving row with one raw SELECT ... FOR UPDATE.
+    $queryRawUnsafe: jest.fn().mockResolvedValue([]),
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (mock as any).$transaction = jest.fn((cb: (tx: typeof mock) => unknown) => cb(mock));
@@ -249,6 +252,9 @@ describe('Full Program Signup Integration Flow', () => {
 
         // 8. Shopify Webhook call
         (prisma.programParticipant.findUnique as jest.Mock).mockResolvedValue({ programId, personId: childParticipantId, status: 'PENDING' });
+        (prisma.programParticipant.findFirst as jest.Mock).mockResolvedValue({
+            programId, personId: childParticipantId, status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: false, paymentPlanDeniedAt: null,
+        });
         // The app's checkout sells the claimant variant; a paid line on it counts as a seat.
         (prisma.program.findUnique as jest.Mock).mockResolvedValue({ id: programId, shopifyVariantId: 'mock-variant-id', claimantShopifyVariantId: 'mock-claimant-variant-id' });
         (prisma.programParticipant.count as jest.Mock).mockResolvedValue(1);

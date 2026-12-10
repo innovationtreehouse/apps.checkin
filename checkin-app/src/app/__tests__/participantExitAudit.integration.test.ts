@@ -76,16 +76,23 @@ describe('participant exit and its audit commit together', () => {
         let restore: () => void = () => {};
         let consoleError: jest.SpyInstance;
 
-        /** Make the audit write inside every transaction, and every savepoint in it, throw. */
+        /**
+         * Make the audit write inside every transaction throw. A savepoint opened in it
+         * runs on the same broken client: a real one would go through the spied root
+         * `$transaction` and wait for a second connection.
+         */
         function breakTransactionAudits() {
             const fail = () => Promise.reject(new Error('audit write failed'));
-            const broken = (client: TxClient): TxClient => new Proxy(client, {
-                get: (target, prop) => {
-                    if (prop === 'auditLog') return { create: fail };
-                    if (prop === '$transaction') return (fn: (tx: TxClient) => Promise<unknown>) => target.$transaction((inner) => fn(broken(inner)));
-                    return Reflect.get(target, prop);
-                },
-            });
+            const broken = (client: TxClient): TxClient => {
+                const proxy: TxClient = new Proxy(client, {
+                    get: (target, prop) => {
+                        if (prop === 'auditLog') return { create: fail };
+                        if (prop === '$transaction') return (fn: (tx: TxClient) => Promise<unknown>) => fn(proxy);
+                        return Reflect.get(target, prop);
+                    },
+                });
+                return proxy;
+            };
             const realTransaction = prisma.$transaction.bind(prisma) as (fn: (tx: TxClient) => unknown, options?: unknown) => unknown;
             const spy = jest.spyOn(prisma, '$transaction').mockImplementation(((fn: (tx: TxClient) => unknown, options?: unknown) =>
                 realTransaction((client) => fn(broken(client)), options)) as unknown as typeof prisma.$transaction);

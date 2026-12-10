@@ -1086,7 +1086,7 @@ describe('Program payment-plan routes', () => {
             await enroll(selfId, { requested: true, held: false }); // PENDING_HOLD_FAILED
             const auditsBefore = await prisma.auditLog.count({ where: { tableName: 'ProgramParticipant', affectedEntityId: selfId, secondaryAffectedEntity: programId } });
             // The hold is written, uncommitted, on a connection outside the app's pool: the
-            // deny's held step skips the row, and its unheld step waits on the row lock.
+            // deny sees no committed hold, so it tries only its unheld step, which waits on the row lock.
             const holder = new Client({ connectionString: process.env.DATABASE_URL });
             await holder.connect();
             let deny!: Promise<Response>;
@@ -1109,7 +1109,7 @@ describe('Program payment-plan routes', () => {
                     const { rows } = await holder.query<{ n: number }>(
                         `SELECT count(*)::int AS n FROM pg_stat_activity
                          WHERE datname = current_database() AND pid <> pg_backend_pid()
-                           AND wait_event_type = 'Lock' AND query LIKE '%UPDATE%"ProgramParticipant"%'`,
+                           AND wait_event_type = 'Lock' AND query LIKE '%"ProgramParticipant"%'`,
                     );
                     waiting = rows[0].n;
                     if (waiting === 0) await new Promise((r) => setTimeout(r, 50));

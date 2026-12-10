@@ -17,6 +17,7 @@ const txStub = {
     auditLog: { create: auditCreate },
     programParticipant: {
         findFirst: jest.fn(async () => row),
+        findUnique: jest.fn(async () => row),
         delete: jest.fn(async () => row),
         updateMany: jest.fn(async () => ({ count: 1 })),
         findUniqueOrThrow: jest.fn(async () => ({ ...row, status: "WITHDRAWN" })),
