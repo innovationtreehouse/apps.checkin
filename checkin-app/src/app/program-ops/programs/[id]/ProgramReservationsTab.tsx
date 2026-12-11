@@ -309,7 +309,7 @@ function MoveReservation({ programId, personId, name, reload }: {
   const { data, error, reload: reloadRuns } = useLoad<{ programs: StaffedRun[] }>(open ? '/api/programs/reservation-staffed' : null);
   const today = useOrgTime().today().getTime();
   const runs = (data?.programs ?? []).filter((r) => r.reservationsEnabled && String(r.id) !== programId
-    && r.confirmationDeadline !== null && new Date(r.confirmationDeadline).getTime() >= today);
+    && r.confirmationDeadline !== null && new Date(r.confirmationDeadline).getTime() > today);
 
   useEffect(() => {
     if (open) opened.current = true;

@@ -36,6 +36,7 @@ const STAFFED = {
     { id: 4, name: "Robotics Undated", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: null },
     { id: 5, name: "Robotics Lapsed", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(-1) },
     { id: 6, name: "Robotics Today", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(0) },
+    { id: 7, name: "Robotics Tomorrow", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(1) },
   ],
 };
 
@@ -93,13 +94,14 @@ describe("Move to… on a reservation", () => {
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ fromProgramId: 1 });
   });
 
-  it("hides runs with no confirmation deadline or one already past, and shows today's and later", async () => {
+  it("hides runs with no confirmation deadline or one today or earlier, and shows later ones", async () => {
     fetchWith(respond(200, {}));
     renderTab();
     fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
     fireEvent.click(await screen.findByRole("textbox", { name: "Move Rae Served to" }));
     expect(await screen.findByText("Robotics Spring")).toBeInTheDocument();
-    expect(screen.getByText("Robotics Today")).toBeInTheDocument();
+    expect(screen.getByText("Robotics Tomorrow")).toBeInTheDocument();
+    expect(screen.queryByText("Robotics Today")).not.toBeInTheDocument();
     expect(screen.queryByText("Robotics Undated")).not.toBeInTheDocument();
     expect(screen.queryByText("Robotics Lapsed")).not.toBeInTheDocument();
   });
