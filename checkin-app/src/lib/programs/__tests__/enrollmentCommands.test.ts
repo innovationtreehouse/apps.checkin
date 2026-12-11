@@ -3,17 +3,21 @@ import { activateByHand } from "../enrollmentCommands";
 
 type Call = { model: string; method: string; args: unknown };
 
-/** A transaction client whose guarded write matches and whose re-read returns `row`; records every call. */
+/**
+ * A transaction client whose guarded write matches, whose engine read sees a held
+ * pending place, and whose re-read returns `row`; records every call.
+ */
 function tx(row: { shopifyOrderId: string | null }, calls: Call[]): TxClient {
+    const place = { programId: 7, personId: 3, status: "PENDING", inventoryHeldAt: new Date(), isPaymentPlanRequested: true, paymentPlanDeniedAt: null, ...row };
     const model = (name: string) => new Proxy({}, {
         get: (_t, method: string) => jest.fn(async (args: unknown) => {
             calls.push({ model: name, method, args });
             if (method === "updateMany" || method === "createMany") return { count: 1 };
-            if (method === "findUniqueOrThrow") return { programId: 7, personId: 3, ...row };
+            if (method === "findFirst" || method === "findUniqueOrThrow") return place;
             return { id: 1 };
         }),
     });
-    return new Proxy({}, { get: (_t, key: string) => model(key) }) as unknown as TxClient;
+    return new Proxy({}, { get: (_t, key: string) => (key === "$queryRawUnsafe" ? async () => [] : model(key)) }) as unknown as TxClient;
 }
 
 const byHand = (shopifyOrderId: string | null) => () => ({ pendingSince: null, enrollmentBasis: shopifyOrderId ? "MATCHED_ORDER" as const : "OUTSIDE_PAYMENT" as const, shopifyOrderId });

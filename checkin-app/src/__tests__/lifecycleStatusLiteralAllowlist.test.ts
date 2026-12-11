@@ -110,19 +110,16 @@ function isDefinitionModule(rel: string): boolean {
  */
 const ALLOWLIST: Record<string, string> = {
     // ── CAS transition guards source their from-state status from the definition ──
-    // The enrollment guards (activateEnrollment, request-payment-plan, payment-plans
-    // approve/refuse/manual-hold) and the membership advanceExternal/beginRenewal/unarchive/
-    // membership-payment-plans guards spread `...fromWhere(<from>)` instead of a raw `status:`
-    // literal, so they carry NO bare status literal and are not listed — the guard↔table
-    // parity test (guardFromStateParity.test.ts) keeps them honest. (renewal's
-    // beginRenewalForUser read is a LONE single-status literal, which the scanner does not
-    // flag, so it isn't listed either.)
+    // The enrollment guards are the ENROLLMENT machine's steps, in its definition module.
+    // The membership advanceExternal/beginRenewal/unarchive/membership-payment-plans guards
+    // spread `...fromWhere(<from>)` instead of a raw `status:` literal, so they carry NO bare
+    // status literal and are not listed — the guard↔table parity test
+    // (guardFromStateParity.test.ts) keeps them honest. (renewal's beginRenewalForUser read
+    // is a LONE single-status literal, which the scanner does not flag, so it isn't listed either.)
 
     // ── invariant-driven reconciler ──
     'lib/lifecycleDrift.ts':
         'I1 heal query: where status=ACTIVE,inventoryHeldAt not null — the off-diagram violation set itself (has no StateSet; it is precisely what validate() rejects).',
-    'lib/programs/enrollmentCommands.ts':
-        'I1 heal write (releaseStrandedHold): CAS where status=ACTIVE,inventoryHeldAt not null — the same off-diagram set as the heal query, which no ENROLLMENT_WRITES entry admits.',
 
     // ── multi-status read / query filters (not on a StateSet.where) ──
     'lib/nav/todoCounts.ts':

@@ -10,10 +10,14 @@ import {
     validate,
     toRow,
     TRANSITIONS,
+    ENROLLMENT,
+    enumerateEnrollmentRows,
     type EnrollmentRow,
     type LifecycleState,
 } from './enrollmentState';
 import { assertEnumParity, reachability, type Expect, type Equal } from '@/lib/lifecycle';
+import type { FeeHelpRequest } from '@/generated/prisma/client';
+import { checkAdmission, matchesWhere } from '@/lib/lifecycle/admission';
 
 const LOCAL_STATUSES = ['PENDING', 'ACTIVE', 'WITHDRAWN', 'RESERVED'] as const;
 type Status = (typeof LOCAL_STATUSES)[number];
@@ -232,10 +236,10 @@ describe('enum parity', () => {
 // ---- transitions ------------------------------------------------------------
 
 describe('TRANSITIONS (as data)', () => {
-    const ALL: LifecycleState[] = ['UNENROLLED', 'PENDING_UNPAID', 'PENDING_HOLD_FAILED', 'PENDING_HELD', 'PENDING_HELD_DENIED', 'ACTIVE', 'WITHDRAWN', 'RESERVED'];
+    const ALL: LifecycleState[] = ['∅', 'PENDING_UNPAID', 'PENDING_HOLD_FAILED', 'PENDING_HELD', 'PENDING_HELD_DENIED', 'ACTIVE', 'WITHDRAWN', 'RESERVED'];
 
     test('every state is reachable from ∅', () => {
-        const r = reachability(TRANSITIONS, ALL, ['UNENROLLED'], ['UNENROLLED', 'ACTIVE']);
+        const r = reachability(TRANSITIONS, ALL, ['∅'], ['∅', 'ACTIVE']);
         expect(r.unreachable).toEqual([]);
     });
 
@@ -248,7 +252,40 @@ describe('TRANSITIONS (as data)', () => {
 
     test('a reservation leaves only by removal or confirmation, never by withdrawal', () => {
         const exits = TRANSITIONS.filter((t) => t.from === 'RESERVED').map((t) => t.to).sort();
-        expect([...new Set(exits)]).toEqual(['ACTIVE', 'PENDING_UNPAID', 'UNENROLLED']);
-        expect(TRANSITIONS.filter((t) => t.to === 'RESERVED').map((t) => t.from)).toEqual(['UNENROLLED']);
+        expect([...new Set(exits)]).toEqual(['ACTIVE', 'PENDING_UNPAID', '∅']);
+        expect(TRANSITIONS.filter((t) => t.to === 'RESERVED').map((t) => t.from)).toEqual(['∅']);
+    });
+});
+
+// ---- the machine -------------------------------------------------------------
+
+/** The feeHelpRequest the backfill gives a row of this shape. */
+const backfilled = (r: EnrollmentRow): FeeHelpRequest => {
+    if (r.status !== 'PENDING') return 'NONE';
+    if (r.isPaymentPlanRequested) return 'OPEN';
+    return r.paymentPlanDeniedAt ? 'DENIED' : 'NONE';
+};
+
+/** Every row shape, as the database holds it: nullable timestamps as Date or null. */
+const DB_ROWS = enumerateEnrollmentRows().map((r) => ({
+    status: r.status,
+    inventoryHeldAt: r.inventoryHeldAt ? D : null,
+    isPaymentPlanRequested: r.isPaymentPlanRequested,
+    paymentPlanDeniedAt: r.paymentPlanDeniedAt ? D : null,
+    feeHelpRequest: backfilled(r),
+}));
+
+describe('ENROLLMENT', () => {
+    test('each admitting filter takes exactly its event\'s from-states, and each removal its own', () => {
+        expect(checkAdmission(ENROLLMENT, DB_ROWS)).toEqual([]);
+    });
+
+    test('every filter uses only the operators the in-memory check reads', () => {
+        const filters = [...Object.values(ENROLLMENT.steps).map((s) => s.where), ...Object.values(ENROLLMENT.removals).map((r) => r.where)];
+        for (const where of filters) for (const row of DB_ROWS) expect(() => matchesWhere(row, where)).not.toThrow();
+    });
+
+    test('names the same state as classify for every row shape', () => {
+        for (const row of DB_ROWS) expect(ENROLLMENT.classify(row)).toBe(classify(toRow(row)));
     });
 });

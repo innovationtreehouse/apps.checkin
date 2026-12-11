@@ -16,7 +16,9 @@ const mockSpent: { personId: number }[] = [];
 const mockSeatWrites: { shopifyOrderId: string; programId: number; personId: number }[] = [];
 
 jest.mock("@/lib/prisma", () => {
+    type Filter = { status?: unknown; inventoryHeldAt?: unknown };
     const client = {
+        $queryRawUnsafe: jest.fn(async () => []),
         program: { findUnique: jest.fn() },
         person: { findUnique: jest.fn(async () => ({ name: "Ava" })), findMany: jest.fn(async () => [{ householdId: 1 }]) },
         auditLog: { findMany: jest.fn(async () => []) },
@@ -38,10 +40,16 @@ jest.mock("@/lib/prisma", () => {
                 const id = where.programId_personId.personId;
                 return mockSnapshots.get(id) ?? mockRows.get(id) ?? null;
             }),
-            updateMany: jest.fn(async ({ where, data }: { where: { personId: number; status?: unknown; inventoryHeldAt?: unknown }; data: Partial<Row> }) => {
+            findFirst: jest.fn(async ({ where }: { where: { personId: number } }) => {
                 const row = mockRows.get(where.personId);
+                return row && { isPaymentPlanRequested: false, paymentPlanDeniedAt: null, ...row };
+            }),
+            // The engine's compare-and-set: the row's key, and the step's filter first in AND.
+            updateMany: jest.fn(async ({ where, data }: { where: { personId: number; AND: Filter[] }; data: Partial<Row> }) => {
+                const row = mockRows.get(where.personId);
+                const [filter] = where.AND;
                 if (!row || row.status !== "PENDING") return { count: 0 };
-                if ("inventoryHeldAt" in where && (where.inventoryHeldAt === null) !== (row.inventoryHeldAt === null)) return { count: 0 };
+                if ("inventoryHeldAt" in filter && (filter.inventoryHeldAt === null) !== (row.inventoryHeldAt === null)) return { count: 0 };
                 Object.assign(row, { status: data.status, inventoryHeldAt: data.inventoryHeldAt, shopifyOrderId: data.shopifyOrderId });
                 return { count: 1 };
             }),
