@@ -79,10 +79,11 @@ describe('the registry entry', () => {
             name: 'Robotics',
             phase: 'RUNNING',
             reservationsEnabled: true,
+            confirmationDeadline: '2026-12-20',
             ongoingReminderSentAt: '2026-11-01T00:00:00.000Z',
         };
         expect(stripValue('Program', row, route!.orderedView[0][1], ctx())).toEqual({
-            id: LED, name: 'Robotics', phase: 'RUNNING', reservationsEnabled: true,
+            id: LED, name: 'Robotics', phase: 'RUNNING', reservationsEnabled: true, confirmationDeadline: '2026-12-20',
         });
     });
 });

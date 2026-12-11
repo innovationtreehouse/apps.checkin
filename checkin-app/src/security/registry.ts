@@ -394,7 +394,8 @@ defineRoute({
 // runs they lead or administer, or every run for the Board and sysadmins. Any
 // session is admitted; the handler narrows the rows with reservationStaffRuns
 // (access-resolvers), the predicate the reservation staff gates admit by.
-// Bag: { Program } rows of id, name, phase and reservationsEnabled, all public.
+// Bag: { Program } rows of id, name, phase, reservationsEnabled and
+// confirmationDeadline, all public.
 defineRoute({
     endpoint: 'GET /api/programs/reservation-staffed',
     authorize: 'authenticated',
