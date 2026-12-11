@@ -7,7 +7,7 @@ import { registerRootClient } from '../src/lib/db-client'
 import { asFixtureClient } from '../src/lib/dev/fixtureClient'
 import { seedLibraries } from '../src/lib/dev/seedLibraries'
 import { bindLibraryRuntimes } from '../src/lib/dev/bindLibraries'
-import { seedPipeline } from '../src/lib/dev/seedPipeline'
+import { seedPipelineFromCli } from '../src/lib/dev/seedPipeline'
 
 dotenv.config()
 
@@ -24,13 +24,11 @@ async function main() {
     if (process.env.CHECKIN_ENV !== 'local') return
     bindLibraryRuntimes()
     const missing = await seedLibraries(prisma)
-    if (missing.length) return console.log(`Library seeds skipped, no database for: ${missing.join(', ')}`)
-    // The pipeline's submitters and buckets come from the dashboard reset's scenario, which this seed does not run.
-    if (!(await prisma.person.findUnique({ where: { email: 'adaeze.okafor@example.com' } }))) {
-        return console.log('Receipt pipeline seed skipped: it needs the scenario, which the dashboard reset seeds.')
+    if (missing.length) {
+        console.log(`Library seeds skipped, no database for: ${missing.join(', ')}`)
+        return
     }
-    const pipelineMissing = await seedPipeline(prisma)
-    if (pipelineMissing.length) console.log(`Receipt pipeline seed skipped, no database for: ${pipelineMissing.join(', ')}`)
+    console.log(await seedPipelineFromCli(prisma))
 }
 
 main()

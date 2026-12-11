@@ -83,6 +83,25 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const daysAgo = (n: number) => new Date(Date.now() - n * DAY_MS).toISOString().slice(0, 10);
 
 const LIBRARIES = ["receipt", "workflow_mapping"];
+const STAFF = ["finance@example.com", "inventory.manager@example.com", "program.lead@example.com", "boardmember@example.com"];
+const BUCKETS = ["Woodworking 101", "FRC Team", "Administrative", "Shop", "Laser Cutter", "FLL"];
+
+/** Whether the scenario's people and buckets the pipeline names exist; only the dashboard reset seeds them. */
+async function scenarioSeeded(prisma: Db): Promise<boolean> {
+    const emails = [...new Set([...STAFF, ...RECEIPTS.map((r) => r.submitter)])];
+    const [people, buckets] = await Promise.all([
+        prisma.person.count({ where: { email: { in: emails } } }),
+        prisma.budgetOwner.count({ where: { name: { in: BUCKETS } } }),
+    ]);
+    return people === emails.length && buckets === BUCKETS.length;
+}
+
+/** The CLI seed's pipeline step: runs it when the scenario is there, else says why not. */
+export async function seedPipelineFromCli(prisma: Db): Promise<string> {
+    if (!(await scenarioSeeded(prisma))) return "Receipt pipeline skipped: run the dashboard reset";
+    const missing = await seedPipeline(prisma);
+    return missing.length ? `Receipt pipeline skipped, no database for: ${missing.join(", ")}` : "Receipt pipeline seeded";
+}
 
 /** Seeds the pipeline once, or nothing and returns the libraries with no database URL. Runs after seedLibraries, and needs the scenario's people and buckets. */
 export async function seedPipeline(prisma: Db): Promise<string[]> {
