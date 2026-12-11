@@ -13,7 +13,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const TAG = 'program-order-seat-backfill-test';
-const MIGRATION = join(__dirname, '..', '..', '..', 'prisma', 'migrations', '20261208120000_program_order_seat', 'migration.sql');
+const MIGRATION = join(__dirname, '..', '..', '..', 'prisma', 'migrations', '20261210120000_program_order_seat', 'migration.sql');
 
 /** The migration's backfill statement alone, as release 2 reruns it. */
 function backfillSql(): string {
