@@ -377,6 +377,11 @@ sealed or scanned. The shared check for every step is the behaviour replays of
 the machine and its services, run before the change and after it; zero
 divergence is the evidence that behaviour is preserved.
 
+The replays stay outside the repo. The migration's coordinator, kept for the
+whole migration, runs them and gates the work on them: a PR whose safety rests
+on a replay proof is not started until the coordinator has run the replays and
+recorded zero divergence for the step it builds on.
+
 | Step | Machine(s) | Why here | Safety check beyond the replays |
 |---|---|---|---|
 | 0 | Engine extraction | Everything else depends on it. | The app's whole lifecycle suite passes unchanged against the moved engine; no app caller changes. |
@@ -573,12 +578,11 @@ its smallest features. The convergence costs more once and nothing after.
 1. **Enum, or `CHECK` only?** [Decision — owner] The enum, reached by the
    multi-release sequence in section 5, with no trial on dev first. A change
    that takes several releases to reach prod is already normal here.
-2. **Should the behaviour replays become a test tier in the repo?** The migration
-   leans on them for every step, and today they run outside the repo, so the
-   before-and-after comparison depends on someone rerunning them by hand. Bringing
-   them in would make the safety check repeatable, at the cost of a new tier to
-   maintain. The exhaustive equivalence tests in steps 1 and 2 are committed
-   either way.
+2. **Should the behaviour replays become a test tier in the repo?** [Decision —
+   owner] No. They stay outside the repo; the migration's coordinator runs them
+   before and after each step, and no PR that depends on a proof starts until
+   the coordinator has run it (section 3). The exhaustive equivalence tests in
+   steps 1 and 2 are committed regardless.
 3. **Disbursement: step machine, or leave it?** Its snapshot table, two moves in
    one cycle and delete-on-complete fit the step-machine engine's `applySteps` and
    `remove`, but the fit is not exact, and it already has compare-and-set, audit
