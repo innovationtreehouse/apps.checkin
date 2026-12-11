@@ -6,7 +6,7 @@ import type { QboAccount, QboClass } from "../types";
 
 function fakeClient(classes: QboClass[], accounts: QboAccount[]) {
   let next = 500;
-  const create = vi.fn(async (_entity: "Class" | "Account", _body: Record<string, unknown>) => ({ Id: String(next++) }));
+  const create = vi.fn<(entity: "Class" | "Account", body: Record<string, unknown>) => Promise<{ Id: string }>>(async () => ({ Id: String(next++) }));
   const client = {
     classes: vi.fn(async () => classes),
     query: vi.fn(async () => accounts),

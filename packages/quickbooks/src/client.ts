@@ -581,7 +581,12 @@ export class QuickBooksClient {
   /** The one create request: the body is marked for the realm's environment and checked just before it is sent. */
   private async post(entity: WritableEntity | "JournalEntry", body: Record<string, unknown>, key: string): Promise<{ Id: string }> {
     assertPayloadMarked(this.realm.env, entity, body);
-    const url = `${apiBase(this.realm.env)}/v3/company/${this.realm.realmId}/${entity.toLowerCase()}?minorversion=${MINOR_VERSION}&requestid=${encodeURIComponent(key)}`;
+    return this.sendCreate(entity, body, `&requestid=${encodeURIComponent(key)}`);
+  }
+
+  /** The package's one QuickBooks POST; every caller checks the body first. */
+  private async sendCreate(entity: string, body: Record<string, unknown>, query: string): Promise<{ Id: string }> {
+    const url = `${apiBase(this.realm.env)}/v3/company/${this.realm.realmId}/${entity.toLowerCase()}?minorversion=${MINOR_VERSION}${query}`;
     const res = await this.send(`create ${entity}`, url, { method: "POST", body: JSON.stringify(body) });
     const created = (res as Record<string, { Id?: string } | undefined>)[entity];
     if (!created?.Id) throw new Error(`QBO create ${entity} returned no Id (intuit_tid=${this.lastTid})`);
@@ -592,11 +597,7 @@ export class QuickBooksClient {
   async [CREATE_SANDBOX_LIST](entity: "Class" | "Account", body: Record<string, unknown>): Promise<{ Id: string }> {
     assertRealmAllowed(this.realm);
     assertSandboxListWrite(this.realm.env, body);
-    const url = `${apiBase(this.realm.env)}/v3/company/${this.realm.realmId}/${entity.toLowerCase()}?minorversion=${MINOR_VERSION}`;
-    const res = await this.send(`create ${entity}`, url, { method: "POST", body: JSON.stringify(body) });
-    const created = (res as Record<string, { Id?: string } | undefined>)[entity];
-    if (!created?.Id) throw new Error(`QBO create ${entity} returned no Id (intuit_tid=${this.lastTid})`);
-    return { Id: created.Id };
+    return this.sendCreate(entity, body, "");
   }
 
   /** Creates one balanced JournalEntry; only findOrCreateInKindJournal calls it, after checking it credits in-kind income and debits no books-map role's account. */
