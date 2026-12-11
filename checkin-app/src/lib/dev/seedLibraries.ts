@@ -4,8 +4,7 @@ import { seedLocalInventory } from "@checkin/local-inventory";
 import { seedIncomeDev } from "@checkin/income";
 import { seedBulkDonation } from "@checkin/bulk-donation";
 import { getOrg } from "@/lib/components/host";
-import { listQuickBooksAccounts } from "@/lib/finance/quickBooksLists";
-import { refreshQuickBooksLists } from "@/lib/finance/quickBooksLists";
+import { listQuickBooksAccounts, refreshQuickBooksLists } from "@/lib/finance/quickBooksLists";
 import { config } from "@/lib/config";
 import { DevLinkError } from "@/lib/dev/linkError";
 

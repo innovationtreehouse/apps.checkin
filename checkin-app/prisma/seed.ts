@@ -7,6 +7,7 @@ import { registerRootClient } from '../src/lib/db-client'
 import { asFixtureClient } from '../src/lib/dev/fixtureClient'
 import { seedLibraries } from '../src/lib/dev/seedLibraries'
 import { bindLibraryRuntimes } from '../src/lib/dev/bindLibraries'
+import { seedPipelineFromCli } from '../src/lib/dev/seedPipeline'
 
 dotenv.config()
 
@@ -23,7 +24,11 @@ async function main() {
     if (process.env.CHECKIN_ENV !== 'local') return
     bindLibraryRuntimes()
     const missing = await seedLibraries(prisma)
-    if (missing.length) console.log(`Library seeds skipped, no database for: ${missing.join(', ')}`)
+    if (missing.length) {
+        console.log(`Library seeds skipped, no database for: ${missing.join(', ')}`)
+        return
+    }
+    console.log(await seedPipelineFromCli(prisma))
 }
 
 main()
