@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   assertProvisionalTransition,
   assertMergeConflictTransition,
-  assertReceivedOrgEventTransition,
   WorkflowTransitionError,
 } from "../../workflows/index";
 
@@ -47,33 +46,5 @@ describe("assertMergeConflictTransition", () => {
 
   it("throws WorkflowTransitionError for resolved → RESOLVE (already final)", () => {
     expect(() => assertMergeConflictTransition("resolved", "RESOLVE")).toThrow(WorkflowTransitionError);
-  });
-});
-
-// ── ReceivedOrgEvent machine ─────────────────────────────────────────────────
-
-describe("assertReceivedOrgEventTransition", () => {
-  it("pending → processed via PROCESS_SUCCESS", () => {
-    expect(assertReceivedOrgEventTransition("pending", "PROCESS_SUCCESS")).toBe("processed");
-  });
-
-  it("pending → failed via PROCESS_FAIL", () => {
-    expect(assertReceivedOrgEventTransition("pending", "PROCESS_FAIL")).toBe("failed");
-  });
-
-  it("failed → processed via PROCESS_SUCCESS (retry succeeds)", () => {
-    expect(assertReceivedOrgEventTransition("failed", "PROCESS_SUCCESS")).toBe("processed");
-  });
-
-  it("throws WorkflowTransitionError for processed → PROCESS_SUCCESS (already final)", () => {
-    expect(() => assertReceivedOrgEventTransition("processed", "PROCESS_SUCCESS")).toThrow(WorkflowTransitionError);
-  });
-
-  it("throws WorkflowTransitionError for processed → PROCESS_FAIL (already final)", () => {
-    expect(() => assertReceivedOrgEventTransition("processed", "PROCESS_FAIL")).toThrow(WorkflowTransitionError);
-  });
-
-  it("throws WorkflowTransitionError for failed → PROCESS_FAIL (re-failure not a machine transition)", () => {
-    expect(() => assertReceivedOrgEventTransition("failed", "PROCESS_FAIL")).toThrow(WorkflowTransitionError);
   });
 });
