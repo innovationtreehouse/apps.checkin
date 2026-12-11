@@ -607,6 +607,7 @@ its smallest features. The convergence costs more once and nothing after.
    app's (one place to read every diagram; the drift test runs in each package),
    or in each package's own folder (the package stays self-contained)? I
    recommend the shared folder.
+   [Decision — owner] In `docs/generated/lifecycle/`, beside the app's.
 6. **Order of enrollment and membership process.** Move them onto the
    step-machine engine during the package migrations, as section 3 has it, or
    first, as a smaller proof of the step-machine engine before disbursement needs
