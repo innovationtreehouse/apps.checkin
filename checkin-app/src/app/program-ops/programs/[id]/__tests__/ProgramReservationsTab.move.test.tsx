@@ -4,6 +4,7 @@ import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
 import { renderWithProviders, resetRtl } from "@/test-helpers/rtl";
 import { ProgramReservationsTab } from "../ProgramReservationsTab";
+import { APP_TIMEZONE, calendarDayIn } from "@/lib/time";
 import type { ProgramDetail } from "../page";
 
 type Participant = ProgramDetail["participants"][number];
@@ -23,11 +24,18 @@ const program: ProgramDetail = {
   ongoing: false, reservationsEnabled: true, confirmationDeadline: null, confirmationReminderDays: [], remindersSaved: true,
 };
 
+const DAY = 86_400_000;
+const today = calendarDayIn(new Date(), APP_TIMEZONE).getTime();
+const day = (offset: number) => new Date(today + offset * DAY).toISOString();
+
 const STAFFED = {
   programs: [
-    { id: 1, name: "Robotics Fall", phase: "UPCOMING", reservationsEnabled: true },
-    { id: 2, name: "Robotics Spring", phase: "PLANNING", reservationsEnabled: true },
-    { id: 3, name: "Robotics Closed", phase: "PLANNING", reservationsEnabled: false },
+    { id: 1, name: "Robotics Fall", phase: "UPCOMING", reservationsEnabled: true, confirmationDeadline: day(30) },
+    { id: 2, name: "Robotics Spring", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(30) },
+    { id: 3, name: "Robotics Closed", phase: "PLANNING", reservationsEnabled: false, confirmationDeadline: day(30) },
+    { id: 4, name: "Robotics Undated", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: null },
+    { id: 5, name: "Robotics Lapsed", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(-1) },
+    { id: 6, name: "Robotics Today", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(0) },
   ],
 };
 
@@ -83,6 +91,17 @@ describe("Move to… on a reservation", () => {
     const call = fetchMock.mock.calls.find(([url]) => url.toString().includes("/move"));
     expect(call?.[0].toString()).toContain("/api/programs/2/reservations/101/move");
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ fromProgramId: 1 });
+  });
+
+  it("hides runs with no confirmation deadline or one already past, and shows today's and later", async () => {
+    fetchWith(respond(200, {}));
+    renderTab();
+    fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
+    fireEvent.click(await screen.findByRole("textbox", { name: "Move Rae Served to" }));
+    expect(await screen.findByText("Robotics Spring")).toBeInTheDocument();
+    expect(screen.getByText("Robotics Today")).toBeInTheDocument();
+    expect(screen.queryByText("Robotics Undated")).not.toBeInTheDocument();
+    expect(screen.queryByText("Robotics Lapsed")).not.toBeInTheDocument();
   });
 
   it.each([

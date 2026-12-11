@@ -36,10 +36,18 @@ describe('GET /api/programs/reservation-staffed', () => {
 
     it('lists only the runs a leader staffs', async () => {
         reservable.mockResolvedValue(new Set([3, 9]));
-        findMany.mockResolvedValue([{ id: 3, name: 'Robotics', phase: 'UPCOMING', reservationsEnabled: true }]);
+        findMany.mockResolvedValue([{ id: 3, name: 'Robotics', phase: 'UPCOMING', reservationsEnabled: true, confirmationDeadline: null }]);
         const res = await get();
         expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [3, 9] } } }));
-        expect(await res.json()).toEqual({ programs: [{ id: 3, name: 'Robotics', phase: 'UPCOMING', reservationsEnabled: true }] });
+        expect(await res.json()).toEqual({ programs: [{ id: 3, name: 'Robotics', phase: 'UPCOMING', reservationsEnabled: true, confirmationDeadline: null }] });
+    });
+
+    it('returns each run\'s confirmation deadline as a date string', async () => {
+        reservable.mockResolvedValue('every');
+        findMany.mockResolvedValue([{ id: 4, name: 'Lego', phase: 'PLANNING', reservationsEnabled: true, confirmationDeadline: new Date('2027-01-15T00:00:00.000Z') }]);
+        const res = await get();
+        expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ select: expect.objectContaining({ confirmationDeadline: true }) }));
+        expect((await res.json()).programs[0].confirmationDeadline).toBe('2027-01-15T00:00:00.000Z');
     });
 
     it('returns an empty list to a member who staffs no run', async () => {

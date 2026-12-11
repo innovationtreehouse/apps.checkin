@@ -7,13 +7,14 @@ import { errorMessage, HttpError, LoadError, showError, showSuccess, showWarning
 import { api, useLoad } from '@/lib/api';
 import { EntityPicker } from '@/components/admin/EntityPicker';
 import { formatDateOnly } from '@/lib/time';
+import { useOrgTime } from '@/components/TimezoneProvider';
 import { DEADLINE_ACKNOWLEDGEMENT_CODE } from '@/lib/programs/reservationRules';
 import type { ProgramDetail, EligibleOption, ParticipantOption } from './page';
 
 type Candidate = { personId: number; name: string | null; previousStatus: string; ticked: boolean; verdict: string };
 type Administrator = { personId: number; person: { name: string | null; email?: string | null } };
 type ReservationBatch = { reserved: number; confirmationDeadline: string | null; insideReminderWindow: boolean };
-type StaffedRun = { id: number; name: string; phase: string; reservationsEnabled: boolean };
+type StaffedRun = { id: number; name: string; phase: string; reservationsEnabled: boolean; confirmationDeadline: string | null };
 
 const RESERVABLE = new Set(['eligible', 'membership']);
 
@@ -306,7 +307,9 @@ function MoveReservation({ programId, personId, name, reload }: {
   const opened = useRef(false);
   const moveButton = useRef<HTMLButtonElement>(null);
   const { data, error, reload: reloadRuns } = useLoad<{ programs: StaffedRun[] }>(open ? '/api/programs/reservation-staffed' : null);
-  const runs = (data?.programs ?? []).filter((r) => r.reservationsEnabled && String(r.id) !== programId);
+  const today = useOrgTime().today().getTime();
+  const runs = (data?.programs ?? []).filter((r) => r.reservationsEnabled && String(r.id) !== programId
+    && r.confirmationDeadline !== null && new Date(r.confirmationDeadline).getTime() >= today);
 
   useEffect(() => {
     if (open) opened.current = true;
