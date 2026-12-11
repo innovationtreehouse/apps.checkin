@@ -9,8 +9,10 @@ describe("CLI seed modules without Google credentials", () => {
         delete process.env.GOOGLE_CLIENT_SECRET;
     });
     afterEach(() => {
-        process.env.GOOGLE_CLIENT_ID = saved.id;
-        process.env.GOOGLE_CLIENT_SECRET = saved.secret;
+        for (const [key, value] of [["GOOGLE_CLIENT_ID", saved.id], ["GOOGLE_CLIENT_SECRET", saved.secret]] as const) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
     });
 
     it("auth-options refuses to load", async () => {
@@ -19,7 +21,7 @@ describe("CLI seed modules without Google credentials", () => {
         });
     });
 
-    it.each(["../seedLibraries", "../bindLibraries", "../seed-helpers"])("%s loads", async (path) => {
+    it.each(["../seedLibraries", "../seedPipeline", "../bindLibraries", "../seed-helpers"])("%s loads", async (path) => {
         await jest.isolateModulesAsync(async () => {
             await expect(import(path)).resolves.toBeDefined();
         });

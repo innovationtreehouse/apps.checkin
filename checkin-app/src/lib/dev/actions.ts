@@ -17,6 +17,7 @@ import {
 import { seedScenario } from "@/lib/dev/seedScenario";
 import { seedStates } from "@/lib/dev/seedStates";
 import { seedLibraries } from "@/lib/dev/seedLibraries";
+import { seedPipeline } from "@/lib/dev/seedPipeline";
 
 /**
  * The dev dashboard's server actions (docs/ops/dev-instance.md, "The dev dashboard"). Every export is fenced by
@@ -83,12 +84,12 @@ export async function resetDevInstance(): Promise<ResetResult> {
     return { ok: true, summary: `Dev instance reset to baseline. ${linked}` };
 }
 
-// The scenario's buckets come before the library seeds, which name one of them.
+// The scenario's people and buckets come before the library seeds and the pipeline, which name them.
 async function reseed(prisma: FixtureClient): Promise<void> {
     await seedBaseline(prisma);
     await seedScenario(prisma);
     await seedStates(prisma);
-    await seedLibraries(prisma, { includeWaiting: true });
+    if ((await seedLibraries(prisma, { includeWaiting: true })).length === 0) await seedPipeline(prisma);
 }
 
 // ── Ledger reader (for the dashboard activity line + reset confirm dialog) ──
