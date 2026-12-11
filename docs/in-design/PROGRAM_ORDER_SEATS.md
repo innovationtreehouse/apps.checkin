@@ -47,13 +47,15 @@ model ProgramOrderSeat {
   seatedAt       DateTime @default(now())
 
   program Program @relation(fields: [programId], references: [id], onDelete: Cascade)
-  person  Person  @relation(fields: [personId], references: [id])
+  person  Person  @relation(fields: [personId], references: [id], onDelete: Cascade)
 
   @@id([shopifyOrderId, programId, personId])
 }
 ```
 
-Tiers follow `ProgramParticipant` (`programId`, `personId` public; `shopifyOrderId` internal). No `@financeMark`: no amount, and the row adds nothing the participant row does not already mark. No route reads the table, so no registry entry. If review says the new model needs a registry or classification change, that ships first in its own PR.
+Both keys cascade. Merge moves a person's seats before it deletes them, so the cascade frees seats only when a person is deleted outside merge (the NextAuth `deleteUser` adapter); the person is gone, so their seats go with them.
+
+Tiers follow `ProgramParticipant` (`programId`, `personId` public; `shopifyOrderId` internal). No `@financeMark`: no amount, and the row adds nothing the participant row does not already mark. No route reads the table, so it needs no route binding; the scope validator still needs an `OPT_OUT_PENDING_ROUTE` entry, which ships first in its own boundary PR (#4217).
 
 ### Writers
 
@@ -76,7 +78,7 @@ One idempotent `INSERT … SELECT … ON CONFLICT DO NOTHING`, from:
 - `ProgramParticipant` rows with an order and status ACTIVE or WITHDRAWN (what `fromWhere` matches today);
 - `AuditLog` rows the current reader matches, the person id mapped through `PersonMerge` (`fromId → toId`, followed to the end of the chain), and skipped only if no live person is left.
 
-`seatedAt` comes from the audit's `createdAt` where there is one, else the migration's time.
+`seatedAt` comes from the audit's `timestamp` where there is one, else the migration's time.
 
 ## Releases
 

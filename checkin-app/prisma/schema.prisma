@@ -227,6 +227,7 @@ model Person {
   budgetOwnerTreasurerships BudgetOwnerTreasurer[]
   mailAliases         PersonMailAlias[]
   programParticipants ProgramParticipant[]
+  programOrderSeats   ProgramOrderSeat[]
   placesReserved      ProgramParticipant[]         @relation("ProgramParticipantReservedBy")
   programsAdministered ProgramAdministrator[]
   reservationNotices  ReservationNotice[]
@@ -1290,6 +1291,7 @@ model Program {
   volunteers   ProgramVolunteer[]
   administrators ProgramAdministrator[]
   participants ProgramParticipant[]
+  orderSeats   ProgramOrderSeat[]
   reservationNotices ReservationNotice[]
   events       Event[]
   instances    ProgramInstance[]
@@ -1443,6 +1445,26 @@ model ProgramParticipant {
   reservedBy Person? @relation("ProgramParticipantReservedBy", fields: [reservedById], references: [id])
 
   @@id([programId, personId])
+}
+
+/// One seat a Shopify order has spent: the order seated this person in this program.
+/// Written on the seating transaction; an exit or a re-enrolment never removes it.
+model ProgramOrderSeat {
+  /// Numeric Shopify order id (mirror shop_order.legacyId), as on ProgramParticipant.
+  /// @sensitivity:internal
+  shopifyOrderId String
+  /// @sensitivity:public
+  programId      Int
+  /// @sensitivity:public
+  personId       Int
+  /// @sensitivity:internal
+  seatedAt       DateTime @default(now())
+
+  program Program @relation(fields: [programId], references: [id], onDelete: Cascade)
+  person  Person  @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@id([shopifyOrderId, programId, personId])
+  @@index([personId])
 }
 
 /// A person who may reserve places on one program, and nothing else on it.

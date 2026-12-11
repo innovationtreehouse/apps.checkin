@@ -64,6 +64,13 @@ const ADMINISTERS = new Map<number, number[]>([
 /** Counts the transaction's updateMany calls return, by model and repointed column. */
 const REPOINTED: Record<string, number> = { "programParticipant.reservedById": 3, "reservationNotice.personId": 2 };
 
+/** Seats store orders spent on the merged-away record. */
+const SEATED_AT = new Date("2026-06-01T00:00:00Z");
+const MERGED_SEATS = [
+    { shopifyOrderId: "1001", programId: SHARED_PROGRAM, seatedAt: SEATED_AT },
+    { shopifyOrderId: "1002", programId: SOLO_PROGRAM, seatedAt: SEATED_AT },
+];
+
 /** A transaction client whose relations are empty except the Person rows and the rows above; records every call. */
 function tx(people: Map<number, ReturnType<typeof subject>>, calls: Call[]) {
     const model = (name: string) => new Proxy({}, {
@@ -74,6 +81,8 @@ function tx(people: Map<number, ReturnType<typeof subject>>, calls: Call[]) {
             if (name === "programAdministrator" && method === "findMany") {
                 return (ADMINISTERS.get(Number(where.personId)) ?? []).map(programId => ({ programId }));
             }
+            if (name === "programOrderSeat" && method === "findMany") return MERGED_SEATS;
+            if (name === "programOrderSeat" && method === "deleteMany") return { count: MERGED_SEATS.length };
             if (method === "findMany") return [];
             if (method === "findFirst" || method === "findUnique") return null;
             if (method === "count") return 0;
@@ -130,6 +139,18 @@ describe("executeMerge program reservations and administrators", () => {
         expect(calls).toContainEqual({ model: "programParticipant", method: "updateMany", args: { where: { reservedById: MERGE_ID }, data: { reservedById: KEEP_ID } } });
         expect(calls).toContainEqual({ model: "reservationNotice", method: "updateMany", args: { where: { personId: MERGE_ID }, data: { personId: KEEP_ID } } });
         expect(moved(calls)).toEqual(expect.objectContaining({ placesReserved: 3, reservationNotices: 2 }));
+    });
+
+    it("gives the keeper the seats orders spent on the merged-away record, keeping a seat the keeper already holds once", async () => {
+        const calls = await runMerge();
+        const seatWrites = calls.filter(c => c.model === "programOrderSeat" && c.method !== "findMany");
+        expect(seatWrites).toEqual([
+            { model: "programOrderSeat", method: "createMany", args: { data: MERGED_SEATS.map(s => ({ ...s, personId: KEEP_ID })), skipDuplicates: true } },
+            { model: "programOrderSeat", method: "deleteMany", args: { where: { personId: MERGE_ID } } },
+        ]);
+        expect(moved(calls)).toEqual(expect.objectContaining({ orderSeats: 2 }));
+        const deleteAt = calls.findIndex(c => c.model === "person" && c.method === "delete");
+        expect(deleteAt).toBeGreaterThan(calls.findIndex(c => c.model === "programOrderSeat" && c.method === "deleteMany"));
     });
 
     it("moves every reference before deleting the merged-away person", async () => {
