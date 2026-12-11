@@ -1,5 +1,5 @@
 import { handler } from "@/security/handler";
-import { listQuickBooksAccounts } from "@/lib/finance/booksMap";
+import { listQuickBooksAccounts } from "@/lib/finance/quickBooksLists";
 
 export const dynamic = "force-dynamic";
 

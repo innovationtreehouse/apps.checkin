@@ -172,7 +172,6 @@ const ENROLLMENT_WRITE_SITES: Record<Exclude<EnrollmentWriteName, 'reenrollPaid'
     denyHeld: 'lib/programs/enrollmentCommands.ts',
     denyUnheld: 'lib/programs/enrollmentCommands.ts',
     withdraw: 'lib/programs/enrollmentCommands.ts',
-    releaseWithdrawnHold: 'lib/programs/enrollmentCommands.ts',
 };
 
 describe('enrollment guards ↔ TRANSITIONS', () => {
@@ -206,10 +205,10 @@ describe('enrollment guards ↔ TRANSITIONS', () => {
     });
 
     it('re-enrolment takes its filter and its data from the one write it picks', () => {
-        const route = read('app/api/programs/[id]/participants/route.ts');
-        expect(route).toContain("const reenroll = initialStatus === 'ACTIVE' ? ENROLLMENT_WRITES.reenrollComp : ENROLLMENT_WRITES.reenrollPaid;");
-        expect(route).toContain('...reenroll.where');
-        expect(route).toContain('...reenroll.data()');
-        expect(route).not.toMatch(/ENROLLMENT_WRITES\.reenroll(Paid|Comp)\.(where|data)/);
+        const commands = read('lib/programs/enrollmentCommands.ts');
+        expect(commands).toContain('const reenroll = isFree ? ENROLLMENT_WRITES.reenrollComp : ENROLLMENT_WRITES.reenrollPaid;');
+        expect(commands).toContain('...reenroll.where');
+        expect(commands).toContain('...reenroll.data()');
+        expect(commands).not.toMatch(/ENROLLMENT_WRITES\.reenroll(Paid|Comp)\.(where|data)/);
     });
 });

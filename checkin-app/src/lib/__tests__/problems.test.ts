@@ -57,6 +57,10 @@ const findSettings = jest.fn();
 const countEmailFailures = jest.fn();
 const TIMESTAMP_FIELD = { modelName: "IntegrationErrorLog", name: "timestamp" };
 const NOT_WRITTEN_RESOLVED = [{ resolvedAt: null }, { resolvedAt: { gt: TIMESTAMP_FIELD } }];
+const EMAIL_SOURCES = { in: ["email", "post-event-email"] };
+/** Answers the window count with `n` and the older-unresolved count with `older`. */
+const windowFailures = (n: number, older = 0) =>
+    countEmailFailures.mockImplementation(async ({ where }: { where: { OR?: unknown } }) => (where.OR ? n : older));
 const findAgreementFileFailures = jest.fn();
 const findPreviousRun = jest.fn();
 const firstRuns = jest.fn();
@@ -433,7 +437,7 @@ describe("getProblems", () => {
     });
 
     it("counts email sends that failed in the last day, linking to Link Status", async () => {
-        countEmailFailures.mockResolvedValue(1);
+        windowFailures(1);
 
         const { notices } = await getProblems(NOW);
 
@@ -451,11 +455,23 @@ describe("getProblems", () => {
             { timestamp: hoursAgo(4), resolvedAt: hoursAgo(4) },
         ];
         countEmailFailures.mockImplementation(async ({ where }: { where: { OR?: unknown } }) =>
-            where.OR === undefined ? rows.length : rows.filter((r) => r.resolvedAt === null || r.resolvedAt > r.timestamp).length);
+            where.OR === undefined ? 0 : rows.filter((r) => r.resolvedAt === null || r.resolvedAt > r.timestamp).length);
 
         const { notices } = await getProblems(NOW);
 
         expect(notices).toEqual([{ text: "Emails failed to send: 2 in the last day", href: "/system-status/links" }]);
+    });
+
+    it("counts failed emails still not resolved from before the window and the day before now, as a line of its own", async () => {
+        windowFailures(1, 2);
+
+        const { notices } = await getProblems(NOW);
+
+        expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: EMAIL_SOURCES, resolvedAt: null, timestamp: { lte: hoursAgo(24) } } });
+        expect(notices).toEqual([
+            { text: "Emails failed to send: 1 in the last day", href: "/system-status/links" },
+            { text: "Failed emails not yet resolved, older than a day: 2", href: "/system-status/links" },
+        ]);
     });
 
     it("on the page, counts every failed email not marked resolved, a day old or more included", async () => {
@@ -864,7 +880,7 @@ describe("sendProblemsDigest", () => {
     });
 
     it("emails the alert address a failed email send on its own, as a count with no recipient or subject", async () => {
-        countEmailFailures.mockResolvedValue(1);
+        windowFailures(1);
 
         await sendProblemsDigest(NOW);
 
@@ -994,10 +1010,29 @@ describe("sendProblemsDigest", () => {
     describe("the failed-email count", () => {
         const runStartedAt = hoursAgo(1);
 
+        it("sends on an unresolved failure from before the window alone, every night until it is resolved", async () => {
+            findPreviousRun.mockResolvedValue({ startedAt: hoursAgo(25) });
+            windowFailures(0, 1);
+
+            await sendProblemsDigest(NOW, [], runStartedAt);
+
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: EMAIL_SOURCES, resolvedAt: null, timestamp: { lte: hoursAgo(25) } } });
+            expect(digestCtx().items).toBe("Failed emails not yet resolved, older than a day: 1");
+        });
+
+        it("counts as older only failures from before the window, when the window reaches back more than a day", async () => {
+            const previousStart = hoursAgo(73);
+            findPreviousRun.mockResolvedValue({ startedAt: previousStart });
+
+            await sendProblemsDigest(NOW, [], runStartedAt);
+
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: EMAIL_SOURCES, resolvedAt: null, timestamp: { lte: previousStart } } });
+        });
+
         it("counts from the start of the previous nightly run to the start of this one", async () => {
             const previousStart = hoursAgo(30);
             findPreviousRun.mockResolvedValue({ startedAt: previousStart });
-            countEmailFailures.mockResolvedValue(2);
+            windowFailures(2);
 
             await sendProblemsDigest(NOW, [], runStartedAt);
 
@@ -1007,7 +1042,7 @@ describe("sendProblemsDigest", () => {
         });
 
         it("counts the day before this run when no earlier nightly run is recorded", async () => {
-            countEmailFailures.mockResolvedValue(1);
+            windowFailures(1);
 
             await sendProblemsDigest(NOW, [], runStartedAt);
 
@@ -1018,7 +1053,7 @@ describe("sendProblemsDigest", () => {
         it("counts the day before this run when the previous run can't be read", async () => {
             jest.spyOn(console, "error").mockImplementation(() => undefined);
             findPreviousRun.mockRejectedValue(new Error("db down"));
-            countEmailFailures.mockResolvedValue(1);
+            windowFailures(1);
 
             await sendProblemsDigest(NOW, [], runStartedAt);
 

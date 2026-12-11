@@ -8,22 +8,35 @@
  */
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
+import { correctCloseTime } from '@/lib/attendance/close';
+import { lockFacility } from '@/lib/facilityLock';
 import { GET, PATCH } from '../route';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/facilityLock', () => ({ lockFacility: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/attendance/close', () => ({ correctCloseTime: jest.fn().mockResolvedValue(undefined) }));
 
 const findMany = jest.fn();
 const findPeople = jest.fn();
 const findVisit = jest.fn();
 const updateVisit = jest.fn();
+const personLock = jest.fn();
+const findClose = jest.fn();
+const audit = jest.fn();
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
         visit: { findMany: (...a: unknown[]) => findMany(...a), findUnique: (...a: unknown[]) => findVisit(...a) },
         person: { findMany: (...a: unknown[]) => findPeople(...a) },
         $transaction: (fn: (t: unknown) => unknown) => fn({
-            $executeRaw: jest.fn(),
-            visit: { findUnique: (...a: unknown[]) => findVisit(...a), update: (...a: unknown[]) => updateVisit(...a) },
+            $executeRaw: (...a: unknown[]) => personLock(...a),
+            visit: {
+                findUnique: (...a: unknown[]) => findVisit(...a),
+                findMany: (...a: unknown[]) => findMany(...a),
+                update: (...a: unknown[]) => updateVisit(...a),
+            },
+            facilityClose: { findFirst: (...a: unknown[]) => findClose(...a) },
+            auditLog: { create: (...a: unknown[]) => audit(...a) },
         }),
     },
 }));
@@ -96,6 +109,23 @@ describe('PATCH', () => {
         expect(res.status).toBe(400);
         expect(await res.json()).toEqual({ error: message });
         expect(updateVisit).not.toHaveBeenCalled();
+    });
+
+    it('takes the facility lock after the person lock and before writing the closer\'s visit', async () => {
+        jest.mocked(getServerSession).mockResolvedValue({ user: { id: 5, isBoardMember: true } });
+        findVisit.mockResolvedValue(stored);
+        updateVisit.mockImplementation(async (args: { data: Record<string, unknown> }) => ({ ...stored, ...args.data }));
+        const close = { id: 3, closedAt: stored.departedAt, closedById: 2 };
+        findClose.mockResolvedValue(close);
+
+        expect((await patch('2026-11-01T15:00:00Z')).status).toBe(200);
+
+        const [person] = personLock.mock.invocationCallOrder;
+        const [facility] = jest.mocked(lockFacility).mock.invocationCallOrder;
+        const [visitWrite] = updateVisit.mock.invocationCallOrder;
+        expect(person).toBeLessThan(facility);
+        expect(facility).toBeLessThan(visitWrite);
+        expect(correctCloseTime).toHaveBeenCalledWith(expect.anything(), close, 5, new Date('2026-11-01T15:00:00Z'));
     });
 });
 

@@ -34,7 +34,7 @@ type Table = ScannedTable | 'OrgMembership';
 type Entry = { file: string; table: Table; count: number; reason: string };
 
 const MACHINE_COLUMNS: Record<ScannedTable, readonly string[]> = {
-    ProgramParticipant: ['status', 'inventoryHeldAt', 'isPaymentPlanRequested', 'paymentPlanDeniedAt'],
+    ProgramParticipant: ['status', 'inventoryHeldAt', 'isPaymentPlanRequested', 'paymentPlanDeniedAt', 'feeHelpRequest'],
     OrgMembershipProcess: ['status', 'contractSignedAt', 'bgConsentAt', 'bgClearedAt', 'paidAt'],
     Program: ['phase', 'enrollmentStatus', 'offSaleAt', 'saleEndedAt'],
 };
@@ -53,9 +53,8 @@ const EXEMPT = new Set([
 const ALLOWLIST: Entry[] = [
     { file: 'app/api/membership/request-payment-plan/route.ts', table: 'OrgMembershipProcess', count: 1, reason: 'data spread; slice 2 declares it' },
     { file: 'app/api/programs/[id]/sync-shopify/route.ts', table: 'Program', count: 1, reason: 'spread of Shopify ids and stock bookkeeping; no sale column' },
-    { file: 'app/api/programs/[id]/participants/route.ts', table: 'ProgramParticipant', count: 1, reason: 'T1/T2 create at the entry status' },
     { file: 'app/api/programs/route.ts', table: 'Program', count: 2, reason: 'create spreads the name fields, then stores Shopify ids; the sale starts at its schema defaults' },
-    { file: 'lib/programs/enrollmentCommands.ts', table: 'ProgramParticipant', count: 2, reason: 'T17 create at the RESERVED entry status, and the repair of an off-diagram ACTIVE row, which no guard admits' },
+    { file: 'lib/programs/enrollmentCommands.ts', table: 'ProgramParticipant', count: 3, reason: 'T1/T2 create at the entry status, T17 create at the RESERVED entry status, and the repair of an off-diagram ACTIVE row, which no guard admits' },
     { file: 'lib/programs/nextRun.ts', table: 'Program', count: 1, reason: 'next-run create spreads the name fields; the sale starts at its schema defaults' },
     { file: 'lib/membership/checkStarted.ts', table: 'OrgMembershipProcess', count: 1, reason: 'flag-only bgConsentAt stamp on a waiting check review' },
     { file: 'lib/membership/payment.ts', table: 'OrgMembershipProcess', count: 1, reason: 'flag-only or unreadable write; slice 2 declares it' },

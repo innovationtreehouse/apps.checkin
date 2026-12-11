@@ -11,6 +11,7 @@ jest.mock("@/lib/shopify/stock", () => ({
 
 const row = { programId: 1, personId: 2, status: "ACTIVE", inventoryHeldAt: null, seatTakenWithoutSaleAt: null } as ProgramParticipant;
 const txStub = {
+    $queryRaw: jest.fn(async () => [{ inventoryHeldAt: null }]),
     programParticipant: {
         delete: jest.fn(async () => row),
         updateMany: jest.fn(async () => ({ count: 1 })),

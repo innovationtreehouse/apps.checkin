@@ -81,6 +81,13 @@ enum ProgramParticipantStatus {
   RESERVED // a leader holds the seat; the family has not confirmed; nothing owed
 }
 
+/// Where a family's scholarship or payment-plan ask on a program place stands.
+enum FeeHelpRequest {
+  NONE
+  OPEN
+  DENIED
+}
+
 /// What a hand enrollment by the Board or Finance stands for.
 enum EnrollmentBasis {
   // Paid outside the store: a check or cash.
@@ -1401,6 +1408,11 @@ model ProgramParticipant {
   /// @sensitivity:hardship
   /// @financeMark
   paymentPlanDeniedAt  DateTime?
+  /// Where the family's scholarship or payment-plan ask stands. NONE on every
+  /// place not awaiting payment. Same tier as the flags it replaces.
+  /// @sensitivity:hardship
+  /// @financeMark
+  feeHelpRequest       FeeHelpRequest @default(NONE)
   /// Shopify order id (numeric, from the orders/paid webhook) this enrollment was
   /// activated by. Stored so the reconciler can join a later refund/chargeback/cancel
   /// on that order back to the enrollment (mirror shop_order.legacyId ↔ this).

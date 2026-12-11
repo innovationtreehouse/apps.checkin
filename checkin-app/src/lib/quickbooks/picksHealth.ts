@@ -10,7 +10,7 @@ const label = "QuickBooks picks: account types";
 export async function quickBooksPicksCheck(): Promise<ConfigCheck> {
     try {
         const [{ listQuickBooksAccounts }, expense, donation, income] = await Promise.all([
-            import("@/lib/finance/booksMap"),
+            import("@/lib/finance/quickBooksLists"),
             import("@checkin/expense"),
             import("@checkin/bulk-donation"),
             import("@checkin/income"),

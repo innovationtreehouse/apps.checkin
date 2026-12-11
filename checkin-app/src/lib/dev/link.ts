@@ -3,16 +3,14 @@ import type { TxClient } from "@/lib/db-client";
 import { config } from "@/lib/config";
 import { refreshQuickBooksLists } from "@/lib/finance/quickBooksLists";
 import { listQuickBooksClasses } from "@/lib/finance/budgetOwners";
-import { listQuickBooksAccounts } from "@/lib/finance/booksMap";
+import { listQuickBooksAccounts } from "@/lib/finance/quickBooksLists";
 import { getAccessToken } from "@/lib/shopify/client";
 import { getProductByHandle, type AdminProduct } from "@/lib/shopify/products";
 import { variantSlotYears } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
 import { BOOKS_MAP_ROLES, BOOKS_MAP_ROLE_ACCOUNT_TYPES } from "@checkin/quickbooks";
+import { DevLinkError } from "@/lib/dev/linkError";
 import { DEV_SEED_BUCKET_CLASSES, DEV_SEED_MEMBERSHIP_HANDLE, DEV_SEED_ROLE_ACCOUNTS, devSeedProgramHandle } from "@/lib/dev/linkNames";
-
-/** A link failure whose message names what to fix; the reset shows it to the tester. */
-export class DevLinkError extends Error {}
 
 export const RUN_SETUP_SCRIPTS = "Run the dev sandbox and dev-store setup scripts to create what is missing, then reset again.";
 

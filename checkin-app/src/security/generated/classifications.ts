@@ -343,6 +343,7 @@ export const classifications = {
         wasOrgMemberAtApproval: 'hardship',
         inventoryHeldAt: 'hardship',
         paymentPlanDeniedAt: 'hardship',
+        feeHelpRequest: 'hardship',
         shopifyOrderId: 'internal',
         seatTakenWithoutSaleAt: 'hardship',
         enrollmentBasis: 'hardship',
@@ -968,7 +969,7 @@ export const relations = {
 
 export const marks = {
     OrgMembershipProcess: ['isPaymentPlanRequested', 'scholarshipRequestKind', 'paymentPlanYear'],
-    ProgramParticipant: ['isPaymentPlanRequested', 'scholarshipRequestKind', 'inventoryHeldAt', 'paymentPlanDeniedAt', 'seatTakenWithoutSaleAt', 'enrollmentBasis'],
+    ProgramParticipant: ['isPaymentPlanRequested', 'scholarshipRequestKind', 'inventoryHeldAt', 'paymentPlanDeniedAt', 'feeHelpRequest', 'seatTakenWithoutSaleAt', 'enrollmentBasis'],
 } as const;
 
 export type Models = keyof typeof classifications;

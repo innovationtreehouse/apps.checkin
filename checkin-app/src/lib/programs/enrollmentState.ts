@@ -225,15 +225,16 @@ export const ENROLLMENT_WRITES = {
     // A denied request is never re-flagged: the family follows up with finance instead.
     requestFlag: {
         where: { status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null },
-        data: () => ({ isPaymentPlanRequested: true }),
+        data: () => ({ isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' }),
     },
+    // A refused place, held or not, never takes a fresh hold.
     takeHold: {
-        where: { status: 'PENDING', inventoryHeldAt: null },
-        data: (now: Date) => ({ isPaymentPlanRequested: true, inventoryHeldAt: now, paymentPlanDeniedAt: null }),
+        where: { status: 'PENDING', inventoryHeldAt: null, feeHelpRequest: { in: ['NONE', 'OPEN'] } },
+        data: (now: Date) => ({ isPaymentPlanRequested: true, inventoryHeldAt: now, paymentPlanDeniedAt: null, feeHelpRequest: 'OPEN' }),
     },
     requestWithoutHold: {
         where: { status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: false },
-        data: () => ({ isPaymentPlanRequested: true }),
+        data: () => ({ isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' }),
     },
     retryWithoutHold: {
         where: { status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: true },
@@ -245,54 +246,57 @@ export const ENROLLMENT_WRITES = {
     },
     activateHeld: {
         where: { status: 'PENDING', inventoryHeldAt: { not: null } },
-        data: () => ({ status: 'ACTIVE', inventoryHeldAt: null }),
+        data: () => ({ status: 'ACTIVE', inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
     },
     activateUnheld: {
         where: { status: 'PENDING', inventoryHeldAt: null },
-        data: () => ({ status: 'ACTIVE', inventoryHeldAt: null }),
+        data: () => ({ status: 'ACTIVE', inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
     },
     approveHeld: {
         where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: { not: null } },
-        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
+        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
     },
     approveUnheld: {
         where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: null },
-        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
+        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
     },
     enrollByHandHeld: {
         where: { status: 'PENDING', inventoryHeldAt: { not: null } },
-        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
+        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
     },
     enrollByHandUnheld: {
         where: { status: 'PENDING', inventoryHeldAt: null },
-        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
+        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
     },
     denyHeld: {
         where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: { not: null } },
-        data: (now: Date) => ({ isPaymentPlanRequested: false, paymentPlanDeniedAt: now }),
+        data: (now: Date) => ({ isPaymentPlanRequested: false, paymentPlanDeniedAt: now, feeHelpRequest: 'DENIED' }),
     },
+    // The old flags read as an ordinary unpaid claim; only feeHelpRequest records the refusal.
     denyUnheld: {
         where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: null },
-        data: () => ({ isPaymentPlanRequested: false }),
+        data: () => ({ isPaymentPlanRequested: false, feeHelpRequest: 'DENIED' }),
     },
-    // A reservation is removed outright, never withdrawn.
-    withdraw: { where: { status: { in: ['PENDING', 'ACTIVE'] } }, data: () => ({ status: 'WITHDRAWN' }) },
-    releaseWithdrawnHold: { where: { status: 'WITHDRAWN', inventoryHeldAt: { not: null } }, data: () => ({ inventoryHeldAt: null }) },
+    // A reservation is removed outright, never withdrawn. One statement, so the row never rests withdrawn and held.
+    withdraw: {
+        where: { status: { in: ['PENDING', 'ACTIVE'] } },
+        data: () => ({ status: 'WITHDRAWN', inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
+    },
     reenrollPaid: {
         where: { status: 'WITHDRAWN' },
-        data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
+        data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
     },
     reenrollComp: {
         where: { status: 'WITHDRAWN' },
-        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
+        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
     },
     confirmPaid: {
         where: { status: 'RESERVED' },
-        data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
+        data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
     },
     confirmComp: {
         where: { status: 'RESERVED' },
-        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
+        data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
     },
 } satisfies Record<string, EnrollmentWrite>;
 
@@ -322,8 +326,7 @@ export const ENROLLMENT_GUARDS = {
     denyHeld: { steps: ['denyHeld'], from: ['PENDING_HELD'], to: 'PENDING_HELD_DENIED' },
     denyUnheld: { steps: ['denyUnheld'], from: ['PENDING_HOLD_FAILED'], to: 'PENDING_UNPAID' },
     withdraw: {
-        steps: ['withdraw', 'releaseWithdrawnHold'],
-        admittedBy: 'withdraw',
+        steps: ['withdraw'],
         from: ['PENDING_UNPAID', 'PENDING_HOLD_FAILED', 'PENDING_HELD', 'PENDING_HELD_DENIED', 'ACTIVE'],
         to: 'WITHDRAWN',
     },
@@ -359,8 +362,8 @@ export type LifecycleState = EnrollmentStateName | 'UNENROLLED';
  * two present states names its guard; a create or delete has no ENROLLMENT_WRITES entry.
  */
 export const TRANSITIONS: readonly (Transition<LifecycleState> & { readonly guard?: EnrollmentGuardName })[] = [
-    { event: 'T1 enroll(paid)', from: 'UNENROLLED', to: 'PENDING_UNPAID', actor: 'user/admin', guardSite: 'participants/route.ts POST — FOR UPDATE capacity lock' },
-    { event: 'T2 enroll(comp)', from: 'UNENROLLED', to: 'ACTIVE', actor: 'user/admin', guardSite: 'participants/route.ts POST — initialStatus in same tx' },
+    { event: 'T1 enroll(paid)', from: 'UNENROLLED', to: 'PENDING_UNPAID', actor: 'user/admin', guardSite: 'participantEnrollment.ts enrollParticipant → enrollmentCommands.ts enrollPlace — FOR UPDATE capacity lock' },
+    { event: 'T2 enroll(comp)', from: 'UNENROLLED', to: 'ACTIVE', actor: 'user/admin', guardSite: 'participantEnrollment.ts enrollParticipant → enrollmentCommands.ts enrollPlace — entry status in same tx' },
     { event: 'T3 apply(−1 ok)', from: 'PENDING_UNPAID', to: 'PENDING_HELD', actor: 'user', guardSite: 'request-payment-plan/route.ts — CAS status:PENDING, held:null', guard: 'apply' },
     { event: 'T3f apply(−1 FAILS)', from: 'PENDING_UNPAID', to: 'PENDING_HOLD_FAILED', actor: 'user', guardSite: 'request-payment-plan/route.ts — hold and −1 roll back together; the request flag is written alone', guard: 'holdFailed' },
     { event: 'T3 apply(retry)', from: 'PENDING_HOLD_FAILED', to: 'PENDING_HELD', actor: 'user', guardSite: 'request-payment-plan/route.ts — same CAS as apply: held:null takes the hold on a retry', guard: 'apply' },
@@ -372,23 +375,23 @@ export const TRANSITIONS: readonly (Transition<LifecycleState> & { readonly guar
     { event: 'T5 approve', from: 'PENDING_HELD', to: 'ACTIVE', actor: 'admin', guardSite: 'finance-ops/payment-plans/route.ts — CAS req:true,status:PENDING; held→null WITHOUT +1, stamping seatTakenWithoutSaleAt only when a hold was held (T11); COI guard', guard: 'approveHeld' },
     { event: 'T5 approve(no hold)', from: 'PENDING_HOLD_FAILED', to: 'ACTIVE', actor: 'admin', guardSite: 'finance-ops/payment-plans/route.ts — CAS req:true,held:null,status:PENDING; records no seatTakenWithoutSaleAt; COI guard', guard: 'approveUnheld' },
     { event: 'T6 deny', from: 'PENDING_HELD', to: 'PENDING_HELD_DENIED', actor: 'admin', guardSite: 'finance-ops/payment-plans/refuse/route.ts — CAS req:true,status:PENDING; stamp den; COI guard', guard: 'denyHeld' },
-    { event: 'T6f deny(no hold)', from: 'PENDING_HOLD_FAILED', to: 'PENDING_UNPAID', actor: 'admin', guardSite: 'finance-ops/payment-plans/refuse/route.ts — CAS req:true,held:null,status:PENDING; clears req, stamps nothing, denial kept in the audit row; COI guard', guard: 'denyUnheld' },
-    { event: 'T7 remove(unpaid)', from: 'PENDING_UNPAID', to: 'UNENROLLED', actor: 'user/admin', guardSite: 'participants/route.ts DELETE → capacity.ts deleteAndReleaseHold — delete(); cron/pending-participants only reports overdue rows' },
+    { event: 'T6f deny(no hold)', from: 'PENDING_HOLD_FAILED', to: 'PENDING_UNPAID', actor: 'admin', guardSite: 'finance-ops/payment-plans/refuse/route.ts — CAS req:true,held:null,status:PENDING; clears req, stamps nothing, feeHelpRequest DENIED, denial kept in the audit row; COI guard', guard: 'denyUnheld' },
+    { event: 'T7 remove(unpaid)', from: 'PENDING_UNPAID', to: 'UNENROLLED', actor: 'user/admin', guardSite: 'participantEnrollment.ts exitParticipant → capacity.ts deleteAndReleaseHold — delete(); cron/pending-participants only reports overdue rows' },
     { event: 'T9 remove', from: 'PENDING_HELD', to: 'UNENROLLED', actor: 'user/admin', guardSite: 'capacity.ts deleteAndReleaseHold — delete() = atomicity boundary; +1 iff held' },
-    { event: 'T9 remove(hold failed)', from: 'PENDING_HOLD_FAILED', to: 'UNENROLLED', actor: 'user/admin', guardSite: 'participants/route.ts DELETE → capacity.ts deleteAndReleaseHold — delete(); nothing held, no +1' },
-    { event: 'T9 remove(denied)', from: 'PENDING_HELD_DENIED', to: 'UNENROLLED', actor: 'user/admin', guardSite: 'participants/route.ts DELETE → capacity.ts deleteAndReleaseHold — delete(); +1 iff held' },
+    { event: 'T9 remove(hold failed)', from: 'PENDING_HOLD_FAILED', to: 'UNENROLLED', actor: 'user/admin', guardSite: 'participantEnrollment.ts exitParticipant → capacity.ts deleteAndReleaseHold — delete(); nothing held, no +1' },
+    { event: 'T9 remove(denied)', from: 'PENDING_HELD_DENIED', to: 'UNENROLLED', actor: 'user/admin', guardSite: 'participantEnrollment.ts exitParticipant → capacity.ts deleteAndReleaseHold — delete(); +1 iff held' },
     { event: 'T11 remove(comp/approved)', from: 'ACTIVE', to: 'UNENROLLED', actor: 'admin', guardSite: 'capacity.ts deleteAndReleaseHold — delete(); +1 iff seatTakenWithoutSaleAt is set (a paid place returns nothing)' },
     { event: 'T12 withdraw', from: 'ACTIVE', to: 'WITHDRAWN', actor: 'admin', guardSite: 'capacity.ts withdrawParticipant — CAS status:{in:[PENDING,ACTIVE]} → WITHDRAWN, endedAt = atomicity boundary; +1 iff seatTakenWithoutSaleAt is set', guard: 'withdraw' },
-    { event: 'T13 withdraw(held)', from: 'PENDING_HELD', to: 'WITHDRAWN', actor: 'user/admin', guardSite: 'capacity.ts withdrawParticipant — same status CAS, then CAS held:{not:null}→null; +1 iff that clears a hold', guard: 'withdraw' },
+    { event: 'T13 withdraw(held)', from: 'PENDING_HELD', to: 'WITHDRAWN', actor: 'user/admin', guardSite: 'capacity.ts withdrawParticipant — row locked, then one CAS → WITHDRAWN with held cleared; +1 iff the locked row held', guard: 'withdraw' },
     { event: 'T13 withdraw(unpaid)', from: 'PENDING_UNPAID', to: 'WITHDRAWN', actor: 'user/admin', guardSite: 'capacity.ts withdrawParticipant — same status CAS; nothing held, no +1', guard: 'withdraw' },
     { event: 'T13 withdraw(hold failed)', from: 'PENDING_HOLD_FAILED', to: 'WITHDRAWN', actor: 'user/admin', guardSite: 'capacity.ts withdrawParticipant — same status CAS; nothing held, no +1', guard: 'withdraw' },
-    { event: 'T13 withdraw(denied)', from: 'PENDING_HELD_DENIED', to: 'WITHDRAWN', actor: 'user/admin', guardSite: 'capacity.ts withdrawParticipant — same status CAS, then CAS held:{not:null}→null; +1 iff that clears a hold', guard: 'withdraw' },
-    { event: 'T14 re-enroll(paid)', from: 'WITHDRAWN', to: 'PENDING_UNPAID', actor: 'user/admin', guardSite: 'participants/route.ts POST — FOR UPDATE capacity lock; CAS status:WITHDRAWN, resets the last stint\'s fields', guard: 'reenrollPaid' },
-    { event: 'T15 re-enroll(comp)', from: 'WITHDRAWN', to: 'ACTIVE', actor: 'user/admin', guardSite: 'participants/route.ts POST — CAS status:WITHDRAWN, resets the last stint\'s fields', guard: 'reenrollComp' },
-    { event: 'T16 enroll-by-hand(unpaid)', from: 'PENDING_UNPAID', to: 'ACTIVE', actor: 'board/finance', guardSite: 'participants/route.ts POST → enrollByHand.ts — CAS status:PENDING, held:null; outside payment or comp −1 and stamps seatTakenWithoutSaleAt, a matched order counts as T4 under the order lock; COI guard', guard: 'enrollByHandUnheld' },
-    { event: 'T16 enroll-by-hand(hold failed)', from: 'PENDING_HOLD_FAILED', to: 'ACTIVE', actor: 'board/finance', guardSite: 'participants/route.ts POST → enrollByHand.ts — CAS status:PENDING, held:null; as T16 enroll-by-hand(unpaid)', guard: 'enrollByHandUnheld' },
-    { event: 'T16 enroll-by-hand(held)', from: 'PENDING_HELD', to: 'ACTIVE', actor: 'board/finance', guardSite: 'participants/route.ts POST → enrollByHand.ts — CAS status:PENDING, held:{not:null}; outside payment or comp keeps the hold\'s −1 as seatTakenWithoutSaleAt, a matched order releases it as T4; COI guard', guard: 'enrollByHandHeld' },
-    { event: 'T16 enroll-by-hand(denied)', from: 'PENDING_HELD_DENIED', to: 'ACTIVE', actor: 'board/finance', guardSite: 'participants/route.ts POST → enrollByHand.ts — CAS status:PENDING, held:{not:null}; as T16 enroll-by-hand(held)', guard: 'enrollByHandHeld' },
+    { event: 'T13 withdraw(denied)', from: 'PENDING_HELD_DENIED', to: 'WITHDRAWN', actor: 'user/admin', guardSite: 'capacity.ts withdrawParticipant — row locked, then one CAS → WITHDRAWN with held cleared; +1 iff the locked row held', guard: 'withdraw' },
+    { event: 'T14 re-enroll(paid)', from: 'WITHDRAWN', to: 'PENDING_UNPAID', actor: 'user/admin', guardSite: 'participantEnrollment.ts enrollParticipant → enrollmentCommands.ts reenrollPlace — FOR UPDATE capacity lock; CAS status:WITHDRAWN, resets the last stint\'s fields', guard: 'reenrollPaid' },
+    { event: 'T15 re-enroll(comp)', from: 'WITHDRAWN', to: 'ACTIVE', actor: 'user/admin', guardSite: 'participantEnrollment.ts enrollParticipant → enrollmentCommands.ts reenrollPlace — CAS status:WITHDRAWN, resets the last stint\'s fields', guard: 'reenrollComp' },
+    { event: 'T16 enroll-by-hand(unpaid)', from: 'PENDING_UNPAID', to: 'ACTIVE', actor: 'board/finance', guardSite: 'participantEnrollment.ts enrollParticipant → enrollByHand.ts — CAS status:PENDING, held:null; outside payment or comp −1 and stamps seatTakenWithoutSaleAt, a matched order counts as T4 under the order lock; COI guard', guard: 'enrollByHandUnheld' },
+    { event: 'T16 enroll-by-hand(hold failed)', from: 'PENDING_HOLD_FAILED', to: 'ACTIVE', actor: 'board/finance', guardSite: 'participantEnrollment.ts enrollParticipant → enrollByHand.ts — CAS status:PENDING, held:null; as T16 enroll-by-hand(unpaid)', guard: 'enrollByHandUnheld' },
+    { event: 'T16 enroll-by-hand(held)', from: 'PENDING_HELD', to: 'ACTIVE', actor: 'board/finance', guardSite: 'participantEnrollment.ts enrollParticipant → enrollByHand.ts — CAS status:PENDING, held:{not:null}; outside payment or comp keeps the hold\'s −1 as seatTakenWithoutSaleAt, a matched order releases it as T4; COI guard', guard: 'enrollByHandHeld' },
+    { event: 'T16 enroll-by-hand(denied)', from: 'PENDING_HELD_DENIED', to: 'ACTIVE', actor: 'board/finance', guardSite: 'participantEnrollment.ts enrollParticipant → enrollByHand.ts — CAS status:PENDING, held:{not:null}; as T16 enroll-by-hand(held)', guard: 'enrollByHandHeld' },
     { event: 'T17 reserve', from: 'UNENROLLED', to: 'RESERVED', actor: 'leader/administrator/board', guardSite: 'reservations/route.ts POST — reservations.ts reservePlaces, FOR UPDATE capacity lock; single or carry-over' },
     { event: 'T18 decline', from: 'RESERVED', to: 'UNENROLLED', actor: 'user', guardSite: 'reservations/[personId]/decline/route.ts → reservations.ts → capacity.ts deleteAndReleaseHold — delete() only:RESERVED; nothing held, no +1' },
     { event: 'T18 unreserve', from: 'RESERVED', to: 'UNENROLLED', actor: 'leader/administrator/board', guardSite: 'reservations/[personId]/route.ts DELETE → reservations.ts → capacity.ts deleteAndReleaseHold — delete() only:RESERVED; nothing held, no +1' },

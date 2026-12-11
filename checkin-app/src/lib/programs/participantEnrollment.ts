@@ -1,0 +1,447 @@
+/**
+ * The rules for enrolling a person in a program and for taking their place away:
+ * who may act, the limits and the Board's override, free against paid, and which
+ * paid places an exit refuses. A refusal comes back as a value for the route to
+ * send; anything unexpected throws.
+ */
+import prisma from "@/lib/prisma";
+import type { EnrollmentBasis, Prisma, ProgramParticipant } from "@/generated/prisma/client";
+import type { TxClient } from "@/lib/db-client";
+import type { AuthenticatedUser } from "@/types/auth";
+import { isPrismaError } from "@/lib/prismaUniqueViolation";
+import { sendNotification } from "@/lib/notifications";
+import { deleteAndReleaseHold, ENROLLMENT_CLOSED, type ExitOptions, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, SALE_ENDED, withdrawParticipant } from "@/lib/program/capacity";
+import { checkProgramAge, hasKnownAge, isKnownAdult } from "@/lib/programAge";
+import { hasHouseholdConflict, sharesHousehold } from "@/lib/conflictOfInterest";
+import { householdHasAdultLead, householdLeadship, householdLeadsWhere } from "@/lib/household/leads";
+import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
+import { isMembershipFeeSettled } from "@/lib/orgMembership";
+import { isProgramCheckoutBroken } from "@/lib/programCheckout";
+import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
+import { changeProgramStockWith } from "@/lib/shopify/stock";
+import { isSaleEnded } from "@/lib/programs/saleState";
+import { orgToday } from "@/lib/appSettings";
+import { PROGRAM_ENDED_PAYMENT } from "@/lib/programs/checkoutSignature";
+import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
+import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
+import { enrollByHandIn, readMatchedOrder, type MatchedOrder } from "@/lib/programs/enrollByHand";
+import { enrollPlace, reenrollPlace } from "@/lib/programs/enrollmentCommands";
+import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
+
+/** The session roles these rules read. */
+export type EnrollmentActor = Pick<AuthenticatedUser, "id" | "isSysadmin" | "isBoardMember" | "isFinance">;
+
+/** A refusal to send as it stands; `requiresOverride` marks one the Board may override. */
+export type Refusal = { refused: { status: number; error: string; requiresOverride?: true } };
+
+/** An enroll request, already parsed: `orderId` is empty unless the basis is a matched order. */
+export type EnrollRequest = { basis: EnrollmentBasis | null; orderId: string; note: string; override: boolean };
+
+export type EnrollOutcome = Refusal | { enrollment: ProgramParticipant; warning?: string };
+
+/** A removal request, already parsed; an unset mode removes a PENDING place and withdraws an ACTIVE one. */
+export type ExitRequest = { reason: string; mode: "remove" | "withdraw" | undefined };
+
+export type ExitOutcome = Refusal | { idempotent: true } | { warning?: string; notice?: string };
+
+export const RESERVED_PLACE = "This place is reserved. The family confirms or declines it; its leader, an administrator or the Board unreserves it.";
+export const STOCK_WARNING = "Participant enrolled, but the Shopify inventory change failed. Capacity may be out of sync — check System Status > Link Status.";
+export const ALREADY_ENROLLED = "Participant is already enrolled in this program.";
+
+const refuse = (status: number, error: string): Refusal => ({ refused: { status, error } });
+const overridable = (error: string): Refusal => ({ refused: { status: 400, error, requiresOverride: true } });
+
+/** Zero is free, same as unpriced: variants are minted only above zero, so a zero-priced program has nothing to charge through. */
+const isFreeProgram = (program: { orgMemberPriceCents: number | null; nonOrgMemberPriceCents: number | null }) =>
+    (program.orgMemberPriceCents ?? 0) === 0 && (program.nonOrgMemberPriceCents ?? 0) === 0;
+
+/** Enroll `personId` in `programId`, or say why not. */
+export async function enrollParticipant(programId: number, personId: number, request: EnrollRequest, actor: EnrollmentActor): Promise<EnrollOutcome> {
+    const { basis, orderId, note, override } = request;
+
+    // Capacity is counted under a row lock inside the enroll transaction
+    // below, so no _count is fetched here.
+    const currentProgram = await prisma.program.findUnique({
+        where: { id: programId }
+    });
+    if (!currentProgram) {
+        return refuse(404, "Program not found");
+    }
+    const today = await orgToday();
+
+    const currentUserId = actor.id;
+    const isSelfEnrollment = currentUserId === personId;
+    const isSysAdminOrBoard = actor.isSysadmin || actor.isBoardMember;
+    const isBoardOrFinance = !!(actor.isBoardMember || actor.isFinance);
+
+    const participantData = await prisma.person.findUnique({
+        where: { id: personId },
+        select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true }
+    });
+
+    const leadRecord = participantData?.householdId
+        ? await prisma.person.findFirst({
+            where: { id: currentUserId, ...householdLeadsWhere(participantData.householdId) },
+            select: { dateOfBirth: true, isDeclaredAdult: true }
+        })
+        : null;
+
+    if (!isSelfEnrollment && !isSysAdminOrBoard && !leadRecord && !(basis && isBoardOrFinance)) {
+        return refuse(403, "Forbidden: Not authorized to enroll this participant. Program leads cannot manually add participants.");
+    }
+
+    // While no lead of the household is a known adult, nobody in it enrolls anyone. An
+    // actor with no age on file is asked for it by the refusals below instead.
+    const actorAge = isSelfEnrollment ? participantData : leadRecord;
+    if (!basis && actorAge && hasKnownAge(actorAge) && participantData
+        && !(await householdHasAdultLead(prisma, participantData.householdId, today))) {
+        return refuse(403, NO_ADULT_LEAD_REFUSAL);
+    }
+
+    // Enrolling someone takes on their payment, so a household lead acting for
+    // them must be a known adult; a youth or unknown-age lead stays a lead.
+    if (!isSelfEnrollment && !isSysAdminOrBoard && !basis && leadRecord && !isKnownAdult(leadRecord, today)) {
+        return refuse(403, leadRecord.dateOfBirth
+            ? "A household lead under 18 can't enroll a participant."
+            : "Add your date of birth (or confirm you are over 25) before enrolling someone.");
+    }
+
+    // Conflict of interest: an override and a hand enrollment are both one-actor
+    // decisions, so neither may be spent on yourself or your own household.
+    // Self is its own leg — an actor with no household is not caught by the
+    // household comparison, but is still enrolling themselves. This is the
+    // single notion of "own household" here; `leadRecord` above answers a
+    // different question (may you act for this person at all).
+    const isConflicted = isSelfEnrollment
+        || await hasHouseholdConflict(prisma, currentUserId, participantData?.householdId);
+
+    // Only the Board or Finance, outside their own household, enroll without a store payment.
+    if (basis && (!isBoardOrFinance || isConflicted)) {
+        return refuse(403, isConflicted
+            ? "This person is in your own household; someone outside it must enroll them without payment."
+            : "Only the Board or Finance enroll someone without a store payment.");
+    }
+    const order: MatchedOrder | null = basis === 'MATCHED_ORDER' ? await readMatchedOrder(orderId) : null;
+
+    // A family that claimed in time can pay until the program ends: an existing
+    // PENDING claim skips every limit below (capacity would count its own row) and
+    // gets the 409 the program page folds back into its checkout. Once ended, the
+    // Board settles it by hand.
+    const existingClaim = await prisma.programParticipant.findUnique({
+        where: { programId_personId: { programId, personId } },
+        select: { status: true },
+    });
+    if (existingClaim?.status === 'PENDING') {
+        // The claim already passed every limit; enrolling it by hand stands for a payment
+        // made outside the app, so neither the off-sale date nor the program's end refuses it.
+        if (basis) {
+            const { result: enrollment, landed } = await changeProgramStockWith(currentProgram, "enroll-by-hand",
+                async (tx) => {
+                    await lockLiveHouseholdsOf(tx, [personId]);
+                    const { row, delta } = await enrollByHandIn(tx, currentProgram, personId, basis, order, currentUserId, note, today);
+                    return { result: row, delta };
+                }, { inRequest: true });
+            return { enrollment, ...(!landed && { warning: STOCK_WARNING }) };
+        }
+        if (currentProgram.phase === 'FINISHED') return refuse(400, PROGRAM_ENDED_PAYMENT);
+        return refuse(409, ALREADY_ENROLLED);
+    }
+    // A reservation becomes an enrollment only when the family confirms it.
+    if (existingClaim?.status === 'RESERVED') {
+        return refuse(409, RESERVED_PLACE);
+    }
+
+    // Re-judged under the lock below; this answers the common case before any other check.
+    if (currentProgram.phase === 'FINISHED') return refuse(409, PROGRAM_ENDED_NO_CLAIMS);
+
+    // Staff adding from the roster are exempt, so the front desk can fix the contact afterwards.
+    const isRosterStaff = (isSysAdminOrBoard || isBoardOrFinance) && !isConflicted;
+    if (!isRosterStaff && !(await householdMayEnrol(prisma, participantData?.householdId))) {
+        return refuse(400, NO_EMERGENCY_CONTACT_TO_ENROL);
+    }
+
+    // ponytail: a confirmed board/isSysadmin override INTENTIONALLY bypasses
+    // every soft limit — closed enrollment, members-only, age, AND capacity —
+    // for OTHERS, so the board can deliberately overfill a program. This is
+    // intent, not a missing guard: see the requiresOverride:true responses the
+    // UI turns into a confirm button. Normal users, and any conflicted actor,
+    // always hit enforceLimits=true and cannot overbook (capacity is locked
+    // under FOR UPDATE in the tx below; tested in
+    // programsParticipantsConcurrency.integration.test.ts and the FULL-program
+    // override test in programsParticipantsAPI.integration.test.ts). Do not
+    // narrow this so it also gates the non-conflicted admin path.
+    const enforceLimits = !override || !isSysAdminOrBoard || isConflicted;
+
+    if (enforceLimits) {
+        // An early refusal, before the age and membership checks; the lock in the
+        // transaction below decides. The off-sale date closes new claims at once;
+        // the daily sweep only records it. Claims made in time returned 409 above and still pay.
+        if (currentProgram.enrollmentStatus === 'CLOSED') {
+            return overridable(ENROLLMENT_CLOSED);
+        }
+        if (isSaleEnded(currentProgram, today)) {
+            return overridable(SALE_ENDED);
+        }
+
+        // Members-only, judged on the PERSON being enrolled (a household lead
+        // enrolling a dependent is judged on the dependent's household). This is
+        // the authoritative join gate: a publiclyVisible members-only program is
+        // shown to non-members, so a non-member can reach the enroll button and
+        // must be refused here. Fee-settled, not ACTIVE — it admits a paid
+        // household awaiting background clearance, matching the read gates.
+        if (currentProgram.orgMemberOnly && !(await isMembershipFeeSettled(personId))) {
+            return overridable("This program is for Treehouse Members only.");
+        }
+
+        // Age as of program start; now for dateless programs. A declared adult with
+        // no DOB is handled inside checkProgramAge — over-25 satisfies a youth
+        // minimum like "16 and up".
+        const ageCheck = checkProgramAge(
+            { dateOfBirth: participantData?.dateOfBirth ?? null, isDeclaredAdult: participantData?.isDeclaredAdult },
+            { minAge: currentProgram.minAge, maxAge: currentProgram.maxAge, asOf: currentProgram.startAt },
+        );
+        if (!ageCheck.ok) {
+            return overridable(ageCheck.reason === "dob"
+                ? "Participant Date of Birth is missing."
+                : ageCheck.label === "Too young"
+                    ? `Participant must be at least ${currentProgram.minAge} years old.`
+                    : ageCheck.label === "Too old"
+                        ? `Participant maximum age is ${currentProgram.maxAge} years old.`
+                        : "Participant is outside this program's age range.");
+        }
+
+        // Only a KNOWN adult may commit THEMSELVES to a program (and to its
+        // Shopify charge). Everyone else needs a household lead to enroll
+        // them — the guardian-consent line at 18, independent of the
+        // program's own minAge/maxAge above. Unverifiable age refuses too,
+        // and routes to the age capture the enroll page already offers.
+        if (isSelfEnrollment && participantData && !isKnownAdult(participantData, today)) {
+            return refuse(403, participantData.dateOfBirth
+                ? "A household lead must enroll a participant under 18."
+                : "Add your date of birth (or confirm you are over 25) before enrolling yourself.");
+        }
+    }
+
+    // The claim is PENDING (awaits payment) unless the program is free. A hand
+    // enrollment writes the claim and activates it in the same transaction. A board
+    // parent overriding a soft limit for their own household still pays — the
+    // override bypasses limits, not the fee.
+    const isFree = isFreeProgram(currentProgram);
+    if (basis && isFree) {
+        return refuse(400, "A free program takes no payment, so enroll without saying what it stands for.");
+    }
+
+    // Fail closed on a priced-but-unsellable program: PENDING means "awaits a
+    // Shopify payment", and a priced program with no variant has nothing to
+    // pay through — the seat would sit PENDING forever. A hand enrollment needs
+    // no store payment, so it still goes through.
+    // No requiresOverride: an override cannot make the program sellable.
+    if (!isFree && !basis && isProgramCheckoutBroken(currentProgram, await isProgramStoreClosed())) {
+        return refuse(400, "This program has a price but no payment link set up, so enrollment can't be paid for. An admin must fix the Shopify link in program-ops before anyone can enroll.");
+    }
+
+    // A hand enrollment's row, its stamp and its stock change commit in one transaction,
+    // so a crash leaves all or none. What a crash can still leave is a recorded change
+    // not yet pushed; it stays owed in the carry and the daily heal lands it.
+    const byHand = (tx: TxClient) => basis && !isFree
+        ? enrollByHandIn(tx, currentProgram, personId, basis, order, currentUserId, note, today)
+        : null;
+    const key = { programId, personId };
+    const { result: enrollment, landed: stockLanded } = await changeProgramStockWith(currentProgram, "enroll", async (tx) => {
+        await lockLiveHouseholdsOf(tx, [personId]);
+        // Phase, sale state and capacity are judged under the row lock right before insert, so
+        // neither a concurrent end, a close, a cap cut nor another enroller can be raced past.
+        await lockProgramForClaim(tx, programId, 1, enforceLimits, enforceLimits ? today : undefined);
+        // One row per (person, program): a withdrawn place is reactivated, never created again.
+        const row = existingClaim?.status !== 'WITHDRAWN'
+            ? await enrollPlace(tx, key, isFree, currentUserId)
+            : await reenrollPlace(tx, key, isFree, currentUserId);
+        if (!row) return { result: null, delta: 0 };
+        const hand = await byHand(tx);
+        return hand ? { result: hand.row, delta: hand.delta } : { result: row, delta: 0 };
+    }, { inRequest: true });
+    if (!enrollment) {
+        return refuse(409, ALREADY_ENROLLED);
+    }
+
+    await sendNotification(personId, 'PROGRAM_ENROLLMENT', { programName: currentProgram.name });
+    await openPersonAgreementOnEngage(personId);
+
+    // The stock writer has already logged and emailed the board when a push failed.
+    return { enrollment, ...(basis && !stockLanded && { warning: STOCK_WARNING }) };
+}
+
+async function owesShortfall(programId: number): Promise<boolean> {
+    const row = await prisma.program.findUnique({ where: { id: programId }, select: { shopifyStockCarry: true } });
+    return (row?.shopifyStockCarry ?? 0) < 0;
+}
+
+async function isLeadOfParticipant(actorId: number, personId: number): Promise<boolean> {
+    const hh = await householdLeadship(actorId);
+    if (!hh?.isLead) return false;
+    const participant = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } });
+    return sharesHousehold(hh.householdId, participant?.householdId);
+}
+
+/** Remove or withdraw `personId` from `programId`, or say why not. */
+export async function exitParticipant(programId: number, personId: number, request: ExitRequest, actor: EnrollmentActor): Promise<ExitOutcome> {
+    const { reason } = request;
+
+    const currentProgram = await prisma.program.findUnique({
+        where: { id: programId }
+    });
+
+    if (!currentProgram) {
+        return refuse(404, "Program not found");
+    }
+
+    const currentUserId = actor.id;
+    const isSelfRemoval = currentUserId === personId;
+    const isLeadMentor = currentProgram.leadMentorId === currentUserId;
+    const isSysAdminOrBoard = actor.isSysadmin || actor.isBoardMember;
+
+    // A household lead may withdraw only an unpaid enrollment: a paid
+    // withdrawal (refund, restock) is the board's call. Enforced by the
+    // conditional exit below, not a separate read, so a payment landing
+    // mid-request cannot slip through.
+    const isHouseholdLeadPath = !isSelfRemoval && !isLeadMentor && !isSysAdminOrBoard;
+    // Same for an adult removing themselves: a paid place is not the household's
+    // to withdraw — only the Board removes it.
+    // "Paid" is decided on the place, not the program's price today: a place with
+    // an order or an approved scholarship/payment plan stays paid even if the Board
+    // later zeroes the price. A free program's never-paid place stays theirs.
+    // ponytail: places paid before shopifyOrderId existed carry no order, so on a
+    // still-priced program only PENDING goes; a backfill would let this drop isFree.
+    const isFree = isFreeProgram(currentProgram);
+    // Staff removing a place in their own household (or their own) has a
+    // conflict of interest (Ethics Policy Art. III §III.5): they keep only the
+    // household's own unpaid withdrawal, and someone outside removes a paid place.
+    const isStaff = isLeadMentor || isSysAdminOrBoard;
+    const subject = isStaff && !isSelfRemoval
+        ? await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } })
+        : null;
+    const isConflictedStaff = isStaff
+        && (isSelfRemoval || await hasHouseholdConflict(prisma, currentUserId, subject?.householdId));
+    // Only the Board removes a paid place, with a written reason (Standards of
+    // Conduct §XVI.3). The Board role is read from the database, not the session.
+    const isBoardRemoval = isStaff && !isConflictedStaff
+        && !!(await prisma.person.findUnique({ where: { id: currentUserId }, select: { isBoardMember: true } }))?.isBoardMember;
+    const unpaidOnly = !(isBoardRemoval && reason);
+    const unpaidWhere: Prisma.ProgramParticipantWhereInput = isHouseholdLeadPath || !isFree
+        ? { status: 'PENDING' }
+        : { OR: [{ status: 'PENDING' }, { shopifyOrderId: null, wasOrgMemberAtApproval: null, OR: [{ enrollmentBasis: null }, { enrollmentBasis: 'COMP' }] }] };
+    if (isHouseholdLeadPath && !(await isLeadOfParticipant(currentUserId, personId))) {
+        return refuse(403, "Forbidden: Not authorized to remove this participant");
+    }
+
+    // Withdrawal is a household lead's action, not a youth's: beyond matching
+    // the enroll gate, withdrawing a scholarship-held seat releases inventory
+    // back to Shopify below — a financial side effect a youth must not fire.
+    if (isSelfRemoval && !isSysAdminOrBoard) {
+        const self = await prisma.person.findUnique({
+            where: { id: personId },
+            select: { dateOfBirth: true, isDeclaredAdult: true },
+        });
+        if (self && !isKnownAdult(self, await orgToday())) {
+            return refuse(403, "A household lead must withdraw a participant under 18.");
+        }
+    }
+
+    const current = await prisma.programParticipant.findUnique({
+        where: { programId_personId: { programId, personId } },
+        select: { status: true },
+    });
+    if (!current || current.status === 'WITHDRAWN') {
+        return { idempotent: true };
+    }
+    // A reservation is declined or unreserved on its own routes, never removed or withdrawn here.
+    if (current.status === 'RESERVED') {
+        return refuse(409, RESERVED_PLACE);
+    }
+
+    // "remove" deletes a place nobody really took up; "withdraw" keeps the row
+    // as history. Unchosen, a PENDING place is removed and an ACTIVE one
+    // withdrawn. Either exit is pinned to the status read here, so a payment
+    // landing mid-request gets a 409 instead of an exit chosen for the old status.
+    const mode = request.mode ?? (current.status === 'ACTIVE' ? 'withdraw' : 'remove');
+    const only: Prisma.ProgramParticipantWhereInput = {
+        AND: [{ status: current.status }, unpaidOnly ? unpaidWhere : {}],
+    };
+
+    // A seat taken out of Shopify without a payment — a scholarship hold, or
+    // a comped/approved place — goes back on sale (+1) with the exit, exactly
+    // once (see deleteAndReleaseHold / withdrawParticipant). The audit commits
+    // with the exit: a removal's audit is the only record that its order spent a seat.
+    const exitOptions: ExitOptions = {
+        inRequest: true,
+        audit: (tx, enrollment) => tx.auditLog.create({
+            data: {
+                actorId: currentUserId,
+                action: mode === 'withdraw' ? 'EDIT' : 'DELETE',
+                tableName: 'ProgramParticipant',
+                affectedEntityId: personId,
+                secondaryAffectedEntity: programId,
+                ...(mode === 'withdraw'
+                    ? { newData: { ...enrollment, ...(reason && { reason }) } }
+                    : { oldData: enrollment, ...(reason && { newData: { reason } }) }),
+            },
+        }),
+    };
+    let exit: Awaited<ReturnType<typeof withdrawParticipant>>;
+    try {
+        exit = mode === 'withdraw'
+            ? await withdrawParticipant(programId, personId, currentProgram, only, exitOptions)
+            : await deleteAndReleaseHold(programId, personId, currentProgram, only, exitOptions);
+    } catch (error) {
+        if (!isPrismaError(error, 'P2025')) throw error;
+        exit = null;
+    }
+    if (!exit) {
+        const row = await prisma.programParticipant.findUnique({
+            where: { programId_personId: { programId, personId } },
+            select: { status: true },
+        });
+        if (unpaidOnly && row?.status === 'ACTIVE') {
+            if (isConflictedStaff) {
+                return refuse(403, "This place is paid and is in your own household; someone outside your household must remove it.");
+            }
+            if (isBoardRemoval) {
+                return refuse(400, "A written reason is required to remove a paid place.");
+            }
+            if (isStaff) {
+                return refuse(403, "Only the Board removes a paid place.");
+            }
+            return refuse(403, isSelfRemoval
+                ? "Your place is paid; ask the board to withdraw you."
+                : "This child has paid; ask the board to withdraw them.");
+        }
+        if (row && row.status !== 'WITHDRAWN') {
+            return refuse(409, "This place changed while it was being removed. Reload and try again.");
+        }
+        return { idempotent: true };
+    }
+    const { released, shopifyOk } = exit;
+
+    // Nothing here may reveal whether a scholarship hold existed: this route
+    // is reachable by the program's lead mentor, who must never see
+    // scholarship / payment-plan status. So no enrollment echo, no
+    // `released` flag, and the hold-release warning is staff-only. The audit
+    // log above keeps the full row server-side.
+    const outcome: { warning?: string; notice?: string } = {};
+    if (isSysAdminOrBoard && released && !shopifyOk) {
+        outcome.warning = "Participant removed, but the Shopify inventory release failed. Capacity may be out of sync — check System Status > Link Status.";
+    }
+
+    // Advise a manual Shopify restock only when a paid removal freed a
+    // tracked seat; `released` covers the holds and comps put back (+1).
+    // Staff-only: a lead mentor or self-removing parent can't act on Shopify
+    // inventory, so the advisory is noise (and a foot-gun) for them.
+    const hasShopifyVariant = !!currentProgram.shopifyVariantId;
+    // After the sale ends a freed seat is not resold, so there is nothing to advise.
+    // An over-capacity program (negative carry) owes this seat to its shortfall, not to the store.
+    if (isSysAdminOrBoard && !released && current.status === 'ACTIVE' && currentProgram.maxParticipants !== null && hasShopifyVariant && !isSaleEnded(currentProgram, await orgToday())
+        && !(await owesShortfall(programId))) {
+        outcome.notice = "Seat freed. This enrollment held a seat in Shopify; it was NOT put back on sale automatically. If you want it available for a paying family, add +1 to this program's inventory in Shopify.";
+    }
+    return outcome;
+}

@@ -1,0 +1,342 @@
+/**
+ * @jest-environment node
+ *
+ * Enrollment rules: who may enroll or take a place away, the limits and the
+ * Board's override, free against paid, and the paid-place exit refusals.
+ */
+import { enrollParticipant, exitParticipant, ALREADY_ENROLLED, RESERVED_PLACE, STOCK_WARNING, type EnrollmentActor, type EnrollRequest } from '@/lib/programs/participantEnrollment';
+import { enrollPlace, reenrollPlace } from '@/lib/programs/enrollmentCommands';
+import { deleteAndReleaseHold, ENROLLMENT_CLOSED, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, SALE_ENDED, withdrawParticipant } from '@/lib/program/capacity';
+import { hasHouseholdConflict } from '@/lib/conflictOfInterest';
+import { householdHasAdultLead, householdLeadship } from '@/lib/household/leads';
+import { NO_ADULT_LEAD_REFUSAL } from '@/lib/household/adultLead';
+import { householdMayEnrol } from '@/lib/emergencyContacts/service';
+import { isMembershipFeeSettled } from '@/lib/orgMembership';
+import { changeProgramStockWith } from '@/lib/shopify/stock';
+import { enrollByHandIn } from '@/lib/programs/enrollByHand';
+import { sendNotification } from '@/lib/notifications';
+import { PROGRAM_ENDED_PAYMENT } from '@/lib/programs/checkoutSignature';
+
+const mockTx = { auditLog: { create: jest.fn() } };
+const mockDb = {
+    program: { findUnique: jest.fn() },
+    person: { findUnique: jest.fn(), findFirst: jest.fn() },
+    programParticipant: { findUnique: jest.fn() },
+};
+const mockState = { stockLanded: true, exit: { enrollment: { status: 'ACTIVE' }, released: false, shopifyOk: true } };
+
+jest.mock('@/lib/prisma', () => ({ __esModule: true, get default() { return mockDb; } }));
+const mockToday = new Date('2026-12-08T00:00:00Z');
+jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn(async () => mockToday) }));
+jest.mock('@/lib/household/archiveGuard', () => ({ lockLiveHouseholdsOf: jest.fn(async () => undefined) }));
+jest.mock('@/lib/household/leads', () => ({
+    householdHasAdultLead: jest.fn(async () => true),
+    householdLeadship: jest.fn(async () => null),
+    householdLeadsWhere: (householdId: number) => ({ householdId, isHouseholdLead: true }),
+}));
+jest.mock('@/lib/conflictOfInterest', () => ({
+    ...jest.requireActual('@/lib/conflictOfInterest'),
+    hasHouseholdConflict: jest.fn(async () => false),
+}));
+jest.mock('@/lib/emergencyContacts/service', () => ({ householdMayEnrol: jest.fn(async () => true), NO_EMERGENCY_CONTACT_TO_ENROL: 'no contact' }));
+jest.mock('@/lib/orgMembership', () => ({ isMembershipFeeSettled: jest.fn(async () => true) }));
+jest.mock('@/lib/programs/storeClosed', () => ({ isProgramStoreClosed: jest.fn(async () => false) }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(async () => true) }));
+jest.mock('@/lib/membership/personAgreementTriggers', () => ({ openPersonAgreementOnEngage: jest.fn(async () => undefined) }));
+jest.mock('@/lib/shopify/stock', () => ({
+    changeProgramStockWith: jest.fn(async (_program: unknown, _reason: string, change: (tx: unknown) => Promise<{ result: unknown }>) =>
+        ({ result: (await change(mockTx)).result, landed: mockState.stockLanded })),
+}));
+jest.mock('@/lib/program/capacity', () => ({
+    ...jest.requireActual('@/lib/program/capacity'),
+    lockProgramForClaim: jest.fn(async () => undefined),
+    withdrawParticipant: jest.fn(async () => mockState.exit),
+    deleteAndReleaseHold: jest.fn(async () => mockState.exit),
+}));
+jest.mock('@/lib/programs/enrollmentCommands', () => ({
+    enrollPlace: jest.fn(async () => ({ status: 'PENDING' })),
+    reenrollPlace: jest.fn(async () => ({ status: 'PENDING' })),
+}));
+jest.mock('@/lib/programs/enrollByHand', () => ({
+    enrollByHandIn: jest.fn(async () => ({ row: { status: 'ACTIVE' }, delta: -1 })),
+    readMatchedOrder: jest.fn(async () => null),
+}));
+
+const PROGRAM_ID = 7;
+const KID = 20;
+const LEAD = 30;
+const BOARD = 40;
+
+const program = (over: Record<string, unknown> = {}) => ({
+    id: PROGRAM_ID, name: 'Robotics', phase: 'UPCOMING', enrollmentStatus: 'OPEN', orgMemberOnly: false,
+    minAge: null, maxAge: null, startAt: new Date('2027-03-01T00:00:00Z'), offSaleAt: null, saleEndedAt: null,
+    orgMemberPriceCents: 5000, nonOrgMemberPriceCents: 6000, shopifyVariantId: 'var-1', claimantShopifyVariantId: null,
+    maxParticipants: 10, leadMentorId: null,
+    ...over,
+});
+const child = { dateOfBirth: new Date('2015-01-01T00:00:00Z'), isDeclaredAdult: false, householdId: 4 };
+const adult = { dateOfBirth: new Date('1980-01-01T00:00:00Z'), isDeclaredAdult: false };
+
+const parent: EnrollmentActor = { id: LEAD, isSysadmin: false, isBoardMember: false, isFinance: false };
+const board: EnrollmentActor = { id: BOARD, isSysadmin: false, isBoardMember: true, isFinance: false };
+const finance: EnrollmentActor = { id: BOARD, isSysadmin: false, isBoardMember: false, isFinance: true };
+const stranger: EnrollmentActor = { id: 99, isSysadmin: false, isBoardMember: false, isFinance: false };
+
+const plain: EnrollRequest = { basis: null, orderId: '', note: '', override: false };
+const enroll = (actor: EnrollmentActor, request: Partial<EnrollRequest> = {}, personId = KID) =>
+    enrollParticipant(PROGRAM_ID, personId, { ...plain, ...request }, actor);
+
+beforeEach(() => {
+    jest.clearAllMocks();
+    mockState.stockLanded = true;
+    mockState.exit = { enrollment: { status: 'ACTIVE' }, released: false, shopifyOk: true };
+    mockDb.program.findUnique.mockResolvedValue(program());
+    mockDb.person.findUnique.mockResolvedValue(child);
+    mockDb.person.findFirst.mockImplementation(async ({ where }: { where: { id: number } }) => (where.id === LEAD ? adult : null));
+    mockDb.programParticipant.findUnique.mockResolvedValue(null);
+});
+
+describe('enrollParticipant: who may enroll', () => {
+    it('refuses a missing program', async () => {
+        mockDb.program.findUnique.mockResolvedValue(null);
+        expect(await enroll(parent)).toEqual({ refused: { status: 404, error: 'Program not found' } });
+    });
+
+    it('refuses someone who is neither the person, their lead, nor staff', async () => {
+        expect(await enroll(stranger)).toEqual({ refused: { status: 403, error: expect.stringMatching(/^Forbidden: Not authorized to enroll/) } });
+    });
+
+    it('refuses everyone in a household with no known-adult lead', async () => {
+        jest.mocked(householdHasAdultLead).mockResolvedValueOnce(false);
+        expect(await enroll(parent)).toEqual({ refused: { status: 403, error: NO_ADULT_LEAD_REFUSAL } });
+    });
+
+    it('refuses a lead under 18', async () => {
+        mockDb.person.findFirst.mockResolvedValue({ dateOfBirth: new Date('2012-01-01T00:00:00Z'), isDeclaredAdult: false });
+        jest.mocked(householdHasAdultLead).mockResolvedValueOnce(true);
+        expect(await enroll(parent)).toEqual({ refused: { status: 403, error: "A household lead under 18 can't enroll a participant." } });
+    });
+
+    it('lets Finance enroll by hand, but no lead', async () => {
+        expect(await enroll(parent, { basis: 'COMP' })).toEqual({ refused: { status: 403, error: 'Only the Board or Finance enroll someone without a store payment.' } });
+        expect(await enroll(finance, { basis: 'COMP' })).toEqual({ enrollment: { status: 'ACTIVE' } });
+    });
+
+    it('refuses a hand enrollment in the actor\'s own household', async () => {
+        jest.mocked(hasHouseholdConflict).mockResolvedValueOnce(true);
+        expect(await enroll(board, { basis: 'OUTSIDE_PAYMENT' })).toEqual({ refused: { status: 403, error: expect.stringMatching(/your own household/) } });
+    });
+
+    it('refuses a self-enrolling minor', async () => {
+        mockDb.person.findUnique.mockResolvedValue({ ...child, dateOfBirth: new Date('2010-01-01T00:00:00Z') });
+        jest.mocked(householdHasAdultLead).mockResolvedValueOnce(true);
+        expect(await enroll({ ...parent, id: KID })).toEqual({ refused: { status: 403, error: 'A household lead must enroll a participant under 18.' } });
+    });
+
+    it('asks a family without an emergency contact for one, but not roster staff', async () => {
+        jest.mocked(householdMayEnrol).mockResolvedValue(false);
+        expect(await enroll(parent)).toEqual({ refused: { status: 400, error: 'no contact' } });
+        expect(await enroll(board)).toEqual({ enrollment: { status: 'PENDING' } });
+        jest.mocked(householdMayEnrol).mockResolvedValue(true);
+    });
+});
+
+describe('enrollParticipant: an existing place', () => {
+    it('sends an unpaid claim back to its checkout, and refuses it once the program ends', async () => {
+        mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'PENDING' });
+        expect(await enroll(parent)).toEqual({ refused: { status: 409, error: ALREADY_ENROLLED } });
+        mockDb.program.findUnique.mockResolvedValue(program({ phase: 'FINISHED' }));
+        expect(await enroll(parent)).toEqual({ refused: { status: 400, error: PROGRAM_ENDED_PAYMENT } });
+    });
+
+    it('settles an unpaid claim by hand without a new row, warning when the stock push failed', async () => {
+        mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'PENDING' });
+        mockState.stockLanded = false;
+        expect(await enroll(board, { basis: 'OUTSIDE_PAYMENT' })).toEqual({ enrollment: { status: 'ACTIVE' }, warning: STOCK_WARNING });
+        expect(enrollPlace).not.toHaveBeenCalled();
+        expect(sendNotification).not.toHaveBeenCalled();
+    });
+
+    it('refuses a reserved place', async () => {
+        mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'RESERVED' });
+        expect(await enroll(parent)).toEqual({ refused: { status: 409, error: RESERVED_PLACE } });
+    });
+
+    it('reactivates a withdrawn place instead of creating one', async () => {
+        mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'WITHDRAWN' });
+        expect(await enroll(parent)).toEqual({ enrollment: { status: 'PENDING' } });
+        expect(reenrollPlace).toHaveBeenCalledWith(mockTx, { programId: PROGRAM_ID, personId: KID }, false, LEAD);
+        expect(enrollPlace).not.toHaveBeenCalled();
+    });
+
+    it('answers already enrolled when the withdrawn place moved on meanwhile', async () => {
+        mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'WITHDRAWN' });
+        jest.mocked(reenrollPlace).mockResolvedValueOnce(null);
+        expect(await enroll(parent)).toEqual({ refused: { status: 409, error: ALREADY_ENROLLED } });
+        expect(sendNotification).not.toHaveBeenCalled();
+    });
+});
+
+describe('enrollParticipant: limits and the override', () => {
+    it('refuses an ended program before any limit', async () => {
+        mockDb.program.findUnique.mockResolvedValue(program({ phase: 'FINISHED' }));
+        expect(await enroll(board, { override: true })).toEqual({ refused: { status: 409, error: PROGRAM_ENDED_NO_CLAIMS } });
+    });
+
+    it.each([
+        ['closed enrollment', { enrollmentStatus: 'CLOSED' }, ENROLLMENT_CLOSED],
+        ['an ended sale', { saleEndedAt: new Date('2026-12-01T00:00:00Z') }, SALE_ENDED],
+        ['too young', { minAge: 16 }, 'Participant must be at least 16 years old.'],
+        ['too old', { maxAge: 8 }, 'Participant maximum age is 8 years old.'],
+    ])('refuses %s as overridable, and the Board overrides it', async (_label, over, error) => {
+        mockDb.program.findUnique.mockResolvedValue(program(over));
+        expect(await enroll(parent, { override: true })).toEqual({ refused: { status: 400, error, requiresOverride: true } });
+        expect(await enroll(board, { override: true })).toEqual({ enrollment: { status: 'PENDING' } });
+        expect(lockProgramForClaim).toHaveBeenLastCalledWith(mockTx, PROGRAM_ID, 1, false, undefined);
+    });
+
+    it('refuses a non-member on a members-only program', async () => {
+        mockDb.program.findUnique.mockResolvedValue(program({ orgMemberOnly: true }));
+        jest.mocked(isMembershipFeeSettled).mockResolvedValueOnce(false);
+        expect(await enroll(parent)).toEqual({ refused: { status: 400, error: 'This program is for Treehouse Members only.', requiresOverride: true } });
+    });
+
+    it('does not let a conflicted Board member override for their own household', async () => {
+        mockDb.program.findUnique.mockResolvedValue(program({ enrollmentStatus: 'CLOSED' }));
+        jest.mocked(hasHouseholdConflict).mockResolvedValueOnce(true);
+        expect(await enroll(board, { override: true })).toEqual({ refused: { status: 400, error: ENROLLMENT_CLOSED, requiresOverride: true } });
+    });
+
+    it('enforces capacity under the lock unless the Board overrides', async () => {
+        await enroll(parent, { override: true });
+        expect(lockProgramForClaim).toHaveBeenLastCalledWith(mockTx, PROGRAM_ID, 1, true, mockToday);
+        await enroll(board);
+        expect(lockProgramForClaim).toHaveBeenLastCalledWith(mockTx, PROGRAM_ID, 1, true, mockToday);
+    });
+});
+
+describe('enrollParticipant: free against paid', () => {
+    it('creates a free place ACTIVE and a priced one PENDING, and notifies', async () => {
+        await enroll(parent);
+        expect(enrollPlace).toHaveBeenLastCalledWith(mockTx, { programId: PROGRAM_ID, personId: KID }, false, LEAD);
+        mockDb.program.findUnique.mockResolvedValue(program({ orgMemberPriceCents: 0, nonOrgMemberPriceCents: null }));
+        await enroll(parent);
+        expect(enrollPlace).toHaveBeenLastCalledWith(mockTx, { programId: PROGRAM_ID, personId: KID }, true, LEAD);
+        expect(sendNotification).toHaveBeenCalledWith(KID, 'PROGRAM_ENROLLMENT', { programName: 'Robotics' });
+    });
+
+    it('refuses a hand enrollment on a free program', async () => {
+        mockDb.program.findUnique.mockResolvedValue(program({ orgMemberPriceCents: 0, nonOrgMemberPriceCents: 0 }));
+        expect(await enroll(board, { basis: 'COMP' })).toEqual({ refused: { status: 400, error: expect.stringMatching(/^A free program takes no payment/) } });
+    });
+
+    it('refuses a priced program with no way to pay, unless enrolled by hand', async () => {
+        mockDb.program.findUnique.mockResolvedValue(program({ shopifyVariantId: null }));
+        expect(await enroll(parent)).toEqual({ refused: { status: 400, error: expect.stringMatching(/^This program has a price but no payment link/) } });
+        expect(await enroll(board, { basis: 'COMP' })).toEqual({ enrollment: { status: 'ACTIVE' } });
+        expect(enrollByHandIn).toHaveBeenCalled();
+    });
+
+    it('warns only a hand enrollment that its stock push failed', async () => {
+        mockState.stockLanded = false;
+        expect(await enroll(parent)).toEqual({ enrollment: { status: 'PENDING' } });
+        expect(await enroll(board, { basis: 'COMP' })).toEqual({ enrollment: { status: 'ACTIVE' }, warning: STOCK_WARNING });
+    });
+
+    it('writes the claim inside the stock change, after the locks', async () => {
+        await enroll(parent);
+        expect(changeProgramStockWith).toHaveBeenCalledWith(expect.objectContaining({ id: PROGRAM_ID }), 'enroll', expect.any(Function), { inRequest: true });
+        expect(jest.mocked(lockProgramForClaim).mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(enrollPlace).mock.invocationCallOrder[0]);
+    });
+});
+
+describe('exitParticipant', () => {
+    const exit = (actor: EnrollmentActor, request: { reason?: string; mode?: 'remove' | 'withdraw' } = {}) =>
+        exitParticipant(PROGRAM_ID, KID, { reason: request.reason ?? '', mode: request.mode }, actor);
+
+    beforeEach(() => {
+        jest.mocked(householdLeadship).mockResolvedValue({ householdId: 4, isLead: true });
+        mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'PENDING' });
+        mockDb.person.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) =>
+            (where.id === BOARD ? { isBoardMember: true, householdId: 9 } : { ...child, ...(where.id === LEAD && adult) }));
+    });
+
+    it('refuses a missing program, and a lead of another household', async () => {
+        mockDb.program.findUnique.mockResolvedValueOnce(null);
+        expect(await exit(parent)).toEqual({ refused: { status: 404, error: 'Program not found' } });
+        jest.mocked(householdLeadship).mockResolvedValue({ householdId: 5, isLead: true });
+        expect(await exit(parent)).toEqual({ refused: { status: 403, error: 'Forbidden: Not authorized to remove this participant' } });
+    });
+
+    it('refuses a minor withdrawing themselves', async () => {
+        expect(await exitParticipant(PROGRAM_ID, KID, { reason: '', mode: undefined }, { ...parent, id: KID }))
+            .toEqual({ refused: { status: 403, error: 'A household lead must withdraw a participant under 18.' } });
+    });
+
+    it('treats a missing or withdrawn place as already gone, and refuses a reserved one', async () => {
+        mockDb.programParticipant.findUnique.mockResolvedValueOnce(null);
+        expect(await exit(parent)).toEqual({ idempotent: true });
+        mockDb.programParticipant.findUnique.mockResolvedValueOnce({ status: 'WITHDRAWN' });
+        expect(await exit(parent)).toEqual({ idempotent: true });
+        mockDb.programParticipant.findUnique.mockResolvedValueOnce({ status: 'RESERVED' });
+        expect(await exit(parent)).toEqual({ refused: { status: 409, error: RESERVED_PLACE } });
+    });
+
+    it('removes a PENDING place and withdraws an ACTIVE one unless told otherwise', async () => {
+        await exit(parent);
+        expect(deleteAndReleaseHold).toHaveBeenCalledWith(PROGRAM_ID, KID, expect.anything(), { AND: [{ status: 'PENDING' }, { status: 'PENDING' }] }, expect.anything());
+        mockDb.programParticipant.findUnique.mockResolvedValueOnce({ status: 'ACTIVE' });
+        await exit(board, { reason: 'moved away' });
+        expect(withdrawParticipant).toHaveBeenCalledWith(PROGRAM_ID, KID, expect.anything(), { AND: [{ status: 'ACTIVE' }, {}] }, expect.anything());
+        await exit(board, { mode: 'withdraw' });
+        expect(withdrawParticipant).toHaveBeenCalledTimes(2);
+    });
+
+    it('lets a free program\'s never-paid place go, but only the PENDING one on a priced program', async () => {
+        mockDb.program.findUnique.mockResolvedValue(program({ orgMemberPriceCents: 0, nonOrgMemberPriceCents: 0, leadMentorId: 55 }));
+        await exitParticipant(PROGRAM_ID, KID, { reason: '', mode: undefined }, { ...stranger, id: 55 });
+        expect(deleteAndReleaseHold).toHaveBeenLastCalledWith(PROGRAM_ID, KID, expect.anything(), {
+            AND: [{ status: 'PENDING' }, { OR: [{ status: 'PENDING' }, { shopifyOrderId: null, wasOrgMemberAtApproval: null, OR: [{ enrollmentBasis: null }, { enrollmentBasis: 'COMP' }] }] }],
+        }, expect.anything());
+    });
+
+    it.each([
+        ['a household lead', parent, '', 403, 'This child has paid; ask the board to withdraw them.'],
+        ['the Board without a reason', board, '', 400, 'A written reason is required to remove a paid place.'],
+        ['an administrator', { ...stranger, isSysadmin: true }, 'why', 403, 'Only the Board removes a paid place.'],
+    ])('refuses %s a paid place', async (_label, actor, reason, status, error) => {
+        mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'ACTIVE' });
+        jest.mocked(withdrawParticipant).mockResolvedValueOnce(null);
+        expect(await exit(actor, { reason })).toEqual({ refused: { status, error } });
+    });
+
+    it('refuses Board staff a paid place in their own household', async () => {
+        mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'ACTIVE' });
+        jest.mocked(hasHouseholdConflict).mockResolvedValueOnce(true);
+        jest.mocked(withdrawParticipant).mockResolvedValueOnce(null);
+        expect(await exit(board, { reason: 'why' })).toEqual({ refused: { status: 403, error: expect.stringMatching(/in your own household/) } });
+    });
+
+    it('says the place changed when it moved off its status mid-request, and is idempotent once it is gone', async () => {
+        jest.mocked(deleteAndReleaseHold).mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'P2025' }));
+        mockDb.programParticipant.findUnique.mockResolvedValueOnce({ status: 'PENDING' }).mockResolvedValueOnce({ status: 'PENDING' });
+        expect(await exit(parent)).toEqual({ refused: { status: 409, error: expect.stringMatching(/^This place changed/) } });
+        jest.mocked(deleteAndReleaseHold).mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'P2025' }));
+        mockDb.programParticipant.findUnique.mockResolvedValueOnce({ status: 'PENDING' }).mockResolvedValueOnce(null);
+        expect(await exit(parent)).toEqual({ idempotent: true });
+    });
+
+    it('warns staff only when a released seat failed to reach Shopify', async () => {
+        mockState.exit = { enrollment: { status: 'PENDING' }, released: true, shopifyOk: false };
+        expect(await exit(board)).toEqual({ warning: expect.stringMatching(/^Participant removed, but the Shopify inventory release failed/) });
+        expect(await exit(parent)).toEqual({});
+    });
+
+    it('advises staff to restock a paid seat freed on a capped, tracked, on-sale program', async () => {
+        mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'ACTIVE' });
+        mockDb.program.findUnique.mockImplementation(async ({ select }: { select?: unknown }) => (select ? { shopifyStockCarry: 0 } : program()));
+        expect(await exit(board, { reason: 'why' })).toEqual({ notice: expect.stringMatching(/^Seat freed\./) });
+        mockDb.program.findUnique.mockImplementation(async ({ select }: { select?: unknown }) => (select ? { shopifyStockCarry: -1 } : program()));
+        expect(await exit(board, { reason: 'why' })).toEqual({});
+    });
+});

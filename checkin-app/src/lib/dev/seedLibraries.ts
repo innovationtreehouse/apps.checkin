@@ -4,10 +4,10 @@ import { seedLocalInventory } from "@checkin/local-inventory";
 import { seedIncomeDev } from "@checkin/income";
 import { seedBulkDonation } from "@checkin/bulk-donation";
 import { getOrg } from "@/lib/components/host";
-import { listQuickBooksAccounts } from "@/lib/finance/booksMap";
+import { listQuickBooksAccounts } from "@/lib/finance/quickBooksLists";
 import { refreshQuickBooksLists } from "@/lib/finance/quickBooksLists";
 import { config } from "@/lib/config";
-import { DevLinkError } from "@/lib/dev/link";
+import { DevLinkError } from "@/lib/dev/linkError";
 
 // The library seeds, in dependency order, with the checkin ids and QuickBooks accounts each takes.
 // The caller gates the environment and binds the library runtimes.

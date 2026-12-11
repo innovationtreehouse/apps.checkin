@@ -508,7 +508,7 @@ describe('certifyPaymentPlan checks under the row lock', () => {
         ]);
     });
 
-    it('refuses a household with no lead who has an email (HOUSEHOLD.3-d13)', async () => {
+    it('refuses a household with no lead who has an email', async () => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, orgMembership: { householdId: 3 } });
         jest.mocked(hasLeadWithEmail).mockResolvedValue(false);
         await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 })).rejects.toMatchObject({ code: 'wrong_phase', message: GRANT_NEEDS_LEAD_EMAIL });

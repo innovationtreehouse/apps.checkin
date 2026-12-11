@@ -176,9 +176,11 @@ export interface EmailWindow {
 const lastDay = (now: Date): EmailWindow => ({ from: new Date(now.getTime() - DAY_MS), to: now, label: "in the last day" });
 
 /**
- * Email sends logged as failed (lib/emailTransport.ts, lib/notifications.ts, lib/postEventEmails.ts), as a count
- * only: those in `window` except a note written already resolved, or with no window every one not yet marked
- * resolved on Link Status, whatever its age.
+ * Email sends logged as failed (lib/emailTransport.ts, lib/notifications.ts, lib/postEventEmails.ts), as counts
+ * only. With a window: those in it except a note written already resolved, and apart from them those still not
+ * marked resolved from before both the window and the day before its end, so a daily email that was never sent
+ * leaves its failures nudged every night until resolved. With no window: every one not yet marked resolved on
+ * Link Status, whatever its age.
  */
 async function emailFailureNotices(window: EmailWindow | null): Promise<Notice[]> {
     const source = { in: [...EMAIL_FAILURE_SOURCES] };
@@ -186,14 +188,21 @@ async function emailFailureNotices(window: EmailWindow | null): Promise<Notice[]
         const open = await prisma.integrationErrorLog.count({ where: { source, resolvedAt: null } });
         return open > 0 ? [{ text: `Emails failed to send and not yet marked resolved: ${open}`, href: "/system-status/links" }] : [];
     }
-    const failed = await prisma.integrationErrorLog.count({
-        where: {
-            source,
-            timestamp: { gt: window.from, lte: window.to },
-            OR: [{ resolvedAt: null }, { resolvedAt: { gt: prisma.integrationErrorLog.fields.timestamp } }],
-        },
-    });
-    return failed > 0 ? [{ text: `Emails failed to send: ${failed} ${window.label}`, href: "/system-status/links" }] : [];
+    const olderThan = new Date(Math.min(window.from.getTime(), window.to.getTime() - DAY_MS));
+    const [failed, olderUnresolved] = await Promise.all([
+        prisma.integrationErrorLog.count({
+            where: {
+                source,
+                timestamp: { gt: window.from, lte: window.to },
+                OR: [{ resolvedAt: null }, { resolvedAt: { gt: prisma.integrationErrorLog.fields.timestamp } }],
+            },
+        }),
+        prisma.integrationErrorLog.count({ where: { source, resolvedAt: null, timestamp: { lte: olderThan } } }),
+    ]);
+    return [
+        ...(failed > 0 ? [{ text: `Emails failed to send: ${failed} ${window.label}`, href: "/system-status/links" }] : []),
+        ...(olderUnresolved > 0 ? [{ text: `Failed emails not yet resolved, older than a day: ${olderUnresolved}`, href: "/system-status/links" }] : []),
+    ];
 }
 
 /**
@@ -345,7 +354,7 @@ export async function withoutDismissed<T extends DismissalKey>(items: T[]): Prom
 /**
  * Every stuck item across the receipt flow and membership that no person has dismissed, oldest first, and the
  * count lines (`notices`): the libraries' own, failed email sends (with `forPage`, every one not marked resolved;
- * otherwise those in `emailWindow`, the day before `now` unless given), the Shopify reader's, unpaid Shopify payouts, and agreement files failing the nightly check, plus the
+ * otherwise those in `emailWindow`, the day before `now` unless given, and those older still not marked resolved), the Shopify reader's, unpaid Shopify payouts, and agreement files failing the nightly check, plus the
  * page-only lines when `forPage` is set. A source whose read fails is named in `unread`.
  */
 export async function getProblems(

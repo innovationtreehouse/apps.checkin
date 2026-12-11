@@ -138,11 +138,9 @@ export async function deleteAndReleaseHold(
  * status WITHDRAWN with endedAt set. A seat taken out of Shopify without a sale
  * goes back on sale (+1) exactly as {@link deleteAndReleaseHold} returns it.
  *
- * The status flip is the atomicity boundary: exactly one concurrent caller
- * moves the row to WITHDRAWN, and the rest get null. Once WITHDRAWN, no
- * PENDING-gated hold guard can match the row, so the hold is frozen before the
- * second CAS clears it. Null also means no row matched `only` or none exists;
- * the caller tells those apart.
+ * One locked statement moves the row to WITHDRAWN and clears its hold: exactly
+ * one concurrent caller wins, and the rest get null. Null also means no row
+ * matched `only` or none exists; the caller tells those apart.
  */
 export async function withdrawParticipant(
     programId: number,
