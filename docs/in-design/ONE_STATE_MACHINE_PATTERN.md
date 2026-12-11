@@ -389,7 +389,7 @@ recorded zero divergence for the step it builds on.
 | 2 | Expense | Three routed choices, and the illegal-move gap (#4236) is the case `apply` refuses by construction. | The same exhaustive equivalence test over its context flags. |
 | 3 | Workflow-mapping | Small; the `settleIfApplying` writer becomes `apply` with `where: { applyClaimedAt }`, which is the same compare-and-set. | Claim-race tests already in the package pass unchanged. |
 | 4 | Global catalog (4) and local inventory (2) | Single-destination events, apart from two one-guard choices; mostly mechanical. The two uncalled repository writers are deleted, and the sealed client keeps them deleted. | Per-machine transition tests, rewritten against the transition table. |
-| 5 | Disbursement | Already has the guarantees in hand-written form, so the least to gain; and its snapshot-plus-delete shape needs the step-machine engine's `remove` or a design of its own (open question 3). | Its concurrency tests (serializable retries, version conflicts) pass unchanged. |
+| 5 | Disbursement | Already has the guarantees in hand-written form, so the least to gain; and its snapshot-plus-delete shape needs the step-machine engine's `remove` or a design of its own. Decided late, once the earlier steps have landed (open question 3). | Its concurrency tests (serializable retries, version conflicts) pass unchanged. |
 | 6 | Remove `xstate` | After the last machine moves. | `@checkin/workflows` and the `xstate` dependency are deleted; nothing imports them. |
 
 Alongside these, and in any order, the two app machines not yet on the engine
@@ -589,6 +589,10 @@ its smallest features. The convergence costs more once and nothing after.
    and retry in hand-written form. Options: move it last onto the step-machine
    engine; or keep its actor code, replace only the xstate lookup with a router,
    and accept one machine whose writes are scanned rather than sealed.
+   [Decision — owner] Deferred. The migration's coordinator raises it again as
+   the earlier steps near the end of their deployment, when how the engine and
+   the other machines landed is known. Either option removes `xstate`, so step 6
+   does not wait on the answer's shape, only on disbursement's step.
 4. **Program sale.** It has no status column, so the engine cannot move it.
    Leave it with its two pinned writers and the scan, or give it a stored state
    column so it can join? I recommend leaving it: its two writers are already
