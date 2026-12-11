@@ -405,8 +405,8 @@ For one machine, in order:
    receipt sweeps become declared events (`ocrInterrupted`, `auto_upload` →
    `ocr_failed`; `uploadStalled`, `uploaded` → `flow_error`), so the diagram shows
    them. The old xstate definition and its tests are deleted in the same change.
-2. **A database constraint on the stage column** (section 5 below for the deploy
-   order).
+2. **A database constraint on the stage column**: a `CHECK` in the machine's own
+   release, then an enum column over the next three (section 5).
 3. **Generated artifacts.** The package's machines are rendered into
    `docs/generated/lifecycle/` by the shared renderer, and a drift test in the
    package's own Vitest suite compares them. The package's database tier, which
@@ -438,7 +438,7 @@ three things hold:
   so `ADD CONSTRAINT … CHECK` with its full scan under lock is acceptable; a large
   one would take `NOT VALID` and a later `VALIDATE CONSTRAINT`.
 
-**Converting the column from `String` to a Prisma enum is not obviously safe.**
+**Converting the column in place from `String` to a Prisma enum is not safe.**
 `ALTER COLUMN … TYPE "ReceiptState" USING state::"ReceiptState"` rewrites the
 table under an exclusive lock, which is acceptable at this size. The concern is
 the old code. Its client believes the column is text and binds text parameters.
@@ -449,16 +449,36 @@ whole drain window. The app has never made this conversion: its enums were
 created with their columns, and the one later type change (`VisitSource`)
 swapped one enum for another.
 
-So the design takes the `CHECK` in the machine's own release, and treats the
-enum as a separate decision (open question 1). The enum is worth having:
-`defineMachine` checks a machine's states against its enum at compile time, which
-is a stronger tie than a database-tier test reading a `CHECK` back.
+The enum is worth having all the same: `defineMachine` checks a machine's states
+against its enum at compile time, which is a stronger tie than a database-tier
+test reading a `CHECK` back. So each machine reaches it by expand and contract,
+over four releases, with a new enum column beside the text one. Each release is
+safe whatever the client does with its parameters, because no release's code
+ever touches a column whose type it does not know.
+
+| Release | Migration | Code | Why the old code is safe |
+|---|---|---|---|
+| R1, the machine's migration | `CHECK` on the text column; add a nullable enum column; backfill it from the text column | The machine moves onto the engine and writes both columns; it reads the text column | The pre-migration code never sees the enum column. Rows it writes during the drain leave the enum column stale; R2 repairs them. |
+| R2 | Backfill again where the two columns differ; set the enum column `NOT NULL` with its default | Reads the enum column; still writes both. The Prisma fields are renamed, not the columns: `state` maps to the enum column, `legacyState` to the text one, so callers keep reading `.state` | R1 code writes both columns and reads the text one, which stays current. |
+| R3 | Drop the text column's `NOT NULL` and default | Stops writing the text column | R2 code reads the enum column, which R3 code keeps current; a null in the text column passes its `CHECK`. |
+| R4 | Drop the text column, and its `CHECK` with it | Nothing changes | Nothing written since R3 reads or writes the text column. |
+
+Writing both columns, in R1 and R2, is a temporary engine option: a machine
+declares a `mirror` column, and the engine writes the destination state to both
+columns in the same statement. Both columns are in the package's `Governed`
+until R4. The option goes once the last machine has finished R3.
+
+The four steps run alongside other work, and machines overlap: one machine's R2
+can ship in the same release as the next machine's R1. Each later step's PR
+stays in draft until the earlier step has reached prod, as `AGENTS.md` requires
+for ordered releases.
 
 This also answers the convention that an invariant is encoded once
 (`docs/conventions.md`, "A state machine names the move; the database enforces
 it"). An enum is the single definition, and the machine is checked against it
-by the compiler. A hand-written `CHECK` is a second copy of the state list, which
-is why it comes with a test that compares the two.
+by the compiler. The `CHECK` is a second, hand-written copy of the state list
+between R1 and R4, which is why it comes with a database-tier test comparing the
+two until the text column goes.
 
 No change here touches the security boundary: the stage columns keep their
 `@sensitivity` tiers, and a column's type change is not a re-tier.
@@ -506,7 +526,7 @@ The trade-off:
 | Cost | Engine extraction (the generic types are the hard part), then one or two PRs per machine | No extraction; a converter, a scan per package, a writer per package |
 | Behaviour risk | Every writer moves; the replays and the equivalence tests are the evidence | Writers move onto the shared writer too, but the machines are untouched |
 | Write protection | Compile error through the sealed client; scan for raw SQL only | Text scan only; a spread or a variable `data` beside a declared write is invisible to it, as the app's own scan notes about itself |
-| Database protection | `CHECK` now, enum possibly later, compiler-checked against the machine | `CHECK` with a test; no compile-time tie |
+| Database protection | `CHECK` at once, then an enum over three more releases, compiler-checked against the machine | `CHECK` with a test; no compile-time tie |
 | Routing | A pure router over a table; no runtime objects | An actor per lookup, as now |
 | Patterns to learn | One | Two, with the same guard rails implemented twice |
 | Dependency | `xstate` removed | `xstate` kept, for transition lookup only |
@@ -550,14 +570,9 @@ its smallest features. The convergence costs more once and nothing after.
 
 ## Open questions
 
-1. **Enum, or `CHECK` only?** The `CHECK` is safe in each machine's release. The
-   enum gives a compile-time tie between the schema and the machine, but the
-   conversion may break the old code for the drain window (section 5). Options:
-   (a) `CHECK` only, permanently, with the database-tier test; (b) verify on dev,
-   with the previous image still serving, whether the old client's queries
-   survive the conversion, and adopt the enum if they do; (c) convert in a later
-   release behind a short read-only window. I recommend (b): the check is one
-   deploy to dev and decides the question with evidence.
+1. **Enum, or `CHECK` only?** [Decision — owner] The enum, reached by the
+   multi-release sequence in section 5, with no trial on dev first. A change
+   that takes several releases to reach prod is already normal here.
 2. **Should the behaviour replays become a test tier in the repo?** The migration
    leans on them for every step, and today they run outside the repo, so the
    before-and-after comparison depends on someone rerunning them by hand. Bringing
