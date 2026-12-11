@@ -605,3 +605,5 @@ its smallest features. The convergence costs more once and nothing after.
    step-machine engine during the package migrations, as section 3 has it, or
    first, as a smaller proof of the step-machine engine before disbursement needs
    it?
+   [Decision — owner] During the package migrations, in any order alongside
+   them, as section 3 has it.
