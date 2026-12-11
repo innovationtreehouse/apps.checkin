@@ -43,7 +43,7 @@ interface PersonaOption {
 
 function describe(e: Entry): string {
     const who = e.realActor;
-    if (e.action === "reset") return `${who} reset`;
+    if (e.action === "reset") return e.detail ? `${who} reset (${e.detail})` : `${who} reset`;
     if (e.action === "login") return `${who} signed in`;
     if (e.action === "impersonate") return `${who} impersonated ${e.detail ?? "a persona"}`;
     if (e.action.startsWith("macro:")) return `${who} ran ${e.action.slice(6)} macro`;
@@ -146,8 +146,8 @@ export default function DevDashboard() {
                 }
                 // The reset reseeds participants with fresh ids, so the current minted session is
                 // now stale — sign out and let the user re-pick a persona against the clean DB.
-                flash("✅ Reset complete — signing out to re-pick a persona…");
-                setTimeout(() => signOut({ callbackUrl: "/" }), 1200);
+                flash(`✅ ${res.summary} Signing out to re-pick a persona…`);
+                setTimeout(() => signOut({ callbackUrl: "/" }), 4000);
             } catch {
                 flash("⚠️ Reset failed");
             }

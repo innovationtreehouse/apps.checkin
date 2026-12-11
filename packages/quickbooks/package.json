@@ -29,7 +29,8 @@
     "consent": "tsx scripts/consent.ts",
     "consent:manual": "tsx scripts/consent-manual.ts",
     "pull": "tsx scripts/pull.ts",
-    "sandbox-checks": "tsx scripts/sandbox-checks.ts"
+    "sandbox-checks": "tsx scripts/sandbox-checks.ts",
+    "sandbox-setup": "tsx scripts/sandbox-setup.ts"
   },
   "dependencies": {
     "@checkin/component-kit": "*",

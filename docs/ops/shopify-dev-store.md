@@ -77,8 +77,10 @@ external infra repo; this app repo needs no change — the getters already read
 `https://ops-dev.innovationtreehouse.org/api/webhooks/shopify` (store-admin path,
 mirroring prod — see secret-pairing above). The dev-store setup script creates
 the `dev-seed-membership` product and one product per seeded program; the
-dashboard reset links their ids (O4). The `BoardSettings` discount stays empty
-until someone sets it by hand. Local laptops that want the *real*
+dashboard reset links their ids (O4). The dev-store setup script (`npm run dev-store-setup`, from `checkin-app/`)
+also creates the volunteer discount code, and the dashboard reset writes it to
+`BoardSettings.volunteerFamilyDiscountCode`, so dev's Settings → Membership
+carries both the membership variants and the code (DR-4). Local laptops that want the *real*
 checkout UI put a tunnel in front of `localhost:4000` (URL churns each restart →
 re-register with `shopify:webhook`); most local work just needs "a paid webhook
 lands and activates," which the mock delivers with zero infra.
@@ -102,7 +104,9 @@ out of scope.
   `checkin-app/src/lib/dev/linkNames.ts`. The ids are the store's own, so the
   variant-match guard passes. A product or variant the reset cannot find fails
   the reset, naming it; the reset never creates one, and the dev-store setup
-  script does. The `BoardSettings` discount stays empty, as prod is configured.
+  script does. The reset also finds the volunteer discount code named in `linkNames.ts`
+  and writes it to `BoardSettings.volunteerFamilyDiscountCode`; a code it cannot
+  find fails the reset the same way, and the setup script creates it (DR-4).
 - **O5.** A dev store lets us *test* the checkout flow but doesn't change who can
   redeem the volunteer code (#278) or which process a payment credits (#2694).
   Both are out of scope here.

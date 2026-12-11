@@ -173,6 +173,17 @@ file and `QBO_ENVIRONMENT=sandbox`. The test deposits go into the bank account n
 sandbox company has both. It creates up to two `[checkin-test]` Deposits per run. Never run it against
 production.
 
+## Sandbox setup for the dev reset
+
+`npm run sandbox-setup -w @checkin/quickbooks` creates, in the dev sandbox, the Classes and accounts
+the dev reset links by name (`checkin-app/src/lib/dev/linkNames.ts`, the only list of them). It creates
+only what is missing, parents before children, and never changes or deletes a record; an inactive
+record, or an account of another type, is reported for a person to fix in QuickBooks. Run it once, and
+again whenever the reset reports a Class or account it cannot find. It refuses unless
+`QBO_ENVIRONMENT=sandbox`, the token file's realm equals `QBO_SANDBOX_REALM_ALLOWED`, and
+`QBO_CLIENT_ID` equals `QBO_DEV_CLIENT_ID`. Classes and accounts carry no test marker, so the client
+creates them only through the sandbox API.
+
 ## Notes
 
 - `realmId` (company id) is captured automatically from the consent redirect.
