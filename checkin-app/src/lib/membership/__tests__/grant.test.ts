@@ -64,7 +64,7 @@ describe('refuseGrantIfDenied', () => {
 describe('grantMembership opening an application', () => {
     beforeEach(() => jest.clearAllMocks());
 
-    it('refuses a household with no lead who has an email, before touching its membership (HOUSEHOLD.3-d13)', async () => {
+    it('refuses a household with no lead who has an email, before touching its membership', async () => {
         findUnique.mockResolvedValue(null);
         jest.mocked(hasLeadWithEmail).mockResolvedValueOnce(false);
 

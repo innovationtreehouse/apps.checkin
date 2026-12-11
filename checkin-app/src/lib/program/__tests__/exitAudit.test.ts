@@ -13,6 +13,7 @@ jest.mock("@/lib/shopify/stock", () => ({
 const row = { programId: 1, personId: 2, status: "ACTIVE", inventoryHeldAt: null, seatTakenWithoutSaleAt: null } as ProgramParticipant;
 const auditCreate = jest.fn(async () => ({}));
 const txStub = {
+    $queryRaw: jest.fn(async () => [{ inventoryHeldAt: null }]),
     $queryRawUnsafe: jest.fn(async () => []),
     auditLog: { create: auditCreate },
     programParticipant: {

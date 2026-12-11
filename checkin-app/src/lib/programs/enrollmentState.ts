@@ -128,7 +128,7 @@ export type FromStateName = keyof typeof STATES;
  * query is the same either way.
  *
  * It emits ONLY the status, so every PENDING_* name emits the same filter. Reads use it;
- * a write takes its whole filter from ENROLLMENT_WRITES.
+ * a write takes its whole filter from its ENROLLMENT step.
  */
 export function fromWhere(from: FromStateName): Where {
     return fromStatusWhere<Where>(STATES[from].statuses);
@@ -233,15 +233,16 @@ export const ENROLLMENT = defineStepMachine('ProgramParticipant')({
         // A denied request is never re-flagged: the family follows up with finance instead.
         requestFlag: {
             where: { status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null },
-            data: () => ({ isPaymentPlanRequested: true }),
+            data: () => ({ isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' }),
         },
+        // A refused place, held or not, never takes a fresh hold.
         takeHold: {
-            where: { status: 'PENDING', inventoryHeldAt: null },
-            data: (now) => ({ isPaymentPlanRequested: true, inventoryHeldAt: now, paymentPlanDeniedAt: null }),
+            where: { status: 'PENDING', inventoryHeldAt: null, feeHelpRequest: { in: ['NONE', 'OPEN'] } },
+            data: (now) => ({ isPaymentPlanRequested: true, inventoryHeldAt: now, paymentPlanDeniedAt: null, feeHelpRequest: 'OPEN' }),
         },
         requestWithoutHold: {
             where: { status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: false },
-            data: () => ({ isPaymentPlanRequested: true }),
+            data: () => ({ isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' }),
         },
         retryWithoutHold: {
             where: { status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: true },
@@ -253,54 +254,57 @@ export const ENROLLMENT = defineStepMachine('ProgramParticipant')({
         },
         activateHeld: {
             where: { status: 'PENDING', inventoryHeldAt: { not: null } },
-            data: () => ({ status: 'ACTIVE', inventoryHeldAt: null }),
+            data: () => ({ status: 'ACTIVE', inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         activateUnheld: {
             where: { status: 'PENDING', inventoryHeldAt: null },
-            data: () => ({ status: 'ACTIVE', inventoryHeldAt: null }),
+            data: () => ({ status: 'ACTIVE', inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         approveHeld: {
             where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: { not: null } },
-            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
+            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         approveUnheld: {
             where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: null },
-            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
+            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         enrollByHandHeld: {
             where: { status: 'PENDING', inventoryHeldAt: { not: null } },
-            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
+            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         enrollByHandUnheld: {
             where: { status: 'PENDING', inventoryHeldAt: null },
-            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null }),
+            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         denyHeld: {
             where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: { not: null } },
-            data: (now) => ({ isPaymentPlanRequested: false, paymentPlanDeniedAt: now }),
+            data: (now) => ({ isPaymentPlanRequested: false, paymentPlanDeniedAt: now, feeHelpRequest: 'DENIED' }),
         },
+        // The old flags read as an ordinary unpaid claim; only feeHelpRequest records the refusal.
         denyUnheld: {
             where: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: null },
-            data: () => ({ isPaymentPlanRequested: false }),
+            data: () => ({ isPaymentPlanRequested: false, feeHelpRequest: 'DENIED' }),
         },
-        // A reservation is removed outright, never withdrawn.
-        withdraw: { where: { status: { in: ['PENDING', 'ACTIVE'] } }, data: () => ({ status: 'WITHDRAWN' }) },
-        releaseWithdrawnHold: { where: { status: 'WITHDRAWN', inventoryHeldAt: { not: null } }, data: () => ({ inventoryHeldAt: null }) },
+        // A reservation is removed outright, never withdrawn. One statement, so the row never rests withdrawn and held.
+        withdraw: {
+            where: { status: { in: ['PENDING', 'ACTIVE'] } },
+            data: () => ({ status: 'WITHDRAWN', inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
+        },
         reenrollPaid: {
             where: { status: 'WITHDRAWN' },
-            data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
+            data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         reenrollComp: {
             where: { status: 'WITHDRAWN' },
-            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
+            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         confirmPaid: {
             where: { status: 'RESERVED' },
-            data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
+            data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         confirmComp: {
             where: { status: 'RESERVED' },
-            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null }),
+            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         // An ACTIVE row with a hold is off-diagram (I1); only the reconciler's heal takes it.
         releaseStrandedHold: { where: { status: 'ACTIVE', inventoryHeldAt: { not: null } }, data: () => ({ inventoryHeldAt: null }) },
@@ -318,7 +322,7 @@ export const ENROLLMENT = defineStepMachine('ProgramParticipant')({
         enrollByHandUnheld: { steps: ['enrollByHandUnheld'], from: ['PENDING_UNPAID', 'PENDING_HOLD_FAILED'], to: 'ACTIVE', actor: 'board/finance' },
         denyHeld: { steps: ['denyHeld'], from: ['PENDING_HELD'], to: 'PENDING_HELD_DENIED', actor: 'admin' },
         denyUnheld: { steps: ['denyUnheld'], from: ['PENDING_HOLD_FAILED'], to: 'PENDING_UNPAID', actor: 'admin' },
-        withdraw: { steps: ['withdraw', 'releaseWithdrawnHold'], admittedBy: 'withdraw', from: [...PENDING_STATES, 'ACTIVE'], to: 'WITHDRAWN', actor: 'user/admin' },
+        withdraw: { steps: ['withdraw'], from: [...PENDING_STATES, 'ACTIVE'], to: 'WITHDRAWN', actor: 'user/admin' },
         reenrollPaid: { steps: ['reenrollPaid'], from: ['WITHDRAWN'], to: 'PENDING_UNPAID', actor: 'user/admin' },
         reenrollComp: { steps: ['reenrollComp'], from: ['WITHDRAWN'], to: 'ACTIVE', actor: 'user/admin' },
         confirmPaid: { steps: ['confirmPaid'], from: ['RESERVED'], to: 'PENDING_UNPAID', actor: 'user' },

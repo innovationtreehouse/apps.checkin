@@ -258,12 +258,20 @@ describe('TRANSITIONS (as data)', () => {
 
 // ---- the machine -------------------------------------------------------------
 
+/** The feeHelpRequest the backfill gives a row of this shape. */
+const backfilled = (r: EnrollmentRow) => {
+    if (r.status !== 'PENDING') return 'NONE';
+    if (r.isPaymentPlanRequested) return 'OPEN';
+    return r.paymentPlanDeniedAt ? 'DENIED' : 'NONE';
+};
+
 /** Every row shape, as the database holds it: nullable timestamps as Date or null. */
 const DB_ROWS = enumerateEnrollmentRows().map((r) => ({
     status: r.status,
     inventoryHeldAt: r.inventoryHeldAt ? D : null,
     isPaymentPlanRequested: r.isPaymentPlanRequested,
     paymentPlanDeniedAt: r.paymentPlanDeniedAt ? D : null,
+    feeHelpRequest: backfilled(r),
 }));
 
 describe('ENROLLMENT', () => {

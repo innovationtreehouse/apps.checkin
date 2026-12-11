@@ -26,7 +26,7 @@ export type Scalars<N extends ModelName> = Payload<N>["scalars"];
 export type Registry = { readonly [N in ModelName]?: keyof Scalars<N> & string };
 
 /** The machine registry the app's client is sealed by. */
-export type Governed = { OrgMembership: "status"; ProgramParticipant: "status" | "inventoryHeldAt" | "isPaymentPlanRequested" | "paymentPlanDeniedAt" };
+export type Governed = { OrgMembership: "status"; ProgramParticipant: "status" | "inventoryHeldAt" | "isPaymentPlanRequested" | "paymentPlanDeniedAt" | "feeHelpRequest" };
 
 /** The models whose rows only their machine's `remove` deletes. */
 export type Removed = "ProgramParticipant";

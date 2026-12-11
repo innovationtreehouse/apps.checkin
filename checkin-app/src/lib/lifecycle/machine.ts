@@ -382,8 +382,6 @@ export type StepApplyOptions<N extends MachineModel, Col extends keyof Scalars<N
     with?: WithoutColumns<FullData<N, "updateMany">, Col>;
     /** The time the steps stamp; the engine's clock unless given. */
     at?: Date;
-    /** Runs in the move's transaction once the admitting step takes the row, before the steps after it. */
-    afterAdmitting?: (tx: TxClient) => Promise<void>;
 } & AuditChoice<Scalars<N>>;
 
 /** What `applySteps` did, and how many rows each step that ran matched. */
@@ -422,7 +420,7 @@ async function lockRow(tx: TxClient, model: ModelName, key: readonly string[], v
  * state it reports leaving is the one the steps move. Each step is a
  * compare-and-set on its own filter. Steps before the admitting one always run;
  * the admitting step carries `opts.where` and `opts.with`, and the event took the
- * row when it matched; `opts.afterAdmitting` and the steps after it run only then. A taken row gets its
+ * row when it matched; the steps after it run only then. A taken row gets its
  * audit row; a refusal reports the state the row is in afterwards.
  */
 export async function applySteps<
@@ -461,10 +459,7 @@ export async function applySteps<
                 data: admitting ? Object.assign({}, opts.with, step.data(now)) : step.data(now),
             });
             matched[name] = count;
-            if (admitting) {
-                admitted = count === 1;
-                if (admitted) await opts.afterAdmitting?.(tx);
-            }
+            if (admitting) admitted = count === 1;
         }
         if (!admitted) {
             const after = await table.findFirst({ where: one });

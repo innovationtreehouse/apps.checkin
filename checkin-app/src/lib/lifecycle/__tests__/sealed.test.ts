@@ -32,7 +32,7 @@ type VisitArgs = SealedWriteArgs<"Visit", TestRegistry>;
 
 // The app's registry seals the household status and the enrollment columns, so the app's clients refuse a direct write of either.
 export type _Governed = Expect<
-    Equal<Governed, { OrgMembership: "status"; ProgramParticipant: "status" | "inventoryHeldAt" | "isPaymentPlanRequested" | "paymentPlanDeniedAt" }>
+    Equal<Governed, { OrgMembership: "status"; ProgramParticipant: "status" | "inventoryHeldAt" | "isPaymentPlanRequested" | "paymentPlanDeniedAt" | "feeHelpRequest" }>
 >;
 export type _HouseholdSealed = Expect<Equal<Assignable<"OrgMembership" | "Household" | "Person", SealedModels<Governed>>, true>>;
 export type _AppTxNotFull = Expect<Equal<Assignable<SealedTx, Prisma.TransactionClient>, false>>;
@@ -59,10 +59,11 @@ export type _AppEnrollmentColumnsRefused = Expect<
             Assignable<{ where: { programId: 1 }; data: { inventoryHeldAt: Date } }, EnrollmentUpdate>,
             Assignable<{ where: { programId: 1 }; data: { isPaymentPlanRequested: true } }, EnrollmentUpdate>,
             Assignable<{ where: { programId: 1 }; data: { paymentPlanDeniedAt: Date } }, EnrollmentUpdate>,
+            Assignable<{ where: { programId: 1 }; data: { feeHelpRequest: "DENIED" } }, EnrollmentUpdate>,
             Assignable<{ where: EnrollmentKey; data: { status: "ACTIVE" } }, Parameters<AppEnrollment["update"]>[0]>,
             Assignable<{ data: { programId: 1; personId: 2; status: "ACTIVE" } }, Parameters<AppEnrollment["create"]>[0]>,
         ],
-        [false, false, false, false, false, false]
+        [false, false, false, false, false, false, false]
     >
 >;
 export type _AppEnrollmentOtherColumnsAccepted = Expect<Equal<Assignable<{ where: { programId: 1 }; data: { endedAt: null } }, EnrollmentUpdate>, true>>;

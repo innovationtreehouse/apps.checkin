@@ -88,8 +88,9 @@ export async function approvePaymentPlan(tx: TxClient, key: EnrollmentKey, actor
 
 /**
  * Deny a pending payment-plan request. A held seat stays held and the denial is
- * stamped; a request whose hold failed returns to an ordinary unpaid claim, and
- * only the audit row keeps the denial. False when no request was pending.
+ * stamped; a request whose hold failed keeps the refusal in feeHelpRequest and
+ * the audit row, while its old flags read as an ordinary unpaid claim. False when
+ * no request was pending.
  */
 export async function denyPaymentPlan(tx: TxClient, key: EnrollmentKey, actorId: number, deniedAt: Date): Promise<boolean> {
     const actor = personActor(actorId);
@@ -165,10 +166,11 @@ async function clearFutureRsvps(tx: TxClient, programId: number, personId: numbe
 }
 
 /**
- * Withdraw a place matching `only`, clear its future RSVPs, then clear a hold it
- * still carries, and write `audit`'s row. The status write is the atomicity
- * boundary: exactly one concurrent caller wins, and the rest get null.
- * `heldReleased` is 1 when the withdrawal cleared a hold.
+ * Withdraw a place matching `only`, clearing its hold in the same statement, then
+ * clear its future RSVPs, with `audit`'s row. The row lock keeps a concurrent
+ * request from taking a hold between the read and the write; exactly one
+ * concurrent caller wins, and the rest get null. `heldReleased` is 1 when the
+ * withdrawal cleared a hold.
  */
 export async function withdrawEnrollment(
     tx: TxClient,
@@ -177,15 +179,14 @@ export async function withdrawEnrollment(
     endedAt: Date,
     audit?: EnrollmentAudit,
 ): Promise<{ row: ProgramParticipant; heldReleased: number } | null> {
-    const withdrawn = await applySteps(tx, ENROLLMENT, key, "withdraw", {
-        ...exitAudit(audit),
-        where: only,
-        with: { endedAt },
-        afterAdmitting: (inner) => clearFutureRsvps(inner, key.programId, key.personId),
-    });
+    const locked = await tx.$queryRaw<{ inventoryHeldAt: Date | null }[]>`
+        SELECT "inventoryHeldAt" FROM "ProgramParticipant"
+        WHERE "programId" = ${key.programId} AND "personId" = ${key.personId} FOR UPDATE`;
+    const withdrawn = await applySteps(tx, ENROLLMENT, key, "withdraw", { ...exitAudit(audit), where: only, with: { endedAt } });
     if (!withdrawn.applied) return null;
+    await clearFutureRsvps(tx, key.programId, key.personId);
     const row = await tx.programParticipant.findUniqueOrThrow({ where: keyOf(key) });
-    return { row, heldReleased: withdrawn.matched.releaseWithdrawnHold ?? 0 };
+    return { row, heldReleased: locked[0]?.inventoryHeldAt ? 1 : 0 };
 }
 
 /**
