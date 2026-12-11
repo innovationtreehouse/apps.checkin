@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { KindedError, type FailureKind } from "@checkin/component-kit";
 import { centsToDollars } from "@checkin/money";
-import { CREATE, CREATE_JOURNAL } from "./internal";
-import { TEST_NOTE_MARKER, assertPayloadMarked } from "./guard";
+import { CREATE, CREATE_JOURNAL, CREATE_SANDBOX_LIST } from "./internal";
+import { TEST_NOTE_MARKER, assertPayloadMarked, assertSandboxListWrite } from "./guard";
 import { qbPacer, type Pacer } from "./pacer";
 import { faultTextOf, type FaultText } from "./faultText";
 import type {
@@ -565,7 +565,7 @@ export class QuickBooksClient {
   }
 
   /**
-   * The app's only QuickBooks write: create one entity of WRITABLE_ENTITIES. There is no
+   * The app's only write to the books: create one entity of WRITABLE_ENTITIES. There is no
    * update, delete or void. `key` is sent as `requestid`, so QBO answers a quick retry with
    * the first result; the package's callers look the key up first for a retry days later.
    */
@@ -582,6 +582,17 @@ export class QuickBooksClient {
   private async post(entity: WritableEntity | "JournalEntry", body: Record<string, unknown>, key: string): Promise<{ Id: string }> {
     assertPayloadMarked(this.realm.env, entity, body);
     const url = `${apiBase(this.realm.env)}/v3/company/${this.realm.realmId}/${entity.toLowerCase()}?minorversion=${MINOR_VERSION}&requestid=${encodeURIComponent(key)}`;
+    const res = await this.send(`create ${entity}`, url, { method: "POST", body: JSON.stringify(body) });
+    const created = (res as Record<string, { Id?: string } | undefined>)[entity];
+    if (!created?.Id) throw new Error(`QBO create ${entity} returned no Id (intuit_tid=${this.lastTid})`);
+    return { Id: created.Id };
+  }
+
+  /** Creates one Class or Account in the sandbox; only ensureSandboxLists calls it. */
+  async [CREATE_SANDBOX_LIST](entity: "Class" | "Account", body: Record<string, unknown>): Promise<{ Id: string }> {
+    assertRealmAllowed(this.realm);
+    assertSandboxListWrite(this.realm.env, body);
+    const url = `${apiBase(this.realm.env)}/v3/company/${this.realm.realmId}/${entity.toLowerCase()}?minorversion=${MINOR_VERSION}`;
     const res = await this.send(`create ${entity}`, url, { method: "POST", body: JSON.stringify(body) });
     const created = (res as Record<string, { Id?: string } | undefined>)[entity];
     if (!created?.Id) throw new Error(`QBO create ${entity} returned no Id (intuit_tid=${this.lastTid})`);
