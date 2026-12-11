@@ -396,9 +396,8 @@ Alongside these, and in any order, the two app machines not yet on the engine
 move onto it: enrollment and the membership process each span several columns,
 which is the case the step-machine engine was written for. Each joins `Governed`
 (and, if its rows are deleted only by the machine, `Removed`), and its raw-write
-allowlist rows go as its writes move. Program sale has no status column; the
-engine's `MachineModel` requires one, so it stays with its two pinned writers and
-the scan (open question 4).
+allowlist rows go as its writes move. Program sale stays out: it is a derived
+state, not a machine the engine moves (open question 4).
 
 ### 4. What each migration adds
 
@@ -569,7 +568,7 @@ its smallest features. The convergence costs more once and nothing after.
 - Encoding transition legality in the database (a trigger checking from-state
   against to-state). The compare-and-set in `apply` is the enforcement, as for
   the app's machines.
-- Program sale on the engine (open question 4).
+- Program sale on the engine. It is a derived state (open question 4).
 
 ---
 
@@ -597,6 +596,13 @@ its smallest features. The convergence costs more once and nothing after.
    Leave it with its two pinned writers and the scan, or give it a stored state
    column so it can join? I recommend leaving it: its two writers are already
    pinned exactly by the scan.
+   [Decision — owner] Leave it. Program sale is a derived state: `classify` names
+   the combination of the program's phase, the board's open/closed switch and the
+   off-sale date against today. `SALE_ENDED` arrives when a date passes, with no
+   write, and the claim and stock rules already read the date. A stored column
+   would disagree with them from midnight until the daily sweep. It keeps
+   `classify`, its generated diagram and its two pinned writers, and gets no
+   column, no engine and no sealing.
 5. **Where do package artifacts live?** In `docs/generated/lifecycle/` beside the
    app's (one place to read every diagram; the drift test runs in each package),
    or in each package's own folder (the package stays self-contained)? I
