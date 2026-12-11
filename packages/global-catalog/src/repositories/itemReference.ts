@@ -111,9 +111,6 @@ export function createItemReferenceRepository(db: Prisma.TransactionClient) {
         create: data,
       }),
 
-    updateReferenceConflict: (id: number, data: Prisma.ReferenceConflictUncheckedUpdateInput) =>
-      db.referenceConflict.update({ where: { id }, data }),
-
     countUnresolvedConflicts: () =>
       db.referenceConflict.count({ where: { resolvedAt: null } }),
 

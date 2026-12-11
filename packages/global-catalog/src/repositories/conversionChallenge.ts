@@ -13,9 +13,6 @@ export function createConversionChallengeRepository(db: Prisma.TransactionClient
     create: (data: Prisma.ConversionChallengeUncheckedCreateInput) =>
       db.conversionChallenge.create({ data }),
 
-    update: (id: number, data: Prisma.ConversionChallengeUncheckedUpdateInput) =>
-      db.conversionChallenge.update({ where: { id }, data }),
-
     countPending: () =>
       db.conversionChallenge.count({ where: { status: "pending" } }),
 
