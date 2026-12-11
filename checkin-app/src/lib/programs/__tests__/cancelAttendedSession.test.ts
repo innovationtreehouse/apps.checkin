@@ -9,6 +9,7 @@ import prisma from '@/lib/prisma';
 import { editEventTime, type EventEditContext } from '@/lib/programs/events';
 
 const tx = {
+    $queryRaw: jest.fn(),
     visit: { findMany: jest.fn(), updateMany: jest.fn() },
     rSVP: { deleteMany: jest.fn() },
     event: { deleteMany: jest.fn() },

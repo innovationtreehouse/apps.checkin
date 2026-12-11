@@ -9,6 +9,7 @@ import prisma from '@/lib/prisma';
 import { editEventTime, type EventEditContext } from '@/lib/programs/events';
 
 const tx = {
+    $queryRaw: jest.fn(),
     visit: { findMany: jest.fn(), updateMany: jest.fn() },
     rSVP: { deleteMany: jest.fn() },
     event: { deleteMany: jest.fn() },
@@ -66,6 +67,7 @@ it('cancelling one session detaches its visits and audits each detach and the de
     expect(await editEventTime(ctxFor(session), { action: 'cancel' })).toEqual({ ok: true, value: {} });
 
     expect(tx.visit.findMany).toHaveBeenCalledWith({ where: { associatedEventId: { in: [5] } } });
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.visit.findMany.mock.invocationCallOrder[0]);
     expect(tx.visit.updateMany).toHaveBeenCalledWith({ where: { id: { in: [11, 12] } }, data: { associatedEventId: null } });
     expect(tx.rSVP.deleteMany).toHaveBeenCalledWith({ where: { eventId: { in: [5] } } });
     expect(tx.event.deleteMany).toHaveBeenCalledWith({ where: { id: { in: [5] } } });

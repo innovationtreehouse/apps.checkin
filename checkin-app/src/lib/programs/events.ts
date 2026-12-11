@@ -171,6 +171,9 @@ function startedSessionWithLiveVisit(events: Event[], visits: Pick<Visit, "assoc
 async function cancelEvents(tx: TxClient, ctx: EventEditContext, events: Event[]): Promise<Event | null> {
     const actor = personActor(ctx.actorId);
     const eventIds = events.map(e => e.id);
+    // A visit write linking to an event holds a key-share lock on it, so this waits for
+    // in-flight writers and makes later ones wait for the delete, before visits are read.
+    await tx.$queryRaw`SELECT id FROM "Event" WHERE id IN (${Prisma.join(eventIds)}) ORDER BY id FOR UPDATE`;
     const visits = await tx.visit.findMany({ where: { associatedEventId: { in: eventIds } } });
 
     if (!ctx.isSysAdminOrBoard) {
