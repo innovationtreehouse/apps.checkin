@@ -86,7 +86,7 @@ address out. Both always appear together, never as separate options.
   upload and wherever the uploader sets the gift later. The box sits next to it.
 - **Receipt marked as a gift, "I am the donor".** The host fills in the uploader's own verified
   account address when it stores the donor, as it reads the profile name today. An uploader with no
-  verified address is refused, and is told to tick the box or name the donor's address another way.
+  verified address is asked to type their address, or tick the box.
 - **Gift recorded without a receipt.** "Donor's email" and the box appear on the "Record gift"
   form.
 
