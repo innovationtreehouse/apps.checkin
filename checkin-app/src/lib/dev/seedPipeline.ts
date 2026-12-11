@@ -82,7 +82,7 @@ function receiptPdf(lines: string[]): Buffer {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const daysAgo = (n: number) => new Date(Date.now() - n * DAY_MS).toISOString().slice(0, 10);
 
-const LIBRARIES = ["receipt", "workflow_mapping"];
+const LIBRARIES = ["receipt", "workflow_mapping", "expense"];
 const STAFF = ["finance@example.com", "inventory.manager@example.com", "program.lead@example.com", "boardmember@example.com"];
 const BUCKETS = ["Woodworking 101", "FRC Team", "Administrative", "Shop", "Laser Cutter", "FLL"];
 
