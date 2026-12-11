@@ -148,11 +148,15 @@ describe('enrollment machine on real rows', () => {
         expect(classify(toRow(row))).toBe('PENDING_UNPAID');
     });
 
-    it('apply takes no hold on a refused place', async () => {
+    it('takeHold matches no refused place without a hold', async () => {
         await seed(unpaid, 'DENIED');
-        const moved = await applySteps(prisma, ENROLLMENT, { programId, personId }, 'apply', { record: 'none' });
+        const { takeHold } = ENROLLMENT.steps;
+        const { count } = await fixtureClient.programParticipant.updateMany({
+            where: { programId, personId, ...takeHold.where },
+            data: takeHold.data(new Date()),
+        });
         const row = await read();
-        expect(moved.matched.takeHold).toBe(0);
+        expect(count).toBe(0);
         expect(row.inventoryHeldAt).toBeNull();
         expect(row.feeHelpRequest).toBe('DENIED');
     });

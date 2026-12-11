@@ -220,7 +220,7 @@ export const ENROLLMENT = defineStepMachine('ProgramParticipant')({
     key: ['programId', 'personId'],
     entity: 'personId',
     secondary: 'programId',
-    columns: ['status', 'inventoryHeldAt', 'isPaymentPlanRequested', 'paymentPlanDeniedAt'],
+    columns: ['status', 'inventoryHeldAt', 'isPaymentPlanRequested', 'paymentPlanDeniedAt', 'feeHelpRequest'],
     statuses: ['PENDING', 'ACTIVE', 'WITHDRAWN', 'RESERVED'],
     states: ['PENDING_UNPAID', 'PENDING_HOLD_FAILED', 'PENDING_HELD', 'PENDING_HELD_DENIED', 'ACTIVE', 'WITHDRAWN', 'RESERVED'],
     classify: (row) => classify(toRow(row)),

@@ -16,6 +16,7 @@ import {
     type LifecycleState,
 } from './enrollmentState';
 import { assertEnumParity, reachability, type Expect, type Equal } from '@/lib/lifecycle';
+import type { FeeHelpRequest } from '@/generated/prisma/client';
 import { checkAdmission, matchesWhere } from '@/lib/lifecycle/admission';
 
 const LOCAL_STATUSES = ['PENDING', 'ACTIVE', 'WITHDRAWN', 'RESERVED'] as const;
@@ -259,7 +260,7 @@ describe('TRANSITIONS (as data)', () => {
 // ---- the machine -------------------------------------------------------------
 
 /** The feeHelpRequest the backfill gives a row of this shape. */
-const backfilled = (r: EnrollmentRow) => {
+const backfilled = (r: EnrollmentRow): FeeHelpRequest => {
     if (r.status !== 'PENDING') return 'NONE';
     if (r.isPaymentPlanRequested) return 'OPEN';
     return r.paymentPlanDeniedAt ? 'DENIED' : 'NONE';

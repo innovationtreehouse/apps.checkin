@@ -78,9 +78,9 @@ A `CHECK` in Postgres is checked per statement and can't be deferred. Every writ
 
 ### The writes, after
 
-`ENROLLMENT_WRITES` (`lib/programs/enrollmentState.ts`) keeps every entry and every guard; only the columns change.
+The `ENROLLMENT` machine (`lib/programs/enrollmentState.ts`) keeps every step and every event; only the columns change.
 
-| Write | `where` gains | `data` gains |
+| Step | `where` gains | `data` gains |
 |---|---|---|
 | requestFlag | `feeHelpRequest: NONE` (replaces `req false, den null`) | `OPEN` |
 | takeHold | `feeHelpRequest` in `NONE`, `OPEN` | `OPEN` |
@@ -88,13 +88,13 @@ A `CHECK` in Postgres is checked per statement and can't be deferred. Every writ
 | retryWithoutHold, manualHold | `feeHelpRequest: OPEN` | none |
 | approveHeld, approveUnheld | `feeHelpRequest: OPEN` | `NONE` |
 | denyHeld | `feeHelpRequest: OPEN` | `DENIED` |
-| denyUnheld | `feeHelpRequest: OPEN` | `DENIED`; guard `to` becomes PENDING_DENIED |
+| denyUnheld | `feeHelpRequest: OPEN` | `DENIED`; event `to` becomes PENDING_DENIED |
 | activateHeld, activateUnheld, enrollByHandHeld, enrollByHandUnheld | none | `NONE`, which ends the leftovers on paid places |
 | withdraw | none; now one statement (above) | `NONE`, held cleared |
 | reenrollPaid, reenrollComp, confirmPaid, confirmComp | none | `NONE` |
 | releaseWithdrawnHold | deleted; folded into withdraw | |
 
-`ENROLLMENT_GUARDS` admits PENDING_DENIED wherever it admits PENDING_UNPAID except `apply` and `holdFailed`: `activateUnheld`, `enrollByHandUnheld`, `withdraw`, and the removal transitions. `apply` and `holdFailed` match only `NONE` (and `apply` also HOLD_FAILED's `OPEN`), so a refused place can't re-request. `takeHold` needs its own clause because the request path runs it after `requestFlag` in the same transaction (`requestPaymentPlanWithHold`, `lib/programs/enrollmentCommands.ts:27`). Today it matches any unheld PENDING row, which is safe only because every refused place is held. PENDING_DENIED is unheld, so without the clause a refusal that commits between the route's read and its write would be reopened as PENDING_HELD with a fresh -1. `OPEN` stays admitted because `requestFlag` writes `OPEN` before `takeHold` runs in the same transaction, so a fresh request arrives at `takeHold` already `OPEN`, and so a hold-failed request can still take its hold. The non-payment sweep's filter becomes PENDING_UNPAID or PENDING_DENIED.
+The machine's events admit PENDING_DENIED wherever it admits PENDING_UNPAID except `apply` and `holdFailed`: `activateUnheld`, `enrollByHandUnheld`, `withdraw`, and the removal transitions. `apply` and `holdFailed` match only `NONE` (and `apply` also HOLD_FAILED's `OPEN`), so a refused place can't re-request. `takeHold` needs its own clause because the request path runs it after `requestFlag` in the same transaction (`requestPaymentPlanWithHold`, `lib/programs/enrollmentCommands.ts:27`). Today it matches any unheld PENDING row, which is safe only because every refused place is held. PENDING_DENIED is unheld, so without the clause a refusal that commits between the route's read and its write would be reopened as PENDING_HELD with a fresh -1. `OPEN` stays admitted because `requestFlag` writes `OPEN` before `takeHold` runs in the same transaction, so a fresh request arrives at `takeHold` already `OPEN`, and so a hold-failed request can still take its hold. The non-payment sweep's filter becomes PENDING_UNPAID or PENDING_DENIED.
 
 ### What disappears
 
@@ -146,7 +146,7 @@ At `3a79ef338`, ProgramParticipant only. Each moves to `feeHelpRequest` in relea
 
 | File | Use |
 |---|---|
-| `lib/programs/enrollmentState.ts` | `STATES`, `toRow`, `classify`, `INVARIANTS`, `ENROLLMENT_WRITES`, `enumerateEnrollmentRows` |
+| `lib/programs/enrollmentState.ts` | `STATES`, `toRow`, `classify`, `INVARIANTS`, the `ENROLLMENT` steps, `enumerateEnrollmentRows` |
 | `lib/programs/enrollmentCommands.ts` | Every write above, and the audit `newData` it builds from them |
 | `app/api/programs/[id]/request-payment-plan/route.ts` | Refuses a refused ask (`:111`, `:195-197`), now including PENDING_DENIED; the concurrent-hold check (`:186-188`) |
 | `app/api/finance-ops/payment-plans/route.ts` | Queue filters, through `STATES` |
