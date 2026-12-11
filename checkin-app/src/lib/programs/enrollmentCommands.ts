@@ -120,22 +120,30 @@ export async function confirmManualHold(tx: TxClient, key: EnrollmentKey, actorI
     return applied;
 }
 
+/** Record that the order spent a seat on this person; it stays spent when they leave. */
+async function spendOrderSeat(tx: TxClient, { programId, personId }: EnrollmentKey, shopifyOrderId: string): Promise<void> {
+    await tx.programOrderSeat.createMany({ data: [{ shopifyOrderId, programId, personId }], skipDuplicates: true });
+}
+
 /**
- * Activate a pending place paid for by a store order. `released` counts the hold
- * the activation cleared; neither matching means the place was not pending.
+ * Activate a pending place paid for by a store order, spending one of its seats.
+ * `released` counts the hold the activation cleared; neither matching means the
+ * place was not pending.
  */
 export async function activateOnPayment(tx: TxClient, key: EnrollmentKey, shopifyOrderId: string): Promise<{ activated: boolean; released: number }> {
     const activate = (event: "activateHeld" | "activateUnheld") =>
         applySteps(tx, ENROLLMENT, key, event, { with: { pendingSince: null, shopifyOrderId }, record: "none" });
     const released = (await activate("activateHeld")).matched.activateHeld ?? 0;
     const unheld = released ? 0 : (await activate("activateUnheld")).matched.activateUnheld ?? 0;
-    return { activated: released > 0 || unheld > 0, released };
+    const activated = released > 0 || unheld > 0;
+    if (activated) await spendOrderSeat(tx, key, shopifyOrderId);
+    return { activated, released };
 }
 
 /**
  * Activate a pending place by hand, recording `byHand(held)` beside the move and
- * the actor's note in the audit row. `held` is 1 when the place carried a hold;
- * null when the place is no longer pending.
+ * the actor's note in the audit row. A matched order spends one of its seats.
+ * `held` is 1 when the place carried a hold; null when the place is no longer pending.
  */
 export async function activateByHand(
     tx: TxClient,
@@ -149,7 +157,9 @@ export async function activateByHand(
     const held = (await applySteps(tx, ENROLLMENT, key, "enrollByHandHeld", { actor, with: byHand(true), record })).matched.enrollByHandHeld ?? 0;
     const unheld = held ? 0 : (await applySteps(tx, ENROLLMENT, key, "enrollByHandUnheld", { actor, with: byHand(false), record })).matched.enrollByHandUnheld ?? 0;
     if (!held && !unheld) return null;
-    return { row: await tx.programParticipant.findUniqueOrThrow({ where: keyOf(key) }), held };
+    const row = await tx.programParticipant.findUniqueOrThrow({ where: keyOf(key) });
+    if (row.shopifyOrderId) await spendOrderSeat(tx, key, row.shopifyOrderId);
+    return { row, held };
 }
 
 /**

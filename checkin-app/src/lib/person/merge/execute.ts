@@ -246,6 +246,7 @@ function emptyTallies() {
         agreementMinimumChanges: 0,
         placesReserved: 0,
         reservationNotices: 0,
+        orderSeats: 0,
         roles: { migrated: 0, deduped: 0 },
         bgAttestationSubjects: { migrated: 0, left: 0 },
         programParticipants: { migrated: 0, left: 0 },
@@ -562,6 +563,10 @@ async function moveRemainingRelations(tx: TxClient, keepId: number, mergeId: num
     moved.placesReserved = (await tx.programParticipant.updateMany({ where: { reservedById: mergeId }, data: { reservedById: keepId } })).count;
     // Queued nightly-summary notices; RESTRICT, so an unsent one left behind blocks the delete.
     moved.reservationNotices = (await tx.reservationNotice.updateMany({ where: { personId: mergeId }, data: { personId: keepId } })).count;
+    // Seats an order spent on the merged-away record are the survivor's; one the survivor already holds is the same seat.
+    const seats = await tx.programOrderSeat.findMany({ where: { personId: mergeId }, select: { shopifyOrderId: true, programId: true, seatedAt: true } });
+    await tx.programOrderSeat.createMany({ data: seats.map((s) => ({ ...s, personId: keepId })), skipDuplicates: true });
+    moved.orderSeats = (await tx.programOrderSeat.deleteMany({ where: { personId: mergeId } })).count;
     return kva.recallRequestIds;
 }
 

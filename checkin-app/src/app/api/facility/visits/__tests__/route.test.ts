@@ -127,6 +127,35 @@ describe('PATCH', () => {
         expect(facility).toBeLessThan(visitWrite);
         expect(correctCloseTime).toHaveBeenCalledWith(expect.anything(), close, 5, new Date('2026-11-01T15:00:00Z'));
     });
+
+    it('an edit of a visit that closed nothing takes no facility lock', async () => {
+        jest.mocked(getServerSession).mockResolvedValue({ user: { id: 5, isBoardMember: true } });
+        findVisit.mockResolvedValue(stored);
+        updateVisit.mockImplementation(async (args: { data: Record<string, unknown> }) => ({ ...stored, ...args.data }));
+        findClose.mockResolvedValue(null);
+
+        expect((await patch('2026-11-01T15:00:00Z')).status).toBe(200);
+
+        expect(findClose).toHaveBeenCalled();
+        expect(lockFacility).not.toHaveBeenCalled();
+        expect(correctCloseTime).not.toHaveBeenCalled();
+    });
+
+    it('an arrival-only edit never looks for a close', async () => {
+        jest.mocked(getServerSession).mockResolvedValue({ user: { id: 5, isBoardMember: true } });
+        findVisit.mockResolvedValue(stored);
+        updateVisit.mockImplementation(async (args: { data: Record<string, unknown> }) => ({ ...stored, ...args.data }));
+
+        const res = await PATCH(new Request('http://localhost/api/facility/visits', {
+            method: 'PATCH',
+            body: JSON.stringify({ visitId: 4, arrivedAt: '2026-11-01T14:30:00Z' }),
+        }) as unknown as NextRequest);
+
+        expect(res.status).toBe(200);
+        expect(findClose).not.toHaveBeenCalled();
+        expect(lockFacility).not.toHaveBeenCalled();
+        expect(correctCloseTime).not.toHaveBeenCalled();
+    });
 });
 
 it('the live list answers a bare array and never reads removers', async () => {

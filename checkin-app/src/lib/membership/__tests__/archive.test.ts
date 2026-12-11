@@ -178,6 +178,7 @@ describe('archiveApplication (Close application)', () => {
         afterEach(() => {
             jest.mocked(reviewHouseholds).mockResolvedValue([5]);
             jest.mocked(hasHouseholdConflict).mockResolvedValue(false);
+            tx.person.findUnique.mockReset();
         });
 
         it('settles every household the review touches once the close commits, as Dismiss does', async () => {
@@ -282,6 +283,7 @@ describe('unarchiveApplication (Reopen)', () => {
             await expect(unarchiveApplication(1, 2)).rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringContaining('changed while it was being reviewed') });
         } finally {
             jest.mocked(reviewHouseholds).mockResolvedValue([5]);
+            tx.person.findUnique.mockReset();
         }
         expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
         expect(tx.auditLog.create).not.toHaveBeenCalled();
