@@ -279,10 +279,44 @@ returns an event name and never touches the database. `apply` does what it does
 for any event: refuses a row that moved since it was read, writes the
 destination, writes the audit row.
 
-Routing is data, so the artifacts render it. The diagram labels each routed edge
-with the router and the guard (`RUN_PIPELINE [isDuplicate] · flagDuplicate`), and
-the coverage matrix gains one column per router. The reviewer of a change to the
-receipt checks sees the order of the guards change in a generated file.
+Routing is data, so the artifacts render it, as a chain of choice points. Mermaid
+state diagrams have a choice pseudo-state (`<<choice>>`), drawn as a diamond and
+never stored. The generator gives each route one, in order, with the guard on one
+branch and the next choice on the other:
+
+```mermaid
+stateDiagram-v2
+    state c_details <<choice>>
+    state c_duplicate <<choice>>
+    state c_math <<choice>>
+    state c_submitter <<choice>>
+    state c_finance <<choice>>
+    uploaded --> c_details: RUN_PIPELINE
+    flow_error --> c_details: RUN_PIPELINE
+    c_details --> submitter_review: [detailsMissing] routeToSubmitter
+    c_details --> c_duplicate: [else]
+    c_duplicate --> duplicate_flagged: [isDuplicate] flagDuplicate
+    c_duplicate --> c_math: [else]
+    c_math --> validation_failed: [mathInvalid] failValidation
+    c_math --> c_submitter: [else]
+    c_submitter --> submitter_review: [needsSubmitterReview] routeToSubmitter
+    c_submitter --> c_finance: [else]
+    c_finance --> financial_review: [needsFinancialReview] routeToFinance
+    c_finance --> receipt_finalized: [else] finalize
+```
+
+Each check, and the order they run in, is a box on the diagram, as it would be
+if each were a stored state; the database, the stage constraint and the sweeps
+see only the states a row can rest in. The coverage matrix gains one column per
+router. The reviewer of a change to the receipt checks sees the order of the
+guards change in a generated file.
+
+The rule this follows, for every machine: **a state is stored only when a row
+can wait in it**, for a person or for something outside the app. Receipt's
+reading already follows it: reading takes time, so `ocr_queued` and
+`auto_upload` are stored states. A decision made in one step is a choice point.
+Expense's three routed choices, and the one-guard choices in conflict resolution
+and provisional proposal, are drawn the same way.
 
 Two consequences of the engine's semantics need handling in receipt:
 
@@ -299,6 +333,40 @@ Two consequences of the engine's semantics need handling in receipt:
 
 The router replaces `makeWorkflowInvariants`. Asking where an event lands becomes
 a function call over a table, with no actor created or stopped.
+
+#### Considered: a stored state per check
+
+Routing could be avoided altogether by giving each check its own state:
+`uploaded` → `details_complete` → `not_duplicate` → `math_valid` → … →
+`receipt_finalized`, each step one guard with one pass destination and one fail
+destination. Every event would then have a single destination, and `apply`
+would need no router.
+
+It was rejected because each new state is either invisible or real, and neither
+helps:
+
+- **Invisible.** Run all the steps in one transaction and no other reader ever
+  sees `details_complete`. It is a state on paper only; it proves nothing a
+  function would not, and it still has to be listed in the stage constraint.
+- **Real.** Commit each step on its own and a crash between steps leaves a
+  receipt resting in `math_valid`. Each such state then needs a stuck-row sweep,
+  a label and a queue. Receipt has one such sweep today, for `uploaded`, and it
+  is the writer that makes a move the machine leaves out; five more states
+  repeat that risk five times.
+- **Re-entry gets harder.** Every review state returns to `uploaded`, and all the
+  checks run again, so an edited receipt is checked for duplicates again. A chain
+  forces a choice of where an approval lands. Back at the start gains nothing;
+  partway along is a behaviour change, which the before-and-after replays exist
+  to rule out.
+- **The machine grows** from 12 states to about 17, against the convention that
+  a simple machine beats a complete one nobody can read.
+- **It is no easier to verify.** The routing is a priority list over nine
+  flags, which the exhaustive test in step 1 covers completely (512 combinations
+  per source state). A chain of states holds the same information spread over
+  more states, and gives a model checker more to explore.
+
+The choice-point diagram above gives the reader the same view of each check
+without storing any of them.
 
 ### 3. Migration order, and each step's safety check
 
