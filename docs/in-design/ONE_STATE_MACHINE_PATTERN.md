@@ -163,7 +163,7 @@ case; these are places where nothing would notice if the code changed.
 | Workflow-mapping settles a push without asking the machine. Its moves (`applying` → `resolved` or `apply_failed`) are legal edges, guarded by a compare-and-set on the claim. | `settleIfApplying` in `workflow-mapping/src/lib/apply-receipt.ts` | open; held for workflow-mapping's migration |
 | An expense move the machine refuses was written anyway: `resolveNextState` returns the current state for an unhandled event, and the writer saved it and logged an audit row. | `advanceWorkflowInTx` in `expense/src/lib/workflow-engine.ts` | fix open (#4236) |
 | A machine nothing used. | received-org-event, local-inventory | deletion open (#4237) |
-| Repository writers that take any update, stage included, and have no callers. | `updateReferenceConflict` (item-reference repository), `update` (conversion-challenge repository), global-catalog | open; removed when global-catalog migrates |
+| Repository writers that take any update, stage included, and have no callers. | `updateReferenceConflict` (item-reference repository), `update` (conversion-challenge repository), global-catalog | deletion open (#4240) |
 | No stage column has a database constraint. | every package schema | open; each migration adds one |
 
 ---
@@ -384,7 +384,7 @@ recorded zero divergence for the step it builds on.
 
 | Step | Machine(s) | Why here | Safety check beyond the replays |
 |---|---|---|---|
-| 0 | Engine extraction | Everything else depends on it. | The app's whole lifecycle suite passes unchanged against the moved engine; no app caller changes. |
+| 0 | Engine extraction | Everything else depends on it. | The app's whole lifecycle suite passes unchanged against the moved engine, `sealed.test.ts` and its compile-error cases included; no app caller changes. The same compile-error cases run against one package's client, to show the seal holds over a second `TypeMap`. |
 | 1 | Receipt | The hardest case (routing, sweeps, the `flow_error` writes) and the strongest regression net: its services were replayed against Postgres, not only the machine. Doing it first proves the routing design where it is hardest. | An exhaustive equivalence test: for every source state and every combination of the nine context flags (512 per state), `route` + the event's destination equals the old machine's `resolveNextState`. Committed, run once against both, then the old machine is deleted. |
 | 2 | Expense | Three routed choices, and the illegal-move gap (#4236) is the case `apply` refuses by construction. | The same exhaustive equivalence test over its context flags. |
 | 3 | Workflow-mapping | Small; the `settleIfApplying` writer becomes `apply` with `where: { applyClaimedAt }`, which is the same compare-and-set. | Claim-race tests already in the package pass unchanged. |
@@ -419,7 +419,9 @@ For one machine, in order:
 4. **Sealed writes.** The package's `db` is typed as its sealed client, with the
    machine's columns in its `Governed`. Raw SQL is still open, so a package scan in
    the style of `noRawStatusWrites.test.ts` covers `$executeRaw` on the
-   package's governed tables.
+   package's governed tables. A test in each package checks that every column a
+   machine moves is listed in the package's `Governed`, so a machine added
+   without sealing its column fails.
 
 ### 5. Migrations and deploys
 
@@ -569,6 +571,9 @@ its smallest features. The convergence costs more once and nothing after.
   against to-state). The compare-and-set in `apply` is the enforcement, as for
   the app's machines.
 - Program sale on the engine. It is a derived state (open question 4).
+- Local-inventory's received-org-event `status`. With its unused machine deleted
+  (#4237), it is an inbox marker (pending, processed, failed) that the event
+  consumer sets directly; no machine describes it.
 
 ---
 
