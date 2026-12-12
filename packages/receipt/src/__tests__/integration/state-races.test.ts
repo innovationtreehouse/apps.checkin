@@ -82,6 +82,16 @@ describeDb("a state change racing the receipt flow", () => {
     expect(ports.calls.pushes).toHaveLength(0);
     expect(await actions(id)).not.toContain("push_failed");
   });
+
+  it("two pushes at once deliver the receipt once, with one pushed audit row", async () => {
+    const id = await receiptIn("receipt_finalized");
+    const pushedRows = async () => (await actions(id)).filter((a) => a === "pushed").length;
+    const before = await pushedRows();
+    expect(await Promise.all([pushReceipt(id, null), pushReceipt(id, null)])).toEqual([true, true]);
+    expect(ports.calls.pushes.filter((p) => p.receiptId === id)).toHaveLength(1);
+    expect(await pushedRows()).toBe(before + 1);
+    expect(await db.receipt.findUniqueOrThrow({ where: { id }, select: { pushedAt: true } })).not.toEqual({ pushedAt: null });
+  });
 });
 
 describeDb("two transitions from one state", () => {

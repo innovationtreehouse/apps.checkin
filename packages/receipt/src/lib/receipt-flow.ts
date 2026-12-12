@@ -132,81 +132,23 @@ function submitterConfirmation(row: ReceiptRow) {
  * person retries it. A receipt whose donor sync is still pending is held back, so donations has
  * the final in-kind state (and refuses any older call still in flight) before the money side
  * reaches it. A receipt that is not finalized is refused before anything is sent or written.
+ * The push holds the receipt's row lock until `pushedAt` commits, so of two at once one delivers
+ * and the other waits, then answers true without sending or writing anything. A crash or failure
+ * rolls the lock back and leaves the receipt undelivered, so the Problems list can retry it.
  */
 export async function pushReceipt(receiptId: string, actor: Actor | null): Promise<boolean> {
   try {
     const orgId = await getOrgId();
-    const detail = await db.receiptDetail.findFirst({ where: { id: receiptId, orgId }, select: { state: true } });
-    if (detail?.state !== "receipt_finalized") return false;
-    await sendDonorSync(receiptId, actor);
-    const row = await receiptRepo.find(receiptId, orgId);
-    if (!row) throw new Error(`receipt ${receiptId} not found`);
-    if (row.donorSync === "pending") {
-      await audit(db, receiptId, actor, { action: "push_deferred", valueAfter: "donor sync pending" });
-      return false;
-    }
-    const lineItems = await receiptRepo.listLineItems(receiptId);
-    const review = await db.receiptFinanceReview.findUnique({ where: { receiptId } });
-    // Like the receipt's own person columns, an id naming nobody live goes as stored: expense keeps it as a record.
-    const decider = review && (await liveIds([review.decidedByUserId])).get(review.decidedByUserId);
-    const { taxReview } = computeFinancialReviewFlags(await getOrgSettings(orgId), row.taxCents, row.receiptDate ?? "", row.isInKind);
-    const payload = CompletedReceiptSchema.refine((r) => r.orgId === orgId, {
-      message: "receipt orgId does not match this org",
-      path: ["orgId"],
-    }).parse({
-      receiptId,
-      orgId,
-      submitterId: row.uploadedByUserId,
-      vendorName: row.retailer ?? null,
-      receiptNumber: row.receiptNumber ?? null,
-      orderNumber: row.orderNumber ?? null,
-      currency: row.currency,
-      taxCents: row.taxCents,
-      shippingCents: row.shippingCents,
-      discountCents: row.discountCents,
-      receiptTotalCents: row.receiptTotalCents,
-      receiptDate: row.receiptDate ?? null,
-      needsReimbursement: row.needsReimbursement,
-      reimbursementFor: row.reimbursementFor ?? null,
-      reimburseePersonId: row.reimburseePersonId ?? undefined,
-      submittedAt: new Date().toISOString(),
-      // QB-linked ⇒ historical backfill: downstream skips the QB re-post.
-      backfill: !!row.qbTxnId,
-      isInKind: row.isInKind,
-      submitterConfirmation: submitterConfirmation(row),
-      financeReview:
-        review?.outcome === "approved"
-          ? {
-              outcome: review.outcome,
-              reasons: review.reasons,
-              decidedByPersonId: decider ?? review.decidedByUserId,
-              note: review.note,
-              taxCents: review.taxCents ?? undefined,
-              decidedAt: review.decidedAt.toISOString(),
-            }
-          : undefined,
-      taxReviewRequired: taxReview,
-      lineItems: lineItems.map((li) => ({
-        receiptLineItemId: li.id,
-        lineNumber: li.lineNumber,
-        description: li.description,
-        partNumber: li.partNumber ?? null,
-        manufacturer: li.manufacturer ?? null,
-        quantity: li.quantity,
-        unitPriceCents: li.unitPriceCents,
-        totalPriceCents: li.totalPriceCents,
-        isDelayed: li.isDelayed,
-      })),
-    });
-    const answer = ingestResultSchema.safeParse(await ports().receiptSink.ingestReceipt(payload));
-    // An answer we can't read is our bug, not mapping refusing the receipt.
-    if (!answer.success) throw new Error(`workflow-mapping answer unreadable: ${answer.error.message}`);
-    const result = answer.data;
-    await db.$transaction(async (tx) => {
-      await tx.receipt.update({ where: { id: receiptId }, data: { pushedAt: new Date(), ...CLEARED } });
-      await audit(tx, receiptId, actor, { action: "pushed", valueAfter: result.created ? "created" : "replayed" });
-    });
-    return true;
+    return await db.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM receipt_details WHERE id = ${receiptId} AND org_id = ${orgId} FOR UPDATE`;
+        const claimed = await tx.receipt.findFirst({ where: { id: receiptId, orgId }, select: { pushedAt: true, details: { select: { state: true } } } });
+        if (claimed?.details?.state !== "receipt_finalized") return false;
+        if (claimed.pushedAt) return true;
+        return deliver(tx, receiptId, orgId, actor);
+      },
+      { timeout: PUSH_LOCK_MS },
+    );
   } catch (err) {
     console.error(`[receipt] push failed for receipt ${receiptId}:`, err);
     const kind = kindOf(err);
@@ -215,6 +157,79 @@ export async function pushReceipt(receiptId: string, actor: Actor | null): Promi
     await recordFailure(db, receiptId, err).catch(logUnrecorded(receiptId));
     return false;
   }
+}
+
+/** How long one push, the receiver's call included, may hold the receipt's row lock. */
+const PUSH_LOCK_MS = 2 * 60_000;
+
+/** Sends the claimed receipt and stamps `pushedAt` in the claim's transaction. Throws on any failure. */
+async function deliver(tx: Prisma.TransactionClient, receiptId: string, orgId: string, actor: Actor | null): Promise<boolean> {
+  await sendDonorSync(receiptId, actor);
+  const row = await receiptRepo.find(receiptId, orgId);
+  if (!row) throw new Error(`receipt ${receiptId} not found`);
+  if (row.donorSync === "pending") {
+    await audit(db, receiptId, actor, { action: "push_deferred", valueAfter: "donor sync pending" });
+    return false;
+  }
+  const lineItems = await receiptRepo.listLineItems(receiptId);
+  const review = await db.receiptFinanceReview.findUnique({ where: { receiptId } });
+  // Like the receipt's own person columns, an id naming nobody live goes as stored: expense keeps it as a record.
+  const decider = review && (await liveIds([review.decidedByUserId])).get(review.decidedByUserId);
+  const { taxReview } = computeFinancialReviewFlags(await getOrgSettings(orgId), row.taxCents, row.receiptDate ?? "", row.isInKind);
+  const payload = CompletedReceiptSchema.refine((r) => r.orgId === orgId, {
+    message: "receipt orgId does not match this org",
+    path: ["orgId"],
+  }).parse({
+    receiptId,
+    orgId,
+    submitterId: row.uploadedByUserId,
+    vendorName: row.retailer ?? null,
+    receiptNumber: row.receiptNumber ?? null,
+    orderNumber: row.orderNumber ?? null,
+    currency: row.currency,
+    taxCents: row.taxCents,
+    shippingCents: row.shippingCents,
+    discountCents: row.discountCents,
+    receiptTotalCents: row.receiptTotalCents,
+    receiptDate: row.receiptDate ?? null,
+    needsReimbursement: row.needsReimbursement,
+    reimbursementFor: row.reimbursementFor ?? null,
+    reimburseePersonId: row.reimburseePersonId ?? undefined,
+    submittedAt: new Date().toISOString(),
+    // QB-linked ⇒ historical backfill: downstream skips the QB re-post.
+    backfill: !!row.qbTxnId,
+    isInKind: row.isInKind,
+    submitterConfirmation: submitterConfirmation(row),
+    financeReview:
+      review?.outcome === "approved"
+        ? {
+            outcome: review.outcome,
+            reasons: review.reasons,
+            decidedByPersonId: decider ?? review.decidedByUserId,
+            note: review.note,
+            taxCents: review.taxCents ?? undefined,
+            decidedAt: review.decidedAt.toISOString(),
+          }
+        : undefined,
+    taxReviewRequired: taxReview,
+    lineItems: lineItems.map((li) => ({
+      receiptLineItemId: li.id,
+      lineNumber: li.lineNumber,
+      description: li.description,
+      partNumber: li.partNumber ?? null,
+      manufacturer: li.manufacturer ?? null,
+      quantity: li.quantity,
+      unitPriceCents: li.unitPriceCents,
+      totalPriceCents: li.totalPriceCents,
+      isDelayed: li.isDelayed,
+    })),
+  });
+  const answer = ingestResultSchema.safeParse(await ports().receiptSink.ingestReceipt(payload));
+  // An answer we can't read is our bug, not mapping refusing the receipt.
+  if (!answer.success) throw new Error(`workflow-mapping answer unreadable: ${answer.error.message}`);
+  await tx.receipt.update({ where: { id: receiptId }, data: { pushedAt: new Date(), ...CLEARED } });
+  await audit(tx, receiptId, actor, { action: "pushed", valueAfter: answer.data.created ? "created" : "replayed" });
+  return true;
 }
 
 async function finalizeReceipt(row: ReceiptRow, actor: Actor | null): Promise<void> {
