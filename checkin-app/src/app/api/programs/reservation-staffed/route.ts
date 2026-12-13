@@ -7,7 +7,7 @@ export const GET = handler('GET /api/programs/reservation-staffed', async ({ aut
     const runs = await runsReservableBy(auth);
     const rows = await prisma.program.findMany({
         where: runs === 'every' ? {} : { id: { in: [...runs] } },
-        select: { id: true, name: true, phase: true, reservationsEnabled: true },
+        select: { id: true, name: true, phase: true, reservationsEnabled: true, confirmationDeadline: true },
         orderBy: { name: 'asc' },
     });
     return { Program: rows };
