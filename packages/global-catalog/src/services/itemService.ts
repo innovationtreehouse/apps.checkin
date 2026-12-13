@@ -59,9 +59,10 @@ export async function allocateAndInsertItem(
   createdByUserId?: number,
   createdByUsername?: string
 ): Promise<CreatedItem> {
+  // Part IDs encode the subcategory number, not its id, so archived subcategories with that number count too.
   const agg = await tx.item.aggregate({
     _max: { sequence: true },
-    where: { categoryId: ctx.categoryId, subcategoryId: ctx.subcategoryId },
+    where: { categoryId: ctx.categoryId, subcategory: { number: ctx.subcategoryNumber } },
   });
   const nextSeq = (agg._max.sequence ?? 0) + 1;
   if (nextSeq >= 9999) throw new ServiceError(400, "Sequence number limit reached for this category/subcategory");
