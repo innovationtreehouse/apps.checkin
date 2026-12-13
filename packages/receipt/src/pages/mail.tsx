@@ -6,6 +6,7 @@ import MailCatchUp from "../components/MailCatchUp";
 import ReceiptFile from "../components/ReceiptFile";
 import { api, BASE, errorMessage, send, useLoad } from "../components/api";
 import { releaseAll, releaseOne } from "../components/releaseAll";
+import { heldMailDiscardAt, heldMailDiscardLine, heldMailDueForDiscard } from "../lib/heldMailDiscard";
 
 interface MailItem {
   id: number;
@@ -17,6 +18,35 @@ interface MailItem {
   mimeType: string | null;
   /** Set on a message's refusal note, which names what was not accepted and keeps no file. */
   refusal: { file: string; reason: string }[] | null;
+  /** When a held item's hold began, from which its automatic discard is counted; null on a deferred item. */
+  heldAt: string | null;
+}
+
+const MAILBOX_KEEPS_ORIGINAL = "A discarded item's original email stays in the org mailbox, findable by its sender and date.";
+
+/** Held items the daily run discards within the warning window, soonest first, each with its sender, arrival and discard date. */
+function DiscardWarning({ items }: { items: MailItem[] }) {
+  const due = heldMailDueForDiscard(items);
+  if (due.length === 0) return null;
+  return (
+    <Alert color="red" mb="md" title={heldMailDiscardLine(due.length)}>
+      <Text size="sm" mb="xs">Assign or discard each before then. {MAILBOX_KEEPS_ORIGINAL}</Text>
+      <Table>
+        <Table.Thead>
+          <Table.Tr><Table.Th>Sender</Table.Th><Table.Th>Received</Table.Th><Table.Th>Discarded on</Table.Th></Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {due.map((i) => (
+            <Table.Tr key={i.id}>
+              <Table.Td>{i.senderAddress || "Unknown sender"}</Table.Td>
+              <Table.Td>{new Date(i.receivedAt).toLocaleDateString()}</Table.Td>
+              <Table.Td>{i.discardAt.toLocaleDateString()}</Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Alert>
+  );
 }
 
 const REFUSED_FILES: Record<string, string> = {
@@ -96,6 +126,9 @@ function MailItemCard({ item, onDone }: { item: MailItem; onDone: () => void }) 
           <Text c="dimmed">{new Date(item.receivedAt).toLocaleString()}</Text>
         </Group>
         {item.status === "held" && <Text size="sm">{HOLD_REASONS[item.holdReason ?? ""] ?? "Reason not recorded"}</Text>}
+        {item.status === "held" && item.heldAt && (
+          <Text size="sm" c="dimmed">Discarded automatically on {heldMailDiscardAt(item.heldAt).toLocaleDateString()} unless assigned or discarded first.</Text>
+        )}
         <Text size="sm">{DMARC_VERDICTS[item.dmarcVerdict ?? ""] ?? "Sender check: not recorded"}</Text>
         {item.refusal ? (
           <Stack gap={4}>
@@ -251,7 +284,8 @@ function CapturedEmails({ emails, onDone }: { emails: CapturedEmail[]; onDone: (
 /**
  * /receipts/mail — mailed receipts awaiting finance. Deferred items, from known senders over their
  * daily upload limit, can be released as their sender, one by one, by sender, or all at once.
- * Held items, from unknown senders, are assigned or discarded one by one. Discarding can also add
+ * Held items, from unknown senders, are assigned or discarded one by one; one nobody acts on is
+ * discarded automatically, and those due within the warning window are listed at the top. Discarding can also add
  * the file to the ignore list, listed below the queue. "Catch up now" reads the mailbox without
  * waiting for the daily run. Captured emails not yet processed are listed first, each with
  * "Process again" until its stored copy expires. FINANCE only.
@@ -280,6 +314,7 @@ export default function ReceiptMailQueuePage() {
       {items.error && <Alert color="red" mb="md">{items.error}</Alert>}
       {ignored.error && <Alert color="red" mb="md">{ignored.error}</Alert>}
       {captured.error && <Alert color="red" mb="md">{captured.error}</Alert>}
+      <DiscardWarning items={items.data ?? []} />
       <CapturedEmails emails={captured.data ?? []} onDone={reloadMail} />
       {items.data?.length === 0 && <Text c="dimmed">No held mail.</Text>}
       {deferred.length > 0 && (

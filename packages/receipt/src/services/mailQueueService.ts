@@ -69,14 +69,18 @@ async function storedItem(id: number) {
 }
 
 export const mailQueueService = {
-  /** Held and deferred items, oldest first. Each one shown writes a view row. */
+  /**
+   * Held and deferred items, oldest first. A held item's `heldAt` is when its hold began, its row's
+   * creation where none was recorded, as the auto-discard counts it. Each one shown writes a view row.
+   */
   async listHeld() {
     const actor = await requireActor();
-    const items = await db.receiptMailItem.findMany({
+    const rows = await db.receiptMailItem.findMany({
       where: { orgId: await getOrgId(), status: { in: STORED_STATUSES } },
-      select: ITEM_FIELDS,
+      select: { ...ITEM_FIELDS, heldAt: true, createdAt: true },
       orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
     });
+    const items = rows.map(({ createdAt, ...i }) => ({ ...i, heldAt: i.status === "held" ? (i.heldAt ?? createdAt) : null }));
     if (items.length > 0) {
       await db.receiptAuditLog.createMany({
         data: items.map((i) => ({

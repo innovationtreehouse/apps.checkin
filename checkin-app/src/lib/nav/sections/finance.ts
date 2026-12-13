@@ -5,7 +5,7 @@
  * under Settings.
  */
 import { EXPENSE_FINANCE_TABS, FINANCE_QUEUE_COUNT_KEY } from "@checkin/expense/nav";
-import { RECEIPT_FINANCE_NAV, RECEIPT_MAIL_NAV } from "@checkin/receipt/nav";
+import { HELD_MAIL_DISCARD_SOON_COUNT_KEY, heldMailDiscardLine, RECEIPT_FINANCE_NAV, RECEIPT_MAIL_NAV } from "@checkin/receipt/nav";
 import type { RoleFlag } from "@/lib/roles";
 import type { NavLink, NavSection, SectionLink } from "@/lib/nav/types";
 import type { TodoCounts } from "@/lib/nav/todoCounts";
@@ -29,6 +29,12 @@ function financeReview(c: TodoCounts | null): NavBadge | null {
   return { count: n, color: "treehouseGreen", label: `${many} on you in Finance review` };
 }
 
+/** The held-mail queue's red pill: held items the daily run discards within the warning window. */
+function heldMailDiscardSoon(c: TodoCounts | null): NavBadge | null {
+  const n = libraryCount(c, "receipt", HELD_MAIL_DISCARD_SOON_COUNT_KEY);
+  return n > 0 ? { count: n, color: "red", label: heldMailDiscardLine(n) } : null;
+}
+
 /** The flow status page's route admits FINANCE, BOARD or INVENTORY_MANAGER; the manager sees receiving only. */
 export const RECEIPT_FLOW_ROLES: readonly RoleFlag[] = [...FINANCE_OR_BOARD, "isInventoryManager"];
 export const RECEIPT_FLOW_LINK: NavLink = { name: "Flow status", href: "/receipt-flow", icon: "📊" };
@@ -47,7 +53,7 @@ export const FINANCE: NavSection = {
     ...EXPENSE_FINANCE_TABS.setup.map(expense),
     { name: "Budgets", href: "/budgets", icon: "💰", library: "expense" },
     { name: "Books map", href: "/books-map", icon: "🗺️", library: "expense" },
-    ...RECEIPT_MAIL_NAV.map((l) => ({ ...receipt(l), visible: anyRole(["isFinance"]) })),
+    ...RECEIPT_MAIL_NAV.map((l) => ({ ...receipt(l), visible: anyRole(["isFinance"]), badge: heldMailDiscardSoon })),
     ...RECEIPT_FINANCE_NAV.map(receipt),
     receipt({ name: "Mail aliases", href: "/finance/mail-aliases", icon: "📮" }),
   ],
