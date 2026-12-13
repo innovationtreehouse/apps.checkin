@@ -259,6 +259,11 @@ describe('Sensitive route authorization', () => {
             expect((await CertsGet(req(url))).status).toBe(403);
         });
 
+        it('200 for a tool certifier with no other role', async () => {
+            mockSession.mockResolvedValue({ user: { id: plainId, toolStatuses: [{ toolId: 1, level: 'MAY_CERTIFY_OTHERS' }] } });
+            expect((await CertsGet(req(url))).status).toBe(200);
+        });
+
         it('200 for a isKeyholder, returning the roster', async () => {
             mockSession.mockResolvedValue({ user: { id: plainId, isKeyholder: true } });
             const res = await CertsGet(req(url));
