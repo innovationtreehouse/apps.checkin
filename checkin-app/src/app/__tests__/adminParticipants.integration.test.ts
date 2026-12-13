@@ -321,6 +321,51 @@ describe('Admin Participants API Integration Tests', () => {
             const data = await res.json();
             expect(data.error).toMatch(/parent name/i);
         });
+
+        describe('adding into an existing household', () => {
+            let householdId: number;
+
+            beforeEach(async () => {
+                (getServerSession as jest.Mock).mockResolvedValue({
+                    user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
+                });
+                householdId = (await prisma.household.create({ data: { name: 'Lead Check Participants Test' } })).id;
+            });
+
+            afterEach(async () => {
+                await wipe([{ householdId }]);
+                await prisma.household.deleteMany({ where: { id: householdId } });
+            });
+
+            const add = () => POST(new Request('http://localhost:4000/api/membership-ops/people', {
+                method: 'POST',
+                body: JSON.stringify({ name: 'Joining Adult', email: 'new-lone-participants-test-join@example.com', over25: true, householdId })
+            }) as unknown as Parameters<typeof POST>[0]);
+
+            it.each([
+                ['an empty household', false],
+                ['a household whose members include no lead', true],
+            ] as const)('refuses an add into %s -> 409, creating no one', async (_label, withMember) => {
+                if (withMember) {
+                    await prisma.person.create({ data: { email: 'new-lone-participants-test-member@example.com', name: 'Member', isDeclaredAdult: true, householdId } });
+                }
+
+                const res = await add();
+                expect(res.status).toBe(409);
+                expect((await res.json()).error).toMatch(/has no lead/);
+                expect(await prisma.person.findUnique({ where: { email: 'new-lone-participants-test-join@example.com' } })).toBeNull();
+            });
+
+            it('adds a person to a household that has a lead', async () => {
+                await prisma.person.create({ data: { email: 'new-lone-participants-test-lead@example.com', name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId } });
+
+                const res = await add();
+                expect(res.status).toBe(200);
+                const added = await prisma.person.findUnique({ where: { email: 'new-lone-participants-test-join@example.com' } });
+                expect(added?.householdId).toBe(householdId);
+                expect(added?.isHouseholdLead).toBe(false);
+            });
+        });
     });
 
     describe('PUT /api/membership-ops/people/[id]', () => {

@@ -3,7 +3,7 @@ import { orgToday } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { logBackendError } from "@/lib/logger";
-import { HouseholdLeadLimitError } from "@/lib/household/leads";
+import { HouseholdLeadLimitError, householdLeadsWhere } from "@/lib/household/leads";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { AGE_REQUIRED_REFUSAL, normalizeAdultDob } from "@/lib/person/adultDob";
 import { mintPersonId } from "@/lib/person/mintId";
@@ -27,6 +27,9 @@ class DeniedHouseholdAddError extends Error {
         super(`household ${householdId} is denied`);
     }
 }
+
+/** The household the person would join has no lead, so nobody may be added to it. */
+class LeaderlessHouseholdAddError extends Error {}
 
 /** The actor is in the household the person would join, found under its lock; recorded after the rollback. */
 class SelfGrantAddError extends Error {
@@ -166,6 +169,10 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 // Re-read under the Household lock, so an actor who joined the household since the check above is refused.
                 const lockedRefusal = await ownHouseholdRefusal(tx, targetHouseholdId);
                 if (lockedRefusal) throw new SelfGrantAddError(lockedRefusal);
+                // Read under the Household lock, the one a lead demote takes, so a demote can't empty it meanwhile.
+                if (await tx.person.count({ where: householdLeadsWhere(targetHouseholdId) }) === 0) {
+                    throw new LeaderlessHouseholdAddError();
+                }
                 if (email) await removeAliasesForSignInEmail(tx, email, personActor(auth.user.id), "participant_add");
                 return auditAdd(tx, auth.user.id, await tx.person.create({
                     data: {
@@ -193,6 +200,9 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         if (error instanceof SelfGrantAddError) {
             await recordSelfGrantRefusal(prisma, error.refusal);
             return apiError(OWN_HOUSEHOLD_ADD, 403);
+        }
+        if (error instanceof LeaderlessHouseholdAddError) {
+            return apiError("That household has no lead, so no one can be added to it. Choose a household that has a lead, or add this person in a household of their own.", 409);
         }
         if (error instanceof HouseholdLeadLimitError) {
             return apiError(error.message, 400);
