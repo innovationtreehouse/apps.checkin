@@ -125,7 +125,10 @@ describeDb("expense settings", () => {
   it("a settings save cannot switch QuickBooks posting back off", async () => {
     const on = new Date("2026-10-01T12:00:00Z");
     await switchQbPostingOn(ORG, on);
-    await expect(updateExpenseSettings(ORG, { qbPostingOnAt: null }, BOARD)).rejects.toThrow();
+    await expect(updateExpenseSettings(ORG, { qbPostingOnAt: null }, BOARD)).rejects.toMatchObject({
+      name: "ZodError",
+      issues: [expect.objectContaining({ code: "unrecognized_keys", keys: ["qbPostingOnAt"] })],
+    });
 
     expect(await qbPostingOnAt(ORG)).toEqual(on);
     expect(await db.expenseOrgSettingsChange.count({ where: { orgId: ORG } })).toBe(1);
