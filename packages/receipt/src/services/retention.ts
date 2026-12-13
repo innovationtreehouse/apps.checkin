@@ -3,16 +3,17 @@
 // counts only.
 import { recordRetentionEnds } from "@checkin/utils/recordRetention";
 import { db } from "../db";
+import type { Prisma } from "../generated/prisma/client";
 import { audit } from "../repositories/receipt";
 import { fileStore, fiscalYearEndMonth, getOrgId } from "../runtime";
 import { RETENTION_FILE_DELETED } from "../lib/fileStorage";
 import { BODY_COPY_DISCARDED } from "../lib/receipt-flow";
+import { HELD_MAIL_DISCARD_AFTER_MS, MAIL_WARNING_MS } from "../lib/mailWarnings";
 import { CATCH_UP_CAP } from "./catchUp";
 import { closeUnreplyable } from "./mailReplies";
 import { auditItem } from "./mailQueueService";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-export const HELD_MAIL_DISCARD_AFTER_MS = 90 * DAY_MS;
 export const AUTO_DISCARD_REASON = "Held 90 days with no action";
 /** How long prod keeps a deleted object restorable; a discarded mail item's key names it until then. */
 export const RESTORE_WINDOW_MS = 30 * DAY_MS;
@@ -50,12 +51,22 @@ export function fileDeleteAfter(
   return null;
 }
 
+/** Held items whose hold began before `cutoff`, by COALESCE(held_at, created_at): a hold written by code that predates held_at dates by its row. */
+const heldBefore = async (cutoff: Date): Promise<Prisma.ReceiptMailItemWhereInput> => ({
+  orgId: await getOrgId(),
+  status: "held",
+  OR: [{ heldAt: { lt: cutoff } }, { heldAt: null, createdAt: { lt: cutoff } }],
+});
+
+/** Held items the daily run discards within MAIL_WARNING_MS of `now`, including any already due. */
+export async function countHeldMailDueForDiscard(now = new Date()): Promise<number> {
+  return db.receiptMailItem.count({ where: await heldBefore(new Date(now.getTime() - HELD_MAIL_DISCARD_AFTER_MS + MAIL_WARNING_MS)) });
+}
+
 /** A held mail item nobody assigned or discarded within 90 days of being held is discarded, as a finance discard is. */
 export async function discardUnclaimedHeldMail(now = new Date()): Promise<{ discarded: number; failed: number }> {
-  const cutoff = new Date(now.getTime() - HELD_MAIL_DISCARD_AFTER_MS);
   const stale = await db.receiptMailItem.findMany({
-    // COALESCE(held_at, created_at): a hold written by code that predates held_at dates by its row.
-    where: { orgId: await getOrgId(), status: "held", OR: [{ heldAt: { lt: cutoff } }, { heldAt: null, createdAt: { lt: cutoff } }] },
+    where: await heldBefore(new Date(now.getTime() - HELD_MAIL_DISCARD_AFTER_MS)),
     select: { id: true, gmailMessageId: true },
     orderBy: { createdAt: "asc" },
     take: CATCH_UP_CAP,

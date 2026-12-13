@@ -7,12 +7,14 @@ import { z } from "zod";
 import { db } from "../db";
 import type { Prisma } from "../generated/prisma/client";
 import type { ReceiptPrincipal } from "../contract";
-import { getOrgId, ports, requireActor } from "../runtime";
+import { getOrgId, ports, rawMailRetentionDays, requireActor } from "../runtime";
 import { copyExpired, intakeDeferred, isRefusalNote, MAIL_CATCH_UP_BUDGET_MS, MAIL_CATCH_UP_CAP, mailRunState, processCapturedMessage, startMailRun, STORED_STATUSES, type CapturedOutcome, type DmarcVerdict } from "./mailIntake";
 import { intakeMailedReceipt, readInBackground } from "./receiptService";
 import { settleMailedBody } from "./ocrDrain";
 import { closeUnreplyable } from "./mailReplies";
 import { deleteStoredFiles, readStoredFile } from "../lib/fileStorage";
+import { DAY_MS } from "../lib/limits";
+import { MAIL_WARNING_MS } from "../lib/mailWarnings";
 import { ServiceError } from "@checkin/component-kit";
 import { MAIL_MESSAGE } from "../stuckItems";
 
@@ -68,15 +70,33 @@ async function storedItem(id: number) {
   return { ...item, fileBlob, mimeType: item.mimeType };
 }
 
+/**
+ * Captured emails not yet processed, for any reason, and not dismissed from the Problems list, whose stored copy
+ * expires within MAIL_WARNING_MS of `now`. Those already expired are left out: the mail page marks them.
+ */
+export async function countUnprocessedMailExpiringSoon(now = Date.now()): Promise<number> {
+  const expiredBefore = now - rawMailRetentionDays() * DAY_MS;
+  const rows = await db.receiptMailMessage.findMany({
+    where: { orgId: await getOrgId(), processedAt: null, capturedAt: { gt: new Date(expiredBefore), lt: new Date(expiredBefore + MAIL_WARNING_MS) } },
+    select: { id: true, capturedAt: true },
+  });
+  const listed = await ports().problemDismissals.withoutDismissed(MAIL_MESSAGE, rows.map((r) => ({ id: String(r.id), failedAt: r.capturedAt })));
+  return listed.length;
+}
+
 export const mailQueueService = {
-  /** Held and deferred items, oldest first. Each one shown writes a view row. */
+  /**
+   * Held and deferred items, oldest first. A held item's `heldAt` is when its hold began, its row's
+   * creation where none was recorded, as the auto-discard counts it. Each one shown writes a view row.
+   */
   async listHeld() {
     const actor = await requireActor();
-    const items = await db.receiptMailItem.findMany({
+    const rows = await db.receiptMailItem.findMany({
       where: { orgId: await getOrgId(), status: { in: STORED_STATUSES } },
-      select: ITEM_FIELDS,
+      select: { ...ITEM_FIELDS, heldAt: true, createdAt: true },
       orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
     });
+    const items = rows.map(({ createdAt, ...i }) => ({ ...i, heldAt: i.status === "held" ? (i.heldAt ?? createdAt) : null }));
     if (items.length > 0) {
       await db.receiptAuditLog.createMany({
         data: items.map((i) => ({
