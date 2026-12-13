@@ -3,7 +3,7 @@
  * in-memory QBO company. One entry per expense; match before create; the key makes a retry safe.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import type { FailureReport } from "@checkin/component-kit";
+import { ServiceError, type FailureReport } from "@checkin/component-kit";
 import { MAX_CREATES_PER_DAY, Pacer, QuickBooksClient, STALE_CLAIM_MS, qbKey, type QboBill, type QboPurchase } from "@checkin/quickbooks";
 import { describeDb } from "../helpers/db";
 import { inertOutbound, type Outbound } from "../../contract";
@@ -791,15 +791,15 @@ describeDb("QB-2 posting — no dollar cap", () => {
   });
 });
 
-describeDb("QB-2 posting — daily ceiling", () => {
-  /** Audit rows for `n` QuickBooks creates at `changedAt`, as settle() writes them. */
-  async function createdAt(n: number, changedAt: Date) {
-    const id = await seedExpense({ state: "qb_complete" });
-    await db.expenseAuditLog.createMany({
-      data: Array.from({ length: n }, () => ({ expenseId: id, userId: 0, action: "qb_created", fieldChanged: "qbMatchState", changedAt })),
-    });
-  }
+/** Audit rows for `n` QuickBooks creates at `changedAt`, as settle() writes them. */
+async function createdAt(n: number, changedAt: Date) {
+  const id = await seedExpense({ state: "qb_complete" });
+  await db.expenseAuditLog.createMany({
+    data: Array.from({ length: n }, () => ({ expenseId: id, userId: 0, action: "qb_created", fieldChanged: "qbMatchState", changedAt })),
+  });
+}
 
+describeDb("QB-2 posting — daily ceiling", () => {
   it("at the ceiling nothing is sent: the expense waits, not stuck, and the drain logs the cap once", async () => {
     await createdAt(MAX_CREATES_PER_DAY, new Date());
     const a = await outboxed("2026-09-10");
@@ -2037,6 +2037,36 @@ describeDb("QB-2 posting — one retry for a transient failure", () => {
     qbo.mode = "down";
     expect(await postExpenseToQb(ORG, id)).toBe("failed");
     expect(await retryQbPost(ORG, id, RETRIER)).toBe("failed");
+    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "NEEDS_FINANCE", qbTransientFailures: 0 });
+  });
+
+  it("finance's retry that the drain finishes gives the drain its retry again", async () => {
+    await handMatched("2026-08-01");
+    const { id } = await outboxed("2026-09-10");
+    qbo.mode = "down";
+    await drainExpenseOutbox();
+    await drainExpenseOutbox();
+    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "NEEDS_FINANCE", qbTransientFailures: 1 });
+
+    await createdAt(2, new Date());
+    const limit = (qbMaxCreatesPerDay: number) => db.expenseOrgSettings.upsert({ where: { orgId: ORG }, create: { orgId: ORG, qbMaxCreatesPerDay }, update: { qbMaxCreatesPerDay } });
+    await limit(2);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await retryQbPost(ORG, id, RETRIER)).toBe("waiting");
+    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "POST_FAILED", qbTransientFailures: 0 });
+
+    await limit(10);
+    expect(await drainExpenseOutbox()).toMatchObject({ waiting: 1, failed: 0 });
+  });
+
+  it("a build that fails reading the app's own records goes to finance with no retry", async () => {
+    await handMatched("2026-08-01");
+    const { id } = await outboxed("2026-09-10");
+    const busy: Outbound = () => Promise.reject(new ServiceError(503, "busy"));
+    bindPorts({ quickbooks: { posting: async () => posting() }, outbound: busy });
+
+    expect(await drainExpenseOutbox()).toMatchObject({ failed: 1, waiting: 0 });
+    expect(qbo.posts).toHaveLength(0);
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "NEEDS_FINANCE", qbTransientFailures: 0 });
   });
 });

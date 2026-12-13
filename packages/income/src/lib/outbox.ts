@@ -536,7 +536,8 @@ export async function postPayout(
       case "throttled":
         return { outcome: "throttled" as const, row: await tx.payoutReconciliation.update({ where: { id }, data: { postClaimedAt: null } }) };
       case "failed":
-        if (retryLater(result, current.qbTransientFailures)) {
+        // A build reads the app's own records, not QuickBooks, so its failure goes to finance with no retry.
+        if (write && retryLater(result, current.qbTransientFailures)) {
           console.warn("[income] qb_post_retry_next_run", { id, requestId: result.requestId ?? null });
           const row = await tx.payoutReconciliation.update({ where: { id }, data: { postClaimedAt: null, qbTransientFailures: current.qbTransientFailures + 1 } });
           return { outcome: "waiting" as const, row };

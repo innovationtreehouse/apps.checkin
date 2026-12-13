@@ -255,8 +255,10 @@ A transient failure on the drain (a timeout, a network error or a 5xx answer) ge
 automatic retry. The post releases its claim, leaves the expense as it was, and counts
 the failure in `qbTransientFailures`; nothing is reported, and the next run posts it
 again. If that retry fails transiently too, the expense goes to finance as below. The
-count survives a restart and resets when a post settles without failing. Finance's
-retry and "book it" get no automatic retry: they answer at once.
+count survives a restart. It resets when a post settles without failing, when finance
+settles the expense, and when finance retries it. Finance's retry and "book it" get no
+automatic retry: they answer at once. Nor does a failure building the entry from the
+app's own records, before any QuickBooks call.
 
 Any other failed post, whatever its cause, leaves the expense at `NEEDS_FINANCE`, stuck.
 `qbFirstFailedAt` keeps the first failure's time and `qbLastError` the latest error;

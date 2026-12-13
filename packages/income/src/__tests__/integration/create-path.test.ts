@@ -964,7 +964,7 @@ describeDb("drainIncomeOutbox — replay after a crash", () => {
 
     qbo.mode = "ok";
     await drain();
-    expect(await rowFor(p)).toMatchObject({ status: "POSTED", origin: "created", depositId: qbo.deposits.at(-1)?.Id });
+    expect(await rowFor(p)).toMatchObject({ status: "POSTED", origin: "created", depositId: qbo.deposits.at(-1)?.Id, qbTransientFailures: 0 });
     expect(qbo.posts).toHaveLength(1);
   });
 

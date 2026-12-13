@@ -341,9 +341,10 @@ async function claimForPost(orgId: string, expenseId: string, posting: ExpensePo
     try {
       built = await buildWrite(tx, orgId, current, posting);
     } catch (e) {
-      return recordFailure(tx, current, postFailure(e), inputs.drain);
+      // A build reads the app's own records, not QuickBooks, so its failure goes to finance with no retry.
+      return recordFailure(tx, current, postFailure(e), false);
     }
-    if ("error" in built) return recordFailure(tx, current, { error: built.error, failure: "bug" }, inputs.drain);
+    if ("error" in built) return recordFailure(tx, current, { error: built.error, failure: "bug" }, false);
     // Retrying cannot fix the expense's own data, so it waits for finance.
     if ("unpostable" in built) return settle(tx, current, "unpostable", { qbMatchState: "NEEDS_FINANCE" }, built.unpostable);
     if ("queue" in built) return settle(tx, current, "queued", { qbMatchState: "AMBIGUOUS" }, built.queue);
