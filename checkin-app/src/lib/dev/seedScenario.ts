@@ -18,6 +18,7 @@ import { setBucketOwner, setBucketTreasurer } from "@/lib/finance/budgetOwners";
 import { createTrustedAdult, decideReview, revokeReview, renewTrustedAdult } from "@/lib/trusted-adult/service";
 import { DEV_SEED_BUCKET_CLASSES, DEV_SEED_ORG_LEVEL_BUCKETS } from "@/lib/dev/linkNames";
 import type { ScholarshipRequestKind } from "@/generated/prisma/client";
+import type { SeedProgram } from "@/lib/dev/seed-helpers";
 
 // The dev scenario on top of seedBaseline: households in each membership state, program staff,
 // buckets for every Class the seed links, enrollments with payment-plan requests, and attendance.
@@ -127,7 +128,7 @@ const FAMILIES: FamilySpec[] = [
 ];
 
 /** Program → [family, first name] enrolled, and the requests made on those places. */
-const ENROLLMENTS: Record<string, string[]> = {
+const ENROLLMENTS = {
     "Science Fair": ["Chidi Okafor", "Sofia Moreno", "Yui Nakamura"],
     "FRC Team": ["Oskar Lindqvist", "Mateo Moreno", "Sam Whitfield"],
     "Arduino Workshop": ["Liam Brennan", "Freja Sorensen", "Sora Ito", "Marco Delgado"],
@@ -136,10 +137,10 @@ const ENROLLMENTS: Record<string, string[]> = {
     "Summer Camp": ["Ada Achebe", "Yui Nakamura", "Chidi Okafor"],
     "AI CoP": ["Avery Quinn", "Mateo Moreno", "Lucia Moreno"],
     FLL: ["Ngozi Okafor", "Layla Haddad", "Freja Sorensen", "Nadia Petrov"],
-};
+} satisfies Partial<Record<SeedProgram["name"], string[]>>;
 
 /** Places left PENDING, by person: a request of each kind, a denial, an approval, and one unpaid for a week. */
-const PENDING_PLACES: { program: string; person: string; request?: ScholarshipRequestKind; then?: "approve" | "deny"; unpaidDays?: number }[] = [
+const PENDING_PLACES: { program: SeedProgram["name"]; person: string; request?: ScholarshipRequestKind; then?: "approve" | "deny"; unpaidDays?: number }[] = [
     { program: "Arduino Workshop", person: "Liam Brennan", request: "SCHOLARSHIP" },
     { program: "Arduino Workshop", person: "Freja Sorensen", request: "PAYMENT_PLAN" },
     { program: "Arduino Workshop", person: "Sora Ito", request: "UNSURE" },
@@ -148,7 +149,7 @@ const PENDING_PLACES: { program: string; person: string; request?: ScholarshipRe
     { program: "FLL", person: "Freja Sorensen", request: "PAYMENT_PLAN", then: "deny" },
 ];
 
-const WITHDRAWN: { program: string; person: string }[] = [{ program: "Science Fair", person: "Yui Nakamura" }];
+const WITHDRAWN: { program: SeedProgram["name"]; person: string }[] = [{ program: "Science Fair", person: "Yui Nakamura" }];
 
 export async function seedScenario(prisma: Db): Promise<void> {
     const board = await prisma.person.findUniqueOrThrow({ where: { email: "boardmember@example.com" } });
@@ -263,7 +264,7 @@ async function seedBuckets(prisma: Db, boardId: number, leadId: number, people: 
 }
 
 async function seedProgramStaff(prisma: Db, people: Map<string, Person>): Promise<void> {
-    const staff: [string, string, boolean][] = [
+    const staff: [SeedProgram["name"], string, boolean][] = [
         ["FRC Team", "Tunde Okafor", true],
         ["FRC Team", "Diego Moreno", false],
         ["FLL", "Rami Haddad", false],
@@ -325,7 +326,7 @@ async function requestHelp(prisma: Db, programId: number, personId: number, kind
 // Four weekly FRC sessions with about four in five attending, a few open-shop visits, two people
 // in the building now, and one visit from yesterday never checked out.
 async function seedAttendance(prisma: Db, people: Map<string, Person>): Promise<void> {
-    const frc = await prisma.program.findFirstOrThrow({ where: { name: "FRC Team" } });
+    const frc = await prisma.program.findFirstOrThrow({ where: { name: "FRC Team" satisfies SeedProgram["name"] } });
     const roster = ENROLLMENTS["FRC Team"].map((n) => people.get(n)!);
     const visit = async (person: Person, arrive: Date, leave: Date | null) => {
         await applyPresenceIntent(prisma, { participant: person, direction: "IN", today: await orgToday(arrive), occurredAt: arrive, source: "TYPED" });

@@ -34,6 +34,7 @@ import { processVisitCheckout } from "@/lib/attendanceTransitions";
 import { applyPresenceIntent } from "@/lib/presence/project";
 import { computeRecipientSnapshot } from "@/lib/outreach/recipients";
 import { createFamily, liveYear, seedMembership, DAY_MS, type FamilySpec } from "@/lib/dev/seedScenario";
+import type { SeedProgram } from "@/lib/dev/seed-helpers";
 
 // The states seedScenario's households do not reach: each household, person and program here
 // stands for one more state a page can show. Reached through the app's own functions; the few
@@ -217,7 +218,7 @@ async function seedProgramStates(prisma: Db, byEmail: (email: string) => Promise
     const editor = { id: board.id, isSysadmin: true, isBoardMember: true };
 
     // Science Fair's next run, with places held for two of last run's families; one confirmed.
-    const scienceFair = await prisma.program.findFirstOrThrow({ where: { name: "Science Fair" } });
+    const scienceFair = await prisma.program.findFirstOrThrow({ where: { name: "Science Fair" satisfies SeedProgram["name"] } });
     const { programId } = await startNextRun(scienceFair.id, { name: "Science Fair (next run)", startAt: isoDay(60), endAt: isoDay(90), free: true }, { id: board.id, isBoardMember: true });
     const nextRun = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
     const update = await updateProgram(nextRun, { reservationsEnabled: true, confirmationDeadline: isoDay(21), confirmationReminderDays: [7, 2] }, editor);
@@ -227,14 +228,14 @@ async function seedProgramStates(prisma: Db, byEmail: (email: string) => Promise
     await confirmReservation(programId, chidi.id, { id: (await byEmail("adaeze.okafor@example.com")).id });
 
     // A free place, given by the Board on a claimed place.
-    const arduino = await prisma.program.findFirstOrThrow({ where: { name: "Arduino Workshop" } });
+    const arduino = await prisma.program.findFirstOrThrow({ where: { name: "Arduino Workshop" satisfies SeedProgram["name"] } });
     const layla = await prisma.person.findFirstOrThrow({ where: { name: "Layla Haddad" } });
     await prisma.programParticipant.create({ data: { programId: arduino.id, personId: layla.id, status: "PENDING" } });
     const today = await orgToday();
     await withTx(prisma, (tx) => enrollByHandIn(tx, arduino, layla.id, "COMP", null, board.id, "Dev seed: free place", today));
 
     // RSVPs to FRC's next build night; the event page writes these inline.
-    const frc = await prisma.program.findFirstOrThrow({ where: { name: "FRC Team" } });
+    const frc = await prisma.program.findFirstOrThrow({ where: { name: "FRC Team" satisfies SeedProgram["name"] } });
     const event = await prisma.event.findFirstOrThrow({ where: { programId: frc.id, startAt: { gt: new Date() } }, orderBy: { startAt: "asc" } });
     const rsvp: [string, "ATTENDING" | "NOT_ATTENDING" | "MAYBE"][] = [["Oskar Lindqvist", "ATTENDING"], ["Mateo Moreno", "NOT_ATTENDING"], ["Sam Whitfield", "MAYBE"]];
     for (const [name, status] of rsvp) {
