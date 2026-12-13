@@ -276,6 +276,7 @@ describe("admin routes returning a Household row", () => {
         db.person.findUnique.mockResolvedValue({ id: 5, name: "Mover", householdId: 20 });
         db.household.findUnique.mockResolvedValue(HOUSEHOLD);
         db.tx.person.findUnique.mockResolvedValue({ householdId: 20, isHouseholdLead: false });
+        db.tx.person.count.mockResolvedValue(1);
         db.tx.person.updateMany.mockResolvedValue({ count: 1 });
         db.tx.person.findUniqueOrThrow.mockResolvedValue({ id: 5, name: "Mover", householdId: 10, isHouseholdLead: false, household: HOUSEHOLD });
         const res = await reassignPOST(request("http://localhost/api/membership-ops/people/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
@@ -294,6 +295,18 @@ describe("admin routes returning a Household row", () => {
         expect(res.status).toBe(409);
         expect(db.tx.person.updateMany).not.toHaveBeenCalled();
         expect(db.tx.person.update).not.toHaveBeenCalled();
+    });
+
+    it("POST /api/membership-ops/people/[id]/household refuses a move into a household with no lead", async () => {
+        signIn(SYSADMIN_ONLY);
+        db.person.findUnique.mockResolvedValue({ id: 5, name: "Mover", householdId: 20 });
+        db.household.findUnique.mockResolvedValue(HOUSEHOLD);
+        db.tx.person.count.mockResolvedValue(0);
+        const res = await reassignPOST(request("http://localhost/api/membership-ops/people/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toMatch(/no lead.*new household of their own/);
+        expect(db.tx.person.count).toHaveBeenCalledWith({ where: { householdId: 10, isHouseholdLead: true } });
+        expect(db.tx.person.updateMany).not.toHaveBeenCalled();
     });
 });
 

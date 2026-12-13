@@ -322,6 +322,11 @@ describe('AuditLog Integration Tests', () => {
         await prisma.auditLog.deleteMany({ where: { tableName: 'Person' } });
 
         const newHousehold = await prisma.household.create({ data: { name: 'Audit Target Household', ...WITH_EMERGENCY_CONTACT } });
+        const targetLead = await prisma.person.create({
+            data: { email: `${TAG}-target-lead-audit-test@example.com`, name: `${TAG} target lead`, isDeclaredAdult: true, isHouseholdLead: true, householdId: newHousehold.id },
+            select: { id: true },
+        });
+        createdParticipantIds.push(targetLead.id);
 
         const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
             method: 'POST',

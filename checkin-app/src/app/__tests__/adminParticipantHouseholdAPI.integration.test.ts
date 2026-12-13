@@ -44,6 +44,9 @@ describe('Admin Participant Household API Integration Tests', () => {
             data: { name: 'Household API Test 1' }
         });
         testHouseholdId = household.id;
+        await prisma.person.create({
+            data: { email: 'target-lead-household-api-test@example.com', name: 'Target Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: testHouseholdId }
+        });
     });
 
     afterAll(async () => {
@@ -215,6 +218,31 @@ describe('Admin Participant Household API Integration Tests', () => {
             expect(auditJson(log.oldData).householdId).toBe(priorHouseholdId);
             expect(auditJson(log.newData).householdId).toBe(testHouseholdId);
             expect(auditJson(log.oldData)).not.toHaveProperty('isHouseholdLead');
+        });
+
+        it.each([
+            ['an empty household', false],
+            ['a household whose members include no lead', true],
+        ] as const)('refuses moving someone into %s -> 409, unchanged', async (_label, withMember) => {
+            (getServerSession as jest.Mock).mockResolvedValue({
+                user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
+            });
+            const leaderless = await prisma.household.create({ data: { name: 'Household API Test Leaderless' } });
+            if (withMember) {
+                await prisma.person.create({ data: { email: 'member-household-api-test@example.com', name: 'Subject Test', isDeclaredAdult: true, householdId: leaderless.id } });
+            }
+            const before = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId }, select: { householdId: true } });
+
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
+                method: 'POST',
+                body: JSON.stringify({ householdId: leaderless.id })
+            });
+            const res = await POST(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(testParticipantId) }) });
+            expect(res.status).toBe(409);
+            expect((await res.json()).error).toMatch(/has no lead/);
+
+            const after = await prisma.person.findUnique({ where: { id: testParticipantId }, select: { householdId: true } });
+            expect(after?.householdId).toBe(before.householdId);
         });
 
         it('clears the lead flag when a lead is moved to another household (a1 de-lead-on-transfer)', async () => {
