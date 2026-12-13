@@ -67,6 +67,7 @@ export const classifications = {
         qbClaimedAt: 'internal',
         qbMatchBaseline: 'internal',
         qbCreateAttemptedAt: 'internal',
+        qbTransientFailures: 'internal',
         isTestData: 'internal',
         boardAuthorization: 'internal',
         boardAuthorizedByUserId: 'pii',

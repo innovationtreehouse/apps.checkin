@@ -40,7 +40,8 @@ interface PostedDeposit {
 class FakeQbo {
   deposits: QboDeposit[] = [];
   posts: { key: string; body: PostedDeposit }[] = [];
-  mode: "ok" | "reject" | "accept-then-drop" | "closed" = "ok";
+  /** `down`: every create answers 503, as an outage would. */
+  mode: "ok" | "reject" | "accept-then-drop" | "closed" | "down" = "ok";
   /** The books closing date Preferences reports. */
   closeDate: string | null = "2026-05-31";
   /** Preferences reads fail. */
@@ -77,6 +78,7 @@ class FakeQbo {
     const body = JSON.parse(String(init?.body)) as PostedDeposit;
     this.posts.push({ key: url.searchParams.get("requestid") ?? "", body });
     if (this.mode === "closed") return json({ Fault: { Error: [{ code: "6210" }] } }, 400);
+    if (this.mode === "down") return json({ Fault: { Error: [{ code: "3100" }] } }, 503);
     if (this.mode === "reject" || this.rejectKeys.has(url.searchParams.get("requestid") ?? "")) return json({ Fault: { Error: [{ code: "6000" }] } }, 400);
     await this.onCreate?.();
     const Id = String(this.nextId++);
@@ -165,6 +167,18 @@ const resolve = (g: string, req: Parameters<typeof reconciliationService.resolve
 
 /** The first connected drain, before any payout: switches income posting on at ON_AT. */
 const switchOn = () => drain(ON_AT);
+
+/**
+ * A create QuickBooks applied but never answered, on a payout held for finance as POST_FAILED, as
+ * one whose drain retry also failed would be. The drain itself leaves the payout for its next run.
+ */
+async function droppedForFinance(g: string) {
+  qbo.mode = "accept-then-drop";
+  await drain();
+  const row = await rowFor(g);
+  expect(row).toMatchObject({ status: "WAITING", qbCreateAttemptedAt: expect.any(Date), qbTransientFailures: 1 });
+  await db.payoutReconciliation.update({ where: { id: row.id }, data: { status: "OPEN", kind: "POST_FAILED", reason: "QBO create Deposit failed: socket hang up" } });
+}
 
 beforeEach(async () => {
   await clearAll();
@@ -393,8 +407,7 @@ describeDb("postPayout — claim, lookup and settle", () => {
 
   it("a retry on an attempted payout finds its own deposit by key even after finance re-dated it", async () => {
     const p = payout(2, "2026-06-28", 500);
-    qbo.mode = "accept-then-drop";
-    await drain();
+    await droppedForFinance(p);
     expect(await rowFor(p)).toMatchObject({ kind: "POST_FAILED" });
     const own = qbo.deposits.at(-1);
     if (!own) throw new Error("no deposit");
@@ -407,8 +420,7 @@ describeDb("postPayout — claim, lookup and settle", () => {
 
   it("an own deposit another payout holds goes to finance with a note; nothing is created", async () => {
     const p = payout(2, "2026-06-28", 500);
-    qbo.mode = "accept-then-drop";
-    await drain();
+    await droppedForFinance(p);
     const own = qbo.deposits.at(-1)?.Id;
     const other = await db.payoutReconciliation.create({
       data: { orgId: ORG_A, payoutGid: gid(3), payoutDate: "2026-06-20", payoutNetCents: 999, status: "RESOLVED", depositId: own },
@@ -519,8 +531,7 @@ describeDb("postPayout — claim, lookup and settle", () => {
 
   it("an own deposit that carries a second app key is never taken as the payout's own", async () => {
     const p = payout(2, "2026-06-28", 500);
-    qbo.mode = "accept-then-drop";
-    await drain();
+    await droppedForFinance(p);
     const own = qbo.deposits.at(-1);
     if (!own) throw new Error("no deposit");
     own.PrivateNote = `${own.PrivateNote} [checkin:${qbKey("income", gid(7))}]`;
@@ -582,8 +593,7 @@ describeDb("postPayout — claim, lookup and settle", () => {
 
   it("finance's dismiss on an attempted payout links the app's own deposit instead", async () => {
     const p = payout(2, "2026-06-28", 500);
-    qbo.mode = "accept-then-drop";
-    await drain();
+    await droppedForFinance(p);
     const own = qbo.deposits.at(-1);
     if (!own) throw new Error("no deposit");
     own.TxnDate = "2026-08-15";
@@ -774,8 +784,7 @@ describeDb("drainIncomeOutbox — every findOrCreate outcome", () => {
 
   it("found by key (finance retry): a create QuickBooks accepted is recorded as the app's own", async () => {
     const p = payout(2, "2026-06-28", 500);
-    qbo.mode = "accept-then-drop";
-    await drain();
+    await droppedForFinance(p);
     qbo.mode = "ok";
 
     const row = await rowFor(p);
@@ -950,8 +959,8 @@ describeDb("drainIncomeOutbox — replay after a crash", () => {
   it("QuickBooks accepted but the answer was lost: the next run finds it by key and posts nothing", async () => {
     const p = payout(2, "2026-06-28", 500);
     qbo.mode = "accept-then-drop";
-    await drain();
-    expect(await rowFor(p)).toMatchObject({ status: "OPEN", kind: "POST_FAILED" });
+    expect(await drain()).toMatchObject({ post: { waiting: 1, failed: 0 } });
+    expect(await rowFor(p)).toMatchObject({ status: "WAITING", kind: null, qbTransientFailures: 1, postClaimedAt: null });
 
     qbo.mode = "ok";
     await drain();
@@ -994,8 +1003,7 @@ describeDb("postPayout — a deposit finance voided", () => {
   /** An attempted payout whose create landed but never settled: QuickBooks holds its keyed deposit. */
   const landed = async () => {
     const g = payout(2, "2026-06-28", 500);
-    qbo.mode = "accept-then-drop";
-    await drain();
+    await droppedForFinance(g);
     expect(await rowFor(g)).toMatchObject({ kind: "POST_FAILED" });
     qbo.mode = "ok";
     const first = qbo.deposits.at(-1);
@@ -2113,5 +2121,45 @@ describeDb("drainIncomeOutbox — a post that throws", () => {
     expect(await rowFor(q)).toMatchObject({ status: "POSTED" });
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({ detail: `payout reconciliation ${(await rowFor(p)).id}` });
+  });
+});
+
+describeDb("drainIncomeOutbox — one retry for a transient failure", () => {
+  beforeEach(switchOn);
+
+  it("an outage leaves the payout waiting for the next run, which posts it; finance never sees it", async () => {
+    const p = payout(2, "2026-06-28", 500);
+    qbo.mode = "down";
+    expect(await drain()).toMatchObject({ post: { waiting: 1, failed: 0 } });
+    expect(await rowFor(p)).toMatchObject({ status: "WAITING", kind: null, reason: null, qbTransientFailures: 1, postClaimedAt: null });
+
+    qbo.mode = "ok";
+    expect(await drain()).toMatchObject({ post: { posted: 1 } });
+    expect(await rowFor(p)).toMatchObject({ status: "POSTED", qbTransientFailures: 0 });
+    expect(await db.incomeAuditLog.count({ where: { action: "reconciliation.post_failed" } })).toBe(0);
+  });
+
+  it("a second outage on the retry opens POST_FAILED for finance", async () => {
+    const p = payout(2, "2026-06-28", 500);
+    qbo.mode = "down";
+    await drain();
+    expect(await drain()).toMatchObject({ post: { failed: 1 } });
+    expect(await rowFor(p)).toMatchObject({ status: "OPEN", kind: "POST_FAILED", reason: "QuickBooks refused: code 3100 (request tid)" });
+  });
+
+  it("a refusal opens POST_FAILED on the first run, with no retry", async () => {
+    const p = payout(2, "2026-06-28", 500);
+    qbo.mode = "reject";
+    expect(await drain()).toMatchObject({ post: { failed: 1, waiting: 0 } });
+    expect(await rowFor(p)).toMatchObject({ status: "OPEN", kind: "POST_FAILED", qbTransientFailures: 0 });
+  });
+
+  it("finance's retry gets no automatic one: an outage answers POST_FAILED at once", async () => {
+    const p = payout(2, "2026-06-28", 500);
+    qbo.mode = "reject";
+    await drain();
+    qbo.mode = "down";
+    await resolve(p, { action: "retry" });
+    expect(await rowFor(p)).toMatchObject({ status: "OPEN", kind: "POST_FAILED", reason: "QuickBooks refused: code 3100 (request tid)", qbTransientFailures: 0 });
   });
 });

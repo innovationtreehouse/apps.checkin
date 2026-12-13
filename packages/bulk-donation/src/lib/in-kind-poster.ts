@@ -14,6 +14,7 @@ import {
   qbGate,
   qbKey,
   readCloseDate,
+  retryNextRun,
   runDrain,
   shiftDate,
   type BooksMapRole,
@@ -105,6 +106,8 @@ export interface Settlement {
   noCall?: boolean;
   /** QuickBooks throttled the post: settle only releases the claim, back to the state before it. */
   throttled?: true;
+  /** A transient failure with a retry left: settle released the claim, back to the state before it, for the next run. */
+  retrying?: true;
 }
 
 /** Everything one run reads once. */
@@ -354,7 +357,8 @@ async function call(run: Run, gift: GiftToBook, txnDate: string, gate: { closedT
 
 /**
  * Saves the outcome only while the claim is still this post's, and returns what it saved; a lost claim after a create the gift does not hold leaves finance a note.
- * A throttled post puts the gift back in `prior`, its state before the claim, with nothing else changed.
+ * A throttled post puts the gift back in `prior`, its state before the claim, with nothing else changed;
+ * so does a drain's timeout, network error or 5xx with a retry left, counting it, and the next run posts the gift again.
  */
 async function settle(run: Run, gift: GiftToBook, claimedAt: Date, s: Settlement, prior: string): Promise<Settlement | null> {
   return db.$transaction(async (tx) => {
@@ -370,6 +374,11 @@ async function settle(run: Run, gift: GiftToBook, claimedAt: Date, s: Settlement
     if (s.throttled) {
       await tx.inKindPosting.update({ where: { id: posting.id }, data: { matchState: prior, claimedAt: null } });
       return s;
+    }
+    if (s.failure && !run.book && !run.retry && retryNextRun(s.failure, posting.qbTransientFailures)) {
+      console.warn(`[bulk-donation] in-kind post for ${giftDetail(gift.source, gift.id)} failed transiently; the next run retries it`);
+      await tx.inKindPosting.update({ where: { id: posting.id }, data: { matchState: prior, claimedAt: null, qbTransientFailures: posting.qbTransientFailures + 1 } });
+      return { state: prior, note: null, entries: [], retrying: true };
     }
     await writeSettlement(tx, run.orgId, gift, posting, s, run.actor, { from: QB_MATCH_STATE.POSTING });
     return s;
@@ -396,7 +405,7 @@ export async function writeSettlement(
   }
   const stuck = s.failure
     ? { qbFirstFailedAt: posting.qbFirstFailedAt ?? new Date(), qbLastError: s.note, qbFaultText: s.faultText?.reveal() ?? null }
-    : s.state === QB_MATCH_STATE.POST_FAILED ? {} : { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null };
+    : s.state === QB_MATCH_STATE.POST_FAILED ? {} : { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 };
   await tx.inKindPosting.update({
     where: { id: posting.id },
     data: { matchState: s.state, claimedAt: null, qbNote: s.note, bookedTotalCents: s.booked?.totalCents ?? null, bookedTxnDate: s.booked?.txnDate ?? null, ...stuck },
@@ -450,6 +459,7 @@ async function callAndSettle(run: Run, claimed: Claimed, now: Date): Promise<Set
 
 function outcomeOf(saved: Settlement): InKindPostOutcome {
   if (saved.throttled) return "throttled";
+  if (saved.retrying) return "waiting";
   if (saved.noCall) return "held";
   if (saved.failure) return "failed";
   switch (saved.state) {

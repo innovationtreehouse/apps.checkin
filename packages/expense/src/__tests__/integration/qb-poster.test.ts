@@ -482,11 +482,12 @@ describeDb("QB-2 posting — a failed post is stuck until a retry", () => {
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "NEEDS_FINANCE", qbFirstFailedAt, qbLastError: "QBO create Purchase failed: socket hang up" });
   });
 
-  it("a drain goes on past failures: every due expense is tried once and the stuck ones are left", async () => {
+  it("a drain goes on past failures: every due expense is tried once a run and stuck after its retry fails too", async () => {
     await handMatched("2026-08-01");
     const ids = [await outboxed("2026-09-10"), await outboxed("2026-09-11"), await outboxed("2026-09-12"), await outboxed("2026-09-13")].map((o) => o.id);
     qbo.mode = "down";
 
+    expect(await drainExpenseOutbox()).toMatchObject({ waiting: 4, failed: 0, posted: 0 });
     expect(await drainExpenseOutbox()).toMatchObject({ failed: 4, posted: 0 });
     for (const id of ids) expect(await expenseRow(id)).toMatchObject({ qbMatchState: "NEEDS_FINANCE", qbFirstFailedAt: expect.any(Date) });
 
@@ -1976,5 +1977,66 @@ describeDb("QB-2 posting — a QuickBooks throttle", () => {
 
     await expect(retryStuckItem({ id, step: "QuickBooks posting" }, RETRIER)).rejects.toMatchObject({ status: 503, message: expect.stringContaining("slow down") });
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "POST_FAILED", qbFirstFailedAt, qbClaimedAt: null });
+  });
+});
+
+describeDb("QB-2 posting — one retry for a transient failure", () => {
+  const neededFinance = (id: string) => db.expenseAuditLog.count({ where: { expenseId: id, action: "qb_needs_finance" } });
+
+  it("a drain's outage leaves the expense for the next run, which posts it; finance never sees it", async () => {
+    await handMatched("2026-08-01");
+    const { id } = await outboxed("2026-09-10");
+    qbo.mode = "down";
+
+    expect(await drainExpenseOutbox()).toMatchObject({ waiting: 1, failed: 0 });
+    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "UNMATCHED", qbClaimedAt: null, qbTransientFailures: 1, qbFirstFailedAt: null, qbLastError: null });
+    expect((await expenseReasons(principal(500, { isFinance: true }), id)).map((r) => r.code)).not.toContain("QB_POST_FAILED");
+
+    qbo.mode = "ok";
+    expect(await drainExpenseOutbox()).toMatchObject({ posted: 1 });
+    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "CREATED", qbTransientFailures: 0 });
+    expect(await neededFinance(id)).toBe(0);
+  });
+
+  it("a second outage on the retry sends the expense to finance", async () => {
+    await handMatched("2026-08-01");
+    const { id } = await outboxed("2026-09-10");
+    qbo.mode = "down";
+
+    expect(await drainExpenseOutbox()).toMatchObject({ waiting: 1 });
+    expect(await drainExpenseOutbox()).toMatchObject({ failed: 1 });
+    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "NEEDS_FINANCE", qbFirstFailedAt: expect.any(Date), qbLastError: "QuickBooks refused: code 3100 (request tid)" });
+    expect(await neededFinance(id)).toBe(1);
+  });
+
+  it("a refusal goes to finance on the first run, with no retry", async () => {
+    const { id } = await outboxed("2026-09-10");
+    await db.expenseLineItem.updateMany({ where: { expenseId: id }, data: { resolvedQbAccount: UNKNOWN_ACCOUNT } });
+
+    expect(await drainExpenseOutbox()).toMatchObject({ failed: 1, waiting: 0 });
+    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "NEEDS_FINANCE", qbTransientFailures: 0 });
+  });
+
+  it("a create QuickBooks applied but never answered is found by key on the retry, never booked twice", async () => {
+    const { id } = await outboxed("2026-09-10");
+    qbo.mode = "accept-then-drop";
+
+    expect(await drainExpenseOutbox()).toMatchObject({ waiting: 1 });
+    expect(qbo.purchases).toHaveLength(1);
+    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "UNMATCHED", qbCreateAttemptedAt: expect.any(Date), qbTransientFailures: 1 });
+
+    qbo.mode = "ok";
+    expect(await drainExpenseOutbox()).toMatchObject({ posted: 1 });
+    expect(qbo.posts).toHaveLength(1);
+    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "CREATED", qbTxnId: qbo.purchases[0].Id });
+  });
+
+  it("finance's retry gets no automatic one: an outage answers at once", async () => {
+    await handMatched("2026-08-01");
+    const { id } = await outboxed("2026-09-10");
+    qbo.mode = "down";
+    expect(await postExpenseToQb(ORG, id)).toBe("failed");
+    expect(await retryQbPost(ORG, id, RETRIER)).toBe("failed");
+    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "NEEDS_FINANCE", qbTransientFailures: 0 });
   });
 });

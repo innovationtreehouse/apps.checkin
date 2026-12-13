@@ -254,6 +254,8 @@ async function zeroLineManualGift(values = [3000, 0]): Promise<number> {
 const lineIds = async (id: number) => (await db.inKindDonationLine.findMany({ where: { donationId: id }, orderBy: { lineNumber: "asc" } })).map((l) => l.id);
 const posting = (id: number) => db.inKindPosting.findUniqueOrThrow({ where: { orgId_source_giftId: { orgId, source: "receipt", giftId: id } } });
 const bookings = (id: number) => db.inKindBooking.findMany({ where: { orgId, giftId: id }, orderBy: { side: "asc" } });
+/** A receipt gift whose one automatic retry is spent, so the drain's next transient failure leaves it stuck for finance. */
+const retrySpent = (id: number) => db.inKindPosting.create({ data: { orgId, source: "receipt", giftId: id, matchState: "POST_FAILED", qbTransientFailures: 1 } });
 /** Switches the lane on with no gift waiting, so gifts recorded afterwards book on their own. */
 const switchOn = async () => expect(await runInKindQbPosting(orgId, new Date(Date.now() - 60_000))).toMatchObject({ posted: 0 });
 
@@ -504,20 +506,23 @@ describeDb("in-kind drain", () => {
     await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 1 });
   });
 
-  it("a create that landed but went unanswered is found by its key on retry, never booked twice", async () => {
+  it("a create that landed but went unanswered is found by its key on the next run's retry, never booked twice", async () => {
     await switchOn();
     const id = await acceptedGift();
     qbo.dropAfterCreate = true;
-    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ failed: 1 });
-    expect(await posting(id)).toMatchObject({ matchState: "NEEDS_FINANCE", qbCreateAttemptedAt: expect.any(Date), qbFirstFailedAt: expect.any(Date) });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ waiting: 1, failed: 0 });
+    expect(await posting(id)).toMatchObject({ matchState: "POST_FAILED", qbCreateAttemptedAt: expect.any(Date), qbFirstFailedAt: null, qbTransientFailures: 1 });
+    expect(await stuckItems()).toEqual([]);
 
     await expect(inKindAcceptService.decide("receipt", id, { ...ACCEPT, bucketId: 2 }, { actorUserId: FINANCE, actorUsername: "finance" })).rejects.toMatchObject({ status: 409 });
 
     qbo.dropAfterCreate = false;
-    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 0 });
-    await retryStuckItem({ id: `receipt ${id}`, step: "QuickBooks posting" });
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 1 });
     expect(qbo.posts).toHaveLength(1);
     expect(await bookings(id)).toMatchObject([{ side: "journal", qbTxnId: "9000" }]);
+    expect(await posting(id)).toMatchObject({ matchState: "CREATED", qbTransientFailures: 0 });
+    expect(failures).toEqual([]);
   });
 
   it("a settle that throws after the create leaves the gift stuck with its error, the run carries on, and a retry links the entry without a second create", async () => {
@@ -582,11 +587,13 @@ describeDb("in-kind drain", () => {
   });
 
   describe("any failed post leaves the gift stuck, whatever its kind", () => {
-    it("QuickBooks down: every gift the run reaches is stuck, and Retry clears each", async () => {
+    it("QuickBooks down on two runs: every gift the runs reach is stuck, and Retry clears each", async () => {
       await switchOn();
       const gifts = [await acceptedGift(), await acceptedGift(), await acceptedGift(), await acceptedGift({ totalCents: 4400 })];
       qbo.outage = true;
+      vi.spyOn(console, "warn").mockImplementation(() => {});
 
+      await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ waiting: 4, failed: 0 });
       await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ failed: 4 });
       for (const id of gifts) expect(await posting(id)).toMatchObject({ matchState: "NEEDS_FINANCE", qbFirstFailedAt: expect.any(Date) });
 
@@ -603,6 +610,8 @@ describeDb("in-kind drain", () => {
       qbo.createAnswer = () => ({ status: 500 });
       vi.spyOn(console, "warn").mockImplementation(() => {});
 
+      await runInKindQbPosting(orgId);
+      expect(failures).toEqual([]);
       await runInKindQbPosting(orgId);
 
       expect(failures).toEqual([expect.objectContaining({ lane: "in-kind-posting", kind: "system", detail: `receipt gift ${id}` })]);
@@ -648,6 +657,7 @@ describeDb("in-kind drain", () => {
     it("a failed read for the gift's own earlier entry keeps it stuck; nothing is created until a retry finds the entry", async () => {
       await switchOn();
       const id = await acceptedGift();
+      await retrySpent(id);
       qbo.dropAfterCreate = true;
       await runInKindQbPosting(orgId);
       const { qbFirstFailedAt } = await posting(id);
@@ -740,6 +750,7 @@ describeDb("in-kind drain — a journal entry finance voided", () => {
   const landed = async () => {
     await switchOn();
     const id = await acceptedGift();
+    await retrySpent(id);
     qbo.dropAfterCreate = true;
     await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ failed: 1 });
     qbo.dropAfterCreate = false;
@@ -926,6 +937,7 @@ describeDb("finance's QuickBooks actions on an in-kind gift", () => {
     async function failedGiftAndRetry() {
       await switchOn();
       const id = await acceptedGift();
+      await retrySpent(id);
       qbo.refuseCreate = true;
       await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ failed: 1 });
       qbo.refuseCreate = false;
@@ -998,6 +1010,7 @@ describeDb("finance's QuickBooks actions on an in-kind gift", () => {
   it("skip and match look first for the app's own entry and link it instead", async () => {
     await switchOn();
     const id = await acceptedGift();
+    await retrySpent(id);
     qbo.dropAfterCreate = true;
     await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ failed: 1 });
     qbo.dropAfterCreate = false;
@@ -1412,6 +1425,7 @@ describeDb("in-kind drain — a QuickBooks throttle", () => {
   it("a throttled read for the gift's own earlier entry leaves it as it was, not stuck", async () => {
     await switchOn();
     const id = await acceptedGift();
+    await retrySpent(id);
     qbo.dropAfterCreate = true;
     await runInKindQbPosting(orgId);
     qbo.dropAfterCreate = false;
@@ -1420,5 +1434,54 @@ describeDb("in-kind drain — a QuickBooks throttle", () => {
 
     await expect(retryStuckItem({ id: `receipt ${id}`, step: "QuickBooks posting" })).rejects.toMatchObject({ status: 503 });
     expect(await posting(id)).toMatchObject({ matchState: before.matchState, qbFirstFailedAt: before.qbFirstFailedAt, claimedAt: null });
+  });
+});
+
+describeDb("in-kind drain — one retry for a transient failure", () => {
+  beforeEach(() => void vi.spyOn(console, "warn").mockImplementation(() => {}));
+
+  it("a 5xx leaves the gift for the next run, which books it; finance never sees it", async () => {
+    await switchOn();
+    const id = await acceptedGift();
+    qbo.createAnswer = (n) => (n === 0 ? { status: 503 } : null);
+
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ waiting: 1, failed: 0 });
+    expect(await posting(id)).toMatchObject({ matchState: "POST_FAILED", claimedAt: null, qbFirstFailedAt: null, qbLastError: null, qbTransientFailures: 1 });
+    expect(await stuckItems()).toEqual([]);
+
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 1 });
+    expect(await posting(id)).toMatchObject({ matchState: "CREATED", qbTransientFailures: 0 });
+    expect(failures).toEqual([]);
+  });
+
+  it("a second 5xx on the retry leaves the gift stuck for finance", async () => {
+    await switchOn();
+    const id = await acceptedGift();
+    qbo.createAnswer = () => ({ status: 503 });
+
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ waiting: 1 });
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ failed: 1 });
+    expect(await posting(id)).toMatchObject({ matchState: "NEEDS_FINANCE", qbFirstFailedAt: expect.any(Date) });
+    expect(failures).toEqual([expect.objectContaining({ lane: "in-kind-posting", kind: "system" })]);
+  });
+
+  it("a refusal is stuck on the first run, with no retry", async () => {
+    await switchOn();
+    const id = await acceptedGift();
+    qbo.createAnswer = () => ({ status: 400, codes: ["6000"] });
+
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ failed: 1, waiting: 0 });
+    expect(await posting(id)).toMatchObject({ matchState: "NEEDS_FINANCE", qbTransientFailures: 0 });
+  });
+
+  it("finance's book gets no automatic retry: a 5xx answers at once", async () => {
+    await switchOn();
+    const id = await acceptedGift();
+    qbo.createAnswer = () => ({ status: 400, codes: ["6000"] });
+    await runInKindQbPosting(orgId);
+    qbo.createAnswer = () => ({ status: 503 });
+
+    await expect(resolve(id, { action: "book" })).rejects.toMatchObject({ status: 503 });
+    expect(await posting(id)).toMatchObject({ matchState: "NEEDS_FINANCE", qbTransientFailures: 0 });
   });
 });
