@@ -2,10 +2,13 @@
 import { beforeEach, expect, it } from "vitest";
 import { CompletedReceiptSchema, ResolvedInventoryDeltaSchema } from "@checkin/receipt-types";
 import { db } from "../../db";
-import { executePushAndSettle } from "../../lib/apply-receipt";
+import type { CatalogReader } from "../../contract";
+import { executePushAndSettle, sweepStuckApplying } from "../../lib/apply-receipt";
+import { lineItemService } from "../../services/lineItemService";
+import { ingestReceipt } from "../../services/receiptIntakeService";
 import { receiptService } from "../../services/receiptService";
 import { describeDb } from "../helpers/db";
-import { clearAll, configure, makeLineStatus, makeReceipt, recordingSinks } from "../helpers/setup";
+import { buildReceiptPayload, clearAll, configure, makeLineStatus, makeReceipt, recordingSinks } from "../helpers/setup";
 
 let sinks: ReturnType<typeof recordingSinks>;
 
@@ -134,5 +137,55 @@ describeDb("failure, retry, inert adapters", () => {
   it("a corrupt stored receipt settles apply_failed", async () => {
     const r = await db.receivedReceipt.create({ data: { orgId: "00000000-0000-0000-0000-000000000001", receiptId: "corrupt", state: "applying", receiptJson: "{" } });
     expect((await executePushAndSettle(r.id, r, 1))?.state).toBe("apply_failed");
+  });
+});
+
+/** A catalog whose reference maps the first lookup to GTIN 0000000000017 at the given factor; other lookups stay unmatched. */
+function catalogAt(reference: { conversionFactor: number; conversionVersion: number }): CatalogReader {
+  return {
+    lookupItems: async (_retailer, lookups) =>
+      lookups.slice(0, 1).map((l) => ({ index: l.index, gtin13: "0000000000017", itemReferenceId: 1, ...reference })),
+    checkReferences: async () => {
+      throw new Error("unused");
+    },
+    getActiveItem: async () => null,
+    getOrgProvisionalItem: async () => null,
+    searchOrgProvisionalItems: async () => [],
+  };
+}
+
+describeDb("a line keeps the factor it was mapped at", () => {
+  it("pushes the mapped factor when the reference's factor changes before the receipt is applied", async () => {
+    configure({ ...sinks, catalogReader: catalogAt({ conversionFactor: 2, conversionVersion: 1 }) });
+    const { id } = await ingestReceipt(buildReceiptPayload({ lineCount: 2 }));
+    expect((await db.receivedReceipt.findUniqueOrThrow({ where: { id } })).state).toBe("pending_review");
+
+    configure({ ...sinks, catalogReader: catalogAt({ conversionFactor: 3, conversionVersion: 2 }) });
+    const undecided = await db.receivedReceiptLineStatus.findFirstOrThrow({ where: { receivedReceiptId: id, recognitionStatus: "unrecognized" } });
+    await lineItemService.markNonInventory(id, undecided.id);
+
+    expect((await db.receivedReceipt.findUniqueOrThrow({ where: { id } })).state).toBe("resolved");
+    expect(sinks.calls.inventory).toHaveLength(1);
+    expect(sinks.calls.inventory[0].lineItems).toEqual([
+      expect.objectContaining({ gtin13: "0000000000017", conversionFactor: 2, conversionVersion: 1 }),
+    ]);
+  });
+
+  it("does not push or re-scale a receipt applied before a factor change; a line mapped after it pushes the new factor", async () => {
+    configure({ ...sinks, catalogReader: catalogAt({ conversionFactor: 2, conversionVersion: 1 }) });
+    const before = await ingestReceipt(buildReceiptPayload());
+    expect(before.state).toBe("resolved");
+    const appliedAt = (await db.receivedReceipt.findUniqueOrThrow({ where: { id: before.id } })).inventoryAppliedAt;
+
+    configure({ ...sinks, catalogReader: catalogAt({ conversionFactor: 3, conversionVersion: 2 }) });
+    const after = await ingestReceipt(buildReceiptPayload());
+    expect(after.state).toBe("resolved");
+    await sweepStuckApplying();
+    await expect(receiptService.apply(before.id)).rejects.toMatchObject({ status: 409 });
+
+    expect(sinks.calls.inventory.map((d) => d.lineItems.map((li) => li.conversionFactor))).toEqual([[2], [3]]);
+    const earlier = await db.receivedReceipt.findUniqueOrThrow({ where: { id: before.id }, include: { lineStatuses: true } });
+    expect(earlier.inventoryAppliedAt).toEqual(appliedAt);
+    expect(earlier.lineStatuses).toEqual([expect.objectContaining({ conversionFactor: 2, conversionVersion: 1 })]);
   });
 });
