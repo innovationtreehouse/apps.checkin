@@ -53,7 +53,7 @@ describe("captured emails not yet processed on the mail page", () => {
   it("offers Process again only for an email inside retention, and marks the expired one", () => {
     page();
     expect(screen.getAllByRole("button", { name: "Process again" })).toHaveLength(1);
-    expect(screen.getByText("Expired, can't be replayed")).toBeTruthy();
+    expect(screen.getByText("Expired, can't be replayed. The original email is still in the org mailbox.")).toBeTruthy();
   });
 
   it("shows why an email's last processing failed, only on the email that failed", () => {
