@@ -17,6 +17,9 @@ const REFUSAL_TEXT: Record<MailRefusalReason, string> = {
   no_amount: "We found text in it but no amount, so we did not take it as a receipt",
 };
 
+/** Fixed text for a message whose stored copy expired with files never read; it asks nothing of the sender. */
+const UNPROCESSED_TEXT = "Some attachments in this email weren't processed; finance has been notified.";
+
 /** RFC 3834: marks our mail as automatic, so a well-behaved responder never answers it. */
 const AUTO_REPLY_HEADERS = { "Auto-Submitted": "auto-replied" };
 
@@ -50,7 +53,7 @@ export async function postMailReply(ack: MailAcknowledgement, mailboxAddress: st
   if (mailboxAddress && ack.to.toLowerCase() === mailboxAddress.toLowerCase()) return;
   const headers = mailboxAddress ? { ...AUTO_REPLY_HEADERS, "Message-ID": noticeMessageId(ack.noticeId, mailboxAddress) } : AUTO_REPLY_HEADERS;
   const when = day(ack.receivedAt);
-  const appendix = [receiptsText(ack), refusedText(ack)].filter(Boolean).join("\n\n") || undefined;
+  const appendix = [receiptsText(ack), refusedText(ack), ack.unprocessed ? UNPROCESSED_TEXT : undefined].filter(Boolean).join("\n\n") || undefined;
   const common = { to: ack.to, headers, appendix, idempotencyKey, about: `for the email received ${when}` };
   if (ack.receiptIds.length === 0) return postKeyed({ ...common, key: "receipt.mailRefused", ctx: { when } });
   if (!ack.mine) {

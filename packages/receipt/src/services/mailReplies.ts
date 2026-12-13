@@ -42,15 +42,17 @@ type Send = { stamp: Prisma.ReceiptMailReplyUpdateInput; ack: MailAcknowledgemen
 
 /**
  * The copies still owed on a settled message's row. A verified sender gets one copy naming the
- * receipts and every refused file; refusals never go alone, and a copy with no receipt is keyed as
- * a refusal notice. Each other person credited with a receipt from the message gets one copy
+ * receipts, every refused file, and whether the message's copy expired with files never read;
+ * neither goes alone, and a copy with no receipt is keyed as a refusal notice. Each other person credited with a receipt from the message gets one copy
  * listing theirs, even when the sender failed DMARC, so a forged From credited to the person it
  * names still reaches them. A sender who is credited gets only the sender's copy, naming their own.
  */
 async function owedSends(out: ReceiptReplies, id: number): Promise<Send[]> {
   const row = await db.receiptMailReply.findUniqueOrThrow({ where: { id } });
   const refused = row.refusalSentAt ? [] : (row.refusals as unknown as MailRefusal[]);
-  const base = { senderAddress: row.senderAddress, receivedAt: row.receivedAt, refused: [] };
+  const base = { senderAddress: row.senderAddress, receivedAt: row.receivedAt, refused: [], unprocessed: false };
+  // On a settled message, an unprocessed copy is one past retention.
+  const unprocessed = (await db.receiptMailMessage.count({ where: { orgId: row.orgId, gmailMessageId: row.gmailMessageId, processedAt: null } })) > 0;
   const noticeId = (copy: string) => `${row.gmailMessageId}.${copy}`;
   const toSender = row.replyToSender && !row.senderSentAt;
   const sends: Send[] = [];
@@ -58,10 +60,10 @@ async function owedSends(out: ReceiptReplies, id: number): Promise<Send[]> {
   const items = await db.receiptMailItem.findMany({ where: { gmailMessageId: row.gmailMessageId, receiptId: { not: null } }, orderBy: { id: "asc" }, select: { receiptId: true } });
   const receiptIds = items.flatMap((i) => (i.receiptId ? [i.receiptId] : []));
   if (receiptIds.length === 0) {
-    if (toSender && refused.length > 0) {
+    if (toSender && (refused.length > 0 || unprocessed)) {
       sends.push({
-        stamp: { senderSentAt: new Date(), refusalSentAt: new Date() },
-        ack: { ...base, receiptIds: [], refused, to: row.senderAddress, mine: false, creditedName: null, noticeId: noticeId("refusalSentAt") },
+        stamp: refused.length > 0 ? { senderSentAt: new Date(), refusalSentAt: new Date() } : { senderSentAt: new Date() },
+        ack: { ...base, receiptIds: [], refused, unprocessed, to: row.senderAddress, mine: false, creditedName: null, noticeId: noticeId("refusalSentAt") },
       });
     }
     return sends;
@@ -77,7 +79,7 @@ async function owedSends(out: ReceiptReplies, id: number): Promise<Send[]> {
   if (toSender) {
     sends.push({
       stamp: refused.length > 0 ? { senderSentAt: new Date(), refusalSentAt: new Date() } : { senderSentAt: new Date() },
-      ack: { ...base, receiptIds: self ? self.theirs : receiptIds, refused, to: row.senderAddress, mine: self !== undefined, creditedName: self?.contact?.name ?? null, noticeId: noticeId("senderSentAt") },
+      ack: { ...base, receiptIds: self ? self.theirs : receiptIds, refused, unprocessed, to: row.senderAddress, mine: self !== undefined, creditedName: self?.contact?.name ?? null, noticeId: noticeId("senderSentAt") },
     });
   }
   if (row.creditedSentAt) return sends;

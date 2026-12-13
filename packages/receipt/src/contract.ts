@@ -330,6 +330,8 @@ export interface MailAcknowledgement {
   receivedAt: Date;
   /** The message's refused files; only ever on the sender's copy. */
   refused: MailRefusal[];
+  /** True when the message's stored copy expired with files never read; only ever on the sender's copy. */
+  unprocessed: boolean;
   /** Unique to this notice; its Message-ID is built from it by `noticeMessageId`. */
   noticeId: string;
 }

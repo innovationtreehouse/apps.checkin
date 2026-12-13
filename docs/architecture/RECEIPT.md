@@ -354,7 +354,11 @@ shows a DMARC pass for that domain and a DKIM pass signed by exactly that domain
 **Replies.** No email about a mailed message goes out until the message is settled:
 none of its files is held or deferred, and its stored copy is processed. Then a sender
 whose DMARC passed, on mail a person wrote, gets one email naming the receipts and, for
-a resolved sender, every refused file; a refusal never goes alone. Each other person
+a resolved sender, every refused file; a refusal never goes alone. A message whose stored
+copy expires before a pass reads all its files is settled too, and the sender's email
+then adds one fixed line saying some attachments weren't processed and finance has been
+notified (the Problems list keeps the message), with no call to resend. A message never
+processed at all gets no reply: its sender was never read. Each other person
 credited with a receipt from the message gets one email listing theirs, whatever the
 sender's check said; a sender who is credited gets only the sender's email. A refusal
 can wait while finance decides a held file, at most until the 90-day auto-discard.

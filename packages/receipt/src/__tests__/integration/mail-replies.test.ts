@@ -9,6 +9,8 @@ import { replyKey, sendMailReplies } from "../../services/mailReplies";
 import { describeDb } from "../helpers/db";
 import { HistoryMailbox } from "../helpers/mailHistory";
 import { toRaw } from "../helpers/mime";
+import { DAY_MS } from "../../lib/limits";
+import { rawMailRetentionDays } from "../../runtime";
 import { actAs, ALICE, BOB, clearAll, configure, FINANCE, okOcr, TEST_ORG_ID } from "../helpers/setup";
 
 const GOOGLE_PASS = "mx.google.com; dkim=pass header.i=@example.org; spf=pass; dmarc=pass header.from=example.org";
@@ -77,6 +79,11 @@ beforeEach(async () => {
   setup();
 });
 
+/** Ages a message's stored copy past retention, as if no pass finished it in time. */
+async function expireCopy(gmailMessageId: string): Promise<void> {
+  await db.receiptMailMessage.updateMany({ where: { gmailMessageId }, data: { capturedAt: new Date(Date.now() - (rawMailRetentionDays() + 1) * DAY_MS) } });
+}
+
 async function fillToCeiling(): Promise<void> {
   await db.receiptMailItem.createMany({
     data: Array.from({ length: MAIL_HELD_CEILING }, (_, i) => ({
@@ -110,7 +117,7 @@ describeDb("mailed receipt acknowledgements", () => {
     await readMailbox();
     const [receipt] = await db.receipt.findMany();
     expect(sent).toEqual([
-      expect.objectContaining({ to: "alice@example.org", mine: true, creditedName: "Alice Adams", senderAddress: "alice@example.org", receiptIds: [receipt.id] }),
+      expect.objectContaining({ to: "alice@example.org", mine: true, creditedName: "Alice Adams", senderAddress: "alice@example.org", receiptIds: [receipt.id], unprocessed: false }),
     ]);
     expect(await db.receiptMailReply.count()).toBe(1);
   });
@@ -539,7 +546,38 @@ describeDb("mailed receipt acknowledgements", () => {
     expect(ofM1()).toEqual([expect.objectContaining({ to: "alice@example.org", receiptIds: [expect.any(String)], refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
   });
 
-  it("does not write the refusals of a message with a file put off, until a pass finishes it", async () => {
+  it("names the receipt and says attachments weren't processed when the copy expires with a file unread", async () => {
+    setup({ limits: { mailUploadsPerPersonPerDay: MAIL_CAP * 2 } });
+    for (let i = 0; i < MAIL_CAP - 1; i++) send(`a${i}`);
+    mailWith("m1", [pdf("first"), pdf("later")]);
+    await readMailbox();
+    const ofM1 = () => sent.filter((a) => a.noticeId.startsWith("m1."));
+    expect(ofM1()).toEqual([]);
+
+    await expireCopy("m1");
+    await sendMailReplies();
+    await sendMailReplies();
+    const { receiptId } = await db.receiptMailItem.findFirstOrThrow({ where: { gmailMessageId: "m1" } });
+    expect(ofM1()).toEqual([expect.objectContaining({ to: "alice@example.org", mine: true, receiptIds: [receiptId], refused: [], unprocessed: true })]);
+  });
+
+  it("tells a sender whose message expired with nothing read only that, and what was refused", async () => {
+    setup({ limits: { mailUploadsPerPersonPerDay: MAIL_CAP * 2 } });
+    for (let i = 0; i < MAIL_CAP; i++) send(`a${i}`);
+    mailWith("m1", [pdf("only"), { mimeType: "application/msword", filename: "r.doc", body: { attachmentId: "b", size: 100 } }]);
+    await readMailbox();
+    const ofM1 = () => sent.filter((a) => a.noticeId.startsWith("m1."));
+    expect(ofM1()).toEqual([]);
+
+    await expireCopy("m1");
+    await sendMailReplies();
+    await sendMailReplies();
+    expect(ofM1()).toEqual([
+      expect.objectContaining({ to: "alice@example.org", receiptIds: [], refused: [{ file: "r.doc", reason: "wrong_type" }], unprocessed: true, noticeId: "m1.refusalSentAt" }),
+    ]);
+  });
+
+  it("sends no refusal for a message with a file put off, until a pass finishes it", async () => {
     setup({ limits: { mailUploadsPerPersonPerDay: MAIL_CAP * 2 } });
     for (let i = 0; i < MAIL_CAP; i++) send(`a${i}`);
     mailWith("m1", [

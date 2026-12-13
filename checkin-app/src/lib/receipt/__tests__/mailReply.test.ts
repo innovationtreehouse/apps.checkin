@@ -26,6 +26,7 @@ const ack = (over: Partial<MailAcknowledgement> = {}): MailAcknowledgement => ({
     receiptIds: ['r-1'],
     receivedAt: new Date('2026-10-27T12:00:00Z'),
     refused: [],
+    unprocessed: false,
     noticeId: 'm1.senderSentAt',
     ...over,
 });
@@ -67,6 +68,13 @@ describe('refused files', () => {
 });
 
 describe('a message with no receipt', () => {
+    it('says some attachments were not processed, asking nothing, when only that is left to tell', async () => {
+        const html = await htmlFor({ receiptIds: [], mine: false, creditedName: null, unprocessed: true });
+        expect(html).toContain('Some attachments in this email weren');
+        expect(html).toContain('t processed; finance has been notified.');
+        expect(html).not.toContain('/receipts/upload');
+    });
+
     it('says no receipt was found and how to send one, naming no file', async () => {
         const html = await htmlFor({ receiptIds: [], mine: false, creditedName: null, refused: [{ file: 'your email', reason: 'no_receipt' }] });
         expect(html).toContain('We found no receipt file or receipt text in it.');
