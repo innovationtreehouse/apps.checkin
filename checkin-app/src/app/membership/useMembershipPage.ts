@@ -9,7 +9,7 @@ import { useUnsavedGuard } from "@/components/UnsavedChangesProvider";
 import { useSeedForm } from "@/hooks/useSeedForm";
 import { useLoad } from "@/lib/api";
 import {
-  buildIntakePayload, mapServerFields, useMembershipForm, validateIntake, type IntakePrefill,
+  buildIntakePayload, mapServerFields, useMembershipForm, validateIntake, type IntakePrefill, type IntakeSaveAnswer,
 } from "./membershipForm";
 
 // Payment holdoff (below): sessionStorage key for the awaiting-payment record
@@ -75,12 +75,6 @@ export const apiError = (data: { error?: string; detail?: string } | null | unde
   [data?.error, data?.detail].filter(Boolean).join(" — ") || fallback;
 
 const networkError = () => showError("Network error.");
-
-interface IntakeSaveAnswer {
-  rejections?: { message: string }[];
-  /** An emergency contact the save flagged because it matches a household member. */
-  warning?: { message: string; hasValidContact: boolean } | null;
-}
 
 /** A save's notes for the lead: the parts that didn't go through, then a flagged emergency contact. */
 const saveNotes = ({ rejections, warning }: IntakeSaveAnswer) =>
