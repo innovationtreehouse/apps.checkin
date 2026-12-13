@@ -24,6 +24,7 @@ import { liveMembershipYear } from "@/lib/membership/renewal";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { householdLeadsWhere } from "@/lib/household/leads";
 import { openPaymentProblems } from "@/lib/membership/notifications";
+import { unfinishedSends, type UnfinishedSends } from "@/lib/outreach/unfinished";
 
 /**
  * Aggregate "things to do" counts for the left-nav badges. Every count is scoped
@@ -125,6 +126,9 @@ export type TodoCounts = {
     // `conflicts` = overlapping-visit conflicts across the caller's led programs;
     // drives the red badge on the "Programs I Lead" nav item and the Conflicts subtab.
     lead?: { programs: LedProgram[]; conflicts?: number };
+    // Outreach senders (board, sysadmin, operations): queued items left in bulk email sends
+    // idle past UNFINISHED_IDLE_MS, and those sends' item totals. Absent when none is unfinished.
+    outreach?: UnfinishedSends;
     // Per-library pill counts from the providers in lib/navLibraryCounts.ts, keyed
     // by library then by count name. A library is absent when the viewer cannot see
     // it, its provider failed, or none is registered; the block is absent when empty.
@@ -171,6 +175,11 @@ export async function todoCounts(user: AuthenticatedUser): Promise<TodoCounts> {
         const { admin, configHealth } = await boardCounts(user);
         result.admin = admin;
         result.configHealth = configHealth;
+    }
+
+    if (user.isBoardMember || user.isSysadmin || user.isOperations) {
+        const outreach = await unfinishedSends();
+        if (outreach) result.outreach = outreach;
     }
 
     if (user.isFinance === true) result.finance = await financeCounts();
