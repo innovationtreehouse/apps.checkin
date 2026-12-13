@@ -6,7 +6,7 @@ import MailCatchUp from "../components/MailCatchUp";
 import ReceiptFile from "../components/ReceiptFile";
 import { api, BASE, errorMessage, send, useLoad } from "../components/api";
 import { releaseAll, releaseOne } from "../components/releaseAll";
-import { heldMailDiscardAt, heldMailDiscardLine, heldMailDueForDiscard, MAIL_WARNING_MS } from "../lib/mailWarnings";
+import { heldMailDiscardAt, heldMailDiscardLine, heldMailDueForDiscard } from "../lib/mailWarnings";
 
 interface MailItem {
   id: number;
@@ -268,11 +268,7 @@ function CapturedEmails({ emails, onDone }: { emails: CapturedEmail[]; onDone: (
             <Table.Tr key={e.id}>
               <Table.Td>{new Date(e.receivedAt).toLocaleString()}</Table.Td>
               <Table.Td>{new Date(e.capturedAt).toLocaleString()}</Table.Td>
-              <Table.Td>
-                <Text size="sm" c={!e.expired && new Date(e.expiresAt).getTime() < Date.now() + MAIL_WARNING_MS ? "red" : undefined}>
-                  {new Date(e.expiresAt).toLocaleDateString()}
-                </Text>
-              </Table.Td>
+              <Table.Td>{new Date(e.expiresAt).toLocaleDateString()}</Table.Td>
               <Table.Td>{e.processError && <Text size="sm" c="red">{e.processError}</Text>}</Table.Td>
               <Table.Td>
                 {e.expired ? (
