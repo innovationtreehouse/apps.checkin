@@ -10,7 +10,6 @@ import { RETENTION_FILE_DELETED } from "../lib/fileStorage";
 import { BODY_COPY_DISCARDED } from "../lib/receipt-flow";
 import { HELD_MAIL_DISCARD_AFTER_MS, MAIL_WARNING_MS } from "../lib/mailWarnings";
 import { CATCH_UP_CAP } from "./catchUp";
-import { closeUnreplyable } from "./mailReplies";
 import { auditItem } from "./mailQueueService";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -67,19 +66,18 @@ export async function countHeldMailDueForDiscard(now = new Date()): Promise<numb
 export async function discardUnclaimedHeldMail(now = new Date()): Promise<{ discarded: number; failed: number }> {
   const stale = await db.receiptMailItem.findMany({
     where: await heldBefore(new Date(now.getTime() - HELD_MAIL_DISCARD_AFTER_MS)),
-    select: { id: true, gmailMessageId: true },
+    select: { id: true },
     orderBy: { createdAt: "asc" },
     take: CATCH_UP_CAP,
   });
   let discarded = 0;
   let failed = 0;
-  for (const { id, gmailMessageId } of stale) {
+  for (const { id } of stale) {
     try {
       const fileKey = await db.$transaction(async (tx) => {
         const moved = await tx.receiptMailItem.updateManyAndReturn({ where: { id, status: "held" }, data: { status: "discarded" }, select: { fileKey: true } });
         if (moved.length === 0) return undefined;
         await auditItem(tx, null, id, "mail_discarded", AUTO_DISCARD_REASON);
-        await closeUnreplyable(tx, [gmailMessageId]);
         return moved[0].fileKey;
       });
       if (fileKey === undefined) continue;

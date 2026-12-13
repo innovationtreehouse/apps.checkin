@@ -351,6 +351,14 @@ shows a DMARC pass for that domain and a DKIM pass signed by exactly that domain
 | Anyone else | `held`, with a reason, until finance assigns or discards it |
 | Anyone else, file refused | `held` with no file, naming the file and why, until finance discards it |
 
+**Replies.** A sender whose DMARC passed, on mail a person wrote, gets one email per
+message once the message is settled: none of its files is held or deferred, and its
+stored copy is processed. It names the receipt, if one was made, and, for a resolved
+sender, every refused file. A refusal never goes alone, so it waits while finance
+decides a held file, at most until the 90-day auto-discard. The person a receipt is
+credited to, when not the sender, is emailed once the receipt exists. Each copy has one
+fixed outbox key, so handing it over again writes nothing.
+
 **Per-run budgets.** The volume is about 500 receipts a year, so one lease and one
 daily run cover mail.
 

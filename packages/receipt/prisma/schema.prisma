@@ -397,9 +397,10 @@ model ReceiptMailReply {
   // The files refused from this message, as [{ file, reason }]; written once, after a pass that finishes the message.
   /// @sensitivity:pii
   refusals       Json      @default("[]")
+  // Set when the sender's copy naming the refused files is handed to the email outbox.
   /// @sensitivity:internal
   refusalSentAt  DateTime? @map("refusal_sent_at")
-  // Set once every copy is handed to the email outbox, or the message can no longer become a receipt.
+  // Set once the message is settled and every copy is handed to the email outbox.
   /// @sensitivity:internal
   doneAt         DateTime? @map("done_at")
   // Read and written by nothing.
