@@ -42,7 +42,8 @@ import { reconcileReversals } from "./reversals";
  * match, or an order with no membership item raises a problem for the board rather
  * than activating. One policy check rides on top of the variant gate: a
  * non-volunteer family redeeming the board's volunteer discount code raises
- * DISCOUNT_UNAUTHORIZED instead of activating (see usesVolunteerCodeUnentitled).
+ * DISCOUNT_UNAUTHORIZED and still activates, as the webhook does (see
+ * usesVolunteerCodeUnentitled).
  *
  * The program side carries the parallel check, judged AT THE MONEY EVENT: a minted
  * `PRG{programId}-H{householdId}-XXXXXXXX` member-discount code redeemed on another

@@ -7,7 +7,7 @@ describe("settledByFrom: how a membership year was already settled", () => {
         expect(settledByFrom({ paidAt, shopifyOrderId: "1001", manualPaymentById: null }, false)).toBe("store");
     });
 
-    it("is a certified plan when the Board recorded the payment without a granted year", () => {
+    it("is an approved plan when a payment was recorded without a granted year", () => {
         expect(settledByFrom({ paidAt, shopifyOrderId: null, manualPaymentById: 7 }, false)).toBe("certified");
     });
 
@@ -29,7 +29,7 @@ describe("DUPLICATE_MEMBERSHIP_WORDING", () => {
     it("names how the year was settled and that a refund may be needed", () => {
         expect(DUPLICATE_MEMBERSHIP_WORDING).toEqual({
             store: "the household paid twice in the store for the same year: a refund may be needed",
-            certified: "the household paid after the Board certified a plan: a refund may be needed",
+            certified: "the household paid after its payment plan was approved: a refund may be needed",
             granted: "the household paid after the Board granted the year: a refund may be needed",
         });
     });
