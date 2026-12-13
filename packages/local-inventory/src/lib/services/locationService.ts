@@ -1,4 +1,5 @@
 import type { Db } from "../db/index";
+import type { Prisma } from "../../generated/prisma/client";
 import type { LocationRepository } from "../repositories/locationRepository";
 import { ServiceError } from "@checkin/component-kit";
 
@@ -76,91 +77,43 @@ export function createLocationService({
       if (!target) throw new ServiceError(404, "Target location not found");
       if (sourceId === targetId) throw new ServiceError(400, "targetLocationId must differ from source location");
 
-      // Fetch affected items before the update so we know what moved.
-      // backstockCleared: items where both locationId=targetId and backstockLocationId=sourceId
-      // — they end up with locationId=targetId and backstockLocationId=null (net: source→null).
-      const [primaryItems, backstockItems] = await Promise.all([
-        db.orgItem.findMany({
-          where: { orgId, locationId: sourceId },
-          select: { gtin13: true },
-        }),
-        db.orgItem.findMany({
-          where: { orgId, backstockLocationId: sourceId },
-          select: { gtin13: true, locationId: true },
-        }),
-      ]);
-      const backstockCleared = backstockItems.filter((i) => i.locationId === targetId);
-      const backstockMoved = backstockItems.filter((i) => i.locationId !== targetId);
-
       const now = new Date();
       await db.$transaction(async (tx) => {
-        await tx.orgItem.updateMany({
-          where: { orgId, locationId: sourceId },
-          data: { locationId: targetId },
-        });
-        await tx.orgItem.updateMany({
-          where: { orgId, backstockLocationId: sourceId },
-          data: { backstockLocationId: targetId },
-        });
-        // Clear backstock for items that now have the same location in both slots
-        await tx.orgItem.updateMany({
-          where: { orgId, locationId: targetId, backstockLocationId: targetId },
-          data: { backstockLocationId: null },
-        });
+        // Locking the rows first makes the log name exactly the rows this move changes.
+        const rows = await tx.$queryRaw<{ gtin13: string; location_id: number | null; backstock_location_id: number | null }[]>`
+          SELECT gtin13, location_id, backstock_location_id FROM org_items
+          WHERE org_id = ${orgId} AND (location_id = ${sourceId} OR backstock_location_id = ${sourceId})
+          ORDER BY id FOR UPDATE`;
 
-        // Log primary-location moves
-        for (const item of primaryItems) {
-          await tx.inventoryLog.create({
-            data: {
-              orgId,
-              userId,
-              username: username ?? null,
-              changedAt: now,
-              changeType: "manual",
-              gtin13: item.gtin13,
-              fieldChanged: "locationId",
-              valueBefore: String(sourceId),
-              valueAfter: String(targetId),
-              receiptId: null,
-            },
+        const moved: string[] = [];
+        const backstockMoved: string[] = [];
+        const backstockCleared: string[] = [];
+        const entries: Prisma.InventoryLogCreateManyInput[] = [];
+        const entry = (gtin13: string, fieldChanged: string, before: number | null, after: number | null, changeType: string) =>
+          entries.push({
+            orgId, userId, username: username ?? null, changedAt: now, changeType, gtin13, fieldChanged,
+            valueBefore: before === null ? null : String(before), valueAfter: after === null ? null : String(after), receiptId: null,
           });
+
+        for (const row of rows) {
+          const location = row.location_id === sourceId ? targetId : row.location_id;
+          const movedBackstock = row.backstock_location_id === sourceId ? targetId : row.backstock_location_id;
+          const backstock = movedBackstock === location ? null : movedBackstock;
+          if (location !== row.location_id) {
+            moved.push(row.gtin13);
+            entry(row.gtin13, "locationId", row.location_id, location, "manual");
+          }
+          if (backstock === row.backstock_location_id) continue;
+          // An item never keeps the same location as its backstock, so the move clears that backstock as a side effect.
+          if (backstock === null) backstockCleared.push(row.gtin13);
+          else backstockMoved.push(row.gtin13);
+          entry(row.gtin13, "backstockLocationId", row.backstock_location_id, backstock, backstock === null ? "side_effect" : "manual");
         }
 
-        // Log backstock-location moves (net: sourceId → targetId)
-        for (const item of backstockMoved) {
-          await tx.inventoryLog.create({
-            data: {
-              orgId,
-              userId,
-              username: username ?? null,
-              changedAt: now,
-              changeType: "manual",
-              gtin13: item.gtin13,
-              fieldChanged: "backstockLocationId",
-              valueBefore: String(sourceId),
-              valueAfter: String(targetId),
-              receiptId: null,
-            },
-          });
-        }
-
-        // Log backstock clears (net: sourceId → null because primary slot is now targetId)
-        for (const item of backstockCleared) {
-          await tx.inventoryLog.create({
-            data: {
-              orgId,
-              userId,
-              username: username ?? null,
-              changedAt: now,
-              changeType: "manual",
-              gtin13: item.gtin13,
-              fieldChanged: "backstockLocationId",
-              valueBefore: String(sourceId),
-              valueAfter: null,
-              receiptId: null,
-            },
-          });
-        }
+        await tx.orgItem.updateMany({ where: { orgId, gtin13: { in: moved } }, data: { locationId: targetId } });
+        await tx.orgItem.updateMany({ where: { orgId, gtin13: { in: backstockMoved } }, data: { backstockLocationId: targetId } });
+        await tx.orgItem.updateMany({ where: { orgId, gtin13: { in: backstockCleared } }, data: { backstockLocationId: null } });
+        await tx.inventoryLog.createMany({ data: entries });
 
         await tx.locationLog.create({
           data: {
