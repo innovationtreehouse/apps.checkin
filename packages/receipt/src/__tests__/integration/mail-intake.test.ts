@@ -11,6 +11,7 @@ import {
   MAIL_HELD_CAP,
   MAIL_HELD_CEILING,
   MAIL_TIME_BUDGET_MS,
+  MAIL_AGEING_ALERT_DAYS,
   MAIL_WINDOW_DAYS,
   INLINE_FLOOR_BYTES,
   MAIL_CATCH_UP_CAP,
@@ -714,7 +715,7 @@ describeDb("mail intake re-reads", () => {
 });
 
 describeDb("mail intake ageing alert", () => {
-  const old = (MAIL_WINDOW_DAYS - 1) * DAY_MS + 60_000;
+  const old = MAIL_AGEING_ALERT_DAYS * DAY_MS + 60_000;
   const raised = () =>
     configure({ ocr: okOcr(), mailbox: mail.reader, alerts: testAlerts(), people: { submitterByEmail: async () => ({ ...ALICE, raisedMailLimit: true }) } });
 
@@ -747,7 +748,7 @@ describeDb("mail intake ageing alert", () => {
     expect(agingAlerts).toMatchObject([{ messages: 2 }]);
   });
 
-  it("alerts for a newer unread message at its own last chance, not with the oldest unread", async () => {
+  it("alerts for a newer unread message once it is due, not with the oldest unread", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     send("m1", { ageMs: old + 1_000 });
     send("m2", { ageMs: old });
@@ -781,7 +782,7 @@ describeDb("mail intake ageing alert", () => {
     expect(agingAlerts[0].oldestReceivedAt).toBeInstanceOf(Date);
   });
 
-  /** Two stored rows past their last chance, whose messages Gmail still has but whose copies cannot be stored. */
+  /** Two stored rows due an alert, whose messages Gmail still has but whose copies cannot be stored. */
   async function storedAtRisk() {
     send("a", { ageMs: old });
     send("b", { ageMs: old });
@@ -864,6 +865,33 @@ describeDb("mail intake ageing alert", () => {
     mail.messages.delete("m1");
     configure({ ocr: okOcr(), mailbox: mail.reader, alerts: testAlerts(), rawMailRetentionDays: 90, people: { submitterByEmail: async () => ALICE } });
     expect(await readMailbox()).toMatchObject({ messages: 1, receipts: 1 });
+    expect(agingAlerts).toEqual([]);
+  });
+
+  /** A message of the given age whose copy cannot be stored, so the run leaves it at risk with its date. */
+  function uncapturable(days: number) {
+    send("m1", { ageMs: days * DAY_MS });
+    const store = fileStore();
+    const put = store.put;
+    vi.spyOn(store, "put").mockImplementation((key, bytes, sha) => (key.startsWith("mail-raw/") ? Promise.reject(new KindedError("system", "store down")) : put(key, bytes, sha)));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  }
+
+  it("alerts once for a message 21 days old, 10 days before the window drops it", async () => {
+    expect(MAIL_AGEING_ALERT_DAYS).toBe(20);
+    uncapturable(21);
+    expect(await readMailbox()).toMatchObject({ failed: 1 });
+    expect(agingAlerts).toMatchObject([{ messages: 1, oldestReceivedAt: expect.any(Date) }]);
+    expect(await db.receiptMailAtRisk.findFirstOrThrow()).toMatchObject({ alertedAt: expect.any(Date), receivedAt: expect.any(Date) });
+
+    await readMailbox();
+    expect(agingAlerts).toHaveLength(1);
+  });
+
+  it("stays quiet about a stored message 19 days old", async () => {
+    uncapturable(19);
+    expect(await readMailbox()).toMatchObject({ failed: 1 });
+    expect(await db.receiptMailAtRisk.findFirstOrThrow()).toMatchObject({ alertedAt: null, receivedAt: expect.any(Date) });
     expect(agingAlerts).toEqual([]);
   });
 

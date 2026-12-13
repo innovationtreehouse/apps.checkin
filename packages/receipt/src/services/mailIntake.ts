@@ -23,6 +23,8 @@ import { backlogGrowing, checkpointKey, isAfter, loadCheckpoint, moveCheckpoint,
 
 /** Days the windowed sweep lists, on a first run or an expired history; an at-risk message older than this is no longer retried. */
 export const MAIL_WINDOW_DAYS = 30;
+/** Days a stored at-risk message waits before the ageing alert: 10 days before the window drops it. */
+export const MAIL_AGEING_ALERT_DAYS = MAIL_WINDOW_DAYS - 10;
 /** New receipts per run, oldest mail first; the rest wait for the next run, inside the window. Held items do not count. */
 export const MAIL_CAP = 10;
 /** Files charged to held mail per run (see chargeHold); the rest wait for the next run. */
@@ -988,8 +990,8 @@ async function readLeased(
 
   await pass.retryDeferred();
 
-  // Mail received before this is out of the window by the next daily run.
-  const lastChance = started - (MAIL_WINDOW_DAYS - 1) * DAY_MS;
+  // Mail received before this leaves the window within 10 days, so finance is alerted.
+  const alertBefore = started - MAIL_AGEING_ALERT_DAYS * DAY_MS;
   // An alerted at-risk message received before this, or first stored before it when its age is unknown, is no longer retried.
   const windowStart = started - MAIL_WINDOW_DAYS * DAY_MS;
   // Only an alerted row is given up on: before the ageing alert re-dates it from its message, a stored date may be only the oldest unread message's.
@@ -1270,12 +1272,12 @@ async function readLeased(
   }
 
   /**
-   * One alert for stored messages not yet alerted, past lastChance or of unknown age; stamped only once it is sent.
+   * One alert for stored messages not yet alerted, past alertBefore or of unknown age; stamped only once it is sent.
    * Overlapping runs can each send it. One duplicate email is accepted: claiming rows before the send would lose the alert if the run died in between.
    */
   async function alertAtRisk(): Promise<void> {
     const due = await db.receiptMailAtRisk.findMany({
-      where: { orgId, alertedAt: null, OR: [{ receivedAt: null }, { receivedAt: { lt: new Date(lastChance) } }] },
+      where: { orgId, alertedAt: null, OR: [{ receivedAt: null }, { receivedAt: { lt: new Date(alertBefore) } }] },
       select: { id: true, gmailMessageId: true, receivedAt: true },
     });
     // A capped run stores only a lower bound, so each due row is re-dated from its own message, one at a time to spare Gmail; one that cannot be fetched keeps its stored date.
@@ -1294,7 +1296,7 @@ async function readLeased(
         .then(() => redated.add(row.id))
         .catch((err) => console.error(`[receipt] mail ageing re-date failed for row ${row.id}:`, err));
     }
-    const rows = dated.filter((r) => !r.receivedAt || r.receivedAt.getTime() < lastChance);
+    const rows = dated.filter((r) => !r.receivedAt || r.receivedAt.getTime() < alertBefore);
     if (rows.length === 0) return;
     const dates = rows.flatMap((r) => (r.receivedAt ? [r.receivedAt.getTime()] : []));
     try {
