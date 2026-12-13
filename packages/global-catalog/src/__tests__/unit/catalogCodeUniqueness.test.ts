@@ -4,8 +4,9 @@ import { initDb, prisma } from "../../db";
 import * as categories from "../../routes/categories";
 import * as subcategories from "../../routes/subcategories";
 import { resolveOrCreateCategory, resolveOrCreateSubcategory } from "../../services/categoryService";
+import type { CatalogRouteCtx } from "../../contract";
 
-const call = (method: string, body: object, id?: number) => ({
+const call = (method: string, body: object, id?: number): CatalogRouteCtx => ({
   req: new Request("http://test/catalog", { method, body: JSON.stringify(body) }),
   params: id === undefined ? {} : { id: String(id) },
 });
