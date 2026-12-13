@@ -216,7 +216,9 @@ describe('receipt runtime: mail intake bindings', () => {
 
     it('alerts finance naming the sender who reached the mailed-receipt cap', async () => {
         await boundConfig().alerts?.mailSenderCapReached({ orgId: 'org', senderAddress: 'pat@example.org', waiting: 50, cap: 50 });
-        const [list, key, values] = jest.mocked(postToList).mock.calls[0];
+        const calls = jest.mocked(postToList).mock.calls;
+        expect(calls).toHaveLength(1);
+        const [list, key, values] = calls[0];
         expect(list).toBe('finance');
         expect(key).toBe('finance.receiptMailSenderCap');
         expect(values).toMatchObject({ sender: 'pat@example.org', waiting: '50', cap: '50', actionLink: expect.stringContaining('/receipts/mail') });

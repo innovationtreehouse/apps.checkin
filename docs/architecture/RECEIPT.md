@@ -420,7 +420,9 @@ other senders' items. At the cap, the sender's next file is refused with reason
 address and count (`finance.receiptMailSenderCap`); an episode ends when a file from
 that sender is taken again. With a median of no mailed receipts a day, reaching the cap
 is the abuse signal. There is no sender block: finance can only follow up with the
-person.
+person. Receipts count per person, but deferred files and alert episodes count per
+address, so a person with a finance-approved mail alias has a separate deferred count
+and a separate alert for each address.
 
 **Held-ceiling pause.** At 500 held and deferred items, a file that would be stored
 (held, or deferred over a daily limit) is not stored and its message stays unprocessed,
