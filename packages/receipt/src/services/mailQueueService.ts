@@ -11,7 +11,6 @@ import { getOrgId, ports, rawMailRetentionDays, requireActor } from "../runtime"
 import { copyExpired, intakeDeferred, isRefusalNote, MAIL_CATCH_UP_BUDGET_MS, MAIL_CATCH_UP_CAP, mailRunState, processCapturedMessage, startMailRun, STORED_STATUSES, type CapturedOutcome, type DmarcVerdict } from "./mailIntake";
 import { intakeMailedReceipt, readInBackground } from "./receiptService";
 import { settleMailedBody } from "./ocrDrain";
-import { closeUnreplyable } from "./mailReplies";
 import { deleteStoredFiles, readStoredFile } from "../lib/fileStorage";
 import { DAY_MS } from "../lib/limits";
 import { MAIL_WARNING_MS } from "../lib/mailWarnings";
@@ -209,25 +208,22 @@ export const mailQueueService = {
       const done = await tx.receiptMailItem.updateMany({ where: { id, orgId, status: { in: STORED_STATUSES } }, data: { status: "discarded" } });
       if (done.count !== 1) throw new ServiceError(404, "Mail item not found");
       await auditItem(tx, actor, id, "mail_discarded", reason);
-      const { attachmentHash, gmailMessageId, fileKey, ...item } = await tx.receiptMailItem.findUniqueOrThrow({
+      const { attachmentHash, fileKey, ...item } = await tx.receiptMailItem.findUniqueOrThrow({
         where: { id },
-        select: { ...ITEM_FIELDS, attachmentHash: true, gmailMessageId: true, fileKey: true },
+        select: { ...ITEM_FIELDS, attachmentHash: true, fileKey: true },
       });
       if (ignoreFile && isRefusalNote({ attachmentHash })) throw new ServiceError(409, "This item keeps no file to ignore");
-      const messages = [gmailMessageId];
       const fileKeys = [fileKey];
       if (ignoreFile) {
         await addIgnored(tx, actor, attachmentHash, reason, "mail_item", String(id));
         const copies = await tx.receiptMailItem.updateManyAndReturn({
           where: { orgId, attachmentHash, status: { in: STORED_STATUSES } },
           data: { status: "discarded" },
-          select: { id: true, gmailMessageId: true, fileKey: true },
+          select: { id: true, fileKey: true },
         });
         fileKeys.push(...copies.map((c) => c.fileKey));
         for (const copy of copies) await auditItem(tx, actor, copy.id, "mail_discarded", reason);
-        messages.push(...copies.map((c) => c.gmailMessageId));
       }
-      await closeUnreplyable(tx, messages);
       return { item, fileKeys };
     });
     await deleteStoredFiles(fileKeys);

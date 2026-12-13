@@ -679,17 +679,20 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
     const reply = { orgId, gmailMessageId: msg.id, senderAddress: address ?? "", receivedAt: new Date(Number(msg.internalDate)), replyToSender: aligned && !isAutomated(msg.payload, address) };
     const oweReply = (tx: Prisma.TransactionClient | typeof db) => tx.receiptMailReply.createMany({ data: [reply], skipDuplicates: true });
     /**
-     * Written once. Reopens a row already finished, since its acknowledgement may have gone out on an
-     * earlier pass, but never one claimed and unfinished: that was tried outside the outbox.
+     * Adds this pass's refused files to the row until the sender's copy is handed over, so a message
+     * whose copy expires before a pass finishes it still names what was refused. Reopens a row
+     * finished with nothing sent, but never one claimed and unfinished: that was tried outside the outbox.
      */
     const oweRefusals = async () => {
       if (!sender || !reply.replyToSender || refused.length === 0) return;
-      const refusals = refused as unknown as Prisma.InputJsonValue;
       await oweReply(db);
-      await db.receiptMailReply.updateMany({
-        where: { gmailMessageId: msg.id, refusals: { equals: [] }, refusalSentAt: null, OR: [{ claimedAt: null }, { doneAt: { not: null } }] },
-        data: { refusals, doneAt: null, claimedAt: null },
-      });
+      const row = await db.receiptMailReply.findUniqueOrThrow({ where: { gmailMessageId: msg.id }, select: { refusals: true, senderSentAt: true, refusalSentAt: true, claimedAt: true, doneAt: true } });
+      if (row.senderSentAt || row.refusalSentAt || (row.claimedAt && !row.doneAt)) return;
+      const known = row.refusals as unknown as MailRefusal[];
+      const fresh = refused.filter((r, i) => !known.some(sameRefusal(r)) && refused.findIndex(sameRefusal(r)) === i);
+      if (fresh.length === 0) return;
+      const refusals = [...known, ...fresh] as unknown as Prisma.InputJsonValue;
+      await db.receiptMailReply.update({ where: { gmailMessageId: msg.id }, data: { refusals, doneAt: null, claimedAt: null } });
     };
     /**
      * Without a submitter to tell, the message's refused files go to finance as one held note that keeps no file, and so
@@ -747,7 +750,10 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
         refused.push({ file: file.name, reason: "too_large" });
         continue;
       }
-      if (!sender && !roomToHold(file.size)) continue;
+      if (!sender && !roomToHold(file.size)) {
+        putOff = true;
+        continue;
+      }
       const bytes = await file.read();
       if (!sender) chargeHold(file, bytes);
       const key = { gmailMessageId: msg.id, attachmentHash: createHash("sha256").update(bytes).digest("hex") };
@@ -822,8 +828,9 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
       }
     }
     await holdRefusals();
-    // A put-off file may be refused yet, so the one notice waits for the pass that finishes the message.
-    if (!putOff) await oweRefusals();
+    // A message with a file put off owes a reply too, so one whose copy expires before a pass finishes it is still answered.
+    if (putOff) await oweReply(db);
+    await oweRefusals();
   }
 
   /**

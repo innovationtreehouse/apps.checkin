@@ -325,11 +325,13 @@ export interface MailAcknowledgement {
   /** The credited person's name; null on a sender's copy when the receipt went to someone else. */
   creditedName: string | null;
   senderAddress: string;
-  /** Null on a notice that only reports refused files. */
-  receiptId: string | null;
+  /** The receipts this copy names, in ledger order; empty on a notice that only reports refused files. */
+  receiptIds: string[];
   receivedAt: Date;
   /** The message's refused files; only ever on the sender's copy. */
   refused: MailRefusal[];
+  /** True when the message's stored copy expired with files never read; only ever on the sender's copy. */
+  unprocessed: boolean;
   /** Unique to this notice; its Message-ID is built from it by `noticeMessageId`. */
   noticeId: string;
 }

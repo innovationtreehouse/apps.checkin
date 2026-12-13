@@ -134,6 +134,7 @@ export const classifications = {
         claimedAt: 'internal',
         senderSentAt: 'internal',
         creditedSentAt: 'internal',
+        creditedSentTo: 'internal',
         refusals: 'pii',
         refusalSentAt: 'internal',
         doneAt: 'internal',
