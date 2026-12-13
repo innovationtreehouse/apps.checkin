@@ -77,6 +77,16 @@ describe("inventory log, by part", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show every change" }));
     expect(router.replace).toHaveBeenCalledWith("/inventory/inventory-log", { scroll: false });
   });
+
+  it("marks a change the system made as a side effect apart from the user's own change", () => {
+    data["/inventory-log"] = [
+      { id: 6, changedAt: "2026-10-01T12:00:00Z", changeType: "manual", gtin13: "0000000000017", fieldChanged: "locationId", valueBefore: "1", valueAfter: "2", receiptId: null },
+      { id: 7, changedAt: "2026-10-01T12:00:00Z", changeType: "side_effect", gtin13: "0000000000017", fieldChanged: "backstockLocationId", valueBefore: "2", valueAfter: null, receiptId: null },
+    ];
+    renderWithProviders(<InventoryLogPage />);
+    expect(screen.getByText("manual")).toBeInTheDocument();
+    expect(screen.getByText("side effect")).toBeInTheDocument();
+  });
 });
 
 describe("inventory log, by receipt or donation", () => {

@@ -6,6 +6,7 @@
 import { expect, it } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../lib/db/index";
+import type { Prisma } from "../../generated/prisma/client";
 import { createLocationRepository } from "../../lib/repositories/locationRepository";
 import { createReceiveQueueRepository } from "../../lib/repositories/receiveQueueRepository";
 import { createInventoryRepository } from "../../lib/repositories/inventoryRepository";
@@ -110,6 +111,84 @@ describeDb("LocationService", () => {
     await expect(svc.reassignLocation(source.id, 9999, TEST_ORG_ID, 1)).rejects.toMatchObject({
       status: 404,
     });
+  });
+
+  async function twoLocations() {
+    const source = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Source" } });
+    const target = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Target" } });
+    const other = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Other" } });
+    return { S: source.id, T: target.id, X: other.id };
+  }
+
+  function moveLog() {
+    return db.inventoryLog.findMany({
+      where: { orgId: TEST_ORG_ID },
+      select: { gtin13: true, fieldChanged: true, valueBefore: true, valueAfter: true, changeType: true, userId: true, username: true },
+      orderBy: [{ gtin13: "asc" }, { fieldChanged: "asc" }],
+    });
+  }
+
+  it("logs one entry per field a move changes, and none for items it leaves alone", async () => {
+    const { S, T, X } = await twoLocations();
+    await db.orgItem.createMany({
+      data: [
+        { orgId: TEST_ORG_ID, gtin13: "2000000000001", locationId: S, backstockLocationId: X },
+        { orgId: TEST_ORG_ID, gtin13: "2000000000002", locationId: X, backstockLocationId: S },
+        { orgId: TEST_ORG_ID, gtin13: "2000000000003", locationId: X, backstockLocationId: T },
+        { orgId: TEST_ORG_ID_2, gtin13: "2000000000004", locationId: S },
+      ],
+    });
+
+    await makeLocationService().reassignLocation(S, T, TEST_ORG_ID, 7, "manager");
+
+    expect(await moveLog()).toEqual([
+      { gtin13: "2000000000001", fieldChanged: "locationId", valueBefore: String(S), valueAfter: String(T), changeType: "manual", userId: 7, username: "manager" },
+      { gtin13: "2000000000002", fieldChanged: "backstockLocationId", valueBefore: String(S), valueAfter: String(T), changeType: "manual", userId: 7, username: "manager" },
+    ]);
+    expect(await db.orgItem.findMany({ where: { orgId: TEST_ORG_ID }, orderBy: { gtin13: "asc" }, select: { locationId: true, backstockLocationId: true } }))
+      .toEqual([
+        { locationId: T, backstockLocationId: X },
+        { locationId: X, backstockLocationId: T },
+        { locationId: X, backstockLocationId: T },
+      ]);
+  });
+
+  it("logs each backstock clear the move causes as a side effect, under the user who moved", async () => {
+    const { S, T } = await twoLocations();
+    await db.orgItem.createMany({
+      data: [
+        { orgId: TEST_ORG_ID, gtin13: "2000000000011", locationId: S, backstockLocationId: T },
+        { orgId: TEST_ORG_ID, gtin13: "2000000000012", locationId: T, backstockLocationId: S },
+      ],
+    });
+
+    await makeLocationService().reassignLocation(S, T, TEST_ORG_ID, 7, "manager");
+
+    expect(await moveLog()).toEqual([
+      { gtin13: "2000000000011", fieldChanged: "backstockLocationId", valueBefore: String(T), valueAfter: null, changeType: "side_effect", userId: 7, username: "manager" },
+      { gtin13: "2000000000011", fieldChanged: "locationId", valueBefore: String(S), valueAfter: String(T), changeType: "manual", userId: 7, username: "manager" },
+      { gtin13: "2000000000012", fieldChanged: "backstockLocationId", valueBefore: String(S), valueAfter: null, changeType: "side_effect", userId: 7, username: "manager" },
+    ]);
+    expect(await db.orgItem.findMany({ where: { orgId: TEST_ORG_ID }, select: { locationId: true, backstockLocationId: true } }))
+      .toEqual([{ locationId: T, backstockLocationId: null }, { locationId: T, backstockLocationId: null }]);
+  });
+
+  it("moves and logs an item placed at the source just before the move's transaction", async () => {
+    const { S, T } = await twoLocations();
+    const racing = new Proxy(db, {
+      get(target, key, receiver) {
+        if (key !== "$transaction") return Reflect.get(target, key, receiver);
+        return async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+          await db.orgItem.create({ data: { orgId: TEST_ORG_ID, gtin13: "2000000000021", locationId: S } });
+          return db.$transaction(fn);
+        };
+      },
+    });
+
+    await createLocationService({ locationRepo: createLocationRepository(db), db: racing }).reassignLocation(S, T, TEST_ORG_ID, 7);
+
+    expect(await db.orgItem.findUnique({ where: { orgGtin: { orgId: TEST_ORG_ID, gtin13: "2000000000021" } } })).toMatchObject({ locationId: T });
+    expect(await moveLog()).toMatchObject([{ gtin13: "2000000000021", fieldChanged: "locationId", valueBefore: String(S), valueAfter: String(T) }]);
   });
 });
 
