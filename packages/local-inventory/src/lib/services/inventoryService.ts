@@ -15,6 +15,19 @@ export type QtyChangeMeta = {
   conversionVersion?: number;
 };
 
+/** Refuse a location id that names no location of this org; null and undefined pass. */
+async function assertOwnLocations(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  ids: Array<number | null | undefined>,
+): Promise<void> {
+  for (const id of ids) {
+    if (id == null) continue;
+    const location = await tx.location.findFirst({ where: { id, orgId }, select: { id: true } });
+    if (!location) throw new ServiceError(404, "Location not found");
+  }
+}
+
 /** Add a quantity to an org item and log it, inside the caller's transaction. Returns the new total. */
 export async function applyQtyChangeIn(
   tx: Prisma.TransactionClient,
@@ -114,6 +127,7 @@ export function createInventoryService({
       const desQty = data.desiredQuantity ?? 0;
 
       await db.$transaction(async (tx) => {
+        await assertOwnLocations(tx, orgId, [data.locationId, data.backstockLocationId]);
         await tx.orgItem.create({
           data: {
             orgId,
@@ -187,6 +201,7 @@ export function createInventoryService({
 
         const changedFields = written.filter((field) => existing[field] !== updates[field]);
         if (changedFields.length === 0) return;
+        await assertOwnLocations(tx, orgId, [updates.locationId, updates.backstockLocationId]);
 
         await tx.orgItem.update({ where: { orgGtin: { orgId, gtin13 } }, data: updates });
         for (const field of changedFields) {
