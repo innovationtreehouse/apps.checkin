@@ -90,7 +90,6 @@ async function runMerge(toolStatusDeleted: number, deleteMany: jest.Mock): Promi
         merge: merge as unknown as MergeSubject,
         choices: {},
         emailChangeReason: "",
-        archiveEmptiedHousehold: false,
     };
     const actor = { id: ACTOR_ID, isBoardMember: true, isSysadmin: true } as unknown as AuthenticatedUser;
     await executeMerge(plan, actor);

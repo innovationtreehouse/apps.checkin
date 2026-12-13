@@ -33,13 +33,6 @@ export interface MergeAnalysis {
   collisions?: Collision[];
 }
 
-/** What became of the household a merge left with nobody in it, when the Board asked to archive it. */
-export interface HouseholdArchive {
-  householdId: number;
-  name: string;
-  archived: boolean;
-}
-
 /** The merged-away record's household when the merge leaves nobody in it, else null. */
 export function emptiedHousehold(keep: PersonMergeView, merge: PersonMergeView): { id: number; name: string } | null {
   const household = merge.household;

@@ -57,51 +57,43 @@ async function archiveRefusal(tx: TxClient, householdId: number, membership: { s
 
 /**
  * Board "Archive household": refuses with the reason while anything still ties the
- * household to the organisation, otherwise closes its open applications and sets
+ * household to the organisation, otherwise closes its open applications (blocked ones
+ * included, the rejection kept in `archivedFromStatus` and the audit row) and sets
  * `archivedAt`, in one transaction.
  */
 export async function archiveHousehold(householdId: number, actorId: number) {
+    const actor = personActor(actorId);
     return withArchivedHouseholds(async (tx) => {
         const household = await tx.household.findUnique({ where: { id: householdId }, select: { archivedAt: true } });
         if (!household) throw notFound();
         if (household.archivedAt) throw refuse("This household is already archived.");
 
-        await archiveInTransaction(tx, householdId, personActor(actorId));
+        // Membership, household, then applications: the order lib/lockOrder.ts states.
+        const found = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true } });
+        const openApplications = found ? await lockOpenApplications(tx, found.id) : [];
+        const [membership] = found
+            ? await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "OrgMembership" WHERE id = ${found.id} FOR UPDATE`
+            : [null];
+
+        // The Household row last: every guarded write takes it, after any membership lock.
+        await tx.$queryRaw`SELECT id FROM "Household" WHERE id = ${householdId} FOR UPDATE`;
+
+        const refusal = await archiveRefusal(tx, householdId, membership ?? null);
+        if (refusal) throw refuse(refusal);
+        // Every writer of an application holds the membership row, so none can open while this one is held.
+        if (found && (await countOpenApplications(tx, found.id)) !== openApplications.length) {
+            throw refuse("This household started an application while you were looking at it. Reload and try again.");
+        }
+
+        // Refuses while an open application holds a payment with no recorded refund.
+        await closeHouseholdApplications(tx, openApplications, actor, "archive");
+        const archivedAt = new Date();
+        const { count } = await tx.household.updateMany({ where: { id: householdId, archivedAt: null }, data: { archivedAt } });
+        if (count !== 1) throw refuse("This household changed while you were looking at it. Reload and try again.");
+        await tx.auditLog.create({
+            data: { ...actor, action: "EDIT", tableName: "Household", affectedEntityId: householdId, oldData: { archivedAt: null }, newData: { archivedAt } },
+        });
         return tx.household.findUniqueOrThrow({ where: { id: householdId } });
-    });
-}
-
-/**
- * Archives a live household inside the caller's transaction, which has opted in to
- * archived households: closes its open applications (blocked ones included, the
- * rejection kept in `archivedFromStatus` and the audit row) and sets `archivedAt`.
- * Throws a 409 with the reason while anything still ties the household to the organisation.
- */
-export async function archiveInTransaction(tx: TxClient, householdId: number, actor: AuditActor): Promise<void> {
-    // Membership, household, then applications: the order lib/lockOrder.ts states.
-    const found = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true } });
-    const openApplications = found ? await lockOpenApplications(tx, found.id) : [];
-    const [membership] = found
-        ? await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "OrgMembership" WHERE id = ${found.id} FOR UPDATE`
-        : [null];
-
-    // The Household row last: every guarded write takes it, after any membership lock.
-    await tx.$queryRaw`SELECT id FROM "Household" WHERE id = ${householdId} FOR UPDATE`;
-
-    const refusal = await archiveRefusal(tx, householdId, membership ?? null);
-    if (refusal) throw refuse(refusal);
-    // Every writer of an application holds the membership row, so none can open while this one is held.
-    if (found && (await countOpenApplications(tx, found.id)) !== openApplications.length) {
-        throw refuse("This household started an application while you were looking at it. Reload and try again.");
-    }
-
-    // Refuses while an open application holds a payment with no recorded refund.
-    await closeHouseholdApplications(tx, openApplications, actor, "archive");
-    const archivedAt = new Date();
-    const { count } = await tx.household.updateMany({ where: { id: householdId, archivedAt: null }, data: { archivedAt } });
-    if (count !== 1) throw refuse("This household changed while you were looking at it. Reload and try again.");
-    await tx.auditLog.create({
-        data: { ...actor, action: "EDIT", tableName: "Household", affectedEntityId: householdId, oldData: { archivedAt: null }, newData: { archivedAt } },
     });
 }
 

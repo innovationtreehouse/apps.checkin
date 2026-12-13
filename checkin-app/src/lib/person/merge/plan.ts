@@ -195,13 +195,6 @@ export function carriedComplianceDate(keepVal: Date | null, mergeVal: Date | nul
     return mergeVal != null && (keepVal == null || mergeVal.getTime() > keepVal.getTime()) ? mergeVal : null;
 }
 
-/** The merged-away record's household when the merge leaves nobody in it, else null. */
-export function emptiedHousehold(keep: KeepSubject, merge: MergeSubject): { id: number; name: string } | null {
-    if (!merge.household || merge.householdId === keep.householdId) return null;
-    if (merge.household.householdMembers.some(p => p.id !== merge.id)) return null;
-    return { id: merge.household.id, name: merge.household.name };
-}
-
 /** The household-lead, membership and role refusals, in that order, or null. */
 export function subjectRefusal(keep: KeepSubject, merge: MergeSubject, actor: AuthenticatedUser | null): MergeRefusal | null {
     // Row security returns an archived household as null, which would read as no membership and no lead.

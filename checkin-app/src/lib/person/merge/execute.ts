@@ -9,10 +9,6 @@ import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { archiveInTransaction } from "@/lib/household/archiveAction";
-import { includeArchivedHouseholds } from "@/lib/household/archived";
-import { personActor } from "@/lib/auditActor";
-import { ServiceError } from "@checkin/component-kit";
 import { LEAD_WITH_EMAIL_REQUIRED, leavesNoLeadWithEmail } from "@/lib/household/leads";
 import { KIND_TO_FLAG, setRoleFlag, lockBoardRoles, RoleMatrixError, trustStatus } from "@/lib/roles";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
@@ -26,7 +22,6 @@ import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREE
 import {
     KEEP_INCLUDE,
     MERGE_INCLUDE,
-    emptiedHousehold,
     findCollisions,
     mergeSnapshot,
     parseFieldChoices,
@@ -74,12 +69,7 @@ export type MergePlan = {
     merge: MergeSubject;
     choices: FieldChoices;
     emailChangeReason: string;
-    /** Archive the household the merge leaves with nobody in it. */
-    archiveEmptiedHousehold: boolean;
 };
-
-/** What became of the household a merge left with nobody in it, when the Board asked to archive it. */
-export type HouseholdArchive = { householdId: number; name: string; archived: boolean };
 
 /**
  * A trusted person's login email changes only by Board action, with a reason. A
@@ -115,7 +105,6 @@ export async function prepareMerge(
     mergeId: number,
     fieldChoices: unknown,
     emailChangeReason?: unknown,
-    archiveEmptiedHousehold?: unknown,
 ): Promise<{ plan: MergePlan } | { refused: MergeRefusal }> {
     const keep = await prisma.person.findUnique({ where: { id: keepId }, include: KEEP_INCLUDE });
     const merge = await prisma.person.findUnique({ where: { id: mergeId }, include: MERGE_INCLUDE });
@@ -166,9 +155,7 @@ export async function prepareMerge(
     const leaderBlock = await leaderEmailMergeRefusal(prisma, keep, merge, keeperUpdate.data);
     if (leaderBlock) return { refused: leaderBlock };
 
-    // An archive is filed under a person, so a merge with no acting person archives nothing.
-    const archive = !!actor && archiveEmptiedHousehold === true && emptiedHousehold(keep, merge) !== null;
-    return { plan: { keep, merge, choices: parsed.choices, emailChangeReason: reason, archiveEmptiedHousehold: archive } };
+    return { plan: { keep, merge, choices: parsed.choices, emailChangeReason: reason } };
 }
 
 /** The self-grant refusal for either subject, or null. Writes nothing. */
@@ -282,15 +269,15 @@ type Tallies = ReturnType<typeof emptyTallies>;
  * PersonMerge row and deletes its Person row. Throws AlreadyMergedError on a
  * lost race, MergeRefusedError when a refusal applies under the locks or a row
  * is still left on the merged-away record, and the lib/roles errors when a role
- * move is refused. Returns what became of the emptied household when the plan archives it.
+ * move is refused.
  */
-export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | null): Promise<{ householdArchive: HouseholdArchive | null }> {
+export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | null): Promise<void> {
     const { keep, merge } = plan;
     const keepId = keep.id;
     const mergeId = merge.id;
 
     // The timeout also covers the waits in lockMergeRows.
-    const { personMergeId, emails, recallRequestIds, householdArchive } = await prisma.$transaction(async (tx) => {
+    const { personMergeId, emails, recallRequestIds } = await prisma.$transaction(async (tx) => {
         await lockMergeRows(tx, keepId, mergeId, [keep.householdId, merge.householdId]);
         const live = await recheckSubjects(tx, plan, actor);
         await clearMergedIdentity(tx, mergeId);
@@ -308,12 +295,15 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
         await moveMailAliases(tx, keepId, mergeId, moved);
         refuseLeftRows(moved);
 
+        // 6. The household lead guard ran pre-tx. The merged-away record's
+        // household loses a member with the delete below; a household left with
+        // nobody in it stays, as one whose last member was removed does.
+
         const archiveId = await archiveMerge(tx, keepId, live.merge);
         await deleteMergedPerson(tx, mergeId);
-        const householdArchive = plan.archiveEmptiedHousehold && actor ? await archiveIfEmpty(tx, live.merge, actor) : null;
         await auditMerge(tx, plan, live, actor, moved);
         const emails = await notifyBoardOfYouthLeads(tx, [live.keep]);
-        return { personMergeId: archiveId, emails, recallRequestIds, householdArchive };
+        return { personMergeId: archiveId, emails, recallRequestIds };
     }, { maxWait: 5_000, timeout: 15_000 }).catch(async (e: unknown) => {
         if (e instanceof SelfGrantMergeRefusedError) await recordSelfGrantRefusal(prisma, e.selfGrant);
         throw e;
@@ -323,35 +313,12 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
     // merged-away record has left its household: settle both on their people's checks.
     // Post-commit, so a failure becomes a stuck settle rather than a failed merge.
     for (const householdId of new Set([keep.householdId, merge.householdId])) {
-        if (householdArchive?.archived && householdArchive.householdId === householdId) continue;
         await settleAfterEvent(householdId, "merge", { trigger: { kind: "merge", personMergeId } }, { keepId, mergeId });
     }
     await deliverOutbox(emails);
     await recallSigningRequests(recallRequestIds);
 
     invalidateAttendanceCache();
-    return { householdArchive };
-}
-
-/**
- * Archives the merged-away record's household through the Board's archive path when
- * nobody is left in it. The merge holds the Household row, so no move into it lands
- * between this count and the archive. An archive refusal refuses the whole merge.
- */
-async function archiveIfEmpty(tx: TxClient, merge: MergeSubject, actor: AuthenticatedUser): Promise<HouseholdArchive> {
-    const householdId = merge.householdId;
-    const name = merge.household?.name ?? "";
-    if (await tx.person.count({ where: { householdId } }) > 0) return { householdId, name, archived: false };
-    await includeArchivedHouseholds(tx);
-    try {
-        await archiveInTransaction(tx, householdId, personActor(actor.id));
-    } catch (e) {
-        if (e instanceof ServiceError) {
-            throw new MergeRefusedError({ status: 409, error: `Cannot archive ${name}: ${e.message} Untick the archive to merge without it.` });
-        }
-        throw e;
-    }
-    return { householdId, name, archived: true };
 }
 
 /**

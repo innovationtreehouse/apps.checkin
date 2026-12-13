@@ -18,14 +18,14 @@ export const POST = withAuth(
     async (req, auth) => {
         try {
             const body = await req.json();
-            const { keepId, mergeId, fieldChoices, emailChangeReason, archiveEmptiedHousehold } = body;
+            const { keepId, mergeId, fieldChoices, emailChangeReason } = body;
 
             if (!keepId || !mergeId || keepId === mergeId) {
                 return apiError("Invalid participant IDs provided.", 400);
             }
 
             const actor = auth.type === 'session' ? auth.user : null;
-            const prepared = await prepareMerge(actor, keepId, mergeId, fieldChoices, emailChangeReason, archiveEmptiedHousehold);
+            const prepared = await prepareMerge(actor, keepId, mergeId, fieldChoices, emailChangeReason);
             if ('refused' in prepared) {
                 const { status, error, collisions } = prepared.refused;
                 return collisions
@@ -33,8 +33,8 @@ export const POST = withAuth(
                     : apiError(error, status);
             }
 
-            const { householdArchive } = await executeMerge(prepared.plan, actor);
-            return NextResponse.json({ success: true, householdArchive });
+            await executeMerge(prepared.plan, actor);
+            return NextResponse.json({ success: true });
         } catch (error: unknown) {
             if (error instanceof AlreadyMergedError) {
                 return apiError("Cannot merge: this participant has already been merged.", 409);

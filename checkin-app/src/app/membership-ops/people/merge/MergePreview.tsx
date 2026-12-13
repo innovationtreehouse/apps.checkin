@@ -1,14 +1,11 @@
-import { Alert, Button, Card, Checkbox, Group, List, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Button, Card, Group, List, Text, TextInput, Title } from "@mantine/core";
 import { formatDateOnly } from "@/lib/time";
 import type { BgNotice, PersonMergeView } from "./mergeView";
 
-export function MergePreview({ mergeParticipant, keepParticipant, bgNotice, emptied, archiveEmptied, setArchiveEmptied, emailChangeReason, setEmailChangeReason, merging, onCancel, onConfirm }: {
+export function MergePreview({ mergeParticipant, keepParticipant, bgNotice, emailChangeReason, setEmailChangeReason, merging, onCancel, onConfirm }: {
   mergeParticipant: PersonMergeView;
   keepParticipant: PersonMergeView;
   bgNotice: BgNotice | null;
-  emptied: { id: number; name: string } | null;
-  archiveEmptied: boolean;
-  setArchiveEmptied: (v: boolean) => void;
   emailChangeReason: string;
   setEmailChangeReason: (v: string) => void;
   merging: boolean;
@@ -33,15 +30,6 @@ export function MergePreview({ mergeParticipant, keepParticipant, bgNotice, empt
           end up with the background-check date {formatDateOnly(bgNotice.date)}, carried over
           from <strong>{mergeParticipant.name || mergeParticipant.email || `ID ${mergeParticipant.id}`}</strong>.
         </Alert>
-      )}
-
-      {emptied && (
-        <Checkbox
-          mb="md"
-          label={`This leaves ${emptied.name} with nobody in it. Archive it?`}
-          checked={archiveEmptied}
-          onChange={(e) => setArchiveEmptied(e.currentTarget.checked)}
-        />
       )}
 
       <TextInput

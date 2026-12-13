@@ -10,6 +10,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
 import { POST } from "../route";
 import { POST as moveParticipant } from "../../[id]/household/route";
+import { POST as archiveHouseholdPOST } from "../../../households/[id]/archive/route";
 import { GET as analyzeGET } from "../analyze/route";
 import prisma from "@/lib/prisma";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
@@ -845,63 +846,48 @@ describe("Merge Participants API", () => {
         expect(data.error).toContain("lead of a household with other members");
     });
 
-    describe("archiving the household a merge empties", () => {
-        function archiveReq(archiveEmptiedHousehold: boolean) {
-            return new Request("http://localhost/api/membership-ops/people/merge", {
-                method: "POST",
-                body: JSON.stringify({ keepId: pKeepId, mergeId: pMergeId, fieldChoices: { name: "keep", identity: "keep" }, archiveEmptiedHousehold }),
-            }) as unknown as import("next/server").NextRequest;
-        }
+    describe("archiving the household a merge empties, after the merge", () => {
+        type Req = import("next/server").NextRequest;
+        const archive = (id: number) =>
+            archiveHouseholdPOST(new Request(`http://localhost/api/membership-ops/households/${id}/archive`, { method: "POST" }) as unknown as Req, { params: Promise.resolve({ id: String(id) }) });
         const moveInto = (personId: number, toHouseholdId: number) =>
             moveParticipant(
-                new Request(`http://localhost/api/membership-ops/people/${personId}/household`, { method: "POST", body: JSON.stringify({ householdId: toHouseholdId }) }) as unknown as import("next/server").NextRequest,
+                new Request(`http://localhost/api/membership-ops/people/${personId}/household`, { method: "POST", body: JSON.stringify({ householdId: toHouseholdId }) }) as unknown as Req,
                 { params: Promise.resolve({ id: String(personId) }) },
             );
         const archivedAt = async (id: number) => (await prisma.household.findUnique({ where: { id }, select: { archivedAt: true } }))?.archivedAt ?? null;
-        let lonelyHh: number;
 
-        beforeEach(async () => {
-            lonelyHh = await makeHousehold("Merge Test Lonely Household");
+        it("archives the emptied household through the Board's archive route, and a later Board move into it is refused", async () => {
+            const lonelyHh = await makeHousehold("Merge Test Lonely Household");
             await prisma.person.update({ where: { id: pMergeId }, data: { householdId: lonelyHh } });
-        });
+            expect((await POST(mergeReq(pKeepId, pMergeId))).status).toBe(200);
+            expect(await prisma.person.count({ where: { householdId: lonelyHh } })).toBe(0);
 
-        it("archives the emptied household with its audit row, and a later Board move into it is refused", async () => {
-            const res = await POST(archiveReq(true));
-            expect(res.status).toBe(200);
-            expect((await res.json()).householdArchive).toEqual({ householdId: lonelyHh, name: "Merge Test Lonely Household", archived: true });
-            await expectMergedAway(pMergeId, pKeepId);
+            expect((await archive(lonelyHh)).status).toBe(200);
             expect(await archivedAt(lonelyHh)).not.toBeNull();
-            expect(await prisma.auditLog.count({ where: { actorId, tableName: "Household", affectedEntityId: lonelyHh } })).toBe(1);
 
             const mover = await prisma.person.create({ data: { name: "Mover", householdId: await makeHousehold("Merge Test Mover Household") } });
             extraPersonIds.push(mover.id);
-            const moved = await moveInto(mover.id, lonelyHh);
             // 409 where row security does not bind this connection, 404 where it hides the archived row.
-            expect([404, 409]).toContain(moved.status);
+            expect([404, 409]).toContain((await moveInto(mover.id, lonelyHh)).status);
             expect((await prisma.person.findUnique({ where: { id: mover.id }, select: { householdId: true } }))?.householdId).not.toBe(lonelyHh);
         });
 
-        it("leaves the emptied household standing when the archive is unticked", async () => {
-            const res = await POST(archiveReq(false));
-            expect(res.status).toBe(200);
-            expect((await res.json()).householdArchive).toBeNull();
-            await expectMergedAway(pMergeId, pKeepId);
-            expect(await prisma.household.findUnique({ where: { id: lonelyHh }, select: { archivedAt: true } })).toEqual({ archivedAt: null });
-        });
+        it("refuses the archive with its reason and leaves the merge standing", async () => {
+            const paidHh = await makeHousehold("Merge Test Paid Household", "NONE");
+            await prisma.person.update({ where: { id: pMergeId }, data: { householdId: paidHh } });
+            const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: paidHh } });
+            const paid = await prisma.orgMembershipProcess.create({
+                data: { orgMembershipId: membership.id, kind: "INITIAL", status: "PENDING_BG_CLEARANCE", paidAt: new Date() },
+            });
+            createdProcessIds.push(paid.id);
+            expect((await POST(mergeReq(pKeepId, pMergeId))).status).toBe(200);
 
-        it("skips the archive and says so when someone joins between the plan and the merge", async () => {
-            const joiner = await prisma.person.create({ data: { name: "Joiner", householdId: await makeHousehold("Merge Test Joiner Household") } });
-            extraPersonIds.push(joiner.id);
-            const realTransaction = prisma.$transaction.bind(prisma) as (fn: unknown) => Promise<unknown>;
-            const spy = jest.spyOn(prisma, "$transaction").mockImplementation((async (fn: unknown) => {
-                await prisma.person.update({ where: { id: joiner.id }, data: { householdId: lonelyHh } });
-                return realTransaction(fn);
-            }) as unknown as typeof prisma.$transaction);
-            const res = await POST(archiveReq(true)).finally(() => spy.mockRestore());
-            expect(res.status).toBe(200);
-            expect((await res.json()).householdArchive).toEqual({ householdId: lonelyHh, name: "Merge Test Lonely Household", archived: false });
+            const res = await archive(paidHh);
+            expect(res.status).toBe(409);
+            expect((await res.json()).error).toContain("payment recorded");
+            expect(await archivedAt(paidHh)).toBeNull();
             await expectMergedAway(pMergeId, pKeepId);
-            expect(await archivedAt(lonelyHh)).toBeNull();
         });
     });
 

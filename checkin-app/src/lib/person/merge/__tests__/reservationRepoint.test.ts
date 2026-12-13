@@ -111,7 +111,6 @@ async function runMerge(): Promise<Call[]> {
         merge: merge as unknown as MergeSubject,
         choices: {},
         emailChangeReason: "",
-        archiveEmptiedHousehold: false,
     };
     const actor = { id: ACTOR_ID, isBoardMember: true, isSysadmin: true } as unknown as AuthenticatedUser;
     await executeMerge(plan, actor);
