@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { ItemReference, Prisma } from "../generated/prisma/client";
 import { createItemReferenceRepository, type ItemReferenceRepository } from "../repositories/itemReference";
 import { createCatalogRepository } from "../repositories/catalog";
-import { assertNoReferenceConflict, type RefFields } from "../services/referenceMatchingService";
+import { assertItemNotArchived, assertNoReferenceConflict, type RefFields } from "../services/referenceMatchingService";
 import { normalizeDescription } from "../lib/normalizeDescription";
 import { getDb, getPrincipal } from "../runtime";
 import type { CatalogRouteHandler } from "../contract";
@@ -109,6 +109,7 @@ export const create: CatalogRouteHandler = async ({ req }) => {
   const now = new Date();
   const created = await mapServiceErrors(() =>
     getDb().$transaction(async (tx) => {
+      await assertItemNotArchived(tx, body.gtin13);
       await assertNoReferenceConflict(tx, body.gtin13, fields);
       return createItemReferenceRepository(tx).createItemReference({
         gtin13: body.gtin13,
@@ -143,6 +144,7 @@ export const update: CatalogRouteHandler = async ({ req, params }) => {
 
   const principal = await getPrincipal();
   const updated = await withLockedReference(id, async (tx, repo, existing) => {
+    await assertItemNotArchived(tx, existing.gtin13);
     await assertNoReferenceConflict(tx, existing.gtin13, fields);
     return repo.updateItemReference(id, {
       partNumber: fields.partNumber,
@@ -179,6 +181,7 @@ export const unarchive: CatalogRouteHandler = async ({ params }) => {
   const principal = await getPrincipal();
   return {
     ItemReference: await withLockedReference(id, async (tx, repo, existing) => {
+      await assertItemNotArchived(tx, existing.gtin13);
       await assertNoReferenceConflict(tx, existing.gtin13, {
         partNumber: existing.partNumber,
         manufacturer: existing.manufacturer,

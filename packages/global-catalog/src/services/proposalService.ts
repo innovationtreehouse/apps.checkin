@@ -13,7 +13,7 @@ import { reviewTransitionError } from "./categoryService";
 import { assertItemReferenceProposalTransition } from "../workflows/item-reference-proposal.machine";
 import { normalizeDescription } from "../lib/normalizeDescription";
 import { emitOrgEvent, recordTransition, transactionWithEvents } from "./orgEventService";
-import { assertNoReferenceConflict } from "./referenceMatchingService";
+import { assertNoReferenceConflict, isItemArchived } from "./referenceMatchingService";
 
 /** The host nav's pill counts: every org's open items in the queues a catalog manager reviews. A failed count is left out. */
 export async function getNavCounts(): Promise<
@@ -126,16 +126,19 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
   }
 
   const matchClause = buildSupersessionMatchClause(proposal);
-  const supersededWhere: Prisma.ItemReferenceProposalWhereInput | undefined = matchClause
-    ? { status: "pending", id: { not: proposalId }, ...matchClause }
-    : undefined;
 
   await transactionWithEvents(async (tx) => {
     const reviewedAt = new Date();
     const claimed = await proposalRepo.transitionItemReferenceProposal(tx, proposalId, proposal.status, { status: approvedStatus, reviewedByUserId: userId, reviewedAt });
     if (claimed === 0) throw new ServiceError(409, "Proposal was already reviewed");
 
-    await assertNoReferenceConflict(tx, proposal.gtin13, proposal);
+    // An archived item's new reference is born archived: it holds no lookup key, so it can't conflict
+    // and can't supersede another item's proposal for the same part.
+    const itemArchived = await isItemArchived(tx, proposal.gtin13);
+    if (!itemArchived) await assertNoReferenceConflict(tx, proposal.gtin13, proposal);
+    const supersededWhere: Prisma.ItemReferenceProposalWhereInput | undefined = matchClause
+      ? { status: "pending", id: { not: proposalId }, ...(itemArchived ? { gtin13: proposal.gtin13 } : {}), ...matchClause }
+      : undefined;
 
     await tx.itemReference.create({
       data: {
@@ -149,6 +152,7 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
         updatedByUserId: userId,
         createdByUsername: username ?? null,
         updatedByUsername: username ?? null,
+        archivedAt: itemArchived ? reviewedAt : null,
       },
     });
 
