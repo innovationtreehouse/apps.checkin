@@ -17,7 +17,7 @@ import { MergePreview } from "./MergePreview";
 import { MergeSuccess } from "./MergeSuccess";
 
 export default function MergeParticipants() {
-  const { ready, loading: authLoading } = useRequireRole(MEMBERSHIP_OPS_ADMIN_ROLES);
+  const { ready, loading: authLoading, user } = useRequireRole(MEMBERSHIP_OPS_ADMIN_ROLES);
   const router = useRouter();
   const [searchA, setSearchA] = useState("");
   const [searchB, setSearchB] = useState("");
@@ -126,7 +126,9 @@ export default function MergeParticipants() {
           ...(emailChangeReason.trim() && { emailChangeReason }),
         })
       });
-      setSuccess({ emptied: keepParticipant && mergeParticipant ? emptiedHousehold(keepParticipant, mergeParticipant) : null });
+      // Archiving is the Board's alone, so only a Board member is offered it.
+      const canArchive = user?.isBoardMember && keepParticipant && mergeParticipant;
+      setSuccess({ emptied: canArchive ? emptiedHousehold(keepParticipant, mergeParticipant) : null });
     } catch (e) {
       showError(errorMessage(e));
       // Clear the stale analyzed selection so the user re-picks against current household state.

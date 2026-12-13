@@ -157,8 +157,8 @@ describe("membership-ops/people/merge page", () => {
     const loneB = { ...participantB, household: { id: 20, name: "Bob's House", householdMembers: [{ id: 2 }] } };
     const ARCHIVE = "/api/membership-ops/households/20/archive";
 
-    async function mergeThenPrompt(archiveAnswer: Response) {
-      setSession({ id: 1, isSysadmin: true });
+    async function mergeLoneB(session: { id: number; isSysadmin?: boolean; isBoardMember?: boolean }, archiveAnswer: Response) {
+      setSession(session);
       const respond = (body: unknown) => ({ ok: true, status: 200, ...jsonBody(body) }) as Response;
       const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
         const url = typeof input === "string" ? input : input.toString();
@@ -174,12 +174,23 @@ describe("membership-ops/people/merge page", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Proceed to Preview" }));
       fireEvent.click(await screen.findByRole("button", { name: "Confirm Merge & Delete" }));
       await screen.findByText("Merge Successful!");
-      expect(screen.getByText("Bob's House has nobody in it now. Archive it?")).toBeInTheDocument();
       const post = fetchMock.mock.calls.find(([url]) => url === "/api/membership-ops/people/merge") as unknown as [string, RequestInit];
       expect(Object.keys(JSON.parse(post[1].body as string))).toEqual(["keepId", "mergeId", "fieldChoices"]);
       return fetchMock;
     }
+    async function mergeThenPrompt(archiveAnswer: Response) {
+      const fetchMock = await mergeLoneB({ id: 1, isBoardMember: true }, archiveAnswer);
+      expect(screen.getByText("Bob's House has nobody in it now. Archive it?")).toBeInTheDocument();
+      return fetchMock;
+    }
     const archived = { ok: true, status: 200, ...jsonBody({ id: 20 }) } as Response;
+
+    it("offers no archive to a sysadmin who is not on the Board", async () => {
+      const fetchMock = await mergeLoneB({ id: 1, isSysadmin: true }, archived);
+      expect(screen.queryByText("Bob's House has nobody in it now. Archive it?")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Archive" })).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.some(([url]) => url === ARCHIVE)).toBe(false);
+    });
 
     it("archives the household through the Board's archive route when accepted", async () => {
       const fetchMock = await mergeThenPrompt(archived);
