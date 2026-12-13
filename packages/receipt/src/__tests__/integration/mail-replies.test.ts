@@ -529,7 +529,7 @@ describeDb("mailed receipt acknowledgements", () => {
     expect([...outbox.values()]).toEqual([expect.objectContaining({ receiptIds: [receipt.id], refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
   });
 
-  it("waits for a file put off by the cap, then names the receipt and the refused file in one reply", async () => {
+  it("waits for a file put off by the cap, then names both receipts and the refused file in one reply", async () => {
     // m1's first file is the run's last receipt, so its second file is put off to the next run.
     setup({ limits: { mailUploadsPerPersonPerDay: MAIL_CAP * 2 } });
     for (let i = 0; i < MAIL_CAP - 1; i++) send(`a${i}`);
@@ -543,7 +543,11 @@ describeDb("mailed receipt acknowledgements", () => {
     expect(ofM1()).toEqual([]);
     await readMailbox();
     await readMailbox();
-    expect(ofM1()).toEqual([expect.objectContaining({ to: "alice@example.org", receiptIds: [expect.any(String)], refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
+    const receipts = await db.receiptMailItem.findMany({ where: { gmailMessageId: "m1", receiptId: { not: null } }, orderBy: { id: "asc" }, select: { receiptId: true } });
+    expect(receipts).toHaveLength(2);
+    expect(ofM1()).toEqual([
+      expect.objectContaining({ to: "alice@example.org", receiptIds: receipts.map((r) => r.receiptId), refused: [{ file: "r.doc", reason: "wrong_type" }] }),
+    ]);
   });
 
   it("names the receipt and says attachments weren't processed when the copy expires with a file unread", async () => {
