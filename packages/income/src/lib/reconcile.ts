@@ -378,6 +378,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
             postClaimedAt: null,
             reason: null,
             qbFaultText: null,
+            qbTransientFailures: 0,
             qbNote: nextNote(row?.qbNote ?? null, d.id, null),
           };
           const saved = row

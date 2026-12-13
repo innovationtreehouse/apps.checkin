@@ -251,13 +251,22 @@ reported. The drain tries it once more after the client's pause; a second thrott
 ends the run, and the rest wait for the next run. A throttled
 "book it" or retry answers 503 and asks finance to try again in a minute.
 
+A transient failure on the drain (a timeout, a network error or a 5xx answer) gets one
+automatic retry. The post releases its claim, leaves the expense as it was, and counts
+the failure in `qbTransientFailures`; nothing is reported, and the next run posts it
+again. If that retry fails transiently too, the expense goes to finance as below. The
+count survives a restart. It resets when a post settles without failing, when finance
+settles the expense, and when finance retries it. Finance's retry and "book it" get no
+automatic retry: they answer at once. Nor does a failure building the entry from the
+app's own records, before any QuickBooks call.
+
 Any other failed post, whatever its cause, leaves the expense at `NEEDS_FINANCE`, stuck.
 `qbFirstFailedAt` keeps the first failure's time and `qbLastError` the latest error;
 a refusal's error is "QuickBooks refused: code N (request R)", never the fault text.
 The fault text goes to `qbFaultText` alone, a `finance`-tier column that only finance's
 view of the expense page receives; it is never logged or put in a note or audit row.
 The drain never retries a stuck expense and never stops on a failure: an outage
-leaves every expense it reached stuck. Finance's retry, or Retry on the Problems list
+over two runs leaves every expense it reached stuck. Finance's retry, or Retry on the Problems list
 (`retryStuckItem`), runs the post once; the claim and the key lookup make it safe to
 repeat. A post that settles clears both fields. The failure's kind is still reported
 to the on-failure port.

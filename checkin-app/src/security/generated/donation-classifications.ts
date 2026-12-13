@@ -230,6 +230,7 @@ export const classifications = {
         matchState: 'internal',
         claimedAt: 'internal',
         qbCreateAttemptedAt: 'internal',
+        qbTransientFailures: 'internal',
         qbFirstFailedAt: 'internal',
         qbLastError: 'internal',
         qbFaultText: 'finance',

@@ -1,4 +1,4 @@
-import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, appKeyOf, faultTextColumn, findOrCreate, isThrottled, runDrain, postFailure, postFailureError, type BooksMapRole, type PostFailure, type PostingTurn, type FindOrCreateResult, type QuickBooksClient, type TxnWrite, type WriteLine } from "@checkin/quickbooks";
+import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, appKeyOf, faultTextColumn, findOrCreate, isThrottled, retryNextRun, runDrain, postFailure, postFailureError, type BooksMapRole, type PostFailure, type PostingTurn, type FindOrCreateResult, type QuickBooksClient, type TxnWrite, type WriteLine } from "@checkin/quickbooks";
 import { db, isUniqueConstraintError } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
 import type { MirrorBalanceTxn, MirrorOrderLine, MirrorPayout, PayoutMirror, QbDeposit } from "../contract";
@@ -345,7 +345,9 @@ function holdingData(d: QbDeposit, origin: string): RowData {
  * attempted payout first looks for its own deposit by key; otherwise findOrCreate matches,
  * then creates when `gate` allows. Settle: a new transaction saves the result only while the
  * claim is still this post's. found → link (POSTED when it carries the payout's key);
- * created → POSTED; ambiguous or a lookup conflict → finance's queue; failed → POST_FAILED;
+ * created → POSTED; ambiguous or a lookup conflict → finance's queue; failed → POST_FAILED, except
+ * on the drain, a first timeout, network error or 5xx since the last post that did not fail, which
+ * leaves the payout as it was for the next run;
  * closed or needs-finance → NO_DEPOSIT, finance books it or skips it. A payout with an
  * undecided item, unusable bucket or sale missing lines holds as NEEDS_MAPPING first. Returns null when another
  * holder has the reconcile lock and `wait` is off. `book` admits a NO_DEPOSIT payout.
@@ -355,9 +357,11 @@ export async function postPayout(
   id: number,
   gate: PostGate,
   wait: boolean,
-  opts: { actor?: RowActor; problem?: BucketProblem; sales?: PayoutSales; book?: boolean; accounts?: RoleAccounts; benevityWindowDays?: number } = {},
+  opts: { actor?: RowActor; problem?: BucketProblem; sales?: PayoutSales; book?: boolean; accounts?: RoleAccounts; benevityWindowDays?: number; drain?: boolean } = {},
 ): Promise<{ outcome: PostOutcome; row: PayoutReconciliation } | null> {
   const actor = opts.actor ?? { userId: null };
+  // Only the drain's own post leaves a transient failure for its next run; a person's retry answers at once.
+  const retryLater = (f: PostFailure, transientFailures: number) => !!opts.drain && retryNextRun(f.failure, transientFailures);
   const { mirror, posting } = getIncomeConfig();
   if (!posting) throw new Error("income posting is not enabled");
   const postable = (r: PayoutReconciliation) =>
@@ -424,14 +428,20 @@ export async function postPayout(
     result = { kind: "failed", ...postFailure(buildErr) };
   } else {
     let own: OwnEntry | "throttled" = { kind: "none" };
+    let lookupFailed: PostFailure | null = null;
     if (claim.attempted) {
       try {
         own = await ownEntry(posting.client, orgId, claimed, claim.attempted);
       } catch (e) {
-        own = isThrottled(e) ? "throttled" : { kind: "unsure", note: `the app may already have booked this payout; the lookup failed: ${e instanceof Error ? e.message : String(e)}` };
+        const f = postFailure(e);
+        // A transient failure with a retry left waits for the next run, which looks again.
+        if (!f.throttled && retryLater(f, claimed.qbTransientFailures)) lookupFailed = f;
+        else own = f.throttled ? "throttled" : { kind: "unsure", note: `the app may already have booked this payout; the lookup failed: ${f.error}` };
       }
     }
-    if (own === "throttled") {
+    if (lookupFailed) {
+      result = { kind: "failed", ...lookupFailed };
+    } else if (own === "throttled") {
       result = { kind: "throttled" };
     } else if (own.kind === "found") {
       result = { kind: "own", deposit: own.deposit };
@@ -487,7 +497,8 @@ export async function postPayout(
     // An outcome that sets a note keeps any warning about another stray app entry on the row.
     const settle = async (outcome: PostOutcome, action: string, data: RowData, reason?: string) => {
       const note = data.qbNote === undefined ? {} : { qbNote: nextNote(current.qbNote, data.depositId ?? null, data.qbNote) };
-      const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbFaultText: null, ...data, ...note, postClaimedAt: null } });
+      const transient = outcome === "failed" ? {} : { qbTransientFailures: 0 };
+      const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbFaultText: null, ...transient, ...data, ...note, postClaimedAt: null } });
       await audit(tx, orgId, action, current, saved, { ...actor, reason });
       return { outcome, row: saved };
     };
@@ -525,6 +536,12 @@ export async function postPayout(
       case "throttled":
         return { outcome: "throttled" as const, row: await tx.payoutReconciliation.update({ where: { id }, data: { postClaimedAt: null } }) };
       case "failed":
+        // A build reads the app's own records, not QuickBooks, so its failure goes to finance with no retry.
+        if (write && retryLater(result, current.qbTransientFailures)) {
+          console.warn("[income] qb_post_retry_next_run", { id, requestId: result.requestId ?? null });
+          const row = await tx.payoutReconciliation.update({ where: { id }, data: { postClaimedAt: null, qbTransientFailures: current.qbTransientFailures + 1 } });
+          return { outcome: "waiting" as const, row };
+        }
         // The post failed whether or not this update commits, so the report stands either way.
         reportFailed(result);
         return settle("failed", "reconciliation.post_failed", { status: RECON_STATUS.OPEN, kind: RECON_KIND.POST_FAILED, reason: failureNote(result), qbFaultText: faultTextColumn(result) }, result.error);
@@ -683,7 +700,7 @@ export async function drainIncomeOutbox(orgId: string, now: Date = new Date(), t
       }
     }
     const result = await postPayout(orgId, r.id, { closedThrough: closedThroughOf(closeDate, onAt), mayCreate }, false, {
-      problem, sales, accounts, benevityWindowDays: caps.benevityMatchWindowDays,
+      problem, sales, accounts, benevityWindowDays: caps.benevityMatchWindowDays, drain: true,
     });
     busy = !result;
     if (result?.outcome === "posted") createdCents[r.source] = sofar + cents;
