@@ -205,6 +205,45 @@ describeDb("InventoryService", () => {
     await expect(svc.updateItem(TEST_ORG_ID, "1000000000012", { locationId: null }, 1)).rejects.toMatchObject({ status: 400 });
   });
 
+  it("refuses another org's location on create, for both fields, and saves nothing", async () => {
+    const svc = makeInventoryService();
+    const foreign = await db.location.create({ data: { orgId: TEST_ORG_ID_2, name: "Other org bin" } });
+    const refused = { status: 404, message: "Location not found" };
+    await expect(svc.createItem(TEST_ORG_ID, { gtin13: "1000000000013", locationId: foreign.id }, 1)).rejects.toMatchObject(refused);
+    await expect(svc.createItem(TEST_ORG_ID, { gtin13: "1000000000013", backstockLocationId: foreign.id }, 1)).rejects.toMatchObject(refused);
+    expect(await db.orgItem.findFirst({ where: { orgId: TEST_ORG_ID, gtin13: "1000000000013" } })).toBeNull();
+    expect(await db.inventoryLog.count({ where: { orgId: TEST_ORG_ID, gtin13: "1000000000013" } })).toBe(0);
+  });
+
+  it("refuses another org's location on update, for both fields, and leaves the item unchanged", async () => {
+    const svc = makeInventoryService();
+    const own = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Own bin" } });
+    const foreign = await db.location.create({ data: { orgId: TEST_ORG_ID_2, name: "Other org bin" } });
+    await svc.createItem(TEST_ORG_ID, { gtin13: "1000000000014", desiredQuantity: 2, locationId: own.id }, 1);
+    const before = await db.orgItem.findFirst({ where: { orgId: TEST_ORG_ID, gtin13: "1000000000014" } });
+    const logsBefore = await db.inventoryLog.count({ where: { orgId: TEST_ORG_ID, gtin13: "1000000000014" } });
+    const refused = { status: 404, message: "Location not found" };
+
+    await expect(svc.updateItem(TEST_ORG_ID, "1000000000014",
+      { desiredQuantity: 5, expectedDesiredQuantity: 2, locationId: foreign.id, expectedLocationId: own.id }, 1)).rejects.toMatchObject(refused);
+    await expect(svc.updateItem(TEST_ORG_ID, "1000000000014",
+      { backstockLocationId: foreign.id, expectedBackstockLocationId: null }, 1)).rejects.toMatchObject(refused);
+
+    expect(await db.orgItem.findFirst({ where: { orgId: TEST_ORG_ID, gtin13: "1000000000014" } })).toEqual(before);
+    expect(await db.inventoryLog.count({ where: { orgId: TEST_ORG_ID, gtin13: "1000000000014" } })).toBe(logsBefore);
+  });
+
+  it("saves the org's own locations on create and update", async () => {
+    const svc = makeInventoryService();
+    const shelf = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Shelf" } });
+    const backroom = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Backroom" } });
+    const created = await svc.createItem(TEST_ORG_ID, { gtin13: "1000000000015", locationId: shelf.id, backstockLocationId: backroom.id }, 1);
+    expect(created).toMatchObject({ locationId: shelf.id, backstockLocationId: backroom.id });
+    const updated = await svc.updateItem(TEST_ORG_ID, "1000000000015",
+      { locationId: backroom.id, expectedLocationId: shelf.id, backstockLocationId: null, expectedBackstockLocationId: backroom.id }, 1);
+    expect(updated).toMatchObject({ locationId: backroom.id, backstockLocationId: null });
+  });
+
   it("throws 404 updating a non-existent item", async () => {
     const svc = makeInventoryService();
     await expect(svc.updateItem(TEST_ORG_ID, "9999999999999", { desiredQuantity: 1, expectedDesiredQuantity: 0 }, 1)).rejects.toMatchObject({
