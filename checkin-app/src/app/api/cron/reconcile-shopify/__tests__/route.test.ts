@@ -17,6 +17,7 @@ import prisma from '@/lib/prisma';
 import { reportTo } from '@/lib/finishRun';
 import { GET } from '../route';
 
+jest.mock('@/lib/emailOutbox', () => ({ retryDueEmails: jest.fn().mockResolvedValue(0) }));
 jest.mock('@/lib/finance/reconcile', () => ({ runReconcile: jest.fn() }));
 jest.mock('@checkin/expense', () => ({ runExpenseCatchUp: jest.fn() }));
 jest.mock('@checkin/income', () => ({ runReconcile: jest.fn() }));

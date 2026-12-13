@@ -74,15 +74,18 @@ registry copy and keeps it as an `EmailOutbox` row:
 - **Handed over by a library.** The receipt and expense libraries keep their own databases, so
   they cannot write in the outbox's transaction. Each owes its email in its own transaction and
   then hands it to the host binding (`OutcomeMail.post`, `ReceiptReplies.post`), which calls
-  `postKeyed` with a key the library fixes per email and recipient. A hand-over that fails is
-  tried again on the library's next run; a repeat under the same key writes nothing new.
+  `postKeyed` with a key the library fixes per email and recipient. A hand-over that fails is a
+  stuck notice on the Problems list until a person retries it; a repeat under the same key writes
+  nothing new.
   A row can carry message headers, such as the `Auto-Submitted` and `Message-ID` of a reply to a
   mailed receipt.
 - **One automatic retry for a network failure.** A first send that the provider could not be
   reached for, rate-limited, answered with a 5xx, or left unanswered for 15 minutes waits for
-  one automatic retry, and is not on the Problems list meanwhile. The nightly job sends it again,
-  at least 5 minutes after the failure, under the same key and only within 23 hours of the first
-  send, so the provider still recognises the key and a delivered first try is not sent twice.
+  one automatic retry, and is not on the Problems list meanwhile. Every cron run ends by sending
+  the retries that are due, first waiting out the one-minute pause of a failure from that run, so
+  an email that failed during a run is retried in the same run. The retry goes under the same key
+  and only within 23 hours 45 minutes of the first send, so the provider still recognises the key
+  and a delivered first try is not sent twice.
   `autoRetryBy` on the row records that deadline and is cleared when the retry is claimed, so the
   retry happens once and survives a restart. A permanent refusal (a 4xx, a flagged address, a key
   reused with a different body) and an email to an unset list get no retry.
@@ -93,7 +96,7 @@ registry copy and keeps it as an `EmailOutbox` row:
   recognises its key, so the item warns that Retry may deliver a second copy. Retry still sends
   it. A person's Retry gets no automatic retry after it.
 - **The nightly job** marks unanswered sends unconfirmed, sends the automatic retries that are
-  due, then sends rows no after-commit send took.
+  due, then sends rows no after-commit send took; the end of its run retries what failed in it.
 
 Courtesy emails still go through `sendTemplated`.
 

@@ -13,9 +13,9 @@ import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 /**
  * The email outbox: every decision-or-money email is a row, written with the decision and sent
  * after it commits under a Resend Idempotency-Key that is stable per address. A first send that fails
- * for a network reason, or has no answer after 15 minutes, gets one automatic retry from the nightly job
- * while the provider still recognises its key. A send that fails otherwise, or fails again, is a stuck
- * item on the Problems list until a person retries or dismisses it.
+ * for a network reason, or has no answer after 15 minutes, gets one automatic retry at the end of the
+ * next cron run while the provider still recognises its key. A send that fails otherwise, or fails
+ * again, is a stuck item on the Problems list until a person retries or dismisses it.
  */
 
 /** The Problems list's name for the outbox. */
@@ -27,10 +27,10 @@ export const UNCONFIRMED_STEP = "unconfirmed email";
 export const UNCONFIRMED_AFTER_MS = 15 * 60 * 1000;
 /** Resend keeps an idempotency key this long; past it, a resend may deliver a second copy. */
 export const DECIDE_AFTER_MS = 24 * 60 * 60 * 1000;
-/** The automatic retry goes this long after the first send at most, an hour inside the provider's key window. */
-export const AUTO_RETRY_WITHIN_MS = DECIDE_AFTER_MS - 60 * 60 * 1000;
+/** The automatic retry goes this long after the first send at most, 15 minutes inside the provider's key window. */
+export const AUTO_RETRY_WITHIN_MS = DECIDE_AFTER_MS - 15 * 60 * 1000;
 /** The automatic retry waits at least this long after the failure. */
-export const AUTO_RETRY_PAUSE_MS = 5 * 60 * 1000;
+export const AUTO_RETRY_PAUSE_MS = 60 * 1000;
 
 const NO_ANSWER = "No answer from the mail provider within 15 minutes; it may or may not have been delivered";
 const IN_FLIGHT = "The mail provider was still processing an earlier try";
@@ -388,8 +388,23 @@ export async function sweepEmailOutbox(now = new Date()): Promise<{ unconfirmed:
         unconfirmed += count;
     }
 
+    const retried = await retryDue(now);
+
+    const missed = await prisma.emailOutbox.findMany({ where: { status: "PENDING", claimedAt: null }, select: { id: true }, orderBy: { id: "asc" } });
+    await deliverOutbox(missed.map((r) => r.id));
+    const outcomes = await prisma.emailOutbox.findMany({ where: { id: { in: missed.map((r) => r.id) } }, select: { status: true } });
+    return {
+        unconfirmed,
+        retried,
+        sent: outcomes.filter((o) => o.status === "SENT").length,
+        failed: outcomes.filter((o) => o.status !== "SENT").length,
+    };
+}
+
+/** Sends the automatic retry of each row whose pause has passed at `now`; returns how many it sent. */
+async function retryDue(now: Date): Promise<number> {
     const due = await prisma.emailOutbox.findMany({
-        where: { AND: [awaitingRetry(now), { firstFailedAt: { lt: new Date(now.getTime() - AUTO_RETRY_PAUSE_MS) } }] },
+        where: { AND: [awaitingRetry(now), { firstFailedAt: { lte: new Date(now.getTime() - AUTO_RETRY_PAUSE_MS) } }] },
         select: { id: true },
         orderBy: { id: "asc" },
     });
@@ -401,16 +416,30 @@ export async function sweepEmailOutbox(now = new Date()): Promise<{ unconfirmed:
             logger.error(`[email outbox] could not retry row ${id}:`, err);
         }
     }
+    return retried;
+}
 
-    const missed = await prisma.emailOutbox.findMany({ where: { status: "PENDING", claimedAt: null }, select: { id: true }, orderBy: { id: "asc" } });
-    await deliverOutbox(missed.map((r) => r.id));
-    const outcomes = await prisma.emailOutbox.findMany({ where: { id: { in: missed.map((r) => r.id) } }, select: { status: true } });
-    return {
-        unconfirmed,
-        retried,
-        sent: outcomes.filter((o) => o.status === "SENT").length,
-        failed: outcomes.filter((o) => o.status !== "SENT").length,
-    };
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The end of every cron run: waits out the pause of the latest failure still awaiting its
+ * automatic retry, at most `AUTO_RETRY_PAUSE_MS`, then sends every retry that is due, so a send
+ * that failed during the run is retried in the same run. Never rejects.
+ */
+export async function retryDueEmails(wait: (ms: number) => Promise<void> = sleep): Promise<number> {
+    try {
+        const now = new Date();
+        const latest = await prisma.emailOutbox.findFirst({
+            where: { AND: [awaitingRetry(now), { firstFailedAt: { gt: new Date(now.getTime() - AUTO_RETRY_PAUSE_MS) } }] },
+            select: { firstFailedAt: true },
+            orderBy: { firstFailedAt: "desc" },
+        });
+        if (latest?.firstFailedAt) await wait(latest.firstFailedAt.getTime() + AUTO_RETRY_PAUSE_MS - now.getTime());
+        return await retryDue(new Date());
+    } catch (err) {
+        logger.error("[email outbox] the automatic retries could not run:", err);
+        return 0;
+    }
 }
 
 /** A stuck item with the line the Problems page shows under it. */
