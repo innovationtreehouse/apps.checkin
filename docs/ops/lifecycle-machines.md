@@ -3,8 +3,17 @@
 Four machines are written down, each as one declarative definition with its
 legal states and its transition table:
 
-- **Enrollment** (`ProgramParticipant.status`): a participant's place in a program, from
-  unenrolled through payment or a scholarship hold to active.
+- **Enrollment** (`ProgramParticipant`: `status`, `inventoryHeldAt`,
+  `isPaymentPlanRequested`, `paymentPlanDeniedAt` and `feeHelpRequest`): a
+  participant's place in a program, from no place through payment or a scholarship
+  hold to active. Its state spans the first four columns; `feeHelpRequest` is
+  written beside them and does not yet decide the state. It is a step machine: each event is a sequence of
+  compare-and-set steps, run in order by `applySteps` in
+  `src/lib/lifecycle/machine.ts`, which locks the row first. A place is created by
+  `createAs` and deleted by `remove`. The commands in
+  `src/lib/programs/enrollmentCommands.ts` are the only callers. The sealed client
+  makes a write of any of the five columns, or a delete of a row, anywhere else a
+  compile error; raw SQL is left to the raw-SQL scan, as for household status.
 - **Membership process** (`OrgMembershipProcess.status`): one application or
   renewal, from intake through review and payment to active or archived.
 - **Household status** (`OrgMembership.status`): whether the household is a
@@ -70,28 +79,32 @@ is also the step that updates every artifact at once.
 
 ## Reading a red lifecycle test
 
-Seven guards cover this area, and each fails for a different reason:
+Eight guards cover this area, and each fails for a different reason:
 
 - **Artifacts drift** — a machine changed and the generated files were not
   regenerated. Run the command above.
-- **Guard ↔ transitions parity** — a compare-and-set guard's from-state no longer
-  matches the transition table. The guard takes its from-state from the table;
+- **Guard ↔ transitions parity** — an application compare-and-set guard's from-state
+  no longer matches the transition table. The guard takes its from-state from the table;
   reconcile them rather than editing one side.
-- **Enrollment guards** (`enrollmentGuards.integration.test.ts`) — a declared
-  `ENROLLMENT_WRITES` filter or write, run on Postgres over every row shape, admits
-  a state its `ENROLLMENT_GUARDS` entry does not name, or lands a row somewhere else.
-  Decide which is right; a row it lands off the diagram is a real bug.
+- **Enrollment guards** (`enrollmentGuards.integration.test.ts`) — an `ENROLLMENT`
+  event, run on Postgres over every row shape, takes a state its `from` does not
+  name or lands a row somewhere else; or a filter takes different rows on Postgres
+  than the in-memory admission check (`checkAdmission`, run in
+  `enrollmentState.test.ts`) says. Decide which is right; a row it lands off the
+  diagram is a real bug.
 - **Status-literal allowlist** — new code hand-codes a set of statuses instead of
   consuming a state set's query filter. Consume the definition, or add an
   allowlist entry with a justification.
 - **State-space safety** — the bounded state space is enumerated exhaustively and
   `classify` and `validate` disagreed somewhere in it. One of the two is wrong.
+- **Sealed client** (`sealed.test.ts`, under tsc) — the machine registries changed,
+  or a direct write of a sealed column stopped failing to compile.
 - **Enum parity** — a status was added to or removed from the Prisma enum without
   the machine's local union following.
-- **No raw status writes** — code writes a machine column on `ProgramParticipant`,
-  `OrgMembership`, `OrgMembershipProcess` or `Program` (`phase`,
-  `enrollmentStatus`, `offSaleAt`, `saleEndedAt`) outside a declared helper, flag-only
-  writes included, or an allowlisted file's write count changed. Route the write
+- **No raw status writes** — code writes a machine column on `OrgMembershipProcess`
+  or `Program` (`phase`, `enrollmentStatus`, `offSaleAt`, `saleEndedAt`) outside a
+  declared helper, flag-only writes included, or raw SQL updates `ProgramParticipant`,
+  `OrgMembership` or one of those two, or an allowlisted file's write count changed. Route the write
   through the machine's helper, or drop the allowlist row once its file has moved
   onto it.
 

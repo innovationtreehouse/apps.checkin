@@ -45,8 +45,9 @@ const LEAD = { id: 30, dateOfBirth: new Date('1980-01-01T00:00:00Z'), isDeclared
 
 const tx = {
     $queryRaw: jest.fn(),
+    $queryRawUnsafe: jest.fn(),
     program: { findUniqueOrThrow: jest.fn(), count: jest.fn() },
-    programParticipant: { create: jest.fn(), updateMany: jest.fn(), findUniqueOrThrow: jest.fn(), findUnique: jest.fn(), delete: jest.fn() },
+    programParticipant: { create: jest.fn(), updateMany: jest.fn(), findFirst: jest.fn(), findUniqueOrThrow: jest.fn(), findUnique: jest.fn(), delete: jest.fn() },
     rSVP: { deleteMany: jest.fn() },
     reservationNotice: { create: jest.fn() },
     auditLog: { create: jest.fn() },
@@ -80,6 +81,7 @@ beforeEach(() => {
     tx.program.findUniqueOrThrow.mockResolvedValue(run);
     tx.programParticipant.create.mockImplementation(async ({ data }: { data: object }) => data);
     tx.programParticipant.updateMany.mockResolvedValue({ count: 1 });
+    tx.programParticipant.findFirst.mockResolvedValue({ programId: run.id, personId: KID.id, status: 'RESERVED', inventoryHeldAt: null, isPaymentPlanRequested: false, paymentPlanDeniedAt: null });
     tx.programParticipant.findUniqueOrThrow.mockResolvedValue({ programId: run.id, personId: KID.id, status: 'ACTIVE' });
 });
 
@@ -101,7 +103,7 @@ describe('confirming', () => {
 
     it('lets a known-adult lead confirm a free run straight to ACTIVE', async () => {
         await confirmReservation(run.id, KID.id, { id: LEAD.id });
-        expect(tx.programParticipant.updateMany.mock.calls[0][0]).toMatchObject({ where: { status: 'RESERVED' }, data: { status: 'ACTIVE' } });
+        expect(tx.programParticipant.updateMany.mock.calls[0][0]).toMatchObject({ where: { programId: run.id, personId: KID.id, AND: [{ status: 'RESERVED' }, {}] }, data: { status: 'ACTIVE' } });
     });
 
     it('makes a priced run PENDING, owed from now', async () => {
@@ -173,8 +175,8 @@ describe('reserving', () => {
 
 describe('unreserving', () => {
     it('removes only a RESERVED row and queues a RELEASED notice', async () => {
-        (deleteAndReleaseHold as jest.Mock).mockImplementationOnce(async (_p, _person, _run, _only, { audit }) => {
-            await audit(tx, { programId: run.id, personId: KID.id, status: 'RESERVED' });
+        (deleteAndReleaseHold as jest.Mock).mockImplementationOnce(async (_p, _person, _run, _only, { alsoInTx }) => {
+            await alsoInTx?.(tx);
             return { released: false, shopifyOk: true };
         });
         await unreservePlace(run.id, KID.id, LEAD.id);
@@ -185,14 +187,17 @@ describe('unreserving', () => {
 
 describe('releasing at the deadline', () => {
     it('removes only a RESERVED row on a run still past its deadline, filed as the nightly run, with the caller\'s writes and no notice', async () => {
-        (deleteAndReleaseHold as jest.Mock).mockImplementationOnce(async (_p, _person, _run, _only, { audit }) => {
-            await audit(tx, { programId: run.id, personId: KID.id, status: 'RESERVED' });
+        (deleteAndReleaseHold as jest.Mock).mockImplementationOnce(async (_p, _person, _run, _only, { alsoInTx }) => {
+            await alsoInTx?.(tx);
             return { released: false, shopifyOk: true };
         });
         const alsoInTx = jest.fn().mockResolvedValue(undefined);
         await releaseAtDeadline(run, KID.id, TODAY, alsoInTx);
         expect((deleteAndReleaseHold as jest.Mock).mock.calls[0][3]).toEqual({ status: 'RESERVED', program: { confirmationDeadline: { lt: TODAY } } });
-        expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ actorSystem: 'cron:nightly', action: 'DELETE' }) });
+        const { audit } = (deleteAndReleaseHold as jest.Mock).mock.calls[0][4];
+        const row = { programId: run.id, personId: KID.id, status: 'RESERVED' };
+        expect(audit.actor).toEqual({ actorId: 0, actorSystem: 'cron:nightly' });
+        expect(audit.record(row)).toEqual({ action: 'DELETE', oldData: row });
         expect(alsoInTx).toHaveBeenCalledWith(tx);
         expect(tx.reservationNotice.create).not.toHaveBeenCalled();
     });
@@ -225,7 +230,7 @@ describe('moving', () => {
         const batch = await movePlace(FROM, run.id, KID.id, LEAD.id);
         expect(batch).toMatchObject({ programId: run.id, reserved: 1 });
         expect(lockProgramForClaim).toHaveBeenCalledWith(tx, run.id, 1, true);
-        expect(tx.programParticipant.delete).toHaveBeenCalledWith({ where: { programId_personId: { programId: FROM, personId: KID.id }, status: 'RESERVED' } });
+        expect(tx.programParticipant.delete).toHaveBeenCalledWith({ where: { programId_personId: { programId: FROM, personId: KID.id }, AND: [{ status: 'RESERVED' }, { status: 'RESERVED' }] } });
         expect(tx.programParticipant.create.mock.calls[0][0].data).toMatchObject({ programId: run.id, personId: KID.id, status: 'RESERVED', reservedById: LEAD.id });
         expect(tx.auditLog.create.mock.calls.map(([{ data }]: [{ data: { action: string; secondaryAffectedEntity: number; actorId: number } }]) => [data.action, data.secondaryAffectedEntity, data.actorId]))
             .toEqual([['DELETE', FROM, LEAD.id], ['CREATE', run.id, LEAD.id]]);

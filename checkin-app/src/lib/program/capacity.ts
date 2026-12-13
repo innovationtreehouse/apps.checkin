@@ -5,7 +5,7 @@ import { changeProgramStockWith, type StockWriteOptions } from "@/lib/shopify/st
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { isSaleEnded } from "@/lib/programs/saleState";
 import { STATES as ENROLLMENT_STATES } from "@/lib/programs/enrollmentState";
-import { removeEnrollment, withdrawEnrollment } from "@/lib/programs/enrollmentCommands";
+import { removeEnrollment, withdrawEnrollment, type EnrollmentAudit } from "@/lib/programs/enrollmentCommands";
 import { ServiceError } from "@checkin/component-kit";
 import { orgToday } from "@/lib/appSettings";
 
@@ -83,9 +83,13 @@ export async function lockProgramForClaim(
 
 type Only = ProgramParticipantStatus | Prisma.ProgramParticipantWhereInput;
 
-/** How an exit runs: `audit` writes the exit's audit row inside its transaction, so neither commits without the other. */
+/**
+ * How an exit runs: `audit` is the exit's audit row, written inside its transaction so
+ * neither commits without the other, and `alsoInTx` commits with them.
+ */
 export interface ExitOptions extends StockWriteOptions {
-    audit?: (tx: TxClient, enrollment: ProgramParticipant) => Promise<unknown>;
+    audit?: EnrollmentAudit;
+    alsoInTx?: (tx: TxClient) => Promise<void>;
 }
 
 function onlyWhere(only?: Only): Prisma.ProgramParticipantWhereInput {
@@ -120,12 +124,15 @@ export async function deleteAndReleaseHold(
     personId: number,
     program: { shopifyVariantId?: string | null },
     only?: Only,
-    { audit, ...stockOptions }: ExitOptions = {},
+    { audit, alsoInTx, ...stockOptions }: ExitOptions = {},
 ): Promise<{ enrollment: ProgramParticipant; released: boolean; shopifyOk: boolean }> {
     const today = await orgToday();
     const { result, landed } = await changeProgramStockWith({ id: programId, shopifyVariantId: program.shopifyVariantId }, "hold-release", async (tx) => {
-        const enrollment = await removeEnrollment(tx, { programId, personId }, onlyWhere(only));
-        await audit?.(tx, enrollment);
+        const key = { programId, personId };
+        const current = await tx.programParticipant.findUnique({ where: { programId_personId: key }, select: { status: true } });
+        const removal = current?.status === "RESERVED" ? "dropReservation" : "remove";
+        const enrollment = await removeEnrollment(tx, key, removal, onlyWhere(only), audit);
+        await alsoInTx?.(tx);
         const unsoldPlace = enrollment.status === "ACTIVE" && enrollment.seatTakenWithoutSaleAt !== null;
         const released = !!enrollment.inventoryHeldAt || unsoldPlace;
         return { result: { enrollment, released }, delta: await seatReturnDelta(tx, programId, released, today) };
@@ -147,15 +154,14 @@ export async function withdrawParticipant(
     personId: number,
     program: { shopifyVariantId?: string | null },
     only?: Only,
-    { audit, ...stockOptions }: ExitOptions = {},
+    { audit, alsoInTx, ...stockOptions }: ExitOptions = {},
 ): Promise<{ enrollment: ProgramParticipant; released: boolean; shopifyOk: boolean } | null> {
     const today = await orgToday();
     const { result, landed } = await changeProgramStockWith({ id: programId, shopifyVariantId: program.shopifyVariantId }, "hold-release", async (tx) => {
-        const withdrawn = await withdrawEnrollment(tx, { programId, personId }, onlyWhere(only), new Date());
+        const withdrawn = await withdrawEnrollment(tx, { programId, personId }, onlyWhere(only), new Date(), audit);
         if (!withdrawn) return { result: null, delta: 0 };
-        const { heldReleased } = withdrawn;
-        const enrollment = await tx.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId } } });
-        await audit?.(tx, enrollment);
+        const { row: enrollment, heldReleased } = withdrawn;
+        await alsoInTx?.(tx);
         const released = heldReleased === 1 || enrollment.seatTakenWithoutSaleAt !== null;
         return { result: { enrollment, released }, delta: await seatReturnDelta(tx, programId, released, today) };
     }, stockOptions);

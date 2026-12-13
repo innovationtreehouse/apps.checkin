@@ -1,13 +1,14 @@
 /**
- * Every enrollment move, one command per outcome. Each runs inside its caller's
- * transaction, writes the compare-and-set from ENROLLMENT_WRITES and the move's own
- * audit row, and reports what matched. The caller owns the locks and the stock
+ * Every enrollment move, one command per outcome. Each runs an ENROLLMENT event,
+ * creation or removal on the engine, inside its caller's transaction, and writes
+ * the move's own audit row with it. The caller owns the locks and the stock
  * change, which wraps the transaction.
  */
 import type { Prisma, ProgramParticipant } from "@/generated/prisma/client";
 import type { DbClient, TxClient } from "@/lib/db-client";
-import { personActor, recordAudit, systemActor } from "@/lib/auditActor";
-import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
+import { personActor, recordAudit, systemActor, type AuditActor } from "@/lib/auditActor";
+import { applySteps, createAs, remove, type AuditShape } from "@/lib/lifecycle/machine";
+import { ENROLLMENT } from "@/lib/programs/enrollmentState";
 
 export type EnrollmentKey = { programId: number; personId: number };
 
@@ -20,37 +21,44 @@ export type RequestKindData = Pick<Columns, "scholarshipRequestKind">;
 /** What a hand enrollment records beside the move. */
 export type ByHandColumns = Pick<Columns, "pendingSince" | "enrollmentBasis" | "shopifyOrderId" | "seatTakenWithoutSaleAt">;
 
+/** Who an exit is audited as, and the audit row it writes for the row as the exit left it. */
+export type EnrollmentAudit = { actor: AuditActor; record: (row: ProgramParticipant) => AuditShape };
+
+/** The engine's audit choice for an exit: the caller's row, or none when the caller writes none. */
+const exitAudit = (audit?: EnrollmentAudit): EnrollmentAudit | { record: "none" } => audit ?? { record: "none" };
+
 const keyOf = ({ programId, personId }: EnrollmentKey) => ({ programId_personId: { programId, personId } });
+
+/**
+ * Whether the row's last committed version carries a hold, read without waiting
+ * on its lock. A payment-plan decision tries its held event only then, so a hold
+ * still uncommitted elsewhere makes its unheld event wait for it and then refuse,
+ * leaving the new hold for a decision of its own.
+ */
+async function committedHold(tx: TxClient, key: EnrollmentKey): Promise<boolean> {
+    const row = await tx.programParticipant.findUnique({ where: keyOf(key), select: { inventoryHeldAt: true } });
+    return row?.inventoryHeldAt != null;
+}
+
+/** The audit row a payment-plan decision writes: the change the board made. */
+const decision = (newData: Prisma.InputJsonObject) => (): AuditShape => ({ action: "EDIT", newData });
 
 /** Flag a payment-plan request and take its hold. The counts say which half matched. */
 export async function requestPaymentPlanWithHold(tx: TxClient, key: EnrollmentKey, kindData: RequestKindData): Promise<{ flipped: number; held: number }> {
-    const flipped = (await tx.programParticipant.updateMany({
-        where: { ...key, ...ENROLLMENT_WRITES.requestFlag.where },
-        data: ENROLLMENT_WRITES.requestFlag.data(),
-    })).count;
-    const held = (await tx.programParticipant.updateMany({
-        where: { ...key, ...ENROLLMENT_WRITES.takeHold.where },
-        data: { ...ENROLLMENT_WRITES.takeHold.data(new Date()), ...kindData },
-    })).count;
-    return { flipped, held };
+    const { matched } = await applySteps(tx, ENROLLMENT, key, "apply", { with: kindData, record: "none" });
+    return { flipped: matched.requestFlag ?? 0, held: matched.takeHold ?? 0 };
 }
 
 /** Record a fresh payment-plan request whose hold could not be taken. */
 export async function requestPaymentPlanWithoutHold(tx: TxClient, key: EnrollmentKey, kindData: RequestKindData): Promise<number> {
-    const { count } = await tx.programParticipant.updateMany({
-        where: { ...key, ...ENROLLMENT_WRITES.requestWithoutHold.where },
-        data: { ...ENROLLMENT_WRITES.requestWithoutHold.data(), ...kindData },
-    });
-    return count;
+    const { matched } = await applySteps(tx, ENROLLMENT, key, "holdFailed", { with: kindData, record: "none" });
+    return matched.requestWithoutHold ?? 0;
 }
 
 /** Repeat a request whose hold failed before; a stated kind still overwrites. */
 export async function retryPaymentPlanWithoutHold(db: DbClient, key: EnrollmentKey, kindData: RequestKindData): Promise<number> {
-    const { count } = await db.programParticipant.updateMany({
-        where: { ...key, ...ENROLLMENT_WRITES.retryWithoutHold.where },
-        data: { ...ENROLLMENT_WRITES.retryWithoutHold.data(), ...kindData },
-    });
-    return count;
+    const { matched } = await applySteps(db, ENROLLMENT, key, "holdFailedRetry", { with: kindData, record: "none" });
+    return matched.retryWithoutHold ?? 0;
 }
 
 /**
@@ -59,34 +67,23 @@ export async function retryPaymentPlanWithoutHold(db: DbClient, key: EnrollmentK
  * failed took no seat and records none. False when no request was pending.
  */
 export async function approvePaymentPlan(tx: TxClient, key: EnrollmentKey, actorId: number, wasOrgMemberAtApproval: boolean): Promise<boolean> {
+    const actor = personActor(actorId);
     const approval = { pendingSince: null, wasOrgMemberAtApproval };
     const seatTakenWithoutSaleAt = new Date();
-    const held = await tx.programParticipant.updateMany({
-        where: { ...key, ...ENROLLMENT_WRITES.approveHeld.where },
-        data: { ...ENROLLMENT_WRITES.approveHeld.data(), ...approval, seatTakenWithoutSaleAt },
-    });
-
-    let auditData: Prisma.InputJsonObject = { ...ENROLLMENT_WRITES.approveHeld.data(), ...approval, seatTakenWithoutSaleAt };
-    if (held.count === 0) {
-        const unheld = await tx.programParticipant.updateMany({
-            where: { ...key, ...ENROLLMENT_WRITES.approveUnheld.where },
-            data: { ...ENROLLMENT_WRITES.approveUnheld.data(), ...approval },
+    if (await committedHold(tx, key)) {
+        const held = await applySteps(tx, ENROLLMENT, key, "approveHeld", {
+            actor,
+            with: { ...approval, seatTakenWithoutSaleAt },
+            record: decision({ ...ENROLLMENT.steps.approveHeld.data(seatTakenWithoutSaleAt), ...approval, seatTakenWithoutSaleAt }),
         });
-        if (unheld.count === 0) return false;
-        auditData = { ...ENROLLMENT_WRITES.approveUnheld.data(), ...approval, reason: "payment_plan_approved_no_hold" };
+        if (held.applied) return true;
     }
-
-    await tx.auditLog.create({
-        data: {
-            actorId,
-            action: "EDIT",
-            tableName: "ProgramParticipant",
-            affectedEntityId: key.personId,
-            secondaryAffectedEntity: key.programId,
-            newData: auditData,
-        },
+    const unheld = await applySteps(tx, ENROLLMENT, key, "approveUnheld", {
+        actor,
+        with: approval,
+        record: decision({ ...ENROLLMENT.steps.approveUnheld.data(seatTakenWithoutSaleAt), ...approval, reason: "payment_plan_approved_no_hold" }),
     });
-    return true;
+    return unheld.applied;
 }
 
 /**
@@ -96,53 +93,31 @@ export async function approvePaymentPlan(tx: TxClient, key: EnrollmentKey, actor
  * no request was pending.
  */
 export async function denyPaymentPlan(tx: TxClient, key: EnrollmentKey, actorId: number, deniedAt: Date): Promise<boolean> {
-    const held = await tx.programParticipant.updateMany({
-        where: { ...key, ...ENROLLMENT_WRITES.denyHeld.where },
-        data: ENROLLMENT_WRITES.denyHeld.data(deniedAt),
-    });
-
-    let auditData: Prisma.InputJsonObject = ENROLLMENT_WRITES.denyHeld.data(deniedAt);
-    if (held.count === 0) {
-        const noHold = await tx.programParticipant.updateMany({
-            where: { ...key, ...ENROLLMENT_WRITES.denyUnheld.where },
-            data: ENROLLMENT_WRITES.denyUnheld.data(),
+    const actor = personActor(actorId);
+    if (await committedHold(tx, key)) {
+        const held = await applySteps(tx, ENROLLMENT, key, "denyHeld", {
+            actor,
+            at: deniedAt,
+            record: decision(ENROLLMENT.steps.denyHeld.data(deniedAt)),
         });
-        if (noHold.count === 0) return false;
-        auditData = { ...ENROLLMENT_WRITES.denyUnheld.data(), deniedAt: deniedAt.toISOString(), reason: "payment_plan_denied_no_hold" };
+        if (held.applied) return true;
     }
-
-    await tx.auditLog.create({
-        data: {
-            actorId,
-            action: "EDIT",
-            tableName: "ProgramParticipant",
-            affectedEntityId: key.personId,
-            secondaryAffectedEntity: key.programId,
-            newData: auditData,
-        },
+    const unheld = await applySteps(tx, ENROLLMENT, key, "denyUnheld", {
+        actor,
+        at: deniedAt,
+        record: decision({ ...ENROLLMENT.steps.denyUnheld.data(deniedAt), deniedAt: deniedAt.toISOString(), reason: "payment_plan_denied_no_hold" }),
     });
-    return true;
+    return unheld.applied;
 }
 
 /** Record a hold the board placed by hand on a request whose hold failed. False when the row moved on. */
 export async function confirmManualHold(tx: TxClient, key: EnrollmentKey, actorId: number, heldAt: Date): Promise<boolean> {
-    const { count } = await tx.programParticipant.updateMany({
-        where: { ...key, ...ENROLLMENT_WRITES.manualHold.where },
-        data: ENROLLMENT_WRITES.manualHold.data(heldAt),
+    const { applied } = await applySteps(tx, ENROLLMENT, key, "manualHold", {
+        actor: personActor(actorId),
+        at: heldAt,
+        record: decision(ENROLLMENT.steps.manualHold.data(heldAt)),
     });
-    if (count === 0) return false;
-
-    await tx.auditLog.create({
-        data: {
-            actorId,
-            action: "EDIT",
-            tableName: "ProgramParticipant",
-            affectedEntityId: key.personId,
-            secondaryAffectedEntity: key.programId,
-            newData: ENROLLMENT_WRITES.manualHold.data(heldAt),
-        },
-    });
-    return true;
+    return applied;
 }
 
 /** Record that the order spent a seat on this person; it stays spent when they leave. */
@@ -156,15 +131,10 @@ async function spendOrderSeat(tx: TxClient, { programId, personId }: EnrollmentK
  * place was not pending.
  */
 export async function activateOnPayment(tx: TxClient, key: EnrollmentKey, shopifyOrderId: string): Promise<{ activated: boolean; released: number }> {
-    const paid = { pendingSince: null, shopifyOrderId };
-    const released = (await tx.programParticipant.updateMany({
-        where: { ...key, ...ENROLLMENT_WRITES.activateHeld.where },
-        data: { ...ENROLLMENT_WRITES.activateHeld.data(), ...paid },
-    })).count;
-    const unheld = released ? 0 : (await tx.programParticipant.updateMany({
-        where: { ...key, ...ENROLLMENT_WRITES.activateUnheld.where },
-        data: { ...ENROLLMENT_WRITES.activateUnheld.data(), ...paid },
-    })).count;
+    const activate = (event: "activateHeld" | "activateUnheld") =>
+        applySteps(tx, ENROLLMENT, key, event, { with: { pendingSince: null, shopifyOrderId }, record: "none" });
+    const released = (await activate("activateHeld")).matched.activateHeld ?? 0;
+    const unheld = released ? 0 : (await activate("activateUnheld")).matched.activateUnheld ?? 0;
     const activated = released > 0 || unheld > 0;
     if (activated) await spendOrderSeat(tx, key, shopifyOrderId);
     return { activated, released };
@@ -182,25 +152,13 @@ export async function activateByHand(
     actorId: number,
     note: string,
 ): Promise<{ row: ProgramParticipant; held: number } | null> {
-    const held = (await tx.programParticipant.updateMany({
-        where: { ...key, ...ENROLLMENT_WRITES.enrollByHandHeld.where },
-        data: { ...ENROLLMENT_WRITES.enrollByHandHeld.data(), ...byHand(true) },
-    })).count;
-    const unheld = held ? 0 : (await tx.programParticipant.updateMany({
-        where: { ...key, ...ENROLLMENT_WRITES.enrollByHandUnheld.where },
-        data: { ...ENROLLMENT_WRITES.enrollByHandUnheld.data(), ...byHand(false) },
-    })).count;
+    const actor = personActor(actorId);
+    const record = (row: ProgramParticipant): AuditShape => ({ action: "EDIT", newData: { ...row, ...(note && { note }) } });
+    const held = (await applySteps(tx, ENROLLMENT, key, "enrollByHandHeld", { actor, with: byHand(true), record })).matched.enrollByHandHeld ?? 0;
+    const unheld = held ? 0 : (await applySteps(tx, ENROLLMENT, key, "enrollByHandUnheld", { actor, with: byHand(false), record })).matched.enrollByHandUnheld ?? 0;
     if (!held && !unheld) return null;
-
     const row = await tx.programParticipant.findUniqueOrThrow({ where: keyOf(key) });
     if (row.shopifyOrderId) await spendOrderSeat(tx, key, row.shopifyOrderId);
-    await recordAudit(tx, personActor(actorId), {
-        action: "EDIT",
-        tableName: "ProgramParticipant",
-        affectedEntityId: key.personId,
-        secondaryAffectedEntity: key.programId,
-        newData: { ...row, ...(note && { note }) },
-    });
     return { row, held };
 }
 
@@ -219,35 +177,47 @@ async function clearFutureRsvps(tx: TxClient, programId: number, personId: numbe
 
 /**
  * Withdraw a place matching `only`, clearing its hold in the same statement, then
- * clear its future RSVPs. The row lock keeps a concurrent request from taking a
- * hold between the read and the write; exactly one concurrent caller wins, and the
- * rest get null. `heldReleased` is 1 when the withdrawal cleared a hold.
+ * clear its future RSVPs, with `audit`'s row. The row lock keeps a concurrent
+ * request from taking a hold between the read and the write; exactly one
+ * concurrent caller wins, and the rest get null. `heldReleased` is 1 when the
+ * withdrawal cleared a hold.
  */
-export async function withdrawEnrollment(tx: TxClient, key: EnrollmentKey, only: Where, endedAt: Date): Promise<{ heldReleased: number } | null> {
+export async function withdrawEnrollment(
+    tx: TxClient,
+    key: EnrollmentKey,
+    only: Where,
+    endedAt: Date,
+    audit?: EnrollmentAudit,
+): Promise<{ row: ProgramParticipant; heldReleased: number } | null> {
     const locked = await tx.$queryRaw<{ inventoryHeldAt: Date | null }[]>`
         SELECT "inventoryHeldAt" FROM "ProgramParticipant"
         WHERE "programId" = ${key.programId} AND "personId" = ${key.personId} FOR UPDATE`;
-    const { count: won } = await tx.programParticipant.updateMany({
-        where: { ...key, AND: [ENROLLMENT_WRITES.withdraw.where, only] },
-        data: { ...ENROLLMENT_WRITES.withdraw.data(), endedAt },
-    });
-    if (won === 0) return null;
+    const withdrawn = await applySteps(tx, ENROLLMENT, key, "withdraw", { ...exitAudit(audit), where: only, with: { endedAt } });
+    if (!withdrawn.applied) return null;
     await clearFutureRsvps(tx, key.programId, key.personId);
-    return { heldReleased: locked[0]?.inventoryHeldAt ? 1 : 0 };
+    const row = await tx.programParticipant.findUniqueOrThrow({ where: keyOf(key) });
+    return { row, heldReleased: locked[0]?.inventoryHeldAt ? 1 : 0 };
 }
 
-/** Delete a place matching `only`, then its future RSVPs. A missing or non-matching row throws P2025. */
-export async function removeEnrollment(tx: TxClient, key: EnrollmentKey, only: Where): Promise<ProgramParticipant> {
-    const removed = await tx.programParticipant.delete({ where: { ...keyOf(key), ...only } });
+/**
+ * Delete a place matching `only` by `removal`, write `audit`'s row, then delete its
+ * future RSVPs. A missing or non-matching row throws P2025.
+ */
+export async function removeEnrollment(
+    tx: TxClient,
+    key: EnrollmentKey,
+    removal: keyof typeof ENROLLMENT.removals,
+    only: Where,
+    audit?: EnrollmentAudit,
+): Promise<ProgramParticipant> {
+    const { row } = await remove(tx, ENROLLMENT, key, removal, { ...exitAudit(audit), where: only });
     await clearFutureRsvps(tx, key.programId, key.personId);
-    return removed;
+    return row;
 }
 
 /** Create a first claim and its audit row: ACTIVE on a free program, PENDING on a priced one. */
 export async function enrollPlace(tx: TxClient, key: EnrollmentKey, isFree: boolean, actorId: number): Promise<ProgramParticipant> {
-    const row = await tx.programParticipant.create({
-        data: { ...key, status: isFree ? "ACTIVE" : "PENDING" },
-    });
+    const row = await createAs(tx, ENROLLMENT, isFree ? "enrollComp" : "enrollPaid", key);
     await recordAudit(tx, personActor(actorId), {
         action: "CREATE",
         tableName: "ProgramParticipant",
@@ -264,11 +234,9 @@ export async function enrollPlace(tx: TxClient, key: EnrollmentKey, isFree: bool
  * join the new stint. Null when the place is no longer withdrawn.
  */
 export async function reenrollPlace(tx: TxClient, key: EnrollmentKey, isFree: boolean, actorId: number): Promise<ProgramParticipant | null> {
-    const reenroll = isFree ? ENROLLMENT_WRITES.reenrollComp : ENROLLMENT_WRITES.reenrollPaid;
-    const { count } = await tx.programParticipant.updateMany({
-        where: { ...key, ...reenroll.where },
-        data: {
-            ...reenroll.data(),
+    const { applied } = await applySteps(tx, ENROLLMENT, key, isFree ? "reenrollComp" : "reenrollPaid", {
+        actor: personActor(actorId),
+        with: {
             endedAt: null,
             pendingSince: new Date(),
             scholarshipRequestKind: null,
@@ -277,24 +245,14 @@ export async function reenrollPlace(tx: TxClient, key: EnrollmentKey, isFree: bo
             seatTakenWithoutSaleAt: null,
             enrollmentBasis: null,
         },
+        record: (row) => ({ action: "EDIT", newData: row }),
     });
-    if (count === 0) return null;
-    const row = await tx.programParticipant.findUniqueOrThrow({ where: keyOf(key) });
-    await recordAudit(tx, personActor(actorId), {
-        action: "EDIT",
-        tableName: "ProgramParticipant",
-        affectedEntityId: key.personId,
-        secondaryAffectedEntity: key.programId,
-        newData: row,
-    });
-    return row;
+    return applied ? tx.programParticipant.findUniqueOrThrow({ where: keyOf(key) }) : null;
 }
 
 /** Reserve a place for a person: a RESERVED row and its audit row. */
 export async function reservePlace(tx: TxClient, key: EnrollmentKey, actorId: number, reservedAt: Date): Promise<ProgramParticipant> {
-    const row = await tx.programParticipant.create({
-        data: { ...key, status: "RESERVED", pendingSince: null, reservedById: actorId, reservedAt },
-    });
+    const row = await createAs(tx, ENROLLMENT, "reserve", { ...key, pendingSince: null, reservedById: actorId, reservedAt });
     await recordAudit(tx, personActor(actorId), {
         action: "CREATE",
         tableName: "ProgramParticipant",
@@ -310,44 +268,30 @@ export async function reservePlace(tx: TxClient, key: EnrollmentKey, actorId: nu
  * Null when the place is no longer reserved.
  */
 export async function confirmReservedPlace(tx: TxClient, key: EnrollmentKey, isFree: boolean, actorId: number): Promise<ProgramParticipant | null> {
-    const write = isFree ? ENROLLMENT_WRITES.confirmComp : ENROLLMENT_WRITES.confirmPaid;
-    const { count } = await tx.programParticipant.updateMany({
-        where: { ...key, ...write.where },
-        data: { ...write.data(), pendingSince: isFree ? null : new Date() },
+    const { applied } = await applySteps(tx, ENROLLMENT, key, isFree ? "confirmComp" : "confirmPaid", {
+        actor: personActor(actorId),
+        with: { pendingSince: isFree ? null : new Date() },
+        record: (row) => ({ action: "EDIT", newData: row }),
     });
-    if (count === 0) return null;
-    const confirmed = await tx.programParticipant.findUniqueOrThrow({ where: keyOf(key) });
-    await recordAudit(tx, personActor(actorId), {
-        action: "EDIT",
-        tableName: "ProgramParticipant",
-        affectedEntityId: key.personId,
-        secondaryAffectedEntity: key.programId,
-        newData: confirmed,
-    });
-    return confirmed;
+    return applied ? tx.programParticipant.findUniqueOrThrow({ where: keyOf(key) }) : null;
 }
 
 /**
- * Clear a hold left on an ACTIVE place, which no guard admits. Only the caller
+ * Clear a hold left on an ACTIVE place, which no other event admits. Only the caller
  * whose write matches owns the seat's return; false when it was cleared meanwhile.
  */
 export async function releaseStrandedHold(tx: TxClient, key: EnrollmentKey, heldAt: Date | null, saleEnded: boolean): Promise<boolean> {
-    const { count } = await tx.programParticipant.updateMany({
-        where: { ...key, status: "ACTIVE", inventoryHeldAt: { not: null } },
-        data: { inventoryHeldAt: null },
+    const { applied } = await applySteps(tx, ENROLLMENT, key, "healStrandedHold", {
+        actor: systemActor("cron:lifecycle-reconcile"),
+        record: () => ({
+            action: "EDIT",
+            oldData: {
+                status: "ACTIVE",
+                inventoryHeldAt: heldAt?.toISOString() ?? null,
+                reason: "lifecycle-reconcile: enrollment I1 (stranded hold on ACTIVE)",
+            },
+            newData: { inventoryHeldAt: null, releaseSkippedSaleEnded: saleEnded },
+        }),
     });
-    if (count !== 1) return false;
-    await recordAudit(tx, systemActor("cron:lifecycle-reconcile"), {
-        action: "EDIT",
-        tableName: "ProgramParticipant",
-        affectedEntityId: key.personId,
-        secondaryAffectedEntity: key.programId,
-        oldData: {
-            status: "ACTIVE",
-            inventoryHeldAt: heldAt?.toISOString() ?? null,
-            reason: "lifecycle-reconcile: enrollment I1 (stranded hold on ACTIVE)",
-        },
-        newData: { inventoryHeldAt: null, releaseSkippedSaleEnded: saleEnded },
-    });
-    return true;
+    return applied;
 }

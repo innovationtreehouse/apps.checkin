@@ -9,6 +9,7 @@ import type { EnrollmentBasis, Prisma, ProgramParticipant } from "@/generated/pr
 import type { TxClient } from "@/lib/db-client";
 import type { AuthenticatedUser } from "@/types/auth";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
+import { personActor } from "@/lib/auditActor";
 import { sendNotification } from "@/lib/notifications";
 import { deleteAndReleaseHold, ENROLLMENT_CLOSED, type ExitOptions, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, SALE_ENDED, withdrawParticipant } from "@/lib/program/capacity";
 import { checkProgramAge, hasKnownAge, isKnownAdult } from "@/lib/programAge";
@@ -374,18 +375,12 @@ export async function exitParticipant(programId: number, personId: number, reque
     // with the exit: a removal's audit is the only record that its order spent a seat.
     const exitOptions: ExitOptions = {
         inRequest: true,
-        audit: (tx, enrollment) => tx.auditLog.create({
-            data: {
-                actorId: currentUserId,
-                action: mode === 'withdraw' ? 'EDIT' : 'DELETE',
-                tableName: 'ProgramParticipant',
-                affectedEntityId: personId,
-                secondaryAffectedEntity: programId,
-                ...(mode === 'withdraw'
-                    ? { newData: { ...enrollment, ...(reason && { reason }) } }
-                    : { oldData: enrollment, ...(reason && { newData: { reason } }) }),
-            },
-        }),
+        audit: {
+            actor: personActor(currentUserId),
+            record: (enrollment) => mode === 'withdraw'
+                ? { action: 'EDIT', newData: { ...enrollment, ...(reason && { reason }) } }
+                : { action: 'DELETE', oldData: enrollment, ...(reason && { newData: { reason } }) },
+        },
     };
     let exit: Awaited<ReturnType<typeof withdrawParticipant>>;
     try {

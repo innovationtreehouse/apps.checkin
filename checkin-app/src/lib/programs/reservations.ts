@@ -3,7 +3,7 @@ import type { TxClient } from "@/lib/db-client";
 import type { Program, ProgramParticipant, ProgramParticipantStatus } from "@/generated/prisma/client";
 import { ServiceError } from "@checkin/component-kit";
 import { orgToday } from "@/lib/appSettings";
-import { type AuditActor, personActor, recordAudit, systemActor } from "@/lib/auditActor";
+import { type AuditActor, personActor, systemActor } from "@/lib/auditActor";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { householdHasAdultLead, householdLeadsWhere } from "@/lib/household/leads";
@@ -214,13 +214,9 @@ export async function movePlace(fromProgramId: number, toProgramId: number, pers
             if (!old) throw new ServiceError(404, `${judged.person.name ?? "This person"} has no place on ${from.name}.`);
             if (old.status !== "RESERVED") throw new ServiceError(409, NOT_RESERVED);
             // A RESERVED row holds no Shopify stock, so removing it owes no stock change.
-            const removed = await removeEnrollment(tx, { programId: fromProgramId, personId }, { status: "RESERVED" });
-            await recordAudit(tx, personActor(actorId), {
-                action: "DELETE",
-                tableName: "ProgramParticipant",
-                affectedEntityId: personId,
-                secondaryAffectedEntity: fromProgramId,
-                oldData: removed,
+            await removeEnrollment(tx, { programId: fromProgramId, personId }, "dropReservation", { status: "RESERVED" }, {
+                actor: personActor(actorId),
+                record: (removed) => ({ action: "DELETE", oldData: removed }),
             });
             await tx.reservationNotice.create({ data: { personId, programId: fromProgramId, kind: "RELEASED" } });
 
@@ -272,16 +268,8 @@ async function removeReservation(run: Program, personId: number, { actor, inRequ
     try {
         await deleteAndReleaseHold(run.id, personId, run, only, {
             inRequest,
-            audit: async (tx, enrollment: ProgramParticipant) => {
-                await recordAudit(tx, actor, {
-                    action: "DELETE",
-                    tableName: "ProgramParticipant",
-                    affectedEntityId: personId,
-                    secondaryAffectedEntity: run.id,
-                    oldData: enrollment,
-                });
-                await alsoInTx?.(tx);
-            },
+            audit: { actor, record: (enrollment) => ({ action: "DELETE", oldData: enrollment }) },
+            alsoInTx,
         });
     } catch (e) {
         if (isPrismaError(e, "P2025")) throw new ServiceError(404, NOT_RESERVED);

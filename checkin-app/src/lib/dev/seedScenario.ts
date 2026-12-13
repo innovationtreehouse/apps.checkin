@@ -11,7 +11,7 @@ import { markCheckStarted } from "@/lib/membership/checkStarted";
 import { certifyPaymentPlan } from "@/lib/membership/payment";
 import { createRenewalProcess } from "@/lib/membership/renewal";
 import { fromWhere } from "@/lib/membership/lifecycle";
-import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
+import { ENROLLMENT } from "@/lib/programs/enrollmentState";
 import { applyPresenceIntent } from "@/lib/presence/project";
 import { orgToday } from "@/lib/appSettings";
 import { setBucketOwner, setBucketTreasurer } from "@/lib/finance/budgetOwners";
@@ -295,8 +295,8 @@ async function seedEnrollments(prisma: Db, people: Map<string, Person>): Promise
     for (const { program: programName, person } of WITHDRAWN) {
         const program = await prisma.program.findFirstOrThrow({ where: { name: programName } });
         await prisma.programParticipant.updateMany({
-            where: { programId: program.id, personId: people.get(person)!.id, ...ENROLLMENT_WRITES.withdraw.where },
-            data: ENROLLMENT_WRITES.withdraw.data(),
+            where: { programId: program.id, personId: people.get(person)!.id, ...ENROLLMENT.steps.withdraw.where },
+            data: ENROLLMENT.steps.withdraw.data(new Date()),
         });
     }
 }
@@ -306,19 +306,19 @@ async function seedEnrollments(prisma: Db, people: Map<string, Person>): Promise
 async function requestHelp(prisma: Db, programId: number, personId: number, kind: ScholarshipRequestKind, then?: "approve" | "deny"): Promise<void> {
     const where = { programId, personId };
     const now = new Date();
-    await prisma.programParticipant.updateMany({ where: { ...where, ...ENROLLMENT_WRITES.requestFlag.where }, data: ENROLLMENT_WRITES.requestFlag.data() });
+    await prisma.programParticipant.updateMany({ where: { ...where, ...ENROLLMENT.steps.requestFlag.where }, data: ENROLLMENT.steps.requestFlag.data(now) });
     await prisma.programParticipant.updateMany({
-        where: { ...where, ...ENROLLMENT_WRITES.takeHold.where },
-        data: { ...ENROLLMENT_WRITES.takeHold.data(now), scholarshipRequestKind: kind },
+        where: { ...where, ...ENROLLMENT.steps.takeHold.where },
+        data: { ...ENROLLMENT.steps.takeHold.data(now), scholarshipRequestKind: kind },
     });
     if (then === "approve") {
         await prisma.programParticipant.updateMany({
-            where: { ...where, ...ENROLLMENT_WRITES.approveHeld.where },
-            data: { ...ENROLLMENT_WRITES.approveHeld.data(), seatTakenWithoutSaleAt: now, wasOrgMemberAtApproval: true },
+            where: { ...where, ...ENROLLMENT.steps.approveHeld.where },
+            data: { ...ENROLLMENT.steps.approveHeld.data(now), seatTakenWithoutSaleAt: now, wasOrgMemberAtApproval: true },
         });
     }
     if (then === "deny") {
-        await prisma.programParticipant.updateMany({ where: { ...where, ...ENROLLMENT_WRITES.denyHeld.where }, data: ENROLLMENT_WRITES.denyHeld.data(now) });
+        await prisma.programParticipant.updateMany({ where: { ...where, ...ENROLLMENT.steps.denyHeld.where }, data: ENROLLMENT.steps.denyHeld.data(now) });
     }
 }
 

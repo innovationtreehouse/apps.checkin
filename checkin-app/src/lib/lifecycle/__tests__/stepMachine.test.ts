@@ -305,7 +305,7 @@ describe("applySteps", () => {
 
     it("writes no audit row when the caller asks for none", async () => {
         const { db, rows, audit } = fakeDb([seat("PENDING", false)]);
-        await applySteps(db, SEAT, KEY, "finishOpen", { actor, record: "none" });
+        await applySteps(db, SEAT, KEY, "finishOpen", { record: "none" });
         expect(rows[0].status).toBe("ACTIVE");
         expect(audit).toHaveLength(0);
     });

@@ -1,7 +1,7 @@
 /**
  * The sealed client type: the Prisma client with each state machine's columns
  * removed from the data of every model write method, nested writes included. A
- * machine's columns are written only by `apply` and `create` in `./machine.ts`;
+ * machine's columns are written only by the engine in `./machine.ts`;
  * anywhere else, setting one through a model method is a compile error naming
  * {@link WrittenOnlyByItsMachine}. A model in {@link Removed} has no `delete` or
  * `deleteMany`, and a nested delete of its rows takes only
@@ -26,10 +26,10 @@ export type Scalars<N extends ModelName> = Payload<N>["scalars"];
 export type Registry = { readonly [N in ModelName]?: keyof Scalars<N> & string };
 
 /** The machine registry the app's client is sealed by. */
-export type Governed = { OrgMembership: "status" };
+export type Governed = { OrgMembership: "status"; ProgramParticipant: "status" | "inventoryHeldAt" | "isPaymentPlanRequested" | "paymentPlanDeniedAt" | "feeHelpRequest" };
 
 /** The models whose rows only their machine's `remove` deletes. */
-export type Removed = never;
+export type Removed = "ProgramParticipant";
 
 declare const sealed: unique symbol;
 /** What a sealed column accepts outside its machine: nothing a caller can construct. */
