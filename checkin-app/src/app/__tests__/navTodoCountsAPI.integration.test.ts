@@ -261,6 +261,27 @@ describe('Nav todo-counts API', () => {
         }
     });
 
+    it('keeps the emergency-contact todo while the only contact matches a member, and drops it for a valid one', async () => {
+        const hasContactTodo = async () => {
+            const data = await (await callAs({ id: leadId, householdId: householdAId })).json();
+            return data.member.household.some((t: { key: string; label: string }) =>
+                t.key === 'emergency-contact' && t.label === 'Add a household emergency contact');
+        };
+        try {
+            await prisma.emergencyContact.create({
+                data: { householdId: householdAId, name: 'Member A2', phone: '555-0102', phoneDigits: '5550102', conflictParticipantId: secondMemberId, conflictedAt: new Date() },
+            });
+            expect(await hasContactTodo()).toBe(true);
+
+            await prisma.emergencyContact.create({
+                data: { householdId: householdAId, name: `Neighbour ${TAG}`, phone: '555-0199', phoneDigits: '5550199' },
+            });
+            expect(await hasContactTodo()).toBe(false);
+        } finally {
+            await prisma.emergencyContact.deleteMany({ where: { householdId: householdAId } });
+        }
+    });
+
     it('surfaces a lead bucket with only ended-and-unconfirmed attendance', async () => {
         const res = await callAs({ id: leadId, householdId: householdAId });
         const data = await res.json();

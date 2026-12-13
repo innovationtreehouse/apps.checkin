@@ -23,6 +23,10 @@ import {
 } from '@/lib/trusted-adult/service';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
+import { GET as BOARD_QUEUE } from '@/app/api/safety/trusted-adults/route';
+import { getServerSession } from 'next-auth/next';
+
+jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const sendEmail = jest.fn().mockResolvedValue(true);
 jest.mock('@/lib/email', () => ({
@@ -442,6 +446,26 @@ describe('Trusted Adults service', () => {
         const revokeAudit = await latestAudit(ta2.id);
         expect(revokeAudit?.actorId).toBe(boardId);
         expect(normalizeAuditData(revokeAudit?.newData)).toMatchObject({ status: 'REVOKED', override: 'revoke' });
+    });
+
+    it('a withdrawn trusted adult leaves the Board queue, keeps its row, and is audited', async () => {
+        const boardQueueIds = async () => {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            const res = await BOARD_QUEUE(new Request('http://localhost:4000/api/safety/trusted-adults') as never);
+            expect(res.status).toBe(200);
+            const body: { trustedAdults: Array<{ id: number }> } = await res.json();
+            return body.trustedAdults.map((t) => t.id);
+        };
+        const ta = await discloseOne();
+        expect(await boardQueueIds()).toContain(ta.id);
+
+        await withdrawTrustedAdult(ta.id, leadId);
+
+        expect(await boardQueueIds()).not.toContain(ta.id);
+        expect(await prisma.trustedAdult.findUnique({ where: { id: ta.id } })).not.toBeNull();
+        const audit = await latestAudit(ta.id);
+        expect(audit?.actorId).toBe(leadId);
+        expect(normalizeAuditData(audit?.newData)).toMatchObject({ status: 'REVOKED' });
     });
 
     // Withdraw revokes every review the adult has, the superseded approval included.
