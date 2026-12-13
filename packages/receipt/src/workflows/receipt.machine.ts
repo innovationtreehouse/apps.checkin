@@ -48,6 +48,8 @@ export const receiptMachine = setup({
       on: {
         OCR_SUCCEEDED: { target: 'uploaded'   },
         OCR_FAILED:    { target: 'ocr_failed' },
+        // The uploader's daily allowance is used up: the receipt waits for a later reading.
+        OCR_DELAYED:   { target: 'ocr_queued' },
         DISCARD:       { target: 'discarded'  },
         REJECT:        { target: 'rejected'   },
       },

@@ -125,6 +125,11 @@ describe('intake pipeline transitions', () => {
     expect(transition('ocr_queued', 'OCR_FAILED')).toBe('ocr_failed');
   });
 
+  it('auto_upload → OCR_DELAYED → ocr_queued (allowance used up)', () => {
+    expect(transition('auto_upload', 'OCR_DELAYED')).toBe('ocr_queued');
+    expect(isLegalTransition('ocr_queued', 'OCR_DELAYED')).toBe(false);
+  });
+
   it('a queued receipt has no reading result to apply', () => {
     expect(isLegalTransition('ocr_queued', 'OCR_SUCCEEDED')).toBe(false);
   });

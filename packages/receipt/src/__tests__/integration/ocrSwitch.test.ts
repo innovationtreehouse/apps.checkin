@@ -76,7 +76,7 @@ describeDb("automatic reading switch", () => {
     const id = await intakeMailedReceipt(ALICE, textFile(), "text/plain", async () => undefined);
     expect(await stateOf(id)).toBe("ocr_queued");
     await turnOcrOff();
-    expect(await readQueued(id, ALICE)).toBe(true);
+    expect(await readQueued(id, ALICE)).toBe("read");
     expect(await db.receiptDetail.findUnique({ where: { id } })).toMatchObject({ state: "ocr_failed", validationNotes: OCR_OFF_NOTE });
     expect(extract).not.toHaveBeenCalled();
     expect(await ocrCalls()).toBe(0);

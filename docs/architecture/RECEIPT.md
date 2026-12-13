@@ -102,7 +102,7 @@ its reading.
 | The upload's background read (`readInBackground`) | started as the upload answers, in the process that took it | that one receipt |
 | "Read it again" | moves `ocr_failed` back to `ocr_queued`, answers, then reads in the background the same way | that one receipt |
 | Finance assigning a held mail item, or releasing a deferred one (`src/services/mailQueueService.ts`) | reads the new receipt in the background the same way, then checks a mailed body for a copy | that one receipt |
-| The drain (`drainOcrQueue` in `src/services/ocrDrain.ts`) | after the daily mail run and after finance's catch-up, under the mail lease | 20 readings, one at a time, oldest `ocrQueuedAt` first, within 10 minutes |
+| The drain (`drainOcrQueue` in `src/services/ocrDrain.ts`) | after the daily mail run and after finance's catch-up, under the mail lease | 20 readings, one at a time, oldest `ocrQueuedAt` first, within 10 minutes; an uploader out of allowance is passed over |
 
 The background read is not awaited and holds no lease. A process that dies before
 it claims the receipt leaves it at `ocr_queued` for the next daily drain; one that
@@ -116,8 +116,16 @@ background read and the drain never read one receipt twice. The result is writte
 only while the receipt is still `auto_upload`.
 
 **Allowance.** The claim charges the uploader's daily reading allowance, for uploads
-and mail alike, and saving an upload charges nothing. A receipt over the allowance
-lands in `ocr_failed` with a note to type the details or read it again tomorrow. With
+and mail alike, and saving an upload charges nothing. The allowance delays a reading
+but never changes its result. A receipt over it goes back to `ocr_queued`, unread and
+charged nothing, audited as `ocr_delayed`, with the note "Will be read automatically
+tomorrow". It keeps its `ocrQueuedAt`, so a later drain reads it first once the
+allowance has room. A drain that meets an uploader out of allowance puts back that one
+receipt and passes over the rest of theirs until it ends; they count against neither
+its cap nor anyone else's turn. Finance or the Board can reset the allowance, and the
+next drain, or finance's catch-up, then reads the receipt. While it waits the
+submitter may type details into it; the reading keeps every field and line they
+typed and fills in the rest. With
 automatic reading switched off, a new receipt lands in `ocr_failed` with the
 switched-off note as it is saved, and a claimed one the same way; "Read it again"
 answers 503 with that note.
@@ -151,8 +159,10 @@ reading. A reading with lines but no retailer, date or total counts as good; the
 pipeline sends it to `submitter_review` to be filled in.
 
 From `ocr_failed` a person can type the details and resubmit, retry the reading,
-discard the receipt or reject it. A good reading replaces whatever was typed, so the
-page asks first, and `editsSinceReading` in `src/lib/submitterCorrections.ts` counts
+discard the receipt or reject it. At `ocr_queued` a person can type details too; saving them
+leaves the receipt queued for its reading. A good reading keeps every field and line a
+person typed (`handEdited`) and fills in the rest; the page asks before "Read it again",
+since unsaved changes are lost, and `editsSinceReading` in `src/lib/submitterCorrections.ts` counts
 only the field edits after the latest `ocr_complete` audit row as corrections. A receipt whose
 reading died mid-call stays in `auto_upload` until the daily sweep moves it to
 `ocr_failed`, once its reading started more than ten minutes ago. Nothing sweeps
@@ -183,7 +193,8 @@ Reading comes before the chain:
 
 ```
 ocr_queued ──OCR_STARTED──▶ auto_upload ──OCR_SUCCEEDED──▶ uploaded ─▶ (the chain above)
-    │                            └────────OCR_FAILED─────▶ ocr_failed   (a failed reading, reading switched off, allowance used up, file missing)
+    │                            ├────────OCR_FAILED─────▶ ocr_failed   (a failed reading, reading switched off, file missing)
+    │                            └────────OCR_DELAYED────▶ ocr_queued   (allowance used up)
     ├──OCR_FAILED──▶ ocr_failed      (reading switched off when the receipt is saved)
     ├──DISCARD──▶ discarded
     └──REJECT───▶ rejected
