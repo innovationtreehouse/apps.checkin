@@ -341,6 +341,35 @@ describe('Cron Nightly API Integration Tests', () => {
             expect(message).not.toContain('Abandoned keyholders');
         });
 
+        // A deleted open visit is erased, not abandoned: the sweep must not depart it.
+        it('leaves a deleted open visit open and out of the notice', async () => {
+            await closeAllOpenVisits();
+            await prisma.auditLog.deleteMany();
+            mockBadVisitIds.clear();
+
+            const arrivedAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+            await prisma.visit.create({ data: { personId: normalUserId, arrivedAt } });
+            const deleted = await prisma.visit.create({
+                data: { personId: keyholderId, arrivedAt, deletedAt: new Date(), deletedById: boardMemberId }
+            });
+
+            const res = await GET(cronReq());
+            expect(res.status).toBe(200);
+            const data = await res.json();
+            expect(data.facilityClose.checkedOutCount).toBe(1);
+            expect(data.facilityClose.abandonedKeyholders).toBe(0);
+
+            const after = await prisma.visit.findUnique({ where: { id: deleted.id } });
+            expect(after?.departedAt).toBeNull();
+            expect(after?.departedVia).toBeNull();
+
+            const notes = await prisma.auditLog.findMany({ where: { tableName: 'SYSTEM_NOTIFY' } });
+            expect(notes).toHaveLength(1);
+            const message = (notes[0].newData as { message: string }).message;
+            expect(message).toContain('Normal User');
+            expect(message).not.toContain('Forgetful Keyholder');
+        });
+
         it('names only keyholders whose visit the sweep closed or could not close, and counts only real checkouts', async () => {
             await closeAllOpenVisits();
             await prisma.auditLog.deleteMany();
