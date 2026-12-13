@@ -395,12 +395,14 @@ defineRoute({
 // session is admitted; the handler narrows the rows with reservationStaffRuns
 // (access-resolvers), the predicate the reservation staff gates admit by.
 // Bag: { Program } rows of id, name, phase, reservationsEnabled and
-// confirmationDeadline, all public.
+// confirmationDeadline, and { ProgramReservationSetup } rows of programId and
+// remindersSaved, all public; the picker lists a run only when reservationRefusal
+// admits it, which needs the reminder schedule saved.
 defineRoute({
     endpoint: 'GET /api/programs/reservation-staffed',
     authorize: 'authenticated',
     envelope: 'programs',
-    returns: ['Program'],
+    returns: ['Program', 'ProgramReservationSetup'],
     orderedView: [
         ['authenticated', ['public']],
     ],
