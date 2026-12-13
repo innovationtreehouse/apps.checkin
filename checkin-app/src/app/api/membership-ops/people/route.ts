@@ -10,8 +10,8 @@ import { mintPersonId } from "@/lib/person/mintId";
 import { nameWrite } from "@/lib/person/name";
 import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
-import { personActor } from "@/lib/auditActor";
-import { type DbClient, withTx } from "@/lib/db-client";
+import { personActor, recordAudit } from "@/lib/auditActor";
+import { type DbClient, type TxClient, withTx } from "@/lib/db-client";
 import { apiError } from "@/lib/api-response";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
@@ -36,6 +36,19 @@ class SelfGrantAddError extends Error {
 }
 
 const OWN_HOUSEHOLD_ADD = "You cannot add someone to your own household — someone outside your household must.";
+
+type AddedPerson = { id: number; householdId: number; email: string | null; name: string };
+
+/** Audits the staff add of `person`, in the shape a household lead's add uses. */
+async function auditAdd<T extends AddedPerson>(tx: TxClient, actorId: number, person: T): Promise<T> {
+    await recordAudit(tx, personActor(actorId), {
+        action: "EDIT",
+        tableName: "Person",
+        affectedEntityId: person.id,
+        newData: { householdId: person.householdId, email: person.email, name: person.name },
+    });
+    return person;
+}
 
 export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (req, auth) => {
     try {
@@ -115,7 +128,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 }
                 parent = await withTx(prisma, async (tx) => {
                     await removeAliasesForSignInEmail(tx, parentEmail, personActor(auth.user.id), "participant_add");
-                    return createInOwnHousehold(tx, { email: parentEmail, name: parentName.trim(), ...normalizeAdultDob(parentDob, today, !!parentOver25) });
+                    return auditAdd(tx, auth.user.id, await createInOwnHousehold(tx, { email: parentEmail, name: parentName.trim(), ...normalizeAdultDob(parentDob, today, !!parentOver25) }));
                 });
             } else {
                 joinsExistingHousehold = true;
@@ -154,7 +167,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 const lockedRefusal = await ownHouseholdRefusal(tx, targetHouseholdId);
                 if (lockedRefusal) throw new SelfGrantAddError(lockedRefusal);
                 if (email) await removeAliasesForSignInEmail(tx, email, personActor(auth.user.id), "participant_add");
-                return tx.person.create({
+                return auditAdd(tx, auth.user.id, await tx.person.create({
                     data: {
                         id: await mintPersonId(tx),
                         name: nameWrite(name),
@@ -162,16 +175,16 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                         ...normalizeAdultDob(dob, today, !!over25),
                         householdId: targetHouseholdId
                     }
-                });
+                }));
             });
         } else {
             newParticipant = await withTx(prisma, async (tx) => {
                 if (email) await removeAliasesForSignInEmail(tx, email, personActor(auth.user.id), "participant_add");
-                return createInOwnHousehold(tx, {
+                return auditAdd(tx, auth.user.id, await createInOwnHousehold(tx, {
                     name: nameWrite(name)!,
                     ...(email && { email }),
                     ...normalizeAdultDob(dob, today, !!over25),
-                });
+                }));
             });
         }
 
