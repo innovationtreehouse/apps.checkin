@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { HELD_MAIL_DISCARD_AFTER_MS, HELD_MAIL_DISCARD_WARNING_MS, heldMailDiscardLine, heldMailDueForDiscard } from "../../lib/heldMailDiscard";
+import { HELD_MAIL_DISCARD_AFTER_MS, MAIL_WARNING_MS, heldMailDiscardLine, heldMailDueForDiscard, unprocessedMailExpiryLine } from "../../lib/mailWarnings";
 
 const NOW = new Date("2034-01-01T00:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
-const WARN_FROM = HELD_MAIL_DISCARD_AFTER_MS - HELD_MAIL_DISCARD_WARNING_MS;
+const WARN_FROM = HELD_MAIL_DISCARD_AFTER_MS - MAIL_WARNING_MS;
 const heldAgo = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
 
 describe("heldMailDueForDiscard", () => {
@@ -32,5 +32,12 @@ describe("heldMailDiscardLine", () => {
   it("names the count and the 10-day window", () => {
     expect(heldMailDiscardLine(1)).toBe("1 held item will be discarded in the next 10 days");
     expect(heldMailDiscardLine(4)).toBe("4 held items will be discarded in the next 10 days");
+  });
+});
+
+describe("unprocessedMailExpiryLine", () => {
+  it("names the count and the 10-day window", () => {
+    expect(unprocessedMailExpiryLine(1)).toBe("1 mailed message will expire unprocessed in the next 10 days");
+    expect(unprocessedMailExpiryLine(2)).toBe("2 mailed messages will expire unprocessed in the next 10 days");
   });
 });

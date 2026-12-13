@@ -8,7 +8,7 @@ import { audit } from "../repositories/receipt";
 import { fileStore, fiscalYearEndMonth, getOrgId } from "../runtime";
 import { RETENTION_FILE_DELETED } from "../lib/fileStorage";
 import { BODY_COPY_DISCARDED } from "../lib/receipt-flow";
-import { HELD_MAIL_DISCARD_AFTER_MS, HELD_MAIL_DISCARD_WARNING_MS } from "../lib/heldMailDiscard";
+import { HELD_MAIL_DISCARD_AFTER_MS, MAIL_WARNING_MS } from "../lib/mailWarnings";
 import { CATCH_UP_CAP } from "./catchUp";
 import { closeUnreplyable } from "./mailReplies";
 import { auditItem } from "./mailQueueService";
@@ -58,9 +58,9 @@ const heldBefore = async (cutoff: Date): Promise<Prisma.ReceiptMailItemWhereInpu
   OR: [{ heldAt: { lt: cutoff } }, { heldAt: null, createdAt: { lt: cutoff } }],
 });
 
-/** Held items the daily run discards within HELD_MAIL_DISCARD_WARNING_MS of `now`, including any already due. */
+/** Held items the daily run discards within MAIL_WARNING_MS of `now`, including any already due. */
 export async function countHeldMailDueForDiscard(now = new Date()): Promise<number> {
-  return db.receiptMailItem.count({ where: await heldBefore(new Date(now.getTime() - HELD_MAIL_DISCARD_AFTER_MS + HELD_MAIL_DISCARD_WARNING_MS)) });
+  return db.receiptMailItem.count({ where: await heldBefore(new Date(now.getTime() - HELD_MAIL_DISCARD_AFTER_MS + MAIL_WARNING_MS)) });
 }
 
 /** A held mail item nobody assigned or discarded within 90 days of being held is discarded, as a finance discard is. */

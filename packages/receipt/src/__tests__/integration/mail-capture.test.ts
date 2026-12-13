@@ -5,7 +5,7 @@ import { db } from "../../db";
 import { MailMessageGone, type MailboxReader, type MailMessage } from "../../contract";
 import { createMemoryFileStore } from "../../lib/fileStorage";
 import { processCapturedMessage, readMailbox } from "../../services/mailIntake";
-import { mailQueueService } from "../../services/mailQueueService";
+import { countUnprocessedMailExpiringSoon, mailQueueService } from "../../services/mailQueueService";
 import { MAIL_STILL_STUCK, retryStuckItem, stuckItems, WAITING_NOTICE_MS } from "../../stuckItems";
 import { describeDb } from "../helpers/db";
 import { HistoryMailbox } from "../helpers/mailHistory";
@@ -371,5 +371,35 @@ describeDb("the mail page's list of captured emails not yet processed", () => {
       data: { orgId: "00000000-0000-0000-0000-000000000002", gmailMessageId: "theirs", receivedAt: new Date(), rawKey: "mail-raw/theirs", rawSha256: "x", rawSize: 1 },
     });
     expect(await mailQueueService.listUnprocessed()).toEqual([]);
+  });
+});
+
+describeDb("the warning for captured emails that expire unprocessed", () => {
+  async function capturedAgo(id: string, ageMs: number) {
+    return db.receiptMailMessage.create({
+      data: { orgId: TEST_ORG_ID, gmailMessageId: id, receivedAt: new Date(Date.now() - ageMs), capturedAt: new Date(Date.now() - ageMs), rawKey: `mail-raw/${id}`, rawSha256: "x", rawSize: 1 },
+    });
+  }
+
+  it("counts unprocessed emails whose stored copy expires within 10 days, and none outside the window, already expired or processed", async () => {
+    bind({ rawMailRetentionDays: 30 });
+    await capturedAgo("inside", 25 * DAY_MS);
+    await capturedAgo("outside", 19 * DAY_MS);
+    await capturedAgo("expired", 31 * DAY_MS);
+    const done = await capturedAgo("done", 25 * DAY_MS);
+    await db.receiptMailMessage.update({ where: { id: done.id }, data: { processedAt: new Date() } });
+
+    expect(await countUnprocessedMailExpiringSoon()).toBe(1);
+  });
+
+  it("follows the environment's retention, and leaves out an email dismissed from the Problems list", async () => {
+    await capturedAgo("inside", 85 * DAY_MS);
+    const dismissed = await capturedAgo("dismissed", 85 * DAY_MS);
+    bind({
+      rawMailRetentionDays: 90,
+      problemDismissals: { withoutDismissed: async (_step, items) => items.filter((i) => i.id !== String(dismissed.id)) },
+    });
+
+    expect(await countUnprocessedMailExpiringSoon()).toBe(1);
   });
 });

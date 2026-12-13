@@ -6,7 +6,7 @@ import MailCatchUp from "../components/MailCatchUp";
 import ReceiptFile from "../components/ReceiptFile";
 import { api, BASE, errorMessage, send, useLoad } from "../components/api";
 import { releaseAll, releaseOne } from "../components/releaseAll";
-import { heldMailDiscardAt, heldMailDiscardLine, heldMailDueForDiscard } from "../lib/heldMailDiscard";
+import { heldMailDiscardAt, heldMailDiscardLine, heldMailDueForDiscard } from "../lib/mailWarnings";
 
 interface MailItem {
   id: number;
@@ -266,7 +266,7 @@ function CapturedEmails({ emails, onDone }: { emails: CapturedEmail[]; onDone: (
               <Table.Td>{e.processError && <Text size="sm" c="red">{e.processError}</Text>}</Table.Td>
               <Table.Td>
                 {e.expired ? (
-                  <Text size="sm" c="dimmed">Expired, can&apos;t be replayed</Text>
+                  <Text size="sm" c="dimmed">Expired, can&apos;t be replayed. The original email is still in the org mailbox.</Text>
                 ) : (
                   <Button size="compact-sm" variant="light" loading={busy === e.id} disabled={busy !== null} onClick={() => void replay(e.id)}>
                     Process again

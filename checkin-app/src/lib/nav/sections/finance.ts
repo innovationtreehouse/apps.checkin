@@ -5,7 +5,14 @@
  * under Settings.
  */
 import { EXPENSE_FINANCE_TABS, FINANCE_QUEUE_COUNT_KEY } from "@checkin/expense/nav";
-import { HELD_MAIL_DISCARD_SOON_COUNT_KEY, heldMailDiscardLine, RECEIPT_FINANCE_NAV, RECEIPT_MAIL_NAV } from "@checkin/receipt/nav";
+import {
+  HELD_MAIL_DISCARD_SOON_COUNT_KEY,
+  heldMailDiscardLine,
+  RECEIPT_FINANCE_NAV,
+  RECEIPT_MAIL_NAV,
+  UNPROCESSED_MAIL_EXPIRY_SOON_COUNT_KEY,
+  unprocessedMailExpiryLine,
+} from "@checkin/receipt/nav";
 import type { RoleFlag } from "@/lib/roles";
 import type { NavLink, NavSection, SectionLink } from "@/lib/nav/types";
 import type { TodoCounts } from "@/lib/nav/todoCounts";
@@ -29,10 +36,15 @@ function financeReview(c: TodoCounts | null): NavBadge | null {
   return { count: n, color: "treehouseGreen", label: `${many} on you in Finance review` };
 }
 
-/** The held-mail queue's red pill: held items the daily run discards within the warning window. */
-function heldMailDiscardSoon(c: TodoCounts | null): NavBadge | null {
-  const n = libraryCount(c, "receipt", HELD_MAIL_DISCARD_SOON_COUNT_KEY);
-  return n > 0 ? { count: n, color: "red", label: heldMailDiscardLine(n) } : null;
+/**
+ * The mail queue's red pill: held items the daily run discards, and captured emails whose stored copy expires
+ * unprocessed, within the warning window.
+ */
+function mailLossSoon(c: TodoCounts | null): NavBadge | null {
+  const held = libraryCount(c, "receipt", HELD_MAIL_DISCARD_SOON_COUNT_KEY);
+  const expiring = libraryCount(c, "receipt", UNPROCESSED_MAIL_EXPIRY_SOON_COUNT_KEY);
+  const lines = [...(held > 0 ? [heldMailDiscardLine(held)] : []), ...(expiring > 0 ? [unprocessedMailExpiryLine(expiring)] : [])];
+  return lines.length > 0 ? { count: held + expiring, color: "red", label: lines.join("; ") } : null;
 }
 
 /** The flow status page's route admits FINANCE, BOARD or INVENTORY_MANAGER; the manager sees receiving only. */
@@ -53,7 +65,7 @@ export const FINANCE: NavSection = {
     ...EXPENSE_FINANCE_TABS.setup.map(expense),
     { name: "Budgets", href: "/budgets", icon: "💰", library: "expense" },
     { name: "Books map", href: "/books-map", icon: "🗺️", library: "expense" },
-    ...RECEIPT_MAIL_NAV.map((l) => ({ ...receipt(l), visible: anyRole(["isFinance"]), badge: heldMailDiscardSoon })),
+    ...RECEIPT_MAIL_NAV.map((l) => ({ ...receipt(l), visible: anyRole(["isFinance"]), badge: mailLossSoon })),
     ...RECEIPT_FINANCE_NAV.map(receipt),
     receipt({ name: "Mail aliases", href: "/finance/mail-aliases", icon: "📮" }),
   ],

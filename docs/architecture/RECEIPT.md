@@ -403,8 +403,8 @@ each in its own `try/catch` and each returning counts only. None retries a faile
 | `discardUnclaimedHeldMail` | a `held` mail item 90 days after it was held to `discarded`, audited as a finance discard is, with no actor; deletes its object. The original email stays in the org mailbox | 50 |
 | `sweepExpiredFiles` | deletes a receipt's object once its retention has ended and clears `file_key`; clears a discarded mail item's `file_key` 30 days after the discard, once its restore window has closed. Each is audited | 50 of each |
 
-Finance is warned 10 days ahead (`HELD_MAIL_DISCARD_WARNING_MS`, beside
-`HELD_MAIL_DISCARD_AFTER_MS` in `src/lib/heldMailDiscard.ts`). The incoming receipt queue's nav
+Finance is warned 10 days ahead (`MAIL_WARNING_MS`, beside
+`HELD_MAIL_DISCARD_AFTER_MS` in `src/lib/mailWarnings.ts`). The incoming receipt queue's nav
 tab carries a red pill counting the held items due for discard within the window
 (`countHeldMailDueForDiscard`, the `heldMailDiscardSoon` nav count, FINANCE only). The queue
 page lists them at the top, soonest first, with each one's sender, arrival and discard date,
@@ -543,6 +543,12 @@ stays after the copy expires, so a message is never captured twice.
   the rule that expires the whole bucket at 30 days in dev and staging. Both are set
   up outside this repo. The app holds the matching number, `rawMailRetentionDays`,
   bound in `configure.ts` from `CHECKIN_ENV`.
+- **Warning before expiry.** A message still unprocessed for any reason (deferred, put
+  off by a cap, or paused) whose copy expires within 10 days (`MAIL_WARNING_MS`) is
+  counted for FINANCE by `countUnprocessedMailExpiringSoon`, leaving out one dismissed
+  from the Problems list, and shown in the incoming receipt queue's red nav pill as "N
+  mailed messages will expire unprocessed in the next 10 days". Expiry is unchanged. The
+  queue page marks an expired message and says the original is still in the org mailbox.
 - **No delete.** The app never deletes raw mail, and the grant set up for it outside
   this repo gives put and get on `mail-raw/*`, never delete. A copy whose row failed to insert, or that lost a race
   to capture the same message, expires with the rest.

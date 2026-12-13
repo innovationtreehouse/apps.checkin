@@ -61,10 +61,16 @@ describe("Finance section", () => {
     expect(FINANCE.links[0].badge?.(c)).toEqual({ count: 102, color: "treehouseGreen", label: "More than 99 items wait on you in Finance review" });
   });
 
-  it("puts a red pill on the incoming receipt queue for held mail due for discard within 10 days", () => {
+  it("puts a red pill on the incoming receipt queue for held mail discarded, or mail expiring unprocessed, within 10 days", () => {
     const badgeOn = (libraries: TodoCounts["libraries"]) => FINANCE.links.find((t) => t.name === "Incoming receipt queue")?.badge?.(counts([...LIBRARY_KEYS], libraries)) ?? null;
     expect(badgeOn({ receipt: { heldMailDiscardSoon: 3 } })).toEqual({ count: 3, color: "red", label: "3 held items will be discarded in the next 10 days" });
     expect(badgeOn({ receipt: { heldMailDiscardSoon: 1 } })?.label).toBe("1 held item will be discarded in the next 10 days");
+    expect(badgeOn({ receipt: { unprocessedMailExpirySoon: 1 } })).toEqual({ count: 1, color: "red", label: "1 mailed message will expire unprocessed in the next 10 days" });
+    expect(badgeOn({ receipt: { heldMailDiscardSoon: 2, unprocessedMailExpirySoon: 3 } })).toEqual({
+      count: 5,
+      color: "red",
+      label: "2 held items will be discarded in the next 10 days; 3 mailed messages will expire unprocessed in the next 10 days",
+    });
     expect(badgeOn({ receipt: { awaitingFinance: 2 } })).toBeNull();
   });
 });

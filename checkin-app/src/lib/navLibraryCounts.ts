@@ -8,7 +8,7 @@ import type { SessionUser } from "@/types/auth";
 import { isLibraryVisible, type LibraryKey } from "@/lib/libraryRelease";
 import { canSubmitReceipts } from "@/lib/volunteer";
 import { settleCounts } from "@checkin/component-kit";
-import { financeQueueCountKey, HELD_MAIL_DISCARD_SOON_COUNT_KEY } from "@checkin/receipt/nav";
+import { financeQueueCountKey, HELD_MAIL_DISCARD_SOON_COUNT_KEY, UNPROCESSED_MAIL_EXPIRY_SOON_COUNT_KEY } from "@checkin/receipt/nav";
 
 export type LibraryCounts = Partial<Record<LibraryKey, Record<string, number>>>;
 
@@ -75,19 +75,23 @@ export const LIBRARY_COUNT_PROVIDERS: LibraryCountProvider[] = [
     // An uploader counts their own receipts; anyone who may be named as reimbursee (an adult) counts
     // the confirmations waiting on them, and a Board member also those it alone gives, for a
     // reimbursee with no account. FINANCE counts its queues, less the receipts it is conflicted on, and
-    // the held mail due for discard within the warning window;
+    // the held mail and unprocessed captured emails due to be lost within the warning window;
     // BOARD reads the queues but cannot act on them, so it gets no queue count.
     visible: (u) => canSubmitReceipts(u) || u.ageBand === "adult" || u.isFinance === true || u.isBoardMember === true,
     count: async (u): Promise<Record<string, number>> => {
       const id = u.id;
       if (!process.env.RECEIPT_DATABASE_URL || typeof id !== "number") return {};
-      const { countHeldMailDueForDiscard, receiptService } = await import("@checkin/receipt");
+      const { countHeldMailDueForDiscard, countUnprocessedMailExpiringSoon, receiptService } = await import("@checkin/receipt");
       const board = u.isBoardMember === true;
       const { finance, ...counts } = await settleCounts("receipt", {
         ...(canSubmitReceipts(u) ? { awaitingMe: () => receiptService.countAwaitingSubmitter(id) } : {}),
         ...(u.ageBand === "adult" || board ? { toConfirm: () => receiptService.countToConfirm(id, board) } : {}),
         ...(u.isFinance === true
-          ? { finance: () => receiptService.countAwaitingFinance(id), [HELD_MAIL_DISCARD_SOON_COUNT_KEY]: () => countHeldMailDueForDiscard() }
+          ? {
+              finance: () => receiptService.countAwaitingFinance(id),
+              [HELD_MAIL_DISCARD_SOON_COUNT_KEY]: () => countHeldMailDueForDiscard(),
+              [UNPROCESSED_MAIL_EXPIRY_SOON_COUNT_KEY]: () => countUnprocessedMailExpiringSoon(),
+            }
           : {}),
       });
       return {

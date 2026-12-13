@@ -29,10 +29,13 @@ export const RECEIPT_FINANCE_NAV: readonly ReceiptNavLink[] = [
 
 export const RECEIPT_MAIL_NAV: readonly ReceiptNavLink[] = [{ name: "Incoming receipt queue", href: "/receipts/mail", icon: "📬" }];
 
-export { heldMailDiscardLine } from "./lib/heldMailDiscard";
+export { heldMailDiscardLine, unprocessedMailExpiryLine } from "./lib/mailWarnings";
 
 /** The host's nav counts key for held mail the daily run discards within the warning window. */
 export const HELD_MAIL_DISCARD_SOON_COUNT_KEY = "heldMailDiscardSoon";
+
+/** The host's nav counts key for captured emails whose stored copy expires unprocessed within the warning window. */
+export const UNPROCESSED_MAIL_EXPIRY_SOON_COUNT_KEY = "unprocessedMailExpirySoon";
 
 /** States only FINANCE can move a receipt out of: it approves, clears a duplicate, or restarts the flow. */
 export const FINANCE_ACTION_STATES: readonly string[] = ["financial_review", "duplicate_flagged", "flow_error"];

@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { db } from "../../db";
 import { fileStore } from "../../runtime";
 import { AUTO_DISCARD_REASON, RESTORE_WINDOW_MS, countHeldMailDueForDiscard, discardUnclaimedHeldMail, sweepExpiredFiles } from "../../services/retention";
-import { HELD_MAIL_DISCARD_AFTER_MS, HELD_MAIL_DISCARD_WARNING_MS } from "../../lib/heldMailDiscard";
+import { HELD_MAIL_DISCARD_AFTER_MS, MAIL_WARNING_MS } from "../../lib/mailWarnings";
 import { describeDb } from "../helpers/db";
 import { ALICE, FINANCE, TEST_ORG_ID, actAs, clearAll, configure, storeFile, storedBytes } from "../helpers/setup";
 import { receiptService } from "../../services/receiptService";
@@ -90,7 +90,7 @@ describeDb("held-mail auto-discard", () => {
 
 describeDb("held-mail discard warning", () => {
   const heldDaysAgo = (days: number) => new Date(NOW.getTime() - days * DAY);
-  const warnFrom = (HELD_MAIL_DISCARD_AFTER_MS - HELD_MAIL_DISCARD_WARNING_MS) / DAY;
+  const warnFrom = (HELD_MAIL_DISCARD_AFTER_MS - MAIL_WARNING_MS) / DAY;
 
   it("counts held items the daily run discards within the warning window, and none outside it", async () => {
     await mailItem("held", heldDaysAgo(warnFrom + 1));

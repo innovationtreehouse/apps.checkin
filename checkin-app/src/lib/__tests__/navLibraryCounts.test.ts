@@ -10,6 +10,7 @@ const mockCountToConfirm = jest.fn(async (id: number, isBoardMember = false) => 
 
 jest.mock("@checkin/receipt", () => ({
   countHeldMailDueForDiscard: async () => 2,
+  countUnprocessedMailExpiringSoon: async () => 1,
   receiptService: {
     countAwaitingFinance: (viewerId: number) => mockCountAwaitingFinance(viewerId),
     countAwaitingSubmitter: async (id: number) => id * 10,
@@ -27,7 +28,7 @@ describe("the receipt provider", () => {
   beforeEach(() => { process.env.RECEIPT_DATABASE_URL = "postgres://receipt"; });
   afterEach(() => { delete process.env.RECEIPT_DATABASE_URL; });
 
-  it("reports the review and held-mail discard counts to FINANCE and not to BOARD, which cannot act on the queues", async () => {
+  it("reports the review, held-mail discard and mail expiry counts to FINANCE and not to BOARD, which cannot act on the queues", async () => {
     // FINANCE and BOARD may submit receipts too, so each also gets its own count.
     expect(await collectLibraryCounts({ id: 5, isFinance: true }, ["receipt"], receipt)).toEqual({
       receipt: {
@@ -37,6 +38,7 @@ describe("the receipt provider", () => {
         "awaitingFinance:duplicate_flagged": 1,
         "awaitingFinance:flow_error": 0,
         heldMailDiscardSoon: 2,
+        unprocessedMailExpirySoon: 1,
       },
     });
     expect(mockCountAwaitingFinance).toHaveBeenCalledWith(5);
