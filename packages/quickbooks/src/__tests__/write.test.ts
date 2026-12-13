@@ -1,10 +1,10 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { kindOf } from "@checkin/component-kit";
+import { KindedError, kindOf } from "@checkin/component-kit";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QboRequestError, QboThrottledError, QuickBooksClient, WRITABLE_ENTITIES, appKeyOf, assertAppKey, isThrottled, qbKey, type TxnWrite, type WriteRequest } from "../client";
 import { FaultText } from "../faultText";
-import { createVendor, faultTextColumn, findOrCreate, findOrCreateInKindJournal, postFailure, postFailureError, type FindOrCreateRequest, type InKindJournalRequest } from "../write";
+import { TRANSIENT_RETRIES, createVendor, faultTextColumn, findOrCreate, findOrCreateInKindJournal, postFailure, postFailureError, retryNextRun, type FindOrCreateRequest, type InKindJournalRequest } from "../write";
 import type { AccessTokenSource, QboDeposit } from "../types";
 import { CREATE } from "../internal";
 import * as pkg from "../index";
@@ -398,6 +398,18 @@ describe("findOrCreate", () => {
       await expect(findOrCreate(client(), req())).resolves.toEqual({ kind: "closed" });
       expect(posts()).toEqual([]);
     }
+  });
+
+  it("retryNextRun leaves a timeout, network error or 5xx for the next run once, and nothing else", () => {
+    const kind = (e: unknown) => postFailure(e).failure;
+    const timeout = new KindedError("system", "QBO create Purchase failed: The operation was aborted due to timeout");
+    expect(TRANSIENT_RETRIES).toBe(1);
+    expect(retryNextRun(kind(timeout), 0)).toBe(true);
+    expect(retryNextRun(kind(new QboRequestError("QBO create failed 503", 503, null, [])), 0)).toBe(true);
+    expect(retryNextRun(kind(timeout), 1)).toBe(false);
+    expect(retryNextRun(kind(new QboRequestError("QBO create failed 400", 400, null, ["2500"])), 0)).toBe(false);
+    expect(retryNextRun(kind(new QboRequestError("QBO create failed 401", 401, null, [])), 0)).toBe(false);
+    expect(retryNextRun(kind(new Error("boom")), 0)).toBe(false);
   });
 
   it("postFailure carries a refusal's fault codes and request id, and only a refusal's", () => {
