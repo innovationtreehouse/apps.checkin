@@ -293,10 +293,10 @@ export const mailQueueService = {
 
   /**
    * Every captured email not yet processed that no person has dismissed from the Problems list at its capture time,
-   * oldest capture first: its id, times, why its last processing failed, and whether its stored copy is past
-   * retention, when a replay can no longer process it. Never its key or content.
+   * oldest capture first: its id, times, why its last processing failed, whether its stored copy is past
+   * retention, when a replay can no longer process it, and when that copy expires. Never its key or content.
    */
-  async listUnprocessed(): Promise<{ id: number; receivedAt: Date; capturedAt: Date; processError: string | null; expired: boolean }[]> {
+  async listUnprocessed(): Promise<{ id: number; receivedAt: Date; capturedAt: Date; processError: string | null; expired: boolean; expiresAt: Date }[]> {
     const now = Date.now();
     const rows = await db.receiptMailMessage.findMany({
       where: { orgId: await getOrgId(), processedAt: null },
@@ -307,7 +307,8 @@ export const mailQueueService = {
       MAIL_MESSAGE,
       rows.map((row) => ({ row, id: String(row.id), failedAt: row.capturedAt })),
     );
-    return listed.map(({ row }) => ({ ...row, expired: copyExpired(row.capturedAt, now) }));
+    const retentionMs = rawMailRetentionDays() * DAY_MS;
+    return listed.map(({ row }) => ({ ...row, expired: copyExpired(row.capturedAt, now), expiresAt: new Date(row.capturedAt.getTime() + retentionMs) }));
   },
 
   /** Processes one captured email again from its stored copy, audited with who asked; the answer is the outcome alone. */
