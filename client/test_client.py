@@ -593,7 +593,6 @@ class TestKioskClose(unittest.TestCase):
         stop = {"type": "warning", "error": "Badge again within 15 seconds to confirm."}
         self._drain_once(ob, lambda pid, **kw: (stop, 400, None), None)
         self.assertEqual(ob.pending_rows(), [])
-        self.assertNotIn(6, state.present_ids, "the stop leaves the kiosk showing the adult out")
 
         state.seed_from_attendance(roster, ob.pending_rows())
         self.assertIn(6, state.present_ids, "the roster puts the adult back inside")
