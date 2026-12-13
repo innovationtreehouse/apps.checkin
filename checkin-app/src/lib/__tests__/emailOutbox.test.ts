@@ -140,6 +140,7 @@ import {
     outboxStuckItems,
     postKeyed,
     postToList,
+    providerKey,
     readdressUnsentEmails,
     retryOutboxEmail,
     sweepEmailOutbox,
@@ -178,7 +179,7 @@ describe("enqueue and send", () => {
         await deliverOutbox([id]);
 
         expect(mockDeliver).toHaveBeenCalledTimes(1);
-        expect(mockDeliver).toHaveBeenCalledWith("lead@example.org", written.subject, written.html, { idempotencyKey: written.idempotencyKey, logFailures: false });
+        expect(mockDeliver).toHaveBeenCalledWith("lead@example.org", written.subject, written.html, { idempotencyKey: providerKey(written.idempotencyKey, "lead@example.org"), logFailures: false });
         expect(row(id)).toMatchObject({ status: "SENT", providerMessageId: "re_1", attempts: 1, claimedAt: null });
     });
 
@@ -269,7 +270,7 @@ describe("a library's hand-over", () => {
         expect(rows[0].html).toContain("over the 10 MB limit");
         expect(mockDeliver).toHaveBeenCalledWith("pat@example.org", rows[0].subject, rows[0].html, {
             headers: { "Auto-Submitted": "auto-replied" },
-            idempotencyKey: "receipt-mail-m1.refusalSentAt",
+            idempotencyKey: providerKey("receipt-mail-m1.refusalSentAt", "pat@example.org"),
             logFailures: false,
         });
     });
@@ -329,8 +330,8 @@ describe("an email under a key its caller fixes", () => {
         await sweepEmailOutbox();
 
         expect(mockDeliver.mock.calls.map(([to, , , opts]) => [to, opts.idempotencyKey])).toEqual([
-            ["lee@example.org", "outreach-item-7"],
-            ["lee@example.org", "outreach-item-7"],
+            ["lee@example.org", providerKey("outreach-item-7", "lee@example.org")],
+            ["lee@example.org", providerKey("outreach-item-7", "lee@example.org")],
         ]);
         expect(row(id).status).toBe("SENT");
     });
@@ -553,6 +554,22 @@ describe("Retry after the address is corrected", () => {
     it("sends to the same address when the correction leaves it unchanged", async () => {
         await heldThenCorrected("LEAD@example.org");
         expect(mockDeliver.mock.calls.map((c) => c[0])).toEqual(["lead@example.org"]);
+    });
+
+    it("sends under a new Resend key for the new address, the same on a repeat Retry", async () => {
+        const id = await enqueue();
+        mockDeliver.mockResolvedValue({ outcome: "failed", reason: "boom" });
+        await deliverOutbox([id]);
+        await readdressUnsentEmails(db, "lead@example.org", "new@example.org");
+        await expect(retryOutboxEmail({ id: String(id), step: FAILED_STEP })).rejects.toMatchObject({ status: 409 });
+        await expect(retryOutboxEmail({ id: String(id), step: FAILED_STEP })).rejects.toMatchObject({ status: 409 });
+
+        const [oldKey, newKey, repeatKey] = mockDeliver.mock.calls.map((c) => c[3].idempotencyKey);
+        expect(oldKey).toBe(providerKey(row(id).idempotencyKey, "lead@example.org"));
+        expect(newKey).toBe(providerKey(row(id).idempotencyKey, "new@example.org"));
+        expect(newKey).not.toBe(oldKey);
+        expect(repeatKey).toBe(newKey);
+        expect(row(id).idempotencyKey).toMatch(/^outbox-/);
     });
 
     it("readdresses an unsent email, and leaves a sent one, an in-flight one and a list's alone", async () => {

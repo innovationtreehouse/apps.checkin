@@ -13,7 +13,7 @@ import { LEAD_WITH_EMAIL_REQUIRED, leavesNoLeadWithEmail } from "@/lib/household
 import { KIND_TO_FLAG, setRoleFlag, lockBoardRoles, RoleMatrixError, trustStatus } from "@/lib/roles";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
-import { deliverOutbox } from "@/lib/emailOutbox";
+import { deliverOutbox, readdressUnsentEmails } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { anyMergedAway } from "@/lib/person/archivedPeople";
 import { isBlankEmail, leadsUnfinishedProgram, LEADER_EMAIL_REQUIRED, LEADER_NEEDS_EMAIL } from "@/lib/programs/leaderEligibility";
@@ -282,6 +282,7 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
         const live = await recheckSubjects(tx, plan, actor);
         await clearMergedIdentity(tx, mergeId);
         await applyKeeperChoices(tx, keepId, live.keeperUpdate);
+        await readdressToKeeper(tx, live);
 
         const moved = emptyTallies();
         await moveVisits(tx, keepId, mergeId, moved);
@@ -421,6 +422,14 @@ async function applyKeeperChoices(tx: TxClient, keepId: number, data: Record<str
     if (Object.keys(data).length > 0) {
         await tx.person.update({ where: { id: keepId }, data });
     }
+}
+
+/** Points both people's unsent and stuck emails at the address the keeper ends with. */
+async function readdressToKeeper(tx: TxClient, { keep, merge, keeperUpdate }: LiveSubjects): Promise<void> {
+    const kept = "email" in keeperUpdate ? keeperUpdate.email : keep.email;
+    if (typeof kept !== "string") return;
+    await readdressUnsentEmails(tx, merge.email, kept);
+    await readdressUnsentEmails(tx, keep.email, kept);
 }
 
 /**

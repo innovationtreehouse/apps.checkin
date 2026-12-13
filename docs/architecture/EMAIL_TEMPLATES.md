@@ -67,7 +67,10 @@ registry copy and keeps it as an `EmailOutbox` row:
   transaction the email commits or rolls back with the decision. `deliverOutbox` sends it after
   commit. `emailListDecision` does both for a caller with no transaction of its own.
   `withdrawOutbox` deletes a row no send has taken yet, for an email a later step replaces.
-- **One key per email.** Each row carries a Resend `Idempotency-Key`, the same on every try.
+- **One key per email.** Each row carries a key, and Resend's `Idempotency-Key` is derived from it and
+  the address: the same on every try to one address. When a person's address is corrected or they
+  are merged into another person, their unsent and stuck emails move to the new address, under a
+  new Resend key.
 - **Handed over by a library.** The receipt and expense libraries keep their own databases, so
   they cannot write in the outbox's transaction. Each owes its email in its own transaction and
   then hands it to the host binding (`OutcomeMail.post`, `ReceiptReplies.post`), which calls
