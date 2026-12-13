@@ -4,7 +4,8 @@
 /**
  * GET /api/programs/reservation-staffed: any session is admitted, the rows are
  * the runs reservationStaffRuns names (the predicate the reservation staff
- * gates admit by), and a row carries only public Program fields.
+ * gates admit by), and a row carries only public Program and
+ * ProgramReservationSetup fields.
  */
 import prisma from '@/lib/prisma';
 import { stripValue } from '@/security/stripper';
@@ -57,11 +58,11 @@ const staff = ctx({ programsLed: new Set([LED]), programsAdministered: new Set([
 describe('the registry entry', () => {
     const route = getRoute(ENDPOINT);
 
-    it('admits any session and returns public Program rows under "programs"', () => {
+    it('admits any session and returns public Program and ProgramReservationSetup rows under "programs"', () => {
         expect(route).toMatchObject({
             authorize: 'authenticated',
             envelope: 'programs',
-            returns: ['Program'],
+            returns: ['Program', 'ProgramReservationSetup'],
             orderedView: [['authenticated', ['public']]],
         });
     });
@@ -84,6 +85,13 @@ describe('the registry entry', () => {
         };
         expect(stripValue('Program', row, route!.orderedView[0][1], ctx())).toEqual({
             id: LED, name: 'Robotics', phase: 'RUNNING', reservationsEnabled: true, confirmationDeadline: '2026-12-20',
+        });
+    });
+
+    it('ships whether the reminder schedule is saved, never when', () => {
+        const row = { programId: LED, remindersSaved: true, confirmationRemindersSetAt: '2026-11-01T00:00:00.000Z' };
+        expect(stripValue('ProgramReservationSetup', row, route!.orderedView[0][1], ctx())).toEqual({
+            programId: LED, remindersSaved: true,
         });
     });
 });
