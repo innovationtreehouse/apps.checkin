@@ -9,6 +9,7 @@
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { AgreementAdoptionError } from '@/lib/membership/agreementAdoption';
+import * as route from '../route';
 import { GET, POST } from '../route';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -73,6 +74,14 @@ describe('POST /api/settings/membership/agreement-versions', () => {
         expect(body.version).not.toHaveProperty('adoptedById');
     });
 
+    it('drops a version number from the body: the service picks the next one', async () => {
+        mockSession.mockResolvedValue(board);
+        expect((await POST(post({ document: 'MEMBERSHIP', minimumVersion: 8, version: 99, sha256: 'abc' }))).status).toBe(200);
+        const [, request] = adoptMock.mock.calls[0];
+        expect(request).not.toHaveProperty('version');
+        expect(request).toEqual({ document: 'MEMBERSHIP', minimumVersion: 8, resignTiming: null, note: null, sha256: 'abc' });
+    });
+
     it('answers a refusal with its status and words', async () => {
         mockSession.mockResolvedValue(board);
         adoptMock.mockRejectedValue(new AgreementAdoptionError('file_changed', 'The file changed after it was checked.'));
@@ -90,5 +99,13 @@ describe('GET /api/settings/membership/agreement-versions', () => {
         const { versions } = await res.json();
         expect(versions).toEqual([expect.objectContaining({ version: 8, minimumVersion: 8 })]);
         expect(versions[0]).not.toHaveProperty('adoptedById');
+    });
+});
+
+
+describe('agreement-versions route module', () => {
+    it('serves only GET and POST: no verb deletes or edits a version', () => {
+        const verbs = Object.keys(route).filter((name) => /^[A-Z]+$/.test(name));
+        expect(verbs.sort()).toEqual(['GET', 'POST']);
     });
 });
