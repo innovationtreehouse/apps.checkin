@@ -618,6 +618,26 @@ class AttendanceState:
             self.present_ids.add(int(participant_id))
         self.save_view_if_changed()
 
+    def presence_mark(self, participant_id):
+        """The view a scan is about to change, for undo_presence."""
+        pid = int(participant_id)
+        with self.lock:
+            return set(self.present_ids), pid, self.local_arrivals.get(pid), self.roster_generation
+
+    def undo_presence(self, mark):
+        """Puts back the view from before a scan the server refused. A roster
+        seeded since then already shows the server's view, so it stays."""
+        present, pid, arrival, generation = mark
+        with self.lock:
+            self.presence_seq += 1
+            if generation == self.roster_generation:
+                self.present_ids = present
+            if arrival is None:
+                self.local_arrivals.pop(pid, None)
+            else:
+                self.local_arrivals[pid] = arrival
+        self.save_view_if_changed()
+
     def seed_from_attendance(self, att_data, pending=(), since_seq=None):
         """Replace the local presence view with the server roster, plus this
         kiosk's undelivered outbox rows, which the roster does not show yet. Snapshot `pending` BEFORE the fetch: a
@@ -1558,6 +1578,7 @@ def handle_scan(backend, state, outbox, participant_id, read_at=None):
             decision, others = state.close_decision(participant_id)
             if decision == "alone":
                 close = "alone"
+    before = state.presence_mark(participant_id)
     state.note_presence(participant_id, checking_in=(intent == "IN"))
     roster_as_of = state.roster_as_of if close else None
     if close:
@@ -1636,6 +1657,8 @@ def handle_scan(backend, state, outbox, participant_id, read_at=None):
     # Answered definitively (ack, or a rejection the screen shows now):
     # the row is settled either way and must not replay.
     outbox.ack(client_event_id)
+    if rejected:
+        state.undo_presence(before)
     if status == 400 and body.get("type") == "warning" and intent == "OUT":
         # The server kept the visit open; the confirming badge must go out as OUT.
         state.restore_presence(participant_id)
