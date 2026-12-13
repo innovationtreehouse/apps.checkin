@@ -13,7 +13,7 @@ import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { lockFacility } from "@/lib/facilityLock";
 import { duringNightlyRun } from "@/lib/attendance/nightlyClose";
 import { sendProblemsDigest, type TonightLine } from "@/lib/problems";
-import { sweepEmailOutbox } from "@/lib/emailOutbox";
+import { retryDueEmails, sweepEmailOutbox } from "@/lib/emailOutbox";
 import { traceOnCommit } from "@/lib/specTrace";
 import { reportTo } from "@/lib/finishRun";
 import { kindOf } from "@checkin/component-kit";
@@ -274,7 +274,8 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             agreementFiles
         });
     } finally {
-        // The daily Problems email goes out even when a step above throws.
+        // The daily Problems email goes out even when a step above throws, after tonight's automatic email retries.
+        await retryDueEmails();
         await sendProblemsDigest(new Date(), tonight, runStartedAt);
     }
 }));

@@ -88,7 +88,8 @@ registry copy and keeps it as an `EmailOutbox` row:
   and a delivered first try is not sent twice.
   `autoRetryBy` on the row records that deadline and is cleared when the retry is claimed, so the
   retry happens once and survives a restart. A permanent refusal (a 4xx, a flagged address, a key
-  reused with a different body) and an email to an unset list get no retry.
+  reused with a different body) and an email to an unset list get no retry. A corrected address
+  reaches an email that waits for its retry, so the retry goes to the new address.
 - **Then stuck until a person acts.** A send that failed otherwise, a retry that failed too, a
   retry the window closed on, and an email to a role list that is unset are stuck items on the
   System Status Problems list, with what the email is and why it is stuck. Retry resends the
@@ -96,7 +97,8 @@ registry copy and keeps it as an `EmailOutbox` row:
   recognises its key, so the item warns that Retry may deliver a second copy. Retry still sends
   it. A person's Retry gets no automatic retry after it.
 - **The nightly job** marks unanswered sends unconfirmed, sends the automatic retries that are
-  due, then sends rows no after-commit send took; the end of its run retries what failed in it.
+  due, then sends rows no after-commit send took. It sends the retries due from its own sends
+  before the daily Problems email, so a retry that fails tonight is on tonight's email.
 
 Courtesy emails still go through `sendTemplated`.
 

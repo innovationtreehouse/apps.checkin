@@ -699,6 +699,18 @@ describe("Retry", () => {
 });
 
 describe("Retry after the address is corrected", () => {
+    it("readdresses an email awaiting its automatic retry, so the retry goes to the corrected address", async () => {
+        const id = await enqueue();
+        mockDeliver.mockResolvedValue({ outcome: "failed", reason: "network down", transient: true });
+        await deliverOutbox([id]);
+        expect(row(id).autoRetryBy).not.toBeNull();
+        await readdressUnsentEmails(db, "lead@example.org", "new@example.org");
+        mockDeliver.mockReset().mockResolvedValue({ outcome: "sent", messageId: "re_7" });
+        await sweepEmailOutbox(new Date(Date.now() + 60 * MIN));
+        expect(mockDeliver.mock.calls.map((c) => c[0])).toEqual(["new@example.org"]);
+        expect(row(id).status).toBe("SENT");
+    });
+
     const heldThenCorrected = async (next: string) => {
         const id = await enqueue();
         mockDeliver.mockResolvedValue({ outcome: "undeliverable", reason: "flagged" });

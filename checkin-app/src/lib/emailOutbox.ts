@@ -512,7 +512,7 @@ export async function readdressUnsentEmails(db: DbClient, prior: string | null |
         where: {
             AND: [
                 { recipient: { equals: from, mode: "insensitive" }, list: null },
-                { OR: [stuckWhere(now), { status: "PENDING", claimedAt: null }] },
+                { OR: [stuckWhere(now), awaitingRetry(now), { status: "PENDING", claimedAt: null }] },
             ],
         },
         data: { recipient: to },
