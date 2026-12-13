@@ -114,7 +114,7 @@ export async function sendMailReplies(deadline = Infinity): Promise<{ sent: numb
     WHERE r.org_id = ${orgId} AND r.done_at IS NULL AND r.claimed_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM receipt_mail_items i WHERE i.gmail_message_id = r.gmail_message_id AND i.status IN ('held', 'deferred'))
       AND NOT EXISTS (
-        SELECT 1 FROM receipt_mail_messages m
+        SELECT 1 FROM receipt_mail_message m
         WHERE m.org_id = r.org_id AND m.gmail_message_id = r.gmail_message_id AND m.processed_at IS NULL AND m.captured_at > ${retained}
       )
     ORDER BY r.id
