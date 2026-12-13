@@ -91,6 +91,12 @@ export async function logRemovedOrgItem(
   });
 }
 
+const SAME_LOCATIONS = "Backstock location can't be the same as the location.";
+
+function sameLocations(locationId: number | null, backstockLocationId: number | null): boolean {
+  return locationId !== null && locationId === backstockLocationId;
+}
+
 export function createInventoryService({
   inventoryRepo,
   db,
@@ -119,6 +125,9 @@ export function createInventoryService({
       userId: number,
       username?: string,
     ) {
+      const locationId = data.locationId ?? null;
+      const backstockLocationId = data.backstockLocationId ?? null;
+      if (sameLocations(locationId, backstockLocationId)) throw new ServiceError(400, SAME_LOCATIONS);
       const existing = await inventoryRepo.findOne(orgId, data.gtin13);
       if (existing) throw new ServiceError(409, "Organization entry already exists for this GTIN-13. Use PUT to update.");
 
@@ -134,8 +143,8 @@ export function createInventoryService({
             gtin13: data.gtin13,
             existingQuantity: exQty,
             desiredQuantity: desQty,
-            locationId: data.locationId ?? null,
-            backstockLocationId: data.backstockLocationId ?? null,
+            locationId,
+            backstockLocationId,
           },
         });
         await tx.inventoryLog.create({
@@ -152,6 +161,16 @@ export function createInventoryService({
             valueBefore: null, valueAfter: String(desQty), receiptId: null,
           },
         });
+        for (const [field, value] of [["locationId", locationId], ["backstockLocationId", backstockLocationId]] as const) {
+          if (value === null) continue;
+          await tx.inventoryLog.create({
+            data: {
+              orgId, userId, username: username ?? null, changedAt: now, changeType: "manual",
+              gtin13: data.gtin13, fieldChanged: field,
+              valueBefore: null, valueAfter: String(value), receiptId: null,
+            },
+          });
+        }
       });
 
       return inventoryRepo.findOneEnriched(orgId, data.gtin13);
@@ -198,6 +217,11 @@ export function createInventoryService({
         const moved = written.filter((field) => existing[field] !== expected[field]);
         if (moved.includes("existingQuantity")) throw new ServiceError(409, "Stock changed since you loaded this page; recount.");
         if (moved.length > 0) throw new ServiceError(409, "This item changed since you loaded it; check its values and save again.");
+        if (written.includes("locationId") || written.includes("backstockLocationId")) {
+          const locationId = updates.locationId === undefined ? existing.locationId : updates.locationId;
+          const backstockLocationId = updates.backstockLocationId === undefined ? existing.backstockLocationId : updates.backstockLocationId;
+          if (sameLocations(locationId, backstockLocationId)) throw new ServiceError(400, SAME_LOCATIONS);
+        }
 
         const changedFields = written.filter((field) => existing[field] !== updates[field]);
         if (changedFields.length === 0) return;
