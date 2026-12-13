@@ -26,14 +26,21 @@ export function householdWithMembership(id: number) {
 
 /**
  * Run work that must see archived households. Row security hides them from
- * every other query. The opt-in is scoped to this transaction by SET LOCAL, so
- * it cannot leak onto a pooled connection.
+ * every other query.
  */
 export function withArchivedHouseholds<T>(
     fn: (tx: TxClient) => Promise<T>,
 ): Promise<T> {
     return prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SET LOCAL app.include_archived = 'on'`;
+        await includeArchivedHouseholds(tx);
         return fn(tx);
     });
+}
+
+/**
+ * Lets the rest of the caller's transaction see archived households. SET LOCAL
+ * scopes the opt-in to that transaction, so it cannot leak onto a pooled connection.
+ */
+export async function includeArchivedHouseholds(tx: TxClient): Promise<void> {
+    await tx.$executeRaw`SET LOCAL app.include_archived = 'on'`;
 }

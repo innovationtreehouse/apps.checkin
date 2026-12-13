@@ -10,6 +10,7 @@ import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } f
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { archiveInTransaction } from "@/lib/household/archiveAction";
+import { includeArchivedHouseholds } from "@/lib/household/archived";
 import { personActor } from "@/lib/auditActor";
 import { ServiceError } from "@checkin/component-kit";
 import { LEAD_WITH_EMAIL_REQUIRED, leavesNoLeadWithEmail } from "@/lib/household/leads";
@@ -341,7 +342,7 @@ async function archiveIfEmpty(tx: TxClient, merge: MergeSubject, actor: Authenti
     const householdId = merge.householdId;
     const name = merge.household?.name ?? "";
     if (await tx.person.count({ where: { householdId } }) > 0) return { householdId, name, archived: false };
-    await tx.$executeRaw`SET LOCAL app.include_archived = 'on'`;
+    await includeArchivedHouseholds(tx);
     try {
         await archiveInTransaction(tx, householdId, personActor(actor.id));
     } catch (e) {
