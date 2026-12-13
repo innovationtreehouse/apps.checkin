@@ -153,6 +153,44 @@ describe("membership-ops/people/merge page", () => {
     });
   });
 
+  describe("a merge that leaves the merged-away record's household empty", () => {
+    const loneB = { ...participantB, household: { id: 20, name: "Bob's House", householdMembers: [{ id: 2 }] } };
+
+    async function confirmWith(householdArchive: unknown, untick = false) {
+      setSession({ id: 1, isSysadmin: true });
+      const fetchMock = mockFetchJson({
+        "/api/membership-ops/people/merge/analyze": { participants: [participantA, loneB] },
+        "/api/membership-ops/people/merge": { success: true, householdArchive },
+        "/api/people/search?q=Alice": { people: [participantA] },
+        "/api/people/search?q=Bob": { people: [loneB] },
+      });
+      renderWithProviders(<MergeParticipants />);
+      await selectBoth();
+      fireEvent.click(await screen.findByRole("button", { name: "Proceed to Preview" }));
+      const archive = await screen.findByRole("checkbox", { name: "This leaves Bob's House with nobody in it. Archive it?" });
+      expect(archive).toBeChecked();
+      if (untick) fireEvent.click(archive);
+      fireEvent.click(screen.getByRole("button", { name: "Confirm Merge & Delete" }));
+      await screen.findByText("Merge Successful!");
+      const post = fetchMock.mock.calls.find(([url]) => url === "/api/membership-ops/people/merge") as unknown as [string, RequestInit];
+      return JSON.parse(post[1].body as string).archiveEmptiedHousehold;
+    }
+
+    it("offers the archive checked, sends it, and names the archived household", async () => {
+      expect(await confirmWith({ householdId: 20, name: "Bob's House", archived: true })).toBe(true);
+      expect(screen.getByText("Bob's House is archived.")).toBeInTheDocument();
+    });
+
+    it("says so when someone joined before the archive", async () => {
+      await confirmWith({ householdId: 20, name: "Bob's House", archived: false });
+      expect(screen.getByText("Someone joined Bob's House during the merge, so it was not archived.")).toBeInTheDocument();
+    });
+
+    it("sends no archive when unticked", async () => {
+      expect(await confirmWith(null, true)).toBe(false);
+    });
+  });
+
   it("previews and confirms the merge", async () => {
     setSession({ id: 1, isSysadmin: true });
     const fetchMock = mockRoutes();

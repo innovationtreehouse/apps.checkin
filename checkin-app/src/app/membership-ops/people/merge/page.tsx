@@ -8,7 +8,7 @@ import { MEMBERSHIP_OPS_ADMIN_ROLES } from "@/lib/nav/sections/membershipOps";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { api, useLoad } from "@/lib/api";
 import { errorMessage, HttpError, LoadError, showError } from "@checkin/component-ui";
-import { activityScore, CONFLICT_FIELDS, hasIdentity, type ConflictField, type MergeAnalysis, type PersonMergeView } from "./mergeView";
+import { activityScore, CONFLICT_FIELDS, emptiedHousehold, hasIdentity, type ConflictField, type HouseholdArchive, type MergeAnalysis, type PersonMergeView } from "./mergeView";
 import { PersonPicker, usePeopleSearch } from "./PersonPicker";
 import { PersonStatsCard } from "./PersonStatsCard";
 import { ConflictResolver } from "./ConflictResolver";
@@ -49,7 +49,7 @@ export default function MergeParticipants() {
   const keepId = keepOverride ?? recommendedKeepId;
 
   const [merging, setMerging] = useState(false);
-  const [success, setSuccess] = useState(false);
+  const [success, setSuccess] = useState<{ householdArchive: HouseholdArchive | null } | null>(null);
 
   const [previewMode, setPreviewMode] = useState(false);
 
@@ -58,9 +58,11 @@ export default function MergeParticipants() {
   // analysis lands.
   const [fieldChoices, setFieldChoices] = useState<Record<string, "keep" | "merge">>({});
   const [emailChangeReason, setEmailChangeReason] = useState("");
+  const [archiveEmptied, setArchiveEmptied] = useState(true);
 
   const mergeParticipant = keepId === analyzedA?.id ? analyzedB : analyzedA;
   const keepParticipant = keepId === analyzedA?.id ? analyzedA : analyzedB;
+  const emptied = keepParticipant && mergeParticipant ? emptiedHousehold(keepParticipant, mergeParticipant) : null;
 
   // The membership rule turns on which record is merged away, so the block
   // follows the current keeper — and Swap Kept/Merged can clear it outright.
@@ -104,6 +106,7 @@ export default function MergeParticipants() {
     setPB(b);
     setKeepOverride(null);
     setPreviewMode(false);
+    setArchiveEmptied(true);
   };
 
   if (authLoading) {
@@ -117,16 +120,17 @@ export default function MergeParticipants() {
   const handleMerge = async () => {
     setMerging(true);
     try {
-      await api("/api/membership-ops/people/merge", {
+      const result = await api<{ householdArchive: HouseholdArchive | null }>("/api/membership-ops/people/merge", {
         method: "POST",
         body: JSON.stringify({
           keepId: keepParticipant?.id,
           mergeId: mergeParticipant?.id,
           fieldChoices,
           ...(emailChangeReason.trim() && { emailChangeReason }),
+          ...(emptied && { archiveEmptiedHousehold: archiveEmptied }),
         })
       });
-      setSuccess(true);
+      setSuccess({ householdArchive: result.householdArchive ?? null });
     } catch (e) {
       showError(errorMessage(e));
       // Clear the stale analyzed selection so the user re-picks against current household state.
@@ -139,8 +143,9 @@ export default function MergeParticipants() {
   if (success) {
     return (
       <MergeSuccess
+        householdArchive={success.householdArchive}
         onMergeMore={() => {
-          setSuccess(false);
+          setSuccess(null);
           pick(null, null);
           setSearchA(""); setSearchB("");
         }}
@@ -218,6 +223,9 @@ export default function MergeParticipants() {
           mergeParticipant={mergeParticipant}
           keepParticipant={keepParticipant}
           bgNotice={bgNotice}
+          emptied={emptied}
+          archiveEmptied={archiveEmptied}
+          setArchiveEmptied={setArchiveEmptied}
           emailChangeReason={emailChangeReason}
           setEmailChangeReason={setEmailChangeReason}
           merging={merging}
