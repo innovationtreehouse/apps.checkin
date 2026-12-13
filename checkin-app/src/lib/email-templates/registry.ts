@@ -284,8 +284,8 @@ export const REGISTRY = {
         // since: ", the oldest received <date>", or empty when the date is unknown.
         allowedTokens: { messages: text, since: text, actionLink: link("Open the incoming receipt queue") },
         sampleCtx: { messages: "6", since: ", the oldest received Sat, 07 Mar 2026 10:05:00 GMT", actionLink: SAMPLE_URL },
-        defaultSubject: "Receipts: mailed receipts are about to be missed",
-        defaultBody: "Mail runs did not finish reading {{messages}} message(s) in the receipt mailbox{{since}}. They have left the 30-day reading window or will before the next run, so no receipt will be made from them. Open the receipt mailbox in Gmail and upload or forward them again. {{actionLink}}",
+        defaultSubject: "Receipts: mailed receipts will be missed within 10 days",
+        defaultBody: "Mail runs did not finish reading {{messages}} message(s) in the receipt mailbox{{since}}. The oldest are at least 20 days old and leave the 30-day reading window within 10 days; no receipt is made from a message once it has left. Open the receipt mailbox in Gmail and upload or forward them again. {{actionLink}}",
     },
     "finance.incomeBucketUnusable": {
         allowedTokens: { bucketName: text, issue: text, itemCount: text, actionLink: link("Open income items") },

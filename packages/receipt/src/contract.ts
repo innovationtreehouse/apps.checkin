@@ -297,7 +297,7 @@ export interface MailHoldCeilingEvent {
   refused: number;
 }
 
-/** Mail the run did not fully read that will be out of the window by the next daily run. */
+/** Mail the run did not fully read that leaves the window within 10 days. */
 export interface MailAgingOutEvent {
   orgId: string;
   /** Messages at risk: partly read or failed ones, and every message a run did not reach. One that cannot be fetched counts, since its age is unknown. */

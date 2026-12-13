@@ -377,8 +377,8 @@ done, with their counts. The drain runs on after the answer and leaves its count
 the lease's last-run summary, which the mail page shows, `crashed` for a drain that
 crashed. With no mailbox bound, the daily step still runs the drain under the lease.
 
-**Alerts.** Finance gets one ageing alert once an at-risk message would leave the
-30-day window before the next run, or its age is unknown. Three conditions show on
+**Alerts.** Finance gets one ageing alert once an at-risk message is more than 20
+days old, 10 days before it leaves the 30-day window, or its age is unknown. Three conditions show on
 the System Status Problems list and in the daily problems email:
 
 | Alert | Trigger | Clears |
