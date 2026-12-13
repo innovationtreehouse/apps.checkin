@@ -129,7 +129,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
     setSaving(true);
 
     try {
-      const data = await api<{ program: { id: number }; copyNotice?: string }>('/api/programs', {
+      const data = await api<{ program: { id: number }; copyNotice?: string; warning?: string }>('/api/programs', {
         method: 'POST',
         body: JSON.stringify({
           ...(source && { copyFromProgramId: source.id, free: isFree, acknowledgeCheck }),
@@ -149,6 +149,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
       });
       setSubmitted(true); // clear unsaved-changes guard before redirect
       if (data.copyNotice) showWarning(data.copyNotice, { title: "Program copied" });
+      if (data.warning) showWarning(data.warning, { title: "Program created" });
       router.push(`/program-ops/programs/${data.program.id}`);
     } catch (e) {
       setSaving(false);
