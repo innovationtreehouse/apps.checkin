@@ -5,7 +5,8 @@
  * GET /api/shop/certifications through the real handler(): each view selects
  * only the cert, tool and person columns the certification pages read.
  * POST: the active-member-family checks on the certifier and the target, and
- * who may set a level below certifier versus the certifier level itself.
+ * who may set a level below certifier versus the certifier level itself, and
+ * the re-read of the caller's own level inside the write's transaction.
  */
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
@@ -32,6 +33,7 @@ const tx = {
         findUniqueOrThrow: jest.fn(),
     },
     auditLog: { create: jest.fn() },
+    $queryRaw: jest.fn(),
 };
 const transaction = jest.fn();
 jest.mock('@/lib/prisma', () => ({
@@ -97,6 +99,7 @@ describe('POST active-member-family checks', () => {
     beforeEach(() => {
         personFindUnique.mockResolvedValue({ householdId: 3 });
         findUnique.mockResolvedValue({ personId: CERTIFIER_ID, toolId: TOOL_ID, level: 'MAY_CERTIFY_OTHERS' });
+        tx.$queryRaw.mockResolvedValue([{ level: 'MAY_CERTIFY_OTHERS' }]);
         tx.toolStatus.findUnique.mockResolvedValue(null);
         tx.toolStatus.createMany.mockResolvedValue({ count: 1 });
         tx.toolStatus.findUniqueOrThrow.mockResolvedValue({ personId: TARGET_ID, toolId: TOOL_ID, level: 'CERTIFIED' });
@@ -204,8 +207,10 @@ describe('POST who may set a level', () => {
     }));
     const signInAs = (roles: { isSysadmin?: boolean; isBoardMember?: boolean }) =>
         mockSession.mockResolvedValue({ user: { id: CERTIFIER_ID, isSysadmin: false, isBoardMember: false, ...roles } });
-    const callerLevel = (level: string | null) =>
+    const callerLevel = (level: string | null) => {
         findUnique.mockResolvedValue(level ? { level } : null);
+        tx.$queryRaw.mockResolvedValue(level ? [{ level }] : []);
+    };
     const targetLevel = (level: string | null) => {
         tx.toolStatus.findUnique.mockResolvedValue(level ? { personId: TARGET_ID, toolId: TOOL_ID, level } : null);
         tx.toolStatus.findUniqueOrThrow.mockResolvedValue({ personId: TARGET_ID, toolId: TOOL_ID, level: 'CERTIFIED' });
@@ -254,6 +259,22 @@ describe('POST who may set a level', () => {
             where: { personId: TARGET_ID, toolId: TOOL_ID, level: 'BASIC' },
             data: { level: 'CERTIFIED' },
         });
+    });
+
+    it.each([
+        ['demoted', [{ level: 'CERTIFIED' }]],
+        ['removed', []],
+    ])('refuses a tool certifier whose own level was %s before the write took its lock', async (_label, lockedRow) => {
+        signInAs({});
+        callerLevel('MAY_CERTIFY_OTHERS');
+        tx.$queryRaw.mockResolvedValue(lockedRow);
+        targetLevel('BASIC');
+
+        const res = await post('CERTIFIED');
+
+        expect(res.status).toBe(403);
+        expect(await res.json()).toMatchObject({ error: NOT_A_CERTIFIER });
+        expectNoWrite();
     });
 
     it('lets a Board member with no certifier level grant the certifier level', async () => {
