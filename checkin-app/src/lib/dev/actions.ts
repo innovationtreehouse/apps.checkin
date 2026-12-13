@@ -81,7 +81,7 @@ export async function resetDevInstance(): Promise<ResetResult> {
 
     await recordLedger("reset", real, [detail, linked].filter(Boolean).join("; "));
     revalidatePath("/", "layout");
-    return { ok: true, summary: `Dev instance reset to baseline. ${linked}` };
+    return { ok: true, summary: [`Dev instance reset to baseline.`, detail && `Skipped databases (${detail}).`, linked].filter(Boolean).join(" ") };
 }
 
 // The scenario's people and buckets come before the library seeds and the pipeline, which name them.

@@ -24,6 +24,7 @@
     "shopify:webhook": "tsx scripts/register-shopify-webhook.ts",
     "coalesce-migrations": "tsx scripts/coalesce-migrations.ts",
     "dev-data-check": "tsx scripts/dev-data-check.ts",
+    "dev-store-setup": "tsx scripts/dev-store-setup.ts",
     "generate:lifecycle-artifacts": "tsx src/lib/lifecycle/generate.ts"
   },
   "engines": {

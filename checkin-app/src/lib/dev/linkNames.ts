@@ -1,5 +1,6 @@
 import type { BooksMapRole } from "@checkin/quickbooks";
-import { programProductSlug } from "@/lib/shopify/products";
+// Relative imports only: packages/quickbooks/scripts/sandbox-setup.ts loads this file outside the app.
+import { programProductSlug } from "../shopify/productSlug";
 
 // The names the dev reset's link step looks up in the QuickBooks sandbox and the
 // Shopify dev store, and that the one-time setup scripts create. The local
@@ -178,6 +179,27 @@ export const DEV_SEED_BUCKET_CLASSES: Record<string, string> = Object.fromEntrie
 
 /** The dev-store product that sells membership: one variant per membership year, titled with its opening year ("2026"). */
 export const DEV_SEED_MEMBERSHIP_HANDLE = "dev-seed-membership";
+
+/** The membership-year boundary the seed writes when none is set: 1 September. */
+export const DEV_SEED_YEAR_BOUNDARY = new Date(Date.UTC(2000, 8, 1));
+
+/** The dev-store discount code the link step writes to BoardSettings.volunteerFamilyDiscountCode. */
+export const DEV_SEED_VOLUNTEER_DISCOUNT_CODE = "DEVSEEDVOLUNTEER";
+
+/** The seeded programs, each with a public and a reserved-seat product in the dev store. */
+export const DEV_SEED_PROGRAMS = [
+    "Woodworking 101",
+    "Science Fair",
+    "FRC Team",
+    "Arduino Workshop",
+    "Laser Cutter",
+    "Rollin Halloween",
+    "Robolympics",
+    "3D Printer Camp",
+    "Summer Camp",
+    "AI CoP",
+    "FLL",
+] as const;
 
 /** The dev-store product handle for a seeded program's public product, or its reserved-seat product. */
 export function devSeedProgramHandle(programName: string, kind: "public" | "claimant"): string {

@@ -9,6 +9,7 @@ import { withTx, type DbClient } from "@/lib/db-client";
 import { nextBoundary, programYearsTouched } from "@/lib/programYear";
 import { APP_TIMEZONE, calendarDayIn } from "@/lib/time";
 import { normalizePhone } from "@/lib/phone";
+import { DEV_SEED_PROGRAMS, DEV_SEED_YEAR_BOUNDARY } from "@/lib/dev/linkNames";
 import { householdHasValidContact } from "@/lib/emergencyContacts/valid";
 
 /**
@@ -389,7 +390,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
     await prisma.boardSettings.updateMany({
         where: { id: 1, orgMembershipYearBoundary: null },
-        data: { orgMembershipYearBoundary: new Date(Date.UTC(2000, 8, 1)) },
+        data: { orgMembershipYearBoundary: DEV_SEED_YEAR_BOUNDARY },
     });
 
     // Placeholder group and contact addresses for local and dev, each unless one is set.
@@ -468,7 +469,7 @@ async function seedToday(prisma: Db): Promise<Date> {
 }
 
 type SeedProgram = {
-    name: string;
+    name: (typeof DEV_SEED_PROGRAMS)[number];
     startAt: Date;
     endAt: Date;
     offSaleAt?: Date;
