@@ -317,3 +317,21 @@ describe('POST who may set a level', () => {
         expect(transaction).not.toHaveBeenCalled();
     });
 });
+
+describe('POST a level that is not a tool level', () => {
+    it.each(['NONE', 'REMOVED'])('refuses %s and writes nothing', async (level) => {
+        const res = await POST(new Request('http://localhost/api/shop/certifications', {
+            method: 'POST',
+            body: JSON.stringify({ personId: TARGET_ID, toolId: TOOL_ID, level }),
+        }));
+
+        expect(res.status).toBe(400);
+        expect(await res.json()).toMatchObject({ error: 'Invalid certification level' });
+        expect(findUnique).not.toHaveBeenCalled();
+        expect(transaction).not.toHaveBeenCalled();
+    });
+
+    it('offers no DELETE, so a level is removed only by setting another', async () => {
+        expect(Object.keys(await import('../route'))).not.toContain('DELETE');
+    });
+});

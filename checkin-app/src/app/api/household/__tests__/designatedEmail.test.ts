@@ -124,6 +124,15 @@ describe("PATCH /api/household — adding a member with a designated address", (
     });
 });
 
+describe("PATCH /api/household — an invalid email", () => {
+    it("refuses a member email that is not an address and creates no person", async () => {
+        const res = await call(householdPATCH, "/api/household", { memberName: "New Person", memberOver25: true, memberEmail: "not-an-email" });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe("Invalid email format");
+        expect(tx.person.create).not.toHaveBeenCalled();
+    });
+});
+
 describe("PATCH /api/household — a body that is not JSON", () => {
     it.each([["empty", undefined], ["malformed", "{"]])("refuses an %s body as a missing name", async (_label, raw) => {
         const res = await householdPATCH(new Request("http://localhost/api/household", { method: "PATCH", body: raw }) as unknown as NextRequest);

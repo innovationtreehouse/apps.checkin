@@ -133,6 +133,19 @@ describe('enrollParticipant: who may enroll', () => {
         expect(await enroll({ ...parent, id: KID })).toEqual({ refused: { status: 403, error: 'A household lead must enroll a participant under 18.' } });
     });
 
+    it('asks a self-enrolling person of unknown age for a date of birth, and enrolls them once they are a known adult', async () => {
+        const self = { ...parent, id: KID };
+        mockDb.person.findUnique.mockResolvedValue({ ...child, dateOfBirth: null });
+        expect(await enroll(self)).toEqual({ refused: { status: 403, error: 'Add your date of birth (or confirm you are over 25) before enrolling yourself.' } });
+        expect(enrollPlace).not.toHaveBeenCalled();
+
+        mockDb.person.findUnique.mockResolvedValue({ ...child, dateOfBirth: null, isDeclaredAdult: true });
+        expect(await enroll(self)).toEqual({ enrollment: { status: 'PENDING' } });
+
+        mockDb.person.findUnique.mockResolvedValue({ ...child, dateOfBirth: adult.dateOfBirth });
+        expect(await enroll(self)).toEqual({ enrollment: { status: 'PENDING' } });
+    });
+
     it('asks a family without an emergency contact for one, but not roster staff', async () => {
         jest.mocked(householdMayEnrol).mockResolvedValue(false);
         expect(await enroll(parent)).toEqual({ refused: { status: 400, error: 'no contact' } });
