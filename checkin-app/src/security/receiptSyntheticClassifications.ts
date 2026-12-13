@@ -48,7 +48,8 @@
  *
  * ReceiptMailMessageView — one captured email not yet processed, as the mail
  * page lists it for replay: its `id`, when it was received and captured,
- * whether its stored copy has `expired`, all `internal`, and why its last
+ * whether its stored copy has `expired` and when it expires (`expiresAt`), all
+ * `internal`, and why its last
  * processing failed (`processError`), `pii` like its column, since the reason
  * can quote a sender's address. Never the storage key or any email content: the
  * stripper drops every other column of `ReceiptMailMessage`.
@@ -283,7 +284,7 @@ export const classifications = {
   },
   ReceiptMailCatchUp: { status: "internal", lastRunAt: "internal", lastRun: "internal" },
   ReceiptMailReplay: { status: "internal", message: "internal" },
-  ReceiptMailMessageView: { id: "internal", receivedAt: "internal", capturedAt: "internal", expired: "internal", processError: "pii" },
+  ReceiptMailMessageView: { id: "internal", receivedAt: "internal", capturedAt: "internal", expired: "internal", expiresAt: "internal", processError: "pii" },
   ReceiptOutcomeNoticeView: { failureReason: "personal" },
 } as const;
 
