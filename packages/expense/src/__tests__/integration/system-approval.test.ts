@@ -124,7 +124,7 @@ describeDb("changing a bucket's org-level flag", () => {
 
     expect(await approvalOf(signedApproval)).toMatchObject({ status: "approved", decidedByUserId: null });
     expect(await db.expenseLineSignoff.count({ where: { lineItemId: signed } })).toBe(2);
-    expect(await db.expenseAuditLog.count({ where: { expenseId: id, action: "signoff_kept_frozen", lineItemId: signed } })).toBe(1);
+    expect(await db.expenseAuditLog.findMany({ where: { expenseId: id, action: "signoff_kept_frozen" }, select: { lineItemId: true, valueBefore: true } })).toEqual([{ lineItemId: signed, valueBefore: "BOARD,TREASURER" }]);
     expect(await approvalOf(openApproval)).toMatchObject({ status: "pending" });
     expect(await db.expenseLineSignoff.count({ where: { lineItemId: open } })).toBe(0);
     expect(await state(id)).toBe("owner_approval");

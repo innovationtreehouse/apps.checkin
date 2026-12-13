@@ -49,7 +49,7 @@ export async function deriveSystemApprovals(tx: Prisma.TransactionClient, actor:
       reopen.push(a.lineItemId);
     }
   }
-  if (reopen.length > 0) await clearFrom(tx, actor, expenseId, reopen, "APPROVAL", "the line's bucket is a program bucket; its approver approves it");
+  if (reopen.length > 0) await clearFrom(tx, actor, expenseId, reopen, "APPROVAL", "the line's bucket is a program bucket; its approver approves it", { keepFullySigned: true });
 }
 
 /** Creates the line approvals and leaves `pending`. A no-op when another call already started the flow. */
