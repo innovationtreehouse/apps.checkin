@@ -1269,7 +1269,7 @@ model Program {
   /// Board-set: a next run is expected after this one ends.
   /// @sensitivity:public
   ongoing                   Boolean   @default(false)
-  /// Last "ongoing run has no next run" reminder sent to the Board.
+  /// Last "ongoing run has no next run" reminder sent to the Board and the run's leader.
   /// @sensitivity:internal
   ongoingReminderSentAt     DateTime?
   /// Board-set: leaders and program administrators may reserve places.
