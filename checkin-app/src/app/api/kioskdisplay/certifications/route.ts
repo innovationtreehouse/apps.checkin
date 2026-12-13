@@ -9,7 +9,7 @@ import { seesCertificationGrid } from "@/lib/nav/sections/personal";
 // Serves the participant roster for the tool-certification grid: id, the kiosk label
 // (getKioskDisplayNames — never a whole last name, never an address), and tool certs. Same data class
 // as /api/attendance. Admits a valid kiosk signature, or a session the grid's nav gate admits
-// (seesCertificationGrid: sysadmin, Board, keyholder, or a certifier on any tool). A plain member gets 403.
+// (seesCertificationGrid: sysadmin, Board, keyholder, or a certifier in an active member household). A plain member gets 403.
 export const GET = withAuth(
     { allowKiosk: true },
     async (req: NextRequest, auth) => {

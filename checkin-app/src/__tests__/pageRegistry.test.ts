@@ -177,7 +177,8 @@ describe('Directory rows agree with the gates of the pages they open', () => {
     expect(grid.visible({ isKeyholder: true }, null)).toBe(true);
     expect(grid.visible({ isBoardMember: true }, null)).toBe(true);
     expect(grid.visible({ isSysadmin: true }, null)).toBe(true);
-    expect(grid.visible({ toolStatuses: [{ level: 'MAY_CERTIFY_OTHERS' }] }, null)).toBe(true);
+    expect(grid.visible({ toolStatuses: [{ level: 'MAY_CERTIFY_OTHERS' }], isActiveOrgMember: true }, null)).toBe(true);
+    expect(grid.visible({ toolStatuses: [{ level: 'MAY_CERTIFY_OTHERS' }], isActiveOrgMember: false }, null)).toBe(false);
     expect(grid.visible({ toolStatuses: [{ level: 'CERTIFIED' }] }, null)).toBe(false);
     expect(grid.visible({}, null)).toBe(false);
     expect(grid.visible({ isFinance: true, isInventoryManager: true }, null)).toBe(false);

@@ -17,5 +17,6 @@ export const INDEX: NavSection = { id: "index", label: "Index", href: "/index", 
 export const isHouseholdLead: NavGate = (u) => u?.householdLead === true;
 
 const CERTIFICATION_GRID_ROLES = [...SYSADMIN_OR_BOARD, "isKeyholder"] as const satisfies readonly RoleFlag[];
-/** Who reads the tool-certification grid: sysadmin, Board, keyholders and every tool certifier. /api/kioskdisplay/certifications admits the same sessions. */
-export const seesCertificationGrid: NavGate = (u) => hasAnyRole(u, CERTIFICATION_GRID_ROLES) || shopRoles(u).isCertifier;
+/** Who reads the tool-certification grid: sysadmin, Board, keyholders, and a tool certifier in an active member household. /api/kioskdisplay/certifications admits the same sessions. */
+export const seesCertificationGrid: NavGate = (u) =>
+  hasAnyRole(u, CERTIFICATION_GRID_ROLES) || (shopRoles(u).isCertifier && u?.isActiveOrgMember === true);

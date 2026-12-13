@@ -2,7 +2,7 @@
  * @jest-environment node
  *
  * Who GET /api/kioskdisplay/certifications admits: the kiosk, sysadmin, Board,
- * keyholders and any tool certifier. A plain member is refused.
+ * keyholders and a tool certifier in an active member household. A plain member is refused.
  */
 import { GET } from '@/app/api/kioskdisplay/certifications/route';
 import { getServerSession } from 'next-auth/next';
@@ -42,9 +42,17 @@ beforeEach(() => {
 });
 
 describe('GET /api/kioskdisplay/certifications', () => {
-    it('admits a certifier who holds no other role', async () => {
-        mockSession.mockResolvedValue({ user: user({ toolStatuses: [{ toolId: 3, level: 'MAY_CERTIFY_OTHERS' }] }) });
+    const certifierLevel = [{ toolId: 3, level: 'MAY_CERTIFY_OTHERS' }];
+
+    it('admits a certifier in an active member household who holds no other role', async () => {
+        mockSession.mockResolvedValue({ user: user({ toolStatuses: certifierLevel, isActiveOrgMember: true }) });
         expect((await GET(sessionReq())).status).toBe(200);
+    });
+
+    it('refuses a certifier whose household is not an active member, such as a REVOKED one', async () => {
+        mockSession.mockResolvedValue({ user: user({ toolStatuses: certifierLevel, isActiveOrgMember: false }) });
+        expect((await GET(sessionReq())).status).toBe(403);
+        expect(mockCerts).not.toHaveBeenCalled();
     });
 
     it('refuses a plain member, including one certified to use a tool', async () => {
