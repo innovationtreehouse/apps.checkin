@@ -304,6 +304,9 @@ export const config = {
     // Cron — shared secret gating the session-less cron routes (see cronAuth.ts).
     cronSecret: (): string | null => process.env.CRON_SECRET || null,
 
+    // The cron jobs' AWS Scheduler entries, JSON set by infrastructure; unset where nothing is scheduled.
+    cronSchedules: (): string | null => process.env.CRON_SCHEDULES || null,
+
     // s-read mirror — read-only connection string to the `shopify_read` Postgres
     // (the s-read-function's Shopify order/refund/payout mirror). Null when not
     // wired → the reconciler (lib/finance/reconcile/) short-circuits as "not
