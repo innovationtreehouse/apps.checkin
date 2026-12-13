@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { KindedError } from "@checkin/component-kit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { db, getPrisma } from "../../db";
-import { MailMessageGone, type MailAgingOutEvent, type MailboxReader, type MailHoldCeilingEvent, type MailMessage, type MailPart } from "../../contract";
+import { MailMessageGone, type MailAgingOutEvent, type MailboxReader, type MailHoldCeilingEvent, type MailMessage, type MailPart, type MailSenderCapEvent } from "../../contract";
 import { MAX_FILE_BYTES } from "../../lib/file-type";
 import {
   CAPTURE_GRACE_MS,
@@ -60,6 +60,7 @@ function fakeMailbox() {
 
 let mail: ReturnType<typeof fakeMailbox>;
 let alerts: MailHoldCeilingEvent[];
+let capAlerts: MailSenderCapEvent[];
 let agingAlerts: MailAgingOutEvent[];
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -94,6 +95,7 @@ function send(
 
 const testAlerts = () => ({
   mailHoldCeilingReached: async (event: MailHoldCeilingEvent) => void alerts.push(event),
+  mailSenderCapReached: async (event: MailSenderCapEvent) => void capAlerts.push(event),
   mailAgingOut: async (event: MailAgingOutEvent) => void agingAlerts.push(event),
 });
 
@@ -101,6 +103,7 @@ beforeEach(async () => {
   await clearAll();
   mail = fakeMailbox();
   alerts = [];
+  capAlerts = [];
   agingAlerts = [];
   configure({
     ocr: okOcr(),
@@ -566,7 +569,7 @@ describeDb("mail intake flood limits", () => {
     expect(await readMailbox()).toMatchObject({ rejected: fit, deferred: 1 });
   });
 
-  it("past the held ceiling, holds nothing new, alerts finance, and still reads receipts", async () => {
+  it("past the held ceiling, holds nothing new, alerts, and still reads receipts", async () => {
     await db.receiptMailItem.createMany({
       data: Array.from({ length: MAIL_HELD_CEILING }, (_, i) => ({
         orgId: TEST_ORG_ID,
@@ -579,7 +582,7 @@ describeDb("mail intake flood limits", () => {
     stranger("s1");
     send("member");
     expect(await readMailbox()).toMatchObject({ receipts: 1, held: 0, overCeiling: 1 });
-    expect(alerts).toEqual([{ orgId: TEST_ORG_ID, unresolved: MAIL_HELD_CEILING, refused: 1 }]);
+    expect(alerts).toEqual([{ orgId: TEST_ORG_ID, unresolved: MAIL_HELD_CEILING, waiting: 1 }]);
   });
 
   it("past the held ceiling, holds no refusal note, and reads the message again later", async () => {
@@ -1563,5 +1566,103 @@ describeDb("a mailed message read as one unit", () => {
     withOcrAllowance(1);
     expect(await outcome()).toEqual(unhurried);
     expect(unhurried).toEqual(["submitter_review", "discarded"]);
+  });
+});
+
+describeDb("mail intake per-sender cap and held-ceiling pause", () => {
+  const PEOPLE: Record<string, typeof ALICE> = { "alice@example.org": ALICE, "bob@example.org": BOB };
+
+  function setup(limits: Partial<ReceiptLimits> = {}): void {
+    configure({ ocr: okOcr(), mailbox: mail.reader, alerts: testAlerts(), limits, people: { submitterByEmail: async (address) => PEOPLE[address] ?? null } });
+  }
+
+  /** Finance's backlog: held files from strangers, up to the held ceiling. */
+  const fillWithFinanceBacklog = (count = MAIL_HELD_CEILING, senderAddress = "stranger@example.org") =>
+    db.receiptMailItem.createMany({
+      data: Array.from({ length: count }, (_, i) => ({ orgId: TEST_ORG_ID, gmailMessageId: `old-${senderAddress}-${i}`, attachmentHash: `h${i}`, receivedAt: new Date(), senderAddress, status: "held" })),
+    });
+
+  const capRefusals = () => db.receiptMailItem.findMany({ where: { status: "refused" }, orderBy: { id: "asc" }, select: { gmailMessageId: true, senderAddress: true, refusal: true } });
+
+  it("never refuses a sender for finance's backlog, even their own held items", async () => {
+    setup({ mailWaitingPerSender: 2 });
+    await fillWithFinanceBacklog(5, "alice@example.org");
+    send("m1");
+    send("m2");
+    expect(await readMailbox()).toMatchObject({ receipts: 2, rejected: 0 });
+    expect(capAlerts).toEqual([]);
+  });
+
+  it("at the cap refuses that sender's next file only, telling them how many wait, and alerts finance", async () => {
+    setup({ mailWaitingPerSender: 2 });
+    send("m1");
+    send("m2");
+    send("m3");
+    send("b1", { from: ["Bob <bob@example.org>"] });
+    expect(await readMailbox()).toMatchObject({ receipts: 3, rejected: 1 });
+    expect(await capRefusals()).toEqual([{ gmailMessageId: "m3", senderAddress: "alice@example.org", refusal: { file: "att-m3.pdf", reason: "sender_cap", waiting: 2 } }]);
+    expect(await db.receipt.count({ where: { uploadedByUserId: BOB.id } })).toBe(1);
+    expect(capAlerts).toEqual([{ orgId: TEST_ORG_ID, senderAddress: "alice@example.org", waiting: 2, cap: 2 }]);
+    // Refused for good: a re-read takes nothing.
+    expect(await readMailbox()).toMatchObject({ receipts: 0, rejected: 0, captured: 0 });
+  });
+
+  it("counts the sender's deferred files toward their cap", async () => {
+    setup({ mailWaitingPerSender: 1, mailUploadsPerPersonPerDay: 0 });
+    send("m1");
+    send("m2");
+    expect(await readMailbox()).toMatchObject({ receipts: 0, overLimit: 1, rejected: 1 });
+  });
+
+  it("alerts once per episode: not again while the sender stays at the cap, again once they were under it", async () => {
+    setup({ mailWaitingPerSender: 1 });
+    send("m1");
+    send("m2");
+    send("m3");
+    await readMailbox();
+    expect(capAlerts).toHaveLength(1);
+    send("m4");
+    await readMailbox();
+    expect(capAlerts).toHaveLength(1);
+    expect(await capRefusals()).toHaveLength(3);
+
+    // The sender submits their receipts, which now wait on finance and stop counting.
+    await db.receiptDetail.updateMany({ data: { state: "financial_review" } });
+    send("m5");
+    send("m6");
+    expect(await readMailbox()).toMatchObject({ receipts: 1, rejected: 1 });
+    expect(capAlerts).toHaveLength(2);
+  });
+
+  it("at the held ceiling pauses storing, refuses nothing, and alerts", async () => {
+    setup({ mailUploadsPerPersonPerDay: 0 });
+    await fillWithFinanceBacklog();
+    send("s1", { from: ["stranger@example.org"] });
+    send("m1");
+    expect(await readMailbox()).toMatchObject({ held: 0, overLimit: 0, rejected: 0, overCeiling: 2 });
+    expect(await capRefusals()).toEqual([]);
+    expect(await db.receiptMailItem.count({ where: { gmailMessageId: { in: ["s1", "m1"] } } })).toBe(0);
+    expect(await db.receiptMailMessage.count({ where: { processedAt: null } })).toBe(2);
+    expect(alerts).toEqual([{ orgId: TEST_ORG_ID, unresolved: MAIL_HELD_CEILING, waiting: 2 }]);
+  });
+
+  it("takes the waiting mail in once the pause clears, with the result it would have had with no pause", async () => {
+    setup({ mailUploadsPerPersonPerDay: 1 });
+    await fillWithFinanceBacklog();
+    send("s1", { from: ["stranger@example.org"] });
+    send("m1", { parts: [attachment("a1", pdf("a1")), attachment("a2", pdf("a2"))] });
+    // m1's first file is a receipt; the second, over Alice's daily limit, would be deferred and waits at the ceiling instead.
+    expect(await readMailbox()).toMatchObject({ receipts: 1, rejected: 0, overCeiling: 2 });
+
+    // Finance clears its backlog; a new day lifts the daily limit.
+    await db.receiptMailItem.deleteMany({ where: { gmailMessageId: { startsWith: "old-" } } });
+    setup();
+    expect(await readMailbox()).toMatchObject({ receipts: 1, held: 1, rejected: 0, overCeiling: 0 });
+    expect(alerts).toHaveLength(1);
+    const receipts = await db.receipt.findMany({ orderBy: { uploadedAt: "asc" } });
+    expect(await Promise.all(receipts.map((r) => storedBytes(r.fileKey)))).toEqual([pdf("a1"), pdf("a2")]);
+    expect(receipts.every((r) => r.uploadedByUserId === ALICE.id)).toBe(true);
+    expect(await db.receiptMailItem.findFirstOrThrow({ where: { gmailMessageId: "s1" } })).toMatchObject({ status: "held", holdReason: "not_a_submitter" });
+    expect(await db.receiptMailMessage.count({ where: { processedAt: null } })).toBe(0);
   });
 });

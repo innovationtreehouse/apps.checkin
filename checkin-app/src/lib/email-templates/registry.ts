@@ -268,10 +268,16 @@ export const REGISTRY = {
 
     // ── finance ─────────────────────────────────────────────────────────────
     "finance.receiptMailCeiling": {
-        allowedTokens: { unresolved: text, refused: text, actionLink: link("Open the incoming receipt queue") },
-        sampleCtx: { unresolved: "200", refused: "4", actionLink: SAMPLE_URL },
-        defaultSubject: "Receipts: mail intake stopped holding mail",
-        defaultBody: "{{unresolved}} mailed item(s) are held or deferred in the incoming receipt queue, the most the receipt mailbox holds. Today's mail run did not store {{refused}} more file(s) from unknown or unverified senders, or from members over their daily upload limit; they stay in the mailbox only. Receipts from members within their limit are still read. Resolve or release queued items to resume holding. {{actionLink}}",
+        allowedTokens: { unresolved: text, waiting: text, actionLink: link("Open the incoming receipt queue") },
+        sampleCtx: { unresolved: "500", waiting: "4", actionLink: SAMPLE_URL },
+        defaultSubject: "Receipts: mail intake paused",
+        defaultBody: "{{unresolved}} mailed item(s) are held or deferred in the incoming receipt queue, the most the receipt mailbox stores. Mail intake has paused storing more: today's mail run left {{waiting}} file(s) from unknown or unverified senders, or from members over their daily upload limit, waiting in the mailbox. Nothing was refused, and no sender was told anything. Receipts from members within their limit are still read. Once queued items are resolved or released, the next run reads the waiting mail as if there had been no pause. {{actionLink}}",
+    },
+    "finance.receiptMailSenderCap": {
+        allowedTokens: { sender: text, waiting: text, cap: text, actionLink: link("Open the incoming receipt queue") },
+        sampleCtx: { sender: "pat@example.org", waiting: "50", cap: "50", actionLink: SAMPLE_URL },
+        defaultSubject: "Receipts: one sender reached the mailed-receipt cap",
+        defaultBody: "{{sender}} has {{waiting}} mailed receipt(s) waiting to be read or reviewed, at or over the cap of {{cap}} per sender. Their new mailed receipts are refused, and they are told to send more once those are done. Other senders are not affected. Almost no one has more than a few waiting, so this may be a taken-over account or a mistake: check with them. You get this once until they are under the cap again. {{actionLink}}",
     },
     "finance.incomePostCap": {
         allowedTokens: { created: text, limit: text, remaining: text, actionLink: link("Open income reconciliation") },

@@ -62,6 +62,11 @@ describe('refused files', () => {
         expect(mockSendEmail.mock.calls.map((c) => c[1])).toEqual(['Receipt not accepted', 'Receipt received']);
     });
 
+    it('tells a sender at their cap how many receipts wait and what to do', async () => {
+        const html = await htmlFor({ ...alone, refused: [{ file: 'c.pdf', reason: 'sender_cap', waiting: 50 }] });
+        expect(html).toContain('c.pdf: you have 50 receipts waiting to be processed. Send more once those are done');
+    });
+
     it('never treats a file name as a template token', async () => {
         expect(await htmlFor({ ...alone, refused: [{ file: '{{when}}.pdf', reason: 'empty' }] })).toContain('{{when}}.pdf');
     });
