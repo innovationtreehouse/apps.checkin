@@ -149,8 +149,8 @@ describe('sendReservationReminders', () => {
         const result = await sendReservationReminders(TODAY);
 
         expect(tx.program.updateMany).toHaveBeenCalledWith({
-            where: { id: 11, confirmationDeadline: FALL.confirmationDeadline, NOT: { confirmationRemindersSent: { has: 14 } } },
-            data: { confirmationRemindersSent: { push: 14 } },
+            where: { id: 11, confirmationDeadline: FALL.confirmationDeadline, NOT: { confirmationRemindersSent: { hasSome: [14] } } },
+            data: { confirmationRemindersSent: { push: [14] } },
         });
         expect(jest.mocked(enqueueToHouseholdLeads).mock.calls.map(([, householdId, key, ctx]) => [householdId, key, (ctx as { people: string }).people]))
             .toEqual([[4, 'program.reservation.reminder', 'Alex, Sam'], [5, 'program.reservation.reminder', 'Kim']]);
@@ -158,19 +158,57 @@ describe('sendReservationReminders', () => {
         expect(result.sent).toBe(2);
     });
 
-    it('sends nothing on a day the schedule does not name', async () => {
+    it('sends nothing before the first scheduled day', async () => {
         jest.mocked(prisma.program.findMany).mockResolvedValue([run] as never);
 
-        await sendReservationReminders(day('2027-09-02'));
+        await sendReservationReminders(day('2027-08-31'));
 
         expect(tx.program.updateMany).not.toHaveBeenCalled();
     });
 
-    it('sends a reminder already recorded on the run only once', async () => {
+    it('sends a missed day the next night, with the days actually left', async () => {
+        jest.mocked(prisma.program.findMany).mockResolvedValue([run] as never);
+        tx.program.updateMany.mockResolvedValue({ count: 1 });
+        tx.programParticipant.findMany.mockResolvedValue([{ person: { name: 'Kim', householdId: 5 } }]);
+
+        const result = await sendReservationReminders(day('2027-09-02'));
+
+        expect(tx.program.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { confirmationRemindersSent: { push: [14] } } }));
+        expect(jest.mocked(enqueueToHouseholdLeads).mock.calls[0][3]).toMatchObject({ daysLeft: '13' });
+        expect(result.sent).toBe(1);
+    });
+
+    it('sends a reminder already recorded on the run only once, on its day or after', async () => {
         jest.mocked(prisma.program.findMany).mockResolvedValue([{ ...run, confirmationRemindersSent: [14] }] as never);
 
         await sendReservationReminders(TODAY);
+        await sendReservationReminders(day('2027-09-05'));
 
+        expect(tx.program.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('sends two missed days as one reminder per household and records both', async () => {
+        jest.mocked(prisma.program.findMany).mockResolvedValue([run] as never);
+        tx.program.updateMany.mockResolvedValue({ count: 1 });
+        tx.programParticipant.findMany.mockResolvedValue([{ person: { name: 'Kim', householdId: 5 } }]);
+
+        const result = await sendReservationReminders(day('2027-09-13'));
+
+        expect(tx.program.updateMany).toHaveBeenCalledTimes(1);
+        expect(tx.program.updateMany).toHaveBeenCalledWith({
+            where: { id: 11, confirmationDeadline: FALL.confirmationDeadline, NOT: { confirmationRemindersSent: { hasSome: [14, 3] } } },
+            data: { confirmationRemindersSent: { push: [14, 3] } },
+        });
+        expect(enqueueToHouseholdLeads).toHaveBeenCalledTimes(1);
+        expect(jest.mocked(enqueueToHouseholdLeads).mock.calls[0][3]).toMatchObject({ daysLeft: '2' });
+        expect(result.sent).toBe(1);
+    });
+
+    it('looks only at runs whose deadline is still ahead', async () => {
+        jest.mocked(prisma.program.findMany).mockResolvedValue([]);
+
+        expect(await sendReservationReminders(day('2027-09-15'))).toEqual({ sent: 0, failed: 0 });
+        expect(jest.mocked(prisma.program.findMany).mock.calls[0][0]).toMatchObject({ where: { confirmationDeadline: { gt: day('2027-09-15') } } });
         expect(tx.program.updateMany).not.toHaveBeenCalled();
     });
 

@@ -132,9 +132,10 @@ export async function sendReservationSummaries(): Promise<SweepStep> {
 }
 
 /**
- * On each day the leader's schedule names before a run's deadline, one
- * `program.reservation.reminder` per household still holding a reservation on
- * it. The day is recorded on the run with the emails, so it sends once.
+ * One `program.reservation.reminder` per household still holding a reservation
+ * on a run, once a scheduled day before its deadline has come. Every unsent day
+ * on or before today goes in one send, so a missed night sends one late
+ * reminder. The days are recorded on the run with the emails, so each sends once.
  */
 export async function sendReservationReminders(today: Date): Promise<SweepStep> {
     const runs = await prisma.program.findMany({
@@ -145,14 +146,15 @@ export async function sendReservationReminders(today: Date): Promise<SweepStep> 
     for (const run of runs) {
         const deadline = run.confirmationDeadline;
         if (!deadline) continue;
-        const daysBefore = run.confirmationReminderDays.find((d) =>
-            !run.confirmationRemindersSent.includes(d) && reminderDay(deadline, d).getTime() === today.getTime());
-        if (daysBefore === undefined) continue;
+        const due = run.confirmationReminderDays.filter((d) =>
+            !run.confirmationRemindersSent.includes(d) && reminderDay(deadline, d).getTime() <= today.getTime());
+        if (due.length === 0) continue;
+        const daysLeft = Math.round((deadline.getTime() - today.getTime()) / DAY_MS);
         try {
             result.sent += await inOneTransaction(async (tx) => {
                 const { count } = await tx.program.updateMany({
-                    where: { id: run.id, confirmationDeadline: deadline, NOT: { confirmationRemindersSent: { has: daysBefore } } },
-                    data: { confirmationRemindersSent: { push: daysBefore } },
+                    where: { id: run.id, confirmationDeadline: deadline, NOT: { confirmationRemindersSent: { hasSome: due } } },
+                    data: { confirmationRemindersSent: { push: due } },
                 });
                 // Sent already, or the deadline moved since the read.
                 if (count === 0) return null;
@@ -168,7 +170,7 @@ export async function sendReservationReminders(today: Date): Promise<SweepStep> 
                         people: names.join(", "),
                         price: priceText(run),
                         deadline: dateText(deadline),
-                        daysLeft: String(daysBefore),
+                        daysLeft: String(daysLeft),
                         link: programLink(run.id),
                     }));
                 }
@@ -176,7 +178,7 @@ export async function sendReservationReminders(today: Date): Promise<SweepStep> 
             });
         } catch (err) {
             result.failed += 1;
-            logger.error(`Nightly cron: the ${daysBefore}-day reservation reminder for program ${run.id} failed:`, err);
+            logger.error(`Nightly cron: the reservation reminder (days ${due.join(", ")} before) for program ${run.id} failed:`, err);
         }
     }
     return result;

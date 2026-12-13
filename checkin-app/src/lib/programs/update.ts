@@ -23,7 +23,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
-import { deadlineMoveWarnings, parseReminderDays, REMINDERS_FIRST } from "@/lib/programs/reservationRules";
+import { deadlineMoveWarnings, parseReminderDays, passedReminderDays, REMINDERS_FIRST } from "@/lib/programs/reservationRules";
 
 export interface ProgramEditor {
     id: number;
@@ -162,7 +162,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     const today = await orgToday();
 
     const { name, startAt, endAt, orgMemberOnly, publiclyVisible, announceOnOpen, phase, enrollmentStatus, minAge, maxAge, maxParticipants, leadMentorNotificationSettings, orgMemberPrice, nonOrgMemberPrice, shopifyProductId, shopifyVariantId } = patch;
-    const reservation = parseReservationPatch(patch, currentProgram, isSysAdminOrBoard);
+    const reservation = parseReservationPatch(patch, currentProgram, isSysAdminOrBoard, today);
     if (!reservation.ok) return reservation;
     let leadMentorId: number | undefined;
     let namedLeader: { lastBackgroundCheck: Date | null } | undefined;
@@ -590,10 +590,11 @@ type ReservationPatch =
  * The reservation settings a patch changes. The switch, the deadline and the
  * ongoing checkbox are the Board's or a sysadmin's; the reminder schedule is also
  * the leader's. A form that resends a stored value unchanged is not refused.
- * Saving the schedule marks it set; changing it or moving the deadline clears the
- * reminders already sent, so reminders count back from the current settings.
+ * Saving the schedule marks it set; changing it or moving the deadline resets the
+ * reminders sent to the days already past, so reminders count back from the
+ * current settings and a day before today is not sent late.
  */
-function parseReservationPatch(patch: ProgramPatch, current: Program, isSysAdminOrBoard: boolean): ReservationPatch {
+function parseReservationPatch(patch: ProgramPatch, current: Program, isSysAdminOrBoard: boolean, today: Date): ReservationPatch {
     const data: ReservationData = {};
     const boardOnly = (field: string) => refuse("forbidden", `Forbidden: Only the Board can change ${field}`);
 
@@ -631,6 +632,13 @@ function parseReservationPatch(patch: ProgramPatch, current: Program, isSysAdmin
             data.confirmationReminderDays = parsed.days;
             data.confirmationRemindersSent = [];
         }
+    }
+    if (data.confirmationRemindersSent !== undefined) {
+        const days = data.confirmationReminderDays ?? current.confirmationReminderDays;
+        const deadline = data.confirmationDeadline !== undefined ? data.confirmationDeadline : current.confirmationDeadline;
+        // Under an unchanged deadline a day already sent keeps its date, so it stays sent.
+        const stillSent = deadlineMoved ? [] : current.confirmationRemindersSent.filter((d) => days.includes(d));
+        data.confirmationRemindersSent = [...new Set([...stillSent, ...passedReminderDays(deadline, days, today)])].sort((a, b) => b - a);
     }
     return { ok: true, data, deadlineMoved };
 }
