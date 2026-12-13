@@ -52,6 +52,7 @@ function send(id: string, { from = "alice@example.org", auth = GOOGLE_PASS, head
 }
 
 const b64 = (text: string) => Buffer.from(text).toString("base64url");
+const pdf = (name: string): MailPart => ({ mimeType: "application/pdf", filename: `${name}.pdf`, body: { data: b64(`%PDF-1.4 ${name} ${Date.now()}`), size: 30 } });
 const GOOD_PDF = (): MailPart => ({ mimeType: "application/pdf", filename: "good.pdf", body: { data: b64(`%PDF-1.4 good ${Date.now()}`), size: 30 } });
 const NO_RECEIPT = { file: "your email", reason: "no_receipt" };
 const NO_AMOUNT = { file: "your email", reason: "no_amount" };
@@ -109,7 +110,7 @@ describeDb("mailed receipt acknowledgements", () => {
     await readMailbox();
     const [receipt] = await db.receipt.findMany();
     expect(sent).toEqual([
-      expect.objectContaining({ to: "alice@example.org", mine: true, creditedName: "Alice Adams", senderAddress: "alice@example.org", receiptId: receipt.id }),
+      expect.objectContaining({ to: "alice@example.org", mine: true, creditedName: "Alice Adams", senderAddress: "alice@example.org", receiptIds: [receipt.id] }),
     ]);
     expect(await db.receiptMailReply.count()).toBe(1);
   });
@@ -127,6 +128,63 @@ describeDb("mailed receipt acknowledgements", () => {
       expect.objectContaining({ to: "helper@example.org", mine: false, creditedName: null }),
       expect.objectContaining({ to: "bob@example.org", mine: true, creditedName: "Bob Baker", senderAddress: "helper@example.org" }),
     ]);
+  });
+
+  it("tells no credited person while a file of the message is held, then each once, listing their receipts", async () => {
+    mailWith("m1", [pdf("a"), pdf("b"), pdf("c")], { from: "helper@example.org" });
+    await readMailbox();
+    actAs(FINANCE);
+    const [a, b, c] = await db.receiptMailItem.findMany({ orderBy: { id: "asc" } });
+    await mailQueueService.assign(a.id, { email: "bob@example.org" });
+    await mailQueueService.assign(b.id, { email: "alice@example.org" });
+    await sendMailReplies();
+    expect(sent).toEqual([]);
+
+    await mailQueueService.assign(c.id, { email: "bob@example.org" });
+    await sendMailReplies();
+    await sendMailReplies();
+    const receiptOf = async (id: number) => (await db.receiptMailItem.findUniqueOrThrow({ where: { id } })).receiptId;
+    expect(sent).toEqual([
+      expect.objectContaining({ to: "helper@example.org", mine: false, creditedName: null }),
+      expect.objectContaining({ to: "bob@example.org", mine: true, creditedName: "Bob Baker", receiptIds: [await receiptOf(a.id), await receiptOf(c.id)] }),
+      expect.objectContaining({ to: "alice@example.org", mine: true, creditedName: "Alice Adams", receiptIds: [await receiptOf(b.id)] }),
+    ]);
+  });
+
+  it("gives a sender who is credited one email naming every receipt from the message", async () => {
+    mailWith("m1", [pdf("a"), pdf("b")]);
+    await readMailbox();
+    await readMailbox();
+    const receipts = await db.receiptMailItem.findMany({ orderBy: { id: "asc" }, select: { receiptId: true } });
+    expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", mine: true, receiptIds: receipts.map((r) => r.receiptId) })]);
+  });
+
+  it("hands over again only the credited person whose copy failed", async () => {
+    mailWith("m1", [pdf("a"), pdf("b")], { from: "helper@example.org" });
+    await readMailbox();
+    actAs(FINANCE);
+    const [a, b] = await db.receiptMailItem.findMany({ orderBy: { id: "asc" } });
+    await mailQueueService.assign(a.id, { email: "alice@example.org" });
+    await mailQueueService.assign(b.id, { email: "bob@example.org" });
+    let bobFails = true;
+    configure({
+      replies: {
+        contactOf: async (id) => CONTACTS[id] ?? null,
+        post: async (ack, key) => {
+          sent.push(ack);
+          keys.push(key);
+          if (ack.to === "bob@example.org" && bobFails) throw new Error("outbox down");
+        },
+      },
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await sendMailReplies()).toEqual({ sent: 2, failed: 1 });
+    bobFails = false;
+    expect(await sendMailReplies()).toEqual({ sent: 1, failed: 0 });
+    await sendMailReplies();
+    expect(sent.map((x) => x.to)).toEqual(["helper@example.org", "alice@example.org", "bob@example.org", "bob@example.org"]);
+    expect(keys.slice(2)).toEqual([replyKey(`m1.credited.${BOB.id}`), replyKey(`m1.credited.${BOB.id}`)]);
+    expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ creditedSentTo: [ALICE.id, BOB.id], doneAt: expect.any(Date) });
   });
 
   it("never mails a sender whose DMARC failed, but still tells the credited person", async () => {
@@ -231,7 +289,7 @@ describeDb("mailed receipt acknowledgements", () => {
     await readMailbox();
     await sendMailReplies();
     expect(sent).toEqual([
-      expect.objectContaining({ to: "alice@example.org", receiptId: null, refused: [{ file: "x.pdf", reason: "wrong_type" }] }),
+      expect.objectContaining({ to: "alice@example.org", receiptIds: [], refused: [{ file: "x.pdf", reason: "wrong_type" }] }),
     ]);
     expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ refusalSentAt: expect.any(Date), doneAt: expect.any(Date) });
   });
@@ -275,7 +333,7 @@ describeDb("mailed receipt acknowledgements", () => {
     expect(await readMailbox()).toMatchObject({ receipts: 0, held: 0, replied: 1 });
     await readMailbox();
     await sendMailReplies();
-    expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", receiptId: null, refused: [NO_RECEIPT] })]);
+    expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", receiptIds: [], refused: [NO_RECEIPT] })]);
     expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ refusalSentAt: expect.any(Date), doneAt: expect.any(Date) });
   });
 
@@ -284,7 +342,7 @@ describeDb("mailed receipt acknowledgements", () => {
     expect(await readMailbox()).toMatchObject({ receipts: 0, held: 0, replied: 1 });
     await readMailbox();
     await sendMailReplies();
-    expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", receiptId: null, refused: [NO_AMOUNT] })]);
+    expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", receiptIds: [], refused: [NO_AMOUNT] })]);
     expect(await db.receiptMailItem.count()).toBe(0);
   });
 
@@ -389,7 +447,7 @@ describeDb("mailed receipt acknowledgements", () => {
     await readMailbox();
     const [receipt] = await db.receipt.findMany();
     expect(sent).toEqual([
-      expect.objectContaining({ to: "alice@example.org", mine: true, receiptId: receipt.id, refused: [{ file: "r.doc", reason: "wrong_type" }] }),
+      expect.objectContaining({ to: "alice@example.org", mine: true, receiptIds: [receipt.id], refused: [{ file: "r.doc", reason: "wrong_type" }] }),
     ]);
   });
 
@@ -406,7 +464,7 @@ describeDb("mailed receipt acknowledgements", () => {
     await readMailbox();
     await readMailbox();
     const [receipt] = await db.receipt.findMany();
-    expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", receiptId: receipt.id, refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
+    expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", receiptIds: [receipt.id], refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
   });
 
   it("sends nothing while a file is held, then exactly one reply naming the receipt and the refused file", async () => {
@@ -428,7 +486,7 @@ describeDb("mailed receipt acknowledgements", () => {
     await sendMailReplies();
     const [receipt] = await db.receipt.findMany();
     expect(sent).toEqual([
-      expect.objectContaining({ to: "alice@example.org", mine: true, receiptId: receipt.id, refused: [{ file: "r.doc", reason: "wrong_type" }], noticeId: "m1.senderSentAt" }),
+      expect.objectContaining({ to: "alice@example.org", mine: true, receiptIds: [receipt.id], refused: [{ file: "r.doc", reason: "wrong_type" }], noticeId: "m1.senderSentAt" }),
     ]);
     expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ senderSentAt: expect.any(Date), refusalSentAt: expect.any(Date), doneAt: expect.any(Date) });
   });
@@ -461,7 +519,7 @@ describeDb("mailed receipt acknowledgements", () => {
     expect(await sendMailReplies()).toEqual({ sent: 1, failed: 0 });
     await sendMailReplies();
     const [receipt] = await db.receipt.findMany();
-    expect([...outbox.values()]).toEqual([expect.objectContaining({ receiptId: receipt.id, refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
+    expect([...outbox.values()]).toEqual([expect.objectContaining({ receiptIds: [receipt.id], refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
   });
 
   it("waits for a file put off by the cap, then names the receipt and the refused file in one reply", async () => {
@@ -478,7 +536,7 @@ describeDb("mailed receipt acknowledgements", () => {
     expect(ofM1()).toEqual([]);
     await readMailbox();
     await readMailbox();
-    expect(ofM1()).toEqual([expect.objectContaining({ to: "alice@example.org", receiptId: expect.any(String), refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
+    expect(ofM1()).toEqual([expect.objectContaining({ to: "alice@example.org", receiptIds: [expect.any(String)], refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
   });
 
   it("does not write the refusals of a message with a file put off, until a pass finishes it", async () => {
@@ -527,7 +585,7 @@ describeDb("mailed receipt acknowledgements", () => {
     // The pass that refused it left the message for a later pass, which settles it.
     expect(await readMailbox()).toMatchObject({ overCeiling: 0, captured: 0 });
     await readMailbox();
-    expect(sent).toEqual([expect.objectContaining({ receiptId: null, refused: [{ file: "m1.pdf", reason: "ceiling" }] })]);
+    expect(sent).toEqual([expect.objectContaining({ receiptIds: [], refused: [{ file: "m1.pdf", reason: "ceiling" }] })]);
   });
 
   it("still names a file refused at the ceiling when a later file's read failed on that pass", async () => {
@@ -554,7 +612,7 @@ describeDb("mailed receipt acknowledgements", () => {
     setup();
     await readMailbox();
     const [receipt] = await db.receipt.findMany();
-    expect(sent).toEqual([expect.objectContaining({ receiptId: receipt.id, refused: [{ file: "a.pdf", reason: "ceiling" }] })]);
+    expect(sent).toEqual([expect.objectContaining({ receiptIds: [receipt.id], refused: [{ file: "a.pdf", reason: "ceiling" }] })]);
   });
 
   it("still names a stored refusal when every file of the message is already in the ledger", async () => {
@@ -569,7 +627,7 @@ describeDb("mailed receipt acknowledgements", () => {
     // The pass that stored the refusal put a file off, so it left the message at risk.
     await db.receiptMailAtRisk.create({ data: { orgId: TEST_ORG_ID, gmailMessageId: "m1", receivedAt: new Date() } });
     expect(await readMailbox()).toMatchObject({ skipped: 1 });
-    expect(sent).toEqual([expect.objectContaining({ receiptId: null, refused: [{ file: "a.pdf", reason: "ceiling" }] })]);
+    expect(sent).toEqual([expect.objectContaining({ receiptIds: [], refused: [{ file: "a.pdf", reason: "ceiling" }] })]);
   });
 
   it("hands a copy whose hand-over failed over again on every run, under the same key, until it succeeds", async () => {

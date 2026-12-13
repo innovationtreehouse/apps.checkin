@@ -392,8 +392,12 @@ model ReceiptMailReply {
   claimedAt      DateTime? @map("claimed_at")
   /// @sensitivity:internal
   senderSentAt   DateTime? @map("sender_sent_at")
+  // A row with it set owes no credited copy.
   /// @sensitivity:internal
   creditedSentAt DateTime? @map("credited_sent_at")
+  // The live person ids whose credited copy is handed to the email outbox.
+  /// @sensitivity:internal
+  creditedSentTo Int[]     @default([]) @map("credited_sent_to")
   // The files refused from this message, as [{ file, reason }]; written once, after a pass that finishes the message.
   /// @sensitivity:pii
   refusals       Json      @default("[]")

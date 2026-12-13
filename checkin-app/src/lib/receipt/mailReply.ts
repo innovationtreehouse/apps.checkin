@@ -22,6 +22,13 @@ const AUTO_REPLY_HEADERS = { "Auto-Submitted": "auto-replied" };
 
 const day = (d: Date) => d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 
+/** Fixed text outside the editable templates, listing each receipt when a copy names several. */
+function receiptsText(ack: MailAcknowledgement): string | undefined {
+  if (!ack.mine || ack.receiptIds.length < 2) return undefined;
+  const links = ack.receiptIds.map((id) => `${config.baseUrl()}/receipts/${encodeURIComponent(id)}`);
+  return `This email made ${ack.receiptIds.length} receipts:\n${links.join("\n")}`;
+}
+
 /** Fixed text outside the editable templates, so a Board edit can never drop what was refused. */
 function refusedText(ack: MailAcknowledgement): string | undefined {
   if (ack.refused.length === 0) return undefined;
@@ -43,9 +50,9 @@ export async function postMailReply(ack: MailAcknowledgement, mailboxAddress: st
   if (mailboxAddress && ack.to.toLowerCase() === mailboxAddress.toLowerCase()) return;
   const headers = mailboxAddress ? { ...AUTO_REPLY_HEADERS, "Message-ID": noticeMessageId(ack.noticeId, mailboxAddress) } : AUTO_REPLY_HEADERS;
   const when = day(ack.receivedAt);
-  const appendix = refusedText(ack);
+  const appendix = [receiptsText(ack), refusedText(ack)].filter(Boolean).join("\n\n") || undefined;
   const common = { to: ack.to, headers, appendix, idempotencyKey, about: `for the email received ${when}` };
-  if (ack.receiptId === null) return postKeyed({ ...common, key: "receipt.mailRefused", ctx: { when } });
+  if (ack.receiptIds.length === 0) return postKeyed({ ...common, key: "receipt.mailRefused", ctx: { when } });
   if (!ack.mine) {
     return postKeyed({ ...common, key: "receipt.mailReplySender", ctx: { when, creditedName: ack.creditedName || "a Treehouse member" } });
   }
@@ -56,7 +63,7 @@ export async function postMailReply(ack: MailAcknowledgement, mailboxAddress: st
       creditedName: ack.creditedName ?? "",
       from: ack.to.toLowerCase() === ack.senderAddress ? "you emailed" : `emailed from ${ack.senderAddress}`,
       when,
-      actionLink: `${config.baseUrl()}/receipts/${encodeURIComponent(ack.receiptId)}`,
+      actionLink: ack.receiptIds.length === 1 ? `${config.baseUrl()}/receipts/${encodeURIComponent(ack.receiptIds[0])}` : `${config.baseUrl()}/receipts`,
     },
   });
 }
