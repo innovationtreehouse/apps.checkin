@@ -45,7 +45,7 @@ from client import (
     building_known_empty,
     skip_roster_get,
 )
-from outbox import Outbox, in_closed_window
+from outbox import Outbox, in_closed_window, replay_drain
 
 
 class _StopLoop(Exception):
@@ -537,6 +537,66 @@ class TestKioskClose(unittest.TestCase):
         self.assertIn(5, restarted.present_ids, "a restart keeps the stopped departure inside")
         handle_scan(backend, state, Outbox(":memory:"), 5)
         self.assertEqual(backend.post_scan.call_args.kwargs["intent"], "OUT", "the confirm is a departure")
+
+    def _drain_once(self, outbox, send_fn, push_fn):
+        def stop(_secs):
+            raise _StopLoop()
+        with self.assertRaises(_StopLoop):
+            replay_drain(outbox, send_fn, push_fn, sleep_fn=stop)
+
+    def test_offline_youth_arrival_shows_no_supervision_warning_now_or_after_the_drain(self):
+        state = self._state()
+        events = []
+        state.push_event = events.append
+        ob = Outbox(":memory:")
+
+        handle_scan(self._offline(), state, ob, 7)
+        self.assertIn("banner-saved", events[-1]["html"])
+        self.assertIn("CHECKED IN", events[-1]["html"])
+        self.assertNotIn("banner-warning", events[-1]["html"])
+
+        shown = len(events)
+        warned = {"type": "checkin", "message": "Checked in successfully", "participant": {"id": 7, "name": "Lee"},
+                  "warning": "Warning: fewer than 2 supervising adults are in the building."}
+        self._drain_once(ob, lambda pid, **kw: (warned, 200, None), events.append)
+        self.assertEqual(ob.pending_rows(), [])
+        self.assertEqual([e["html"] for e in events[shown:]], [""], "the drain shows nothing for the warning")
+
+    def test_last_keyholder_stopped_by_supervision_is_not_offered_the_close(self):
+        state = self._state()
+        events = []
+        state.push_event = events.append
+        backend = self._backend({"type": "warning", "error": "Badge again within 15 seconds to confirm."}, 400)
+
+        handle_scan(backend, state, Outbox(":memory:"), 9)
+        self.assertEqual(backend.post_scan.call_args.kwargs["intent"], "OUT")
+        self.assertIsNone(state.local_close_participant, "no close prompt is armed")
+        self.assertIn("banner-warning", events[-1]["html"])
+        self.assertNotIn("Scan again to close", events[-1]["html"])
+
+        backend.post_scan.return_value = ({"type": "checkout", "participant": {"id": 9, "name": "Kim"}}, 200, None)
+        handle_scan(backend, state, Outbox(":memory:"), 9)
+        self.assertEqual(backend.post_scan.call_args.kwargs["intent"], "OUT", "the confirm departs them")
+        self.assertIsNone(backend.post_scan.call_args.kwargs["close"])
+        self.assertEqual(state.local_close_participant, 9, "the close is offered after the departure")
+        self.assertIn("Scan again to close", events[-1]["html"])
+
+    def test_a_roster_refresh_puts_a_stopped_adult_back(self):
+        adult = {"participant": {"id": 6, "name": "Ari", "isKeyholder": False}}
+        roster = dict(self.ROSTER, attendance=self.ROSTER["attendance"] + [adult])
+        state = self._state(roster=roster)
+        state.push_event = lambda e: None
+        ob = Outbox(":memory:")
+
+        handle_scan(self._offline(), state, ob, 6)
+        self.assertNotIn(6, state.present_ids)
+        stop = {"type": "warning", "error": "Badge again within 15 seconds to confirm."}
+        self._drain_once(ob, lambda pid, **kw: (stop, 400, None), None)
+        self.assertEqual(ob.pending_rows(), [])
+        self.assertNotIn(6, state.present_ids, "the stop leaves the kiosk showing the adult out")
+
+        state.seed_from_attendance(roster, ob.pending_rows())
+        self.assertIn(6, state.present_ids, "the roster puts the adult back inside")
 
     def test_another_badge_cancels_the_prompt_and_scans_normally(self):
         state = self._state()
