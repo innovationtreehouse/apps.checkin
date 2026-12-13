@@ -144,13 +144,13 @@ export const PATCH = withAuth(
                     },
                     select: HOUSEHOLD_PEER_SELECT,
                 });
-                if (email !== undefined && !holdsGrant) await readdressUnsentEmails(tx, targetHouseholdMember.email, email);
 
                 // Read after the write and roll back: a grant this misses commits after
                 // the edit, so it lands on the new address rather than being changed under.
                 if (email !== undefined && !holdsGrant && (await trustStatus(tx, personId)).isTrusted) {
                     throw new BecameTrustedError();
                 }
+                if (email !== undefined && !holdsGrant) await readdressUnsentEmails(tx, targetHouseholdMember.email, email);
 
                 // Set when the field edits saved but the requested promotion to lead
                 // was refused (lead cap, youth, no age, or denied household). Reported back
