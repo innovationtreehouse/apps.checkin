@@ -569,7 +569,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
 
       <Modal opened={confirmingRead} onClose={() => setConfirmingRead(false)} title="Read it again">
         <Stack>
-          <Text>A good reading replaces the details and lines typed on this receipt. Unsaved changes are lost either way.</Text>
+          <Text>A good reading keeps the details and lines saved by hand on this receipt, and fills in the rest. Unsaved changes are lost.</Text>
           <Group justify="end">
             <Button variant="default" onClick={() => setConfirmingRead(false)}>Cancel</Button>
             <Button
