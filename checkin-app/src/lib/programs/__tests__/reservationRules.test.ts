@@ -3,6 +3,7 @@ import {
     insideReminderWindow,
     NO_FUTURE_DEADLINE,
     parseReminderDays,
+    passedReminderDays,
     REMINDERS_FIRST,
     reminderDay,
     reservationRefusal,
@@ -31,6 +32,12 @@ describe('reminderDay and insideReminderWindow', () => {
         expect(insideReminderWindow(deadline, [14, 3], day('2027-09-01'))).toBe(false);
         expect(insideReminderWindow(deadline, [14, 3], day('2027-09-02'))).toBe(true);
         expect(insideReminderWindow(deadline, [], day('2027-09-14'))).toBe(false);
+    });
+
+    it('names the reminder days before today as passed, and none without a deadline', () => {
+        expect(passedReminderDays(day('2027-09-15'), [14, 3], day('2027-09-12'))).toEqual([14]);
+        expect(passedReminderDays(day('2027-09-15'), [14, 3], day('2027-09-13'))).toEqual([14, 3]);
+        expect(passedReminderDays(null, [14, 3], day('2027-09-13'))).toEqual([]);
     });
 });
 

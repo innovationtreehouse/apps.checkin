@@ -109,9 +109,15 @@ describe('moving the deadline', () => {
         expect(result.ok === false && result.message).toContain('3 unconfirmed places will be released tonight.');
     });
 
-    it('saves once confirmed, clearing the reminders sent', async () => {
+    it('saves once confirmed, recording the reminder days already past as sent', async () => {
         tx.programParticipant.count.mockResolvedValue(3);
         const result = await updateProgram(run, { confirmationDeadline: '2099-09-10', acknowledgeDeadlineWarnings: true }, board);
+        expect(result.ok).toBe(true);
+        expect(written()).toMatchObject({ confirmationRemindersSent: [14, 3] });
+    });
+
+    it('keeps a reminder day still ahead, or due today, unsent', async () => {
+        const result = await updateProgram(run, { confirmationDeadline: '2099-09-24', acknowledgeDeadlineWarnings: true }, board);
         expect(result.ok).toBe(true);
         expect(written()).toMatchObject({ confirmationRemindersSent: [] });
     });

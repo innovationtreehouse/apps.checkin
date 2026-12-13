@@ -77,8 +77,9 @@ The rules, in `lib/programs/reservationRules.ts` and `lib/programs/update.ts`:
   `confirmationRemindersSetAt`, so the leader saves it again.
 - The switch cannot be turned off while the run holds a `RESERVED` row.
 - Outstanding reservations run to whatever the current deadline is. Moving the
-  deadline, or changing the schedule, clears `confirmationRemindersSent`, so
-  reminders count back from the new date.
+  deadline, or changing the schedule, resets `confirmationRemindersSent` to the
+  scheduled days that fall before today under the new settings, so reminders
+  count back from the new date and a day already past is not sent late.
 - A deadline edit warns before saving, and the editor confirms or cancels: a
   deadline moved to today or earlier releases the unconfirmed places tonight,
   and a scheduled reminder whose day has already passed under the new deadline
@@ -164,11 +165,14 @@ nothing twice. A step that fails is counted on the run and the rest still run.
    notices gets one `program.reservation.changes` email, a line per person, and
    every notice read is stamped `sentAt`. Decline and the deadline release write
    no notice: the family acted, or is told by the release email.
-2. **Reminders.** On each day the schedule names before the deadline, every
-   household still holding a reservation on the run gets one
-   `program.reservation.reminder`. The day is pushed onto
-   `confirmationRemindersSent`, so it sends once. A night that does not run
-   skips that day's reminder.
+2. **Reminders.** On the first night on or after each day the schedule names
+   before the deadline, while the deadline is still ahead, every household still
+   holding a reservation on the run gets one `program.reservation.reminder`,
+   whose `{{daysLeft}}` counts from that night. Every unsent scheduled day on or
+   before that night is pushed onto `confirmationRemindersSent` in the same
+   transaction, so each day sends once and a night that does not run, or a step
+   that fails, delays its reminder to the next night. Days that come due
+   together send one reminder, not one each.
 3. **Release.** Once a run's deadline has passed (the deadline day itself is
    still confirmable), every `RESERVED` row on it is removed through the exit
    path (`deleteAndReleaseHold`: audit row, future RSVPs cleared). The delete
