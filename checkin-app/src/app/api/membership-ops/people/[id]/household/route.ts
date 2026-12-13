@@ -12,6 +12,7 @@ import { lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { TreehouseHouseholdError, isTreehouseHousehold } from "@/lib/household/treehouseAccount";
 import { personActor, recordAudit } from "@/lib/auditActor";
+import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 
 /** The person's row was deleted, by a merge or otherwise, between the pre-check and the write. */
 class PersonGoneError extends Error {}
@@ -168,6 +169,12 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
                 oldData: { householdId: participant.householdId, ...(leadCleared ? { isHouseholdLead: true } : {}) },
                 newData: { householdId: targetHouseholdId, ...(leadCleared ? { isHouseholdLead: false } : {}), createNew: Boolean(createNew) },
             });
+
+            // A contact that matches a member is flagged, so both households' flags follow the move.
+            if (participant.householdId !== targetHouseholdId) {
+                await reconcileHouseholdConflicts(tx, participant.householdId);
+                await reconcileHouseholdConflicts(tx, targetHouseholdId);
+            }
 
             if (!createNew) return { updatedParticipant: updated, targetHouseholdId };
 
