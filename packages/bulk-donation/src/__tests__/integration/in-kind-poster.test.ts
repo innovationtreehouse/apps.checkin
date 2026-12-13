@@ -1164,7 +1164,7 @@ describeDb("in-kind drain settings", () => {
     expect(await booked()).toHaveLength(3);
   });
 
-  it("lists each gift the drain will create, ready from its acceptance; booked, still-reviewed and pre-switch-on gifts are left out", async () => {
+  it("lists each gift the drain will create, ready from when the app first held it; booked, still-reviewed and pre-switch-on gifts are left out", async () => {
     const before = await acceptedGift();
     await db.inKindDonation.update({ where: { id: before }, data: { moneyReceivedAt: new Date("2026-01-01T00:00:00Z") } });
     await set({ qbMaxCreatesPerRun: 1 });
@@ -1180,6 +1180,18 @@ describeDb("in-kind drain settings", () => {
 
     await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 1, capped: true });
     expect(await inKindWaitingToPost(orgId)).toEqual([{ id: `receipt:${waiting}`, readyAt }]);
+  });
+
+  it("leaves out gifts the drain will not take: unbooked, held for finance, or stuck after a failed post", async () => {
+    await switchOn();
+    const waiting = await acceptedGift();
+    const held = { UNBOOKED: await acceptedGift(), NEEDS_FINANCE: await acceptedGift(), POST_FAILED: await acceptedGift() };
+    for (const [matchState, giftId] of Object.entries(held)) {
+      const qbFirstFailedAt = matchState === "POST_FAILED" ? new Date() : null;
+      await db.inKindPosting.create({ data: { orgId, source: "receipt", giftId, matchState, qbFirstFailedAt } });
+    }
+
+    expect((await inKindWaitingToPost(orgId)).map((r) => r.id)).toEqual([`receipt:${waiting}`]);
   });
 
   it("lists nothing while the lane is off", async () => {

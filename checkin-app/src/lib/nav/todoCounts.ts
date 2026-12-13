@@ -11,6 +11,7 @@ import { emailAddressChecks, getConfigHealth, openConfigIssues, REQUIRED_EMAIL_S
 import { countUnhealthyCronJobs } from "@/lib/cronRuns";
 import { countProblems } from "@/lib/problems";
 import { postingAging } from "@/lib/finance/postingAging";
+import { WAIT_WARNING_DAYS } from "@checkin/quickbooks";
 import { programCheckoutBrokenWhere } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { BROKEN_HOUSEHOLD_WHERE, UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE } from "@/lib/household/filters";
@@ -577,7 +578,10 @@ async function financeCounts(): Promise<NonNullable<TodoCounts["finance"]>> {
             where: { status: "PENDING", isPaymentPlanRequested: true, inventoryHeldAt: { not: null }, paymentPlanDeniedAt: null },
         }),
         prisma.orgMembershipProcess.count({ where: { status: "PENDING_PAYMENT", isPaymentPlanRequested: true, orgMembership: { household: { archivedAt: null } } } }),
-        postingAging(),
+        postingAging().catch((err: unknown) => {
+            console.error("nav counts: QuickBooks posting aging failed", err);
+            return { aged: [], thresholdDays: WAIT_WARNING_DAYS };
+        }),
     ]);
     return { paymentPlanPending, membershipPaymentPlanPending, qbPostingAged: aging.aged.length, qbWaitWarningDays: aging.thresholdDays };
 }

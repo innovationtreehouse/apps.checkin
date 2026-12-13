@@ -163,6 +163,10 @@ function mayClaim(run: Run, posting: Claimable | null): boolean {
   if (!posting) return !run.retry;
   if (run.book) return IN_KIND_HELD_STATES.includes(posting.matchState);
   if (run.retry) return posting.qbFirstFailedAt !== null && IN_KIND_HELD_STATES.includes(posting.matchState);
+  return drainMayClaim(posting);
+}
+
+function drainMayClaim(posting: Claimable): boolean {
   return posting.qbFirstFailedAt === null && POSTABLE.includes(posting.matchState);
 }
 
@@ -605,14 +609,23 @@ export function oldestFirst(gifts: readonly GiftToBook[]): GiftToBook[] {
 }
 
 /**
- * Each gift the drain will create that is still waiting to post: accepted after switch-on and
- * waiting on nothing but booking. It became ready when it was accepted. None while the lane is off.
+ * Each dated gift the drain will still take: held after switch-on, waiting on nothing but booking,
+ * and not held for finance or stuck. It became ready when the app first held it. None while the lane is off.
  */
 export async function inKindWaitingToPost(orgId: string): Promise<WaitingToPost[]> {
   const onAt = await inKindPostingOnAt(orgId);
   if (!onAt) return [];
   const { ready } = await inKindReadiness.giftsToBook(orgId, await inKindReadiness.readReadiness());
-  return ready.filter((g) => g.createdAt > onAt).map((g) => ({ id: `${g.source}:${g.id}`, readyAt: g.createdAt }));
+  const postings = await db.inKindPosting.findMany({ where: { orgId }, select: { source: true, giftId: true, matchState: true, qbFirstFailedAt: true } });
+  const postingOf = new Map(postings.map((p) => [`${p.source}:${p.giftId}`, p]));
+  const drainTakes = (key: string) => {
+    const p = postingOf.get(key);
+    return !p || p.matchState === QB_MATCH_STATE.POSTING || drainMayClaim(p);
+  };
+  return ready
+    .filter((g) => g.txnDate && g.createdAt > onAt)
+    .map((g) => ({ id: `${g.source}:${g.id}`, readyAt: g.createdAt }))
+    .filter((r) => drainTakes(r.id));
 }
 
 /**
