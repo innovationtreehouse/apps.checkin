@@ -218,6 +218,8 @@ interface CapturedEmail {
   /** Why its last processing failed; null when it has not failed. */
   processError?: string | null;
   expired: boolean;
+  /** When its stored copy expires; after that it can't be processed again. */
+  expiresAt: string;
 }
 
 type ReplayOutcome = { status: "processed" } | { status: "waiting" } | { status: "expired"; message: string };
@@ -253,16 +255,20 @@ function CapturedEmails({ emails, onDone }: { emails: CapturedEmail[]; onDone: (
   return (
     <Stack mb="xl">
       <Title order={4}>Captured emails not yet processed</Title>
-      <Text c="dimmed">These emails were saved from the mailbox but not yet turned into receipts or held mail.</Text>
+      <Text c="dimmed">
+        These emails were saved from the mailbox but not yet turned into receipts or held mail, oldest first. Each can be
+        processed again until its stored copy expires; the original email stays in the org mailbox after that.
+      </Text>
       <Table>
         <Table.Thead>
-          <Table.Tr><Table.Th>Received</Table.Th><Table.Th>Captured</Table.Th><Table.Th>Last failure</Table.Th><Table.Th /></Table.Tr>
+          <Table.Tr><Table.Th>Received</Table.Th><Table.Th>Captured</Table.Th><Table.Th>Copy expires</Table.Th><Table.Th>Last failure</Table.Th><Table.Th /></Table.Tr>
         </Table.Thead>
         <Table.Tbody>
           {emails.map((e) => (
             <Table.Tr key={e.id}>
               <Table.Td>{new Date(e.receivedAt).toLocaleString()}</Table.Td>
               <Table.Td>{new Date(e.capturedAt).toLocaleString()}</Table.Td>
+              <Table.Td>{new Date(e.expiresAt).toLocaleDateString()}</Table.Td>
               <Table.Td>{e.processError && <Text size="sm" c="red">{e.processError}</Text>}</Table.Td>
               <Table.Td>
                 {e.expired ? (

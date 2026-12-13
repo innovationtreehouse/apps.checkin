@@ -329,10 +329,10 @@ describeDb("the mail page's list of captured emails not yet processed", () => {
     const row = await db.receiptMailMessage.create({
       data: { orgId: TEST_ORG_ID, gmailMessageId: id, receivedAt: new Date(Date.now() - ageMs - 60_000), capturedAt: new Date(Date.now() - ageMs), rawKey: `mail-raw/${id}`, rawSha256: "x", rawSize: 1 },
     });
-    return { id: row.id, receivedAt: row.receivedAt, capturedAt: row.capturedAt, processError: null as string | null };
+    return { id: row.id, receivedAt: row.receivedAt, capturedAt: row.capturedAt, processError: null as string | null, expiresAt: new Date(row.capturedAt.getTime() + 30 * DAY_MS) };
   }
 
-  it("lists every unprocessed email oldest capture first, with its processing error, flagging those past retention, with no key", async () => {
+  it("lists every unprocessed email oldest capture first, with its processing error and copy expiry, flagging those past retention, with no key", async () => {
     bind({ rawMailRetentionDays: 30 });
     const fresh = await captured("fresh", 60_000);
     const old = await captured("old", 31 * DAY_MS);
