@@ -458,7 +458,11 @@ swapped one enum for another.
 The enum is worth having all the same: `defineMachine` checks a machine's states
 against its enum at compile time, which is a stronger tie than a database-tier
 test reading a `CHECK` back. So each machine reaches it by expand and contract,
-over four releases, with a new enum column beside the text one. Each release is
+over four releases, with a new enum column beside the text one. The text
+field is `@ignore`d one release before its column drops, as the receipt
+package did when it dropped its duplicate columns: Prisma's default select names
+every field not marked `@ignore`, so a field still in the client fails every
+query once its column is gone. Each release is
 safe whatever the client does with its parameters, because no release's code
 ever touches a column whose type it does not know.
 
@@ -466,13 +470,13 @@ ever touches a column whose type it does not know.
 |---|---|---|---|
 | R1, the machine's migration | `CHECK` on the text column; add a nullable enum column; backfill it from the text column | The machine moves onto the engine and writes both columns; it reads the text column | The pre-migration code never sees the enum column. Rows it writes during the drain leave the enum column stale; R2 repairs them. |
 | R2 | Backfill again where the two columns differ; set the enum column `NOT NULL` with its default | Reads the enum column; still writes both. The Prisma fields are renamed, not the columns: `state` maps to the enum column, `legacyState` to the text one, so callers keep reading `.state` | R1 code writes both columns and reads the text one, which stays current. |
-| R3 | Drop the text column's `NOT NULL` and default | Stops writing the text column | R2 code reads the enum column, which R3 code keeps current; a null in the text column passes its `CHECK`. |
-| R4 | Drop the text column, and its `CHECK` with it | Nothing changes | Nothing written since R3 reads or writes the text column. |
+| R3 | Drop the text column's `NOT NULL` and default | Stops writing the text column: `legacyState` is marked `@ignore` and leaves `Governed`, so the client neither selects nor writes it | R2 code reads the enum column, which R3 code keeps current; a null in the text column passes its `CHECK`. |
+| R4 | Drop the text column, and its `CHECK` with it | Removes the `@ignore`d `legacyState` field | R3 code ignores the field, so no query it sends names the text column. |
 
 Writing both columns, in R1 and R2, is a temporary engine option: a machine
 declares a `mirror` column, and the engine writes the destination state to both
 columns in the same statement. Both columns are in the package's `Governed`
-until R4. The option goes once the last machine has finished R3.
+until R3. The option goes once the last machine has finished R3.
 
 The four steps run alongside other work, and machines overlap: one machine's R2
 can ship in the same release as the next machine's R1. Each later step's PR
