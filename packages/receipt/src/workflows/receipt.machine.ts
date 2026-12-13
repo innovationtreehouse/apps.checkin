@@ -37,8 +37,6 @@ export const receiptMachine = setup({
     ocr_queued: {
       on: {
         OCR_STARTED: { target: 'auto_upload' },
-        // Reading switched off when the receipt is saved: no reading starts.
-        OCR_FAILED:  { target: 'ocr_failed'  },
         DISCARD:     { target: 'discarded'   },
         REJECT:      { target: 'rejected'    },
       },

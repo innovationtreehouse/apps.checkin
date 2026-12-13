@@ -500,6 +500,9 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
             {(own || isFinance) && r.state === "ocr_failed" && !ocrOff && (
               <Button size="xs" variant="light" disabled={saving} onClick={() => (dirty || hasTypedDetails(r) ? setConfirmingRead(true) : void readAgain())}>Read it again</Button>
             )}
+            {isFinance && r.state === "ocr_queued" && ocrOff && (
+              <Button size="xs" variant="light" disabled={saving} onClick={() => void act("/retry-ocr", "POST", {}, "Reading this receipt", "Couldn't read this receipt")}>Read this one</Button>
+            )}
             {(isFinance || isBoard) && allowanceUsedUp && <AllowanceReset personId={r.uploadedByUserId} />}
             {own && !TERMINAL.has(r.state) && (
               <Button size="xs" variant="subtle" color="red" disabled={saving} onClick={() => void act("/discard", "POST", {}, "Discarded", "Couldn't discard this receipt", true)}>Discard</Button>

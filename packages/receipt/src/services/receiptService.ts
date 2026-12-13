@@ -42,7 +42,7 @@ import {
 } from "../lib/schemas";
 import { audit, ReceiptStateConflictError, receiptRepo, stuckSince, stuckUndelivered, type Actor, type ReceiptRow, type ReceiptUpdate } from "../repositories/receipt";
 import { getOrgId, limits, ports, requireActor } from "../runtime";
-import { OCR_OFF_NOTE } from "../lib/ocrOff";
+import { OCR_OFF_NOTE, OCR_PAUSED_NOTE } from "../lib/ocrOff";
 import { DAILY_LIMIT_REACHED, OCR_DELAYED } from "../lib/ocrAllowance";
 import { DAY_MS } from "../lib/limits";
 import { byDeadline } from "../lib/deadline";
@@ -485,19 +485,18 @@ async function ocrIsOn(): Promise<boolean> {
 }
 
 const ALLOWANCE_USED_NOTE = "Today's automatic reading allowance is used up. Will be read automatically tomorrow; you can type the details in the meantime.";
-const SWITCHED_OFF = { notes: OCR_OFF_NOTE, action: "ocr_failed", reason: "automatic reading turned off" };
 
-/** Lands the receipt in `ocr_failed` from `from`; a reading's failure is audited as `ocr_failed:<kind>`. */
-async function failOcr(
-  id: string,
-  actor: Actor,
-  { notes, action, reason }: { notes: string; action: string; reason: string },
-  from: "auto_upload" | "ocr_queued" = "auto_upload",
-): Promise<void> {
-  assertExpectedState(from, { type: "OCR_FAILED" }, NEUTRAL_CONTEXT, "ocr_failed");
+/** Notes on a queued receipt that it waits while automatic reading is turned off. */
+async function pauseOcr(id: string): Promise<void> {
+  await db.receiptDetail.updateMany({ where: { id, state: "ocr_queued" }, data: { validationNotes: OCR_PAUSED_NOTE } });
+}
+
+/** Lands the receipt in `ocr_failed` from `auto_upload`; a reading's failure is audited as `ocr_failed:<kind>`. */
+async function failOcr(id: string, actor: Actor, { notes, action, reason }: { notes: string; action: string; reason: string }): Promise<void> {
+  assertExpectedState("auto_upload", { type: "OCR_FAILED" }, NEUTRAL_CONTEXT, "ocr_failed");
   await db.$transaction(async (tx) => {
     const moved = await tx.receiptDetail.updateMany({
-      where: { id, state: from },
+      where: { id, state: "auto_upload" },
       data: { state: "ocr_failed", validationNotes: notes },
     });
     if (moved.count === 0) return;
@@ -521,24 +520,27 @@ async function delayOcr(id: string, actor: Actor): Promise<void> {
   });
 }
 
-/** What became of one `readQueued` call: another reader took it, it was read, or it waits for the allowance. */
-export type ReadOutcome = "taken" | "read" | "delayed";
+/**
+ * What became of one `readQueued` call: another reader took it, it was read, it waits for the
+ * allowance, or it waits for reading to be turned back on.
+ */
+export type ReadOutcome = "taken" | "read" | "delayed" | "paused";
 
 /**
- * Reads one queued receipt. The claim, a compare-and-set from `ocr_queued` to `auto_upload`, is the
- * lock: "taken" when another reader took it first. Reading then charges `reader`'s daily allowance;
- * over it, the receipt goes back to `ocr_queued` with its note, unread and charged nothing. With
- * reading switched off it lands in `ocr_failed`. A call still out at `deadline` (epoch ms) throws and
- * leaves the receipt in `auto_upload`, for the interrupted-OCR sweep.
+ * Reads one queued receipt. With reading switched off it stays queued with the paused note, unless
+ * `despiteSwitch`. The claim, a compare-and-set from `ocr_queued` to `auto_upload`, is the lock:
+ * "taken" when another reader took it first. Reading then charges `reader`'s daily allowance; over
+ * it, the receipt goes back to `ocr_queued` with its note, unread and charged nothing. A call still
+ * out at `deadline` (epoch ms) throws and leaves the receipt in `auto_upload`, for the interrupted-OCR sweep.
  */
-export async function readQueued(id: string, reader: Actor, deadline = Infinity): Promise<ReadOutcome> {
+export async function readQueued(id: string, reader: Actor, deadline = Infinity, { despiteSwitch = false } = {}): Promise<ReadOutcome> {
+  if (!despiteSwitch && !(await ocrIsOn())) {
+    await pauseOcr(id);
+    return "paused";
+  }
   assertExpectedState("ocr_queued", { type: "OCR_STARTED" }, NEUTRAL_CONTEXT, "auto_upload");
   const claimed = await db.receiptDetail.updateMany({ where: { id, state: "ocr_queued" }, data: { state: "auto_upload", ocrStartedAt: new Date() } });
   if (claimed.count === 0) return "taken";
-  if (!(await ocrIsOn())) {
-    await failOcr(id, reader, SWITCHED_OFF);
-    return "read";
-  }
   try {
     await reserveOcrCall(reader);
   } catch (err) {
@@ -554,10 +556,10 @@ export async function readQueued(id: string, reader: Actor, deadline = Infinity)
  * Starts reading a queued receipt without waiting for it; `then` runs once this reader has read it.
  * The returned promise never rejects; callers leave it running.
  */
-export function readInBackground(id: string, reader: Actor, then?: () => Promise<unknown>): Promise<void> {
+export function readInBackground(id: string, reader: Actor, then?: () => Promise<unknown>, options?: { despiteSwitch?: boolean }): Promise<void> {
   // ponytail: outlives the response on the long-lived server, as mail catch-up does. A process that
   // dies before the claim leaves the receipt queued for the daily drain; after it, for the sweep.
-  const reading = readQueued(id, reader)
+  const reading = readQueued(id, reader, Infinity, options)
     .then(async (outcome) => {
       if (outcome === "read") await then?.();
     })
@@ -574,7 +576,7 @@ export const readsInFlight = new Set<Promise<void>>();
  * A mailed file enters as an auto upload by its sender, queued to be read: the upload limits (counting
  * mailed receipts per person against the sender's mail limit), duplicate check and audit of a manual
  * upload. `ledger` runs inside the insert, so the receipt and its mail-ledger row exist together or not
- * at all. With reading switched off it lands in `ocr_failed` at once. `uploadLimits: false`
+ * at all. With reading switched off it waits with the paused note. `uploadLimits: false`
  * skips the daily upload limits for this one file, for a deferred file finance releases.
  * `mailAllowance: false` checks the manual upload limits in place of the mail limit, for a file
  * finance assigns. `heldFileKey` names the mail item's object, deleted once the insert has committed.
@@ -612,7 +614,7 @@ export async function intakeMailedReceipt(
     afterInsert: ledger,
   }));
   await deleteStoredFiles([heldFileKey], deadline);
-  if (!(await ocrIsOn())) await failOcr(id, actor, SWITCHED_OFF, "ocr_queued");
+  if (!(await ocrIsOn())) await pauseOcr(id);
   return id;
 }
 
@@ -1023,7 +1025,7 @@ export const receiptService = {
       await runFlowLogged(id, actor);
       return toSubmitterView(await load(id, "submitter", actor));
     }
-    if (!(await ocrIsOn())) await failOcr(id, actor, SWITCHED_OFF, "ocr_queued");
+    if (!(await ocrIsOn())) await pauseOcr(id);
     // Answers as saved, waiting to be read; the reading starts once the answer is read back.
     const view = toSubmitterView(await load(id, "submitter", actor));
     void readInBackground(id, actor);
@@ -1162,10 +1164,20 @@ export const receiptService = {
     });
   },
 
+  /**
+   * "Read it again" from `ocr_failed`. On a queued receipt it is finance's "Read this one": that one
+   * receipt is read now, even with reading switched off, charged to its uploader's allowance.
+   */
   async retryOcr(id: string, access: Access) {
     const actor = await requireActor();
     const row = await loadForChange(id, access, actor);
     await writeAccess(row, access, actor, "retry ocr");
+    if (row.state === "ocr_queued" && access === "finance") {
+      await audit(db, id, actor, { action: "ocr_read_one" });
+      const uploader = await ports().reimbursees.byId(row.uploadedByUserId);
+      void readInBackground(id, { id: row.uploadedByUserId, name: uploader?.name ?? null }, undefined, { despiteSwitch: true });
+      return load(id, access, actor);
+    }
     try {
       assertLegalTransition(row.state, { type: "OCR_RETRY" });
     } catch (e) {

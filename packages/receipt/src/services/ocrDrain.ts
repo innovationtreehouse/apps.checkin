@@ -4,6 +4,7 @@
 import { db } from "../db";
 import { DeadlineError } from "../lib/deadline";
 import { withLivePeople } from "../lib/livePeople";
+import { getOrgSettings } from "../lib/receipt-flow";
 import { getOrgId, ports } from "../runtime";
 import { discardBodyCopy, readQueued } from "./receiptService";
 
@@ -48,11 +49,13 @@ export async function settleMailedBody(receiptId: string): Promise<void> {
  * allowance. Stops at `deadline` (epoch ms), or at the first call that ran past it. A receipt
  * another reader claimed first is skipped. An uploader whose allowance is used up has their first
  * receipt put back and the rest passed over for this drain, which counts none of them against `cap`.
+ * With reading switched off it reads nothing, and stops once reading is switched off mid-drain.
  * Mailed bodies are checked for copies once every reading is done, so a body is compared with its
  * message's other receipts as read.
  */
 export async function drainOcrQueue(deadline: number, cap = DRAIN_CAP): Promise<DrainCounts> {
   const orgId = await getOrgId();
+  if (!(await getOrgSettings(orgId)).ocrEnabled) return { read: 0, failed: 0, waiting: await db.receiptDetail.count({ where: { orgId, state: "ocr_queued" } }) };
   const seen: string[] = [];
   const overAllowance = new Set<number>();
   const read: string[] = [];
@@ -75,6 +78,7 @@ export async function drainOcrQueue(deadline: number, cap = DRAIN_CAP): Promise<
         const outcome = await readQueued(id, { id: uploadedByUserId, name: uploader?.name ?? null }, deadline);
         if (outcome === "read") read.push(id);
         if (outcome === "delayed") overAllowance.add(uploadedByUserId);
+        if (outcome === "paused") break drain;
       } catch (err) {
         failed++;
         console.error(`[receipt] OCR failed for ${id}:`, err);

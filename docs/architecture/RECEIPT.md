@@ -101,6 +101,7 @@ its reading.
 |---|---|---|
 | The upload's background read (`readInBackground`) | started as the upload answers, in the process that took it | that one receipt |
 | "Read it again" | moves `ocr_failed` back to `ocr_queued`, answers, then reads in the background the same way | that one receipt |
+| Finance's "Read this one" | on a queued receipt, reads it in the background the same way, even with reading switched off | that one receipt |
 | Finance assigning a held mail item, or releasing a deferred one (`src/services/mailQueueService.ts`) | reads the new receipt in the background the same way, then checks a mailed body for a copy | that one receipt |
 | The drain (`drainOcrQueue` in `src/services/ocrDrain.ts`) | after the daily mail run and after finance's catch-up, under the mail lease | 20 readings, one at a time, oldest `ocrQueuedAt` first, within 10 minutes; an uploader out of allowance is passed over |
 
@@ -125,10 +126,17 @@ receipt and passes over the rest of theirs until it ends; they count against nei
 its cap nor anyone else's turn. Finance or the Board can reset the allowance, and the
 next drain, or finance's catch-up, then reads the receipt. While it waits the
 submitter may type details into it; the reading keeps every field and line they
-typed and fills in the rest. With
-automatic reading switched off, a new receipt lands in `ocr_failed` with the
-switched-off note as it is saved, and a claimed one the same way; "Read it again"
-answers 503 with that note.
+typed and fills in the rest.
+
+**Switched off.** With automatic reading switched off, a receipt stays at
+`ocr_queued` with the note "Automatic reading is paused; this will be read when it
+is turned back on", and the drain reads nothing. Once reading is back on, the next
+drain reads them as usual. Typed details survive that reading the same way.
+"Read it again" on a receipt in `ocr_failed` answers 503 while reading is off.
+Finance's "Read this one" on a queued receipt (`retryOcr` with finance access, on
+the same route) reads that one receipt now despite the switch, charged to its
+uploader's allowance, and audited as `ocr_read_one`; it starts no drain. Receipts
+that landed in `ocr_failed` while reading was off before this rule stay there.
 
 **The page.** While a receipt is `ocr_queued` or `auto_upload`, its page shows
 "Saved. Waiting to be read." or "Saved. Reading it now." and reloads it every 3
@@ -193,9 +201,8 @@ Reading comes before the chain:
 
 ```
 ocr_queued ──OCR_STARTED──▶ auto_upload ──OCR_SUCCEEDED──▶ uploaded ─▶ (the chain above)
-    │                            ├────────OCR_FAILED─────▶ ocr_failed   (a failed reading, reading switched off, file missing)
+    │                            ├────────OCR_FAILED─────▶ ocr_failed   (a failed reading, file missing)
     │                            └────────OCR_DELAYED────▶ ocr_queued   (allowance used up)
-    ├──OCR_FAILED──▶ ocr_failed      (reading switched off when the receipt is saved)
     ├──DISCARD──▶ discarded
     └──REJECT───▶ rejected
 ocr_failed ──OCR_RETRY──▶ ocr_queued
