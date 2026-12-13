@@ -67,6 +67,24 @@ describe('a flagged address', () => {
         expect((await deliverEmail('jane@example.org', 'Checked in', '<p>hi</p>')).outcome).toBe('sent');
         expect(mockCapture).toHaveBeenCalled();
     });
+
+    describe('after the Board corrects it', () => {
+        const flagged = new Set(['gone@example.org']);
+        beforeEach(() => {
+            mockFindFlagged.mockImplementation(async ({ where }: { where: { email: { in: string[] } } }) =>
+                where.email.in.some((a) => flagged.has(a)) ? { id: 3 } : null);
+        });
+
+        it('sends to the corrected address', async () => {
+            expect((await deliverEmail('new@example.org', 'Checked in', '<p>hi</p>')).outcome).toBe('sent');
+            expect(mockCapture).toHaveBeenCalledWith(expect.anything(), 'new@example.org', 'Checked in', '<p>hi</p>');
+        });
+
+        it('still holds the old address while it stays flagged', async () => {
+            expect((await deliverEmail('gone@example.org', 'Checked in', '<p>hi</p>')).outcome).toBe('undeliverable');
+            expect(mockCapture).not.toHaveBeenCalled();
+        });
+    });
 });
 
 describe('maskRecipient', () => {

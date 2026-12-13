@@ -2542,7 +2542,7 @@ model EmailOutbox {
   /// The Problems list's name for the email, e.g. "Payment-open email to the Smith household leads".
   /// @sensitivity:personal
   about             String
-  /// Sent as Resend's Idempotency-Key header, the same on every try.
+  /// Resend's Idempotency-Key header is derived from it and the recipient, the same on every try to one address.
   /// @sensitivity:internal
   idempotencyKey    String            @unique @map("idempotency_key")
   /// @sensitivity:internal

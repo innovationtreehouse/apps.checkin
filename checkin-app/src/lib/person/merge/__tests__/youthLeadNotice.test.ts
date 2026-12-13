@@ -6,14 +6,14 @@
  */
 import prisma from "@/lib/prisma";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
-import { deliverOutbox } from "@/lib/emailOutbox";
+import { deliverOutbox, readdressUnsentEmails } from "@/lib/emailOutbox";
 import type { AuthenticatedUser } from "@/types/auth";
 import { executeMerge, type MergePlan } from "../execute";
 import type { KeepSubject, MergeSubject } from "../plan";
 
 jest.mock("@/lib/prisma", () => ({ __esModule: true, default: { $transaction: jest.fn() } }));
 jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardOfYouthLeads: jest.fn().mockResolvedValue([92]) }));
-jest.mock("@/lib/emailOutbox", () => ({ deliverOutbox: jest.fn() }));
+jest.mock("@/lib/emailOutbox", () => ({ deliverOutbox: jest.fn(), readdressUnsentEmails: jest.fn() }));
 jest.mock("@/lib/membership/settleHouseholdBg", () => ({ settleAfterEvent: jest.fn() }));
 jest.mock("@/lib/membership/householdStatus", () => ({ lockAndFindDeniedHousehold: jest.fn() }));
 jest.mock("@/lib/household/archiveGuard", () => ({ ...jest.requireActual("@/lib/household/archiveGuard"), lockLiveHouseholds: jest.fn() }));
@@ -97,5 +97,23 @@ describe("executeMerge youth-lead notice", () => {
         expect(client).toBe(tx);
         expect(before).toEqual([expect.objectContaining({ id: KEEP_ID, dateOfBirth: underEighteen })]);
         expect(deliverOutbox).toHaveBeenCalledWith([92]);
+    });
+});
+
+describe("executeMerge stuck emails", () => {
+    it("points the merged-away person's unsent emails at the keeper's address, in the merge transaction", async () => {
+        const keep = subject(KEEP_ID, { email: "keep@example.org" });
+        const merge = subject(MERGE_ID, { email: "gone@example.org" });
+        const tx = emptyTx(new Map([[KEEP_ID, keep], [MERGE_ID, merge], [ACTOR_ID, subject(ACTOR_ID, { householdId: ACTOR_HOUSEHOLD_ID })]]));
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (client: unknown) => Promise<unknown>) => fn(tx)) as unknown as typeof prisma.$transaction);
+        jest.mocked(readdressUnsentEmails).mockClear();
+        const plan: MergePlan = { keep: keep as unknown as KeepSubject, merge: merge as unknown as MergeSubject, choices: { identity: "keep" }, emailChangeReason: "" };
+        const actor = { id: ACTOR_ID, isBoardMember: true, isSysadmin: true } as unknown as AuthenticatedUser;
+
+        await executeMerge(plan, actor);
+
+        const [client, from, to] = jest.mocked(readdressUnsentEmails).mock.calls[0];
+        expect(client).toBe(tx);
+        expect([from, to]).toEqual(["gone@example.org", "keep@example.org"]);
     });
 });

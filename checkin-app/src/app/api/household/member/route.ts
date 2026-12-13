@@ -25,7 +25,7 @@ import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
-import { deliverOutbox } from "@/lib/emailOutbox";
+import { deliverOutbox, readdressUnsentEmails } from "@/lib/emailOutbox";
 import { clearFlagOnNewAddress } from "@/lib/emailUndeliverable";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
@@ -150,6 +150,7 @@ export const PATCH = withAuth(
                 if (email !== undefined && !holdsGrant && (await trustStatus(tx, personId)).isTrusted) {
                     throw new BecameTrustedError();
                 }
+                if (email !== undefined && !holdsGrant) await readdressUnsentEmails(tx, targetHouseholdMember.email, email);
 
                 // Set when the field edits saved but the requested promotion to lead
                 // was refused (lead cap, youth, no age, or denied household). Reported back

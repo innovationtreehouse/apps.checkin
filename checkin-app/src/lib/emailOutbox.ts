@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import type { Prisma } from "@/generated/prisma/client";
 import type { DbClient, TxClient } from "@/lib/db-client";
@@ -8,10 +8,11 @@ import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
 import { householdLeadAddresses, isEmailList, listAddress, listLabel, type EmailList } from "@/lib/emailRecipients";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
+import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 
 /**
  * The email outbox: every decision-or-money email is a row, written with the decision and sent
- * after it commits under a stable Resend Idempotency-Key. A send that fails, or has no answer
+ * after it commits under a Resend Idempotency-Key that is stable per address. A send that fails, or has no answer
  * after 15 minutes, is a stuck item on the Problems list until a person retries or dismisses it.
  * Nothing resends a failed or unconfirmed row on its own.
  */
@@ -105,6 +106,14 @@ function stuckWhere(now: Date): Prisma.EmailOutboxWhereInput {
 const unconfirmedAt = (claimedAt: Date): Date => new Date(claimedAt.getTime() + UNCONFIRMED_AFTER_MS);
 
 type Row = { recipient: string; subject: string; html: string; headers: Prisma.JsonValue; idempotencyKey: string; firstFailedAt: Date | null };
+
+/**
+ * Resend's Idempotency-Key for a row sent to `recipient`: the same on every try to that address, and
+ * never one a send to another address used, so a readdressed email is not refused as a changed body.
+ */
+export function providerKey(idempotencyKey: string, recipient: string): string {
+    return `outbox-${createHash("sha256").update(`${idempotencyKey}\n${recipient}`).digest("hex")}`;
+}
 
 /** The stored headers as the transport takes them; anything not a string map is sent without. */
 function headersOf(stored: Prisma.JsonValue): Record<string, string> | undefined {
@@ -209,7 +218,7 @@ async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput): Pr
     });
     const delivery = await deliverEmail(row.recipient, row.subject, row.html, {
         headers: headersOf(row.headers),
-        idempotencyKey: row.idempotencyKey,
+        idempotencyKey: providerKey(row.idempotencyKey, row.recipient),
         logFailures: false,
     });
     await record(id, row, claim, delivery);
@@ -247,7 +256,7 @@ export interface KeyedEmail<K extends TemplateKey> {
     ctx: TemplateCtx<K>;
     /** Follows the email's name on the Problems list, e.g. "to the uploader of receipt r1". */
     about: string;
-    /** Fixed per email by the library, at most 256 characters; doubles as Resend's Idempotency-Key. */
+    /** Fixed per email by the library, at most 256 characters; Resend's Idempotency-Key is derived from it and the address. */
     idempotencyKey: string;
     headers?: Record<string, string>;
     /** Fixed text after the editable body. */
@@ -411,6 +420,27 @@ export async function retryOutboxEmail({ id, step }: { id: string; step: string 
     const outcome = await claimAndSend(outboxId, stuckWhere(now));
     if (outcome === null) throw new ServiceError(404, "No such email on the Problems list");
     if (outcome !== "sent") throw new ServiceError(409, "The email did not send; it stays on the Problems list");
+}
+
+/**
+ * Points the unsent and stuck emails to a person's `prior` address at their `next` one, in the
+ * transaction that corrects the address, so Retry and the sweep send to the corrected address.
+ * A send still in flight keeps the address it went out with. Nothing changes when either is empty
+ * or the two are the same address.
+ */
+export async function readdressUnsentEmails(db: DbClient, prior: string | null | undefined, next: string | null | undefined, now = new Date()): Promise<void> {
+    const from = normalizeEmail(prior ?? "");
+    const to = normalizeEmail(next ?? "");
+    if (!from || !to || from === to) return;
+    await db.emailOutbox.updateMany({
+        where: {
+            AND: [
+                { recipient: { equals: from, mode: "insensitive" }, list: null },
+                { OR: [stuckWhere(now), { status: "PENDING", claimedAt: null }] },
+            ],
+        },
+        data: { recipient: to },
+    });
 }
 
 /** Marks one stuck email dismissed, in the transaction that records the dismissal. */
