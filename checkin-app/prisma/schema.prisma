@@ -2519,9 +2519,10 @@ enum EmailOutboxStatus {
   DISMISSED
 }
 
-/// One decision-or-money email, rendered when it was owed. A failed or unconfirmed row is a stuck item on
-/// the Problems list until a person retries or dismisses it; Retry resends the stored copy under the same
-/// idempotency key.
+/// One decision-or-money email, rendered when it was owed. A first send that fails for a network reason or
+/// gets no answer is retried once by the nightly job; otherwise a failed or unconfirmed row is a stuck item
+/// on the Problems list until a person retries or dismisses it. Every try resends the stored copy under the
+/// same idempotency key.
 model EmailOutbox {
   /// @sensitivity:internal
   id                Int               @id @default(autoincrement())
@@ -2562,6 +2563,9 @@ model EmailOutbox {
   sentAt            DateTime?         @map("sent_at")
   /// @sensitivity:internal
   dismissedAt       DateTime?         @map("dismissed_at")
+  /// Set while the row waits for its one automatic retry, to the last moment that retry may go under the same provider key.
+  /// @sensitivity:internal
+  autoRetryBy       DateTime?         @map("auto_retry_by")
   /// @sensitivity:internal
   createdAt         DateTime          @default(now()) @map("created_at")
 

@@ -48,13 +48,17 @@ export const EMAIL_SENDS_PER_SECOND = 2;
 const waitForSendSlot = createSendGate(1000 / EMAIL_SENDS_PER_SECOND);
 const RATE_LIMIT_RETRY_MS = 1000;
 
+/** No status (the request never got an answer), 429, or 5xx. */
+const isTransient = (statusCode: number | null): boolean => statusCode === null || statusCode === 429 || statusCode >= 500;
+
 /** Stand-in shown on /dev/sent-mail when no sender is configured. */
 const UNCONFIGURED_FROM = '(no From configured)';
 
 /** What the provider said to one send. */
 export type Delivery =
     | { outcome: "sent"; messageId: string | null }
-    | { outcome: "failed"; reason: string }
+    /** `transient` when the provider could not be reached, was rate-limited, or answered 5xx: a later try may succeed. */
+    | { outcome: "failed"; reason: string; transient?: true }
     /** Resend's 409 concurrent_idempotent_requests: a send under the same key is still being processed. */
     | { outcome: "in_flight" }
     /** Resend's 409 invalid_idempotent_request: the same key arrived with a different body, which is a bug. */
@@ -165,7 +169,7 @@ export async function deliverEmail(to: string, rawSubject: string, html: string,
             await logFailure(error.message);
             return error.name === 'invalid_idempotent_request'
                 ? { outcome: "body_mismatch", reason: error.message }
-                : { outcome: "failed", reason: error.message };
+                : { outcome: "failed", reason: error.message, ...(isTransient(error.statusCode) && { transient: true }) };
         }
 
         console.log(`[Email Sent] To: ${to} | Subject: ${subject}`);

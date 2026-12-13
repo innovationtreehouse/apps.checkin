@@ -236,7 +236,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         const reservations = await runReservationSteps(now);
         failed += reservations.failed;
 
-        // 6. Mark outbox sends with no answer as unconfirmed, and send rows no after-commit send took.
+        // 6. Mark outbox sends with no answer as unconfirmed, retry first sends that failed for a network reason once, and send rows no after-commit send took.
         // Before the daily Problems email, so it lists what this leaves stuck.
         let emailOutbox: Awaited<ReturnType<typeof sweepEmailOutbox>> | null = null;
         try {

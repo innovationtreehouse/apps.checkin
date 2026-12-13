@@ -700,6 +700,7 @@ export const classifications = {
         providerMessageId: 'internal',
         sentAt: 'internal',
         dismissedAt: 'internal',
+        autoRetryBy: 'internal',
         createdAt: 'internal',
     },
 } as const;
