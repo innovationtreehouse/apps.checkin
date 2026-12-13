@@ -92,6 +92,25 @@ describeDb("a state change racing the receipt flow", () => {
     expect(await pushedRows()).toBe(before + 1);
     expect(await db.receipt.findUniqueOrThrow({ where: { id }, select: { pushedAt: true } })).not.toEqual({ pushedAt: null });
   });
+
+  it("when the first of two pushes fails, the second delivers and the receipt ends delivered and not stuck", async () => {
+    const id = await receiptIn("receipt_finalized");
+    let failNext = true;
+    configure({
+      receiptSink: {
+        ingestReceipt: async (r: Parameters<typeof ports.receiptSink.ingestReceipt>[0]) => {
+          ports.calls.pushes.push(r);
+          if (!failNext) return { id: 1, state: "pending_review", created: true };
+          failNext = false;
+          throw new Error("workflow-mapping down");
+        },
+      },
+    });
+    expect((await Promise.all([pushReceipt(id, null), pushReceipt(id, null)])).sort()).toEqual([false, true]);
+    expect(ports.calls.pushes.filter((p) => p.receiptId === id)).toHaveLength(2);
+    expect(await db.receipt.findUniqueOrThrow({ where: { id }, select: { firstFailedAt: true, lastError: true } })).toEqual({ firstFailedAt: null, lastError: null });
+    expect((await actions(id)).slice(-2)).toEqual(["push_failed", "pushed"]);
+  });
 });
 
 describeDb("two transitions from one state", () => {

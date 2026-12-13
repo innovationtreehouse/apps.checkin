@@ -4,7 +4,7 @@ import { orgSettingsService } from "../../services/orgSettingsService";
 import { receiptService } from "../../services/receiptService";
 import { describeDb } from "../helpers/db";
 import type { ReceiptPrincipal } from "../../contract";
-import { ALICE, FINANCE, TEST_ORG_ID, actAs, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
+import { ALICE, FINANCE, TEST_ORG_ID, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 
@@ -81,11 +81,12 @@ describeDb("a receipt already sent to part mapping", () => {
     expect(ports.calls.pushes).toHaveLength(1);
   });
 
-  it("still lets finance re-send it, which the receiver answers as a replay", async () => {
+  it("answers a finance re-send as delivered without sending it again", async () => {
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails() });
     actAs(FINANCE);
     expect(await receiptService.push(r.id)).toEqual({ pushed: true });
-    expect(ports.calls.pushes.map((p) => p.receiptId)).toEqual([r.id, r.id]);
+    expect(ports.calls.pushes.map((p) => p.receiptId)).toEqual([r.id]);
+    expect((await actions(r.id)).filter((a) => a === "pushed")).toHaveLength(1);
   });
 });
 

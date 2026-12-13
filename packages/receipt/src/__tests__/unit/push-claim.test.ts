@@ -5,7 +5,7 @@ import { pushReceipt } from "../../lib/receipt-flow";
 import { audit, recordFailure } from "../../repositories/receipt";
 
 const ingestReceipt = vi.fn();
-const tx = { $queryRaw: vi.fn(), receipt: { findFirst: vi.fn(), update: vi.fn() } };
+const tx = { $executeRaw: vi.fn(), receipt: { findFirst: vi.fn(), update: vi.fn() } };
 
 vi.mock("../../db", () => ({ db: { $transaction: vi.fn() } }));
 vi.mock("../../lib/donor-sync", () => ({ sendDonorSync: vi.fn() }));
@@ -31,7 +31,7 @@ describe("a push that finds the receipt already delivered under its lock", () =>
 
     expect(await pushReceipt("r-1", null)).toBe(true);
 
-    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.receipt.findFirst.mock.invocationCallOrder[0]);
+    expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.receipt.findFirst.mock.invocationCallOrder[0]);
     expect(sendDonorSync).not.toHaveBeenCalled();
     expect(ingestReceipt).not.toHaveBeenCalled();
     expect(tx.receipt.update).not.toHaveBeenCalled();

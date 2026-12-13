@@ -132,34 +132,47 @@ function submitterConfirmation(row: ReceiptRow) {
  * person retries it. A receipt whose donor sync is still pending is held back, so donations has
  * the final in-kind state (and refuses any older call still in flight) before the money side
  * reaches it. A receipt that is not finalized is refused before anything is sent or written.
- * The push holds the receipt's row lock until `pushedAt` commits, so of two at once one delivers
- * and the other waits, then answers true without sending or writing anything. A crash or failure
- * rolls the lock back and leaves the receipt undelivered, so the Problems list can retry it.
+ * The push holds the receipt's push lock until `pushedAt` commits, so of two at once one delivers
+ * and the other waits, then answers true without sending or writing anything. Only pushes take
+ * that lock, so edits and duplicate decisions never wait on a push. A failure is recorded before
+ * the lock is released, so a waiting push that then delivers clears it. A crash rolls the lock
+ * back and leaves the receipt undelivered, so the Problems list can retry it.
  */
 export async function pushReceipt(receiptId: string, actor: Actor | null): Promise<boolean> {
   try {
     const orgId = await getOrgId();
     return await db.$transaction(
       async (tx) => {
-        await tx.$queryRaw`SELECT id FROM receipt_details WHERE id = ${receiptId} AND org_id = ${orgId} FOR UPDATE`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('receipt_push'), hashtext(${receiptId}))`;
         const claimed = await tx.receipt.findFirst({ where: { id: receiptId, orgId }, select: { pushedAt: true, details: { select: { state: true } } } });
         if (claimed?.details?.state !== "receipt_finalized") return false;
         if (claimed.pushedAt) return true;
-        return deliver(tx, receiptId, orgId, actor);
+        return deliver(tx, receiptId, orgId, actor).catch(async (err: unknown) => {
+          await recordPushFailure(tx, receiptId, actor, err);
+          return false;
+        });
       },
       { timeout: PUSH_LOCK_MS },
     );
   } catch (err) {
     console.error(`[receipt] push failed for receipt ${receiptId}:`, err);
-    const kind = kindOf(err);
-    const valueAfter = err instanceof Error ? err.message : String(err);
-    await audit(db, receiptId, actor, { action: "push_failed", valueBefore: kind, valueAfter }).catch(() => undefined);
+    await audit(db, receiptId, actor, pushFailed(err)).catch(() => undefined);
     await recordFailure(db, receiptId, err).catch(logUnrecorded(receiptId));
     return false;
   }
 }
 
-/** How long one push, the receiver's call included, may hold the receipt's row lock. */
+/** The audit entry of a failed push, with the failure's kind in `valueBefore`. */
+const pushFailed = (err: unknown) => ({ action: "push_failed", valueBefore: kindOf(err), valueAfter: err instanceof Error ? err.message : String(err) });
+
+/** Records a failed push inside its transaction; a write that fails here rolls back to the outer catch. */
+async function recordPushFailure(tx: Prisma.TransactionClient, receiptId: string, actor: Actor | null, err: unknown): Promise<void> {
+  console.error(`[receipt] push failed for receipt ${receiptId}:`, err);
+  await audit(tx, receiptId, actor, pushFailed(err));
+  await recordFailure(tx, receiptId, err);
+}
+
+/** How long one push, the receiver's call included, may hold the receipt's push lock. */
 const PUSH_LOCK_MS = 2 * 60_000;
 
 /** Sends the claimed receipt and stamps `pushedAt` in the claim's transaction. Throws on any failure. */
