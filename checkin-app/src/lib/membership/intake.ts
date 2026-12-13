@@ -21,7 +21,7 @@ import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 import { addHouseholdLead, householdHasAdultLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, MAX_HOUSEHOLD_LEADS } from "@/lib/household/leads";
 import { ADD_OWN_AGE_TO_APPLY, hasAdultLead, NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 import { hasKnownAge } from "@/lib/programAge";
-import { upsertPrimaryContact, reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
+import { upsertPrimaryContact, reconcileAndWarn, type EmergencyContactWarning } from "@/lib/emergencyContacts/service";
 import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/lib/address";
 import { INTAKE_PROFILES, missingRequiredFields } from "@/lib/intake/profiles";
 import { normalizeAdultDob, replacesUnder18Date, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
@@ -303,6 +303,7 @@ async function startRefusal(code: StartRefusal, householdId: number, userId: num
  * Persist intake form data onto the caller's household + participants, all or
  * nothing: a thrown error means nothing was saved. Resumable; never deletes.
  * `state` is null when the save committed but re-reading the form's state failed.
+ * `warning` names the emergency contacts the save flagged as household members.
  */
 export async function saveIntake(userId: number, input: IntakeSaveInput) {
     const user = await loadUserWithHousehold(userId);
@@ -390,8 +391,9 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
     };
 
     const emails: number[] = [];
+    let warning: EmergencyContactWarning | null;
     try {
-        await prisma.$transaction(async (tx) => {
+        warning = await prisma.$transaction(async (tx) => {
             // Lead promotion locks OrgMembership then Household, the order every
             // writer takes them in; the household update below would invert it.
             await lockAndFindDeniedHousehold(tx, [householdId]);
@@ -528,8 +530,9 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
 
             // Members added in this save (children / second parent) may collide with an
             // existing emergency contact — re-evaluate and flag (direction B).
-            await reconcileHouseholdConflicts(tx, householdId);
+            const contactWarning = await reconcileAndWarn(tx, householdId);
             emails.push(...await notifyBoardOfYouthLeads(tx, user.household?.householdMembers ?? []));
+            return contactWarning;
         }, { maxWait: 5_000, timeout: 15_000 });
     } catch (e) {
         // Which new person collided stays unsaid: every one given an email is marked.
@@ -549,7 +552,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
         await afterSaveSettled("denied household raise", ref, () => raiseDeniedHouseholdActivity(ref));
     }
 
-    return { state: await afterSaveSettled("state read", { userId }, () => getIntakeState(userId)), rejections };
+    return { state: await afterSaveSettled("state read", { userId }, () => getIntakeState(userId)), rejections, warning };
 }
 
 /**

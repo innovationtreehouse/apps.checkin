@@ -76,6 +76,16 @@ export const apiError = (data: { error?: string; detail?: string } | null | unde
 
 const networkError = () => showError("Network error.");
 
+interface IntakeSaveAnswer {
+  rejections?: { message: string }[];
+  /** An emergency contact the save flagged because it matches a household member. */
+  warning?: { message: string; hasValidContact: boolean } | null;
+}
+
+/** A save's notes for the lead: the parts that didn't go through, then a flagged emergency contact. */
+const saveNotes = ({ rejections, warning }: IntakeSaveAnswer) =>
+  [...(rejections ?? []).map((r) => r.message), ...(warning ? [`⚠️ ${warning.message}`] : [])];
+
 const SAVED_READ_ATTEMPTS = 3;
 const UNREAD_SAVE_WARNING =
   "The page couldn't refresh after saving. Reload the page before saving again, or people you just added may be added twice.";
@@ -289,7 +299,9 @@ export function useMembershipPage() {
         if (saved) hydrate(saved);
         else setUnreadSave(body);
         flash("Progress saved.");
-        setWarnings((data.rejections ?? []).map((r: { message: string }) => r.message));
+        setWarnings(saveNotes(data));
+        // With no valid contact left, the form's emergency contact fields ask for a new one.
+        if (data.warning && !data.warning.hasValidContact) setFieldErrors((fe) => ({ ...fe, ...mapServerFields(["emergencyContact"]) }));
       } else flash(apiError(data, "Could not save."), true);
     } catch {
       networkError();
@@ -325,7 +337,7 @@ export function useMembershipPage() {
         flash(apiError(saveData, "Could not save."), true);
         return;
       }
-      const saveWarnings: string[] = (saveData.rejections ?? []).map((r: { message: string }) => r.message);
+      const saveWarnings = saveNotes(saveData);
       const res = await fetch("/api/membership/intake/submit", { method: "POST" });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
