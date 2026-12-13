@@ -25,7 +25,7 @@ import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
-import { deliverOutbox } from "@/lib/emailOutbox";
+import { deliverOutbox, readdressUnsentEmails } from "@/lib/emailOutbox";
 import { clearFlagOnNewAddress } from "@/lib/emailUndeliverable";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
@@ -144,6 +144,7 @@ export const PATCH = withAuth(
                     },
                     select: HOUSEHOLD_PEER_SELECT,
                 });
+                if (email !== undefined && !holdsGrant) await readdressUnsentEmails(tx, targetHouseholdMember.email, email);
 
                 // Read after the write and roll back: a grant this misses commits after
                 // the edit, so it lands on the new address rather than being changed under.

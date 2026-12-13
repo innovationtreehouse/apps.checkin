@@ -33,7 +33,8 @@ function matches(row: OutboxRow, where: Where): boolean {
         if (key === "OR") return (cond as Where[]).some((w) => matches(row, w));
         const value = row[key as keyof OutboxRow];
         if (cond !== null && typeof cond === "object" && !isDate(cond)) {
-            const c = cond as { in?: unknown[]; lt?: Date };
+            const c = cond as { in?: unknown[]; lt?: Date; equals?: string; mode?: string };
+            if (c.equals !== undefined) return typeof value === "string" && (c.mode === "insensitive" ? value.toLowerCase() === c.equals.toLowerCase() : value === c.equals);
             if (c.in) return c.in.some((x) => same(x, value));
             if (c.lt) return isDate(value) && value.getTime() < c.lt.getTime();
         }
@@ -139,6 +140,7 @@ import {
     outboxStuckItems,
     postKeyed,
     postToList,
+    readdressUnsentEmails,
     retryOutboxEmail,
     sweepEmailOutbox,
     UNCONFIRMED_STEP,
@@ -527,6 +529,45 @@ describe("Retry", () => {
         await expect(retryOutboxEmail({ id: String(id), step: "other" })).rejects.toMatchObject({ status: 404 });
         await expect(retryOutboxEmail({ id: "abc", step: FAILED_STEP })).rejects.toMatchObject({ status: 404 });
         expect(mockDeliver).not.toHaveBeenCalled();
+    });
+});
+
+describe("Retry after the address is corrected", () => {
+    const heldThenCorrected = async (next: string) => {
+        const id = await enqueue();
+        mockDeliver.mockResolvedValue({ outcome: "undeliverable", reason: "flagged" });
+        await deliverOutbox([id]);
+        expect(row(id).status).toBe("FAILED");
+        await readdressUnsentEmails(db, "lead@example.org", next);
+        mockDeliver.mockReset().mockResolvedValue({ outcome: "sent", messageId: "re_6" });
+        await retryOutboxEmail({ id: String(id), step: FAILED_STEP });
+        return id;
+    };
+
+    it("sends to the corrected address", async () => {
+        const id = await heldThenCorrected(" New@Example.org ");
+        expect(mockDeliver.mock.calls.map((c) => c[0])).toEqual(["new@example.org"]);
+        expect(row(id).status).toBe("SENT");
+    });
+
+    it("sends to the same address when the correction leaves it unchanged", async () => {
+        await heldThenCorrected("LEAD@example.org");
+        expect(mockDeliver.mock.calls.map((c) => c[0])).toEqual(["lead@example.org"]);
+    });
+
+    it("readdresses an unsent email, and leaves a sent one, an in-flight one and a list's alone", async () => {
+        const unsent = await enqueue();
+        const sent = await enqueue();
+        const inFlight = await enqueue();
+        Object.assign(row(sent), { status: "SENT" });
+        Object.assign(row(inFlight), { claimedAt: new Date() });
+        const listed = await enqueueToList(db, "board", "board.notRenewing", { householdName: "Smith", personName: "Sam Smith", year: "2027-2028", actionLink: "https://example.org" });
+        Object.assign(row(listed), { recipient: "lead@example.org", status: "FAILED", firstFailedAt: new Date() });
+
+        await readdressUnsentEmails(db, "lead@example.org", "new@example.org");
+
+        expect([unsent, sent, inFlight, listed].map((id) => row(id).recipient))
+            .toEqual(["new@example.org", "lead@example.org", "lead@example.org", "lead@example.org"]);
     });
 });
 

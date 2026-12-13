@@ -8,6 +8,7 @@ import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
 import { householdLeadAddresses, isEmailList, listAddress, listLabel, type EmailList } from "@/lib/emailRecipients";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
+import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 
 /**
  * The email outbox: every decision-or-money email is a row, written with the decision and sent
@@ -411,6 +412,27 @@ export async function retryOutboxEmail({ id, step }: { id: string; step: string 
     const outcome = await claimAndSend(outboxId, stuckWhere(now));
     if (outcome === null) throw new ServiceError(404, "No such email on the Problems list");
     if (outcome !== "sent") throw new ServiceError(409, "The email did not send; it stays on the Problems list");
+}
+
+/**
+ * Points the unsent and stuck emails to a person's `prior` address at their `next` one, in the
+ * transaction that corrects the address, so Retry and the sweep send to the corrected address.
+ * A send still in flight keeps the address it went out with. Nothing changes when either is empty
+ * or the two are the same address.
+ */
+export async function readdressUnsentEmails(db: DbClient, prior: string | null | undefined, next: string | null | undefined, now = new Date()): Promise<void> {
+    const from = normalizeEmail(prior ?? "");
+    const to = normalizeEmail(next ?? "");
+    if (!from || !to || from === to) return;
+    await db.emailOutbox.updateMany({
+        where: {
+            AND: [
+                { recipient: { equals: from, mode: "insensitive" }, list: null },
+                { OR: [stuckWhere(now), { status: "PENDING", claimedAt: null }] },
+            ],
+        },
+        data: { recipient: to },
+    });
 }
 
 /** Marks one stuck email dismissed, in the transaction that records the dismissal. */
