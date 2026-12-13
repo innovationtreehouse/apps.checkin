@@ -4,7 +4,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { sumCents } from "@checkin/money";
 import {
   STALE_CLAIM_MS, SWEEP_DAYS, TEST_PREFIX, THROTTLED_MESSAGE, faultTextColumn, findOrCreate, postFailure, postFailureError, qbGate, qbKey, readCloseDate, retryNextRun, runDrain, shiftDate,
-  type CloseRead, type FindOrCreateResult, type PostFailure, type PostGate, type PostingTurn, type QboPurchase, type TxnWrite,
+  type CloseRead, type FindOrCreateResult, type WaitingToPost, type PostFailure, type PostGate, type PostingTurn, type QboPurchase, type TxnWrite,
 } from "@checkin/quickbooks";
 import { db, type Db } from "../db";
 import type { ExpensePosting, OutboundBag } from "../contract";
@@ -571,6 +571,22 @@ export async function sweepExpenseQbStrays(orgId: string, posting: ExpensePostin
     }
   }
   return { entries, flagged, full: reads.some((r) => r.full) };
+}
+
+/**
+ * Each expense the drain will create that is still waiting to post: submitted after switch-on,
+ * unposted or claimed. It became ready when it was outboxed. Failed, unbooked and test-gated
+ * expenses wait on a person, not the drain, so they are left out.
+ */
+export async function expenseWaitingToPost(orgId: string): Promise<WaitingToPost[]> {
+  const onAt = await qbPostingOnAt(orgId);
+  if (!onAt) return [];
+  const waiting = await db.expense.findMany({
+    where: { orgId, backfill: false, qbTxnId: null, qbMatchState: { in: ["UNMATCHED", POSTING] }, submittedAt: { gt: onAt } },
+    select: { id: true },
+  });
+  const events = await db.expenseEvent.findMany({ where: { orgId, expenseId: { in: waiting.map((e) => e.id) } }, select: { expenseId: true, createdAt: true } });
+  return events.map((e) => ({ id: e.expenseId, readyAt: e.createdAt }));
 }
 
 /**

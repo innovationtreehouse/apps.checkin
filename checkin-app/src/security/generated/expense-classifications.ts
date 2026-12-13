@@ -15,6 +15,7 @@ export const classifications = {
         qbMatchWindowDays: 'internal',
         qbMaxCreatesPerRun: 'internal',
         qbMaxCreatesPerDay: 'internal',
+        qbWaitWarningDays: 'internal',
     },
     ExpenseOrgSettingsChange: {
         id: 'internal',

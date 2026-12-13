@@ -48,6 +48,15 @@ describeDb("expense settings", () => {
     await expect(updateExpenseSettings(ORG, { qbMatchWindowDays: 0 }, FINANCE)).rejects.toThrow();
   });
 
+  it("lets finance move the posting wait warning either way, within 1 to 366 days, default 7", async () => {
+    expect((await getExpenseSettings(ORG)).qbWaitWarningDays).toBe(7);
+    await updateExpenseSettings(ORG, { qbWaitWarningDays: 366 }, FINANCE);
+    await updateExpenseSettings(ORG, { qbWaitWarningDays: 1 }, FINANCE);
+    expect((await getExpenseSettings(ORG)).qbWaitWarningDays).toBe(1);
+    await expect(updateExpenseSettings(ORG, { qbWaitWarningDays: 367 }, FINANCE)).rejects.toThrow();
+    await expect(updateExpenseSettings(ORG, { qbWaitWarningDays: 0 }, FINANCE)).rejects.toThrow();
+  });
+
   it("answers a save with the per-run limit as read, a stored one above 100 as 100", async () => {
     await db.expenseOrgSettings.create({ data: { orgId: ORG, qbMaxCreatesPerRun: 1_000, qbMaxCreatesPerDay: 1_000 } });
     await expect(updateExpenseSettings(ORG, { boardReviewTotalCents: 100_000 }, FINANCE)).resolves.toMatchObject({ qbMaxCreatesPerRun: 100, boardReviewTotalCents: 100_000 });

@@ -14,7 +14,7 @@ import { updateExpenseSettings } from "../../services/settingsService";
 import { checkAndProcessExpense, retryQbPost } from "../../lib/expense-qb-processor";
 import { expenseReasons } from "../../services/reasonService";
 import {
-  drainExpenseOutbox, postExpenseToQb, sweepExpenseQbStrays,
+  drainExpenseOutbox, expenseWaitingToPost, postExpenseToQb, sweepExpenseQbStrays,
 } from "../../lib/expense-qb-poster";
 import { matchExpenseToQb, skipExpenseQb } from "../../services/qbMatchService";
 import { POSTED_CHECK_OFF, SKIPPED_CHECK_OFF, raiseStray } from "../../services/flagService";
@@ -2068,5 +2068,40 @@ describeDb("QB-2 posting — one retry for a transient failure", () => {
     expect(await drainExpenseOutbox()).toMatchObject({ failed: 1, waiting: 0 });
     expect(qbo.posts).toHaveLength(0);
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "NEEDS_FINANCE", qbTransientFailures: 0 });
+  });
+});
+
+describeDb("QB-2 posting — oldest first, and what still waits", () => {
+  it("a capped run posts the oldest receipt first, whatever order the expenses arrived in", async () => {
+    await db.expenseOrgSettings.update({ where: { orgId: ORG }, data: { qbMaxCreatesPerRun: 1 } });
+    const newer = await outboxed("2026-09-11");
+    const older = await outboxed("2026-09-10");
+
+    expect(await drainExpenseOutbox()).toMatchObject({ posted: 1, capped: "count" });
+    expect((await expenseRow(older.id)).qbMatchState).toBe("CREATED");
+    expect((await expenseRow(newer.id)).qbMatchState).toBe("UNMATCHED");
+  });
+
+  it("lists each expense the drain will create, ready from its outbox entry; failed, unbooked, test-gated, posted and match-only ones are left out", async () => {
+    const waiting = await outboxed("2026-09-10");
+    const readyAt = new Date("2026-09-12T08:00:00Z");
+    await db.expenseEvent.updateMany({ where: { expenseId: waiting.id }, data: { createdAt: readyAt } });
+    for (const qbMatchState of ["POST_FAILED", "UNBOOKED", "TEST_DATA_REFUSED", "NOT_TEST_DATA"]) {
+      const { id } = await outboxed("2026-09-10");
+      await db.expense.update({ where: { id }, data: { qbMatchState } });
+    }
+    const posted = await outboxed("2026-09-10");
+    expect(await postExpenseToQb(ORG, posted.id)).toBe("posted");
+    const matchOnly = await outboxed("2026-09-10");
+    await db.expense.update({ where: { id: matchOnly.id }, data: { submittedAt: new Date("2025-12-01T00:00:00Z") } });
+
+    expect(await expenseWaitingToPost(ORG)).toEqual([{ id: waiting.id, readyAt }]);
+  });
+
+  it("lists nothing while the lane is off", async () => {
+    await switchedOn(null);
+    await outboxed("2026-09-10");
+
+    expect(await expenseWaitingToPost(ORG)).toEqual([]);
   });
 });

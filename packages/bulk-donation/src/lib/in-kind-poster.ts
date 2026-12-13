@@ -25,6 +25,7 @@ import {
   type PostingTurn,
   type QboAccount,
   type QboDeposit,
+  type WaitingToPost,
   type QboJournalEntry,
   type QboPurchase,
   type QuickBooksClient,
@@ -595,6 +596,17 @@ export interface InKindDrainCounts {
 export interface InKindUnconfigured {
   unconfigured: true;
   waiting: number;
+}
+
+/**
+ * Each gift the drain will create that is still waiting to post: accepted after switch-on and
+ * waiting on nothing but booking. It became ready when it was accepted. None while the lane is off.
+ */
+export async function inKindWaitingToPost(orgId: string): Promise<WaitingToPost[]> {
+  const onAt = await inKindPostingOnAt(orgId);
+  if (!onAt) return [];
+  const { ready } = await inKindReadiness.giftsToBook(orgId, await inKindReadiness.readReadiness());
+  return ready.filter((g) => g.createdAt > onAt).map((g) => ({ id: `${g.source}:${g.id}`, readyAt: g.createdAt }));
 }
 
 /**
