@@ -499,5 +499,46 @@ describe('Admin Participants API Integration Tests', () => {
             const dbCheck = await prisma.person.findUnique({ where: { id: youth.id } });
             expect(dbCheck?.isDeclaredAdult).toBe(false);
         });
+
+        describe('a dateOfBirth in the body is not written', () => {
+            const storedDob = new Date(Date.UTC(2010, 5, 1));
+
+            function putAsBoard(id: number, body: Record<string, unknown>) {
+                (getServerSession as jest.Mock).mockResolvedValue({
+                    user: { id: testAdminId, isSysadmin: true, isBoardMember: true }
+                });
+                const req = new Request(`http://localhost:4000/api/membership-ops/people/${id}`, {
+                    method: 'PUT',
+                    body: JSON.stringify(body)
+                });
+                return PUT(req as unknown as Parameters<typeof PUT>[0], { params: Promise.resolve({ id: id.toString() }) });
+            }
+
+            it('saves the name beside it and leaves the stored date of birth', async () => {
+                const person = await prisma.person.create({
+                    data: { email: 'edit-test-user-dobput@example.com', name: 'Dob Kept', dateOfBirth: storedDob, household: { create: { name: "Test HH" } } },
+                });
+
+                const res = await putAsBoard(person.id, { name: 'Dob Kept Renamed', dateOfBirth: '1990-01-01' });
+                expect(res.status).toBe(200);
+
+                const dbCheck = await prisma.person.findUnique({ where: { id: person.id } });
+                expect(dbCheck?.name).toBe('Dob Kept Renamed');
+                expect(dbCheck?.dateOfBirth).toEqual(storedDob);
+            });
+
+            it('answers 400 when it is the only field and leaves the stored date of birth', async () => {
+                const person = await prisma.person.create({
+                    data: { email: 'edit-test-user-dobonly@example.com', name: 'Dob Only', dateOfBirth: storedDob, household: { create: { name: "Test HH" } } },
+                });
+
+                const res = await putAsBoard(person.id, { dateOfBirth: '1990-01-01' });
+                expect(res.status).toBe(400);
+                expect((await res.json()).error).toBe('No fields to update provided');
+
+                const dbCheck = await prisma.person.findUnique({ where: { id: person.id } });
+                expect(dbCheck?.dateOfBirth).toEqual(storedDob);
+            });
+        });
     });
 });

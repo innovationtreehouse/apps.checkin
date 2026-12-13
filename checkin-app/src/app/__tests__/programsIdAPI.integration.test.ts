@@ -1901,6 +1901,52 @@ describe('Individual Program API Integration Tests', () => {
         });
     });
 
+    describe('GET /api/programs/[id] — roster emergency contacts', () => {
+        const FLAGGED_NAME = 'Flagged Contact Canary';
+        let hhId: number;
+        let kidId: number;
+        let parentInHhId: number;
+        let validContactId: number;
+        let programId: number;
+
+        beforeAll(async () => {
+            hhId = (await prisma.household.create({ data: { name: 'Roster Contact HH' } })).id;
+            kidId = (await prisma.person.create({ data: { email: 'rostercontact-kid-prog-id-api-test@example.com', name: 'Contact Kid', householdId: hhId, dateOfBirth: new Date(Date.UTC(2015, 0, 1)) } })).id;
+            parentInHhId = (await prisma.person.create({ data: { email: 'rostercontact-parent-prog-id-api-test@example.com', name: FLAGGED_NAME, householdId: hhId, isHouseholdLead: true, isDeclaredAdult: true } })).id;
+            validContactId = (await prisma.emergencyContact.create({
+                data: { householdId: hhId, name: 'Valid Contact', phone: '555-0301', phoneDigits: '5550301', priority: 1 },
+            })).id;
+            await prisma.emergencyContact.create({
+                data: { householdId: hhId, name: FLAGGED_NAME, phone: '555-0302', phoneDigits: '5550302', priority: 0, conflictParticipantId: parentInHhId, conflictedAt: new Date() },
+            });
+            programId = (await prisma.program.create({
+                data: { appliesToYear: 2026, name: 'Roster Contact Prog ID API Test', startAt: new Date('2026-03-01'), endAt: new Date('2026-08-31'), phase: 'UPCOMING', leadMentorId: leadId },
+            })).id;
+            await fixtureClient.programParticipant.create({ data: { programId, personId: kidId, status: 'ACTIVE' } });
+        });
+
+        afterAll(async () => {
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
+            await prisma.program.deleteMany({ where: { id: programId } });
+            await prisma.person.deleteMany({ where: { id: { in: [kidId, parentInHhId] } } });
+            await prisma.household.deleteMany({ where: { id: hhId } });
+        });
+
+        it('gives the lead mentor only the household contact that does not match a member', async () => {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } });
+            const req = new Request(`http://localhost:4000/api/programs/${programId}`, { method: 'GET' });
+            const res = await GET(req as unknown as import("next/server").NextRequest, createParams(programId) as unknown as never);
+            expect(res.status).toBe(200);
+            const data = await res.json();
+
+            const kid = data.participants.find((p: { personId: number }) => p.personId === kidId);
+            const contacts: Array<{ id: number; name: string }> = kid.person.household.emergencyContacts;
+            expect(contacts.map((c) => c.id)).toEqual([validContactId]);
+            expect(contacts[0].name).toBe('Valid Contact');
+            expect(contacts.map((c) => c.name)).not.toContain(FLAGGED_NAME);
+        });
+    });
+
     // A start-date or age-bound edit flags, for the Board, enrolled people who fitted
     // before and no longer do. Enrollments are never changed.
     describe('PATCH /api/programs/[id] — age re-check on date/age edits', () => {
