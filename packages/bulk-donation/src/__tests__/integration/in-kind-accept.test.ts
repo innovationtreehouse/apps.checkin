@@ -14,6 +14,7 @@ import { inKindAcceptService, InKindDecisionInputSchema, type InKindDecisionInpu
 import type { CapitalAssetLine, CapitalCostLine, CapitalReview, InKindCapital, InKindDirectory, OwnerInfo } from "../../contract";
 import { TEST_ORG_ID } from "../helpers/factories";
 import { inKindCapitalService, registerCapitalLines } from "../../services/inKindCapitalService";
+import { inKindService } from "../../services/inKindService";
 import { retryStuckItem, stuckItems } from "../../stuckItems";
 import { ServiceError } from "@checkin/component-kit";
 import { z } from "zod";
@@ -310,6 +311,40 @@ describeDb("accepting", () => {
     const id = (await db.inKindDonation.findFirstOrThrow({ where: { orgId } })).id;
     await expect(inKindAcceptService.decide("receipt", id, ACCEPT, by(FINANCE))).rejects.toMatchObject({ status: 409 });
     await expect(inKindAcceptService.decide("receipt", 999_999, ACCEPT, by(FINANCE))).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("returning or refusing a gift whose goods already loaded leaves inventory alone", async () => {
+    const returned = await manualGift();
+    const refused = await manualGift();
+    const loadedAt = async (id: number) => (await db.manualInKindDonation.findUniqueOrThrow({ where: { id } })).inventoryLoadedAt;
+    const before = [await loadedAt(returned.id), await loadedAt(refused.id)];
+    expect(before).toEqual([expect.any(Date), expect.any(Date)]);
+    const apply = vi.fn(async () => undefined);
+    const failureReason = vi.fn(async () => null);
+    configure(RECORDER, apply, failureReason);
+
+    await expect(inKindAcceptService.decide("manual", returned.id, { outcome: "return", confirmOutsideDonorHousehold: true }, by(FINANCE))).resolves.toMatchObject({ outcome: "RETURNED" });
+    await expect(inKindAcceptService.decide("manual", refused.id, { outcome: "refuse", confirmOutsideDonorHousehold: true }, by(FINANCE))).resolves.toMatchObject({ outcome: "REFUSED" });
+
+    expect(apply).not.toHaveBeenCalled();
+    expect(failureReason).not.toHaveBeenCalled();
+    expect([await loadedAt(returned.id), await loadedAt(refused.id)]).toEqual(before);
+  });
+
+  it("a receipt gift resent with different values cannot be decided until finance settles it", async () => {
+    const id = await receiptGift(2500);
+    await ingestInKind(receipt(9900));
+    expect((await db.inKindDonation.findUniqueOrThrow({ where: { id } })).replayConflictAt).toEqual(expect.any(Date));
+
+    await expect(inKindAcceptService.decide("receipt", id, ACCEPT, by(FINANCE))).rejects.toMatchObject({
+      status: 409,
+      message: "This gift's receipt was resent with different values; settle that first",
+    });
+    expect(await db.inKindDonation.findUniqueOrThrow({ where: { id } })).toMatchObject({ decisionOutcome: null, decidedByUserId: null, budgetOwnerId: null, donorHouseholdAttestedAt: null });
+    expect(await db.workflowEvent.count({ where: { orgId, eventType: { in: ["IN_KIND_DECIDED", "IN_KIND_BUCKET_CHANGED"] } } })).toBe(0);
+
+    await inKindService.settle(orgId, id, "replay", by(FINANCE));
+    await expect(inKindAcceptService.decide("receipt", id, ACCEPT, by(FINANCE))).resolves.toMatchObject({ outcome: "ACCEPTED", totalValueCents: 2500 });
   });
 });
 
