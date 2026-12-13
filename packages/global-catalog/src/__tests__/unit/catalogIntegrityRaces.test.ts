@@ -1,6 +1,5 @@
-import { backendPid, waitersBehind } from "@checkin/pg-test-harness";
 import { beforeAll, beforeEach, expect, it } from "vitest";
-import { describeDb, resetDb } from "../helpers/db";
+import { describeDb, racing, resetDb } from "../helpers/db";
 import { initDb, prisma } from "../../db";
 import type { Prisma } from "../../generated/prisma/client";
 import { configureCatalog } from "../../runtime";
@@ -41,31 +40,6 @@ beforeEach(async () => {
 
 const activeRefs = () => prisma.itemReference.findMany({ where: { ...PART_ROW, archivedAt: null } });
 const post = (body: object) => ({ req: new Request("http://test/refs", { method: "POST", body: JSON.stringify(body) }), params: {} });
-
-/** Runs `action` while another transaction holds `hold` uncommitted, committing once `action` waits on its locks. */
-async function racing<T>(hold: (tx: Prisma.TransactionClient) => Promise<unknown>, action: () => Promise<T>): Promise<PromiseSettledResult<T>> {
-  let release!: () => void;
-  const released = new Promise<void>((r) => (release = r));
-  let held!: (pid: number) => void;
-  const isHeld = new Promise<number>((r) => (held = r));
-  const holder = prisma.$transaction(
-    async (tx) => {
-      await hold(tx);
-      held(await backendPid(tx));
-      await released;
-    },
-    { timeout: 20_000 },
-  );
-  const holderPid = await isHeld;
-  const result = Promise.allSettled([action()]).then(([r]) => r);
-  try {
-    await waitersBehind(prisma, holderPid);
-  } finally {
-    release();
-    await holder;
-  }
-  return result;
-}
 
 /** Another writer that took the key's lock and is about to commit a reference to G1. */
 const competingReferenceOnG1 = async (tx: Prisma.TransactionClient) => {
