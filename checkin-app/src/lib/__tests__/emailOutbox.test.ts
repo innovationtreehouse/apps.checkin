@@ -19,6 +19,7 @@ type OutboxRow = {
     providerMessageId: string | null;
     sentAt: Date | null;
     dismissedAt: Date | null;
+    autoRetryBy: Date | null;
     createdAt: Date;
 };
 
@@ -33,10 +34,12 @@ function matches(row: OutboxRow, where: Where): boolean {
         if (key === "OR") return (cond as Where[]).some((w) => matches(row, w));
         const value = row[key as keyof OutboxRow];
         if (cond !== null && typeof cond === "object" && !isDate(cond)) {
-            const c = cond as { in?: unknown[]; lt?: Date; equals?: string; mode?: string };
+            const c = cond as { in?: unknown[]; lt?: Date; lte?: Date; gt?: Date; equals?: string; mode?: string };
             if (c.equals !== undefined) return typeof value === "string" && (c.mode === "insensitive" ? value.toLowerCase() === c.equals.toLowerCase() : value === c.equals);
             if (c.in) return c.in.some((x) => same(x, value));
             if (c.lt) return isDate(value) && value.getTime() < c.lt.getTime();
+            if (c.lte) return isDate(value) && value.getTime() <= c.lte.getTime();
+            if (c.gt) return isDate(value) && value.getTime() > c.gt.getTime();
         }
         return same(value, cond);
     });
@@ -57,7 +60,7 @@ const outbox = {
     create: jest.fn(async ({ data }: { data: Partial<OutboxRow> }) => {
         const row: OutboxRow = {
             id: nextId++, list: null, status: "PENDING", attempts: 0, claimedAt: null, firstFailedAt: null, failureReason: null,
-            providerMessageId: null, sentAt: null, dismissedAt: null, createdAt: new Date(), templateKey: "", recipient: "", subject: "",
+            providerMessageId: null, sentAt: null, dismissedAt: null, autoRetryBy: null, createdAt: new Date(), templateKey: "", recipient: "", subject: "",
             html: "", headers: null, about: "", idempotencyKey: "", ...data,
         };
         rows.push(row);
@@ -142,6 +145,7 @@ import {
     postToList,
     providerKey,
     readdressUnsentEmails,
+    retryDueEmails,
     retryOutboxEmail,
     sweepEmailOutbox,
     UNCONFIRMED_STEP,
@@ -446,7 +450,7 @@ describe("the sweep", () => {
         mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_3" });
         const result = await sweepEmailOutbox(now);
 
-        expect(result).toEqual({ unconfirmed: 1, sent: 1, failed: 0 });
+        expect(result).toEqual({ unconfirmed: 1, retried: 0, sent: 1, failed: 0 });
         expect(row(stale)).toMatchObject({ status: "UNCONFIRMED", claimedAt: null });
         expect(row(stale).firstFailedAt?.getTime()).toBe(claimedAt.getTime() + 15 * MIN);
         expect(row(recent).status).toBe("PENDING");
@@ -454,6 +458,167 @@ describe("the sweep", () => {
         expect(mockDeliver).toHaveBeenCalledTimes(1);
         expect(row(failed).status).toBe("FAILED");
         expect(row(unconfirmed).status).toBe("UNCONFIRMED");
+    });
+});
+
+describe("the automatic retry", () => {
+    const HOUR = 60 * MIN;
+    const networkDown: Delivery = { outcome: "failed", reason: "Unable to fetch data. The request could not be resolved.", transient: true };
+    const later = (ms: number) => new Date(Date.now() + ms);
+    const keys = () => mockDeliver.mock.calls.map((c) => c[3].idempotencyKey);
+    const sentKey = (id: number) => providerKey(row(id).idempotencyKey, row(id).recipient);
+
+    it("retries a first send that failed for a network reason once, at the nightly sweep, under the same key, and it goes out", async () => {
+        const id = await enqueue();
+        mockDeliver.mockResolvedValueOnce(networkDown);
+        await deliverOutbox([id]);
+        expect(row(id)).toMatchObject({ status: "FAILED", attempts: 1 });
+        expect(row(id).autoRetryBy).toBeInstanceOf(Date);
+        expect(await outboxStuckItems()).toEqual([]);
+        expect((await outboxStatesByKey([row(id).idempotencyKey])).get(row(id).idempotencyKey)).toBe("sending");
+        await expect(retryOutboxEmail({ id: String(id), step: FAILED_STEP })).rejects.toMatchObject({ status: 404 });
+
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_9" });
+        const result = await sweepEmailOutbox(later(HOUR));
+
+        expect(result.retried).toBe(1);
+        expect(row(id)).toMatchObject({ status: "SENT", attempts: 2, autoRetryBy: null });
+        expect(keys()).toEqual([sentKey(id), sentKey(id)]);
+        expect(new Set(mockDeliver.mock.calls.map((c) => c[2])).size).toBe(1);
+    });
+
+    it("waits for the pause after the failure", async () => {
+        const id = await enqueue();
+        mockDeliver.mockResolvedValueOnce(networkDown);
+        await deliverOutbox([id]);
+        await sweepEmailOutbox(later(30 * 1000));
+        expect(mockDeliver).toHaveBeenCalledTimes(1);
+        expect(row(id).status).toBe("FAILED");
+    });
+
+    it("puts the email on the Problems list when the retry fails too, and never retries it on its own again", async () => {
+        const id = await enqueue();
+        mockDeliver.mockResolvedValue(networkDown);
+        await deliverOutbox([id]);
+        await sweepEmailOutbox(later(HOUR));
+        expect(row(id)).toMatchObject({ status: "FAILED", attempts: 2, autoRetryBy: null });
+        expect(await outboxStuckItems(later(HOUR))).toEqual([expect.objectContaining({ id: String(id), step: FAILED_STEP })]);
+
+        await sweepEmailOutbox(later(2 * HOUR));
+        expect(mockDeliver).toHaveBeenCalledTimes(2);
+    });
+
+    it("gives a permanent refusal no retry: the email goes straight to the Problems list", async () => {
+        for (const refusal of [
+            { outcome: "failed", reason: "Invalid `to` field" },
+            { outcome: "undeliverable", reason: "bounced" },
+            { outcome: "body_mismatch", reason: "different payload" },
+        ] satisfies Delivery[]) {
+            mockDeliver.mockReset();
+            const id = await enqueue();
+            mockDeliver.mockResolvedValueOnce(refusal);
+            await deliverOutbox([id]);
+            expect(row(id).autoRetryBy).toBeNull();
+            expect((await outboxStuckItems()).map((i) => i.id)).toContain(String(id));
+            await sweepEmailOutbox(later(HOUR));
+            expect(mockDeliver).toHaveBeenCalledTimes(1);
+        }
+    });
+
+    it("retries a first send with no answer once the sweep marks it unconfirmed, under the same key", async () => {
+        const now = new Date();
+        const waiting = await enqueue();
+        Object.assign(row(waiting), { attempts: 1, claimedAt: new Date(now.getTime() - 15.5 * MIN) });
+        const due = await enqueue();
+        Object.assign(row(due), { attempts: 1, claimedAt: new Date(now.getTime() - 30 * MIN) });
+
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_10" });
+        const result = await sweepEmailOutbox(now);
+
+        expect(result).toMatchObject({ unconfirmed: 2, retried: 1 });
+        expect(row(due).status).toBe("SENT");
+        expect(row(waiting).status).toBe("UNCONFIRMED");
+        expect(await outboxStuckItems(now)).toEqual([]);
+        expect(keys()).toEqual([sentKey(due)]);
+
+        await sweepEmailOutbox(new Date(now.getTime() + HOUR));
+        expect(row(waiting).status).toBe("SENT");
+        expect(keys()).toEqual([sentKey(due), sentKey(waiting)]);
+    });
+
+    it("retries a send Resend still had in flight once", async () => {
+        const id = await enqueue();
+        mockDeliver.mockResolvedValueOnce({ outcome: "in_flight" }).mockResolvedValue({ outcome: "sent", messageId: "re_11" });
+        await deliverOutbox([id]);
+        await sweepEmailOutbox(later(HOUR));
+        expect(row(id).status).toBe("SENT");
+    });
+
+    it("never retries once the provider's 24-hour key window is near: the email goes to the Problems list", async () => {
+        const id = await enqueue();
+        mockDeliver.mockResolvedValueOnce(networkDown);
+        await deliverOutbox([id]);
+        const pastWindow = later(23 * HOUR + 46 * MIN);
+        expect((await outboxStuckItems(pastWindow)).map((i) => i.id)).toEqual([String(id)]);
+
+        await sweepEmailOutbox(pastWindow);
+        expect(mockDeliver).toHaveBeenCalledTimes(1);
+        expect(row(id).status).toBe("FAILED");
+    });
+
+    it("at the end of a cron run, waits out the pause of a failure from that run, then retries it once", async () => {
+        const earlier = await enqueue();
+        mockDeliver.mockResolvedValueOnce(networkDown);
+        await deliverOutbox([earlier]);
+        row(earlier).firstFailedAt = new Date(Date.now() - HOUR);
+        const fresh = await enqueue();
+        mockDeliver.mockResolvedValueOnce(networkDown);
+        await deliverOutbox([fresh]);
+
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_13" });
+        const waited: number[] = [];
+        const wait = async (ms: number) => {
+            waited.push(ms);
+            row(fresh).firstFailedAt = new Date(Date.now() - MIN);
+        };
+        expect(await retryDueEmails(wait)).toBe(2);
+
+        expect(waited).toHaveLength(1);
+        expect(waited[0]).toBeGreaterThan(0);
+        expect(waited[0]).toBeLessThanOrEqual(MIN);
+        expect(row(earlier).status).toBe("SENT");
+        expect(row(fresh).status).toBe("SENT");
+        expect(await retryDueEmails(wait)).toBe(0);
+        expect(mockDeliver).toHaveBeenCalledTimes(4);
+    });
+
+    it("waits for nothing at the end of a cron run when no failure is in its pause", async () => {
+        const wait = jest.fn(async () => undefined);
+        expect(await retryDueEmails(wait)).toBe(0);
+        expect(wait).not.toHaveBeenCalled();
+    });
+
+    it("arms no automatic retry for a person's Retry that fails for a network reason", async () => {
+        const id = await enqueue();
+        Object.assign(row(id), { status: "FAILED", firstFailedAt: new Date() });
+        mockDeliver.mockResolvedValue(networkDown);
+        await expect(retryOutboxEmail({ id: String(id), step: FAILED_STEP })).rejects.toMatchObject({ status: 409 });
+        expect(row(id).autoRetryBy).toBeNull();
+    });
+
+    it("retries a library's keyed email under the library's key", async () => {
+        mockDeliver.mockResolvedValueOnce(networkDown).mockResolvedValue({ outcome: "sent", messageId: "re_12" });
+        await postKeyed({
+            key: "receipt.rejected",
+            to: "pat@example.org",
+            ctx: { name: "Pat", receipt: "your receipt", retailer: "Hardware Co", date: "October 27, 2026", actionLink: "https://example.org/receipts/r1" },
+            about: "to the uploader of receipt r1",
+            idempotencyKey: "receipt-outcome-r1-receipt_rejected-uploader",
+        });
+        await sweepEmailOutbox(later(HOUR));
+        expect(rows[0].status).toBe("SENT");
+        const libraryKey = providerKey("receipt-outcome-r1-receipt_rejected-uploader", "pat@example.org");
+        expect(keys()).toEqual([libraryKey, libraryKey]);
     });
 });
 
@@ -534,6 +699,18 @@ describe("Retry", () => {
 });
 
 describe("Retry after the address is corrected", () => {
+    it("readdresses an email awaiting its automatic retry, so the retry goes to the corrected address", async () => {
+        const id = await enqueue();
+        mockDeliver.mockResolvedValue({ outcome: "failed", reason: "network down", transient: true });
+        await deliverOutbox([id]);
+        expect(row(id).autoRetryBy).not.toBeNull();
+        await readdressUnsentEmails(db, "lead@example.org", "new@example.org");
+        mockDeliver.mockReset().mockResolvedValue({ outcome: "sent", messageId: "re_7" });
+        await sweepEmailOutbox(new Date(Date.now() + 60 * MIN));
+        expect(mockDeliver.mock.calls.map((c) => c[0])).toEqual(["new@example.org"]);
+        expect(row(id).status).toBe("SENT");
+    });
+
     const heldThenCorrected = async (next: string) => {
         const id = await enqueue();
         mockDeliver.mockResolvedValue({ outcome: "undeliverable", reason: "flagged" });

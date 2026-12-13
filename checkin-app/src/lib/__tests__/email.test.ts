@@ -438,6 +438,29 @@ describe('sendEmail send-failure contract (Resend configured)', () => {
         expect(logIntegrationErrorMock).toHaveBeenCalledTimes(1);
         expect(String(logIntegrationErrorMock.mock.calls[0][1])).toContain('Too many requests');
     });
+
+    it.each([
+        ['no answer', { name: 'application_error', statusCode: null, message: 'Unable to fetch data.' }, true],
+        ['a 5xx', { name: 'internal_server_error', statusCode: 500, message: 'Internal server error' }, true],
+        ['a daily quota', { name: 'daily_quota_exceeded', statusCode: 429, message: 'Daily quota' }, true],
+        ['a 4xx refusal', { name: 'validation_error', statusCode: 422, message: 'Invalid `to` field' }, false],
+    ])('reads %s from Resend as transient: %s', async (_label, error, transient) => {
+        sendMock.mockResolvedValue({ data: null, error });
+        const { deliverEmail } = await import('../emailTransport');
+
+        const delivery = deliverEmail('to@test.com', 'Subject', '<p>hi</p>');
+        await jest.advanceTimersByTimeAsync(1000);
+
+        const result = await delivery;
+        expect(result.outcome).toBe('failed');
+        expect(result.outcome === 'failed' && result.transient === true).toBe(transient);
+    });
+
+    it('reads a send that throws as not transient', async () => {
+        sendMock.mockRejectedValue(new Error('boom'));
+        const { deliverEmail } = await import('../emailTransport');
+        expect(await deliverEmail('to@test.com', 'Subject', '<p>hi</p>')).toEqual({ outcome: 'failed', reason: 'boom' });
+    });
 });
 
 describe('createSendGate', () => {

@@ -6,7 +6,7 @@ import prisma from '@/lib/prisma';
 import { resolveHouseholdRecipients } from '@/lib/emailRecipients';
 
 jest.mock('@/lib/emailRecipients', () => ({ resolveHouseholdRecipients: jest.fn() }));
-jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn(), emailListDecision: jest.fn(), enqueueToEach: jest.fn().mockResolvedValue([]) }));
+jest.mock('@/lib/emailOutbox', () => ({ retryDueEmails: jest.fn().mockResolvedValue(0), deliverOutbox: jest.fn(), emailListDecision: jest.fn(), enqueueToEach: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
 
 const SECRET = 'cron-secret-under-test';
