@@ -16,6 +16,7 @@ import { raiseReversalByOrderId, returnTestOrderStock } from "@/lib/finance/reco
 import { recordPaymentException } from "@/lib/finance/reconcile/exceptions";
 import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { refundableApplication } from "@/lib/membership/lifecycle";
+import { activateByProcessId } from "@/lib/membership/payment";
 import { orderEntitlesEnrollment, type EntitlementOrder } from "@/lib/finance/reconcile/program";
 import { activateProgramEnrollment } from "@/lib/programs/activateEnrollment";
 import { systemActor } from "@/lib/auditActor";
@@ -689,6 +690,56 @@ describe("reversal detection", () => {
         ordersByLegacyIds.mockResolvedValue([order({ legacyId: oid, cancelledAt: new Date() })]);
         await runReconcile();
         expect(await prisma.paymentException.findFirst({ where: { kind: "CANCELLED", processId } })).toBeTruthy();
+    });
+});
+
+describe("a membership order refunded only on its other line", () => {
+    const DONATION_VARIANT = "variant-donation-1";
+    // The membership line stays on the order; the donation line beside it was refunded.
+    const partlyRefunded = (legacyId: string, customerEmail: string | null = null) =>
+        order({ legacyId, customerEmail, financialStatus: "PARTIALLY_REFUNDED", totalCents: 7000, subtotalCents: 7000, totalRefundedCents: 2000 });
+    const lines = (orderGid: string): IncomeMirrorLineRow[] => [
+        { orderGid, variantId: MEMBERSHIP_VARIANT, title: null, sku: null, quantity: 1, currentQuantity: 1, priceCents: 5000, discountCents: 0 },
+        { orderGid, variantId: DONATION_VARIANT, title: null, sku: null, quantity: 1, currentQuantity: 0, priceCents: 2000, discountCents: 0 },
+    ];
+
+    beforeEach(() => {
+        orderLineVariantIds.mockResolvedValue([MEMBERSHIP_VARIANT, DONATION_VARIANT]);
+        incomeOrderLines.mockImplementation(async (gids: string[]) => gids.flatMap(lines));
+    });
+
+    it("raises a refund for the Board on the active membership it paid, from the webhook and the daily pass alike", async () => {
+        const oid = `${TAG}-920`;
+        const { processId } = await makeApplicant({ email: `partline-${TAG}@ex.com`, status: "ACTIVE", paid: true, shopifyOrderId: oid });
+        ordersByLegacyIds.mockResolvedValue([partlyRefunded(oid)]);
+
+        expect(await raiseReversalByOrderId(oid, "REFUND", [], `${oid}-r1`)).toBe(true);
+        expect(await prisma.paymentException.findMany({ where: { processId }, select: { kind: true, status: true } })).toEqual([{ kind: "REFUND", status: "OPEN" }]);
+
+        await runReconcile();
+        expect(await prisma.paymentException.findMany({ where: { processId }, select: { kind: true, status: true } })).toEqual([{ kind: "REFUND", status: "OPEN" }]);
+        expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId }, select: { status: true, paidAt: true } }))
+            .toEqual({ status: "ACTIVE", paidAt: expect.any(Date) });
+    });
+
+    it("does not activate an unpaid application it would have paid for", async () => {
+        const email = `partlineunpaid-${TAG}@ex.com`;
+        const oid = `${TAG}-921`;
+        const { processId } = await makeApplicant({ email, status: "PENDING_PAYMENT", bgCleared: true });
+        const o = partlyRefunded(oid, email);
+        ordersByLegacyIds.mockResolvedValue([o]);
+        ordersSyncedAfter.mockResolvedValue([o]);
+        const unpaid = { status: "PENDING_PAYMENT", paidAt: null, shopifyOrderId: null };
+        const proc = () => prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId }, select: { status: true, paidAt: true, shopifyOrderId: true } });
+
+        // The refunds webhook lands before the paid webhook.
+        await raiseReversalByOrderId(oid, "REFUND", [], `${oid}-r1`);
+        expect((await activateByProcessId(processId, oid, { appliesToYear: null })).outcome).toBe("refunded");
+        expect(await proc()).toEqual(unpaid);
+
+        await runReconcile();
+        expect(await proc()).toEqual(unpaid);
+        expect(await prisma.paymentException.count({ where: { processId, kind: "REVERSED_BEFORE_ACTIVATION" } })).toBe(1);
     });
 });
 
