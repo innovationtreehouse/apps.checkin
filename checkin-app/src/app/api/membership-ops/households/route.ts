@@ -12,7 +12,7 @@ import { grantableApplicationWhere, settledThisCycleWhere } from "@/lib/membersh
 import { yearVariantId, PaymentError } from "@/lib/membership/payment";
 import { grantInFlightWhere, grantMembership, grantMessage } from "@/lib/membership/grant";
 import { liveMembershipYear, membershipYearLabel } from "@/lib/programYear";
-import { ensureHouseholdMembership, HOUSEHOLD } from "@/lib/membership/householdStatus";
+import { ensureHouseholdMembership, HOUSEHOLD, isHouseholdStatus } from "@/lib/membership/householdStatus";
 import { apply } from "@/lib/lifecycle/machine";
 import { notifyBoardOfDenial } from "@/lib/membership/denial";
 import { deliverOutbox } from "@/lib/emailOutbox";
@@ -330,7 +330,7 @@ export const POST = withAuth(
     async (req, auth) => {
         try {
             const body = await req.json();
-            const { householdId, active, deny, year, reason, acknowledgeYearMismatch } = body;
+            const { householdId, active, deny, year, reason, acknowledgeYearMismatch, expectedStatus } = body;
 
             if (!householdId) {
                 return apiError("Household ID is required", 400);
@@ -403,12 +403,14 @@ export const POST = withAuth(
             // The year's control: pays an application awaiting payment, or opens a renewal or joining application.
             if (year !== undefined) {
                 if (!trimmedReason) return apiError("A reason is required to grant a year or open an application.", 400);
+                // The grant applies only to the status the Board saw, so a page that doesn't send it is refused.
+                if (!isHouseholdStatus(expectedStatus)) return apiError("Reload the page and try again.", 400);
                 const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
                 if (!grantableYears(settings?.orgMembershipYearBoundary, await orgToday()).some((y) => y.year === year)) {
                     return apiError("That membership year can't be granted now. Reload the page and try again.", 400);
                 }
                 try {
-                    const result = await grantMembership(householdId, { actorId: auth.user.id, reason: trimmedReason }, year, acknowledgeYearMismatch === true);
+                    const result = await grantMembership(householdId, { actorId: auth.user.id, reason: trimmedReason }, year, expectedStatus, acknowledgeYearMismatch === true);
                     return NextResponse.json({
                         success: true,
                         ...result,

@@ -3,8 +3,9 @@ export type GrantYear = { year: number; label: string };
 // What a click on the year's control does: map a payment to the application
 // awaiting it, or open a renewal or joining application for the family to complete.
 export type GrantEffect = "grant" | "openRenewal" | "openApplication";
-// `appliedFor` is the year the application a grant pays was opened for.
-export type PendingGrant = { effect: GrantEffect; year: GrantYear; appliedFor?: number | null };
+// `appliedFor` is the year the application a grant pays was opened for;
+// `expectedStatus` is the household status the row showed, which the grant applies to.
+export type PendingGrant = { effect: GrantEffect; year: GrantYear; expectedStatus: string; appliedFor?: number | null };
 
 export const EFFECT_VERB: Record<GrantEffect, string> = {
   grant: "Grant",
