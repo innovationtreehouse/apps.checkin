@@ -231,6 +231,14 @@ describeDb("conversion challenges", () => {
     expect(await prisma.orgEvent.count({ where: { eventType: "conversion_challenge_accepted" } })).toBe(0);
   });
 
+  it("submitting a challenge on an archived reference is a 409 and creates nothing", async () => {
+    const ref = await prisma.itemReference.create({ data: { gtin13: G1, ...PART_ROW, conversionFactor: 1, archivedAt: new Date() } });
+
+    await expect(challenge(ref.id, 2)).rejects.toMatchObject({ status: 409, message: "This reference is archived" });
+
+    expect(await prisma.conversionChallenge.count({ where: { itemReferenceId: ref.id } })).toBe(0);
+  });
+
   it("an accept racing an archive of its reference gets a 409", async () => {
     const ref = await seedRef();
     const pending = await challenge(ref.id, 2);
