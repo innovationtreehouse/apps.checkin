@@ -475,7 +475,8 @@ A failed reading leaves nothing stuck: the receipt waits in `ocr_failed` for its
 "Receipt reading failed N times in the last day". A receipt waiting at `ocr_queued` is not
 stuck either, and once any has waited more than 25 hours, so a daily drain has passed it by,
 the Problems list carries one line, "N receipts waiting to be read, the oldest for D days".
-A drain that crashed shows the same way the next day. Both lines reach the daily problems
+A drain that crashed shows the same way the next day. While automatic reading is switched
+off, receipts wait by design and that line is left out. Both lines reach the daily problems
 email.
 
 ## Crossings

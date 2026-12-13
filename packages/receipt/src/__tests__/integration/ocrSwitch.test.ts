@@ -107,7 +107,8 @@ describeDb("automatic reading switch", () => {
   });
 
   it("while off, the drain reads nothing; switched back on, the next drain reads what waited", async () => {
-    const extract = withOcr();
+    let n = 0;
+    const extract = withOcr({ extract: (...args) => okOcr({ retailer: `Store ${++n}` }).extract(...args) });
     await turnOcrOff();
     const first = await mailed("first receipt");
     const second = await mailed("second receipt");
