@@ -45,7 +45,7 @@ class FakeState:
     def note_presence(self, participant_id, checking_in, is_keyholder=None):
         return
 
-    def undo_presence(self, mark):
+    def undo_presence(self, mark, pending):
         return
 
     def seed_from_attendance(self, att_data, pending=()):

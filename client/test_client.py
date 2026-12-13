@@ -598,7 +598,7 @@ class TestKioskClose(unittest.TestCase):
         state.seed_from_attendance(roster, ob.pending_rows())
         self.assertIn(6, state.present_ids, "the roster puts the adult back inside")
 
-    def _assert_refusal_leaves_view(self, roster, badge, body, status):
+    def _assert_refusal_leaves_view(self, roster, badge, body, status, poll_during_post=False):
         state = self._state(roster=roster)
         state.push_event = lambda e: None
         tmp = tempfile.TemporaryDirectory()
@@ -607,14 +607,27 @@ class TestKioskClose(unittest.TestCase):
         state.snapshot_store = Outbox(path)
         state.save_view_if_changed()
         present, arrivals = set(state.present_ids), dict(state.local_arrivals)
-        saved = state.snapshot_store.load_snapshot()
+        saved = self._presence_saved(state.snapshot_store.load_snapshot())
 
-        handle_scan(self._backend(body, status), state, state.snapshot_store, badge)
+        backend = self._backend(body, status)
+        if poll_during_post:
+            def post_scan(*args, **kwargs):
+                state.seed_from_attendance(dict(roster or self.ROSTER), state.snapshot_store.pending_rows())
+                return body, status, None
+            backend.post_scan.side_effect = post_scan
+
+        handle_scan(backend, state, state.snapshot_store, badge)
 
         self.assertEqual(state.present_ids, present)
         self.assertEqual(state.local_arrivals, arrivals, "a refused arrival leaves no arrival time")
-        self.assertEqual(Outbox(path).load_snapshot(), saved, "a restart restores the view from before the scan")
+        self.assertEqual(self._presence_saved(Outbox(path).load_snapshot()), saved,
+                         "a restart restores the view from before the scan")
         return state
+
+    @staticmethod
+    def _presence_saved(snapshot):
+        view = json.loads(snapshot)
+        return view["presentIds"], view["arrivals"]
 
     def test_refused_unknown_badge_is_not_shown_inside(self):
         self._assert_refusal_leaves_view(None, 42, {"error": "Unknown badge"}, 404)
@@ -627,6 +640,15 @@ class TestKioskClose(unittest.TestCase):
         roster = {"attendance": [{"participant": {"id": 9, "name": "Kim", "isKeyholder": True}}],
                   "counts": {"total": 1}}
         state = self._assert_refusal_leaves_view(roster, 9, {"error": "Close refused"}, 400)
+        self.assertEqual(state.present_ids, {9})
+
+    def test_a_roster_seeded_during_the_post_does_not_keep_a_refused_arrival(self):
+        self._assert_refusal_leaves_view(None, 42, {"error": "Unknown badge"}, 404, poll_during_post=True)
+
+    def test_a_roster_seeded_during_the_post_does_not_keep_a_refused_close(self):
+        roster = {"attendance": [{"participant": {"id": 9, "name": "Kim", "isKeyholder": True}}],
+                  "counts": {"total": 1}}
+        state = self._assert_refusal_leaves_view(roster, 9, {"error": "Close refused"}, 400, poll_during_post=True)
         self.assertEqual(state.present_ids, {9})
 
     def test_another_badge_cancels_the_prompt_and_scans_normally(self):

@@ -624,14 +624,18 @@ class AttendanceState:
         with self.lock:
             return set(self.present_ids), pid, self.local_arrivals.get(pid), self.roster_generation
 
-    def undo_presence(self, mark):
+    def undo_presence(self, mark, pending):
         """Puts back the view from before a scan the server refused. A roster
-        seeded since then already shows the server's view, so it stays."""
+        seeded since then overlaid the refused row, so the view is rebuilt from
+        that roster and `pending`, read after the refused row was acked."""
         present, pid, arrival, generation = mark
         with self.lock:
             self.presence_seq += 1
-            if generation == self.roster_generation:
-                self.present_ids = present
+            if generation != self.roster_generation:
+                roster = json.loads(self.last_roster_body) if self.last_roster_body else {}
+                present = {_visit_pid(v) for v in roster.get("attendance") or []} - {None}
+                _overlay_pending(present, pending)
+            self.present_ids = present
             if arrival is None:
                 self.local_arrivals.pop(pid, None)
             else:
@@ -1658,7 +1662,7 @@ def handle_scan(backend, state, outbox, participant_id, read_at=None):
     # the row is settled either way and must not replay.
     outbox.ack(client_event_id)
     if rejected:
-        state.undo_presence(before)
+        state.undo_presence(before, outbox.pending_rows())
     if status == 400 and body.get("type") == "warning" and intent == "OUT":
         # The server kept the visit open; the confirming badge must go out as OUT.
         state.restore_presence(participant_id)
