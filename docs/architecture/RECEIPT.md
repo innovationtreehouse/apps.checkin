@@ -316,6 +316,10 @@ runs, and has 30 seconds in all. Its receipts are not read in the
 background: they wait at `ocr_queued` for the next daily drain. Replay is finance's
 work:
 
+- `GET /api/receipts/mail-messages` lists the captured emails not yet processed, to
+  finance only, as `ReceiptMailMessageView`: id, received and captured times, whether
+  the stored copy has expired and when it expires (`expiresAt`), and the last
+  processing error. Never the key or any email content.
 - `POST /api/receipts/mail-messages/[id]/replay` admits finance only, and no
   sysadmin. The answer is the outcome alone, never the email, its key or its headers.
 - Retry on a stuck "mail message" item on the Problems list is the Board's only, and
