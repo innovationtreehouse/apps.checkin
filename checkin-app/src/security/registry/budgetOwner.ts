@@ -55,3 +55,5 @@ defineRoute({ endpoint: 'POST /api/books-map/quickbooks-lists/refresh', authoriz
 // slot and queue. FINANCE or BOARD, like the saved lists' refresh.
 defineRoute({ endpoint: 'GET /api/finance/quickbooks/catch-up', authorize: 'finance-or-board', envelope: null, returns: ['QuickBooksPostingCatchUp'], orderedView: FINANCE_OR_BOARD_VIEW });
 defineRoute({ endpoint: 'POST /api/finance/quickbooks/catch-up', authorize: 'finance-or-board', envelope: null, returns: ['QuickBooksPostingCatchUp'], orderedView: FINANCE_OR_BOARD_VIEW });
+// The records every posting lane has left waiting longer than the org's warning threshold, oldest first.
+defineRoute({ endpoint: 'GET /api/finance/quickbooks/aging', authorize: 'finance-or-board', envelope: null, returns: ['QuickBooksPostingAging'], orderedView: FINANCE_OR_BOARD_VIEW });
