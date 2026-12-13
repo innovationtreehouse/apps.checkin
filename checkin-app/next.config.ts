@@ -12,7 +12,7 @@ const nextConfig: NextConfig = {
   // off subpath exports — so Next must transpile them.
   transpilePackages: [
     ...libraries.map((lib) => lib.package),
-    '@checkin/quickbooks', '@checkin/s-ingest-core', '@checkin/pg-kit', '@checkin/component-kit', '@checkin/component-ui',
+    '@checkin/lifecycle', '@checkin/quickbooks', '@checkin/s-ingest-core', '@checkin/pg-kit', '@checkin/component-kit', '@checkin/component-ui',
   ],
   // Deps hoist to the repo-root node_modules and future @checkin/* packages live
   // in ../packages. Point standalone file tracing at the repo root so it follows
