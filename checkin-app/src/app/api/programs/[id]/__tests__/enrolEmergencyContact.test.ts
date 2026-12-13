@@ -228,6 +228,25 @@ describe("a household lead who isn't a known adult", () => {
         expect((await res.json()).error).toMatch(message);
         expect(db.programParticipant.updateMany).not.toHaveBeenCalled();
     });
+
+    it.each([
+        ["unknown age", { dateOfBirth: null, isDeclaredAdult: false }, /Add your date of birth/],
+        ["a youth", { dateOfBirth: new Date("2012-01-01"), isDeclaredAdult: false }, /under 18/],
+    ])("signs no checkout for a lead of %s", async (_label, lead, message) => {
+        db.person.findFirst.mockResolvedValue(lead);
+        const res = await discountCode(post({ personIds: [CHILD] }), params);
+        expect(res.status).toBe(403);
+        const body = await res.json();
+        expect(body.error).toMatch(message);
+        expect(body.signature).toBeUndefined();
+    });
+
+    it("signs the checkout for a lead who is 18 or over by date of birth", async () => {
+        db.person.findFirst.mockResolvedValue({ dateOfBirth: new Date("1985-01-01"), isDeclaredAdult: false });
+        const res = await discountCode(post({ personIds: [CHILD] }), params);
+        expect(res.status).toBe(200);
+        expect((await res.json()).signature).toEqual(expect.any(String));
+    });
 });
 
 // While no lead of the household is a known adult, nobody in it enrolls anyone.
