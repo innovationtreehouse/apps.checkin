@@ -78,8 +78,11 @@ The rules, in `lib/programs/reservationRules.ts` and `lib/programs/update.ts`:
 - The switch cannot be turned off while the run holds a `RESERVED` row.
 - Outstanding reservations run to whatever the current deadline is. Moving the
   deadline, or changing the schedule, resets `confirmationRemindersSent` to the
-  scheduled days that fall before today under the new settings, so reminders
-  count back from the new date and a day already past is not sent late.
+  scheduled days whose reminder day is earlier than today under the new
+  settings, so reminders count back from the new date and a day already past is
+  not sent late. A reminder day that is today still sends that night. A schedule
+  change that keeps the deadline also keeps every day already sent that stays in
+  the schedule.
 - A deadline edit warns before saving, and the editor confirms or cancels: a
   deadline moved to today or earlier releases the unconfirmed places tonight,
   and a scheduled reminder whose day has already passed under the new deadline

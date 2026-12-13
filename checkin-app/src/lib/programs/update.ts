@@ -634,11 +634,11 @@ function parseReservationPatch(patch: ProgramPatch, current: Program, isSysAdmin
         }
     }
     if (data.confirmationRemindersSent !== undefined) {
-        data.confirmationRemindersSent = passedReminderDays(
-            data.confirmationDeadline !== undefined ? data.confirmationDeadline : current.confirmationDeadline,
-            data.confirmationReminderDays ?? current.confirmationReminderDays,
-            today,
-        );
+        const days = data.confirmationReminderDays ?? current.confirmationReminderDays;
+        const deadline = data.confirmationDeadline !== undefined ? data.confirmationDeadline : current.confirmationDeadline;
+        // Under an unchanged deadline a day already sent keeps its date, so it stays sent.
+        const stillSent = deadlineMoved ? [] : current.confirmationRemindersSent.filter((d) => days.includes(d));
+        data.confirmationRemindersSent = [...new Set([...stillSent, ...passedReminderDays(deadline, days, today)])].sort((a, b) => b - a);
     }
     return { ok: true, data, deadlineMoved };
 }
