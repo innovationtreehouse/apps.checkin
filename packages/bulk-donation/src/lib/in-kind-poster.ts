@@ -598,6 +598,12 @@ export interface InKindUnconfigured {
   waiting: number;
 }
 
+/** Oldest gift date first, the order the books close reaches them, then the gift held longest; a gift with no date goes last. */
+export function oldestFirst(gifts: readonly GiftToBook[]): GiftToBook[] {
+  const day = (g: GiftToBook) => g.txnDate ?? "9999-12-31";
+  return [...gifts].sort((a, b) => day(a).localeCompare(day(b)) || a.createdAt.getTime() - b.createdAt.getTime());
+}
+
 /**
  * Each gift the drain will create that is still waiting to post: accepted after switch-on and
  * waiting on nothing but booking. It became ready when it was accepted. None while the lane is off.
@@ -613,7 +619,7 @@ export async function inKindWaitingToPost(orgId: string): Promise<WaitingToPost[
  * The in-kind drain, run from the daily cron. It first registers each capital gift line whose period
  * is set, so the gift can book; that needs no QuickBooks. It posts only with QuickBooks bound and every in-kind
  * role in the books map, then switches the lane on (once, for good) and reads the books closing
- * date once for the run. Each gift waiting on nothing but booking posts, oldest first, until the
+ * date once for the run. Each gift waiting on nothing but booking posts, oldest gift date first, until the
  * per-run create limit. A gift whose post fails is stuck and the run goes on; the drain never takes
  * a stuck gift. The orphan sweep and the drift check run last.
  */
@@ -639,7 +645,7 @@ export async function runInKindQbPosting(orgId: string, now = new Date(), turn?:
     posted: 0, matched: 0, unbooked: 0, needs_finance: 0, held: 0, failed: 0, throttled: 0, waiting: 0,
     capped: false, closeDateRead: close.ok, sweep: { entries: 0, flagged: 0, full: false }, drift: { checked: 0, drifted: 0 }, capital,
   };
-  const stop = await runDrain<GiftToBook, InKindPostOutcome>([...ready].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()), {
+  const stop = await runDrain<GiftToBook, InKindPostOutcome>(oldestFirst(ready), {
     counts,
     maxCreatesPerRun: settings.qbMaxCreatesPerRun,
     throttled: "throttled",

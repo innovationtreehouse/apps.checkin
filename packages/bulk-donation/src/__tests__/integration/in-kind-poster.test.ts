@@ -1131,7 +1131,20 @@ describeDb("in-kind drain settings", () => {
     await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 1, capped: true });
   });
 
-  it("under the per-run limit, books the gift held longest first, across receipt gifts and gifts without one", async () => {
+  it("under the per-run limit, books the oldest gift date first, whatever order the gifts were accepted in", async () => {
+    await switchOn();
+    await set({ qbMaxCreatesPerRun: 1 });
+    const older = await acceptedGift({ date: "2026-10-01" });
+    const newer = await acceptedGift({ date: "2026-10-25" });
+    await db.inKindDonation.update({ where: { id: newer }, data: { moneyReceivedAt: new Date(Date.now() - 20_000) } });
+    await db.inKindDonation.update({ where: { id: older }, data: { moneyReceivedAt: new Date(Date.now() - 10_000) } });
+
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 1, capped: true });
+    expect((await bookings(older)).length).toBeGreaterThan(0);
+    expect(await bookings(newer)).toEqual([]);
+  });
+
+  it("under the per-run limit, books the gift held longest first among gifts of one date, across receipt gifts and gifts without one", async () => {
     await switchOn();
     await set({ qbMaxCreatesPerRun: 1 });
     const later = await acceptedGift();
