@@ -112,6 +112,24 @@ describeDb("changing a bucket's org-level flag", () => {
     expect(await state(id)).toBe("owner_approval");
   });
 
+  it("to a program bucket keeps a fully signed line frozen, while an unsigned line on the same expense reopens", async () => {
+    const { id, li: signed, approvalId: signedApproval } = await line({ state: "qb_pending", budgetOwnerId: 7, status: "approved" });
+    const open = await seedLineItem(id, { gtin13: GTIN, partNumber: null, manualQbAccount: "5000" });
+    const openApproval = await seedApproval(id, open, { budgetOwnerId: 7, status: "approved" });
+    await signLine(FINANCE, signed, "TREASURER");
+    await signLine(principal(5, { isBoard: true }), signed, "BOARD");
+    await signLine(FINANCE, open, "TREASURER");
+
+    await holdBucketLines(7, false, async () => {});
+
+    expect(await approvalOf(signedApproval)).toMatchObject({ status: "approved", decidedByUserId: null });
+    expect(await db.expenseLineSignoff.count({ where: { lineItemId: signed } })).toBe(2);
+    expect(await db.expenseAuditLog.count({ where: { expenseId: id, action: "signoff_kept_frozen", lineItemId: signed } })).toBe(1);
+    expect(await approvalOf(openApproval)).toMatchObject({ status: "pending" });
+    expect(await db.expenseLineSignoff.count({ where: { lineItemId: open } })).toBe(0);
+    expect(await state(id)).toBe("owner_approval");
+  });
+
   it("to org-level approves its pending card charges, and leaves reimbursements pending", async () => {
     const card = await line({ state: "owner_approval", budgetOwnerId: 100, status: "pending" });
     const reimbursement = await line({ state: "owner_approval", budgetOwnerId: 100, status: "pending", needsReimbursement: true });
