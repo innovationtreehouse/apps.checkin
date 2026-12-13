@@ -103,4 +103,19 @@ describe("POST /api/membership-ops/people — the audit row", () => {
             data: expect.objectContaining({ actorId: BOARD_ID, affectedEntityId: 501, newData: { householdId: 71, email: "solo@example.com", name: "Solo" } }),
         });
     });
+
+    it("writes a row for a new parent and a row for the child, each in its own transaction", async () => {
+        (createInOwnHousehold as jest.Mock).mockResolvedValue({ id: 502, householdId: 72, email: "new.parent@example.com", name: "New Parent" });
+        tx.person.create.mockResolvedValue({ id: 500, householdId: 72, email: null, name: "Kid" });
+
+        const res = await post({ ...CHILD, parentOver25: true });
+
+        expect(res.status).toBe(200);
+        expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+        expect(tx.auditLog.create).toHaveBeenCalledTimes(2);
+        expect(tx.auditLog.create.mock.calls.map(([arg]) => arg.data)).toEqual([
+            expect.objectContaining({ actorId: BOARD_ID, affectedEntityId: 502, newData: { householdId: 72, email: "new.parent@example.com", name: "New Parent" } }),
+            expect.objectContaining({ actorId: BOARD_ID, affectedEntityId: 500, newData: { householdId: 72, email: null, name: "Kid" } }),
+        ]);
+    });
 });
