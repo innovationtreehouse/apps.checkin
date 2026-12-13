@@ -552,7 +552,9 @@ stays after the copy expires, so a message is never captured twice.
   counted for FINANCE by `countUnprocessedMailExpiringSoon`, leaving out one dismissed
   from the Problems list, and shown in the incoming receipt queue's red nav pill as "N
   mailed messages will expire unprocessed in the next 10 days". Expiry is unchanged. The
-  queue page marks an expired message and says the original is still in the org mailbox.
+  queue page lists each unprocessed message's copy expiry, oldest capture first and in red
+  inside the window, marks an expired message and says the original is still in the org
+  mailbox.
 - **No delete.** The app never deletes raw mail, and the grant set up for it outside
   this repo gives put and get on `mail-raw/*`, never delete. A copy whose row failed to insert, or that lost a race
   to capture the same message, expires with the rest.
