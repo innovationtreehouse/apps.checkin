@@ -232,6 +232,8 @@ describe('the migration backfill', () => {
         await runBackfill();
 
         expect(await tracks(dated.id)).toMatchObject({ derivedStatus: 'ACTIVE', contractSignedAt: at('03-01T00:00:00') });
+        const stamps = await prisma.auditLog.findMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: [dated.id, undated.id] }, actorSystem: 'migration:application-tracks' } });
+        expect(stamps.map((a) => a.affectedEntityId)).toEqual([dated.id]);
         expect(await tracks(undated.id)).toMatchObject({ status: 'ACTIVE', derivedStatus: 'PENDING_EXTERNAL_ACTION', contractSignedAt: null });
     });
 });

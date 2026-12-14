@@ -137,15 +137,29 @@ WHERE m."id" = p."orgMembershipId"
   AND p."status" NOT IN ('ARCHIVED', 'ACTIVE');
 
 -- A signed agreement with no signing time takes it from the audit row that recorded the
--- signature. One with neither stays unsigned, and the drift report lists it.
-UPDATE "OrgMembershipProcess" p
-SET "contractSignedAt" = (
-        SELECT max(a."timestamp") FROM process_audit a
-        WHERE a.process_id = p."id" AND a.to_status = 'ACTIVE'
-    )
-WHERE p."kind" IN ('PERSON_AGREEMENT', 'KEY_VOLUNTEER_AGREEMENT', 'MEMBERSHIP_RESIGN')
-  AND p."status" = 'ACTIVE'
-  AND p."contractSignedAt" IS NULL;
+-- signature, with an audit row of its own. One with neither stays unsigned, and the drift
+-- report lists it.
+WITH stamped AS (
+    UPDATE "OrgMembershipProcess" p
+    SET "contractSignedAt" = s.signed_at
+    FROM (
+        SELECT q."id", (
+            SELECT max(a."timestamp") FROM process_audit a
+            WHERE a.process_id = q."id" AND a.to_status = 'ACTIVE'
+        ) AS signed_at
+        FROM "OrgMembershipProcess" q
+        WHERE q."kind" IN ('PERSON_AGREEMENT', 'KEY_VOLUNTEER_AGREEMENT', 'MEMBERSHIP_RESIGN')
+          AND q."status" = 'ACTIVE'
+          AND q."contractSignedAt" IS NULL
+    ) s
+    WHERE p."id" = s."id" AND s.signed_at IS NOT NULL
+    RETURNING p."id", p."contractSignedAt"
+)
+INSERT INTO "AuditLog" ("actorId", "actorSystem", "action", "tableName", "affectedEntityId", "oldData", "newData")
+SELECT 0, 'migration:application-tracks', 'EDIT', 'OrgMembershipProcess', "id",
+       jsonb_build_object('contractSignedAt', NULL),
+       jsonb_build_object('contractSignedAt', "contractSignedAt", 'reason', 'signing time taken from the audit row that recorded the signature')
+FROM stamped;
 -- >>> TRACKS BACKFILL END
 
 -- The step the tracks describe, emitted from lib/membership/derivation.ts. Nothing reads
