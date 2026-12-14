@@ -130,6 +130,18 @@ describeDb("changing a bucket's org-level flag", () => {
     expect(await state(id)).toBe("owner_approval");
   });
 
+  it("to a program bucket twice audits a fully signed line as kept once", async () => {
+    const { id, li } = await line({ state: "qb_pending", budgetOwnerId: 7, status: "approved" });
+    await signLine(FINANCE, li, "TREASURER");
+    await signLine(principal(5, { isBoard: true }), li, "BOARD");
+
+    await holdBucketLines(7, false, async () => {});
+    await holdBucketLines(7, false, async () => {});
+
+    expect(await db.expenseLineSignoff.count({ where: { lineItemId: li } })).toBe(2);
+    expect(await db.expenseAuditLog.count({ where: { expenseId: id, action: "signoff_kept_frozen" } })).toBe(1);
+  });
+
   it("to org-level approves its pending card charges, and leaves reimbursements pending", async () => {
     const card = await line({ state: "owner_approval", budgetOwnerId: 100, status: "pending" });
     const reimbursement = await line({ state: "owner_approval", budgetOwnerId: 100, status: "pending", needsReimbursement: true });

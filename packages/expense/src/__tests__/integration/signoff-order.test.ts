@@ -91,7 +91,7 @@ describeDb("clearing a step clears every later one", () => {
     expect(await approvalOf(b)).toMatchObject({ status: "approved", decidedByUserId: 2 });
   });
 
-  it("a fully signed line is frozen: no step clears it, and each attempt is audited naming the seats kept", async () => {
+  it("a fully signed line is frozen: no step clears it, and the first attempt is audited naming the seats kept", async () => {
     const { id, b } = await signedLine();
     for (const from of ["SUBMITTER", "APPROVAL", "TREASURER"] as const) await clear(id, b, from);
 
@@ -100,7 +100,7 @@ describeDb("clearing a step clears every later one", () => {
     expect(await db.expenseLineItem.findUniqueOrThrow({ where: { id: b } })).toMatchObject({ signedGtin13: "0000000000017", signedCategory: "Hardware" });
     expect(await stateOf(id)).toBe("qb_pending");
     const audit = await db.expenseAuditLog.findMany({ where: { expenseId: id }, orderBy: { id: "asc" } });
-    expect(audit.map((r) => [r.action, r.lineItemId, r.valueBefore])).toEqual(Array(3).fill(["signoff_kept_frozen", b, "BOARD,SUBMITTER,TREASURER"]));
+    expect(audit.map((r) => [r.action, r.lineItemId, r.valueBefore])).toEqual([["signoff_kept_frozen", b, "BOARD,SUBMITTER,TREASURER"]]);
   });
 
   it("reopening an approval keeps the submitter seat, deletes the later seats, and audits each one", async () => {
