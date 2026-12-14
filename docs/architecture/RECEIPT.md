@@ -215,8 +215,8 @@ pipeline that threw or never ran, and finance can restart it. `receipt_finalized
 
 ## Mail
 
-`readMailbox` in `src/services/mailIntake.ts` reads one Gmail mailbox with a
-read-only token. The app never labels, moves or deletes mail. It reads only what
+A mail run (`startMailRun` in `src/services/mailIntake.ts`) reads one Gmail
+mailbox with a read-only token. The app never labels, moves or deletes mail. It reads only what
 changed since the last run, from Gmail's change history (`users.history.list`), and
 falls back to a 30-day listing when it has no place in that history.
 

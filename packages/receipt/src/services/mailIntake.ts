@@ -586,12 +586,6 @@ export async function mailRunState(): Promise<{ running: boolean; lastRunAt: Dat
   };
 }
 
-/** One intake pass and its drain, run to their end; `busy` while another run holds the lease. */
-export async function readMailbox(): Promise<MailIntakeResult> {
-  const run = await startMailRun();
-  return run.status === "started" ? run.done : run;
-}
-
 /**
  * The daily cron's intake pass: answers once the mail is taken in, and leaves the drain reading
  * waiting receipts after the request has answered, with or without a mailbox bound. `busy` while
