@@ -284,7 +284,29 @@ describe("membership-ops/households page", () => {
         "/api/membership-ops/households",
         expect.objectContaining({
           method: "POST",
-          body: JSON.stringify({ householdId: 2, year: 2026, reason: "Paid by check", acknowledgeYearMismatch: false }),
+          body: JSON.stringify({ householdId: 2, year: 2026, expectedStatus: "NONE", reason: "Paid by check", acknowledgeYearMismatch: false }),
+        }),
+      ),
+    );
+  });
+
+  it("posts the household status the row showed with the grant", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const revoked = { ...households, households: [{ ...households.households[1], orgMembership: { status: "REVOKED" } }] };
+    const fetchMock = mockFetchJson({ "/api/membership-ops/households": revoked });
+    renderWithProviders(<AdminHouseholdsPage />);
+    await screen.findByText("The Joneses");
+
+    fireEvent.click(screen.getByRole("button", { name: "Open application 2026-2027" }));
+    fireEvent.change(await screen.findByLabelText(/^Reason/), { target: { value: "Paid by check" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open application" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/membership-ops/households",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ householdId: 2, year: 2026, expectedStatus: "REVOKED", reason: "Paid by check", acknowledgeYearMismatch: false }),
         }),
       ),
     );
@@ -550,7 +572,7 @@ describe("membership-ops/households page", () => {
       await waitFor(() =>
         expect(fetchMock).toHaveBeenCalledWith(
           "/api/membership-ops/households",
-          expect.objectContaining({ method: "POST", body: JSON.stringify({ householdId: 1, year: 2027, reason: "Mapped a store payment", acknowledgeYearMismatch: true }) }),
+          expect.objectContaining({ method: "POST", body: JSON.stringify({ householdId: 1, year: 2027, expectedStatus: "ACTIVE", reason: "Mapped a store payment", acknowledgeYearMismatch: true }) }),
         ),
       );
     });
@@ -575,7 +597,7 @@ describe("membership-ops/households page", () => {
           "/api/membership-ops/households",
           expect.objectContaining({
             method: "POST",
-            body: JSON.stringify({ householdId: 1, year: 2027, reason: "Family paid cash at the front desk", acknowledgeYearMismatch: false }),
+            body: JSON.stringify({ householdId: 1, year: 2027, expectedStatus: "ACTIVE", reason: "Family paid cash at the front desk", acknowledgeYearMismatch: false }),
           }),
         ),
       );

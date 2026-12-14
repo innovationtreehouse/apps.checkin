@@ -20,6 +20,7 @@ import { grantableYears, liveMembershipYear } from '@/lib/membership/renewal';
 import { membershipYearOf } from '@/lib/programYear';
 import { getServerSession } from 'next-auth/next';
 import { config } from '@/lib/config';
+import { HOUSEHOLD_CHANGED } from '@/lib/membership/grantRefusals';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -51,6 +52,12 @@ function post(body: unknown) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
     }) as unknown as import('next/server').NextRequest);
+}
+
+/** Posts a grant carrying the household's status now, as the page sends the status it shows. */
+async function grant(body: { householdId: number } & Record<string, unknown>) {
+    const membership = await prisma.orgMembership.findUnique({ where: { householdId: body.householdId }, select: { status: true } });
+    return post({ expectedStatus: membership?.status ?? 'NONE', ...body });
 }
 
 describe('POST /api/membership-ops/households — grant/revoke audit logging', () => {
@@ -180,14 +187,14 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
 
     it('grant needs a reason', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        const res = await post({ householdId: inactiveHouseholdId, year: YEAR });
+        const res = await grant({ householdId: inactiveHouseholdId, year: YEAR });
         expect(res.status).toBe(400);
     });
 
     it('grant with no application opens an INITIAL one and leaves the household NONE (money only)', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
 
-        const res = await post({ householdId: inactiveHouseholdId, year: YEAR, reason: 'Paid by check' });
+        const res = await grant({ householdId: inactiveHouseholdId, year: YEAR, reason: 'Paid by check' });
         expect(res.status).toBe(200);
         const data = await res.json();
         expect(data.paid).toBe(false);
@@ -199,7 +206,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         expect(process).toMatchObject({ kind: 'INITIAL', status: 'INTAKE', paidAt: null });
 
         // Granting again before the family reaches payment refuses and opens nothing new.
-        const again = await post({ householdId: inactiveHouseholdId, year: YEAR, reason: 'Paid by check' });
+        const again = await grant({ householdId: inactiveHouseholdId, year: YEAR, reason: 'Paid by check' });
         expect(again.status).toBe(409);
         expect(await prisma.orgMembershipProcess.count({ where: { orgMembershipId: membership!.id } })).toBe(1);
     });
@@ -210,7 +217,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         const m = await prisma.orgMembership.create({ data: { householdId } });
         const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() } });
 
-        const res = await post({ householdId, year: YEAR, reason: 'Paid by check' });
+        const res = await grant({ householdId, year: YEAR, reason: 'Paid by check' });
         expect(res.status).toBe(200);
         expect((await res.json()).paid).toBe(true);
 
@@ -227,7 +234,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'REVOKED' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() } });
 
-        const res = await post({ householdId, year: YEAR, reason: 'Paid by check' });
+        const res = await grant({ householdId, year: YEAR, reason: 'Paid by check' });
         expect(res.status).toBe(200);
         expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.id } })).status).toBe('ACTIVE');
     });
@@ -237,7 +244,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         const householdId = await makeHousehold('grantdenied');
         const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'DENIED' } });
 
-        const res = await post({ householdId, year: YEAR, reason: 'Paid by check' });
+        const res = await grant({ householdId, year: YEAR, reason: 'Paid by check' });
         expect(res.status).toBe(409);
         expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.id } })).status).toBe('DENIED');
         expect(await prisma.orgMembershipProcess.count({ where: { orgMembershipId: m.id } })).toBe(0);
@@ -251,7 +258,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'DENIED' } });
         const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() } });
 
-        const res = await post({ householdId, year: YEAR, reason: 'Paid by check' });
+        const res = await grant({ householdId, year: YEAR, reason: 'Paid by check' });
         expect(res.status).toBe(409);
         expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.id } })).status).toBe('DENIED');
         expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: p.id } })).toMatchObject({ status: 'PENDING_PAYMENT', paidAt: null });
@@ -267,7 +274,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'ACTIVE' } });
 
         await withLiveYearVariant('990000000003887', async () => {
-            const res = await post({ householdId, year: YEAR, reason: 'Paid by check' });
+            const res = await grant({ householdId, year: YEAR, reason: 'Paid by check' });
             expect(res.status).toBe(200);
             expect(await res.json()).toMatchObject({ paid: false, opened: true });
             expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.id } })).status).toBe('ACTIVE');
@@ -276,7 +283,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
             expect(processes[0]).toMatchObject({ kind: 'RENEWAL', status: 'PENDING_RENEWAL', paidAt: null });
 
             // Granting again before the family reaches payment refuses and opens nothing new.
-            const again = await post({ householdId, year: YEAR, reason: 'Paid by check' });
+            const again = await grant({ householdId, year: YEAR, reason: 'Paid by check' });
             expect(again.status).toBe(409);
             expect(await prisma.orgMembershipProcess.count({ where: { orgMembershipId: m.id } })).toBe(1);
         });
@@ -290,7 +297,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         // The dev mock variant would stand in for a missing product; this case needs none.
         const mockActive = jest.spyOn(config, 'shopifyMockActive').mockReturnValue(false);
         await withLiveYearVariant(null, async () => {
-            const res = await post({ householdId, year: YEAR, reason: 'Paid by check' });
+            const res = await grant({ householdId, year: YEAR, reason: 'Paid by check' });
             expect(res.status).toBe(409);
             expect((await res.json()).error).toMatch(/^No membership product is set for \d{4}-\d{4}, so the family couldn't pay\./);
             expect(await prisma.orgMembershipProcess.count({ where: { orgMembershipId: m.id } })).toBe(0);
@@ -305,7 +312,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
             data: { orgMembershipId: m.id, kind: 'RENEWAL', status: 'ACTIVE', paidAt: new Date(), bgClearedAt: new Date(), stageEnteredAt: new Date(), appliesToYear: liveMembershipYear(BOUNDARY, new Date()) },
         });
 
-        const res = await post({ householdId, year: YEAR, reason: 'Paid by check' });
+        const res = await grant({ householdId, year: YEAR, reason: 'Paid by check' });
         expect(res.status).toBe(409);
         expect(await prisma.orgMembershipProcess.count({ where: { orgMembershipId: m.id } })).toBe(1);
     });
@@ -320,7 +327,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
 
     it("refuses to grant the actor's OWN household (conflict of interest), sysadmin included", async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        const res = await post({ householdId: boardHouseholdId, year: YEAR });
+        const res = await grant({ householdId: boardHouseholdId, year: YEAR });
         expect(res.status).toBe(403);
         const before = await prisma.orgMembership.findUnique({ where: { householdId: boardHouseholdId } });
         expect(before?.status ?? 'NONE').not.toBe('ACTIVE'); // not granted
@@ -328,7 +335,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         // Holding sysadmin — alone or alongside board — buys no way through.
         for (const roles of [{ isSysadmin: true }, { isBoardMember: true, isSysadmin: true }]) {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, ...roles } });
-            const denied = await post({ householdId: boardHouseholdId, year: YEAR });
+            const denied = await grant({ householdId: boardHouseholdId, year: YEAR });
             expect(denied.status).toBe(403);
             const after = await prisma.orgMembership.findUnique({ where: { householdId: boardHouseholdId } });
             expect(after?.status ?? 'NONE').not.toBe('ACTIVE');
@@ -338,7 +345,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('grant: renewal at PENDING_RENEWAL (not started) → 409, unchanged', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
 
-        const res = await post({ householdId: pendingRenewalHouseholdId, year: YEAR, reason: 'Renewal grant test' });
+        const res = await grant({ householdId: pendingRenewalHouseholdId, year: YEAR, reason: 'Renewal grant test' });
         expect(res.status).toBe(409);
 
         const membership = await prisma.orgMembership.findUnique({ where: { householdId: pendingRenewalHouseholdId } });
@@ -349,7 +356,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('grant: renewal at PENDING_EXTERNAL_ACTION → 409, unchanged', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
 
-        const res = await post({ householdId: pendingExternalHouseholdId, year: YEAR, reason: 'Renewal grant test' });
+        const res = await grant({ householdId: pendingExternalHouseholdId, year: YEAR, reason: 'Renewal grant test' });
         expect(res.status).toBe(409);
 
         const membership = await prisma.orgMembership.findUnique({ where: { householdId: pendingExternalHouseholdId } });
@@ -360,7 +367,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('grant: parallel-track (PENDING_PAYMENT, bgClearedAt null) → 200, settles to PENDING_BG_CLEARANCE (payment comped, BG still gating)', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
 
-        const res = await post({ householdId: midFlowHouseholdId, year: YEAR, reason: 'Renewal grant test' });
+        const res = await grant({ householdId: midFlowHouseholdId, year: YEAR, reason: 'Renewal grant test' });
         expect(res.status).toBe(200);
 
         // BG gate NOT bypassed: process parks at PENDING_BG_CLEARANCE (paid, awaiting
@@ -373,7 +380,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it("grant: bgClearedAt set but no household lead has a fresh check → 200, settles to ACTIVE (BG already cleared on the process)", async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
 
-        const res = await post({ householdId: bgNotFreshHouseholdId, year: YEAR, reason: 'Renewal grant test' });
+        const res = await grant({ householdId: bgNotFreshHouseholdId, year: YEAR, reason: 'Renewal grant test' });
         expect(res.status).toBe(200);
 
         const process = await prisma.orgMembershipProcess.findUnique({ where: { id: bgNotFreshProcessId } });
@@ -383,7 +390,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
 
     it("refuses grant for the actor's OWN household (conflict of interest), sysadmin included", async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        const res = await post({ householdId: boardHouseholdId, year: YEAR, reason: 'Renewal grant test' });
+        const res = await grant({ householdId: boardHouseholdId, year: YEAR, reason: 'Renewal grant test' });
         expect(res.status).toBe(403);
         const stillPending = await prisma.orgMembershipProcess.findUnique({ where: { id: boardProcessId } });
         expect(stillPending?.status).toBe('PENDING_PAYMENT');
@@ -391,7 +398,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         // Sysadmin gets no separate door through certifyPaymentPlan either.
         for (const roles of [{ isSysadmin: true }, { isBoardMember: true, isSysadmin: true }]) {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, ...roles } });
-            const denied = await post({ householdId: boardHouseholdId, year: YEAR, reason: 'Renewal grant test' });
+            const denied = await grant({ householdId: boardHouseholdId, year: YEAR, reason: 'Renewal grant test' });
             expect(denied.status).toBe(403);
             const unsettled = await prisma.orgMembershipProcess.findUnique({ where: { id: boardProcessId } });
             expect(unsettled?.status).toBe('PENDING_PAYMENT');
@@ -401,7 +408,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('grant: missing reason → 400, no mutation', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
 
-        const res = await post({ householdId: grantableHouseholdId, year: YEAR });
+        const res = await grant({ householdId: grantableHouseholdId, year: YEAR });
         expect(res.status).toBe(400);
 
         const process = await prisma.orgMembershipProcess.findUnique({ where: { id: grantableProcessId } });
@@ -409,14 +416,14 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         expect(process?.paidAt).toBeNull();
 
         // Whitespace-only reason is treated the same as missing.
-        const res2 = await post({ householdId: grantableHouseholdId, year: YEAR, reason: '   ' });
+        const res2 = await grant({ householdId: grantableHouseholdId, year: YEAR, reason: '   ' });
         expect(res2.status).toBe(400);
     });
 
     it('grant: PENDING_PAYMENT + bgClearedAt + fresh lead BG → 200, completes payment (no archive, no 2nd process)', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
 
-        const res = await post({ householdId: grantableHouseholdId, year: YEAR, reason: 'Family paid the membership fee in person at the board meeting.' });
+        const res = await grant({ householdId: grantableHouseholdId, year: YEAR, reason: 'Family paid the membership fee in person at the board meeting.' });
         expect(res.status).toBe(200);
 
         const membership = await prisma.orgMembership.findUnique({ where: { householdId: grantableHouseholdId } });
@@ -450,9 +457,32 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         const m = await prisma.orgMembership.create({ data: { householdId } });
         const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() } });
 
-        const res = await post({ householdId, year, reason: 'Paid by check' });
+        const res = await grant({ householdId, year, reason: 'Paid by check' });
         expect(res.status).toBe(400);
         expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: p.id } })).toMatchObject({ status: 'PENDING_PAYMENT', paidAt: null });
+    });
+
+    it('refuses a grant that does not say which status the Board saw (400, nothing paid)', async () => {
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        const householdId = await makeHousehold('noexpectedstatus');
+        const m = await prisma.orgMembership.create({ data: { householdId } });
+        const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() } });
+
+        const res = await post({ householdId, year: YEAR, reason: 'Paid by check' });
+        expect(res.status).toBe(400);
+        expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: p.id } })).toMatchObject({ status: 'PENDING_PAYMENT', paidAt: null });
+    });
+
+    it('a grant on a household revoked after the Board saw it ACTIVE opens nothing (409)', async () => {
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        const householdId = await makeHousehold('revokedwhiledeciding');
+        const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'REVOKED' } });
+
+        const res = await post({ householdId, year: YEAR, expectedStatus: 'ACTIVE', reason: 'Paid by check' });
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe(HOUSEHOLD_CHANGED);
+        expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.id } })).status).toBe('REVOKED');
+        expect(await prisma.orgMembershipProcess.count({ where: { orgMembershipId: m.id } })).toBe(0);
     });
 
     it('a grant carrying active: true beside its year records that year', async () => {
@@ -461,7 +491,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         const m = await prisma.orgMembership.create({ data: { householdId } });
         const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() } });
 
-        expect((await post({ householdId, active: true, year: YEAR, reason: 'Paid by check' })).status).toBe(200);
+        expect((await grant({ householdId, active: true, year: YEAR, reason: 'Paid by check' })).status).toBe(200);
         expect((await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: p.id } })).appliesToYear).toBe(YEAR);
     });
 
@@ -502,7 +532,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
             const { householdId, processId } = await application('seasonrenewal', 'RENEWAL', inProgress);
 
-            expect((await post({ householdId, year: inProgress, reason: 'Paid by check' })).status).toBe(200);
+            expect((await grant({ householdId, year: inProgress, reason: 'Paid by check' })).status).toBe(200);
             expect((await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } })).appliesToYear).toBe(inProgress);
         });
 
@@ -510,7 +540,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
             const { householdId, processId } = await application('seasonjoin', 'INITIAL', coming);
 
-            expect((await post({ householdId, year: coming, reason: 'Paid by check' })).status).toBe(200);
+            expect((await grant({ householdId, year: coming, reason: 'Paid by check' })).status).toBe(200);
             expect((await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } })).appliesToYear).toBe(coming);
         });
 
@@ -518,7 +548,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
             const { householdId, processId } = await application('seasonrace', 'INITIAL', coming);
 
-            const results = await Promise.all([inProgress, coming].map((year) => post({ householdId, year, reason: 'Paid by check', acknowledgeYearMismatch: true })));
+            const results = await Promise.all([inProgress, coming].map((year) => grant({ householdId, year, reason: 'Paid by check', acknowledgeYearMismatch: true })));
             const [winner] = results.filter((r) => r.status === 200);
             const [loser] = results.filter((r) => r.status === 409);
             expect(winner).toBeDefined();

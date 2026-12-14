@@ -43,6 +43,8 @@ export function HouseholdRow({
   renewalProductMissing, navigate, onEdit, onRevoke, onSetDenied, onOpenGrant,
 }: HouseholdRowActions & { household: Household }) {
   const status = household.orgMembership?.status;
+  // A household with no membership row is NONE, the status the server reads for it.
+  const expectedStatus = status ?? "NONE";
   const hasActiveMembership = status === "ACTIVE";
   const lapsed = isMembershipLapsed(household.validUntil, today);
   const isDenied = status === "DENIED";
@@ -195,7 +197,7 @@ export function HouseholdRow({
                       ? ownHouseholdTitle
                       : inProgressRefusal ?? undefined
                 }
-                onClick={() => onOpenGrant(household.id, { effect: inProgressEffect, year: yearInProgress, appliedFor: household.awaitingPaymentYear })}
+                onClick={() => onOpenGrant(household.id, { effect: inProgressEffect, year: yearInProgress, expectedStatus, appliedFor: household.awaitingPaymentYear })}
               >
                 {EFFECT_VERB[inProgressEffect]} {yearInProgress.label}
               </Button>}
@@ -220,7 +222,7 @@ export function HouseholdRow({
             variant="light"
             disabled={settledForComingYear}
             title={settledForComingYear ? "This household is already set for this year." : undefined}
-            onClick={() => onOpenGrant(household.id, { effect: "grant", year: comingYear, appliedFor: household.awaitingPaymentYear })}
+            onClick={() => onOpenGrant(household.id, { effect: "grant", year: comingYear, expectedStatus, appliedFor: household.awaitingPaymentYear })}
           >
             {settledForComingYear ? "Granted" : "Grant"} {comingYear.label}
           </Button>

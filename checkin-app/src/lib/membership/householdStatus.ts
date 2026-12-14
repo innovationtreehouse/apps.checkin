@@ -53,6 +53,8 @@ export const HOUSEHOLD = defineMachine({
 
 export const STATES: readonly HouseholdStatus[] = HOUSEHOLD.states;
 
+export const isHouseholdStatus = (value: unknown): value is HouseholdStatus => STATES.some((s) => s === value);
+
 export const TRANSITIONS = transitionsOf(HOUSEHOLD);
 
 export const INITIAL_STATES: readonly HouseholdStatus[] = ["NONE"];

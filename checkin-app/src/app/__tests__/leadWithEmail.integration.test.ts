@@ -190,7 +190,7 @@ describe('granting membership', () => {
         const householdId = await household();
         await person(householdId, { isHouseholdLead: true, email: null });
         const { grantMembership } = await import('@/lib/membership/grant');
-        await expect(grantMembership(householdId, { actorId: boardId, reason: 'Comp' }, 2099)).rejects.toThrow(GRANT_NEEDS_LEAD_EMAIL);
+        await expect(grantMembership(householdId, { actorId: boardId, reason: 'Comp' }, 2099, 'NONE')).rejects.toThrow(GRANT_NEEDS_LEAD_EMAIL);
         expect(await prisma.orgMembership.count({ where: { householdId } })).toBe(0);
     });
 });

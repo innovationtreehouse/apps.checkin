@@ -92,7 +92,7 @@ export default function AdminHouseholdsPage() {
     try {
       const data = await api<{ message?: string }>('/api/membership-ops/households', {
         method: 'POST',
-        body: JSON.stringify({ householdId, year: pending.year.year, reason, acknowledgeYearMismatch })
+        body: JSON.stringify({ householdId, year: pending.year.year, expectedStatus: pending.expectedStatus, reason, acknowledgeYearMismatch })
       });
       showSuccess(data?.message || fallbackSuccess(pending));
     } catch (e) {
