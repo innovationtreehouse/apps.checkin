@@ -16,7 +16,7 @@ const catalogRepo = () => createCatalogRepository(getDb());
 
 const approveSchema = z
   .object({
-    name: z.string().min(1).optional(),
+    name: z.string().trim().min(1).optional(),
     categoryId: z.number().int().positive().optional(),
     subcategoryId: z.number().int().positive().optional(),
     usageBehavior: z.string().optional(),

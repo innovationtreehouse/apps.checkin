@@ -93,6 +93,9 @@ model Item {
   itemReferenceProposals ItemReferenceProposal[]
   provisionalResults     ProvisionalItem[] @relation("ResultItem")
 
+  // Partial unique index "items_active_name_key": no two active items share a
+  // name. Prisma's DSL can't express a partial unique index, so it lives in raw
+  // SQL (20261213000002_unique_active_item_name).
   @@map("items")
 }
 

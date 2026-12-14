@@ -1,5 +1,5 @@
 import { Prisma } from "../generated/prisma/client";
-import { db, isUniqueConstraintError } from "../db";
+import { conflictOnUniqueRace, db } from "../db";
 import { createCatalogRepository } from "../repositories/catalog";
 import type { UsageBehavior } from "../db/schema";
 
@@ -8,6 +8,8 @@ import { buildGtin13 } from "../lib/gtin";
 import { ServiceError } from "@checkin/component-kit";
 
 type Tx = Prisma.TransactionClient;
+
+export const ITEM_NAME_TAKEN = "An item with that name already exists";
 
 export interface CreateItemParams {
   name: string;
@@ -40,11 +42,13 @@ export async function resolveItemContext(params: CreateItemParams): Promise<Reso
   if (!sub) throw new ServiceError(404, "Subcategory not found");
   if (sub.categoryId !== params.categoryId) throw new ServiceError(400, "Subcategory does not belong to the selected category");
 
-  const duplicate = await catalogRepo.findItemByName(params.name.trim());
-  if (duplicate) throw new ServiceError(409, "An item with that name already exists");
+  const name = params.name.trim();
+  if (!name) throw new ServiceError(400, "Item name is required");
+  const duplicate = await catalogRepo.findItemByName(name);
+  if (duplicate) throw new ServiceError(409, ITEM_NAME_TAKEN);
 
   return {
-    name: params.name.trim(),
+    name,
     categoryId: cat.id,
     subcategoryId: sub.id,
     usageBehavior: params.usageBehavior,
@@ -88,11 +92,8 @@ export async function allocateAndInsertItem(
 }
 
 export async function createItem(params: CreateItemParams): Promise<CreatedItem> {
-  const ctx = await resolveItemContext(params);
-  try {
-    return await db.$transaction((tx) => allocateAndInsertItem(ctx, tx, params.createdByUserId, params.createdByUsername));
-  } catch (err) {
-    if (isUniqueConstraintError(err)) throw new ServiceError(409, "An item with that name or sequence already exists");
-    throw err;
-  }
+  return conflictOnUniqueRace(async () => {
+    const ctx = await resolveItemContext(params);
+    return db.$transaction((tx) => allocateAndInsertItem(ctx, tx, params.createdByUserId, params.createdByUsername));
+  }, "An item with that name or sequence already exists");
 }
