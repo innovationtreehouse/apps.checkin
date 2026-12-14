@@ -93,6 +93,25 @@ describe("What FINANCE may change on the expense settings page", () => {
   });
 });
 
+describe("The QuickBooks wait warning on the expense settings page", () => {
+  afterEach(() => {
+    for (const k of Object.keys(mockData)) delete mockData[k];
+    Object.assign(mockRoles, { isFinance: false, isBoard: true });
+  });
+
+  it("lets FINANCE raise the warning past the saved value, and saves it in days", () => {
+    mockSend.mockClear();
+    Object.assign(mockRoles, { isFinance: true, isBoard: false });
+    Object.assign(mockData, { qbWaitWarningDays: 7 });
+    render(<MantineProvider><SettingsPage /></MantineProvider>);
+    const days = screen.getByLabelText("Warn when a record has waited this many days to post to QuickBooks");
+    expect(days).toHaveValue("7");
+    fireEvent.change(days, { target: { value: "30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(mockSend).toHaveBeenCalledWith("/org-settings", "PUT", { qbWaitWarningDays: 30 }, "Settings saved");
+  });
+});
+
 describe("The capital review switch on the expense settings page", () => {
   afterEach(() => {
     for (const k of Object.keys(mockData)) delete mockData[k];

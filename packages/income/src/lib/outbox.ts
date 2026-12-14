@@ -1,4 +1,4 @@
-import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, appKeyOf, faultTextColumn, findOrCreate, isThrottled, retryNextRun, runDrain, postFailure, postFailureError, type BooksMapRole, type PostFailure, type PostingTurn, type FindOrCreateResult, type QuickBooksClient, type TxnWrite, type WriteLine } from "@checkin/quickbooks";
+import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, appKeyOf, faultTextColumn, findOrCreate, isThrottled, retryNextRun, runDrain, postFailure, postFailureError, type BooksMapRole, type PostFailure, type PostingTurn, type FindOrCreateResult, type QuickBooksClient, type TxnWrite, type WaitingToPost, type WriteLine } from "@checkin/quickbooks";
 import { db, isUniqueConstraintError } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
 import type { MirrorBalanceTxn, MirrorOrderLine, MirrorPayout, PayoutMirror, QbDeposit } from "../contract";
@@ -600,6 +600,20 @@ export function closedThroughOf(closeDate: string | null, onAt: Date): string;
 export function closedThroughOf(closeDate: string | null, onAt: Date | null): string | null;
 export function closedThroughOf(closeDate: string | null, onAt: Date | null): string | null {
   return closeDate ?? (onAt ? addDays(isoDay(onAt), -1) : null);
+}
+
+/**
+ * Each payout the drain will create that is still waiting to post: first seen after its source
+ * switched on and still WAITING. It became ready when it was first seen. Held, over-cap and failed
+ * payouts wait on finance, not the drain, so they are left out.
+ */
+export async function incomeWaitingToPost(orgId: string): Promise<WaitingToPost[]> {
+  const on = await postingOnAt(orgId);
+  const rows = await db.payoutReconciliation.findMany({ where: { orgId, status: RECON_STATUS.WAITING }, select: { id: true, source: true, createdAt: true } });
+  return rows.flatMap((r) => {
+    const onAt = stampOf(on, r.source);
+    return onAt && r.createdAt > onAt ? [{ id: String(r.id), readyAt: r.createdAt }] : [];
+  });
 }
 
 /**

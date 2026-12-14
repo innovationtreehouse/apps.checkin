@@ -52,6 +52,9 @@ model ExpenseOrgSettings {
   qbMaxCreatesPerRun           Int    @default(25) @map("qb_max_creates_per_run")
   /// @sensitivity:internal
   qbMaxCreatesPerDay           Int    @default(50) @map("qb_max_creates_per_day")
+  // Days a record may wait to post to QuickBooks, in any lane, before finance is warned.
+  /// @sensitivity:internal
+  qbWaitWarningDays            Int    @default(7) @map("qb_wait_warning_days")
 
   @@map("org_settings")
 }

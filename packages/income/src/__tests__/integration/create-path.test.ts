@@ -6,7 +6,7 @@ import { db } from "../../db";
 import { configureIncome, incomeRuntime, type BucketUnusableEvent, type IncomeConfig, type PostCapEvent } from "../../runtime";
 import { updateIncomeSettings } from "../../services/settingsService";
 import { ATTEMPTED_MATCH_NOTE, ATTEMPTED_NET_NOTE, lockReconciliation, runReconcile } from "../../lib/reconcile";
-import { CLOSED_NOTE, drainIncomeOutbox, missingRoles, postPayout, runIncomeOrphanSweep } from "../../lib/outbox";
+import { CLOSED_NOTE, drainIncomeOutbox, incomeWaitingToPost, missingRoles, postPayout, runIncomeOrphanSweep } from "../../lib/outbox";
 import { backendPid, waitersBehind } from "@checkin/pg-test-harness";
 import { quickBooksDepositSource } from "../../lib/qb-deposits";
 import { reconciliationService } from "../../services/reconciliationService";
@@ -283,6 +283,43 @@ describeDb("drainIncomeOutbox — switch-on and the open period", () => {
     qbo.mode = "reject";
     await drain();
     await expect(resolve(p, { action: "book" })).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describeDb("drainIncomeOutbox — oldest first, and what still waits", () => {
+  const capAtOne = () => updateIncomeSettings(ORG_A, { maxCreatesPerRun: 1 }, { userId: 9, isFinance: true, isBoard: false });
+
+  it("a capped run posts the oldest payout first, whatever order the payouts arrived in", async () => {
+    await switchOn();
+    await capAtOne();
+    const newer = payout(3, "2026-06-28", 400);
+    const older = payout(2, "2026-06-20", 500);
+
+    expect(await drain()).toMatchObject({ post: { posted: 1, capped: "count" } });
+    expect(await rowFor(older)).toMatchObject({ status: "POSTED" });
+    expect(await rowFor(newer)).toMatchObject({ status: "WAITING" });
+  });
+
+  it("lists each WAITING payout first seen after switch-on, ready when first seen; posted, sent-to-finance and pre-switch-on rows are left out", async () => {
+    const old = payout(1, "2026-06-26", 300);
+    await drain(ON_AT);
+    await capAtOne();
+    payout(2, "2026-06-20", 500);
+    const newer = payout(3, "2026-06-28", 400);
+    await drain();
+    await db.payoutReconciliation.create({
+      data: { orgId: ORG_A, payoutGid: gid(9), payoutDate: "2026-06-10", payoutNetCents: 500, status: "WAITING", createdAt: new Date("2026-06-10T12:00:00Z") },
+    });
+    const waiting = await rowFor(newer);
+
+    expect(await rowFor(old)).toMatchObject({ status: "OPEN" });
+    expect(await incomeWaitingToPost(ORG_A)).toEqual([{ id: String(waiting.id), readyAt: waiting.createdAt }]);
+  });
+
+  it("lists nothing while the source is off", async () => {
+    await db.payoutReconciliation.create({ data: { orgId: ORG_A, payoutGid: gid(9), payoutDate: "2026-06-10", payoutNetCents: 500, status: "WAITING" } });
+
+    expect(await incomeWaitingToPost(ORG_A)).toEqual([]);
   });
 });
 

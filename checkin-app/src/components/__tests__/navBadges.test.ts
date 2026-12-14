@@ -120,7 +120,7 @@ const admin = (over: Partial<NonNullable<TodoCounts['admin']>> = {}): TodoCounts
 
 const finance = (over: Partial<NonNullable<TodoCounts['finance']>> = {}): TodoCounts => ({
   ...base,
-  finance: { paymentPlanPending: 0, membershipPaymentPlanPending: 0, ...over },
+  finance: { paymentPlanPending: 0, membershipPaymentPlanPending: 0, qbPostingAged: 0, qbWaitWarningDays: 7, ...over },
 });
 
 describe('reviewBadges (Review tab + Membership Ops nav)', () => {
@@ -329,7 +329,7 @@ describe('finance-ops nav ↔ tab agreement', () => {
   it('the section green pill sums both payment-plan queues and the payment problems', () => {
     const counts: TodoCounts = {
       ...admin({ openPaymentExceptions: 4 }),
-      finance: { paymentPlanPending: 2, membershipPaymentPlanPending: 3 },
+      finance: { paymentPlanPending: 2, membershipPaymentPlanPending: 3, qbPostingAged: 0, qbWaitWarningDays: 7 },
     };
     expect(navBadgeFor('/finance-ops', counts))
       .toEqual([{ count: 9, color: 'treehouseGreen', label: '5 pending payment-plan approvals; 4 payment problems to review' }]);
