@@ -132,13 +132,12 @@ describe("adoptAgreementVersions", () => {
     it("writes nothing when both versions are already adopted with the same fingerprints", async () => {
         const write = jest.fn();
         const tx = {
-            $queryRaw: jest.fn(async () => [{ keyVolunteerAgreementVersion: 2 }]),
+            $queryRaw: jest.fn(async () => []),
             agreementDocumentVersion: {
                 findMany: jest.fn(async () => FILES.map((f) => ({ document: f.document, version: f.version, sha256: f.sha256 }))),
                 create: write,
             },
             orgMembershipProcess: { updateMany: write, findMany: write, count: write },
-            boardSettings: { upsert: write },
             auditLog: { create: write, createMany: write },
             personRole: { findFirst: write },
         };
