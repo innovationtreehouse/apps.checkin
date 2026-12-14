@@ -20,6 +20,7 @@ import { applicationYear, endedPaymentPlanYearRefusal, membershipYearEnded, memb
 import { orgToday } from "@/lib/appSettings";
 import { householdHasDisputedCheck } from "@/lib/membership/checkStanding";
 import { lockProcessRows } from "@/lib/lockOrder";
+import { refreshCheckGates } from "@/lib/membership/checkGate";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from "@/lib/household/leads";
 
@@ -317,6 +318,7 @@ async function settle(
                 await auditNoItem(tx, processId, "BLOCKED", opts.shopifyOrderId);
                 return { outcome: "no_item" as const };
             }
+            await refreshCheckGates(tx, [membership.householdId], { processId, appliesToYear });
             // Stays BLOCKED (stageEnteredAt untouched); refund needed.
             const { count } = await tx.orgMembershipProcess.updateMany({
                 where: { id: processId, ...fromWhere("BLOCKED"), paidAt: null },
@@ -347,6 +349,8 @@ async function settle(
             await auditNoItem(tx, processId, "PENDING_PAYMENT", opts.shopifyOrderId);
             return { outcome: "no_item" as const };
         }
+        // The gate is judged against the year this payment records, before the status is written.
+        await refreshCheckGates(tx, [membership.householdId], { processId, appliesToYear });
 
         // Every adult's standing is re-read under the locks: a rejection since the check
         // was stamped holds the payment unactivated, and settle then blocks it.

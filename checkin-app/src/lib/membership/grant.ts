@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import type { Prisma, OrgMembershipProcess } from "@/generated/prisma/client";
 import { certifyPaymentPlan, yearVariantId, PaymentError } from "@/lib/membership/payment";
@@ -174,6 +175,7 @@ async function openInitial(
             if (open.some((p) => p.status === "BLOCKED")) return "blocked" as const;
             if (open[0]) return { process: open[0], opened: false };
             const process = await tx.orgMembershipProcess.create({ data: { orgMembershipId, kind: "INITIAL", status: "INTAKE", membershipYear } });
+            await refreshCheckGates(tx, [householdId]);
             await tx.auditLog.create({
                 data: {
                     actorId: actor.actorId,

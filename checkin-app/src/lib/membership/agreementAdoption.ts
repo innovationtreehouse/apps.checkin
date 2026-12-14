@@ -375,10 +375,11 @@ async function cancelRequests(tx: TxClient, open: Awaited<ReturnType<typeof requ
         const closes = CLOSES_ON_CANCEL.includes(process.kind);
         if (closes && process.status !== "PENDING_EXTERNAL_ACTION") continue;
         const where = { id: process.id, contractSignedAt: null, zohoEnvelopeId: process.zohoEnvelopeId, agreementVersion: process.agreementVersion };
+        const now = new Date();
         const { count: changed } = closes
             ? await tx.orgMembershipProcess.updateMany({
                   where: { ...where, ...fromWhere("PENDING_EXTERNAL_ACTION") },
-                  data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+                  data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, archivedAt: now },
               })
             : await tx.orgMembershipProcess.updateMany({
                   where,

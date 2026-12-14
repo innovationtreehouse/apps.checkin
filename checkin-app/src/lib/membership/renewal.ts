@@ -251,9 +251,10 @@ export async function beginRenewal(processId: number, actorId: number) {
 
         // CAS on PENDING_RENEWAL: of two double-submits only the winner flips it, so
         // the audit row is written exactly once.
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere("PENDING_RENEWAL") },
-            data: { status: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+            data: { status: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, submittedAt: now },
         });
         if (count === 1) {
             await tx.auditLog.create({
@@ -321,6 +322,10 @@ export async function createRenewalProcess(orgMembershipId: number, membershipYe
             const created = await tx.orgMembershipProcess.create({
                 data: { orgMembershipId, kind: "RENEWAL", status: "PENDING_RENEWAL", membershipYear },
             });
+            const membership = await tx.orgMembership.findUnique({ where: { id: orgMembershipId }, select: { householdId: true } });
+            // Lazy: checkStanding, which the gate reads, imports this module.
+            const { refreshCheckGates } = await import("@/lib/membership/checkGate");
+            await refreshCheckGates(tx, [membership?.householdId ?? null]);
             await tx.auditLog.create({
                 data: { ...systemActor("system:renewal-open"), action: "CREATE", tableName: "OrgMembershipProcess", affectedEntityId: created.id, newData: { kind: "RENEWAL", status: "PENDING_RENEWAL", membershipYear } },
             });

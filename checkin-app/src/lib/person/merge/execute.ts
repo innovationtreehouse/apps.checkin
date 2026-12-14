@@ -6,6 +6,7 @@ import { KVA_KIND, findSignedCurrentKva } from "@/lib/membership/keyVolunteerPro
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
 import { disputingReviews, loadCheckReviews } from "@/lib/membership/checkStanding";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
+import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
@@ -307,6 +308,8 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
         for (const householdId of new Set([keep.householdId, merge.householdId])) {
             await reconcileHouseholdConflicts(tx, householdId);
         }
+        // The keeper may carry a newer check date or the other record's reviews, and one record has left its household.
+        await refreshCheckGates(tx, [keep.householdId, merge.householdId]);
         await auditMerge(tx, plan, live, actor, moved);
         const emails = await notifyBoardOfYouthLeads(tx, [live.keep]);
         return { personMergeId: archiveId, emails, recallRequestIds };
@@ -869,9 +872,10 @@ async function archiveDuplicatePersonBg(tx: TxClient, personId: number, actorId:
     for (const loser of losers) {
         // CAS on the open set: a concurrent attest that just cleared or blocked this
         // row wins, and we leave it alone.
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: loser.id, ...personBgOpen.where },
-            data: { status: "ARCHIVED", archivedFromStatus: loser.status, stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", archivedFromStatus: loser.status, stageEnteredAt: now, archivedAt: now, archivedReason: "MERGE" },
         });
         if (count !== 1) continue;
         await tx.auditLog.create({
@@ -925,9 +929,10 @@ async function archiveDuplicateKva(tx: TxClient, personId: number, actorId: numb
     const recallRequestIds: string[] = [];
     for (const loser of losers) {
         // CAS on the open set: a signature that just landed on this row wins.
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: loser.id, kind: KVA_KIND, contractSignedAt: null, ...fromWhere("PENDING_EXTERNAL_ACTION") },
-            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, archivedAt: now },
         });
         if (count !== 1) continue;
         await tx.auditLog.create({

@@ -8,7 +8,7 @@ import { deliverOutbox } from "@/lib/emailOutbox";
 import { isOrderReversed } from "@/lib/finance/reconcile/exceptions";
 import { recordUnreportedReversalOnProcess } from "@/lib/finance/reconcile/liveOrder";
 import { notifyBoardPaidReject, notifyBoardSettleStuck } from "@/lib/membership/boardAlerts";
-import { checkValidForApplication, householdCheckStandings, householdCheckStarted, householdQualifies, jsonField, reviewHoldsRejection } from "@/lib/membership/checkStanding";
+import { checkValidForApplication, householdCheckStandings, householdCheckStarted, householdQualifies, reviewHoldsRejection } from "@/lib/membership/checkStanding";
 import { advanceExternalIfComplete } from "@/lib/membership/external";
 import { HOUSEHOLD, lockAndFindDeniedHousehold, stampMemberSinceOnJoin } from "@/lib/membership/householdStatus";
 import { apply } from "@/lib/lifecycle/machine";
@@ -28,6 +28,7 @@ import {
 } from "@/lib/membership/review";
 import { findSelfGrantRefusal, refuseSelfGrant, type GrantSubject } from "@/lib/membership/selfGrantGuard";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
+import { BLOCK_REASON, recordedBlock, refreshCheckGates } from "@/lib/membership/checkGate";
 
 /**
  * Moves a household's open application to match its people's check standing:
@@ -67,6 +68,7 @@ export async function settleHouseholdBg(householdId: number, opts: SettleOptions
     const paymentOpen: PaymentOpenNotice = opts.reviewJustCleared ? "membership.paymentOpen" : "membership.paymentOpenExistingCheck";
     const settle = async (tx: TxClient, orderRead: boolean) => {
         const settled = await settleInTx(tx, app.id, householdId, threshold, opts.trigger, orderRead);
+        if (!settled.steps.includes("denied")) await refreshCheckGates(tx, [householdId]);
         return { ...settled, emails: await settleEmails(tx, app.id, settled, paymentOpen) };
     };
     let result = await prisma.$transaction((tx) => settle(tx, false));
@@ -212,7 +214,6 @@ export type SettleTrigger = { kind: "merge"; personMergeId: number };
 type Settled = { steps: SettleStep[]; advanceExternal?: boolean; clearance?: ClearanceOutcome; needsOrderRead?: boolean };
 
 const ACTOR = systemActor("system:membership-bg-settle");
-const BLOCK_REASON = "check review rejected";
 
 const BLOCKABLE: readonly ProcessStatus[] = SETTLE_BLOCKABLE_STATUSES;
 /** Steps before the review and payment track: a lifted block returns to them as they were unless the application is paid and signed. */
@@ -321,31 +322,6 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     return { steps: [...steps, "cleared"], clearance };
 }
 
-/**
- * The check reviews recorded as blocking this application since it last entered
- * BLOCKED (a Reopen does not count as entering) and the step it was blocked from, or
- * null when it was blocked by something other than this function (a household
- * attestation), which this never moves.
- */
-async function recordedBlock(tx: DbClient, processId: number): Promise<{ reviewIds: number[]; from: Prisma.JsonValue | undefined } | null> {
-    const rows = await tx.auditLog.findMany({
-        where: { tableName: "OrgMembershipProcess", affectedEntityId: processId },
-        orderBy: { id: "desc" },
-        select: { oldData: true, newData: true },
-    });
-    const ids: number[] = [];
-    for (const row of rows) {
-        const recorded = jsonField(row.newData, "blockingReviewIds");
-        if (Array.isArray(recorded)) ids.push(...recorded.filter((v): v is number => typeof v === "number"));
-        const entered = jsonField(row.newData, "status") === "BLOCKED" && jsonField(row.oldData, "status") !== "BLOCKED";
-        // A Reopen returns to the block the application was closed from, so the reason is that block's.
-        if (entered && jsonField(row.newData, "unarchived") !== true) {
-            return jsonField(row.newData, "reason") === BLOCK_REASON ? { reviewIds: ids, from: jsonField(row.oldData, "status") } : null;
-        }
-    }
-    return null;
-}
-
 /** Whether a household application is BLOCKED by a person's check review, which only that review's outcome lifts. */
 export async function blockedByCheckReview(db: DbClient, processId: number): Promise<boolean> {
     return (await recordedBlock(db, processId)) !== null;
@@ -397,6 +373,7 @@ export async function releaseDepartedRejection(processId: number, actorId: numbe
         const to = resumeStatus(now.from, fresh, await householdCheckStarted(tx, householdId));
         const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, ...fromWhere("BLOCKED") }, data: { status: to, bgClearedAt: null, stageEnteredAt: new Date() } });
         if (!count) throw notReleasable();
+        await refreshCheckGates(tx, [householdId]);
         await tx.auditLog.create({
             data: {
                 ...personActor(actorId),
@@ -490,9 +467,10 @@ async function closeUnneededRequestedReviews(tx: TxClient, householdId: number, 
         if (await reviewHoldsRejection(tx, id)) return false;
     }
     for (const { id } of unnamed) {
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id, subjectPersonId: null, ...fromWhere("PENDING_BG_REVIEW") },
-            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_BG_REVIEW", stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_BG_REVIEW", stageEnteredAt: now, archivedAt: now, archivedReason: "REVIEW_CLOSED" },
         });
         if (!count) return false;
         await audit(tx, id, householdId, { status: "PENDING_BG_REVIEW" }, withTrigger({ status: "ARCHIVED", action: "closed: a lead cleared without it", applicationId }, trigger));
