@@ -575,14 +575,14 @@ export async function sweepExpenseQbStrays(orgId: string, posting: ExpensePostin
 
 /**
  * Each expense the drain will create that is still waiting to post: submitted after switch-on,
- * unposted or claimed. It became ready when it was outboxed. Failed, unbooked and test-gated
- * expenses wait on a person, not the drain, so they are left out.
+ * unposted, claimed or failed and due a retry. It became ready when it was outboxed. Unbooked and
+ * test-gated expenses wait on a person, not the drain, so they are left out.
  */
 export async function expenseWaitingToPost(orgId: string): Promise<WaitingToPost[]> {
   const onAt = await qbPostingOnAt(orgId);
   if (!onAt) return [];
   const waiting = await db.expense.findMany({
-    where: { orgId, backfill: false, qbTxnId: null, qbMatchState: { in: ["UNMATCHED", POSTING] }, submittedAt: { gt: onAt } },
+    where: { orgId, backfill: false, qbTxnId: null, qbMatchState: { in: ["UNMATCHED", "POST_FAILED", POSTING] }, submittedAt: { gt: onAt } },
     select: { id: true },
   });
   const events = await db.expenseEvent.findMany({ where: { orgId, expenseId: { in: waiting.map((e) => e.id) } }, select: { expenseId: true, createdAt: true } });

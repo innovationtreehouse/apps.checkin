@@ -2082,11 +2082,15 @@ describeDb("QB-2 posting — oldest first, and what still waits", () => {
     expect((await expenseRow(newer.id)).qbMatchState).toBe("UNMATCHED");
   });
 
-  it("lists each expense the drain will create, ready from its outbox entry; failed, unbooked, test-gated, posted and match-only ones are left out", async () => {
+  it("lists each expense the drain will create, ready from its outbox entry; unbooked, test-gated, posted and match-only ones are left out", async () => {
     const waiting = await outboxed("2026-09-10");
     const readyAt = new Date("2026-09-12T08:00:00Z");
     await db.expenseEvent.updateMany({ where: { expenseId: waiting.id }, data: { createdAt: readyAt } });
-    for (const qbMatchState of ["POST_FAILED", "UNBOOKED", "TEST_DATA_REFUSED", "NOT_TEST_DATA"]) {
+    const failed = await outboxed("2026-09-10");
+    const failedReadyAt = new Date("2026-09-11T08:00:00Z");
+    await db.expenseEvent.updateMany({ where: { expenseId: failed.id }, data: { createdAt: failedReadyAt } });
+    await db.expense.update({ where: { id: failed.id }, data: { qbMatchState: "POST_FAILED" } });
+    for (const qbMatchState of ["UNBOOKED", "TEST_DATA_REFUSED", "NOT_TEST_DATA"]) {
       const { id } = await outboxed("2026-09-10");
       await db.expense.update({ where: { id }, data: { qbMatchState } });
     }
@@ -2095,7 +2099,9 @@ describeDb("QB-2 posting — oldest first, and what still waits", () => {
     const matchOnly = await outboxed("2026-09-10");
     await db.expense.update({ where: { id: matchOnly.id }, data: { submittedAt: new Date("2025-12-01T00:00:00Z") } });
 
-    expect(await expenseWaitingToPost(ORG)).toEqual([{ id: waiting.id, readyAt }]);
+    const listed = await expenseWaitingToPost(ORG);
+    expect(listed).toHaveLength(2);
+    expect(listed).toEqual(expect.arrayContaining([{ id: waiting.id, readyAt }, { id: failed.id, readyAt: failedReadyAt }]));
   });
 
   it("lists nothing while the lane is off", async () => {
