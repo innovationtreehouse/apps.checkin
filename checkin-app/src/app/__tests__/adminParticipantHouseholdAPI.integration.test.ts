@@ -406,4 +406,70 @@ describe('Admin Participant Household API Integration Tests', () => {
             expect(unmoved?.isHouseholdLead).toBe(true);
         });
     });
+
+    describe('POST /api/membership-ops/people/[id]/household — emergency-contact flags', () => {
+        const CONTACT = 'EC Move Test Contact';
+
+        function move(body: Record<string, unknown>) {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
+                method: 'POST',
+                body: JSON.stringify(body),
+            }) as unknown as import('next/server').NextRequest;
+            return POST(req, { params: Promise.resolve({ id: String(testParticipantId) }) });
+        }
+
+        /** A contact sharing the subject's email, optionally already flagged against them. */
+        function contactMatchingSubject(householdId: number, flagged: boolean) {
+            return prisma.emergencyContact.create({
+                data: {
+                    householdId, name: CONTACT, phone: '(555) 555-0199', phoneDigits: '5555550199',
+                    email: 'subject-household-api-test@example.com', emailNorm: 'subject-household-api-test@example.com',
+                    ...(flagged ? { conflictParticipantId: testParticipantId, conflictedAt: new Date() } : {}),
+                },
+            });
+        }
+
+        function flagOf(contactId: number) {
+            return prisma.emergencyContact.findUniqueOrThrow({ where: { id: contactId }, select: { conflictParticipantId: true } });
+        }
+
+        beforeEach(() => {
+            (getServerSession as jest.Mock).mockResolvedValue({
+                user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
+            });
+        });
+
+        afterEach(async () => {
+            await prisma.emergencyContact.deleteMany({ where: { name: CONTACT } });
+        });
+
+        it("clears the old household's flag on a contact that matched the moved person", async () => {
+            const { householdId: oldHouseholdId } = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId } });
+            const contact = await contactMatchingSubject(oldHouseholdId, true);
+
+            const res = await move({ householdId: testHouseholdId });
+            expect(res.status).toBe(200);
+
+            expect((await flagOf(contact.id)).conflictParticipantId).toBeNull();
+        });
+
+        it("flags the new household's contact that matches the moved person", async () => {
+            const contact = await contactMatchingSubject(testHouseholdId, false);
+
+            const res = await move({ householdId: testHouseholdId });
+            expect(res.status).toBe(200);
+
+            expect((await flagOf(contact.id)).conflictParticipantId).toBe(testParticipantId);
+        });
+
+        it('changes no flags on a same-household request', async () => {
+            const { householdId } = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId } });
+            const contact = await contactMatchingSubject(householdId, false);
+
+            const res = await move({ householdId });
+            expect(res.status).toBe(200);
+
+            expect((await flagOf(contact.id)).conflictParticipantId).toBeNull();
+        });
+    });
 });

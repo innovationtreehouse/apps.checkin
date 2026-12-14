@@ -52,6 +52,7 @@ jest.mock("@/lib/prisma", () => {
         household,
         person: { update: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), findMany: jest.fn().mockResolvedValue([]), count: jest.fn() },
         auditLog: { create: jest.fn() },
+        emergencyContact: { findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
         account: { deleteMany: jest.fn() },
         $executeRaw: jest.fn(),
         $queryRaw: jest.fn(),

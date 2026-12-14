@@ -199,6 +199,37 @@ describe("Merge Participants API", () => {
         await expectMergedAway(pMergeId, pKeepId);
     });
 
+    describe("emergency-contact flags", () => {
+        function contactFlaggedFor(personId: number, fields: { phone: string; phoneDigits: string; email?: string }) {
+            return prisma.emergencyContact.create({
+                data: {
+                    householdId, name: "Merge Test Contact", ...fields, emailNorm: fields.email ?? null,
+                    conflictParticipantId: personId, conflictedAt: new Date(),
+                },
+            });
+        }
+
+        it("re-points a flag on the merged-away record to the keeper who takes its phone", async () => {
+            const contact = await contactFlaggedFor(pMergeId, { phone: "123-456-7890", phoneDigits: "1234567890" });
+
+            const res = await POST(mergeReq(pKeepId, pMergeId));
+            expect(res.status).toBe(200);
+
+            const after = await prisma.emergencyContact.findUniqueOrThrow({ where: { id: contact.id } });
+            expect(after.conflictParticipantId).toBe(pKeepId);
+        });
+
+        it("clears a flag on the merged-away record once no member matches the contact", async () => {
+            const contact = await contactFlaggedFor(pMergeId, { phone: "555-555-0142", phoneDigits: "5555550142", email: "merge@example.com" });
+
+            const res = await POST(mergeReq(pKeepId, pMergeId));
+            expect(res.status).toBe(200);
+
+            const after = await prisma.emergencyContact.findUniqueOrThrow({ where: { id: contact.id } });
+            expect(after.conflictParticipantId).toBeNull();
+        });
+    });
+
     it("refuses with 409 when the keeper is merged away between the pre-check and the transaction", async () => {
         const other = await prisma.person.create({ data: { name: "Other Keeper", email: "other-keeper@example.com", householdId } });
         extraPersonIds.push(other.id);

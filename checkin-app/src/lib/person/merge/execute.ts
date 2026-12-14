@@ -18,6 +18,7 @@ import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { anyMergedAway } from "@/lib/person/archivedPeople";
 import { isBlankEmail, leadsUnfinishedProgram, LEADER_EMAIL_REQUIRED, LEADER_NEEDS_EMAIL } from "@/lib/programs/leaderEligibility";
 import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
 import {
     KEEP_INCLUDE,
@@ -302,6 +303,10 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
 
         const archiveId = await archiveMerge(tx, keepId, live.merge);
         await deleteMergedPerson(tx, mergeId);
+        // The merged-away record has left its household and the keeper may carry its name, phone or email.
+        for (const householdId of new Set([keep.householdId, merge.householdId])) {
+            await reconcileHouseholdConflicts(tx, householdId);
+        }
         await auditMerge(tx, plan, live, actor, moved);
         const emails = await notifyBoardOfYouthLeads(tx, [live.keep]);
         return { personMergeId: archiveId, emails, recallRequestIds };
