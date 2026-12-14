@@ -59,7 +59,7 @@ jest.mock('@/lib/prisma', () => {
 });
 
 jest.mock('@/lib/membership/denial', () => ({
-    applyHouseholdDenial: jest.fn().mockResolvedValue({ revokedReviewIds: [], boardItemIds: [] }),
+    applyHouseholdDenial: jest.fn().mockResolvedValue({ revokedReviewIds: [], closedCheckReviewIds: [], boardItemIds: [] }),
 }));
 const applyDenial = jest.mocked(applyHouseholdDenial);
 
@@ -163,6 +163,12 @@ describe('entering DENIED', () => {
         seed(from);
         await apply(prisma, HOUSEHOLD, 1, event, { actor, reason: 'test' });
         expect(applyDenial).not.toHaveBeenCalled();
+    });
+
+    it('writes only the status on restore, so check reviews the denial closed stay closed', async () => {
+        seed('DENIED');
+        await apply(prisma, HOUSEHOLD, 1, 'restore', { actor, reason: 'test' });
+        expect(mockTable.audit.map((a) => a.tableName)).toEqual(['OrgMembership']);
     });
 
     it('applies no denial when the compare-and-set misses', async () => {

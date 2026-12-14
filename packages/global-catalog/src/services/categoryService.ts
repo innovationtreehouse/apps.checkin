@@ -1,6 +1,6 @@
 import { ServiceError } from "@checkin/component-kit";
 import { WorkflowTransitionError } from "@checkin/workflows";
-import { db } from "../db";
+import { conflictOnUniqueRace, db } from "../db";
 import { createCatalogRepository } from "../repositories/catalog";
 
 const catalogRepo = createCatalogRepository(db);
@@ -33,12 +33,15 @@ export async function resolveOrCreateCategory(opts: {
   }
 
   if (categoryName && categoryLetter) {
-    const existing = await catalogRepo.findCategoryByName(categoryName);
-    if (existing) throw new ServiceError(409, `Category name '${categoryName}' already exists`);
-    const letterExists = await catalogRepo.findCategoryByLetter(categoryLetter.toUpperCase());
-    if (letterExists) throw new ServiceError(409, `Category letter '${categoryLetter}' already in use`);
-    const newCat = await catalogRepo.createCategory({ name: categoryName, letter: categoryLetter.toUpperCase() });
-    return { id: newCat.id, letter: newCat.letter };
+    const letter = categoryLetter.toUpperCase();
+    const letterTaken = `Category letter '${letter}' already in use`;
+    return conflictOnUniqueRace(async () => {
+      const existing = await catalogRepo.findCategoryByName(categoryName);
+      if (existing) throw new ServiceError(409, `Category name '${categoryName}' already exists`);
+      if (await catalogRepo.findCategoryByLetter(letter)) throw new ServiceError(409, letterTaken);
+      const newCat = await catalogRepo.createCategory({ name: categoryName, letter });
+      return { id: newCat.id, letter: newCat.letter };
+    }, letterTaken);
   }
 
   if (proposedCategoryId !== null && proposedCategoryId !== undefined) {
@@ -67,12 +70,14 @@ export async function resolveOrCreateSubcategory(opts: {
   }
 
   if (subcategoryName && subcategoryNumber !== undefined) {
-    const nameConflict = await catalogRepo.findActiveSubcategoryByName(subcategoryName, categoryId);
-    if (nameConflict) throw new ServiceError(409, `Subcategory name '${subcategoryName}' already exists in this category`);
-    const numberConflict = await catalogRepo.findActiveSubcategoryByNumber(subcategoryNumber, categoryId);
-    if (numberConflict) throw new ServiceError(409, `Subcategory number ${subcategoryNumber} already in use in this category`);
-    const newSub = await catalogRepo.createSubcategory({ name: subcategoryName, number: subcategoryNumber, categoryId });
-    return { id: newSub.id, number: newSub.number };
+    return conflictOnUniqueRace(async () => {
+      const nameConflict = await catalogRepo.findActiveSubcategoryByName(subcategoryName, categoryId);
+      if (nameConflict) throw new ServiceError(409, `Subcategory name '${subcategoryName}' already exists in this category`);
+      const numberConflict = await catalogRepo.findActiveSubcategoryByNumber(subcategoryNumber, categoryId);
+      if (numberConflict) throw new ServiceError(409, `Subcategory number ${subcategoryNumber} already in use in this category`);
+      const newSub = await catalogRepo.createSubcategory({ name: subcategoryName, number: subcategoryNumber, categoryId });
+      return { id: newSub.id, number: newSub.number };
+    }, `Subcategory name '${subcategoryName}' or number ${subcategoryNumber} already in use in this category`);
   }
 
   if (proposedSubcategoryId !== null && proposedSubcategoryId !== undefined) {

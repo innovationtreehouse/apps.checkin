@@ -7,7 +7,7 @@ import type { ExpensePrincipal, ExpenseSettings } from "../contract";
 import { assertOrg } from "../runtime";
 import { actorOf } from "../lib/caller";
 import { ServiceError } from "@checkin/component-kit";
-import { MATCH_WINDOW_DAYS, MAX_CREATES_PER_DAY, MAX_CREATES_PER_RUN, MAX_CREATES_PER_RUN_CEILING, MAX_MATCH_WINDOW_DAYS } from "@checkin/quickbooks";
+import { MATCH_WINDOW_DAYS, MAX_CREATES_PER_DAY, WAIT_WARNING_DAYS, MAX_CREATES_PER_RUN, MAX_CREATES_PER_RUN_CEILING, MAX_MATCH_WINDOW_DAYS } from "@checkin/quickbooks";
 import { boardOnlyChanges } from "../lib/threshold-rules";
 
 export { THRESHOLD_RULES, boardOnlyChanges } from "../lib/threshold-rules";
@@ -23,6 +23,7 @@ export const DEFAULT_EXPENSE_SETTINGS: ExpenseSettings = {
   qbMatchWindowDays: MATCH_WINDOW_DAYS,
   qbMaxCreatesPerRun: MAX_CREATES_PER_RUN,
   qbMaxCreatesPerDay: MAX_CREATES_PER_DAY,
+  qbWaitWarningDays: WAIT_WARNING_DAYS,
 };
 
 /** A sanity ceiling on every threshold ($1,000,000), for everyone. */
@@ -30,6 +31,8 @@ export const MAX_THRESHOLD_CENTS = 100_000_000;
 const cents = z.number().int().max(MAX_THRESHOLD_CENTS);
 /** A sanity ceiling on the QuickBooks per-day create limit, for everyone. */
 export const MAX_QB_CREATES = 1_000;
+/** The longest wait warning finance may set: a year. */
+export const MAX_WAIT_WARNING_DAYS = 366;
 
 export const ExpenseSettingsPatchSchema = z.object({
   capitalReviewEnabled: z.boolean(),
@@ -41,6 +44,7 @@ export const ExpenseSettingsPatchSchema = z.object({
   qbMatchWindowDays: z.number().int().min(1).max(MAX_MATCH_WINDOW_DAYS),
   qbMaxCreatesPerRun: z.number().int().min(1).max(MAX_CREATES_PER_RUN_CEILING),
   qbMaxCreatesPerDay: z.number().int().min(1).max(MAX_QB_CREATES),
+  qbWaitWarningDays: z.number().int().min(1).max(MAX_WAIT_WARNING_DAYS),
 }).partial().strict();
 
 const SELECT = {
@@ -53,6 +57,7 @@ const SELECT = {
   qbMatchWindowDays: true,
   qbMaxCreatesPerRun: true,
   qbMaxCreatesPerDay: true,
+  qbWaitWarningDays: true,
 } as const;
 
 /** Reads without an org assertion, for in-library callers that already hold a row's orgId. */

@@ -13,6 +13,7 @@ import { RetryDismissed } from "@/lib/problemRetryDismissed";
 import { currentPostingWarnings } from "@/lib/finance/postingRuns";
 import { checkEmailStuckItems, retryCheckEmail } from "@/lib/membership/positionCheck";
 import { DRIFT_LIBRARY, driftProblemItems, retryDrift } from "@/lib/lifecycleDrift";
+import { retrySignIn, SIGN_IN_LIBRARY, signInFailureItems } from "@/lib/signInFailures";
 import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
 import { outreachNotOwed } from "@/lib/outreach/outbox";
 import { inLapseWarningWindow, nextYearStart, upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
@@ -135,6 +136,11 @@ const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem &
         read: driftProblemItems,
         retry: retryDrift,
     },
+    {
+        library: SIGN_IN_LIBRARY,
+        read: signInFailureItems,
+        retry: retrySignIn,
+    },
 ];
 
 const isWired = (s: { env?: string }): boolean => !s.env || Boolean(process.env[s.env]);
@@ -176,9 +182,11 @@ export interface EmailWindow {
 const lastDay = (now: Date): EmailWindow => ({ from: new Date(now.getTime() - DAY_MS), to: now, label: "in the last day" });
 
 /**
- * Email sends logged as failed (lib/emailTransport.ts, lib/notifications.ts, lib/postEventEmails.ts), as a count
- * only: those in `window` except a note written already resolved, or with no window every one not yet marked
- * resolved on Link Status, whatever its age.
+ * Email sends logged as failed (lib/emailTransport.ts, lib/notifications.ts, lib/postEventEmails.ts), as counts
+ * only. With a window: those in it except a note written already resolved, and apart from them those still not
+ * marked resolved from before both the window and the day before its end, so a daily email that was never sent
+ * leaves its failures nudged every night until resolved. With no window: every one not yet marked resolved on
+ * Link Status, whatever its age.
  */
 async function emailFailureNotices(window: EmailWindow | null): Promise<Notice[]> {
     const source = { in: [...EMAIL_FAILURE_SOURCES] };
@@ -186,14 +194,21 @@ async function emailFailureNotices(window: EmailWindow | null): Promise<Notice[]
         const open = await prisma.integrationErrorLog.count({ where: { source, resolvedAt: null } });
         return open > 0 ? [{ text: `Emails failed to send and not yet marked resolved: ${open}`, href: "/system-status/links" }] : [];
     }
-    const failed = await prisma.integrationErrorLog.count({
-        where: {
-            source,
-            timestamp: { gt: window.from, lte: window.to },
-            OR: [{ resolvedAt: null }, { resolvedAt: { gt: prisma.integrationErrorLog.fields.timestamp } }],
-        },
-    });
-    return failed > 0 ? [{ text: `Emails failed to send: ${failed} ${window.label}`, href: "/system-status/links" }] : [];
+    const olderThan = new Date(Math.min(window.from.getTime(), window.to.getTime() - DAY_MS));
+    const [failed, olderUnresolved] = await Promise.all([
+        prisma.integrationErrorLog.count({
+            where: {
+                source,
+                timestamp: { gt: window.from, lte: window.to },
+                OR: [{ resolvedAt: null }, { resolvedAt: { gt: prisma.integrationErrorLog.fields.timestamp } }],
+            },
+        }),
+        prisma.integrationErrorLog.count({ where: { source, resolvedAt: null, timestamp: { lte: olderThan } } }),
+    ]);
+    return [
+        ...(failed > 0 ? [{ text: `Emails failed to send: ${failed} ${window.label}`, href: "/system-status/links" }] : []),
+        ...(olderUnresolved > 0 ? [{ text: `Failed emails not yet resolved, older than a day: ${olderUnresolved}`, href: "/system-status/links" }] : []),
+    ];
 }
 
 /**
@@ -345,7 +360,7 @@ export async function withoutDismissed<T extends DismissalKey>(items: T[]): Prom
 /**
  * Every stuck item across the receipt flow and membership that no person has dismissed, oldest first, and the
  * count lines (`notices`): the libraries' own, failed email sends (with `forPage`, every one not marked resolved;
- * otherwise those in `emailWindow`, the day before `now` unless given), the Shopify reader's, unpaid Shopify payouts, and agreement files failing the nightly check, plus the
+ * otherwise those in `emailWindow`, the day before `now` unless given, and those older still not marked resolved), the Shopify reader's, unpaid Shopify payouts, and agreement files failing the nightly check, plus the
  * page-only lines when `forPage` is set. A source whose read fails is named in `unread`.
  */
 export async function getProblems(
@@ -385,7 +400,7 @@ let cachedCount: { at: number; count: Promise<number> } | null = null;
 
 /**
  * The listed items stuck more than a day, alerts included once a day old, for the nav's System Status pill. Dismissed
- * items are already off the list; count lines are not items, so the live Shopify, QuickBooks and mailbox rows never count.
+ * items are already off the list; count lines are not items, so they never count.
  * Shared across viewers for `PROBLEMS_COUNT_TTL_MS`; a failed read is not kept.
  */
 export function countProblems(now = new Date()): Promise<number> {
@@ -432,6 +447,16 @@ async function quickBooksPostingLines(): Promise<string[]> {
     }
 }
 
+/** Checks the QuickBooks and receipt-mailbox sign-ins, each check recording its outcome on the list. Never throws. */
+async function checkSignIns(): Promise<void> {
+    try {
+        const [{ checkQuickBooksSignIn }, { getReceiptMailboxHealth }] = await Promise.all([import("@/lib/quickbooks/health"), import("@/lib/receipt/mailboxHealth")]);
+        await Promise.all([checkQuickBooksSignIn(), getReceiptMailboxHealth()]);
+    } catch (err) {
+        logger.error("[problems] could not check the QuickBooks and receipt mailbox sign-ins:", err);
+    }
+}
+
 /** A line of the calling run's own for the daily email; `board` sends the Board copy that night. */
 export type TonightLine = { text: string; board?: boolean };
 
@@ -441,12 +466,14 @@ export type TonightLine = { text: string; board?: boolean };
  * or alerted more than two weeks, or a job late that long. Ids, steps, dates and the alerts' count lines only. An unset list sends nothing. Never throws.
  * `tonight` is the calling run's own failures, which its run record does not hold yet; a `board` line copies the Board
  * that night. `runStartedAt` is when
- * the calling run started, where the failed-email count ends.
+ * the calling run started, where the failed-email count ends. The sign-ins are checked here first, and never when the list is
+ * read, so the nav's count calls no token refresher.
  *
  * ponytail: it sends on every nightly run, so a same-night rerun of the nightly job sends it twice.
  */
 export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[] = [], runStartedAt = now): Promise<void> {
     try {
+        await checkSignIns();
         const emailWindow = await sinceLastDigest(runStartedAt).catch((err: unknown) => {
             logger.error("[problems] could not read the previous nightly run; counting failed emails over the last day:", err);
             return lastDay(runStartedAt);

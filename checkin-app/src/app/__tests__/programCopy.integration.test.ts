@@ -16,6 +16,7 @@ import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { COPY_PRICE_REQUIRED } from '@/lib/programs/copy';
 import { SELF_GRANT_REFUSAL_MESSAGE } from '@/lib/membership/selfGrantGuard';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
@@ -39,7 +40,7 @@ describe('copying a program', () => {
     const householdIds: number[] = [];
 
     const adult = async (label: string, extra: { isBoardMember?: boolean; isDeclaredAdult?: boolean; dateOfBirth?: Date } = {}) => {
-        const p = await prisma.person.create({
+        const p = await fixtureClient.person.create({
             data: { email: `${label}-${TAG}@example.com`, name: label, isDeclaredAdult: true, ...extra, household: { create: { name: `${TAG} ${label}` } } },
         });
         householdIds.push(p.householdId);

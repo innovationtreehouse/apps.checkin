@@ -30,6 +30,7 @@ const mockDb: {
 
 jest.mock("@/lib/prisma", () => {
     const matches = (row: Rec, where: Rec): boolean => Object.entries(where).every(([k, cond]) => {
+        if (k === "AND") return Array.isArray(cond) && cond.every((clause: Rec) => matches(row, clause));
         if (k === "OR" || k === "person" || k === "programId_personId") return true;
         const v = row[k];
         if (cond === null) return v === null;
@@ -51,6 +52,7 @@ jest.mock("@/lib/prisma", () => {
     // `state` is the committed db, or a transaction's private copy; `commit` runs after an autocommit write.
     const client = (state: { pp: Rec; program: Rec }, commit: () => Promise<void>): Rec => ({
         programParticipant: {
+            findFirst: async () => ({ ...state.pp }),
             findUnique: async () => ({ ...state.pp, person: { id: state.pp.personId, householdId: null, name: "Kid", dateOfBirth: null, isDeclaredAdult: false }, program: { ...state.program } }),
             updateMany: async ({ where, data }: { where: Rec; data: Rec }) => {
                 if (!matches(state.pp, where)) return { count: 0 };
@@ -75,6 +77,7 @@ jest.mock("@/lib/prisma", () => {
         auditLog: { create: async () => ({}) },
         boardSettings: { findUnique: async () => null },
         $queryRaw: async () => [],
+        $queryRawUnsafe: async () => [],
     });
     const committed = () => mockDb;
     const root = client(new Proxy({} as { pp: Rec; program: Rec }, { get: (_t, k: "pp" | "program") => committed()[k] }), () => mockDb.onCommit(mockDb));

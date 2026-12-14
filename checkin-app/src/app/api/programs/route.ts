@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import type { Program } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
 import { ApiResponseError, handler } from "@/security/handler";
 import type { AuthenticatedUser } from "@/types/auth";
@@ -7,7 +8,7 @@ import { sendNotification } from "@/lib/notifications";
 import { createClaimantProduct, createShopifySingleVariantProgram, programProductHandle } from "@/lib/shopify/products";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { adjustProgramInventory } from "@/lib/shopify/stock";
-import { logBackendError, logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import { isMembershipFeeSettled } from "@/lib/orgMembership";
 import { dollarsToCentsOrNull } from "@checkin/money";
 import { apiError } from "@/lib/api-response";
@@ -155,12 +156,15 @@ function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], '
 
 const STALE_PRICE_KEYS_MESSAGE = 'This page is out of date. Reload it and enter the prices again.';
 
+const CREATED_BUT_UNFINISHED = "Program created, but finishing its setup failed. Run Sync to Shopify to link its store products.";
+
 // Creating a program names its lead, and only the Board assigns one. With
 // `copyFromProgramId` it copies that program's announce opt-in and volunteers too.
 export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => {
-    // Hoisted so the catch can name an orphaned Shopify product (created, but its ids not saved) for manual cleanup.
     let shopifyData: { shopifyProductId: string, shopifyVariantId: string } | null = null;
     let claimantData: { claimantShopifyProductId: string, claimantShopifyVariantId: string } | null = null;
+    // Set once the program row commits; from then on the create has succeeded.
+    let newProgram: Program | null = null;
 
     try {
         const body = await req.json();
@@ -301,12 +305,12 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
             const ackIds = await copyVolunteers(tx, created.id, copiedVolunteers, auth.user.id, body.acknowledgeCheck === true, today);
             return { created, ackIds };
         });
+        newProgram = createdProgram;
         await openPersonAgreementOnEngage(mentorId);
         for (const v of copiedVolunteers) await openPersonAgreementOnEngage(v.personId);
         for (const ackId of copyAckIds) await emailAfterAssignment([ackId], auth.user.id);
 
         // Stable handles, so a Sync to Shopify run after a failure here finds these products instead of minting twice.
-        let newProgram = createdProgram;
         if (basePriceCents && basePriceCents > 0) {
             shopifyData = await createShopifySingleVariantProgram(name, basePriceCents, maxPart, programProductHandle(createdProgram, "public"), !(await isProgramStoreClosed()));
             // Without it checkout falls back to the public variant; the board can mint it later via sync-shopify.
@@ -353,13 +357,11 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
 
         return NextResponse.json(responseObj);
     } catch (error: unknown) {
+        if (newProgram) {
+            await logBackendError(error, `POST /api/programs: program ${newProgram.id} created, a later step failed`);
+            return NextResponse.json({ success: true, program: newProgram, warning: CREATED_BUT_UNFINISHED });
+        }
         if (isProgramNameTaken(error)) return apiError(PROGRAM_NAME_TAKEN, 409);
-        if (shopifyData?.shopifyProductId) {
-            logger.error("[Shopify] Orphaned product after program DB write failed, manual cleanup needed:", shopifyData.shopifyProductId);
-        }
-        if (claimantData?.claimantShopifyProductId) {
-            logger.error("[Shopify] Orphaned claimant product after program DB write failed, manual cleanup needed:", claimantData.claimantShopifyProductId);
-        }
         if (error instanceof ServiceError) return apiError(error.message, error.status);
         await logBackendError(error, "POST /api/programs");
         return apiError("Failed to create program", 500);

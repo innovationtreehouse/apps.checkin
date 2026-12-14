@@ -307,7 +307,7 @@ async function commitQbProcessing(orgId: string, expenseId: string, resubmittedB
     await tx.expenseEvent.create({
       data: { orgId, expenseId },
     });
-    await tx.expense.update({ where: { id: expenseId }, data: { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null } });
+    await tx.expense.update({ where: { id: expenseId }, data: { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 } });
 
     await advanceWorkflowInTx(tx, {
       expenseId,
@@ -425,7 +425,7 @@ async function processExpenseForQb(orgId: string, expenseId: string, expense: Ex
         action: "qb_holds_created",
       });
     }
-    await db.expense.update({ where: { id: expenseId }, data: { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null } });
+    await db.expense.update({ where: { id: expenseId }, data: { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 } });
     return;
   }
 
@@ -526,7 +526,7 @@ export async function retryQbPost(orgId: string, expenseId: string, actor: Actor
     for (const r of resolved) {
       await tx.expenseLineItem.update({ where: { id: r.id }, data: { resolvedQbAccount: r.account } });
     }
-    await tx.expense.update({ where: { id: expenseId }, data: { qbMatchState: "POST_FAILED" } });
+    await tx.expense.update({ where: { id: expenseId }, data: { qbMatchState: "POST_FAILED", qbTransientFailures: 0 } });
     await writeAudit(tx, actor, { expenseId, action: "qb_post_retried" });
     return true;
   });

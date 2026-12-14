@@ -18,6 +18,7 @@
 import { GET } from '../route';
 import prisma from '@/lib/prisma';
 
+jest.mock('@/lib/emailOutbox', () => ({ retryDueEmails: jest.fn().mockResolvedValue(0) }));
 jest.mock('@/lib/trusted-adult/service', () => ({
     runExpirySweep: jest.fn(),
 }));

@@ -39,7 +39,13 @@ class FakeState:
     def displayed_intent(self, participant_id):
         return "IN"
 
+    def presence_mark(self, participant_id):
+        return None
+
     def note_presence(self, participant_id, checking_in, is_keyholder=None):
+        return
+
+    def undo_presence(self, mark, pending):
         return
 
     def seed_from_attendance(self, att_data, pending=()):

@@ -121,8 +121,13 @@ describe('intake pipeline transitions', () => {
     expect(isLegalTransition('ocr_failed', 'OCR_STARTED')).toBe(false);
   });
 
-  it('ocr_queued → OCR_FAILED → ocr_failed (reading switched off)', () => {
-    expect(transition('ocr_queued', 'OCR_FAILED')).toBe('ocr_failed');
+  it('a queued receipt waits while reading is switched off: it never fails unread', () => {
+    expect(isLegalTransition('ocr_queued', 'OCR_FAILED')).toBe(false);
+  });
+
+  it('auto_upload → OCR_DELAYED → ocr_queued (allowance used up)', () => {
+    expect(transition('auto_upload', 'OCR_DELAYED')).toBe('ocr_queued');
+    expect(isLegalTransition('ocr_queued', 'OCR_DELAYED')).toBe(false);
   });
 
   it('a queued receipt has no reading result to apply', () => {

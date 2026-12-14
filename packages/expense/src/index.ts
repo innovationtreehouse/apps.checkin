@@ -13,7 +13,7 @@ export * from "./financeQueue";
 export * from "./lib/flags";
 export * from "./lib/signoff";
 export { checkAndProcessExpense, recoverStrandedQbExpenses } from "./lib/expense-qb-processor";
-export { drainExpenseOutbox, postExpenseToQb, qbPostingOnAt } from "./lib/expense-qb-poster";
+export { drainExpenseOutbox, expenseWaitingToPost, postExpenseToQb, qbPostingOnAt } from "./lib/expense-qb-poster";
 export { checkQbDrift } from "./lib/expense-qb-drift";
 export { isLegalTransition, legalEventTypes, isTerminalState } from "./workflows/expense.invariants";
 

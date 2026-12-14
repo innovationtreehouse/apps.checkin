@@ -122,7 +122,7 @@ test("a receipt goes from upload to an approved line in finance review", async (
     await page.getByPlaceholder("Search the catalog by name, Part ID or category").fill(CATALOG_ITEM);
     await page.getByRole("radio", { name: new RegExp(CATALOG_ITEM) }).click();
     await resolveAndReopen(page, () => page.getByRole("button", { name: "Save", exact: true }).click());
-    await expect(page.getByText("Resolved", { exact: true })).toBeVisible();
+    await expect(page.locator(".mantine-Badge-root").getByText("Received", { exact: true })).toBeVisible();
     // The fixture line is 1 × $12.50 at the default conversion factor of 1.
     expect(await onHand(submitter.session, catalogGtin)).toBe(stockBefore + 1);
     await noProblems(watch, "Part mapping");
@@ -236,7 +236,7 @@ test("a line proposed as a new item resolves against it once the catalog approve
     await expect(lineRow(page, proposedLine).getByText("Recognized", { exact: true })).toBeVisible();
     await expect(lineRow(page, proposedLine)).toContainText(itemName);
     await resolveAndReopen(page, () => lineRow(page, otherLine).getByRole("button", { name: "Not inventory" }).click());
-    await expect(page.getByText("Resolved", { exact: true })).toBeVisible();
+    await expect(page.locator(".mantine-Badge-root").getByText("Received", { exact: true })).toBeVisible();
 
     const statuses = (await receivedLines(manager.session, receivedId)).map((l) => [l.recognitionStatus, l.assignedGtin13]);
     expect(statuses).toEqual(expect.arrayContaining([["recognized", newGtin], ["non_inventory", null]]));

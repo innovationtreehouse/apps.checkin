@@ -9,6 +9,7 @@ import { sendProblemsDigest } from '@/lib/problems';
 import { checkAgreementFiles } from '@/lib/membership/agreementFileCheck';
 import { processPostEventEmails } from '@/lib/postEventEmails';
 import { inRun, newRun } from '@/lib/finishRun';
+import { retryDueEmails } from '@/lib/emailOutbox';
 import {
     releaseExpiredReservations,
     remindOngoingWithoutNextRun,
@@ -25,7 +26,7 @@ jest.mock('@/lib/programs/reservationSweep', () => {
     const none = () => jest.fn().mockResolvedValue({ sent: 0, failed: 0 });
     return { sendReservationSummaries: none(), sendReservationReminders: none(), releaseExpiredReservations: none(), remindOngoingWithoutNextRun: none() };
 });
-jest.mock('@/lib/emailOutbox', () => ({ sweepEmailOutbox: jest.fn().mockResolvedValue({ unconfirmed: 0, sent: 0, failed: 0 }) }));
+jest.mock('@/lib/emailOutbox', () => ({ retryDueEmails: jest.fn().mockResolvedValue(0), sweepEmailOutbox: jest.fn().mockResolvedValue({ unconfirmed: 0, retried: 0, sent: 0, failed: 0 }) }));
 jest.mock('@/lib/attendance/nightlyClose', () => ({ duringNightlyRun: (run: () => unknown) => run() }));
 jest.mock('@/lib/attendance/close', () => ({ executePendingCloses: jest.fn(), logCloseDepartures: jest.fn() }));
 jest.mock('@/lib/attendanceTransitions', () => ({ processVisitCheckout: jest.fn() }));
@@ -104,6 +105,18 @@ describe('nightly cron failures', () => {
 
         expect(await res.json()).toMatchObject({ failed: 1, agreementFiles: null });
         expect(sendProblemsDigest).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends tonight's automatic email retries before the Problems email, so a failed retry is on it", async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        const order: string[] = [];
+        jest.mocked(retryDueEmails).mockImplementationOnce(async () => { order.push('retry'); return 0; });
+        jest.mocked(sendProblemsDigest).mockImplementationOnce(async () => { order.push('digest'); });
+
+        await GET(new Request('http://localhost/api/cron/nightly'));
+
+        expect(order).toEqual(['retry', 'digest']);
     });
 
     it('counts a failed post-event send', async () => {

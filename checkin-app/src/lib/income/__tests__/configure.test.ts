@@ -25,7 +25,7 @@ const getQuickBooks = jest.fn();
 const buildQuickBooks = jest.fn();
 jest.mock("@/lib/quickbooks/client", () => ({ getQuickBooks, buildQuickBooks }));
 const listQuickBooksAccounts = jest.fn();
-jest.mock("@/lib/finance/booksMap", () => ({ listQuickBooksAccounts: () => listQuickBooksAccounts() }));
+jest.mock("@/lib/finance/quickBooksLists", () => ({ listQuickBooksAccounts: () => listQuickBooksAccounts() }));
 const listQuickBooksClasses = jest.fn();
 jest.mock("@/lib/finance/budgetOwners", () => ({ listQuickBooksClasses: () => listQuickBooksClasses() }));
 const postToList = jest.fn().mockResolvedValue(undefined);

@@ -82,6 +82,13 @@ describe('who changes what', () => {
         expect(written().confirmationRemindersSetAt).toBeInstanceOf(Date);
     });
 
+    it('keeps a day sent tonight when the schedule changes the same day, and drops a day the schedule no longer names', async () => {
+        const sentToday = { ...run, confirmationDeadline: new Date('2099-09-24T00:00:00Z'), confirmationRemindersSent: [14, 30] } as Program;
+        tx.program.findUnique.mockResolvedValue(sentToday);
+        expect((await updateProgram(sentToday, { confirmationReminderDays: [14, 7] }, leader)).ok).toBe(true);
+        expect(written()).toMatchObject({ confirmationReminderDays: [14, 7], confirmationRemindersSent: [14] });
+    });
+
     it('refuses an empty schedule', async () => {
         expect(await updateProgram(run, { confirmationReminderDays: [] }, leader)).toMatchObject({ ok: false, refusal: 'invalid' });
     });
@@ -109,9 +116,15 @@ describe('moving the deadline', () => {
         expect(result.ok === false && result.message).toContain('3 unconfirmed places will be released tonight.');
     });
 
-    it('saves once confirmed, clearing the reminders sent', async () => {
+    it('saves once confirmed, recording the reminder days already past as sent', async () => {
         tx.programParticipant.count.mockResolvedValue(3);
         const result = await updateProgram(run, { confirmationDeadline: '2099-09-10', acknowledgeDeadlineWarnings: true }, board);
+        expect(result.ok).toBe(true);
+        expect(written()).toMatchObject({ confirmationRemindersSent: [14, 3] });
+    });
+
+    it('keeps a reminder day still ahead, or due today, unsent', async () => {
+        const result = await updateProgram(run, { confirmationDeadline: '2099-09-24', acknowledgeDeadlineWarnings: true }, board);
         expect(result.ok).toBe(true);
         expect(written()).toMatchObject({ confirmationRemindersSent: [] });
     });

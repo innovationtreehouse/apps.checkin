@@ -21,6 +21,7 @@ const QB_FIELDS = [
   { key: "qbMatchWindowDays", label: "QuickBooks match window: days either side of the receipt date", max: 30, lowerOnly: false },
   { key: "qbMaxCreatesPerRun", label: "QuickBooks entries created per run (at most 100)", max: 100, lowerOnly: true },
   { key: "qbMaxCreatesPerDay", label: "QuickBooks entries created per day", max: 1000, lowerOnly: true },
+  { key: "qbWaitWarningDays", label: "Warn when a record has waited this many days to post to QuickBooks", max: 366, lowerOnly: false },
 ] as const;
 type QbKey = (typeof QB_FIELDS)[number]["key"];
 

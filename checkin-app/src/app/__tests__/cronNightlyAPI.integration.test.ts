@@ -5,6 +5,7 @@ import { GET } from '@/app/api/cron/nightly/route';
 import prisma from '@/lib/prisma';
 import { sendEmail } from '@/lib/email';
 import { MAX_VISIT_MS } from '@/lib/visitTimes';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/email', () => ({
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -46,17 +47,17 @@ describe('Cron Nightly API Integration Tests', () => {
         await cleanup();
 
         // Setup Users
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: 'board-nightly@example.com', name: 'Board Member', isBoardMember: true, household: { create: { name: "Test HH" } } }
         });
         boardMemberId = board.id;
 
-        const isKeyholder = await prisma.person.create({
+        const isKeyholder = await fixtureClient.person.create({
             data: { email: 'keyholder-nightly@example.com', name: 'Forgetful Keyholder', isKeyholder: true, household: { create: { name: "Test HH" } } }
         });
         keyholderId = isKeyholder.id;
 
-        const normalUser = await prisma.person.create({
+        const normalUser = await fixtureClient.person.create({
             data: { email: 'user-nightly@example.com', name: 'Normal User', household: { create: { name: "Test HH" } } }
         });
         normalUserId = normalUser.id;
@@ -238,7 +239,7 @@ describe('Cron Nightly API Integration Tests', () => {
 
             // An extra plain participant (no program enrollment -> simple close path)
             // so we have two GOOD visits whose `departedAt` we can assert by id.
-            const extra = await prisma.person.create({
+            const extra = await fixtureClient.person.create({
                 data: { email: 'extra-nightly@example.com', name: 'Extra User', household: { create: { name: "Test HH" } } }
             });
 
@@ -341,12 +342,41 @@ describe('Cron Nightly API Integration Tests', () => {
             expect(message).not.toContain('Abandoned keyholders');
         });
 
+        // A deleted open visit is erased, not abandoned: the sweep must not depart it.
+        it('leaves a deleted open visit open and out of the notice', async () => {
+            await closeAllOpenVisits();
+            await prisma.auditLog.deleteMany();
+            mockBadVisitIds.clear();
+
+            const arrivedAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+            await prisma.visit.create({ data: { personId: normalUserId, arrivedAt } });
+            const deleted = await prisma.visit.create({
+                data: { personId: keyholderId, arrivedAt, deletedAt: new Date(), deletedById: boardMemberId }
+            });
+
+            const res = await GET(cronReq());
+            expect(res.status).toBe(200);
+            const data = await res.json();
+            expect(data.facilityClose.checkedOutCount).toBe(1);
+            expect(data.facilityClose.abandonedKeyholders).toBe(0);
+
+            const after = await prisma.visit.findUnique({ where: { id: deleted.id } });
+            expect(after?.departedAt).toBeNull();
+            expect(after?.departedVia).toBeNull();
+
+            const notes = await prisma.auditLog.findMany({ where: { tableName: 'SYSTEM_NOTIFY' } });
+            expect(notes).toHaveLength(1);
+            const message = (notes[0].newData as { message: string }).message;
+            expect(message).toContain('Normal User');
+            expect(message).not.toContain('Forgetful Keyholder');
+        });
+
         it('names only keyholders whose visit the sweep closed or could not close, and counts only real checkouts', async () => {
             await closeAllOpenVisits();
             await prisma.auditLog.deleteMany();
             mockBadVisitIds.clear();
 
-            const otherKeyholder = await prisma.person.create({
+            const otherKeyholder = await fixtureClient.person.create({
                 data: { email: 'keyholder2-nightly@example.com', name: 'Departed Keyholder', isKeyholder: true, household: { create: { name: "Test HH" } } }
             });
             const arrivedAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
@@ -393,7 +423,7 @@ describe('Cron Nightly API Integration Tests', () => {
             mockBadVisitIds.clear();
 
             const dob = new Date(Date.UTC(1990, 3, 17));
-            const agedOut = await prisma.person.create({
+            const agedOut = await fixtureClient.person.create({
                 data: {
                     email: 'agedout-kept-nightly@example.com',
                     name: 'Aged Out Kept',
@@ -436,7 +466,7 @@ describe('Cron Nightly API Integration Tests', () => {
 
             const dob = new Date(Date.UTC(1990, 3, 17));
             const agedOut = await Promise.all(['agedout-nightly@example.com', 'agedout2-nightly@example.com'].map((email) =>
-                prisma.person.create({
+                fixtureClient.person.create({
                     data: { email, name: 'Aged Out', dateOfBirth: dob, household: { create: { name: 'Test HH' } } }
                 })
             ));

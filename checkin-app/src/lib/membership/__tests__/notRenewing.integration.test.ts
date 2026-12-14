@@ -18,7 +18,7 @@ let restoreSettings: () => Promise<void> = async () => {};
 
 async function renewingFamily() {
     const household = await prisma.household.create({ data: { name: `${TAG} household` } });
-    const lead = await prisma.person.create({
+    const lead = await fixtureClient.person.create({
         data: { name: 'Lead', email: `lead-${TAG}-${household.id}@example.com`, householdId: household.id, isHouseholdLead: true, dateOfBirth: new Date('1980-01-01T00:00:00Z') },
     });
     const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'ACTIVE' } });

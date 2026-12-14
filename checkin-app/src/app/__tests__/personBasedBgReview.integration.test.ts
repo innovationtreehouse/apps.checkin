@@ -38,7 +38,7 @@ let revA: number, revB: number, revC: number, board: number;
 
 async function staff(label: string, role: 'isBackgroundCheckReviewer' | 'isBoardMember') {
     const household = await prisma.household.create({ data: { name: `${TAG} ${label} HH` } });
-    const p = await prisma.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, [role]: true } });
+    const p = await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, [role]: true } });
     return p.id;
 }
 
@@ -46,9 +46,9 @@ async function staff(label: string, role: 'isBackgroundCheckReviewer' | 'isBoard
 async function family(status: OrgMembershipProcessStatus = 'PENDING_EXTERNAL_ACTION', opts: { consent?: boolean; signed?: boolean; paid?: boolean; kind?: 'INITIAL' | 'RENEWAL'; leadCheck?: Date | null; membership?: 'NONE' | 'ACTIVE' } = {}) {
     const n = seq++;
     const household = await prisma.household.create({ data: { name: `${TAG} family ${n}` } });
-    const lead = await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: opts.leadCheck ?? null } });
-    const lead2 = await prisma.person.create({ data: { name: `Lead2 ${n}`, email: `lead2-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true } });
-    const adult = await prisma.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
+    const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: opts.leadCheck ?? null } });
+    const lead2 = await fixtureClient.person.create({ data: { name: `Lead2 ${n}`, email: `lead2-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true } });
+    const adult = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
     const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: opts.membership ?? 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
         data: {
@@ -485,7 +485,7 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
     it('refuses to reopen once the person has cleared since the close', async () => {
         const { f, own } = await blockedFamily();
         await close(own);
-        await prisma.person.update({ where: { id: f.adultId }, data: { lastBackgroundCheck: new Date() } });
+        await fixtureClient.person.update({ where: { id: f.adultId }, data: { lastBackgroundCheck: new Date() } });
         await expect(reopen(own)).rejects.toMatchObject({ code: 'wrong_phase' });
     });
 
@@ -506,7 +506,7 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
         await attest(revA, other, { result: 'REJECT', note: 'concerning', subjectPersonIds: [g.leadId] });
         await boardResetReview(other, board, { reason: 'not this lead', wrongPerson: true });
         await close(other);
-        await prisma.person.update({ where: { id: g.lead2Id }, data: { lastBackgroundCheck: new Date() } });
+        await fixtureClient.person.update({ where: { id: g.lead2Id }, data: { lastBackgroundCheck: new Date() } });
         await expect(reopen(other)).rejects.toMatchObject({ code: 'wrong_phase' });
         expect((await row(other)).status).toBe('ARCHIVED');
     });
@@ -552,7 +552,7 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
     it('release: a close lifts the block itself, and a reopen after a release leaves the released application where it is', async () => {
         const { f, own } = await blockedFamily();
         const elsewhere = await prisma.household.create({ data: { name: `${TAG} moved-to ${seq++}` } });
-        await prisma.person.update({ where: { id: f.adultId }, data: { householdId: elsewhere.id } });
+        await fixtureClient.person.update({ where: { id: f.adultId }, data: { householdId: elsewhere.id } });
         await releaseDepartedRejection(f.appId, board, 'moved out');
         const released = (await row(f.appId)).status;
         expect(released).not.toBe('BLOCKED');
@@ -656,7 +656,7 @@ describe('an outcome settles both households', () => {
         const reviewId = await unnamedReview(f);
         await attest(revA, reviewId, { result: 'APPROVE', subjectPersonIds: [f.leadId] });
         const g = await family('PENDING_PAYMENT', { consent: true });
-        await prisma.person.update({ where: { id: f.leadId }, data: { householdId: g.householdId } });
+        await fixtureClient.person.update({ where: { id: f.leadId }, data: { householdId: g.householdId } });
 
         await expect(attest(revB, reviewId, { result: 'REJECT', note: 'concerning' })).resolves.toMatchObject({ status: 'BLOCKED' });
         expect((await row(g.appId)).status).toBe('BLOCKED');
@@ -689,7 +689,7 @@ describe('the Board hears of each rejection once', () => {
 
     it('emails the Board when a person in a household with no membership is rejected', async () => {
         const household = await prisma.household.create({ data: { name: `${TAG} no membership ${seq++}` } });
-        const person = await prisma.person.create({ data: { name: `Loner ${seq}`, email: `loner-${seq}-${TAG}@example.com`, householdId: household.id } });
+        const person = await fixtureClient.person.create({ data: { name: `Loner ${seq}`, email: `loner-${seq}-${TAG}@example.com`, householdId: household.id } });
         const reviewId = await ownReview(person.id);
         await attest(revA, reviewId, { result: 'REJECT' });
         expect(notifyBoardCheckRejected).toHaveBeenCalledWith(expect.anything(), reviewId);

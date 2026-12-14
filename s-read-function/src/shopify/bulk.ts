@@ -64,6 +64,7 @@ export { reassembleOrders, parseBulkJsonl } from "@checkin/s-ingest-core";
 export interface BulkOperation {
   id: string;
   status: string; // CREATED | RUNNING | COMPLETED | FAILED | CANCELED | ...
+  createdAt?: string | null;
   errorCode?: string | null;
   objectCount?: string | null;
   url?: string | null;

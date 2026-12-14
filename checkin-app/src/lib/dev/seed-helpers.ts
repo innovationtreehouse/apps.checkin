@@ -5,11 +5,13 @@ import { systemActor } from "@/lib/auditActor";
 import { programNameFields } from "@/lib/programs/nameKey";
 import { createKva, currentKvaVersion, findOpenKva, hasSignedCurrentKva } from "@/lib/membership/keyVolunteerProcess";
 import { mintPersonId } from "@/lib/person/mintId";
-import { withTx, type DbClient } from "@/lib/db-client";
+import type { DbClient } from "@/lib/db-client";
 import { nextBoundary, programYearsTouched } from "@/lib/programYear";
 import { APP_TIMEZONE, calendarDayIn } from "@/lib/time";
 import { normalizePhone } from "@/lib/phone";
+import { DEV_SEED_PROGRAMS, DEV_SEED_YEAR_BOUNDARY } from "@/lib/dev/linkNames";
 import { householdHasValidContact } from "@/lib/emergencyContacts/valid";
+import { toolNameFields } from "@/lib/shop/toolName";
 
 /**
  * Dev seed + macro helpers (docs/ops/dev-instance.md, "Macros") — the ONE source of truth for creating
@@ -217,11 +219,12 @@ export async function seedBaseline(prisma: Db): Promise<void> {
 
     const certifiedAdult = await prisma.person.upsert({
         where: { email: "certified.adult@example.com" },
-        update: { name: "Certified Adult", phone: "555-555-0007" },
+        update: { name: "Certified Adult", phone: "555-555-0007", dateOfBirth: yearsAgo(40) },
         create: {
             email: "certified.adult@example.com",
             name: "Certified Adult",
             phone: "555-555-0007",
+            dateOfBirth: yearsAgo(40),
             household: { create: { name: "Certified Adult Household" } },
         },
     });
@@ -366,7 +369,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
 
     // 4. Tools & certifications
     const tool = async (name: string, safetyGuide: string) =>
-        (await prisma.tool.findFirst({ where: { name } })) ?? prisma.tool.create({ data: { name, safetyGuide } });
+        (await prisma.tool.findFirst({ where: { name } })) ?? prisma.tool.create({ data: { ...toolNameFields(name), safetyGuide } });
     const tableSaw = await tool("Table Saw", "https://example.com/table-saw-safety");
     const drillPress = await tool("Drill Press", "https://example.com/drill-press-safety");
     await prisma.toolStatus.upsert({
@@ -389,7 +392,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
     await prisma.boardSettings.updateMany({
         where: { id: 1, orgMembershipYearBoundary: null },
-        data: { orgMembershipYearBoundary: new Date(Date.UTC(2000, 8, 1)) },
+        data: { orgMembershipYearBoundary: DEV_SEED_YEAR_BOUNDARY },
     });
 
     // Placeholder group and contact addresses for local and dev, each unless one is set.
@@ -406,13 +409,14 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     }
 
     // 6. Sample programs: Woodworking 101, which the flow tests use, then one per sale state.
-    const program = await prisma.program.findFirst({ where: { name: "Woodworking 101" } });
+    const woodworking: SeedProgram["name"] = "Woodworking 101";
+    const program = await prisma.program.findFirst({ where: { name: woodworking } });
     if (!program) {
         const startAt = new Date();
         const endAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
         await prisma.program.create({
             data: {
-                ...programNameFields("Woodworking 101"),
+                ...programNameFields(woodworking),
                 leadMentorId: isBoardMember.id,
                 startAt,
                 endAt,
@@ -467,8 +471,8 @@ async function seedToday(prisma: Db): Promise<Date> {
     return calendarDayIn(new Date(), settings?.timezone ?? APP_TIMEZONE);
 }
 
-type SeedProgram = {
-    name: string;
+export type SeedProgram = {
+    name: (typeof DEV_SEED_PROGRAMS)[number];
     startAt: Date;
     endAt: Date;
     offSaleAt?: Date;
@@ -491,7 +495,7 @@ export function nextYearProgramOffset(boundary: Date, today: Date): number {
     return (nextYearStart.getTime() - today.getTime()) / DAY_MS + 14;
 }
 
-// One program per sale state, dated from the day the seed runs. Phase is set by
+// One program per sale state, each named for a program Class, dated from the day the seed runs. Phase is set by
 // hand in the app; enrollment and saleEndedAt are what the sale sweep leaves.
 async function seedProgramSpread(prisma: Db): Promise<void> {
     const settings = await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } });
@@ -500,16 +504,16 @@ async function seedProgramSpread(prisma: Db): Promise<void> {
     const nextYearOffset = nextYearProgramOffset(settings.orgMembershipYearBoundary!, today);
 
     const specs: SeedProgram[] = [
-        { name: "Seed: finished", startAt: day(-60), endAt: day(-30), phase: "FINISHED", enrollmentStatus: "CLOSED", saleEnded: true, enroll: true, events: [-45] },
-        { name: "Seed: running now", startAt: day(-14), endAt: day(30), phase: "RUNNING", enrollmentStatus: "CLOSED", saleEnded: true, enroll: true, events: [-7, 7] },
-        { name: "Seed: upcoming", startAt: day(21), endAt: day(60), phase: "UPCOMING", enrollmentStatus: "OPEN", events: [21] },
-        { name: "Seed: near off sale", startAt: day(28), endAt: day(70), offSaleAt: day(2), phase: "UPCOMING", enrollmentStatus: "OPEN", events: [28] },
-        { name: "Seed: off sale", startAt: day(14), endAt: day(50), offSaleAt: day(-3), phase: "UPCOMING", enrollmentStatus: "CLOSED", saleEnded: true, events: [14] },
-        { name: "Seed: not on sale", startAt: day(35), endAt: day(75), phase: "UPCOMING", enrollmentStatus: "CLOSED", events: [35] },
-        { name: "Seed: full", startAt: day(21), endAt: day(60), phase: "UPCOMING", enrollmentStatus: "OPEN", maxParticipants: 2, enroll: true, events: [21] },
-        { name: "Seed: next membership year", startAt: day(nextYearOffset), endAt: day(nextYearOffset + 42), phase: "UPCOMING", enrollmentStatus: "OPEN", events: [nextYearOffset] },
-        { name: "Seed: members only", startAt: day(21), endAt: day(60), phase: "UPCOMING", enrollmentStatus: "OPEN", orgMemberOnly: true, events: [21] },
-        { name: "Seed: ages 12-17", startAt: day(21), endAt: day(60), phase: "UPCOMING", enrollmentStatus: "OPEN", minAge: 12, maxAge: 17, events: [21] },
+        { name: "Science Fair", startAt: day(-60), endAt: day(-30), phase: "FINISHED", enrollmentStatus: "CLOSED", saleEnded: true, enroll: true, events: [-45] },
+        { name: "FRC Team", startAt: day(-14), endAt: day(30), phase: "RUNNING", enrollmentStatus: "CLOSED", saleEnded: true, enroll: true, events: [-7, 7] },
+        { name: "Arduino Workshop", startAt: day(21), endAt: day(60), phase: "UPCOMING", enrollmentStatus: "OPEN", events: [21] },
+        { name: "Laser Cutter", startAt: day(28), endAt: day(70), offSaleAt: day(2), phase: "UPCOMING", enrollmentStatus: "OPEN", events: [28] },
+        { name: "Rollin Halloween", startAt: day(14), endAt: day(50), offSaleAt: day(-3), phase: "UPCOMING", enrollmentStatus: "CLOSED", saleEnded: true, events: [14] },
+        { name: "Robolympics", startAt: day(35), endAt: day(75), phase: "UPCOMING", enrollmentStatus: "CLOSED", events: [35] },
+        { name: "3D Printer Camp", startAt: day(21), endAt: day(60), phase: "UPCOMING", enrollmentStatus: "OPEN", maxParticipants: 2, enroll: true, events: [21] },
+        { name: "Summer Camp", startAt: day(nextYearOffset), endAt: day(nextYearOffset + 42), phase: "UPCOMING", enrollmentStatus: "OPEN", events: [nextYearOffset] },
+        { name: "AI CoP", startAt: day(21), endAt: day(60), phase: "UPCOMING", enrollmentStatus: "OPEN", orgMemberOnly: true, events: [21] },
+        { name: "FLL", startAt: day(21), endAt: day(60), phase: "UPCOMING", enrollmentStatus: "OPEN", minAge: 12, maxAge: 17, events: [21] },
     ];
 
     const { leadId, youthIds } = await seedProgramPeople(prisma);
@@ -618,7 +622,7 @@ export async function createFamily(prisma: Db): Promise<string> {
     // The + Family macro is click-repeatable, so it is the unbounded seed site —
     // it mints like production. (The fixed persona upserts below stay on the
     // sequence; see personIdMintGuard.test.ts.)
-    const lead = await withTx(prisma, async (tx) =>
+    const lead = await prisma.$transaction(async (tx) =>
         tx.person.create({
             data: {
                 id: await mintPersonId(tx),
@@ -631,7 +635,7 @@ export async function createFamily(prisma: Db): Promise<string> {
         }),
     );
     await addHouseholdLead(prisma, household.id, lead.id);
-    await withTx(prisma, async (tx) =>
+    await prisma.$transaction(async (tx) =>
         tx.person.create({
             data: {
                 id: await mintPersonId(tx),
@@ -642,7 +646,7 @@ export async function createFamily(prisma: Db): Promise<string> {
             },
         }),
     );
-    await withTx(prisma, async (tx) =>
+    await prisma.$transaction(async (tx) =>
         tx.person.create({
             data: { id: await mintPersonId(tx), name: `Kid ${tag}`, dateOfBirth: yearsAgo(9), householdId: household.id },
         }),

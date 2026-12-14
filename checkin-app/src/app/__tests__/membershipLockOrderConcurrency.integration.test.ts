@@ -82,7 +82,7 @@ const holdPerson = (personId: number) => (holder: Holder) => holder.query('SELEC
 
 async function staff(label: string, flags: { isBoardMember?: boolean; isSysadmin?: boolean; isBackgroundCheckReviewer?: boolean }) {
     const household = await prisma.household.create({ data: { name: `${TAG} ${label} HH` } });
-    return (await prisma.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, ...flags } })).id;
+    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, ...flags } })).id;
 }
 
 /** A family (a lead and an adult, with a membership), a second household, and an open check review of the adult. */
@@ -91,8 +91,9 @@ async function fixture() {
     const home = await prisma.household.create({ data: { name: `${TAG} home ${n}` } });
     const away = await prisma.household.create({ data: { name: `${TAG} away ${n}` } });
     await fixtureClient.orgMembership.createMany({ data: [{ householdId: home.id, status: 'NONE' }, { householdId: away.id, status: 'NONE' }] });
-    await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: home.id, isHouseholdLead: true, isDeclaredAdult: true } });
-    const subject = await prisma.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: home.id, isDeclaredAdult: true } });
+    await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: home.id, isHouseholdLead: true, isDeclaredAdult: true } });
+    await fixtureClient.person.create({ data: { name: `Away lead ${n}`, email: `away-lead-${n}-${TAG}@example.com`, householdId: away.id, isHouseholdLead: true, isDeclaredAdult: true } });
+    const subject = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: home.id, isDeclaredAdult: true } });
     const lead = await prisma.person.findFirstOrThrow({ where: { householdId: home.id, isHouseholdLead: true } });
     const review = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: subject.id, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } });
     return { homeId: home.id, awayId: away.id, leadId: lead.id, subjectId: subject.id, reviewId: review.id };

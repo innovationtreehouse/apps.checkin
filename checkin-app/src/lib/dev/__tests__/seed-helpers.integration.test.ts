@@ -30,6 +30,8 @@ async function truncateAll() {
     if (tables) await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${tables} RESTART IDENTITY CASCADE;`);
 }
 
+const SPREAD = ["Science Fair", "FRC Team", "Arduino Workshop", "Laser Cutter", "Rollin Halloween", "Robolympics", "3D Printer Camp", "Summer Camp", "AI CoP", "FLL"];
+
 describe("dev seed-helpers (integration)", () => {
     beforeAll(async () => {
         await truncateAll();
@@ -88,16 +90,16 @@ describe("dev seed-helpers (integration)", () => {
         });
 
         it.each([
-            ["Seed: finished", "FINISHED"],
-            ["Seed: running now", "SALE_ENDED"],
-            ["Seed: upcoming", "ON_SALE"],
-            ["Seed: near off sale", "ON_SALE"],
-            ["Seed: off sale", "SALE_ENDED"],
-            ["Seed: not on sale", "NOT_ON_SALE"],
-            ["Seed: full", "ON_SALE"],
-            ["Seed: next membership year", "ON_SALE"],
-            ["Seed: members only", "ON_SALE"],
-            ["Seed: ages 12-17", "ON_SALE"],
+            ["Science Fair", "FINISHED"],
+            ["FRC Team", "SALE_ENDED"],
+            ["Arduino Workshop", "ON_SALE"],
+            ["Laser Cutter", "ON_SALE"],
+            ["Rollin Halloween", "SALE_ENDED"],
+            ["Robolympics", "NOT_ON_SALE"],
+            ["3D Printer Camp", "ON_SALE"],
+            ["Summer Camp", "ON_SALE"],
+            ["AI CoP", "ON_SALE"],
+            ["FLL", "ON_SALE"],
         ])("%s is in sale state %s with a lead and an event", async (name, state) => {
             const program = await byName(name);
             expect(classify(program, today)).toBe(state);
@@ -106,30 +108,30 @@ describe("dev seed-helpers (integration)", () => {
         });
 
         it("dates sit where each name says, relative to today", async () => {
-            const finished = await byName("Seed: finished");
+            const finished = await byName("Science Fair");
             expect(finished.endAt.getTime()).toBeLessThan(today.getTime());
 
-            const running = await byName("Seed: running now");
+            const running = await byName("FRC Team");
             expect(running.phase).toBe("RUNNING");
             expect(running.startAt.getTime()).toBeLessThan(today.getTime());
             expect(running.endAt.getTime()).toBeGreaterThan(today.getTime());
 
-            const upcoming = await byName("Seed: upcoming");
+            const upcoming = await byName("Arduino Workshop");
             expect(upcoming.phase).toBe("UPCOMING");
             expect(upcoming.startAt.getTime()).toBeGreaterThan(today.getTime());
 
-            const nearOffSale = await byName("Seed: near off sale");
+            const nearOffSale = await byName("Laser Cutter");
             const offSaleIn = effectiveOffSaleAt(nearOffSale).getTime() - today.getTime();
             expect(offSaleIn).toBeGreaterThan(0);
             expect(offSaleIn).toBeLessThanOrEqual(2 * DAY);
 
-            const offSale = await byName("Seed: off sale");
+            const offSale = await byName("Rollin Halloween");
             expect(offSale.phase).toBe("UPCOMING");
             expect(offSale.startAt.getTime()).toBeGreaterThan(today.getTime());
         });
 
         it("the full program is at capacity, so enrollment reads as full", async () => {
-            const full = await byName("Seed: full");
+            const full = await byName("3D Printer Camp");
             const active = full.participants.filter((p) => p.status === "ACTIVE").length;
             expect(active).toBe(full.maxParticipants);
             expect(enrollmentClosedBy(full, active, today)).toBe("FULL");
@@ -138,19 +140,19 @@ describe("dev seed-helpers (integration)", () => {
         it("the next-year program runs in the membership year after this one", async () => {
             const settings = await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } });
             const boundary = settings.orgMembershipYearBoundary!;
-            const program = await byName("Seed: next membership year");
+            const program = await byName("Summer Camp");
             expect(program.appliesToYear).toBe(membershipYearOf(boundary, today) + 1);
             expect(program.startAt.getTime()).toBeGreaterThanOrEqual(nextBoundary(boundary, today).getTime());
         });
 
         it("members-only and age-range programs carry their limits", async () => {
-            expect((await byName("Seed: members only")).orgMemberOnly).toBe(true);
-            const ages = await byName("Seed: ages 12-17");
+            expect((await byName("AI CoP")).orgMemberOnly).toBe(true);
+            const ages = await byName("FLL");
             expect([ages.minAge, ages.maxAge]).toEqual([12, 17]);
         });
 
         it("finished and running programs have participants and attended events", async () => {
-            for (const name of ["Seed: finished", "Seed: running now"]) {
+            for (const name of ["Science Fair", "FRC Team"]) {
                 const program = await byName(name);
                 expect(program.participants.length).toBeGreaterThan(0);
                 const visits = program.events.flatMap((e) => e.visits);
@@ -163,7 +165,7 @@ describe("dev seed-helpers (integration)", () => {
             await seedBaseline(fixtureClient);
             const seeded = await prisma.program.groupBy({
                 by: ["name"],
-                where: { OR: [{ name: { startsWith: "Seed: " } }, { name: "Woodworking 101" }] },
+                where: { name: { in: [...SPREAD, "Woodworking 101"] } },
                 _count: true,
             });
             expect(seeded).toHaveLength(11);
@@ -171,14 +173,14 @@ describe("dev seed-helpers (integration)", () => {
         });
 
         it("a program whose event fails to write is rolled back, so the next seed builds it whole", async () => {
-            const name = "Seed: upcoming";
+            const name = "Arduino Workshop";
             const { id } = await prisma.program.findFirstOrThrow({ where: { name } });
             await prisma.event.deleteMany({ where: { programId: id } });
             await prisma.program.delete({ where: { id } });
             const dropFixture = () => prisma.$executeRawUnsafe(`ALTER TABLE "Event" DROP CONSTRAINT IF EXISTS seed_spread_fail`);
             try {
                 await dropFixture();
-                await prisma.$executeRawUnsafe(`ALTER TABLE "Event" ADD CONSTRAINT seed_spread_fail CHECK (name <> 'Seed: upcoming session')`);
+                await prisma.$executeRawUnsafe(`ALTER TABLE "Event" ADD CONSTRAINT seed_spread_fail CHECK (name <> 'Arduino Workshop session')`);
                 await expect(seedBaseline(fixtureClient)).rejects.toThrow();
             } finally {
                 await dropFixture();

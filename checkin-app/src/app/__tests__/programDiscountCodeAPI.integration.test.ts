@@ -96,7 +96,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         // through the upcoming boundary.
         const unsettled = await fixtureClient.person.create({
             data: {
-                email: `unsettled-${TAG}@example.com`, name: 'Unsettled Member', isHouseholdLead: true,
+                email: `unsettled-${TAG}@example.com`, name: 'Unsettled Member', isHouseholdLead: true, isDeclaredAdult: true,
                 household: { create: { name: `Unsettled HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } },
             },
             select: { id: true, householdId: true },
@@ -108,7 +108,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         // inside the current renewal window — valid one boundary further.
         const settled = await fixtureClient.person.create({
             data: {
-                email: `settled-${TAG}@example.com`, name: 'Settled Member', isHouseholdLead: true,
+                email: `settled-${TAG}@example.com`, name: 'Settled Member', isHouseholdLead: true, isDeclaredAdult: true,
                 household: { create: { name: `Settled HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } },
             },
             select: { id: true, householdId: true },
@@ -121,7 +121,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         });
 
         // A youth in the settled household — not its lead.
-        const youth = await prisma.person.create({
+        const youth = await fixtureClient.person.create({
             data: {
                 email: `youth-${TAG}@example.com`, name: 'Youth Member', householdId: settledHouseholdId,
                 dateOfBirth: new Date(Date.now() - 12 * 365 * DAY_MS),
@@ -130,8 +130,8 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         });
         youthPersonId = youth.id;
 
-        const nonMember = await prisma.person.create({
-            data: { email: `nonmember-${TAG}@example.com`, name: 'Non Member', isHouseholdLead: true, household: { create: { name: `Non Member HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } } },
+        const nonMember = await fixtureClient.person.create({
+            data: { email: `nonmember-${TAG}@example.com`, name: 'Non Member', isHouseholdLead: true, isDeclaredAdult: true, household: { create: { name: `Non Member HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } } },
             select: { id: true },
         });
         nonMemberPersonId = nonMember.id;

@@ -12,6 +12,7 @@ import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/se
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { EMAIL_IN_USE_REFUSAL, isBadEmailChange, isEmailInUseError } from "@/lib/household/emailInUse";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
+import { readdressUnsentEmails } from "@/lib/emailOutbox";
 import { personActor } from "@/lib/auditActor";
 import { isYouth } from "@/lib/time";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
@@ -138,6 +139,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
                     household: true
                 }
             });
+            if (emailChanged) await readdressUnsentEmails(tx, prior.email, updated.email);
             await tx.auditLog.create({
                 data: {
                     actorId: auth.user.id,

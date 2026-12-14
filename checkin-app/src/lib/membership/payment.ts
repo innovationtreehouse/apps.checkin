@@ -11,6 +11,7 @@ import { systemActor, personOrSystemActor } from "@/lib/auditActor";
 import { asHouseholdProcess, fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { variantSaleState, type VariantSaleState } from "@/lib/shopify/products";
 import { HOUSEHOLD, raiseDeniedHouseholdActivity, stampMemberSinceOnJoin, type HouseholdStatus } from "@/lib/membership/householdStatus";
+import { HOUSEHOLD_CHANGED } from "@/lib/membership/grantRefusals";
 import { apply } from "@/lib/lifecycle/machine";
 import { isOrderReversed } from "@/lib/finance/reconcile/exceptions";
 import { recordUnreportedReversal } from "@/lib/finance/reconcile/liveOrder";
@@ -185,9 +186,10 @@ export async function ensurePaymentLinkForUser(userId: number) {
  * under the row lock and certified in place of `appliesToYear`. It also goes with
  * `acknowledgeYearMismatch`: a Board-named year that differs from the application's
  * own year is refused unless that is true. A payment-plan approval is never refused
- * for a mismatch.
+ * for a mismatch. `expectedHouseholdStatus` refuses a manual certify once the
+ * household, read under the row lock, has left that status.
  */
-type SettleOpts = { via: "payment" | "manual"; actorId?: number; shopifyOrderId?: string; hasMembershipItem?: boolean; reason?: string; appliesToYear?: number | null; grantedYear?: number; requireRequested?: boolean; acknowledgeYearMismatch?: boolean; boundary?: Date | null };
+type SettleOpts = { via: "payment" | "manual"; actorId?: number; shopifyOrderId?: string; hasMembershipItem?: boolean; reason?: string; appliesToYear?: number | null; grantedYear?: number; requireRequested?: boolean; acknowledgeYearMismatch?: boolean; boundary?: Date | null; expectedHouseholdStatus?: HouseholdStatus };
 
 /**
  * What a payment did. `noop` is a redelivery of the order already recorded;
@@ -279,6 +281,9 @@ async function settle(
             }
             if (membership.status === "DENIED") {
                 throw new PaymentError("wrong_phase", "This household is denied. Restore it before recording a payment.");
+            }
+            if (opts.expectedHouseholdStatus && membership.status !== opts.expectedHouseholdStatus) {
+                throw new PaymentError("wrong_phase", HOUSEHOLD_CHANGED);
             }
         }
 
@@ -445,7 +450,7 @@ export function yearMismatchRefusal(appliedFor: number, paidFor: number): string
 }
 
 type CertifyOpts =
-    | { year: number; reason?: string; acknowledgeYearMismatch?: boolean; grant?: boolean; requireRequested?: never }
+    | { year: number; reason?: string; acknowledgeYearMismatch?: boolean; grant?: boolean; expectedHouseholdStatus?: HouseholdStatus; requireRequested?: never }
     | { requireRequested: true; reason?: string };
 
 /**
@@ -492,6 +497,7 @@ export async function certifyPaymentPlan(processId: number, actorId: number, opt
         appliesToYear: opts.year,
         grantedYear: opts.grant ? opts.year : undefined,
         acknowledgeYearMismatch: opts.acknowledgeYearMismatch,
+        expectedHouseholdStatus: opts.expectedHouseholdStatus,
         boundary,
     });
 }

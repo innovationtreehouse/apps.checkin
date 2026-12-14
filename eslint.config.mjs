@@ -37,13 +37,13 @@ const nodeEnvRules = [
 
 // The lifecycle modules are imported by client components, so a Prisma VALUE
 // reaching them drags the generated client into a page bundle. Types are erased
-// at build, so `import type` stays legal. The regex covers the `@/` alias and any
-// relative path to the same directory.
+// at build, so `import type` stays legal. The regex covers the `@/` alias, any
+// relative path to the same directory, and `@prisma/client` for the shared package.
 const noPrismaValueImport = [
   {
-    regex: "(^@/|/)generated/prisma(/|$)",
+    regex: "(^@/|/)generated/prisma(/|$)|^@prisma/client(/|$)",
     message:
-      "Client-safe module: use `import type` for @/generated/prisma — a value import pulls the Prisma client into the page bundle.",
+      "Client-safe module: use `import type` for Prisma — a value import pulls the Prisma client into the page bundle.",
     allowTypeImports: true,
   },
 ];
@@ -190,6 +190,7 @@ const eslintConfig = defineConfig([
     ignores: [
       "**/__tests__/**",
       "**/*.test.{ts,tsx}",
+      "checkin-app/tests/**",
       "checkin-app/src/lib/dev/**",
       "checkin-app/prisma/seed.ts",
     ],
@@ -204,6 +205,7 @@ const eslintConfig = defineConfig([
     // replaces a same-named rule, so this block re-spreads the fixture-client pattern.
     files: [
       "**/src/lib/lifecycle/**/*.ts",
+      "**/packages/lifecycle/src/**/*.ts",
       "**/src/lib/membership/lifecycle.ts",
       "**/src/lib/programs/enrollmentState.ts",
     ],

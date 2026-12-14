@@ -21,10 +21,13 @@ import {
     clearanceEmails,
     notifyClearanceOutcome,
     ReviewError,
+    SelfGrantRefusedError,
+    reviewTransaction,
     type ClearanceOutcome,
     type PaymentOpenNotice,
 } from "@/lib/membership/review";
-import { refuseSelfGrant, type GrantSubject } from "@/lib/membership/selfGrantGuard";
+import { findSelfGrantRefusal, refuseSelfGrant, type GrantSubject } from "@/lib/membership/selfGrantGuard";
+import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 
 /**
  * Moves a household's open application to match its people's check standing:
@@ -366,16 +369,16 @@ export async function releaseDepartedRejection(processId: number, actorId: numbe
     const departed = app.status === "BLOCKED" ? await departedRejections(prisma, processId, householdId) : null;
     if (!departed) throw notReleasable();
 
-    const subjects: GrantSubject[] = [{ householdId }, ...departed.people.map((p) => ({ personId: p.id, householdId: p.householdId }))];
-    for (const subject of subjects) {
-        if (await refuseSelfGrant(prisma, actorId, subject, { table: "OrgMembership", attempted: { override: "release", processId } })) {
-            throw new ReviewError("same_household_applicant", "You cannot release your own household, or the household of the person it was blocked for — someone outside both must.");
-        }
+    const attempt = { table: "OrgMembership", attempted: { override: "release", processId } } as const;
+    for (const subject of releaseSubjects(householdId, departed.people)) {
+        if (await refuseSelfGrant(prisma, actorId, subject, attempt)) throw new ReviewError("same_household_applicant", RELEASE_REFUSAL);
     }
+    const lockedHouseholds = releaseHouseholds(householdId, departed.people);
 
-    const status = await prisma.$transaction(async (tx) => {
-        // Membership, then application: the order lib/lockOrder.ts states.
+    const status = await reviewTransaction(async (tx) => {
+        // Membership, households, then application: the order lib/lockOrder.ts states.
         const denied = await lockAndFindDeniedHousehold(tx, [householdId]) !== null;
+        await lockHouseholdRows(tx, lockedHouseholds);
         await lockProcessRows(tx, [processId]);
         if (denied) {
             throw new ReviewError("wrong_phase", "This household has been denied membership, so its application cannot be released.");
@@ -383,6 +386,14 @@ export async function releaseDepartedRejection(processId: number, actorId: numbe
         const fresh = await tx.orgMembershipProcess.findUnique({ where: { id: processId }, select: { kind: true, status: true, paidAt: true, contractSignedAt: true } });
         const now = fresh?.status === "BLOCKED" ? await departedRejections(tx, processId, householdId) : null;
         if (!fresh || !now) throw notReleasable();
+        if (releaseHouseholds(householdId, now.people).some((id) => !lockedHouseholds.includes(id))) {
+            throw new ReviewError("wrong_phase", "Someone this release names moved household while you were working. Reload and try again.");
+        }
+        // The bar again under the household locks a move into them takes, so an actor who joined one since is refused.
+        for (const subject of releaseSubjects(householdId, now.people)) {
+            const refusal = await findSelfGrantRefusal(tx, actorId, subject, attempt);
+            if (refusal) throw new SelfGrantRefusedError(refusal, RELEASE_REFUSAL);
+        }
         const to = resumeStatus(now.from, fresh, await householdCheckStarted(tx, householdId));
         const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, ...fromWhere("BLOCKED") }, data: { status: to, bgClearedAt: null, stageEnteredAt: new Date() } });
         if (!count) throw notReleasable();
@@ -401,6 +412,18 @@ export async function releaseDepartedRejection(processId: number, actorId: numbe
     });
     return { status, steps: await settleAfterEvent(householdId, "release from a departed person's rejection", {}, { processId }) };
 }
+
+const RELEASE_REFUSAL = "You cannot release your own household, or the household of the person it was blocked for — someone outside both must.";
+
+type DepartedPerson = { id: number; householdId: number };
+
+/** Who a release lands on: the released household and each departed person. */
+const releaseSubjects = (householdId: number, people: DepartedPerson[]): GrantSubject[] =>
+    [{ householdId }, ...people.map((p) => ({ personId: p.id, householdId: p.householdId }))];
+
+/** The households a release's subjects are in. */
+const releaseHouseholds = (householdId: number, people: DepartedPerson[]): number[] =>
+    [householdId, ...people.map((p) => p.householdId)];
 
 const notReleasable = () =>
     new ReviewError("wrong_phase", "Only an application blocked by the check review of someone who has left the household can be released.");

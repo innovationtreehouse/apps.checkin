@@ -3,15 +3,15 @@ import { orgToday } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { logBackendError } from "@/lib/logger";
-import { HouseholdLeadLimitError } from "@/lib/household/leads";
+import { HouseholdLeadLimitError, householdLeadsWhere } from "@/lib/household/leads";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { AGE_REQUIRED_REFUSAL, normalizeAdultDob } from "@/lib/person/adultDob";
 import { mintPersonId } from "@/lib/person/mintId";
 import { nameWrite } from "@/lib/person/name";
 import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
-import { personActor } from "@/lib/auditActor";
-import { type DbClient, withTx } from "@/lib/db-client";
+import { personActor, recordAudit } from "@/lib/auditActor";
+import { type DbClient, type TxClient, withTx } from "@/lib/db-client";
 import { apiError } from "@/lib/api-response";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
@@ -28,6 +28,9 @@ class DeniedHouseholdAddError extends Error {
     }
 }
 
+/** The household the person would join has no lead, so nobody may be added to it. */
+class LeaderlessHouseholdAddError extends Error {}
+
 /** The actor is in the household the person would join, found under its lock; recorded after the rollback. */
 class SelfGrantAddError extends Error {
     constructor(public readonly refusal: SelfGrantRefusal) {
@@ -36,6 +39,19 @@ class SelfGrantAddError extends Error {
 }
 
 const OWN_HOUSEHOLD_ADD = "You cannot add someone to your own household — someone outside your household must.";
+
+type AddedPerson = { id: number; householdId: number; email: string | null; name: string };
+
+/** Audits the staff add of `person`, in the shape a household lead's add uses. */
+async function auditAdd<T extends AddedPerson>(tx: TxClient, actorId: number, person: T): Promise<T> {
+    await recordAudit(tx, personActor(actorId), {
+        action: "EDIT",
+        tableName: "Person",
+        affectedEntityId: person.id,
+        newData: { householdId: person.householdId, email: person.email, name: person.name },
+    });
+    return person;
+}
 
 export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (req, auth) => {
     try {
@@ -115,7 +131,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 }
                 parent = await withTx(prisma, async (tx) => {
                     await removeAliasesForSignInEmail(tx, parentEmail, personActor(auth.user.id), "participant_add");
-                    return createInOwnHousehold(tx, { email: parentEmail, name: parentName.trim(), ...normalizeAdultDob(parentDob, today, !!parentOver25) });
+                    return auditAdd(tx, auth.user.id, await createInOwnHousehold(tx, { email: parentEmail, name: parentName.trim(), ...normalizeAdultDob(parentDob, today, !!parentOver25) }));
                 });
             } else {
                 joinsExistingHousehold = true;
@@ -153,8 +169,12 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 // Re-read under the Household lock, so an actor who joined the household since the check above is refused.
                 const lockedRefusal = await ownHouseholdRefusal(tx, targetHouseholdId);
                 if (lockedRefusal) throw new SelfGrantAddError(lockedRefusal);
+                // Read under the Household lock, the one a lead demote takes, so a demote can't empty it meanwhile.
+                if (await tx.person.count({ where: householdLeadsWhere(targetHouseholdId) }) === 0) {
+                    throw new LeaderlessHouseholdAddError();
+                }
                 if (email) await removeAliasesForSignInEmail(tx, email, personActor(auth.user.id), "participant_add");
-                return tx.person.create({
+                return auditAdd(tx, auth.user.id, await tx.person.create({
                     data: {
                         id: await mintPersonId(tx),
                         name: nameWrite(name),
@@ -162,16 +182,16 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                         ...normalizeAdultDob(dob, today, !!over25),
                         householdId: targetHouseholdId
                     }
-                });
+                }));
             });
         } else {
             newParticipant = await withTx(prisma, async (tx) => {
                 if (email) await removeAliasesForSignInEmail(tx, email, personActor(auth.user.id), "participant_add");
-                return createInOwnHousehold(tx, {
+                return auditAdd(tx, auth.user.id, await createInOwnHousehold(tx, {
                     name: nameWrite(name)!,
                     ...(email && { email }),
                     ...normalizeAdultDob(dob, today, !!over25),
-                });
+                }));
             });
         }
 
@@ -180,6 +200,9 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         if (error instanceof SelfGrantAddError) {
             await recordSelfGrantRefusal(prisma, error.refusal);
             return apiError(OWN_HOUSEHOLD_ADD, 403);
+        }
+        if (error instanceof LeaderlessHouseholdAddError) {
+            return apiError("That household has no lead, so no one can be added to it. Choose a household that has a lead, or add this person in a household of their own.", 409);
         }
         if (error instanceof HouseholdLeadLimitError) {
             return apiError(error.message, 400);

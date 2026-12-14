@@ -309,7 +309,6 @@ async function applyMinimum(tx: TxClient, change: {
             newData: { document, minimumVersion },
         });
     }
-    if (document === "KEY_VOLUNTEER") await mirrorKvaMinimum(tx, minimumVersion, actor);
     if (minimumVersion <= previousMinimumVersion) return { requestsCancelled: 0, agreementsOpened: 0, recallRequestIds: [] };
 
     // Every row the raise writes is locked first, in lib/lockOrder.ts order, so a concurrent person merge can't deadlock it.
@@ -331,24 +330,6 @@ async function applyMinimum(tx: TxClient, change: {
 async function afterMinimumCommit(effects: RaiseEffects, minimumVersion: number, resignTiming: AgreementResignTiming | null, actorId: number) {
     await recallSigningRequests(effects.recallRequestIds);
     return resignTiming === "NOW" ? openPersonAgreementsBelow(minimumVersion, actorId) : 0;
-}
-
-/** Keeps the Board setting the older code compares a KVA signature against equal to the minimum. */
-async function mirrorKvaMinimum(tx: TxClient, minimumVersion: number, actor: AuditActor) {
-    const settings = await tx.boardSettings.findUnique({ where: { id: 1 }, select: { keyVolunteerAgreementVersion: true } });
-    if (settings?.keyVolunteerAgreementVersion === minimumVersion) return;
-    await tx.boardSettings.upsert({
-        where: { id: 1 },
-        create: { id: 1, keyVolunteerAgreementVersion: minimumVersion },
-        update: { keyVolunteerAgreementVersion: minimumVersion },
-    });
-    await recordAudit(tx, actor, {
-        action: "EDIT",
-        tableName: "BoardSettings",
-        affectedEntityId: 1,
-        oldData: { keyVolunteerAgreementVersion: settings?.keyVolunteerAgreementVersion ?? null },
-        newData: { keyVolunteerAgreementVersion: minimumVersion },
-    });
 }
 
 /** A KVA carries its version from when it opens, so a cancelled one closes and is reopened at the current version. */

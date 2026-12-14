@@ -40,7 +40,7 @@ function topLevelParts(text) {
 function isPlain(expr) {
     const text = expr.trim()
     if (/^(await\s+)?[\w.[\]]+\.json\(\)$/.test(text)) return true
-    const call = /^(await\s+)?prisma\.[a-z]\w*\.\w+\(/.exec(text)
+    const call = /^(await\s+)?(prisma|fixtureClient)\.[a-z]\w*\.\w+\(/.exec(text)
     if (!call) return false
     const open = call[0].length - 1
     return open + callArgument(text, open).length + 2 === text.length
@@ -66,7 +66,7 @@ function concurrentWork(source) {
     for (const m of source.matchAll(/Promise\.(all|allSettled)\(/g)) {
         if (!startsOnlyPlainWork(callArgument(source, m.index + m[0].length - 1))) found.push(lineOf(m.index))
     }
-    for (const m of source.matchAll(/prisma\.\$transaction\(/g)) {
+    for (const m of source.matchAll(/(prisma|fixtureClient)\.\$transaction\(/g)) {
         const held = /(const|let)\s+\w+\s*=\s*$/.test(source.slice(Math.max(0, m.index - 40), m.index))
         const waits = /setTimeout|new Promise|await gate\b/.test(callArgument(source, m.index + m[0].length - 1))
         if (held || waits) found.push(lineOf(m.index))
@@ -92,5 +92,7 @@ describe('racing integration suites', () => {
         expect(concurrentWork('await Promise.all([prisma.person.create(x).then(() => withdraw(a)), prisma.person.create(y)]);')).toEqual([1])
         expect(concurrentWork('await prisma.$transaction(async (tx) => {\n  run = certify(p);\n  await new Promise((r) => setTimeout(r, 500));\n});')).toEqual([1])
         expect(concurrentWork('await prisma.$transaction(async (tx) => { await tx.person.update(u); });')).toEqual([])
+        expect(concurrentWork('await Promise.all([fixtureClient.person.create({ data: f(1) }), fixtureClient.person.create({ data: f(2) })]);')).toEqual([])
+        expect(concurrentWork('\nconst held = fixtureClient.$transaction(async (tx) => { await gate; });')).toEqual([2])
     })
 })

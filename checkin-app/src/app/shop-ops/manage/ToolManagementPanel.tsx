@@ -10,6 +10,7 @@ import { ScrollableTabsList } from '@/components/ui/ScrollableTabsList';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 import { personQueryMatcher } from "@/lib/searchId";
+import { isSafetyGuideUrl } from "@/lib/safetyGuide";
 
 type Tool = {
   id: number;
@@ -143,6 +144,8 @@ function ToolsTab({ tools, members, isAdmin, isCertifier }: {
   const certs = certsAnswer ?? [];
   const [editingGuide, setEditingGuide] = useState<{ id: number; value: string } | null>(null);
   const [savingGuide, setSavingGuide] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: number; current: string; value: string } | null>(null);
+  const [savingName, setSavingName] = useState(false);
   const [grantSaving, setGrantSaving] = useState(false);
   const [search, setSearch] = useState("");
 
@@ -159,6 +162,23 @@ function ToolsTab({ tools, members, isAdmin, isCertifier }: {
       showError(errorMessage(e));
     } finally {
       setSavingGuide(false);
+    }
+  };
+
+  const newName = renaming?.value.trim() ?? '';
+  const canSaveName = !!renaming && newName !== '' && newName !== renaming.current && !savingName;
+
+  const saveName = async () => {
+    if (!renaming || !canSaveName) return;
+    setSavingName(true);
+    try {
+      await api(`/api/shop/tools/${renaming.id}`, { method: 'PATCH', body: JSON.stringify({ name: newName }) });
+      showSuccess("Tool renamed.");
+      setRenaming(null);
+    } catch (e) {
+      showError(errorMessage(e));
+    } finally {
+      setSavingName(false);
     }
   };
 
@@ -180,14 +200,21 @@ function ToolsTab({ tools, members, isAdmin, isCertifier }: {
               <Group gap="md" p="md" wrap="wrap" style={{ cursor: 'pointer' }} onClick={() => toggle(tool.id)}>
                 <Text fw={600} c={isOpen ? 'cyan' : undefined} style={{ flex: '1 1 160px', minWidth: 120 }}>{tool.name}</Text>
                 <Text size="sm" c="dimmed" style={{ whiteSpace: 'nowrap' }}>{tool._count?.toolStatuses ?? '?'} certified</Text>
-                {tool.safetyGuide ? (
+                {isSafetyGuideUrl(tool.safetyGuide) ? (
                   <Anchor href={tool.safetyGuide} target="_blank" rel="noopener noreferrer" size="sm" onClick={(e) => e.stopPropagation()}>Safety Guide ↗</Anchor>
+                ) : tool.safetyGuide ? (
+                  <Text size="sm" c="orange">{tool.safetyGuide} (not a valid link; edit the guide)</Text>
                 ) : (
                   <Text size="sm" c="dimmed">No guide</Text>
                 )}
                 {isAdmin && (
                   <Button size="compact-xs" variant="default" onClick={(e) => { e.stopPropagation(); setEditingGuide({ id: tool.id, value: tool.safetyGuide ?? '' }); }}>
                     Edit guide
+                  </Button>
+                )}
+                {isAdmin && (
+                  <Button size="compact-xs" variant="default" onClick={(e) => { e.stopPropagation(); setRenaming({ id: tool.id, current: tool.name, value: tool.name }); }}>
+                    Rename
                   </Button>
                 )}
                 <Text c="dimmed" size="sm">{isOpen ? '▲' : '▼'}</Text>
@@ -232,6 +259,14 @@ function ToolsTab({ tools, members, isAdmin, isCertifier }: {
         <Group grow>
           <Button variant="default" onClick={() => setEditingGuide(null)}>Cancel</Button>
           <Button onClick={saveGuide} disabled={savingGuide} loading={savingGuide}>Save</Button>
+        </Group>
+      </Modal>
+
+      <Modal opened={!!renaming} onClose={() => setRenaming(null)} title="Rename Tool" centered>
+        <TextInput label="Tool name" value={renaming?.value ?? ''} onChange={e => renaming && setRenaming({ ...renaming, value: e.currentTarget.value })} mb="md" />
+        <Group grow>
+          <Button variant="default" onClick={() => setRenaming(null)}>Cancel</Button>
+          <Button onClick={saveName} disabled={!canSaveName} loading={savingName}>Save</Button>
         </Group>
       </Modal>
     </div>

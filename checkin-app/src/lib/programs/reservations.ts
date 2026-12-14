@@ -3,7 +3,7 @@ import type { TxClient } from "@/lib/db-client";
 import type { Program, ProgramParticipant, ProgramParticipantStatus } from "@/generated/prisma/client";
 import { ServiceError } from "@checkin/component-kit";
 import { orgToday } from "@/lib/appSettings";
-import { type AuditActor, personActor, recordAudit, systemActor } from "@/lib/auditActor";
+import { type AuditActor, personActor, systemActor } from "@/lib/auditActor";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { householdHasAdultLead, householdLeadsWhere } from "@/lib/household/leads";
@@ -11,8 +11,8 @@ import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
 import { isMembershipFeeSettledThrough, programCoverageDate } from "@/lib/orgMembership";
 import { checkProgramAge, isKnownAdult } from "@/lib/programAge";
-import { clearFutureRsvps, deleteAndReleaseHold, lockProgramForClaim, ProgramCapacityError } from "@/lib/program/capacity";
-import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
+import { deleteAndReleaseHold, lockProgramForClaim, ProgramCapacityError } from "@/lib/program/capacity";
+import { confirmReservedPlace, removeEnrollment, reservePlace } from "@/lib/programs/enrollmentCommands";
 import { isProgramCheckoutBroken } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { sendNotification } from "@/lib/notifications";
@@ -160,16 +160,7 @@ export async function reservePlaces(programId: number, personIds: readonly numbe
 
 /** The RESERVED row, its audit row and the notice for the household's nightly summary. */
 async function createReservation(tx: TxClient, programId: number, personId: number, actorId: number, reservedAt: Date): Promise<void> {
-    const row = await tx.programParticipant.create({
-        data: { programId, personId, status: "RESERVED", pendingSince: null, reservedById: actorId, reservedAt },
-    });
-    await recordAudit(tx, personActor(actorId), {
-        action: "CREATE",
-        tableName: "ProgramParticipant",
-        affectedEntityId: personId,
-        secondaryAffectedEntity: programId,
-        newData: row,
-    });
+    await reservePlace(tx, { programId, personId }, actorId, reservedAt);
     await tx.reservationNotice.create({ data: { personId, programId, kind: "RESERVED" } });
 }
 
@@ -223,14 +214,9 @@ export async function movePlace(fromProgramId: number, toProgramId: number, pers
             if (!old) throw new ServiceError(404, `${judged.person.name ?? "This person"} has no place on ${from.name}.`);
             if (old.status !== "RESERVED") throw new ServiceError(409, NOT_RESERVED);
             // A RESERVED row holds no Shopify stock, so removing it owes no stock change.
-            const removed = await tx.programParticipant.delete({ where: { programId_personId: { programId: fromProgramId, personId }, status: "RESERVED" } });
-            await clearFutureRsvps(tx, fromProgramId, personId);
-            await recordAudit(tx, personActor(actorId), {
-                action: "DELETE",
-                tableName: "ProgramParticipant",
-                affectedEntityId: personId,
-                secondaryAffectedEntity: fromProgramId,
-                oldData: removed,
+            await removeEnrollment(tx, { programId: fromProgramId, personId }, "dropReservation", { status: "RESERVED" }, {
+                actor: personActor(actorId),
+                record: (removed) => ({ action: "DELETE", oldData: removed }),
             });
             await tx.reservationNotice.create({ data: { personId, programId: fromProgramId, kind: "RELEASED" } });
 
@@ -282,16 +268,8 @@ async function removeReservation(run: Program, personId: number, { actor, inRequ
     try {
         await deleteAndReleaseHold(run.id, personId, run, only, {
             inRequest,
-            audit: async (tx, enrollment: ProgramParticipant) => {
-                await recordAudit(tx, actor, {
-                    action: "DELETE",
-                    tableName: "ProgramParticipant",
-                    affectedEntityId: personId,
-                    secondaryAffectedEntity: run.id,
-                    oldData: enrollment,
-                });
-                await alsoInTx?.(tx);
-            },
+            audit: { actor, record: (enrollment) => ({ action: "DELETE", oldData: enrollment }) },
+            alsoInTx,
         });
     } catch (e) {
         if (isPrismaError(e, "P2025")) throw new ServiceError(404, NOT_RESERVED);
@@ -356,22 +334,10 @@ export async function confirmReservation(programId: number, personId: number, ac
         throw new ServiceError(409, "This run has a price but no payment link yet, so the place can't be confirmed. Ask the program's leader to tell the Board.");
     }
 
-    const write = isFree ? ENROLLMENT_WRITES.confirmComp : ENROLLMENT_WRITES.confirmPaid;
     const row = await prisma.$transaction(async (tx) => {
         await lockLiveHouseholdsOf(tx, [personId]);
-        const { count } = await tx.programParticipant.updateMany({
-            where: { programId, personId, ...write.where },
-            data: { ...write.data(), pendingSince: isFree ? null : new Date() },
-        });
-        if (count === 0) throw new ServiceError(409, "This place changed meanwhile. Reload and try again.");
-        const confirmed = await tx.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId } } });
-        await recordAudit(tx, personActor(actor.id), {
-            action: "EDIT",
-            tableName: "ProgramParticipant",
-            affectedEntityId: personId,
-            secondaryAffectedEntity: programId,
-            newData: confirmed,
-        });
+        const confirmed = await confirmReservedPlace(tx, { programId, personId }, isFree, actor.id);
+        if (!confirmed) throw new ServiceError(409, "This place changed meanwhile. Reload and try again.");
         return confirmed;
     });
     await sendNotification(personId, "PROGRAM_ENROLLMENT", { programName: run.name });

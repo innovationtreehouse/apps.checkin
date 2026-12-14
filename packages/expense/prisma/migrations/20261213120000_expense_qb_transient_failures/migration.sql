@@ -1,0 +1,5 @@
+BEGIN;
+
+ALTER TABLE "expenses" ADD COLUMN "qb_transient_failures" INTEGER NOT NULL DEFAULT 0;
+
+COMMIT;

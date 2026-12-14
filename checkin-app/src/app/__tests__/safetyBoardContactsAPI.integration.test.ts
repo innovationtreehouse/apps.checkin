@@ -18,6 +18,7 @@
  */
 import { GET } from '@/app/api/safety/board-contacts/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -40,7 +41,7 @@ describe('GET /api/safety/board-contacts', () => {
     beforeAll(async () => {
         // A board member WITH non-null pii, so "must not leak dob/googleId" is a
         // meaningful assertion (an all-null fixture would pass vacuously).
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: {
                 name: `Board ${TAG}`,
                 email: `board-${TAG}@example.com`,
@@ -54,7 +55,7 @@ describe('GET /api/safety/board-contacts', () => {
         boardId = board.id;
         householdIds.push(board.householdId);
 
-        const isKeyholder = await prisma.person.create({
+        const isKeyholder = await fixtureClient.person.create({
             data: {
                 name: `Keyholder ${TAG}`,
                 email: `isKeyholder-${TAG}@example.com`,

@@ -14,7 +14,7 @@ roster. A run records the run it follows:
 ```prisma
 previousRunId          Int?      @unique   // → Program.id; a run has at most one successor
 ongoing                Boolean   @default(false)  // a next run is expected
-ongoingReminderSentAt  DateTime?                  // last "no next run" reminder to the Board
+ongoingReminderSentAt  DateTime?                  // last "no next run" reminder to the Board and leader
 ```
 
 Segments and years form one chain, and carry-over draws on the previous run's
@@ -77,8 +77,12 @@ The rules, in `lib/programs/reservationRules.ts` and `lib/programs/update.ts`:
   `confirmationRemindersSetAt`, so the leader saves it again.
 - The switch cannot be turned off while the run holds a `RESERVED` row.
 - Outstanding reservations run to whatever the current deadline is. Moving the
-  deadline, or changing the schedule, clears `confirmationRemindersSent`, so
-  reminders count back from the new date.
+  deadline, or changing the schedule, resets `confirmationRemindersSent` to the
+  scheduled days whose reminder day is earlier than today under the new
+  settings, so reminders count back from the new date and a day already past is
+  not sent late. A reminder day that is today still sends that night. A schedule
+  change that keeps the deadline also keeps every day already sent that stays in
+  the schedule.
 - A deadline edit warns before saving, and the editor confirms or cancels: a
   deadline moved to today or earlier releases the unconfirmed places tonight,
   and a scheduled reminder whose day has already passed under the new deadline
@@ -126,9 +130,11 @@ returns may be reserved singly.
 
 **Unreserving** removes a `RESERVED` row outright; the leader, an administrator,
 the Board or a sysadmin may do it. A confirmed or paid place leaves through the
-ordinary leave path. Moving someone between parallel teams is two steps,
-reserve on the new team and then unreserve on the old, in that order so a full
-team never leaves them without a seat.
+ordinary leave path. Moving someone's reserved place between parallel teams
+(`POST api/programs/[id]/reservations/[personId]/move`) is one step: one
+transaction reserves the new place, judged as any reservation is, and removes the
+old one, which must still be `RESERVED`. A full or closed team refuses the move
+and leaves the old place as it was.
 
 **Late reservations are allowed.** A reservation made after the run's first
 reminder day (`deadline − max(confirmationReminderDays)`) shows the reserver a
@@ -164,11 +170,14 @@ nothing twice. A step that fails is counted on the run and the rest still run.
    notices gets one `program.reservation.changes` email, a line per person, and
    every notice read is stamped `sentAt`. Decline and the deadline release write
    no notice: the family acted, or is told by the release email.
-2. **Reminders.** On each day the schedule names before the deadline, every
-   household still holding a reservation on the run gets one
-   `program.reservation.reminder`. The day is pushed onto
-   `confirmationRemindersSent`, so it sends once. A night that does not run
-   skips that day's reminder.
+2. **Reminders.** On the first night on or after each day the schedule names
+   before the deadline, while the deadline is still ahead, every household still
+   holding a reservation on the run gets one `program.reservation.reminder`,
+   whose `{{daysLeft}}` counts from that night. Every unsent scheduled day on or
+   before that night is pushed onto `confirmationRemindersSent` in the same
+   transaction, so each day sends once and a night that does not run, or a step
+   that fails, delays its reminder to the next night. Days that come due
+   together send one reminder, not one each.
 3. **Release.** Once a run's deadline has passed (the deadline day itself is
    still confirmable), every `RESERVED` row on it is removed through the exit
    path (`deleteAndReleaseHold`: audit row, future RSVPs cleared). The delete
@@ -180,7 +189,9 @@ nothing twice. A step that fails is counted on the run and the rest still run.
    `program.reservation.releasedSummary`.
 4. **Ongoing run with no next run.** From 30 days before an ongoing run ends,
    and weekly after, until a next run exists or the Board turns ongoing off, the
-   Board list gets `program.ongoingNoNextRun`. `ongoingReminderSentAt` keeps the
+   Board list and the run's leader get `program.ongoingNoNextRun`. A run with no
+   leader, or a leader with no email, sends only the Board's copy; a leader whose
+   address is the Board list's gets that one copy. `ongoingReminderSentAt` keeps the
    weekly cadence across a missed night.
 
 **Netting** (`lib/programs/reservationNetting.ts`). For each person the unsent
@@ -210,7 +221,7 @@ listing everyone.
 | `program.reservation.reminder` | household leads | `{{programName}}`, `{{people}}`, `{{price}}`, `{{deadline}}`, `{{daysLeft}}`, `{{link}}` |
 | `program.reservation.released` | household leads | `{{programName}}`, `{{people}}`, `{{link}}` |
 | `program.reservation.releasedSummary` | the run's leader and the Board list | `{{programName}}`, `{{count}}`, `{{people}}`, `{{link}}` |
-| `program.ongoingNoNextRun` | the Board list | `{{programName}}`, `{{endDate}}`, `{{link}}` |
+| `program.ongoingNoNextRun` | the Board list and the run's leader | `{{programName}}`, `{{endDate}}`, `{{link}}` |
 
 ## 7. Routes
 
@@ -220,6 +231,7 @@ listing everyone.
 | `GET api/programs/[id]/carry-over` | the run's program leader or administrators; Board, sysadmin |
 | `POST api/programs/[id]/reservations` (one person, or the carry-over list) | the run's program leader or administrators; Board, sysadmin |
 | `DELETE api/programs/[id]/reservations/[personId]` (`RESERVED` rows only) | the run's program leader or administrators; Board, sysadmin |
+| `POST api/programs/[id]/reservations/[personId]/move` (body `fromProgramId`, a `RESERVED` row) | the program leader or administrators of both runs; Board, sysadmin |
 | `POST api/programs/[id]/reservations/[personId]/confirm`, `/decline` | the person (adult) or their household lead |
 | `GET/POST/DELETE api/programs/[id]/administrators` | the run's program leader; Board, sysadmin |
 | `PATCH api/programs/[id]` reservation fields | per §3 |

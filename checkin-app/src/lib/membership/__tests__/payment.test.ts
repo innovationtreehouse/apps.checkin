@@ -18,6 +18,7 @@ import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import { openPersonAgreementForNewMember } from '@/lib/membership/personAgreementTriggers';
 import { householdHasDisputedCheck } from '@/lib/membership/checkStanding';
 import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from '@/lib/household/leads';
+import { HOUSEHOLD_CHANGED } from '@/lib/membership/grantRefusals';
 import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
 import { apply } from '@/lib/lifecycle/machine';
 
@@ -508,7 +509,7 @@ describe('certifyPaymentPlan checks under the row lock', () => {
         ]);
     });
 
-    it('refuses a household with no lead who has an email (HOUSEHOLD.3-d13)', async () => {
+    it('refuses a household with no lead who has an email', async () => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, orgMembership: { householdId: 3 } });
         jest.mocked(hasLeadWithEmail).mockResolvedValue(false);
         await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 })).rejects.toMatchObject({ code: 'wrong_phase', message: GRANT_NEEDS_LEAD_EMAIL });
@@ -521,6 +522,21 @@ describe('certifyPaymentPlan checks under the row lock', () => {
         household.status = 'DENIED';
         await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 })).rejects.toMatchObject({ code: 'wrong_phase' });
         expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses a household that left the status the Board saw, read under the lock', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID });
+        household.status = 'REVOKED';
+        await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026, grant: true, expectedHouseholdStatus: 'ACTIVE' }))
+            .rejects.toMatchObject({ code: 'wrong_phase', message: HOUSEHOLD_CHANGED });
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+        expect(householdMove).not.toHaveBeenCalled();
+    });
+
+    it('certifies while the household is still in the status the Board saw', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID });
+        await certifyPaymentPlan(PROCESS_ID, 1, { year: 2026, grant: true, expectedHouseholdStatus: 'NONE' });
+        expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalled();
     });
 });
 

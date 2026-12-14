@@ -9,8 +9,8 @@ export const dynamic = "force-dynamic";
 export const PATCH = withAuth({}, async (req, auth) => {
     try {
         const body = await req.json();
-        const { state, rejections } = await saveIntake(auth.user.id, body);
-        return NextResponse.json({ state, rejections });
+        const { state, rejections, warning } = await saveIntake(auth.user.id, body);
+        return NextResponse.json({ state, rejections, warning });
     } catch (error) {
         return intakeErrorResponse(error, "Membership intake save error");
     }

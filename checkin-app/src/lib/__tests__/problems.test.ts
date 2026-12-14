@@ -37,6 +37,8 @@ jest.mock("@/lib/emailOutbox", () => ({ OUTBOX_LIBRARY: "email outbox", outboxSt
 jest.mock("@/lib/outreach/outbox", () => ({ outreachNotOwed: jest.fn() }));
 jest.mock("@/lib/shopifyRead/client", () => ({ scheduledReadState: jest.fn(), unpaidPayoutsPastRereadWindow: jest.fn(), PAYOUT_REREAD_WINDOW_DAYS: 30 }));
 jest.mock("@/lib/appSettings", () => ({ resolveDisplayTimezone: jest.fn(), orgToday: jest.fn() }));
+jest.mock("@/lib/quickbooks/health", () => ({ checkQuickBooksSignIn: jest.fn() }));
+jest.mock("@/lib/receipt/mailboxHealth", () => ({ getReceiptMailboxHealth: jest.fn() }));
 
 const receipt = jest.requireMock<{ stuckItems: jest.Mock; problemNotices: jest.Mock; retryStuckItem: jest.Mock; dismissStuckItem: jest.Mock }>("@checkin/receipt");
 const expense = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/expense");
@@ -50,6 +52,9 @@ const outbox = jest.requireMock<{ outboxStuckItems: jest.Mock; retryOutboxEmail:
 const { outreachNotOwed } = jest.requireMock<{ outreachNotOwed: jest.Mock }>("@/lib/outreach/outbox");
 const { scheduledReadState, unpaidPayoutsPastRereadWindow } = jest.requireMock<{ scheduledReadState: jest.Mock; unpaidPayoutsPastRereadWindow: jest.Mock }>("@/lib/shopifyRead/client");
 const { resolveDisplayTimezone, orgToday } = jest.requireMock<{ resolveDisplayTimezone: jest.Mock; orgToday: jest.Mock }>("@/lib/appSettings");
+const { checkQuickBooksSignIn } = jest.requireMock<{ checkQuickBooksSignIn: jest.Mock }>("@/lib/quickbooks/health");
+const { getReceiptMailboxHealth } = jest.requireMock<{ getReceiptMailboxHealth: jest.Mock }>("@/lib/receipt/mailboxHealth");
+const findSignInFailures = jest.fn();
 
 const NOW = new Date("2026-11-08T08:00:00Z");
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3600_000);
@@ -57,6 +62,10 @@ const findSettings = jest.fn();
 const countEmailFailures = jest.fn();
 const TIMESTAMP_FIELD = { modelName: "IntegrationErrorLog", name: "timestamp" };
 const NOT_WRITTEN_RESOLVED = [{ resolvedAt: null }, { resolvedAt: { gt: TIMESTAMP_FIELD } }];
+const EMAIL_SOURCES = { in: ["email", "post-event-email"] };
+/** Answers the window count with `n` and the older-unresolved count with `older`. */
+const windowFailures = (n: number, older = 0) =>
+    countEmailFailures.mockImplementation(async ({ where }: { where: { OR?: unknown } }) => (where.OR ? n : older));
 const findAgreementFileFailures = jest.fn();
 const findPreviousRun = jest.fn();
 const firstRuns = jest.fn();
@@ -99,6 +108,10 @@ beforeEach(() => {
     prisma.orgMembershipProcess.findMany = jest.fn().mockResolvedValue([]);
     prisma.clearanceStepFailure.findMany = jest.fn().mockResolvedValue([]);
     prisma.lifecycleDriftReport.findMany = jest.fn().mockResolvedValue([]);
+    prisma.signInFailure.findMany = findSignInFailures;
+    findSignInFailures.mockResolvedValue([]);
+    checkQuickBooksSignIn.mockResolvedValue(undefined);
+    getReceiptMailboxHealth.mockResolvedValue([]);
     countEmailFailures.mockResolvedValue(0);
     prisma.person.findMany = findFlaggedPeople;
     findFlaggedPeople.mockResolvedValue([]);
@@ -299,6 +312,63 @@ describe("dismissProblem", () => {
         });
     });
 
+    describe("a sign-in that can't be refreshed", () => {
+        const QB = { signIn: "quickbooks", reason: null, failingSince: hoursAgo(15 * 24) };
+        const MAILBOX = { signIn: "receipt-mailbox", reason: "Gmail token refresher gmail-fn failed", failingSince: hoursAgo(2) };
+
+        it("lists nothing while both sign-ins refresh", async () => {
+            const { items, unread } = await getProblems(NOW);
+            expect(items).toEqual([]);
+            expect(unread).toEqual([]);
+        });
+
+        it("lists QuickBooks and the receipts mailbox as alerts linking to System Status, without calling a refresher", async () => {
+            findSignInFailures.mockResolvedValue([QB, MAILBOX]);
+            const { items } = await getProblems(NOW);
+
+            expect(items).toEqual([
+                expect.objectContaining({ library: "sign-in", step: "sign-in refresh", id: "quickbooks", failedAt: QB.failingSince, alert: true, href: "/system-status/health" }),
+                expect.objectContaining({ library: "sign-in", step: "sign-in refresh", id: "receipt-mailbox", failedAt: MAILBOX.failingSince, alert: true, href: "/system-status/health" }),
+            ]);
+            expect(items[0].detail).toMatch(/nothing is posted to QuickBooks.*reconnects it/);
+            expect(items[1].detail).toMatch(/mailed receipts are not read.*reconnects it/);
+            expect(checkQuickBooksSignIn).not.toHaveBeenCalled();
+            expect(getReceiptMailboxHealth).not.toHaveBeenCalled();
+        });
+
+        it("checks both sign-ins before the daily email reads the list, and emails the line", async () => {
+            const checkedFirst: boolean[] = [];
+            findSignInFailures.mockImplementation(async () => {
+                checkedFirst.push(checkQuickBooksSignIn.mock.calls.length > 0 && getReceiptMailboxHealth.mock.calls.length > 0);
+                return [MAILBOX];
+            });
+            await sendProblemsDigest(NOW);
+
+            expect(checkedFirst).toEqual([true]);
+            expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
+            expect(digestCtx().items).toMatch(/^Receipts mailbox sign-in can't be refreshed, so mailed receipts are not read/);
+        });
+
+        it("copies the Board once a sign-in has failed two weeks", async () => {
+            findSignInFailures.mockResolvedValue([QB]);
+            await sendProblemsDigest(NOW);
+            expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
+        });
+
+        it("still sends when the sign-ins can't be checked", async () => {
+            jest.spyOn(console, "error").mockImplementation(() => {});
+            checkQuickBooksSignIn.mockRejectedValue(new Error("boom"));
+            findSignInFailures.mockResolvedValue([QB]);
+            await sendProblemsDigest(NOW);
+            expect(digestCtx().items).toMatch(/^QuickBooks sign-in can't be refreshed/);
+        });
+
+        it("has nothing to retry", async () => {
+            findSignInFailures.mockResolvedValue([QB]);
+            await expect(retryProblem({ library: "sign-in", step: "sign-in refresh", id: "quickbooks" }, { userId: 5, username: null })).rejects.toMatchObject({ status: 409 });
+        });
+    });
+
     it("marks a dismissed outbox email dismissed in the dismissal's transaction, and lists its detail line", async () => {
         const item = { id: "12", step: "failed email", href: null, failedAt: hoursAgo(30), detail: "Welcome email to the Smith household leads. Invalid `to` field" };
         outbox.outboxStuckItems.mockResolvedValue([item]);
@@ -433,7 +503,7 @@ describe("getProblems", () => {
     });
 
     it("counts email sends that failed in the last day, linking to Link Status", async () => {
-        countEmailFailures.mockResolvedValue(1);
+        windowFailures(1);
 
         const { notices } = await getProblems(NOW);
 
@@ -451,11 +521,23 @@ describe("getProblems", () => {
             { timestamp: hoursAgo(4), resolvedAt: hoursAgo(4) },
         ];
         countEmailFailures.mockImplementation(async ({ where }: { where: { OR?: unknown } }) =>
-            where.OR === undefined ? rows.length : rows.filter((r) => r.resolvedAt === null || r.resolvedAt > r.timestamp).length);
+            where.OR === undefined ? 0 : rows.filter((r) => r.resolvedAt === null || r.resolvedAt > r.timestamp).length);
 
         const { notices } = await getProblems(NOW);
 
         expect(notices).toEqual([{ text: "Emails failed to send: 2 in the last day", href: "/system-status/links" }]);
+    });
+
+    it("counts failed emails still not resolved from before the window and the day before now, as a line of its own", async () => {
+        windowFailures(1, 2);
+
+        const { notices } = await getProblems(NOW);
+
+        expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: EMAIL_SOURCES, resolvedAt: null, timestamp: { lte: hoursAgo(24) } } });
+        expect(notices).toEqual([
+            { text: "Emails failed to send: 1 in the last day", href: "/system-status/links" },
+            { text: "Failed emails not yet resolved, older than a day: 2", href: "/system-status/links" },
+        ]);
     });
 
     it("on the page, counts every failed email not marked resolved, a day old or more included", async () => {
@@ -864,7 +946,7 @@ describe("sendProblemsDigest", () => {
     });
 
     it("emails the alert address a failed email send on its own, as a count with no recipient or subject", async () => {
-        countEmailFailures.mockResolvedValue(1);
+        windowFailures(1);
 
         await sendProblemsDigest(NOW);
 
@@ -994,10 +1076,29 @@ describe("sendProblemsDigest", () => {
     describe("the failed-email count", () => {
         const runStartedAt = hoursAgo(1);
 
+        it("sends on an unresolved failure from before the window alone, every night until it is resolved", async () => {
+            findPreviousRun.mockResolvedValue({ startedAt: hoursAgo(25) });
+            windowFailures(0, 1);
+
+            await sendProblemsDigest(NOW, [], runStartedAt);
+
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: EMAIL_SOURCES, resolvedAt: null, timestamp: { lte: hoursAgo(25) } } });
+            expect(digestCtx().items).toBe("Failed emails not yet resolved, older than a day: 1");
+        });
+
+        it("counts as older only failures from before the window, when the window reaches back more than a day", async () => {
+            const previousStart = hoursAgo(73);
+            findPreviousRun.mockResolvedValue({ startedAt: previousStart });
+
+            await sendProblemsDigest(NOW, [], runStartedAt);
+
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: EMAIL_SOURCES, resolvedAt: null, timestamp: { lte: previousStart } } });
+        });
+
         it("counts from the start of the previous nightly run to the start of this one", async () => {
             const previousStart = hoursAgo(30);
             findPreviousRun.mockResolvedValue({ startedAt: previousStart });
-            countEmailFailures.mockResolvedValue(2);
+            windowFailures(2);
 
             await sendProblemsDigest(NOW, [], runStartedAt);
 
@@ -1007,7 +1108,7 @@ describe("sendProblemsDigest", () => {
         });
 
         it("counts the day before this run when no earlier nightly run is recorded", async () => {
-            countEmailFailures.mockResolvedValue(1);
+            windowFailures(1);
 
             await sendProblemsDigest(NOW, [], runStartedAt);
 
@@ -1018,7 +1119,7 @@ describe("sendProblemsDigest", () => {
         it("counts the day before this run when the previous run can't be read", async () => {
             jest.spyOn(console, "error").mockImplementation(() => undefined);
             findPreviousRun.mockRejectedValue(new Error("db down"));
-            countEmailFailures.mockResolvedValue(1);
+            windowFailures(1);
 
             await sendProblemsDigest(NOW, [], runStartedAt);
 
@@ -1034,7 +1135,7 @@ describe("sendProblemsDigest", () => {
 
         expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
         expect(logBackendError).toHaveBeenCalledWith(
-            expect.objectContaining({ message: "Email not sent: the Board address is not set" }),
+            expect.objectContaining({ message: "Email not sent: The Board address is not set (Settings → Email)" }),
             "emailList",
             { list: "board", key: "ops.problemsDigest" },
         );

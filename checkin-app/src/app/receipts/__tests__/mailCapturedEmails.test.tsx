@@ -23,8 +23,8 @@ jest.mock("@checkin/receipt/components/api", () => ({
 }));
 
 const EMAILS = [
-  { id: 3, receivedAt: "2026-08-01T09:00:00.000Z", capturedAt: "2026-08-01T09:05:00.000Z", expired: true },
-  { id: 7, receivedAt: "2026-11-20T09:00:00.000Z", capturedAt: "2026-11-20T09:05:00.000Z", expired: false, processError: "system: people lookup down" },
+  { id: 3, receivedAt: "2026-08-01T09:00:00.000Z", capturedAt: "2026-08-01T09:05:00.000Z", expired: true, expiresAt: "2026-08-31T09:05:00.000Z" },
+  { id: 7, receivedAt: "2026-11-20T09:00:00.000Z", capturedAt: "2026-11-20T09:05:00.000Z", expired: false, processError: "system: people lookup down", expiresAt: "2026-12-20T09:05:00.000Z" },
 ];
 
 const show = jest.mocked(notifications.show);
@@ -53,7 +53,12 @@ describe("captured emails not yet processed on the mail page", () => {
   it("offers Process again only for an email inside retention, and marks the expired one", () => {
     page();
     expect(screen.getAllByRole("button", { name: "Process again" })).toHaveLength(1);
-    expect(screen.getByText("Expired, can't be replayed")).toBeTruthy();
+    expect(screen.getByText("Expired, can't be replayed. The original email is still in the org mailbox.")).toBeTruthy();
+  });
+
+  it("shows when each email's stored copy expires", () => {
+    page();
+    for (const e of EMAILS) expect(screen.getByText(new Date(e.expiresAt).toLocaleDateString())).toBeTruthy();
   });
 
   it("shows why an email's last processing failed, only on the email that failed", () => {

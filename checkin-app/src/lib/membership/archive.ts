@@ -1,14 +1,15 @@
 import type { OrgMembershipProcess } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
-import { ReviewError, applicantHousehold, reviewHouseholds, wrongPersonClosedAt } from "@/lib/membership/review";
+import { ReviewError, applicantHousehold, reviewHouseholds, throwIfMoved, wrongPersonClosedAt } from "@/lib/membership/review";
 import { reviewHoldsRejection } from "@/lib/membership/checkStanding";
 import { CLOSABLE_STATUSES, DENY_CLOSE_REASON, HOUSEHOLD_CLOSABLE_STATUSES, RESTORABLE_STATUSES, fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { advanceExternalIfComplete, pickUpMissedSignature } from "@/lib/membership/external";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { personActor, type AuditActor } from "@/lib/auditActor";
-import { type TxClient } from "@/lib/db-client";
+import { type DbClient, type TxClient } from "@/lib/db-client";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
+import { lockProcessRows } from "@/lib/lockOrder";
 import { applicationYear, liveMembershipYear, membershipYearEnded, membershipYearLabel, reopenYearRefusal } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
 
@@ -18,14 +19,24 @@ const settleModule = () => import("@/lib/membership/settleHouseholdBg");
 // Code says "archive"; the board sees "Close application" / "Reopen". "Archive" is
 // reserved for archiving a household.
 
-/** Refuses an actor in any household the process touches: its applicant's and, for a check review, the one it was requested for. */
-async function assertNoConflict(process: OrgMembershipProcess, actorId: number, verb: "close" | "reopen") {
-    for (const householdId of await reviewHouseholds(prisma, process)) {
-        if (await hasHouseholdConflict(prisma, actorId, householdId)) {
+/** Refuses an actor in any of `households`, the ones the process touches: its applicant's and, for a check review, the one it was requested for. */
+async function assertNoConflict(db: DbClient, process: OrgMembershipProcess, households: number[], actorId: number, verb: "close" | "reopen") {
+    for (const householdId of households) {
+        if (await hasHouseholdConflict(db, actorId, householdId)) {
             const what = process.kind === "PERSON_BG" ? "the check review of someone in your own household" : "your own household's application";
             throw new ReviewError("same_household_applicant", `You cannot ${verb} ${what} — someone outside your household must.`);
         }
     }
+}
+
+/**
+ * assertNoConflict again under the household locks a move out of or into these households takes,
+ * so an actor who joined since the first check is refused, and so is a subject who moved since `households` was read.
+ */
+async function lockAndAssertNoConflict(tx: TxClient, process: OrgMembershipProcess, households: number[], actorId: number, verb: "close" | "reopen") {
+    await lockHouseholdRows(tx, households);
+    await throwIfMoved(tx, process, process.subjectPersonId, households);
+    await assertNoConflict(tx, process, households, actorId, verb);
 }
 
 /** Why a status can't be closed, or null when it can. Close is for long-idle, unpaid applications. */
@@ -35,6 +46,13 @@ function closeRefusal(process: OrgMembershipProcess): string | null {
     if (process.paidAt) return "This application has a payment recorded. Refund it in Shopify and record the refund first, then close it.";
     if (!(CLOSABLE_STATUSES as readonly string[]).includes(process.status)) return "This application cannot be closed from its current step.";
     return null;
+}
+
+/** A check review that still carries a rejection would lose it on closing. */
+async function throwIfHoldsRejection(db: DbClient, process: OrgMembershipProcess) {
+    if (process.kind === "PERSON_BG" && await reviewHoldsRejection(db, process.id)) {
+        throw new ReviewError("wrong_phase", "This check review still carries a rejection, so it cannot be closed. It needs a decision from two new reviewers.");
+    }
 }
 
 /**
@@ -53,17 +71,20 @@ export async function archiveApplication(processId: number, actorId: number) {
     const process = await prisma.orgMembershipProcess.findUnique({ where: { id: processId } });
     if (!process) throw new ReviewError("not_found", "Application not found.");
     if (process.status === "ARCHIVED") return { status: "ARCHIVED" as const };
-    await assertNoConflict(process, actorId, "close");
+    const households = await reviewHouseholds(prisma, process);
+    await assertNoConflict(prisma, process, households, actorId, "close");
     const refusal = closeRefusal(process);
     if (refusal) throw new ReviewError("wrong_phase", refusal);
-    // A check review that still carries a rejection would lose it on closing.
-    if (process.kind === "PERSON_BG" && await reviewHoldsRejection(prisma, processId)) {
-        throw new ReviewError("wrong_phase", "This check review still carries a rejection, so it cannot be closed. It needs a decision from two new reviewers.");
-    }
+    await throwIfHoldsRejection(prisma, process);
 
     const closed = await prisma.$transaction(async (tx) => {
-        // CAS on the status just read, still unpaid: a payment or reject landing in
-        // between makes this a no-op instead of closing a paid or blocked row.
+        await lockAndAssertNoConflict(tx, process, households, actorId, "close");
+        // Under attest()'s process lock: a reject and a Board reset since the read leave the
+        // status as read but hold a rejection, which the status CAS below cannot see.
+        await lockProcessRows(tx, [processId]);
+        await throwIfHoldsRejection(tx, process);
+        // CAS on the status just read, still unpaid: a payment or a status change since
+        // the read refuses instead of closing a paid or blocked row.
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere(process.status), paidAt: null },
             data: { status: "ARCHIVED", archivedFromStatus: process.status, stageEnteredAt: new Date(), isPaymentPlanRequested: false },
@@ -258,7 +279,8 @@ export async function unarchiveApplication(processId: number, actorId: number) {
     const process = await prisma.orgMembershipProcess.findUnique({ where: { id: processId } });
     if (!process) throw new ReviewError("not_found", "Application not found.");
     if (process.status !== "ARCHIVED") throw new ReviewError("wrong_phase", "Only a closed application can be reopened.");
-    await assertNoConflict(process, actorId, "reopen");
+    const households = await reviewHouseholds(prisma, process);
+    await assertNoConflict(prisma, process, households, actorId, "reopen");
 
     const target = process.archivedFromStatus ?? undefined;
     if (!target || !RESTORABLE_STATUSES.has(target)) {
@@ -273,6 +295,7 @@ export async function unarchiveApplication(processId: number, actorId: number) {
             // Same lock startIntake/createRenewalProcess take, so a new application
             // can't open between the sibling check and the reopen.
             if (householdId != null) await tx.$queryRaw`SELECT id FROM "OrgMembership" WHERE "householdId" = ${householdId} FOR UPDATE`;
+            await lockAndAssertNoConflict(tx, process, households, actorId, "reopen");
             if (process.kind === "PERSON_BG" && await wrongPersonClosedAt(tx, processId)) {
                 throw new ReviewError("wrong_phase", "The Board closed this check review as opened for the wrong person. Reopen it with a reason instead.");
             }

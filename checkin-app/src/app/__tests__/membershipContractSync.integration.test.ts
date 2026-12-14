@@ -54,7 +54,7 @@ async function makeApplicant(data: Record<string, unknown> = {}, opts: { checkSt
             ...data,
         },
     });
-    const user = await prisma.person.create({
+    const user = await fixtureClient.person.create({
         data: { email: `lead-${proc.id}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: !!opts.checkStarted },
     });
     if (opts.checkStarted) {

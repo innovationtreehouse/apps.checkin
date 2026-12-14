@@ -3,6 +3,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { config } from "@/lib/config";
 import { quickBooks } from "@/lib/components/ports";
 import { logger } from "@/lib/logger";
+import { DEV_SEED_ACCOUNTS } from "@/lib/dev/linkNames";
 
 // The app's read-only copy of QuickBooks' account and Class lists.
 // Pickers and save-time checks read only this copy; posting and System Status read QuickBooks live.
@@ -53,6 +54,19 @@ export async function savedQuickBooksAccounts(): Promise<SavedAccount[]> {
     return (await savedEntries("account")).flatMap((e) =>
         isString(e.id) && isString(e.name) && isString(e.accountType) ? [{ id: e.id, name: e.name, accountType: e.accountType, active: e.active !== false }] : [],
     );
+}
+
+// Stand-in accounts for CHECKIN_ENV=local: the dev seed's names, with digit ids as the role form
+// requires, and one inactive account so the inactive path can be tried locally.
+export const LOCAL_QUICKBOOKS_ACCOUNTS = [
+    ...DEV_SEED_ACCOUNTS.map((a, i) => ({ id: String(8001 + i), ...a, active: true })),
+    { id: "8900", name: "Old savings", accountType: "Bank", active: false },
+];
+
+/** Every account in the app's QuickBooks list by its full name, inactive ones flagged, for the role picker and every account check. */
+export async function listQuickBooksAccounts() {
+    if (config.quickBooksMockActive()) return LOCAL_QUICKBOOKS_ACCOUNTS.map((a) => ({ ...a }));
+    return savedQuickBooksAccounts();
 }
 
 /** The copy's Classes by full name; empty before the first refresh. */

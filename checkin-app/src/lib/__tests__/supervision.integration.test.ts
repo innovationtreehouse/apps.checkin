@@ -41,7 +41,7 @@ describe('supervising adults (integration)', () => {
 
     /** A cleared adult of their own ACTIVE member household. */
     async function makeAdult(key: string, opts: { isKeyholder?: boolean; cleared?: boolean } = {}) {
-        const person = await prisma.person.create({
+        const person = await fixtureClient.person.create({
             data: {
                 name: key,
                 email: `${key}-${TAG}@example.com`,
@@ -59,7 +59,7 @@ describe('supervising adults (integration)', () => {
 
     /** A second adult inside an existing person's household. */
     async function makeHouseholdMate(key: string, ofKey: string) {
-        people[key] = await prisma.person.create({
+        people[key] = await fixtureClient.person.create({
             data: {
                 name: key,
                 email: `${key}-${TAG}@example.com`,
@@ -93,7 +93,7 @@ describe('supervising adults (integration)', () => {
         await makeAdult('gil');
         await makeAdult('eve', { cleared: false });
 
-        people.fay = await prisma.person.create({
+        people.fay = await fixtureClient.person.create({
             data: {
                 name: 'fay',
                 email: `fay-${TAG}@example.com`,

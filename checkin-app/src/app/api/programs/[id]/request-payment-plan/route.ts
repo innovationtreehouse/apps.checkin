@@ -7,8 +7,8 @@ import { apiError } from "@/lib/api-response";
 import { isComponentHttpError, parseId } from "@checkin/component-kit";
 import { isKnownAdult } from "@/lib/programAge";
 import { changeProgramStockWith, StockNotRecordedError } from "@/lib/shopify/stock";
-import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
-import { ScholarshipRequestKind } from "@/generated/prisma/client";
+import { requestPaymentPlanWithHold, requestPaymentPlanWithoutHold, retryPaymentPlanWithoutHold } from "@/lib/programs/enrollmentCommands";
+import { ScholarshipRequestKind, type FeeHelpRequest } from "@/generated/prisma/client";
 import { scholarshipRequestKindLabel } from "@/lib/scholarshipRequestKind";
 import { resolveScholarshipRecipients, enqueueReviewTeam, enqueueScholarshipAck, type ScholarshipRecipient } from "@/lib/scholarshipEmails";
 import { deliverOutbox } from "@/lib/emailOutbox";
@@ -108,7 +108,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // A denied request is not sent again: the family keeps the place and may still pay,
         // and follows up with finance. The requestFlag CAS also refuses a denied row, so a
         // denial that lands after this read is kept.
-        if (participant.paymentPlanDeniedAt) {
+        if (wasDenied(participant)) {
             return apiError(await deniedRequestMessage(), 409);
         }
 
@@ -145,20 +145,14 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // double-submit notifies once: the loser sees the flag already set and matches 0.
         // The flip, the hold stamp and the -1 commit in one transaction: a finance approval
         // never sees the request flag without its hold, and the -1 is owed the moment the hold is.
+        const key = { programId, personId };
         const outcome = { flipped: 0, held: 0 };
         const emails: number[] = [];
         let warning: string | undefined;
         try {
             await changeProgramStockWith(participant.program, "scholarship-hold", async (tx) => {
                 emails.length = 0;
-                outcome.flipped = (await tx.programParticipant.updateMany({
-                    where: { programId, personId, ...ENROLLMENT_WRITES.requestFlag.where },
-                    data: ENROLLMENT_WRITES.requestFlag.data(),
-                })).count;
-                outcome.held = (await tx.programParticipant.updateMany({
-                    where: { programId, personId, ...ENROLLMENT_WRITES.takeHold.where },
-                    data: { ...ENROLLMENT_WRITES.takeHold.data(new Date()), ...kindData },
-                })).count;
+                Object.assign(outcome, await requestPaymentPlanWithHold(tx, key, kindData));
                 if (outcome.flipped > 0 && outcome.held > 0) emails.push(...(await requestEmails(tx, false)));
                 return { result: null, delta: outcome.held > 0 ? -1 : 0 };
             }, { inRequest: true });
@@ -175,18 +169,12 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             // the 7-day non-payment sweep (which filters isPaymentPlanRequested:false) never
             // auto-kicks it. inventoryHeldAt: null keeps a held row (denied or not) untouched.
             outcome.flipped = await prisma.$transaction(async (tx) => {
-                const { count } = await tx.programParticipant.updateMany({
-                    where: { programId, personId, ...ENROLLMENT_WRITES.requestWithoutHold.where },
-                    data: { ...ENROLLMENT_WRITES.requestWithoutHold.data(), ...kindData },
-                });
+                const count = await requestPaymentPlanWithoutHold(tx, key, kindData);
                 if (count > 0) emails.push(...(await requestEmails(tx, true)));
                 return count;
             });
             // A hold-failed retry: the request is already recorded; a stated kind still overwrites.
-            const retried = outcome.flipped > 0 || (await prisma.programParticipant.updateMany({
-                where: { programId, personId, ...ENROLLMENT_WRITES.retryWithoutHold.where },
-                data: { ...ENROLLMENT_WRITES.retryWithoutHold.data(), ...kindData },
-            })).count > 0;
+            const retried = outcome.flipped > 0 || (await retryPaymentPlanWithoutHold(prisma, key, kindData)) > 0;
             if (retried) {
                 // Applicant-facing: never tell them to retry — the request is
                 // recorded and the board finalizes it. Nothing is required of them.
@@ -204,9 +192,9 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         if (outcome.flipped === 0 && outcome.held === 0 && warning === undefined) {
             const current = await prisma.programParticipant.findUnique({
                 where: { programId_personId: { programId, personId } },
-                select: { paymentPlanDeniedAt: true },
+                select: { paymentPlanDeniedAt: true, feeHelpRequest: true },
             });
-            if (current?.paymentPlanDeniedAt) return apiError(await deniedRequestMessage(), 409);
+            if (current && wasDenied(current)) return apiError(await deniedRequestMessage(), 409);
         }
 
         // Written only by the flip that records the request: a fresh hold or a hold-failed request,
@@ -227,6 +215,11 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         return apiError("Failed to request payment plan", 500);
     }
 });
+
+/** A denial without a hold stamps no paymentPlanDeniedAt; only feeHelpRequest records it. */
+function wasDenied(row: { paymentPlanDeniedAt: Date | null; feeHelpRequest: FeeHelpRequest }): boolean {
+    return row.paymentPlanDeniedAt !== null || row.feeHelpRequest === 'DENIED';
+}
 
 /** The refusal for a denied request: where the family follows up, never an invented address. */
 async function deniedRequestMessage(): Promise<string> {

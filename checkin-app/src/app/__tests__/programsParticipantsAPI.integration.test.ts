@@ -72,7 +72,7 @@ describe('Program Participants API Integration Tests', () => {
         });
 
         // Create Admin
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             // Adult DOB: this persona self-enrolls in the conflict-of-interest
             // capacity test, which must reach the capacity limit rather than stop
             // at the known-adult self-gate.
@@ -88,7 +88,7 @@ describe('Program Participants API Integration Tests', () => {
         adminId = admin.id;
 
         // Create Lead
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             // Adult DOB: this persona self-enrolls in the double-submit test below.
             data: {
                 email: 'lead-partic-api-test@example.com',
@@ -101,7 +101,7 @@ describe('Program Participants API Integration Tests', () => {
         leadId = lead.id;
 
         // Create Common User (25 years old)
-        const commonUser = await prisma.person.create({
+        const commonUser = await fixtureClient.person.create({
             data: {
                 email: 'common-partic-api-test@example.com',
                 name: 'Common',
@@ -114,7 +114,7 @@ describe('Program Participants API Integration Tests', () => {
 
         // Create Other User (underage: 10 years old), in a household with an adult lead
         const otherHousehold = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
-        const otherGuardian = await prisma.person.create({
+        const otherGuardian = await fixtureClient.person.create({
             data: {
                 email: 'other-guardian-partic-api-test@example.com',
                 name: 'Other Guardian',
@@ -124,7 +124,7 @@ describe('Program Participants API Integration Tests', () => {
             }
         });
         otherGuardianId = otherGuardian.id;
-        const otherUser = await prisma.person.create({
+        const otherUser = await fixtureClient.person.create({
             data: {
                 email: 'other-partic-api-test@example.com',
                 name: 'Other Underage',
@@ -137,11 +137,11 @@ describe('Program Participants API Integration Tests', () => {
         // Board member who leads a household containing a 25yo dependent. The
         // board flag lives on the session, not the DB row — see the mocks below.
         const boardHousehold = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: 'board-partic-api-test@example.com', name: 'Board Parent', householdId: boardHousehold.id }
         });
         boardId = board.id;
-        const dependent = await prisma.person.create({
+        const dependent = await fixtureClient.person.create({
             data: {
                 email: 'dep-partic-api-test@example.com',
                 name: 'Board Dependent',
@@ -150,7 +150,7 @@ describe('Program Participants API Integration Tests', () => {
             }
         });
         depId = dependent.id;
-        const youthDependent = await prisma.person.create({
+        const youthDependent = await fixtureClient.person.create({
             data: {
                 email: 'youthdep-partic-api-test@example.com',
                 name: 'Board Youth Dependent',
@@ -167,11 +167,11 @@ describe('Program Participants API Integration Tests', () => {
         // Same household, board flag, but NOT the lead — the case `isHouseholdLead`
         // alone misses. Plus a second dependent so this actor has an own-household
         // target that no other test has already enrolled.
-        const boardNonLead = await prisma.person.create({
+        const boardNonLead = await fixtureClient.person.create({
             data: { email: 'board-nonlead-partic-api-test@example.com', name: 'Board Non-Lead', householdId: boardHousehold.id }
         });
         boardNonLeadId = boardNonLead.id;
-        const dependent2 = await prisma.person.create({
+        const dependent2 = await fixtureClient.person.create({
             data: {
                 email: 'dep2-partic-api-test@example.com',
                 name: 'Board Dependent Two',
@@ -181,7 +181,7 @@ describe('Program Participants API Integration Tests', () => {
         });
         dep2Id = dependent2.id;
 
-        const boardRemover = await prisma.person.create({
+        const boardRemover = await fixtureClient.person.create({
             data: {
                 email: 'board-remover-partic-api-test@example.com',
                 name: 'Board Remover',
@@ -232,7 +232,7 @@ describe('Program Participants API Integration Tests', () => {
             data: { name: "Test HH", orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT }
         });
         memberHouseholdId = memberHousehold.id;
-        const member = await prisma.person.create({
+        const member = await fixtureClient.person.create({
             data: {
                 email: 'member-partic-api-test@example.com',
                 name: 'Org Member',
@@ -775,10 +775,10 @@ describe('Program Participants API Integration Tests', () => {
         it('should block a self-enroller whose age is unverifiable, pointing them at age capture', async () => {
              // An adult lead lets the household enroll, so the refusal is about this person's own age.
              const noAgeHousehold = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
-             const noAgeLead = await prisma.person.create({
+             const noAgeLead = await fixtureClient.person.create({
                  data: { email: 'noage-lead-partic-api-test@example.com', name: 'No Age Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: noAgeHousehold.id }
              });
-             const noAge = await prisma.person.create({
+             const noAge = await fixtureClient.person.create({
                  data: { email: 'noage-partic-api-test@example.com', name: 'No Age', householdId: noAgeHousehold.id }
              });
              try {

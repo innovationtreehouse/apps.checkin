@@ -3,16 +3,21 @@ import type { TxClient } from "@/lib/db-client";
 import { config } from "@/lib/config";
 import { refreshQuickBooksLists } from "@/lib/finance/quickBooksLists";
 import { listQuickBooksClasses } from "@/lib/finance/budgetOwners";
-import { listQuickBooksAccounts } from "@/lib/finance/booksMap";
+import { listQuickBooksAccounts } from "@/lib/finance/quickBooksLists";
 import { getAccessToken } from "@/lib/shopify/client";
 import { getProductByHandle, type AdminProduct } from "@/lib/shopify/products";
 import { variantSlotYears } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
 import { BOOKS_MAP_ROLES, BOOKS_MAP_ROLE_ACCOUNT_TYPES } from "@checkin/quickbooks";
-import { DEV_SEED_BUCKET_CLASSES, DEV_SEED_MEMBERSHIP_HANDLE, DEV_SEED_ROLE_ACCOUNTS, devSeedProgramHandle } from "@/lib/dev/linkNames";
-
-/** A link failure whose message names what to fix; the reset shows it to the tester. */
-export class DevLinkError extends Error {}
+import { DevLinkError } from "@/lib/dev/linkError";
+import { devStoreAdmin } from "@/lib/dev/devStoreSetup";
+import {
+    DEV_SEED_BUCKET_CLASSES,
+    DEV_SEED_MEMBERSHIP_HANDLE,
+    DEV_SEED_ROLE_ACCOUNTS,
+    DEV_SEED_VOLUNTEER_DISCOUNT_CODE,
+    devSeedProgramHandle,
+} from "@/lib/dev/linkNames";
 
 export const RUN_SETUP_SCRIPTS = "Run the dev sandbox and dev-store setup scripts to create what is missing, then reset again.";
 
@@ -60,7 +65,7 @@ export async function linkDevExternalIds(): Promise<string> {
     let shopify = "Shopify left to the local mock";
     if (env === "dev") {
         const linked = await findShopifyIds(missing, writes);
-        shopify = `${linked.years} membership years, ${linked.programs} programs`;
+        shopify = `${linked.years} membership years, the volunteer discount code, ${linked.programs} programs`;
     }
 
     if (missing.length > 0) throw new DevLinkError(`The reset could not find: ${missing.join("; ")}. ${RUN_SETUP_SCRIPTS}`);
@@ -87,6 +92,10 @@ async function findShopifyIds(missing: string[], writes: Write[]): Promise<{ yea
         if (!variantId) missing.push(`Shopify variant "${membershipYear}" on "${DEV_SEED_MEMBERSHIP_HANDLE}"`);
         else writes.push((tx) => tx.membershipYearVariant.upsert({ where: { membershipYear }, create: { membershipYear, shopifyVariantId: variantId }, update: { shopifyVariantId: variantId } }));
     }
+
+    const code = DEV_SEED_VOLUNTEER_DISCOUNT_CODE;
+    if (!(await devStoreAdmin(storeDomain, accessToken).discountCodeExists(code))) missing.push(`Shopify discount code "${code}"`);
+    else writes.push((tx) => tx.boardSettings.update({ where: { id: 1 }, data: { volunteerFamilyDiscountCode: code } }));
 
     const programs = await prisma.program.findMany({ select: { id: true, name: true } });
     for (const program of programs) {

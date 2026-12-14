@@ -68,7 +68,7 @@ describe('Program payment-plan routes', () => {
     const householdIds: number[] = [];
 
     beforeAll(async () => {
-        const mentor = await prisma.person.create({
+        const mentor = await fixtureClient.person.create({
             data: { name: 'PP Mentor', email: `mentor-${TAG}@example.com`, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
         });
         mentorId = mentor.id;
@@ -79,7 +79,7 @@ describe('Program payment-plan routes', () => {
         });
         programId = program.id;
 
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { name: 'PP Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
         });
         boardId = board.id;
@@ -88,19 +88,19 @@ describe('Program payment-plan routes', () => {
         // A second board member in a DIFFERENT household — the non-conflicted
         // approver, and (since finance-ops excludes sysadmins) the
         // remedy when the first board member has a household conflict.
-        const board2 = await prisma.person.create({
+        const board2 = await fixtureClient.person.create({
             data: { name: 'PP Board Two', email: `board2-${TAG}@example.com`, isBoardMember: true, household: { create: { name: "Test HH2", ...WITH_EMERGENCY_CONTACT } } },
         });
         board2Id = board2.id;
         householdIds.push(board2.householdId);
 
         // A household-mate of the board member — the conflict-of-interest target.
-        const boardKin = await prisma.person.create({
+        const boardKin = await fixtureClient.person.create({
             data: { name: 'PP Board Kin', email: `boardkin-${TAG}@example.com`, householdId: board.householdId },
         });
         boardKinId = boardKin.id;
 
-        const self = await prisma.person.create({
+        const self = await fixtureClient.person.create({
             // Adult DOB: this persona requests its OWN payment plan, and only a
             // known adult may.
             data: {
@@ -114,7 +114,7 @@ describe('Program payment-plan routes', () => {
         selfId = self.id;
         householdIds.push(self.householdId);
 
-        const other = await prisma.person.create({
+        const other = await fixtureClient.person.create({
             // Adult DOB: this persona self-enrolls and self-requests in tests whose
             // subject is capacity / ACK copy, not the youth gate.
             data: {
@@ -128,7 +128,7 @@ describe('Program payment-plan routes', () => {
         otherId = other.id;
         householdIds.push(other.householdId);
 
-        const noise = await prisma.person.create({
+        const noise = await fixtureClient.person.create({
             data: { name: 'PP Noise', email: `noise-${TAG}@example.com`, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
         });
         noiseId = noise.id;
@@ -168,7 +168,7 @@ describe('Program payment-plan routes', () => {
             where: { programId_personId: { programId, personId: participantId } },
             // scholarshipRequestKind resets too: the row is reused across cases, and a
             // kind left over from a previous one would read as this request's own.
-            update: { status: 'PENDING', isPaymentPlanRequested: opts.requested, pendingSince: new Date(), inventoryHeldAt: held, paymentPlanDeniedAt: null, scholarshipRequestKind: null },
+            update: { status: 'PENDING', isPaymentPlanRequested: opts.requested, pendingSince: new Date(), inventoryHeldAt: held, paymentPlanDeniedAt: null, feeHelpRequest: opts.requested ? 'OPEN' : 'NONE', scholarshipRequestKind: null },
             create: { programId, personId: participantId, status: 'PENDING', isPaymentPlanRequested: opts.requested, pendingSince: new Date(), inventoryHeldAt: held },
         });
     }
@@ -480,13 +480,13 @@ describe('Program payment-plan routes', () => {
 
             beforeAll(async () => {
                 const { householdId } = await prisma.person.findUniqueOrThrow({ where: { id: selfId }, select: { householdId: true } });
-                selfLeadId = (await prisma.person.create({
+                selfLeadId = (await fixtureClient.person.create({
                     data: { name: 'PP Self Lead', email: `selflead-${TAG}@example.com`, dateOfBirth: ADULT_DOB, isHouseholdLead: true, householdId },
                 })).id;
-                selfKinId = (await prisma.person.create({
+                selfKinId = (await fixtureClient.person.create({
                     data: { name: 'PP Self Kin', email: `selfkin-${TAG}@example.com`, dateOfBirth: ADULT_DOB, householdId },
                 })).id;
-                const otherLead = await prisma.person.create({
+                const otherLead = await fixtureClient.person.create({
                     data: {
                         name: 'PP Other Lead', email: `otherlead-${TAG}@example.com`, dateOfBirth: ADULT_DOB, isHouseholdLead: true,
                         household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } },
@@ -1086,7 +1086,7 @@ describe('Program payment-plan routes', () => {
             await enroll(selfId, { requested: true, held: false }); // PENDING_HOLD_FAILED
             const auditsBefore = await prisma.auditLog.count({ where: { tableName: 'ProgramParticipant', affectedEntityId: selfId, secondaryAffectedEntity: programId } });
             // The hold is written, uncommitted, on a connection outside the app's pool: the
-            // deny's held step skips the row, and its unheld step waits on the row lock.
+            // deny sees no committed hold, so it tries only its unheld step, which waits on the row lock.
             const holder = new Client({ connectionString: process.env.DATABASE_URL });
             await holder.connect();
             let deny!: Promise<Response>;
@@ -1109,7 +1109,7 @@ describe('Program payment-plan routes', () => {
                     const { rows } = await holder.query<{ n: number }>(
                         `SELECT count(*)::int AS n FROM pg_stat_activity
                          WHERE datname = current_database() AND pid <> pg_backend_pid()
-                           AND wait_event_type = 'Lock' AND query LIKE '%UPDATE%"ProgramParticipant"%'`,
+                           AND wait_event_type = 'Lock' AND query LIKE '%"ProgramParticipant"%'`,
                     );
                     waiting = rows[0].n;
                     if (waiting === 0) await new Promise((r) => setTimeout(r, 50));
@@ -1155,7 +1155,7 @@ describe('Program payment-plan routes', () => {
             opts: { isHouseholdLead?: boolean } = {},
         ): Promise<{ id: number; email: string }> {
             const email = `email-${label}-${TAG}@example.com`;
-            const p = await prisma.person.create({
+            const p = await fixtureClient.person.create({
                 data: {
                     name: `Email ${label}`,
                     email,

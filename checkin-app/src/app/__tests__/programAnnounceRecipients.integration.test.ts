@@ -65,7 +65,7 @@ describe('notifyNewProgramAnnounced recipient set (covered-member audience)', ()
         });
 
         // Uncovered: no orgMembership at all -> fails ACTIVE_ORG_MEMBER_PERSON_WHERE.
-        await prisma.person.create({
+        await fixtureClient.person.create({
             data: { email: `uncovered-${TAG}@example.com`, name: 'Uncovered', household: { create: { name: `Uncovered HH ${TAG}` } } },
         });
 

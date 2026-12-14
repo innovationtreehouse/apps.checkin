@@ -23,6 +23,7 @@ export const THRESHOLD_RULES: Record<ThresholdField, { policyCents?: number; boa
   qbMatchWindowDays: { either: true },
   qbMaxCreatesPerRun: {},
   qbMaxCreatesPerDay: {},
+  qbWaitWarningDays: { either: true },
 };
 
 /** Fields in the change that only the Board may make. */

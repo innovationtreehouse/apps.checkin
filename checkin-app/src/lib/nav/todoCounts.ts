@@ -10,6 +10,8 @@ import { pickAddress, validateAddress } from "@/lib/address";
 import { emailAddressChecks, getConfigHealth, openConfigIssues, REQUIRED_EMAIL_SELECT } from "@/lib/configHealth";
 import { countUnhealthyCronJobs } from "@/lib/cronRuns";
 import { countProblems } from "@/lib/problems";
+import { postingAging } from "@/lib/finance/postingAging";
+import { WAIT_WARNING_DAYS } from "@checkin/quickbooks";
 import { programCheckoutBrokenWhere } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { BROKEN_HOUSEHOLD_WHERE, UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE } from "@/lib/household/filters";
@@ -24,6 +26,7 @@ import { liveMembershipYear } from "@/lib/membership/renewal";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { householdLeadsWhere } from "@/lib/household/leads";
 import { openPaymentProblems } from "@/lib/membership/notifications";
+import { unfinishedSends, type UnfinishedSends } from "@/lib/outreach/unfinished";
 
 /**
  * Aggregate "things to do" counts for the left-nav badges. Every count is scoped
@@ -100,7 +103,9 @@ export type TodoCounts = {
     // Finance holders' queue: open scholarship / payment-plan requests they decide,
     // `paymentPlanPending` on a program place and `membershipPaymentPlanPending` on
     // membership. Green pills on the Revenue Ops nav and its two payment-plan tabs.
-    finance?: { paymentPlanPending: number; membershipPaymentPlanPending: number };
+    // `qbPostingAged` = records waiting to post to QuickBooks longer than `qbWaitWarningDays`
+    // (lib/finance/postingAging.ts). Red pill on the Books map tab.
+    finance?: { paymentPlanPending: number; membershipPaymentPlanPending: number; qbPostingAged: number; qbWaitWarningDays: number };
     // Infra-health gaps (admins + board only). Both halves drive the ONE red System
     // Status nav badge; the full detail lives at /api/system-status/config-health.
     // `openIssues` = failing system-config checks (e.g. Zoho e-sign unconfigured) —
@@ -125,6 +130,9 @@ export type TodoCounts = {
     // `conflicts` = overlapping-visit conflicts across the caller's led programs;
     // drives the red badge on the "Programs I Lead" nav item and the Conflicts subtab.
     lead?: { programs: LedProgram[]; conflicts?: number };
+    // Outreach senders (board, sysadmin, operations): queued items left in bulk email sends
+    // idle past UNFINISHED_IDLE_MS, and those sends' item totals. Absent when none is unfinished.
+    outreach?: UnfinishedSends;
     // Per-library pill counts from the providers in lib/navLibraryCounts.ts, keyed
     // by library then by count name. A library is absent when the viewer cannot see
     // it, its provider failed, or none is registered; the block is absent when empty.
@@ -171,6 +179,11 @@ export async function todoCounts(user: AuthenticatedUser): Promise<TodoCounts> {
         const { admin, configHealth } = await boardCounts(user);
         result.admin = admin;
         result.configHealth = configHealth;
+    }
+
+    if (user.isBoardMember || user.isSysadmin || user.isOperations) {
+        const outreach = await unfinishedSends();
+        if (outreach) result.outreach = outreach;
     }
 
     if (user.isFinance === true) result.finance = await financeCounts();
@@ -555,9 +568,9 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
     };
 }
 
-/** Finance surface: the scholarship / payment-plan requests a finance holder decides. */
+/** Finance surface: the scholarship / payment-plan requests a finance holder decides, and the records long waiting to post to QuickBooks. */
 async function financeCounts(): Promise<NonNullable<TodoCounts["finance"]>> {
-    const [paymentPlanPending, membershipPaymentPlanPending] = await Promise.all([
+    const [paymentPlanPending, membershipPaymentPlanPending, aging] = await Promise.all([
         // Mirrors GET /api/finance-ops/payment-plans' default filter so the badge can't
         // over-count. PENDING_HOLD_FAILED rows (inventoryHeldAt null) sit in the Board's
         // Shopify reconciliation queue instead.
@@ -565,6 +578,10 @@ async function financeCounts(): Promise<NonNullable<TodoCounts["finance"]>> {
             where: { status: "PENDING", isPaymentPlanRequested: true, inventoryHeldAt: { not: null }, paymentPlanDeniedAt: null },
         }),
         prisma.orgMembershipProcess.count({ where: { status: "PENDING_PAYMENT", isPaymentPlanRequested: true, orgMembership: { household: { archivedAt: null } } } }),
+        postingAging().catch((err: unknown) => {
+            console.error("nav counts: QuickBooks posting aging failed", err);
+            return { aged: [], thresholdDays: WAIT_WARNING_DAYS };
+        }),
     ]);
-    return { paymentPlanPending, membershipPaymentPlanPending };
+    return { paymentPlanPending, membershipPaymentPlanPending, qbPostingAged: aging.aged.length, qbWaitWarningDays: aging.thresholdDays };
 }

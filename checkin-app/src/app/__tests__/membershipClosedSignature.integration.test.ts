@@ -37,7 +37,7 @@ const TAG = 'closed-signature-test';
 
 async function makePerson(role: string, data: { householdId?: number; isHouseholdLead?: boolean } = {}) {
     const householdId = data.householdId ?? (await prisma.household.create({ data: { name: `${role} ${TAG}` } })).id;
-    return prisma.person.create({ data: { email: `${role}-${crypto.randomUUID()}-${TAG}@example.com`, name: role, ...data, householdId } });
+    return fixtureClient.person.create({ data: { email: `${role}-${crypto.randomUUID()}-${TAG}@example.com`, name: role, ...data, householdId } });
 }
 
 /** A household whose lead has an open signing request, closed by a board member from outside it. */

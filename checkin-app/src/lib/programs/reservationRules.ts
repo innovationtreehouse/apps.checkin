@@ -33,6 +33,12 @@ export function reminderDay(deadline: Date, daysBefore: number): Date {
     return new Date(deadline.getTime() - daysBefore * DAY_MS);
 }
 
+/** The days of a schedule whose reminder day fell before `today` under `deadline`. */
+export function passedReminderDays(deadline: Date | null, reminderDays: readonly number[], today: Date): number[] {
+    if (!deadline) return [];
+    return reminderDays.filter((d) => reminderDay(deadline, d).getTime() < today.getTime());
+}
+
 /** Whether a reservation made `today` comes after the run's first reminder day. */
 export function insideReminderWindow(deadline: Date, reminderDays: readonly number[], today: Date): boolean {
     if (reminderDays.length === 0) return false;

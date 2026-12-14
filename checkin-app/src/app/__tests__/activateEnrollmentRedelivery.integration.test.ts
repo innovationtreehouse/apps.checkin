@@ -35,7 +35,7 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
     let personId: number;
 
     beforeAll(async () => {
-        const person = await prisma.person.create({
+        const person = await fixtureClient.person.create({
             data: { name: 'Redelivery Self', email: `self-${TAG}@example.com`, household: { create: { name: 'HH' } } },
         });
         personId = person.id;

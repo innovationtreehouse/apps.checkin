@@ -115,7 +115,7 @@ describe('Ownership-boundary authorization', () => {
         return (await prisma.household.create({ data: { name: `${label} ${TAG}` } })).id;
     }
     async function mkMember(householdId: number, name: string, lead = false) {
-        const p = await prisma.person.create({ data: { name: `${name} ${TAG}`, householdId } });
+        const p = await fixtureClient.person.create({ data: { name: `${name} ${TAG}`, householdId } });
         if (lead) await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
         return p.id;
     }

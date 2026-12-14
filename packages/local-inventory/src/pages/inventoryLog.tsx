@@ -51,6 +51,12 @@ const FIELD_LABELS: Record<string, string> = {
   backstockLocationId: "Backstock Location",
 };
 
+/** side_effect: a change the system made to keep an item consistent while carrying out a user's action. */
+const CHANGE_TYPE_BADGES: Record<string, { label: string; color: string }> = {
+  manual: { label: "manual", color: "gray" },
+  side_effect: { label: "side effect", color: "orange" },
+};
+
 type View = "parts" | "applies";
 /** Maps receipt ids to their Part mapping receipt ids; the host supplies it to viewers who can open Part mapping. */
 export type ReceivedReceiptIds = (receiptIds: readonly string[]) => Promise<Record<string, number>>;
@@ -163,7 +169,7 @@ function PartsView({ receiptId, onReceipt }: { receiptId: string; onReceipt: (id
                     {rows.data.map((entry) => (
                       <Table.Tr key={entry.id}>
                         <Table.Td>{new Date(entry.changedAt).toLocaleString()}</Table.Td>
-                        <Table.Td><Badge color={entry.changeType === "manual" ? "gray" : "blue"} variant="light">{entry.changeType}</Badge></Table.Td>
+                        <Table.Td><Badge color={CHANGE_TYPE_BADGES[entry.changeType]?.color ?? "blue"} variant="light">{CHANGE_TYPE_BADGES[entry.changeType]?.label ?? entry.changeType}</Badge></Table.Td>
                         <Table.Td ff="monospace">{formatGtinDisplay(entry.gtin13)}</Table.Td>
                         <Table.Td>{FIELD_LABELS[entry.fieldChanged] ?? entry.fieldChanged}</Table.Td>
                         <Table.Td>{entry.valueBefore ?? "—"}</Table.Td>

@@ -383,6 +383,8 @@ Read these before changing the relevant area — start here, then follow links.
 
 When a change would conflict with an organisational policy, stop and escalate to the owner.
 
+**Domain rules — read first.** The Board and operations decisions a change must respect are kept outside this repo. Read the relevant domain before changing behaviour in it. If a change contradicts a rule, raise it rather than quietly going ahead; a Policy-tier rule can't be changed in a PR. A session that changes a rule edits it there itself, and never quotes or links it from this repo, a PR or an issue.
+
 **Docs and conventions**
 - `docs/DOCUMENTATION_STANDARD.md` — how documentation is organised, written, and retired: the document classes and the working-doc lifecycle (write it in `docs/in-design/`, delete it at merge). Read before writing or moving any doc.
 - `docs/conventions.md` — how we build, independent of any domain.

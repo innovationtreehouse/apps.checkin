@@ -15,6 +15,7 @@
 import { POST } from '@/app/api/my-programs/conflicts/resolve/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -34,23 +35,23 @@ describe('My-programs conflicts resolve API', () => {
     const hoursAgo = (h: number) => new Date(Date.now() - h * 60 * 60 * 1000);
 
     beforeAll(async () => {
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'Lead', household: { create: { name: "Test HH" } } },
         });
         leadId = lead.id;
         householdId = lead.householdId;
 
-        const otherLead = await prisma.person.create({
+        const otherLead = await fixtureClient.person.create({
             data: { email: `other-lead-${TAG}@example.com`, name: 'Other Lead', householdId },
         });
         otherLeadId = otherLead.id;
 
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: `admin-${TAG}@example.com`, name: 'Admin', isSysadmin: true, householdId },
         });
         adminId = admin.id;
 
-        const participant = await prisma.person.create({
+        const participant = await fixtureClient.person.create({
             data: { email: `participant-${TAG}@example.com`, name: 'Participant', householdId },
         });
         participantId = participant.id;

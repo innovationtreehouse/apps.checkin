@@ -4,11 +4,12 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { db } from "../../db";
 import { MailMessageGone, type MailboxReader, type MailMessage } from "../../contract";
 import { createMemoryFileStore } from "../../lib/fileStorage";
-import { processCapturedMessage, readMailbox } from "../../services/mailIntake";
-import { mailQueueService } from "../../services/mailQueueService";
+import { processCapturedMessage } from "../../services/mailIntake";
+import { countUnprocessedMailExpiringSoon, mailQueueService } from "../../services/mailQueueService";
 import { MAIL_STILL_STUCK, retryStuckItem, stuckItems, WAITING_NOTICE_MS } from "../../stuckItems";
 import { describeDb } from "../helpers/db";
 import { HistoryMailbox } from "../helpers/mailHistory";
+import { runMail } from "../helpers/mailRun";
 import { toRaw } from "../helpers/mime";
 import { actAs, ALICE, clearAll, configure, FINANCE, okOcr, TEST_ORG_ID } from "../helpers/setup";
 
@@ -75,7 +76,7 @@ beforeEach(async () => {
 describeDb("raw mail capture", () => {
   it("stores the whole message and its row, then processes it from that copy", async () => {
     send("m1");
-    expect(await readMailbox()).toMatchObject({ status: "ok", captured: 1, messages: 1, receipts: 1 });
+    expect(await runMail()).toMatchObject({ status: "ok", captured: 1, messages: 1, receipts: 1 });
     const row = await db.receiptMailMessage.findFirstOrThrow();
     const raw = raws.get("m1")!;
     expect(row).toMatchObject({
@@ -93,10 +94,10 @@ describeDb("raw mail capture", () => {
 
   it("writes nothing more, and fetches nothing, on a second run", async () => {
     send("m1");
-    await readMailbox();
+    await runMail();
     const before = await made();
     fetched.length = 0;
-    expect(await readMailbox()).toMatchObject({ captured: 0, messages: 0, receipts: 0 });
+    expect(await runMail()).toMatchObject({ captured: 0, messages: 0, receipts: 0 });
     expect(fetched).toEqual([]);
     expect(await made()).toEqual(before);
     expect(await db.receiptMailMessage.count()).toBe(1);
@@ -112,7 +113,7 @@ describeDb("raw mail capture", () => {
       return answer;
     };
     try {
-      expect(await readMailbox()).toMatchObject({ status: "ok", failed: 0, receipts: 1 });
+      expect(await runMail()).toMatchObject({ status: "ok", failed: 0, receipts: 1 });
     } finally {
       reader.getRaw = getRaw;
     }
@@ -124,7 +125,7 @@ describeDb("raw mail capture", () => {
     await db.receiptMailItem.create({
       data: { orgId: TEST_ORG_ID, gmailMessageId: "old", attachmentHash: "h", receivedAt: new Date(), senderAddress: "alice@example.org", status: "assigned" },
     });
-    expect(await readMailbox()).toMatchObject({ captured: 0, skipped: 1 });
+    expect(await runMail()).toMatchObject({ captured: 0, skipped: 1 });
     expect(fetched).toEqual([]);
     expect(await db.receiptMailMessage.count()).toBe(0);
   });
@@ -136,7 +137,7 @@ describeDb("raw mail capture", () => {
       data: { orgId: TEST_ORG_ID, gmailMessageId: "half", attachmentHash: hashA, receivedAt: new Date(), senderAddress: "alice@example.org", status: "assigned" },
     });
     await db.receiptMailAtRisk.create({ data: { orgId: TEST_ORG_ID, gmailMessageId: "half", receivedAt: new Date() } });
-    expect(await readMailbox()).toMatchObject({ captured: 1, receipts: 1, skipped: 1 });
+    expect(await runMail()).toMatchObject({ captured: 1, receipts: 1, skipped: 1 });
     expect(await db.receiptMailAtRisk.count()).toBe(0);
   });
 });
@@ -146,7 +147,7 @@ describeDb("replaying a captured message", () => {
 
   it("changes nothing for a message already processed", async () => {
     send("m1", ["a", "b"]);
-    await readMailbox();
+    await runMail();
     const before = await made();
     const { id, processedAt } = await captured();
     expect(await processCapturedMessage(id)).toEqual({ status: "processed" });
@@ -167,7 +168,7 @@ describeDb("replaying a captured message", () => {
         },
       },
     });
-    expect(await readMailbox()).toMatchObject({ receipts: 1, failed: 1 });
+    expect(await runMail()).toMatchObject({ receipts: 1, failed: 1 });
     expect(await captured()).toMatchObject({ processedAt: null, processError: "system: store down" });
 
     bind();
@@ -184,7 +185,7 @@ describeDb("replaying a captured message", () => {
   ])("in %s, answers that the stored copy expired once it is %i days old, without asking the store", async (_env, days) => {
     bind({ rawMailRetentionDays: days });
     send("m1");
-    await readMailbox();
+    await runMail();
     const { id } = await captured();
     const get = vi.spyOn(store, "get");
 
@@ -200,7 +201,7 @@ describeDb("replaying a captured message", () => {
 
   it("answers expired in dev for a copy prod would still keep", async () => {
     send("m1");
-    await readMailbox();
+    await runMail();
     const { id } = await captured();
     await db.receiptMailMessage.update({ where: { id }, data: { capturedAt: new Date(Date.now() - 45 * DAY_MS) } });
     expect(await processCapturedMessage(id)).toMatchObject({ status: "expired" });
@@ -210,7 +211,7 @@ describeDb("replaying a captured message", () => {
 
   it("fails, and records why, when the copy is missing inside the retention window", async () => {
     send("m1");
-    await readMailbox();
+    await runMail();
     const row = await captured();
     store.objects.delete(row.rawKey);
     await expect(processCapturedMessage(row.id)).rejects.toMatchObject({ kind: "system", message: "This email's stored copy is missing" });
@@ -221,12 +222,12 @@ describeDb("replaying a captured message", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     bind({ people: { submitterByEmail: async () => { throw new Error("people lookup down"); } } });
     send("m1");
-    await readMailbox();
+    await runMail();
     const { id } = await captured();
     await db.receiptMailMessage.update({ where: { id }, data: { capturedAt: new Date(Date.now() - 31 * DAY_MS) } });
     bind();
     const get = vi.spyOn(store, "get");
-    expect(await readMailbox()).toMatchObject({ messages: 0, failed: 0 });
+    expect(await runMail()).toMatchObject({ messages: 0, failed: 0 });
     expect(get).not.toHaveBeenCalled();
   });
 
@@ -242,7 +243,7 @@ describeDb("replaying a captured message", () => {
 describeDb("replay from the mail page", () => {
   it("audits who asked, and answers the outcome alone", async () => {
     send("m1");
-    await readMailbox();
+    await runMail();
     const { id } = await db.receiptMailMessage.findFirstOrThrow();
     actAs(FINANCE);
     expect(await mailQueueService.replay(id)).toEqual({ status: "processed" });
@@ -264,7 +265,7 @@ describeDb("a captured email stuck on the Problems list", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     bind({ people: { submitterByEmail: async () => { throw new Error("people lookup down"); } } });
     send("m1");
-    await readMailbox();
+    await runMail();
     const capturedAt = new Date(Date.now() - ageMs);
     const { id } = await db.receiptMailMessage.findFirstOrThrow({ where: { gmailMessageId: "m1" } });
     const row = await db.receiptMailMessage.update({ where: { id }, data: { capturedAt }, select: { id: true, processedAt: true } });
@@ -329,10 +330,10 @@ describeDb("the mail page's list of captured emails not yet processed", () => {
     const row = await db.receiptMailMessage.create({
       data: { orgId: TEST_ORG_ID, gmailMessageId: id, receivedAt: new Date(Date.now() - ageMs - 60_000), capturedAt: new Date(Date.now() - ageMs), rawKey: `mail-raw/${id}`, rawSha256: "x", rawSize: 1 },
     });
-    return { id: row.id, receivedAt: row.receivedAt, capturedAt: row.capturedAt, processError: null as string | null };
+    return { id: row.id, receivedAt: row.receivedAt, capturedAt: row.capturedAt, processError: null as string | null, expiresAt: new Date(row.capturedAt.getTime() + 30 * DAY_MS) };
   }
 
-  it("lists every unprocessed email oldest capture first, with its processing error, flagging those past retention, with no key", async () => {
+  it("lists every unprocessed email oldest capture first, with its processing error and copy expiry, flagging those past retention, with no key", async () => {
     bind({ rawMailRetentionDays: 30 });
     const fresh = await captured("fresh", 60_000);
     const old = await captured("old", 31 * DAY_MS);
@@ -371,5 +372,35 @@ describeDb("the mail page's list of captured emails not yet processed", () => {
       data: { orgId: "00000000-0000-0000-0000-000000000002", gmailMessageId: "theirs", receivedAt: new Date(), rawKey: "mail-raw/theirs", rawSha256: "x", rawSize: 1 },
     });
     expect(await mailQueueService.listUnprocessed()).toEqual([]);
+  });
+});
+
+describeDb("the warning for captured emails that expire unprocessed", () => {
+  async function capturedAgo(id: string, ageMs: number) {
+    return db.receiptMailMessage.create({
+      data: { orgId: TEST_ORG_ID, gmailMessageId: id, receivedAt: new Date(Date.now() - ageMs), capturedAt: new Date(Date.now() - ageMs), rawKey: `mail-raw/${id}`, rawSha256: "x", rawSize: 1 },
+    });
+  }
+
+  it("counts unprocessed emails whose stored copy expires within 10 days, and none outside the window, already expired or processed", async () => {
+    bind({ rawMailRetentionDays: 30 });
+    await capturedAgo("inside", 25 * DAY_MS);
+    await capturedAgo("outside", 19 * DAY_MS);
+    await capturedAgo("expired", 31 * DAY_MS);
+    const done = await capturedAgo("done", 25 * DAY_MS);
+    await db.receiptMailMessage.update({ where: { id: done.id }, data: { processedAt: new Date() } });
+
+    expect(await countUnprocessedMailExpiringSoon()).toBe(1);
+  });
+
+  it("follows the environment's retention, and leaves out an email dismissed from the Problems list", async () => {
+    await capturedAgo("inside", 85 * DAY_MS);
+    const dismissed = await capturedAgo("dismissed", 85 * DAY_MS);
+    bind({
+      rawMailRetentionDays: 90,
+      problemDismissals: { withoutDismissed: async (_step, items) => items.filter((i) => i.id !== String(dismissed.id)) },
+    });
+
+    expect(await countUnprocessedMailExpiringSoon()).toBe(1);
   });
 });

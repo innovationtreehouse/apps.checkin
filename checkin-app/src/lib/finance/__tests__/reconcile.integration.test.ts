@@ -9,13 +9,13 @@
  * PaymentException).
  */
 import prisma from "@/lib/prisma";
-import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { snapshotBoardSettings } from "@/test-helpers/boardSettings";
 import { runReconcile } from "@/lib/finance/reconcile";
 import { raiseReversalByOrderId, returnTestOrderStock } from "@/lib/finance/reconcile/reversals";
 import { recordPaymentException } from "@/lib/finance/reconcile/exceptions";
 import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { refundableApplication } from "@/lib/membership/lifecycle";
+import { activateByProcessId } from "@/lib/membership/payment";
 import { orderEntitlesEnrollment, type EntitlementOrder } from "@/lib/finance/reconcile/program";
 import { activateProgramEnrollment } from "@/lib/programs/activateEnrollment";
 import { systemActor } from "@/lib/auditActor";
@@ -56,6 +56,7 @@ jest.mock("@/lib/shopify/stock", () => ({
     changeProgramStockWith: jest.fn((...a: unknown[]) => jest.requireActual('@/test-helpers/stockWith').forwardStockWith(...a)),
 }));
 import { adjustProgramInventory } from "@/lib/shopify/stock";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 const TAG = "reconcile-matrix-test";
 // A membership variant id the board has configured; the mirror copies it onto order lines.
@@ -114,7 +115,7 @@ async function makeApplicant(opts: {
     paid?: boolean;
 }): Promise<{ householdId: number; processId: number; membershipId: number }> {
     const hh = await prisma.household.create({ data: { name: `HH ${TAG} ${opts.email}` } });
-    await prisma.person.create({
+    await fixtureClient.person.create({
         data: { email: opts.email, name: `Lead ${opts.email}`, isHouseholdLead: true, householdId: hh.id },
     });
     const m = await fixtureClient.orgMembership.create({
@@ -154,7 +155,7 @@ async function makeProgramEnrollment(opts: {
     shopifyOrderId?: string;
 }): Promise<{ householdId: number; personId: number; programId: number; variantId: string }> {
     const hh = await prisma.household.create({ data: { name: `HH ${TAG} ${opts.email}` } });
-    const person = await prisma.person.create({
+    const person = await fixtureClient.person.create({
         data: { email: opts.email, name: `Lead ${opts.email}`, isHouseholdLead: true, householdId: hh.id },
     });
     if (opts.membership) {
@@ -429,7 +430,7 @@ describe("forward recovery", () => {
         expect(await prisma.paymentException.count({ where: { kind: "AMOUNT_MISMATCH", processId } })).toBe(0);
     });
 
-    it("raises DISCOUNT_UNAUTHORIZED and does not activate when a NON-volunteer family used the volunteer code", async () => {
+    it("raises DISCOUNT_UNAUTHORIZED and still activates when a NON-volunteer family used the volunteer code", async () => {
         // Variant gate passes (real membership product), amounts
         // are Shopify's business — but the family isn't entitled to the volunteer rate.
         const email = `volcode-${TAG}@ex.com`;
@@ -441,7 +442,9 @@ describe("forward recovery", () => {
             order({ legacyId: oid, customerEmail: email, totalCents: 2000, discountCents: 3000, discountCodes: ["volfam"] }),
         ]);
         await runReconcile();
-        expect((await prisma.orgMembershipProcess.findUnique({ where: { id: processId } }))?.status).toBe("PENDING_PAYMENT");
+        const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: processId } });
+        expect(proc?.status).toBe("ACTIVE");
+        expect(proc?.shopifyOrderId).toBe(oid);
         expect(await prisma.paymentException.count({ where: { kind: "DISCOUNT_UNAUTHORIZED", shopifyOrderId: oid } })).toBe(1);
 
         // Idempotent: a second run does not duplicate the exception.
@@ -692,6 +695,56 @@ describe("reversal detection", () => {
     });
 });
 
+describe("a membership order refunded only on its other line", () => {
+    const DONATION_VARIANT = "variant-donation-1";
+    // The membership line stays on the order; the donation line beside it was refunded.
+    const partlyRefunded = (legacyId: string, customerEmail: string | null = null) =>
+        order({ legacyId, customerEmail, financialStatus: "PARTIALLY_REFUNDED", totalCents: 7000, subtotalCents: 7000, totalRefundedCents: 2000 });
+    const lines = (orderGid: string): IncomeMirrorLineRow[] => [
+        { orderGid, variantId: MEMBERSHIP_VARIANT, title: null, sku: null, quantity: 1, currentQuantity: 1, priceCents: 5000, discountCents: 0 },
+        { orderGid, variantId: DONATION_VARIANT, title: null, sku: null, quantity: 1, currentQuantity: 0, priceCents: 2000, discountCents: 0 },
+    ];
+
+    beforeEach(() => {
+        orderLineVariantIds.mockResolvedValue([MEMBERSHIP_VARIANT, DONATION_VARIANT]);
+        incomeOrderLines.mockImplementation(async (gids: string[]) => gids.flatMap(lines));
+    });
+
+    it("raises a refund for the Board on the active membership it paid, from the webhook and the daily pass alike", async () => {
+        const oid = `${TAG}-920`;
+        const { processId } = await makeApplicant({ email: `partline-${TAG}@ex.com`, status: "ACTIVE", paid: true, shopifyOrderId: oid });
+        ordersByLegacyIds.mockResolvedValue([partlyRefunded(oid)]);
+
+        expect(await raiseReversalByOrderId(oid, "REFUND", [], `${oid}-r1`)).toBe(true);
+        expect(await prisma.paymentException.findMany({ where: { processId }, select: { kind: true, status: true } })).toEqual([{ kind: "REFUND", status: "OPEN" }]);
+
+        await runReconcile();
+        expect(await prisma.paymentException.findMany({ where: { processId }, select: { kind: true, status: true } })).toEqual([{ kind: "REFUND", status: "OPEN" }]);
+        expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId }, select: { status: true, paidAt: true } }))
+            .toEqual({ status: "ACTIVE", paidAt: expect.any(Date) });
+    });
+
+    it("does not activate an unpaid application it would have paid for", async () => {
+        const email = `partlineunpaid-${TAG}@ex.com`;
+        const oid = `${TAG}-921`;
+        const { processId } = await makeApplicant({ email, status: "PENDING_PAYMENT", bgCleared: true });
+        const o = partlyRefunded(oid, email);
+        ordersByLegacyIds.mockResolvedValue([o]);
+        ordersSyncedAfter.mockResolvedValue([o]);
+        const unpaid = { status: "PENDING_PAYMENT", paidAt: null, shopifyOrderId: null };
+        const proc = () => prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId }, select: { status: true, paidAt: true, shopifyOrderId: true } });
+
+        // The refunds webhook lands before the paid webhook.
+        await raiseReversalByOrderId(oid, "REFUND", [], `${oid}-r1`);
+        expect((await activateByProcessId(processId, oid, { appliesToYear: null })).outcome).toBe("refunded");
+        expect(await proc()).toEqual(unpaid);
+
+        await runReconcile();
+        expect(await proc()).toEqual(unpaid);
+        expect(await prisma.paymentException.count({ where: { processId, kind: "REVERSED_BEFORE_ACTIVATION" } })).toBe(1);
+    });
+});
+
 describe("program member-code entitlement (judged at the money event)", () => {
     it("does NOT flag a settled past order when the household is later deactivated — status change alone is not evidence", async () => {
         // A board member REVOKEing a household through ordinary membership ops must
@@ -781,7 +834,7 @@ describe("program order entitlement (same check as the webhook)", () => {
 
     /** A second household member enrolled PENDING in the same program. */
     async function addSibling(householdId: number, programId: number, email: string): Promise<number> {
-        const sib = await prisma.person.create({ data: { email: `sib-${email}`, name: `Sib ${email}`, householdId } });
+        const sib = await fixtureClient.person.create({ data: { email: `sib-${email}`, name: `Sib ${email}`, householdId } });
         await fixtureClient.programParticipant.create({ data: { programId, personId: sib.id, status: "PENDING" } });
         return sib.id;
     }
@@ -820,7 +873,7 @@ describe("program order entitlement (same check as the webhook)", () => {
         const email = `ent-mixed-${TAG}@ex.com`;
         const { personId, programId, variantId } = await makeProgramEnrollment({ email, status: "PENDING" });
         const otherHh = await prisma.household.create({ data: { name: `HH ${TAG} other-${email}` } });
-        const other = await prisma.person.create({ data: { email: `other-${email}`, name: `Other ${email}`, householdId: otherHh.id } });
+        const other = await fixtureClient.person.create({ data: { email: `other-${email}`, name: `Other ${email}`, householdId: otherHh.id } });
         await fixtureClient.programParticipant.create({ data: { programId, personId: other.id, status: "PENDING" } });
         orderLines.mockResolvedValue([{ variantId, quantity: 2, currentQuantity: 2 }]);
         ordersSyncedAfter.mockResolvedValue([order({ legacyId: oid, noteAttributes: await signedAttrs(programId, `${personId},${other.id}`) })]);
@@ -893,7 +946,7 @@ describe("program order entitlement (same check as the webhook)", () => {
         const email = `ent-seat-withdrawn-${TAG}@ex.com`;
         const { householdId, personId, programId, variantId } = await makeProgramEnrollment({ email, status: "ACTIVE", shopifyOrderId: oid });
         await fixtureClient.programParticipant.update({ where: { programId_personId: { programId, personId } }, data: { status: "WITHDRAWN", endedAt: new Date() } });
-        const sib = await prisma.person.create({ data: { email: `sib-${email}`, name: `Sib ${email}`, householdId } });
+        const sib = await fixtureClient.person.create({ data: { email: `sib-${email}`, name: `Sib ${email}`, householdId } });
         await fixtureClient.programParticipant.create({ data: { programId, personId: sib.id, status: "ACTIVE", shopifyOrderId: oid } });
         const o = order({ legacyId: oid });
         ordersByLegacyIds.mockResolvedValue([o]);
@@ -1066,7 +1119,7 @@ describe("program order entitlement (same check as the webhook)", () => {
         const oid = `${TAG}-615`;
         const email = `ent-spent-sib-${TAG}@ex.com`;
         const { householdId, programId, variantId } = await makeProgramEnrollment({ email, status: "ACTIVE", shopifyOrderId: oid });
-        const sib = await prisma.person.create({ data: { email: `sib-${email}`, name: `Sib ${email}`, householdId } });
+        const sib = await fixtureClient.person.create({ data: { email: `sib-${email}`, name: `Sib ${email}`, householdId } });
         await fixtureClient.programParticipant.create({ data: { programId, personId: sib.id, status: "ACTIVE", shopifyOrderId: oid } });
         const auditId = await withdrawAndReenrol(programId, sib.id);
 
@@ -1097,7 +1150,7 @@ describe("program order entitlement (same check as the webhook)", () => {
         const oid = `${TAG}-617`;
         const email = `ent-spent-lowered-${TAG}@ex.com`;
         const { householdId, programId, variantId } = await makeProgramEnrollment({ email, status: "ACTIVE", shopifyOrderId: oid });
-        const sib = await prisma.person.create({ data: { email: `sib-${email}`, name: `Sib ${email}`, householdId } });
+        const sib = await fixtureClient.person.create({ data: { email: `sib-${email}`, name: `Sib ${email}`, householdId } });
         await fixtureClient.programParticipant.create({ data: { programId, personId: sib.id, status: "ACTIVE", shopifyOrderId: oid } });
         const auditId = await withdrawAndReenrol(programId, sib.id);
 
@@ -1125,7 +1178,7 @@ describe("program order entitlement (same check as the webhook)", () => {
         const oid = `${TAG}-619`;
         const email = `ent-spent-refunded-${TAG}@ex.com`;
         const { householdId, personId, programId, variantId } = await makeProgramEnrollment({ email, status: "ACTIVE", shopifyOrderId: oid });
-        const refunded = await prisma.person.create({ data: { email: `refunded-${email}`, name: `Refunded ${email}`, householdId } });
+        const refunded = await fixtureClient.person.create({ data: { email: `refunded-${email}`, name: `Refunded ${email}`, householdId } });
         const enrollment = await fixtureClient.programParticipant.create({ data: { programId, personId: refunded.id, status: "ACTIVE", shopifyOrderId: oid } });
         await fixtureClient.programParticipant.delete({ where: { programId_personId: { programId, personId: refunded.id } } });
         const audit = await prisma.auditLog.create({
@@ -1227,7 +1280,7 @@ describe("fast-path reversal webhook helper", () => {
 
     /** A second child in the first enrollee's household, on the same program and order. */
     async function addSibling(e: { householdId: number; programId: number }, shopifyOrderId: string): Promise<number> {
-        const kid = await prisma.person.create({ data: { name: `Kid ${TAG} ${shopifyOrderId}`, householdId: e.householdId } });
+        const kid = await fixtureClient.person.create({ data: { name: `Kid ${TAG} ${shopifyOrderId}`, householdId: e.householdId } });
         await fixtureClient.programParticipant.create({ data: { programId: e.programId, personId: kid.id, status: "ACTIVE", shopifyOrderId } });
         return kid.id;
     }
@@ -1535,7 +1588,7 @@ describe("daily reversal pass, multi-person order", () => {
     it("raises REFUND for every person on the order", async () => {
         const oid = `${TAG}-320`;
         const e = await makeProgramEnrollment({ email: `dp1-${TAG}@ex.com`, status: "ACTIVE", shopifyOrderId: oid });
-        const kid = await prisma.person.create({ data: { name: `Kid ${TAG} ${oid}`, householdId: e.householdId } });
+        const kid = await fixtureClient.person.create({ data: { name: `Kid ${TAG} ${oid}`, householdId: e.householdId } });
         await fixtureClient.programParticipant.create({ data: { programId: e.programId, personId: kid.id, status: "ACTIVE", shopifyOrderId: oid } });
         ordersByLegacyIds.mockResolvedValue([order({ legacyId: oid, financialStatus: "REFUNDED", totalRefundedCents: 5000 })]);
         await runReconcile();
@@ -1666,7 +1719,7 @@ describe("a resolved exception and the next day's pass", () => {
         const email = `reso-seats-${TAG}@ex.com`;
         const { householdId, personId, programId, variantId } = await makeProgramEnrollment({ email, status: "ACTIVE", shopifyOrderId: oid });
         for (const n of [1, 2]) {
-            const sib = await prisma.person.create({ data: { name: `Sib ${n} ${email}`, householdId } });
+            const sib = await fixtureClient.person.create({ data: { name: `Sib ${n} ${email}`, householdId } });
             await fixtureClient.programParticipant.create({ data: { programId, personId: sib.id, status: "ACTIVE", shopifyOrderId: oid } });
         }
         const o = order({ legacyId: oid });

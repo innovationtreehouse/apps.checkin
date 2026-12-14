@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { logger } from "./logger";
 import { config } from "./config";
 import { cronJobName } from "./cronRuns";
+import { retryDueEmails } from "./emailOutbox";
 import { finishRun, inRun, newRun, runCrashed } from "./finishRun";
 import { constantTimeEqual } from "./signatureCompare";
 
@@ -57,6 +58,9 @@ async function reportedFailures(res: NextResponse): Promise<number> {
  *       return NextResponse.json({ success: true, ...result });
  *   });
  *
+ * Every completed run sends the automatic email retries that are due, waiting out their
+ * short pause, so an email that failed during the run is retried before the run ends.
+ *
  * Every completed run ends in {@link finishRun} — here rather than per-route, so
  * a cron route added later is covered without touching it: the run is stamped into
  * CronRunLog with what its library lanes reported.
@@ -92,6 +96,7 @@ export function withCron(
 
         try {
             const res = await inRun(run, () => handler(req));
+            await retryDueEmails();
             const ran = res.status < 400;
             const failed = ran ? await reportedFailures(res) : 0;
             await finishRun(job, startedAt, ran, failed > 0 ? `${failed} item(s) failed` : ran ? undefined : `HTTP ${res.status}`, run);

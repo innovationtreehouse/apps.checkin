@@ -20,6 +20,7 @@ import type { AuthenticatedUser } from '@/types/auth';
 import type { NextRequest } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -44,7 +45,7 @@ async function household() {
 
 async function person(householdId: number, data: { email?: string | null; googleId?: string; isHouseholdLead?: boolean; householdJoinPending?: boolean } = {}) {
     seq += 1;
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: { email: `p${seq}-${TAG}@example.com`, name: 'Same Person', householdId, isDeclaredAdult: true, ...data },
     });
 }
@@ -83,7 +84,7 @@ afterAll(async () => {
     await prisma.household.deleteMany({ where: { id: { in: households } } });
 });
 
-describe('the Board clearing a lead\'s email (HOUSEHOLD.8-d13, HOUSEHOLD.3-d10)', () => {
+describe('the Board clearing a lead\'s email', () => {
     const put = (id: number, body: unknown) => boardEdit(json(`http://localhost/api/membership-ops/people/${id}`, 'PUT', body), idParams(id));
 
     it('is refused for the only lead with an email', async () => {
@@ -112,7 +113,7 @@ describe('the Board clearing a lead\'s email (HOUSEHOLD.8-d13, HOUSEHOLD.3-d10)'
     });
 });
 
-describe('a household edit clearing a lead\'s email (HOUSEHOLD.8-d13, HOUSEHOLD.3-d9)', () => {
+describe('a household edit clearing a lead\'s email', () => {
     const patch = (body: unknown) => memberEdit(json('http://localhost/api/household/member', 'PATCH', body), { params: Promise.resolve({}) });
 
     it('is refused for the only lead with an email', async () => {
@@ -132,7 +133,7 @@ describe('a household edit clearing a lead\'s email (HOUSEHOLD.8-d13, HOUSEHOLD.
     });
 });
 
-describe('demoting a lead (HOUSEHOLD.3-d8)', () => {
+describe('demoting a lead', () => {
     it('is refused for the only lead with an email', async () => {
         const { reachable, unreachable } = await oneReachableLead();
         signedInAs(unreachable.id);
@@ -150,7 +151,7 @@ describe('demoting a lead (HOUSEHOLD.3-d8)', () => {
     });
 });
 
-describe('the Board moving a lead out (HOUSEHOLD.3-d8)', () => {
+describe('the Board moving a lead out', () => {
     it('is refused for the only lead with an email', async () => {
         const { reachable } = await oneReachableLead();
         asBoard();
@@ -161,7 +162,7 @@ describe('the Board moving a lead out (HOUSEHOLD.3-d8)', () => {
     });
 });
 
-describe('a merge (HOUSEHOLD.8-d13)', () => {
+describe('a merge', () => {
     const board = () => ({ id: boardId, isSysadmin: false, isBoardMember: true }) as AuthenticatedUser;
 
     it('is refused when the household\'s only lead with an email takes an email-less identity', async () => {
@@ -172,7 +173,7 @@ describe('a merge (HOUSEHOLD.8-d13)', () => {
     });
 });
 
-describe('answering no to the household question (HOUSEHOLD.8-d13)', () => {
+describe('answering no to the household question', () => {
     it('is refused for the only lead with an email', async () => {
         const householdId = await household();
         await person(householdId, { isHouseholdLead: true, email: null });
@@ -185,17 +186,17 @@ describe('answering no to the household question (HOUSEHOLD.8-d13)', () => {
     });
 });
 
-describe('granting membership (HOUSEHOLD.3-d13, HOUSEHOLD.6-d4)', () => {
+describe('granting membership', () => {
     it('is refused while no lead has an email, a name-only household included', async () => {
         const householdId = await household();
         await person(householdId, { isHouseholdLead: true, email: null });
         const { grantMembership } = await import('@/lib/membership/grant');
-        await expect(grantMembership(householdId, { actorId: boardId, reason: 'Comp' }, 2099)).rejects.toThrow(GRANT_NEEDS_LEAD_EMAIL);
+        await expect(grantMembership(householdId, { actorId: boardId, reason: 'Comp' }, 2099, 'NONE')).rejects.toThrow(GRANT_NEEDS_LEAD_EMAIL);
         expect(await prisma.orgMembership.count({ where: { householdId } })).toBe(0);
     });
 });
 
-describe('an archived household (HOUSEHOLD.3-d11)', () => {
+describe('an archived household', () => {
     it('is left alone when its only lead with an email loses it', async () => {
         const { householdId, reachable } = await oneReachableLead();
         await prisma.household.update({ where: { id: householdId }, data: { archivedAt: new Date() } });
@@ -204,7 +205,7 @@ describe('an archived household (HOUSEHOLD.3-d11)', () => {
     });
 });
 
-describe('starting the next run (EMAIL.9-d10)', () => {
+describe('starting the next run', () => {
     it('refuses to copy a leader with no email', async () => {
         const leader = await person(await household(), { email: null });
         const previous = await prisma.program.create({

@@ -203,12 +203,13 @@ describeDb("finance mail queue", () => {
     expect(await db.receiptAuditLog.count({ where: { action: "mail_file_viewed", valueBefore: String(id) } })).toBe(1);
   });
 
-  it("lists deferred items beside held ones", async () => {
+  it("lists deferred items beside held ones, dating a hold with no heldAt by its row", async () => {
     const held = await holdItem();
     const deferred = await holdItem("deferred", "alice@example.org");
-    expect((await mailQueueService.listHeld()).map((i) => [i.id, i.status])).toEqual([
-      [held, "held"],
-      [deferred, "deferred"],
+    const created = (id: number) => db.receiptMailItem.findUniqueOrThrow({ where: { id }, select: { createdAt: true } }).then((r) => r.createdAt);
+    expect((await mailQueueService.listHeld()).map((i) => [i.id, i.status, i.heldAt])).toEqual([
+      [held, "held", await created(held)],
+      [deferred, "deferred", null],
     ]);
   });
 

@@ -13,11 +13,12 @@ import { LEAD_WITH_EMAIL_REQUIRED, leavesNoLeadWithEmail } from "@/lib/household
 import { KIND_TO_FLAG, setRoleFlag, lockBoardRoles, RoleMatrixError, trustStatus } from "@/lib/roles";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
-import { deliverOutbox } from "@/lib/emailOutbox";
+import { deliverOutbox, readdressUnsentEmails } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { anyMergedAway } from "@/lib/person/archivedPeople";
 import { isBlankEmail, leadsUnfinishedProgram, LEADER_EMAIL_REQUIRED, LEADER_NEEDS_EMAIL } from "@/lib/programs/leaderEligibility";
 import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
 import {
     KEEP_INCLUDE,
@@ -246,6 +247,7 @@ function emptyTallies() {
         agreementMinimumChanges: 0,
         placesReserved: 0,
         reservationNotices: 0,
+        orderSeats: 0,
         roles: { migrated: 0, deduped: 0 },
         bgAttestationSubjects: { migrated: 0, left: 0 },
         programParticipants: { migrated: 0, left: 0 },
@@ -281,6 +283,7 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
         const live = await recheckSubjects(tx, plan, actor);
         await clearMergedIdentity(tx, mergeId);
         await applyKeeperChoices(tx, keepId, live.keeperUpdate);
+        await readdressToKeeper(tx, live);
 
         const moved = emptyTallies();
         await moveVisits(tx, keepId, mergeId, moved);
@@ -300,6 +303,10 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
 
         const archiveId = await archiveMerge(tx, keepId, live.merge);
         await deleteMergedPerson(tx, mergeId);
+        // The merged-away record has left its household and the keeper may carry its name, phone or email.
+        for (const householdId of new Set([keep.householdId, merge.householdId])) {
+            await reconcileHouseholdConflicts(tx, householdId);
+        }
         await auditMerge(tx, plan, live, actor, moved);
         const emails = await notifyBoardOfYouthLeads(tx, [live.keep]);
         return { personMergeId: archiveId, emails, recallRequestIds };
@@ -420,6 +427,14 @@ async function applyKeeperChoices(tx: TxClient, keepId: number, data: Record<str
     if (Object.keys(data).length > 0) {
         await tx.person.update({ where: { id: keepId }, data });
     }
+}
+
+/** Points both people's unsent and stuck emails at the address the keeper ends with, or none. */
+async function readdressToKeeper(tx: TxClient, { keep, merge, keeperUpdate }: LiveSubjects): Promise<void> {
+    const ends = "email" in keeperUpdate ? keeperUpdate.email : keep.email;
+    const kept = typeof ends === "string" ? ends : null;
+    await readdressUnsentEmails(tx, merge.email, kept);
+    await readdressUnsentEmails(tx, keep.email, kept);
 }
 
 /**
@@ -562,6 +577,10 @@ async function moveRemainingRelations(tx: TxClient, keepId: number, mergeId: num
     moved.placesReserved = (await tx.programParticipant.updateMany({ where: { reservedById: mergeId }, data: { reservedById: keepId } })).count;
     // Queued nightly-summary notices; RESTRICT, so an unsent one left behind blocks the delete.
     moved.reservationNotices = (await tx.reservationNotice.updateMany({ where: { personId: mergeId }, data: { personId: keepId } })).count;
+    // Seats an order spent on the merged-away record are the survivor's; one the survivor already holds is the same seat.
+    const seats = await tx.programOrderSeat.findMany({ where: { personId: mergeId }, select: { shopifyOrderId: true, programId: true, seatedAt: true } });
+    await tx.programOrderSeat.createMany({ data: seats.map((s) => ({ ...s, personId: keepId })), skipDuplicates: true });
+    moved.orderSeats = (await tx.programOrderSeat.deleteMany({ where: { personId: mergeId } })).count;
     return kva.recallRequestIds;
 }
 

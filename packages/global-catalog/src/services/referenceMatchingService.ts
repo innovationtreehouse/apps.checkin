@@ -44,7 +44,7 @@ export interface RefFields {
   retailer: string | null;
 }
 
-type RefRow = { gtin13: string; id: number; conversionFactor: number; conversionVersion: number };
+type RefRow = { gtin13: string; id: number; conversionFactor: number; conversionVersion: number; item: { archivedAt: Date | null } };
 
 function toRefInfo(ref: RefRow | null): RefInfo {
   return ref
@@ -72,6 +72,9 @@ export async function lookupMany(retailer: string, lookups: LookupEntry[]): Prom
         ref = await itemRefRepo.findByMfrDesc(normalized, entry.manufacturer);
       }
     }
+
+    // An archived item's references keep their keys but match nothing, so the line goes to a person.
+    if (ref?.item.archivedAt) ref = null;
 
     results.push({
       index: entry.index,
@@ -143,6 +146,19 @@ export async function checkReferences(params: {
     mfr_desc: toRefInfo(mfrDescRef),
     wouldCreateNewReference,
   };
+}
+
+/** Holds the item's row until `tx` ends, so it can't be archived or unarchived under the caller's write. */
+export async function isItemArchived(tx: Prisma.TransactionClient, gtin13: string): Promise<boolean> {
+  await tx.$queryRaw`SELECT 1 FROM items WHERE gtin13 = ${gtin13} FOR SHARE`;
+  const item = await tx.item.findFirst({ where: { gtin13 }, select: { archivedAt: true } });
+  if (!item) throw new ServiceError(404, "Item not found");
+  return item.archivedAt !== null;
+}
+
+/** Refuses a write that would change the references of an archived item. */
+export async function assertItemNotArchived(tx: Prisma.TransactionClient, gtin13: string): Promise<void> {
+  if (await isItemArchived(tx, gtin13)) throw new ServiceError(409, "This item is archived, so its references can't be changed");
 }
 
 /** The lookup keys a reference answers to, the same ones lookups and the conflict check use. */

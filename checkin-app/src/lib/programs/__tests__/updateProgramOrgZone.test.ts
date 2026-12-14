@@ -90,3 +90,28 @@ describe("the Board re-opens an ended sale only to a date after today in the org
         expect(tx.program.update.mock.calls[0][0].data).toMatchObject({ saleEndedAt: null });
     });
 });
+
+describe('the off-sale date arrives while the save waits for the lock', () => {
+    // Midnight passes in Chicago between the save's read and its lock.
+    const crossMidnight = () => tx.$queryRaw.mockImplementationOnce(async () => {
+        jest.setSystemTime(new Date('2026-10-12T05:30:00Z'));
+        return [];
+    });
+    const onSale = { ...program, offSaleAt: new Date('2026-10-12'), saleEndedAt: null } as unknown as Program;
+
+    it.each([
+        ['opening enrollment', onSale, { enrollmentStatus: 'OPEN' as const }],
+        ['re-arming the sale to that date', program, { offSaleAt: '2026-10-12', enrollmentStatus: 'OPEN' as const }],
+    ])('refuses %s and writes nothing', async (_, read, patch) => {
+        inZone('America/Chicago');
+        tx.program.findUnique.mockResolvedValueOnce(read);
+        crossMidnight();
+        const result = await updateProgram(read, patch, board);
+        expect(result).toEqual({
+            ok: false, refusal: 'conflict',
+            message: 'Sales for this program have ended. To reopen enrollment, move the off-sale date later.',
+        });
+        expect(tx.program.update).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+    });
+});

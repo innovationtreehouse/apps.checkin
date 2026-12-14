@@ -112,12 +112,13 @@ A blank (`—`) cell is a **deliberate** absent edge — a decision to ratify, n
 | PENDING_RENEWAL | — | — | — | ARCHIVED | — | — | — | PENDING_EXTERNAL_ACTION | — | — | — | ARCHIVED | — | — | — | — | — | — | — | — | — | — | ARCHIVED | BLOCKED | — | — | — | — |
 | RENEWAL_PENDING_BG | — | — | — | ARCHIVED | — | — | — | — | — | — | — | ARCHIVED | — | — | — | — | — | — | — | — | — | — | ARCHIVED | — | — | — | — | — |
 | ARCHIVED | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | BLOCKED, INTAKE, PENDING_BG_CLEARANCE, PENDING_BG_REVIEW, PENDING_EXTERNAL_ACTION, PENDING_PAYMENT, PENDING_RENEWAL |
+| PENDING_REFUND | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
 
 ## Reachability
 
 - **Initial:** INTAKE, PENDING_BG_REVIEW, PENDING_RENEWAL
 - **Reachable (9):** ACTIVE, ARCHIVED, BLOCKED, INTAKE, PENDING_BG_CLEARANCE, PENDING_BG_REVIEW, PENDING_EXTERNAL_ACTION, PENDING_PAYMENT, PENDING_RENEWAL
-- **Terminal (no outbound edge):** ACTIVE
+- **Terminal (no outbound edge):** ACTIVE, PENDING_REFUND
 - **Accepting (designated resting states):** ACTIVE, ARCHIVED
 - **Dead-ends (reachable terminal, not accepting):** (none)
-- **Unreachable (declared but no legal path from ∅):** RENEWAL_PENDING_BG
+- **Unreachable (declared but no legal path from ∅):** PENDING_REFUND, RENEWAL_PENDING_BG
