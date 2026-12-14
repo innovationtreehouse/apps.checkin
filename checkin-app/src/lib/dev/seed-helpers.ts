@@ -408,13 +408,14 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     }
 
     // 6. Sample programs: Woodworking 101, which the flow tests use, then one per sale state.
-    const program = await prisma.program.findFirst({ where: { name: "Woodworking 101" } });
+    const woodworking: SeedProgram["name"] = "Woodworking 101";
+    const program = await prisma.program.findFirst({ where: { name: woodworking } });
     if (!program) {
         const startAt = new Date();
         const endAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
         await prisma.program.create({
             data: {
-                ...programNameFields("Woodworking 101"),
+                ...programNameFields(woodworking),
                 leadMentorId: isBoardMember.id,
                 startAt,
                 endAt,
@@ -469,7 +470,7 @@ async function seedToday(prisma: Db): Promise<Date> {
     return calendarDayIn(new Date(), settings?.timezone ?? APP_TIMEZONE);
 }
 
-type SeedProgram = {
+export type SeedProgram = {
     name: (typeof DEV_SEED_PROGRAMS)[number];
     startAt: Date;
     endAt: Date;
