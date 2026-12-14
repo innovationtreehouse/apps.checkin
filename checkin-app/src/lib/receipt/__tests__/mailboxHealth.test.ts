@@ -10,7 +10,10 @@ const current = jest.fn();
 jest.mock("@/lib/receipt/gmailToken", () => ({ gmailAccessToken: () => current }));
 const recordSignInFailure = jest.fn();
 const clearSignInFailure = jest.fn();
-jest.mock("@/lib/signInFailures", () => ({ recordSignInFailure, clearSignInFailure }));
+jest.mock("@/lib/signInFailures", () => ({
+    recordSignInFailure: (...args: unknown[]) => recordSignInFailure(...args),
+    clearSignInFailure: (...args: unknown[]) => clearSignInFailure(...args),
+}));
 
 const BOUND = { bound: true, functionName: "gmail-refresher", mailboxAddress: "receipts@example.com" };
 
