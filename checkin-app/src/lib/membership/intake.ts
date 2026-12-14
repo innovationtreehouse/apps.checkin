@@ -24,7 +24,7 @@ import { hasKnownAge } from "@/lib/programAge";
 import { upsertPrimaryContact, reconcileAndWarn, type EmergencyContactWarning } from "@/lib/emergencyContacts/service";
 import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/lib/address";
 import { INTAKE_PROFILES, missingRequiredFields } from "@/lib/intake/profiles";
-import { normalizeAdultDob, replacesUnder18Date, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
+import { AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown, normalizeAdultDob, replacesUnder18Date, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
 import { isYouth } from "@/lib/time";
 import { mintPersonId } from "@/lib/person/mintId";
 import { nameWrite } from "@/lib/person/name";
@@ -55,7 +55,7 @@ export class IntakeError extends Error {
      *                "primaryName".
      */
     constructor(
-        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "treehouse_account" | "no_adult_lead" | "own_age_unknown" | "no_boundary",
+        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "age_required" | "treehouse_account" | "no_adult_lead" | "own_age_unknown" | "no_boundary",
         message: string,
         public readonly fields?: string[],
     ) {
@@ -83,6 +83,16 @@ export interface IntakeSaveInput {
     primaryParent?: ParentInput;
     secondaryParent?: ParentInput | null;
     children?: ChildInput[];
+}
+
+type AgeOnFile = { dateOfBirth: Date | null; isDeclaredAdult: boolean | null };
+
+/** The age write for an existing person, refused when it would leave someone who has an age on file without one. */
+function keepsAgeOnFile(age: ReturnType<typeof normalizeAdultDob>, onFile: AgeOnFile | undefined, field: string) {
+    if (changesAge(age, onFile) && leavesAgeUnknown(age, onFile)) {
+        throw new IntakeError("age_required", AGE_REQUIRED_REFUSAL, [field]);
+    }
+    return age;
 }
 
 async function loadUserWithHousehold(userId: number) {
@@ -435,7 +445,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     where: { id: userId },
                     data: {
                         ...(input.primaryParent.name !== undefined && { name: nameWrite(input.primaryParent.name) }),
-                        ...normalizeAdultDob(input.primaryParent.dob, today, input.primaryParent.over25, user.dateOfBirth),
+                        ...keepsAgeOnFile(normalizeAdultDob(input.primaryParent.dob, today, input.primaryParent.over25, user.dateOfBirth), user, "primaryParent"),
                         ...(input.primaryParent.allergies !== undefined && { allergies: input.primaryParent.allergies }),
                     },
                 });
@@ -452,7 +462,8 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     if (sp.name !== undefined && sp.name !== null && !nameWrite(sp.name)) {
                         throw new IntakeError("name_required", "A name is required for the second parent / guardian.", ["secondaryParent"]);
                     }
-                    const spDobOnFile = user.household?.householdMembers.find((p) => p.id === sp.id)?.dateOfBirth;
+                    const spOnFile = user.household?.householdMembers.find((p) => p.id === sp.id);
+                    const spDobOnFile = spOnFile?.dateOfBirth;
                     if (replacesUnder18Date(sp.dob, sp.over25, spDobOnFile, today)) {
                         throw new IntakeError("under_18_declared", UNDER_18_DECLARATION_REFUSAL, ["secondaryParent"]);
                     }
@@ -460,7 +471,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                         where: { id: sp.id },
                         data: {
                             ...(sp.name !== undefined && sp.name !== null && { name: nameWrite(sp.name) }),
-                            ...normalizeAdultDob(sp.dob, today, sp.over25, spDobOnFile),
+                            ...keepsAgeOnFile(normalizeAdultDob(sp.dob, today, sp.over25, spDobOnFile), spOnFile, "secondaryParent"),
                             ...(sp.allergies !== undefined && { allergies: sp.allergies }),
                         },
                     });
@@ -502,11 +513,12 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     if (child.name !== undefined && !nameWrite(child.name)) {
                         throw new IntakeError("name_required", "A name is required for each child.", ["children"]);
                     }
+                    const childOnFile = user.household?.householdMembers.find((p) => p.id === child.id);
                     await tx.person.update({
                         where: { id: child.id },
                         data: {
                             ...(child.name !== undefined && { name: nameWrite(child.name) }),
-                            ...normalizeAdultDob(child.dob, today),
+                            ...keepsAgeOnFile(normalizeAdultDob(child.dob, today), childOnFile, "children"),
                             ...(child.allergies !== undefined && { allergies: child.allergies }),
                         },
                     });

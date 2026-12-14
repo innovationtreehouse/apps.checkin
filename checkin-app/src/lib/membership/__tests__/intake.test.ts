@@ -685,14 +685,10 @@ describe('saveIntake', () => {
                 expect(mockPerson.update).not.toHaveBeenCalled();
             });
 
-            it('accepts a declaration in a later save once the date is cleared', async () => {
-                prisma.person.findUnique.mockResolvedValue(withSecond(youthDob));
-                await saveIntake(1, { secondaryParent: { id: 4, dob: null, over25: false } });
-                expect(mockPerson.update.mock.calls[0][0].data).toEqual({ dateOfBirth: null, isDeclaredAdult: false });
-
+            it('accepts a declaration for a second parent with no age on file', async () => {
                 prisma.person.findUnique.mockResolvedValue(withSecond(null));
                 await saveIntake(1, { secondaryParent: { id: 4, dob: null, over25: true } });
-                expect(mockPerson.update.mock.calls[1][0].data).toEqual({ dateOfBirth: null, isDeclaredAdult: true });
+                expect(mockPerson.update.mock.calls[0][0].data).toEqual({ dateOfBirth: null, isDeclaredAdult: true });
             });
 
             it('accepts a declaration replacing a date of 18 or over', async () => {
@@ -700,6 +696,53 @@ describe('saveIntake', () => {
                 await saveIntake(1, { secondaryParent: { id: 4, dob: null, over25: true } });
                 expect(mockPerson.update.mock.calls[0][0].data).toEqual({ dateOfBirth: null, isDeclaredAdult: true });
             });
+        });
+    });
+
+    describe('an age on file', () => {
+        const adultDob = new Date(new Date().getFullYear() - 22, 0, 1);
+        const childDob = new Date(new Date().getFullYear() - 9, 0, 1);
+        const onFile = {
+            ...baseUser,
+            dateOfBirth: adultDob,
+            isDeclaredAdult: false,
+            household: {
+                ...baseUser.household,
+                householdMembers: [
+                    { id: 1, isHouseholdLead: true, dateOfBirth: adultDob, isDeclaredAdult: false },
+                    { id: 4, isHouseholdLead: true, dateOfBirth: adultDob, isDeclaredAdult: false },
+                    { id: 5, isHouseholdLead: false, dateOfBirth: childDob, isDeclaredAdult: false },
+                ],
+            },
+        };
+
+        beforeEach(() => {
+            mockPerson.update.mockClear();
+            prisma.person.findUnique.mockResolvedValue(onFile);
+        });
+
+        it.each([
+            ['the lead clears their date with nothing declared', { primaryParent: { dob: '', over25: false } }, 'primaryParent'],
+            ['a child\'s date is cleared', { children: [{ id: 5, dob: '' }] }, 'children'],
+            ['the second parent\'s date is cleared', { secondaryParent: { id: 4, dob: null, over25: false } }, 'secondaryParent'],
+        ])('is refused when %s, saving nothing', async (_case, input, field) => {
+            await expect(saveIntake(1, input)).rejects.toMatchObject({
+                code: 'age_required',
+                message: 'Enter a date of birth, or tick "over 25" for an adult. Everyone needs an age on file.',
+                fields: [field],
+            });
+            expect(mockPerson.update).not.toHaveBeenCalled();
+        });
+
+        it('saves a date changed to another valid date', async () => {
+            await saveIntake(1, { primaryParent: { dob: '2003-05-04', over25: false }, children: [{ id: 5, dob: '2016-02-03' }] });
+            expect(mockPerson.update.mock.calls[0][0].data).toEqual({ dateOfBirth: new Date('2003-05-04T00:00:00Z'), isDeclaredAdult: false });
+            expect(mockPerson.update.mock.calls[1][0].data).toEqual({ dateOfBirth: new Date('2016-02-03T00:00:00Z'), isDeclaredAdult: false });
+        });
+
+        it('saves a date replaced with "over 25"', async () => {
+            await saveIntake(1, { primaryParent: { dob: '', over25: true } });
+            expect(mockPerson.update.mock.calls[0][0].data).toEqual({ dateOfBirth: null, isDeclaredAdult: true });
         });
     });
 
