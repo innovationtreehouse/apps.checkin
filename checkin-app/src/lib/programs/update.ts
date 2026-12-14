@@ -151,6 +151,8 @@ export async function authorizeProgramEdit(programId: number, actor: ProgramEdit
     return { ok: true, program };
 }
 
+const SALE_ENDED_REOPEN = "Sales for this program have ended. To reopen enrollment, move the off-sale date later.";
+
 /**
  * Apply an edit to a program the actor may edit (see authorizeProgramEdit),
  * then propagate it: audit row, age re-check board email, announce-on-open,
@@ -328,20 +330,24 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     // later: that re-arms the sweep. Enrollment stays closed unless this save opens it.
     const rearmSale = actor.isBoardMember && saleEndedNow && offSaleAt !== undefined
         && !isSaleEnded({ startAt: newStartAt ?? currentProgram.startAt, offSaleAt: newOffSaleAt ?? null, saleEndedAt: null }, today);
-    if (enrollmentStatus === 'OPEN' && currentProgram.enrollmentStatus !== 'OPEN' && saleEndedNow && !rearmSale) {
-        return refuse("conflict", "Sales for this program have ended. To reopen enrollment, move the off-sale date later.");
+    const opensEnrollment = enrollmentStatus === 'OPEN' && currentProgram.enrollmentStatus !== 'OPEN';
+    if (opensEnrollment && saleEndedNow && !rearmSale) {
+        return refuse("conflict", SALE_ENDED_REOPEN);
     }
     const effPhase = phase ?? currentProgram.phase;
     if (rearmSale && effPhase === 'FINISHED') {
         return refuse("conflict", "This program has ended, so its sale can't be reopened.");
     }
     // A program ends only once nothing is on sale: its sale has ended or enrollment is closed (saleState TRANSITIONS).
-    const saleAfterSave = classify({
-        phase: currentProgram.phase,
-        enrollmentStatus: enrollmentStatus ?? currentProgram.enrollmentStatus,
+    const saleDatesAfterSave = {
         startAt: effStartAt,
         offSaleAt: newOffSaleAt !== undefined ? newOffSaleAt : currentProgram.offSaleAt,
         saleEndedAt: rearmSale ? null : currentProgram.saleEndedAt,
+    };
+    const saleAfterSave = classify({
+        phase: currentProgram.phase,
+        enrollmentStatus: enrollmentStatus ?? currentProgram.enrollmentStatus,
+        ...saleDatesAfterSave,
     }, today);
     if (phase === 'FINISHED' && currentProgram.phase !== 'FINISHED' && saleAfterSave === 'ON_SALE') {
         return refuse("conflict", "This program is still on sale. Close enrollment or end the sale before ending the program.");
@@ -454,6 +460,10 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
             // The refusals, re-arm and variant reset above were decided on the caller's read.
             if (before && decisionInputsDrifted(currentProgram, before)) {
                 throw new ServiceError(409, "This program changed while you were editing. Reload and try again.");
+            }
+            // The off-sale date can arrive while this save waits for the lock.
+            if (opensEnrollment && isSaleEnded(saleDatesAfterSave, await orgToday(new Date(), tx))) {
+                throw new ServiceError(409, SALE_ENDED_REOPEN);
             }
             // Counted under the lock a reservation also takes.
             if (reservation.data.reservationsEnabled === false || reservation.deadlineMoved) {
