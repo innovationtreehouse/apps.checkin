@@ -99,7 +99,7 @@ describe('a second payment for a settled membership year', () => {
 
     it('paid after the Board granted the year raises a duplicate membership payment', async () => {
         const { processId, householdId } = await makeApplicant('PENDING_PAYMENT');
-        await grantMembership(householdId, { actorId: boardId, reason: 'hardship' }, 2026);
+        await grantMembership(householdId, { actorId: boardId, reason: 'hardship' }, 2026, 'NONE');
 
         const { exceptions } = await payAgain(processId);
 

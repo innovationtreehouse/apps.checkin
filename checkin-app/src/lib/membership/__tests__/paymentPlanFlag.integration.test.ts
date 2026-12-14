@@ -104,7 +104,7 @@ describe('payment-plan request ends when the application moves on', () => {
 
     it('Board grant, then refund: no request returns', async () => {
         const { processId, householdId } = await requestedProcess();
-        await grantMembership(householdId, { actorId: boardId, reason: 'grant' }, 2026);
+        await grantMembership(householdId, { actorId: boardId, reason: 'grant' }, 2026, 'NONE');
         await recordRefund(processId, boardId, 'grant undone');
         await expectNoOpenRequest(processId);
     });
