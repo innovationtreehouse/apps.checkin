@@ -48,6 +48,7 @@ export const classifications = {
     Tool: {
         id: 'public',
         name: 'public',
+        nameKey: 'internal',
         safetyGuide: 'public',
     },
     ToolStatus: {
