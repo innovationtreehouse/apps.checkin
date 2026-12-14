@@ -42,6 +42,7 @@
     "@checkin/gtin": "*",
     "@checkin/bulk-donation": "*",
     "@checkin/income": "*",
+    "@checkin/lifecycle": "*",
     "@checkin/local-inventory": "*",
     "@checkin/money": "*",
     "@checkin/component-kit": "*",

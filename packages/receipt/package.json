@@ -50,6 +50,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
+    "@checkin/lifecycle": "*",
     "@checkin/pg-test-harness": "*",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.0.0",
