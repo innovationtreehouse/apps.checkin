@@ -123,6 +123,13 @@ export const classifications = {
         isPaymentPlanRequested: 'hardship',
         scholarshipRequestKind: 'hardship',
         paymentPlanYear: 'hardship',
+        submittedAt: 'internal',
+        refundOwedAt: 'internal',
+        checkGate: 'internal',
+        blockedAt: 'internal',
+        archivedAt: 'internal',
+        archivedReason: 'internal',
+        derivedStatus: 'internal',
     },
     ClearanceStepFailure: {
         id: 'public',
