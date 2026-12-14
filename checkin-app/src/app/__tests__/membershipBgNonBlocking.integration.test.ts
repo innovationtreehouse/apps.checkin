@@ -473,6 +473,31 @@ describe('background check is non-blocking', () => {
         expect(await prisma.backgroundCheckAttestation.count({ where: { processId: await reviewOf(open.processId) } })).toBe(1);
     });
 
+    // A review follows its person, not the household that asked for it.
+    it('board reset is allowed when the named person moved out before their old household was denied', async () => {
+        const { processId, orgMembershipId, leadId } = await makeApplicant('PENDING_EXTERNAL_ACTION');
+        await markContractSigned(processId);
+        await markLeadCheckStarted(processId);
+        const reviewId = await reviewOf(processId);
+        await attest(revA, reviewId, { result: 'REJECT', note: 'concern', subjectPersonIds: [leadId] });
+        const elsewhere = await prisma.household.create({ data: { name: `Moved ${TAG} ${Math.random()}` } });
+        await prisma.person.update({ where: { id: leadId }, data: { householdId: elsewhere.id } });
+        await fixtureClient.orgMembership.update({ where: { id: orgMembershipId }, data: { status: 'DENIED' } });
+
+        await boardResetReview(reviewId, revB, { reason: 'start over' });
+        expect(await prisma.backgroundCheckAttestation.count({ where: { processId: reviewId } })).toBe(0);
+    });
+
+    it('board reset is refused on a review naming nobody that a DENIED household asked for', async () => {
+        const { householdId, orgMembershipId } = await makeApplicant('PENDING_EXTERNAL_ACTION');
+        const review = await prisma.orgMembershipProcess.create({
+            data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', requestedForHouseholdId: householdId, bgConsentAt: new Date() },
+        });
+        await fixtureClient.orgMembership.update({ where: { id: orgMembershipId }, data: { status: 'DENIED' } });
+
+        await expect(boardResetReview(review.id, revB, { reason: 'start over' })).rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringContaining('denied') });
+    });
+
     // Board ruling B5/B25, 2026-10-27: the rejector may change their answer to approve,
     // which resets the check and ignores their earlier decisions.
     describe('the rejector changes their answer to approve', () => {
