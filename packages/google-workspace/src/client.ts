@@ -9,7 +9,7 @@ export interface GoogleMember {
   email: string;
   role: "OWNER" | "MANAGER" | "MEMBER";
   type: "USER" | "GROUP" | "CUSTOMER" | "EXTERNAL";
-  status: "ACTIVE" | "SUSPENDED" | "ARCHIVED" | "UNKNOWN";
+  status: string; // Google documents no value list for status
 }
 
 /** Carries status and Google's error code only; never a token or a response body. */
