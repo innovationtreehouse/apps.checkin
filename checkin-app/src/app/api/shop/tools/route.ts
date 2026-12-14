@@ -5,6 +5,7 @@ import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
+import { isSafetyGuideUrl, SAFETY_GUIDE_URL_ERROR } from "@/lib/safetyGuide";
 
 // withAuth funnels the denied-household check (auth.ts) and rejects kiosk —
 // a raw getServerSession would let a board-denied member keep reading shop data.
@@ -43,6 +44,9 @@ export const POST = withAuth({}, async (req, auth) => {
 
         if (!name) {
             return apiError("Tool name is required", 400);
+        }
+        if (safetyGuide && !isSafetyGuideUrl(safetyGuide)) {
+            return apiError(SAFETY_GUIDE_URL_ERROR, 400);
         }
 
         const newTool = await prisma.$transaction(async (tx) => {
