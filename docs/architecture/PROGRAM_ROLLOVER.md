@@ -41,7 +41,7 @@ new-program form does: a "Free" checkbox, or the member and non-member prices.
 
 | Copied | Not copied | Reset |
 |---|---|---|
-| name, age band, `orgMemberOnly`, `publiclyVisible`, `maxParticipants`, `announceOnOpen`, `reservationsEnabled`, `ongoing`, `confirmationReminderDays` | prices (the form sets them), Shopify ids and every stock and sale-sweep column, `offSaleAt`, `confirmationDeadline` | `phase = PLANNING`, `enrollmentStatus = CLOSED`, dates and `appliesToYear` from the form, `announcedAt`, `ongoingReminderSentAt`, `confirmationRemindersSetAt` |
+| name, age band, `orgMemberOnly`, `publiclyVisible`, `maxParticipants`, `announceOnOpen`, `reservationsEnabled`, `ongoing`, `confirmationReminderDays`, the four Google group addresses (`participantsGoogleGroupEmail`, `parentsGoogleGroupEmail`, `mentorsGoogleGroupEmail`, `externalGoogleGroupEmail`) | prices (the form sets them), Shopify ids and every stock and sale-sweep column, `offSaleAt`, `confirmationDeadline` | `phase = PLANNING`, `enrollmentStatus = CLOSED`, dates and `appliesToYear` from the form, `announcedAt`, `ongoingReminderSentAt`, `confirmationRemindersSetAt` |
 | program leader, program administrators, core and ordinary volunteers, as they stand | a volunteer or administrator whose household is archived | a core volunteer who is not now a known adult is copied as an ordinary volunteer |
 
 The copy reports what it left out or changed to whoever ran it.
