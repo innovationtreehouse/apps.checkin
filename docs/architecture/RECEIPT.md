@@ -102,7 +102,7 @@ its reading.
 | The upload's background read (`readInBackground`) | started as the upload answers, in the process that took it | that one receipt |
 | "Read it again" | moves `ocr_failed` back to `ocr_queued`, answers, then reads in the background the same way | that one receipt |
 | Finance's "Read this one" | on a queued receipt, reads it in the background the same way, even with reading switched off | that one receipt |
-| Finance assigning a held mail item, or releasing a deferred one (`src/services/mailQueueService.ts`) | reads the new receipt in the background the same way, then checks a mailed body for a copy | that one receipt |
+| Finance assigning a held mail item, or releasing a deferred one (`src/services/mailQueueService.ts`) | reads the new receipt in the background the same way | that one receipt |
 | The drain (`drainOcrQueue` in `src/services/ocrDrain.ts`) | after the daily mail run and after finance's catch-up, under the mail lease | 20 readings, one at a time, oldest `ocrQueuedAt` first, within 10 minutes; an uploader out of allowance is passed over |
 
 The background read is not awaited and holds no lease. A process that dies before
@@ -319,8 +319,21 @@ finance's catch-up button follow it.
 Processing reads no receipt. `parseRawMail` in `src/lib/rawMail.ts` parses the raw
 copy with postal-mime into the `MailMessage` shape the sender check and part
 selection read, and a submitter's file becomes a receipt at `ocr_queued`. The drain
-reads it after the run, and then discards a mailed body whose reading repeats a
-receipt from its own message. A message processed without error gets `processedAt`.
+reads it after the run. A message is one unit, so capacity and timing delay its
+outcome but never change it. Its body waits at `uploaded`, with no checks run, until
+every other file of the message has data: an OCR reading, or details a person typed
+in. A file held or deferred, or one whose reading failed for any reason, keeps it
+waiting until someone reads it again or types its details; a file discarded,
+refused or rejected stops counting. The body is then decided once: discarded when its
+reading repeats another receipt's total and date, otherwise its checks run. A body
+that is its message's only file is decided at once. The rule is `messageFiles` in
+`src/lib/mailLedger.ts`; `settleMessage` in `src/services/receiptService.ts` applies
+it after every reading, typed-in resubmission, discard or rejection of a mailed
+receipt, and after finance or the retention sweep discards a held mail item. Bodies
+are settled before an attachment's own checks, and the duplicate check does not meet
+a body still waiting from the other files of its message, so an attachment is never
+flagged against its own body before that body is decided. A waiting body is not
+stuck: the stuck-upload sweep passes it by. A message processed without error gets `processedAt`.
 One whose files were put off by a cap keeps it unset, and a failed one keeps its
 kind and a short reason in `processError`; the next run processes either again,
 from the stored copy. The ledger's unique `(gmailMessageId, attachmentHash)` makes
