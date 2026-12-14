@@ -277,8 +277,8 @@ jobs:
           restore-keys: |
             jest-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
 
-      # Lint, the classification check, type check and route coverage read
-      # source only, so shard 1 alone runs them.
+      # Lint, the classification diff check, type check and route coverage
+      # read source only, so shard 1 alone runs them.
       - name: Lint
         if: needs.changes.outputs.app == 'true' && matrix.shard == 1
         run: npm run lint
@@ -296,16 +296,21 @@ jobs:
           rm checkin-app/src/security/generated/*.ts
           npm -w checkin-app exec -- prisma generate
 
-      # Every classification map in generated/ must match its schema: checkin's
-      # (emitted by "Generate Prisma Client" above), each library's, and the
-      # Shopify mirror's. The security generator reads only `/// @sensitivity:`
-      # comments, so no database is needed. Runs before anything that imports
-      # the maps.
-      - name: Verify security classifications are up to date
-        if: needs.changes.outputs.app == 'true' && matrix.shard == 1
+      # Every shard regenerates the remaining classification maps: each
+      # library's and the Shopify mirror's (checkin's comes from "Generate
+      # Prisma Client" above). The security generator reads only
+      # `/// @sensitivity:` comments, so no database is needed. Runs before
+      # anything that imports the maps.
+      - name: Generate security classifications
+        if: needs.changes.outputs.app == 'true'
         run: |
           scripts/each-library.sh run db:generate
           npm -w @checkin/s-ingest-core run db:generate:security
+
+      # Every classification map in generated/ must match its schema.
+      - name: Verify security classifications are up to date
+        if: needs.changes.outputs.app == 'true' && matrix.shard == 1
+        run: |
           # Intent-to-add makes a never-committed map show up in the diff.
           git add -N checkin-app/src/security/generated/
           git diff --exit-code checkin-app/src/security/generated/ || (echo '::error::checkin-app/src/security/generated/ is stale or missing a map; run prisma generate in checkin-app, scripts/each-library.sh run db:generate, and npm -w @checkin/s-ingest-core run db:generate:security, then commit' && exit 1)
