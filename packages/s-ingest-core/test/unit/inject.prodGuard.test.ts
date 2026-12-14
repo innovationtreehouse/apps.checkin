@@ -1,7 +1,8 @@
 /**
  * Which inject modes each copy accepts. A non-production copy takes HAND_LOADED, TEST_LOADED
  * and historic loads. The production copy, by target store or by its registry row in this
- * database, takes only a historic load whose every record is dated before the cutover.
+ * database, takes only the historic load: historic mode inside the ADMIN `historic-load`
+ * sync_run, with every record dated before the cutover.
  * Projection is mocked, so these run without a database.
  */
 import { fileURLToPath } from "node:url";
@@ -10,7 +11,8 @@ import type { PrismaClient } from "../../src/db/client.js";
 import { injectFile } from "../../src/ingest/inject.js";
 import { ingestNode } from "../../src/ingest/ingestNode.js";
 import { PROD_STORE_DOMAIN } from "../../src/config.js";
-import { EventSource } from "../../src/generated/prisma/client.js";
+import { EventSource, SyncKind } from "../../src/generated/prisma/client.js";
+import { HISTORIC_LOAD_SCOPE } from "../../src/ingest/inject.js";
 
 vi.mock("../../src/ingest/ingestNode.js", () => ({
   ingestNode: vi.fn(async (_prisma: unknown, input: { node: { id: string } }) => ({
@@ -29,10 +31,19 @@ const AFTER_ALL = new Date("2026-03-01T00:00:00Z");
 const DEV_STORE = "dev-store.myshopify.com";
 const REFUSAL = "inject refused: hand-loading is not allowed into the production copy";
 
+// ADMIN sync_runs this fake database holds, by id.
+const HISTORIC_RUN = 1n;
+const INJECT_RUN = 2n;
+const RUNS = new Map([
+  [HISTORIC_RUN, { kind: SyncKind.ADMIN, objectScope: HISTORIC_LOAD_SCOPE }],
+  [INJECT_RUN, { kind: SyncKind.ADMIN, objectScope: "inject" }],
+]);
+
 /** A client whose store registry holds the given domains and which has no API-owned rows. */
 function fakePrisma(registered: string[]): PrismaClient {
   const none = vi.fn(async () => []);
   return {
+    syncRun: { findUnique: vi.fn(async ({ where }: { where: { id: bigint } }) => RUNS.get(where.id) ?? null) },
     store: {
       findUnique: vi.fn(async ({ where }: { where: { myshopifyDomain: string } }) =>
         registered.includes(where.myshopifyDomain) ? { myshopifyDomain: where.myshopifyDomain } : null,
@@ -80,7 +91,11 @@ describe.each(singleModes)("single %s inject", (_label, test, source) => {
 
 describe("historic inject", () => {
   it.each(productionCopies)("loads into the production copy, tagged HAND_LOADED, when %s", async (_why, storeId, registered) => {
-    const results = await injectFile(fakePrisma([...registered]), fixture, { storeId, historicCutover: AFTER_ALL });
+    const results = await injectFile(fakePrisma([...registered]), fixture, {
+      storeId,
+      historicCutover: AFTER_ALL,
+      syncRunId: HISTORIC_RUN,
+    });
 
     expect(results).toHaveLength(3);
     expect(vi.mocked(ingestNode)).toHaveBeenCalledWith(
@@ -94,16 +109,30 @@ describe("historic inject", () => {
     expect(results).toHaveLength(3);
   });
 
+  // CLI `inject --historic`: pre-cutover hand-made content outside the historic-load run.
+  it.each(productionCopies)("outside the historic-load run, is refused when %s", async (_why, storeId, registered) => {
+    for (const syncRunId of [INJECT_RUN, undefined]) {
+      await expect(
+        injectFile(fakePrisma([...registered]), fixture, { storeId, historicCutover: AFTER_ALL, syncRunId }),
+      ).rejects.toThrow(REFUSAL);
+    }
+    expect(vi.mocked(ingestNode)).not.toHaveBeenCalled();
+  });
+
   it("refuses the whole file when one record is dated on the cutover", async () => {
     await expect(
-      injectFile(fakePrisma([]), fixture, { storeId: PROD_STORE_DOMAIN, historicCutover: LATEST_RECORD }),
+      injectFile(fakePrisma([]), fixture, { storeId: PROD_STORE_DOMAIN, historicCutover: LATEST_RECORD, syncRunId: HISTORIC_RUN }),
     ).rejects.toThrow(/1 GID\(s\) are not dated before the cutover .*ShopifyPaymentsPayout\/5001/);
     expect(vi.mocked(ingestNode)).not.toHaveBeenCalled();
   });
 
   it("refuses the whole file when records are dated after the cutover", async () => {
     await expect(
-      injectFile(fakePrisma([]), fixture, { storeId: PROD_STORE_DOMAIN, historicCutover: new Date("2026-02-02T00:00:00Z") }),
+      injectFile(fakePrisma([]), fixture, {
+        storeId: PROD_STORE_DOMAIN,
+        historicCutover: new Date("2026-02-02T00:00:00Z"),
+        syncRunId: HISTORIC_RUN,
+      }),
     ).rejects.toThrow(/2 GID\(s\) are not dated before the cutover/);
     expect(vi.mocked(ingestNode)).not.toHaveBeenCalled();
   });

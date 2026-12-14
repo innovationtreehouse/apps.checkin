@@ -8,6 +8,7 @@
  */
 import { DELETE, POST } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { orderEntitlesEnrollment, type EntitlementOrder } from '@/lib/finance/reconcile/program';
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
@@ -48,7 +49,7 @@ const newOrderId = () => String(nextOrder++);
 
 function paidOrder(legacyId: string): MirrorOrder {
     return {
-        orderGid: `gid://shopify/Order/${legacyId}`, legacyId, customerEmail: null, financialStatus: 'PAID',
+        orderGid: `gid://shopify/Order/${legacyId}`, legacyId, name: null, customerEmail: null, financialStatus: 'PAID',
         totalCents: 1000, subtotalCents: 1000, totalRefundedCents: 0, discountCents: 0, discountCodes: [],
         cancelledAt: null, processedAt: null, updatedAt: new Date(), lastSyncedAt: new Date(), noteAttributes: null,
     };
@@ -74,7 +75,7 @@ describe('enroll by hand', () => {
     const rowOf = (personId: number) => prisma.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId } } });
 
     async function child(householdId?: number): Promise<{ id: number; householdId: number }> {
-        return prisma.person.create({
+        return fixtureClient.person.create({
             data: {
                 name: `Child ${TAG}`, email: `child-${n++}-${TAG}@example.com`, dateOfBirth: new Date('2015-01-01'),
                 ...(householdId ? { householdId } : { household: { create: { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } } }),
@@ -83,7 +84,7 @@ describe('enroll by hand', () => {
         });
     }
     async function claim(personId: number, held = false): Promise<void> {
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: {
                 programId, personId, status: 'PENDING', pendingSince: new Date(),
                 ...(held && { isPaymentPlanRequested: true, inventoryHeldAt: new Date() }),
@@ -93,9 +94,9 @@ describe('enroll by hand', () => {
 
     beforeAll(async () => {
         financeHouseholdId = (await prisma.household.create({ data: { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } })).id;
-        financeId = (await prisma.person.create({ data: { name: `Finance ${TAG}`, email: `finance-${TAG}@example.com`, householdId: financeHouseholdId } })).id;
-        sysadminId = (await prisma.person.create({ data: { name: `Sysadmin ${TAG}`, email: `sysadmin-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isSysadmin: true } })).id;
-        boardId = (await prisma.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isBoardMember: true } })).id;
+        financeId = (await fixtureClient.person.create({ data: { name: `Finance ${TAG}`, email: `finance-${TAG}@example.com`, householdId: financeHouseholdId } })).id;
+        sysadminId = (await fixtureClient.person.create({ data: { name: `Sysadmin ${TAG}`, email: `sysadmin-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isSysadmin: true } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isBoardMember: true } })).id;
         programId = (await prisma.program.create({
             data: {
                 appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Program ${TAG}`,
@@ -114,7 +115,7 @@ describe('enroll by hand', () => {
     afterAll(async () => {
         await prisma.paymentException.deleteMany({ where: { programId } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: programId } });
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         const people = await prisma.person.findMany({ where: { email: { endsWith: `${TAG}@example.com` } }, select: { id: true, householdId: true } });
         await prisma.emergencyContact.deleteMany({ where: { householdId: { in: people.map((p) => p.householdId) } } });
@@ -183,7 +184,7 @@ describe('enroll by hand', () => {
 
         const later: EntitlementOrder = { ...paidOrder(oid), lines: [LINE], checkoutSig: signCheckout(programId, [c.id], c.householdId) };
         const verdict = await orderEntitlesEnrollment(later, programId, [c.id]);
-        expect(verdict).toEqual({ ok: false, kind: null, personId: undefined, nothingAwaiting: true });
+        expect(verdict).toEqual({ ok: false, kind: null, personId: undefined, nothingAwaiting: true, why: { cause: 'nothing_awaiting' } });
     });
 
     it('a store order for someone already enrolled as paid outside the store IS raised as a duplicate', async () => {
@@ -237,7 +238,7 @@ describe('enroll by hand', () => {
         const oid = newOrderId();
         await activateProgramEnrollment({ programId, personIds: [a.id], shopifyOrderId: oid, lines: [{ ...LINE, quantity: 2, currentQuantity: 2 }] });
         // a is removed (the audit keeps the order) and enrolls again.
-        await prisma.programParticipant.delete({ where: { programId_personId: { programId, personId: a.id } } });
+        await fixtureClient.programParticipant.delete({ where: { programId_personId: { programId, personId: a.id } } });
         await prisma.auditLog.create({ data: { actorId: boardId, action: 'DELETE', tableName: 'ProgramParticipant', affectedEntityId: a.id, secondaryAffectedEntity: programId, oldData: { programId, personId: a.id, status: 'ACTIVE', shopifyOrderId: oid } } });
         await claim(a.id);
         orderLines.mockResolvedValue([{ ...LINE, quantity: 2, currentQuantity: 2 }]);

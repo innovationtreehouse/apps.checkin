@@ -8,6 +8,7 @@
 
 import { GET as NOTIFS } from '@/app/api/notifications/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -32,23 +33,27 @@ describe('Membership notifications API', () => {
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
+        await prisma.paymentException.deleteMany({ where: { evidence: TAG } });
     }
 
     beforeAll(async () => {
         await wipe();
-        reviewerId = (await prisma.person.create({ data: { email: `rev-${TAG}@example.com`, name: 'Rev', isBackgroundCheckReviewer: true, household: { create: { name: `Rev HH ${TAG}` } } } })).id;
-        boardId = (await prisma.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } } })).id;
-        plainId = (await prisma.person.create({ data: { email: `plain-${TAG}@example.com`, name: 'Plain', household: { create: { name: `Plain HH ${TAG}` } } } })).id;
+        reviewerId = (await fixtureClient.person.create({ data: { email: `rev-${TAG}@example.com`, name: 'Rev', isBackgroundCheckReviewer: true, household: { create: { name: `Rev HH ${TAG}` } } } })).id;
+        boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } } })).id;
+        plainId = (await fixtureClient.person.create({ data: { email: `plain-${TAG}@example.com`, name: 'Plain', household: { create: { name: `Plain HH ${TAG}` } } } })).id;
 
         // A check review a household's consent opened, awaiting review (eligible for the reviewer — different household).
         const appHh = await prisma.household.create({ data: { name: `App HH ${TAG}` } });
-        await prisma.person.create({ data: { name: 'App Lead', email: `applead-${TAG}@example.com`, householdId: appHh.id, isHouseholdLead: true } });
+        await fixtureClient.person.create({ data: { name: 'App Lead', email: `applead-${TAG}@example.com`, householdId: appHh.id, isHouseholdLead: true } });
         await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: appHh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } });
 
         // A blocked application (for the board).
         const blkHh = await prisma.household.create({ data: { name: `Blk HH ${TAG}` } });
-        const m2 = await prisma.orgMembership.create({ data: { householdId: blkHh.id, status: 'NONE' } });
+        const m2 = await fixtureClient.orgMembership.create({ data: { householdId: blkHh.id, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m2.id, kind: 'INITIAL', status: 'BLOCKED' } });
+
+        // An open payment problem (for the Board only).
+        await prisma.paymentException.create({ data: { kind: 'ACTIVE_WITHOUT_PAYMENT', evidence: TAG } });
     });
 
     afterAll(async () => {
@@ -68,6 +73,14 @@ describe('Membership notifications API', () => {
         const data = await (await NOTIFS(req())).json();
         expect(data.membership.blocked).toBeGreaterThanOrEqual(1);
         expect(data.membership.pendingReviews).toBeGreaterThanOrEqual(1); // board is an implicit reviewer
+        expect(data.membership.openPaymentExceptions).toBeGreaterThanOrEqual(1);
+    });
+
+    it('a sysadmin off the Board sees the blocked count but no payment problems', async () => {
+        as(plainId, { isSysadmin: true });
+        const data = await (await NOTIFS(req())).json();
+        expect(data.membership.blocked).toBeGreaterThanOrEqual(1);
+        expect(data.membership.openPaymentExceptions).toBe(0);
     });
 
     it('a plain user sees nothing', async () => {

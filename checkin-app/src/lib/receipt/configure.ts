@@ -200,23 +200,29 @@ function receiptMailbox(): MailboxReader | undefined {
 }
 
 const alerts: ReceiptAlerts = {
-  async mailHoldCeilingReached({ unresolved, refused }) {
-    const { emailAlert } = await import("@/lib/emailRecipients");
-    await emailAlert("finance.receiptMailCeiling", {
-      unresolved: String(unresolved),
-      refused: String(refused),
+  async mailHoldCeilingReached({ unresolved, waiting }) {
+    const { postToList } = await import("@/lib/emailOutbox");
+    const ctx = { unresolved: String(unresolved), waiting: String(waiting), actionLink: `${config.baseUrl()}/receipts/mail` };
+    await postToList("finance", "finance.receiptMailCeiling", ctx);
+    await postToList("sysadmin", "finance.receiptMailCeiling", ctx);
+  },
+  async mailSenderCapReached({ senderAddress, waiting, cap }) {
+    const { postToList } = await import("@/lib/emailOutbox");
+    await postToList("finance", "finance.receiptMailSenderCap", {
+      sender: senderAddress,
+      waiting: String(waiting),
+      cap: String(cap),
       actionLink: `${config.baseUrl()}/receipts/mail`,
     });
   },
   async mailAgingOut({ messages, oldestReceivedAt }) {
-    const { emailAlert } = await import("@/lib/emailRecipients");
-    const sent = await emailAlert("finance.receiptMailAgeing", {
+    const { postToList } = await import("@/lib/emailOutbox");
+    // Rejects only when the alert could not be written, which leaves the mail unstamped for the next run.
+    await postToList("finance", "finance.receiptMailAgeing", {
       messages: String(messages),
       since: oldestReceivedAt ? `, the oldest received ${oldestReceivedAt.toUTCString()}` : "",
       actionLink: `${config.baseUrl()}/receipts/mail`,
     });
-    // Throwing leaves the mail unstamped, so the next run alerts again.
-    if (!sent) throw new Error("Receipt mail ageing alert was not sent");
   },
 };
 

@@ -1,9 +1,11 @@
 import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
 import prisma from "@/lib/prisma";
-import type { Prisma, Visit } from "@/generated/prisma/client";
+import type { Visit } from "@/generated/prisma/client";
+import type { TxClient } from "@/lib/db-client";
 import { OPEN_VISIT_REFUSAL, parseVisitTime, departureAfterArrival, withinMaxDuration, isUnchangedTime } from "@/lib/visitTimes";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { correctCloseTime } from "@/lib/attendance/close";
+import { lockFacility } from "@/lib/facilityLock";
 import { editSignificance, deleteSignificance } from "@/lib/visit/significance";
 import { visitSubject } from "@/lib/visit/scope";
 import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
@@ -30,7 +32,7 @@ async function loadEditableVisit(id: number, actorId: number) {
 }
 
 /** Writes the Board's flag for a significant correction in the correction's own transaction. */
-function flagBoard(tx: Prisma.TransactionClient, kind: "edit" | "delete", visitId: number, actorName: string, byProxy: boolean, score: number, detail: string): Promise<number> {
+function flagBoard(tx: TxClient, kind: "edit" | "delete", visitId: number, actorName: string, byProxy: boolean, score: number, detail: string): Promise<number> {
     return enqueueToList(tx, "board", "attendance.selfCorrectionFlag", {
         scope: byProxy ? "household" : "self",
         change: kind,
@@ -95,7 +97,7 @@ export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]'
     // is keyed on the visit's PERSON, not the actor — that is the key the
     // one-open-visit invariant is per, so a lead's edit serializes against
     // the member's own kiosk scan.
-    const updated = await prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<{ openSince: Date } | { edited: Visit; flag: number | null } | null> => {
+    const updated = await prisma.$transaction(async (tx: TxClient): Promise<{ openSince: Date } | { edited: Visit; flag: number | null } | null> => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${Number(visit.personId)})`;
         // Scope and liveness re-asserted under the lock: a DELETE that
         // landed since the pre-check must not have its tombstone overwritten.
@@ -120,6 +122,15 @@ export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]'
         if (overlaps.openSince) return { openSince: overlaps.openSince };
         // Scored from the in-lock row, so a write that raced the pre-check can't skew the flag.
         const significance = editSignificance(live, { arrivedAt: nextArrived, departedAt: nextDeparted }, { byProxy });
+        const close = departureEdited
+            ? await tx.facilityClose.findFirst({
+                where: { closerVisitId: visitId, closedById: userId },
+                select: { id: true, closedAt: true, closedById: true },
+            })
+            : null;
+        // A close correction locks other visits under the facility lock, so it
+        // takes that lock before writing any visit row.
+        if (close) await lockFacility(tx);
         // A corrected time becomes a typed clock: an edited arrival stamps
         // arrivedVia TYPED, an edited departure stamps departedVia TYPED.
         // Significance already read the pre-edit source above, so restamping
@@ -134,13 +145,7 @@ export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]'
             },
         });
         // The closer correcting their own departure corrects the close they made.
-        if (departureEdited) {
-            const close = await tx.facilityClose.findFirst({
-                where: { closerVisitId: visitId, closedById: userId },
-                select: { id: true, closedAt: true, closedById: true },
-            });
-            if (close) await correctCloseTime(tx, close, userId, nextDeparted!);
-        }
+        if (close) await correctCloseTime(tx, close, userId, nextDeparted!);
         await tx.auditLog.create({
             data: {
                 actorId: userId,
@@ -189,7 +194,7 @@ export const DELETE = handler<{ id: string }>('DELETE /api/attendance/manual/[id
     // and reversible by clearing deletedAt. Same advisory lock as above, and
     // scope/liveness re-asserted inside it so a racing second delete is
     // a 404 rather than a re-stamped deletedAt.
-    const flag = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const flag = await prisma.$transaction(async (tx: TxClient) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${Number(visit.personId)})`;
         const live = await tx.visit.findFirst({
             where: { id: visitId, personId: visit.personId, deletedAt: null },

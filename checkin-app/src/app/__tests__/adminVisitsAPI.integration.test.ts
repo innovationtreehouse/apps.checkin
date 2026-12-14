@@ -12,6 +12,7 @@ import prisma from '@/lib/prisma';
 import { getFullAttendance } from '@/lib/getFullAttendance';
 import { getServerSession } from 'next-auth/next';
 import { OPEN_VISIT_REFUSAL } from '@/lib/visitTimes';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -45,14 +46,14 @@ describe('Admin Visits API Integration Tests', () => {
         });
 
         // Setup mock database records
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-visits-api-test@example.com', name: 'Admin Visits Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
         const checkAdmin = await prisma.person.findUnique({ where: { id: testAdminId } });
         console.log("Check Admin:", checkAdmin);
 
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: { email: 'user-visits-api-test@example.com', name: 'User Visits Test', household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
@@ -554,10 +555,10 @@ describe('Admin Visits API Integration Tests', () => {
 
         it('refreshes the live roster: a keyholder visit covering an arrival clears its no-keyholder mark', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testAdminId, isSysadmin: true } });
-            const kh = await prisma.person.create({
+            const kh = await fixtureClient.person.create({
                 data: { email: 'kh-visits-api-test@example.com', name: 'KH Visits Test', isKeyholder: true, household: { create: { name: 'Test HH' } } },
             });
-            const walkIn = await prisma.person.create({
+            const walkIn = await fixtureClient.person.create({
                 data: { email: 'walkin-visits-api-test@example.com', name: 'Walkin Visits Test', household: { create: { name: 'Test HH' } } },
             });
             const arrivedAt = new Date(Date.now() - 3600000);

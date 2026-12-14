@@ -379,6 +379,8 @@ export interface ExpenseSettings {
   qbMatchWindowDays: number;
   qbMaxCreatesPerRun: number;
   qbMaxCreatesPerDay: number;
+  /** Days a record may wait to post to QuickBooks, in any lane, before finance is warned. */
+  qbWaitWarningDays: number;
 }
 
 // ── Route factories (mounted by the host under its handler()) ──────────────────

@@ -8,6 +8,7 @@
 
 import prisma from '@/lib/prisma';
 import { saveIntake } from '@/lib/membership/intake';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const TAG = 'save-intake-rollback-test';
 
@@ -30,8 +31,8 @@ describe('saveIntake rollback', () => {
         const household = await prisma.household.create({ data: { name: `Family ${TAG}` } });
         const other = await prisma.household.create({ data: { name: `Other ${TAG}` } });
         householdId = household.id;
-        leadId = (await prisma.person.create({ data: { name: 'Lead', email: `lead-${TAG}@example.com`, isHouseholdLead: true, isDeclaredAdult: true, householdId } })).id;
-        takenEmailOwnerId = (await prisma.person.create({ data: { name: 'Owner', email: `taken-${TAG}@example.com`, isDeclaredAdult: true, householdId: other.id } })).id;
+        leadId = (await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@example.com`, isHouseholdLead: true, isDeclaredAdult: true, householdId } })).id;
+        takenEmailOwnerId = (await fixtureClient.person.create({ data: { name: 'Owner', email: `taken-${TAG}@example.com`, isDeclaredAdult: true, householdId: other.id } })).id;
     });
 
     afterAll(async () => {

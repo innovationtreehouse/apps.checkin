@@ -90,6 +90,7 @@ function leakyBag() {
         ShopRefund: { refundGid: 'gid://shopify/Refund/1', note: 'refund for A Buyer' },
         MatchAuditOrderRow: { bucket: 'UNCLAIMED_PAID', orderLegacyId: '1', customerEmail: 'buyer@example.com' },
         PaymentQueueRow: { id: 3, kind: 'UNMATCHED_ORDER', familyEmail: 'family@example.com' },
+        PaymentQueueOrder: { customerEmail: 'buyer@example.com', processedAt: '2026-11-30T10:00:00.000Z' },
     };
 }
 
@@ -122,9 +123,10 @@ describe('mirror tiering', () => {
         }
     });
 
-    it('synthetic contact fields carry the tier of their source column', () => {
+    it('synthetic contact fields carry the tier the route grants them under', () => {
         expect(synthetic.classifications.MatchAuditOrderRow.customerEmail).toBe('personal');
         expect(synthetic.classifications.PaymentQueueRow.familyEmail).toBe('pii');
+        expect(synthetic.classifications.PaymentQueueOrder.customerEmail).toBe('pii');
     });
 });
 
@@ -192,6 +194,36 @@ describe('mirror registry — stripping', () => {
         for (const endpoint of ENDPOINTS) {
             const { body } = await call(endpoint);
             expect([endpoint, 'familyEmail' in body.PaymentQueueRow]).toEqual([endpoint, endpoint === 'GET /api/finance-ops/payments']);
+        }
+    });
+
+    it('ships the queue order\'s buyer email only on the payment queue, to finance and the board', async () => {
+        for (const [flags, endpoints] of [[['isBoardMember'], ENDPOINTS], [['isFinance'], FINANCE_ENDPOINTS]] as [Flag[], string[]][]) {
+            signIn(flags);
+            for (const endpoint of endpoints) {
+                const { body } = await call(endpoint);
+                expect([flags, endpoint, 'customerEmail' in body.PaymentQueueOrder]).toEqual([flags, endpoint, endpoint === 'GET /api/finance-ops/payments']);
+            }
+        }
+    });
+
+    it('the payment queue keeps a row\'s order panel for finance and the board', () => {
+        const row = {
+            id: 3,
+            kind: 'UNMATCHED_ORDER',
+            orderName: '#1042',
+            reason: 'Bought straight from the store, not through a checkout link.',
+            reasonAsOfNow: false,
+            order: {
+                customerEmail: 'buyer@example.com',
+                processedAt: '2026-11-30T10:00:00.000Z',
+                attributes: [{ key: 'Program_ID', value: '12' }, { key: 'CheckMeIn_Checkout_Sig', value: null }],
+                lines: [{ title: 'Robotics', quantity: 1, currentQuantity: 1, variantId: '555', sellsAs: 'Robotics' }],
+                relatedOrders: [{ legacyId: '1038', name: '#1038', processedAt: null, financialStatus: 'PAID', totalCents: 5000, totalRefundedCents: 0, cancelledAt: null, sameEmail: true, sameVariant: true }],
+            },
+        };
+        for (const [, tokens] of getRoute('GET /api/finance-ops/payments')!.orderedView) {
+            expect(stripValue('PaymentQueueRow', { ...row, order: { ...row.order, rawPayload: 'x' } }, tokens, ctx())).toEqual(row);
         }
     });
 

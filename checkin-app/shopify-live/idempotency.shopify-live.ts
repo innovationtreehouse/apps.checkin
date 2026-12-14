@@ -99,7 +99,7 @@ describe("live: Shopify idempotency keys on inventory mutations", () => {
         await cleanupTracked();
     });
 
-    it("activate: inventoryActivate with a key, sent twice, is accepted once with no double effect", async () => {
+    it("[SHOP-03] activate: inventoryActivate with a key, sent twice, is accepted once with no double effect", async () => {
         const vars = { inventoryItemId: itemId, locationId, idempotencyKey: `citest-activate-${crypto.randomUUID()}` };
         const first = await gql(ACTIVATE_STOCK, vars);
         const firstPayload = first.data?.inventoryActivate as ActivatePayload;
@@ -120,7 +120,7 @@ describe("live: Shopify idempotency keys on inventory mutations", () => {
         expect(pass).toBe(true);
     });
 
-    it("adjust: inventoryAdjustQuantities +1 with one key, sent twice, applies once", async () => {
+    it("[SHOP-03] adjust: inventoryAdjustQuantities +1 with one key, sent twice, applies once", async () => {
         const key = `citest-adjust-${crypto.randomUUID()}`;
         const variables = {
             input: { name: "available", reason: "correction", changes: [{ inventoryItemId: itemId, locationId, delta: 1, changeFromQuantity: null }] },

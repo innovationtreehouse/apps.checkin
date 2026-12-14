@@ -1,5 +1,5 @@
 import { SYSTEM_ACTOR, SYSTEM_ACTORS, personActor, personOrSystemActor, recordAudit, systemActor } from "@/lib/auditActor";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { SealedClient } from "@/lib/lifecycle/sealed";
 import { type TxClient, registerRootClient } from "@/lib/db-client";
 
 describe("auditActor", () => {
@@ -58,7 +58,7 @@ describe("recordAudit", () => {
 
     it("refuses the root client, which would commit the row on its own", () => {
         const create = jest.fn();
-        const root = registerRootClient({ auditLog: { create } } as unknown as PrismaClient);
+        const root = registerRootClient({ auditLog: { create } } as unknown as SealedClient);
 
         expect(() => recordAudit(root, personActor(7), { action: "EDIT", tableName: "Tool", affectedEntityId: 3 })).toThrow(/inside the change's transaction/);
         expect(create).not.toHaveBeenCalled();

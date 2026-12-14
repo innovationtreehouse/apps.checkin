@@ -43,7 +43,7 @@ describe('raiseMembershipPaymentOutcome — paid_while_blocked', () => {
         tx.orgMembershipProcess.findUnique.mockResolvedValue({ status: 'BLOCKED', shopifyOrderId: '1001' });
         await raiseMembershipPaymentOutcome('paid_while_blocked', ref);
         expect(tx.$queryRaw).toHaveBeenCalled();
-        expect(record).toHaveBeenCalledWith(tx, 'PAID_WHILE_BLOCKED', ref);
+        expect(record).toHaveBeenCalledWith(tx, 'PAID_WHILE_BLOCKED', { ...ref, reason: expect.stringMatching(/paid while its application was blocked/) });
         expect(notify).toHaveBeenCalledWith(tx, 'PAID_WHILE_BLOCKED', 'WARN', 3);
     });
 

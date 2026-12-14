@@ -8,6 +8,7 @@
  */
 import { GET } from '@/app/api/health/db/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -23,7 +24,7 @@ describe('GET /api/health/db', () => {
     let householdId: number;
 
     beforeAll(async () => {
-        const person = await prisma.person.create({
+        const person = await fixtureClient.person.create({
             data: { name: 'Health Probe', email: `probe-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
         });
         personId = person.id;

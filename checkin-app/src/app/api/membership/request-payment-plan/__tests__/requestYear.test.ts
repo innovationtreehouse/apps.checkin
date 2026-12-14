@@ -17,10 +17,11 @@ jest.mock("@/lib/prisma", () => ({
         person: { findUnique: jest.fn(async () => ({ householdId: 5, isHouseholdLead: true })) },
         orgMembershipProcess: { findUnique: jest.fn(), updateMany: jest.fn() },
         boardSettings: { findUnique: jest.fn() },
+        $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(jest.requireMock("@/lib/prisma").default)),
     },
 }));
 jest.mock("@/lib/scholarshipEmails", () => ({
-    resolveScholarshipRecipients: jest.fn().mockResolvedValue([]), notifyReviewTeam: jest.fn(), sendScholarshipAck: jest.fn(),
+    resolveScholarshipRecipients: jest.fn().mockResolvedValue([]), enqueueReviewTeam: jest.fn().mockResolvedValue([]), enqueueScholarshipAck: jest.fn().mockResolvedValue([]),
 }));
 
 const process = {

@@ -30,11 +30,13 @@ jest.mock("@/lib/household/leads", () => ({
     ...jest.requireActual("@/lib/household/leads"),
     householdLeadship: jest.fn(),
     setsHouseholdAges: jest.fn().mockResolvedValue(true),
+    refuseLeavingNoLeadWithEmail: jest.fn(),
 }));
 
 const tx = {
     person: { update: jest.fn(), findUnique: jest.fn() },
     auditLog: { create: jest.fn() },
+    emailOutbox: { updateMany: jest.fn() },
 };
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
@@ -163,6 +165,7 @@ describe("PATCH /api/household/member — sign-in email lock", () => {
         const res = await patch({ personId: KID, email: "Kid@Example.com" });
         expect(res.status).toBe(200);
         expect(tx.person.update.mock.calls[0][0].data.email).toBe("kid@example.com");
+        expect(tx.emailOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { recipient: "kid@example.com" } }));
     });
 });
 

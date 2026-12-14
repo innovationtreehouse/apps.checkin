@@ -13,10 +13,12 @@
  * requesting on another household's membership), and the successful transitions
  * (flag set on request; certify -> ACTIVE + flag cleared + audit on approve).
  */
+import { sentMail } from '@/test-helpers/sentMail';
 import { GET as PlansGet, POST as PlansPost } from '@/app/api/finance-ops/membership-payment-plans/route';
 import { POST as DenyPost } from '@/app/api/finance-ops/membership-payment-plans/refuse/route';
 import { POST as RequestPost } from '@/app/api/membership/request-payment-plan/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setMembershipYearBoundary, snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { REGISTRY } from '@/lib/email-templates/registry';
@@ -26,12 +28,10 @@ jest.mock('@/lib/email');
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const mockSession = require('next-auth/next').getServerSession;
-// `@/lib/email`'s real module has no __getSentEmails/__clearSentEmails — those
-// only exist on the manual mock (src/lib/__mocks__/email.ts) that jest.mock
-// above swaps in. jest.requireMock (not a direct import) fetches that swapped
-// instance so this typechecks against the mock's own shape.
-const { __getSentEmails, __clearSentEmails } =
-    jest.requireMock<typeof import('@/lib/__mocks__/email')>('@/lib/email');
+// The manual mock (src/lib/__mocks__/email.ts) records direct sends; the scholarship
+// emails go through the email outbox. `mail` reads both. jest.requireMock fetches the
+// swapped-in mock so this typechecks against its own shape.
+const mail = sentMail(jest.requireMock<typeof import('@/lib/__mocks__/email')>('@/lib/email'));
 
 const TAG = 'membership-payment-plans-test';
 
@@ -68,11 +68,11 @@ describe('Membership payment-plan routes', () => {
         const hh = await prisma.household.create({ data: { name: `${label}-${n} ${TAG}` } });
         let personId: number | undefined;
         if (opts.withLead) {
-            const lead = await prisma.person.create({ data: { email: `lead-${label}-${n}-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
+            const lead = await fixtureClient.person.create({ data: { email: `lead-${label}-${n}-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
             await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
             personId = lead.id;
         }
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
         const p = await prisma.orgMembershipProcess.create({
             data: {
                 orgMembershipId: m.id,
@@ -104,11 +104,11 @@ describe('Membership payment-plan routes', () => {
         await wipe();
         restoreBoundary = await setMembershipYearBoundary();
 
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { name: 'MPP Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `Board ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
         });
         boardId = board.id;
-        const other = await prisma.person.create({
+        const other = await fixtureClient.person.create({
             data: { name: 'MPP Other', email: `other-${TAG}@example.com`, household: { create: { name: `Other ${TAG}` } } },
         });
         otherId = other.id;
@@ -116,7 +116,7 @@ describe('Membership payment-plan routes', () => {
 
     beforeEach(async () => {
         jest.clearAllMocks();
-        __clearSentEmails();
+        await mail.clear();
         // Fresh requested + PENDING_PAYMENT process owned by a household lead each
         // test (the approve test mutates it to ACTIVE, so it can't be shared).
         const proc = await makeProc('Lead', { requested: true, withLead: true });
@@ -126,6 +126,7 @@ describe('Membership payment-plan routes', () => {
     });
 
     afterAll(async () => {
+        await mail.discard();
         await wipe();
         await restoreBoundary();
         await prisma.$disconnect();
@@ -222,7 +223,7 @@ describe('Membership payment-plan routes', () => {
 
         it('403 (conflict of interest) when a finance holder approves their OWN household; the request is untouched', async () => {
             const own = await makeProc('ApproveCOI', { requested: true });
-            const boardKin = await prisma.person.create({
+            const boardKin = await fixtureClient.person.create({
                 data: { name: 'Board Kin', email: `approve-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });
             mockSession.mockResolvedValue({ user: { id: boardKin.id, isBoardMember: true, isFinance: true } });
@@ -291,7 +292,7 @@ describe('Membership payment-plan routes', () => {
 
         it('403 (conflict of interest) when a finance holder denies their OWN household; the request is untouched', async () => {
             const own = await makeProc('DenyCOI', { requested: true });
-            const boardKin = await prisma.person.create({
+            const boardKin = await fixtureClient.person.create({
                 data: { name: 'Board Kin', email: `board-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });
             mockSession.mockResolvedValue({ user: { id: boardKin.id, isBoardMember: true, isFinance: true } });
@@ -308,7 +309,7 @@ describe('Membership payment-plan routes', () => {
 
         it('a board+sysadmin may NOT deny their own household either', async () => {
             const own = await makeProc('DenySysadmin', { requested: true });
-            const sysKin = await prisma.person.create({
+            const sysKin = await fixtureClient.person.create({
                 data: { name: 'Sys Kin', email: `sys-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });
             mockSession.mockResolvedValue({ user: { id: sysKin.id, isBoardMember: true, isFinance: true, isSysadmin: true } });
@@ -347,7 +348,7 @@ describe('Membership payment-plan routes', () => {
             expect((await res.json()).error).toBe('kind must be SCHOLARSHIP, PAYMENT_PLAN or UNSURE');
             const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: leadProcessId } });
             expect(proc?.scholarshipRequestKind).toBe('PAYMENT_PLAN');
-            expect(__getSentEmails()).toHaveLength(0);
+            expect((await mail.sent())).toHaveLength(0);
         });
 
         it('403 (IDOR) when an unrelated user requests on another household\'s membership', async () => {
@@ -373,7 +374,7 @@ describe('Membership payment-plan routes', () => {
 
         it('403 when a non-lead member of the same household requests', async () => {
             const fresh = await makeProc('NonLeadTarget', { requested: false, withLead: true });
-            const member = await prisma.person.create({
+            const member = await fixtureClient.person.create({
                 data: { email: `member-${seq++}-${TAG}@example.com`, name: 'Member', householdId: fresh.householdId },
             });
             mockSession.mockResolvedValue({ user: { id: member.id } });
@@ -447,7 +448,7 @@ describe('Membership payment-plan routes', () => {
             const res = await RequestPost(requestReq({ processId: fresh.processId }));
             expect(res.status).toBe(200);
 
-            const sent = __getSentEmails();
+            const sent = (await mail.sent());
             expect(sent.filter((e) => e.subject.includes('New membership scholarship') && e.to === REVIEW_TEAM)).toHaveLength(1);
             expect(sent.filter((e) => e.subject === 'We received your scholarship / payment-plan request')).toHaveLength(1);
         });
@@ -458,7 +459,7 @@ describe('Membership payment-plan routes', () => {
 
             const res = await RequestPost(requestReq({ processId: leadProcessId }));
             expect(res.status).toBe(200);
-            expect(__getSentEmails()).toHaveLength(0);
+            expect((await mail.sent())).toHaveLength(0);
         });
 
         it('a re-POST with a new kind updates the kind and sends only the review-team notify', async () => {
@@ -471,7 +472,7 @@ describe('Membership payment-plan routes', () => {
             const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: leadProcessId } });
             expect(proc?.scholarshipRequestKind).toBe('SCHOLARSHIP');
             expect(proc?.isPaymentPlanRequested).toBe(true);
-            const sent = __getSentEmails();
+            const sent = (await mail.sent());
             expect(sent.filter((e) => e.subject.includes('New membership scholarship') && e.to === REVIEW_TEAM)).toHaveLength(1);
             expect(sent.filter((e) => e.subject === 'We received your scholarship / payment-plan request')).toHaveLength(0);
         });
@@ -482,7 +483,7 @@ describe('Membership payment-plan routes', () => {
 
             const res = await RequestPost(requestReq({ processId: leadProcessId, kind: 'PAYMENT_PLAN' }));
             expect(res.status).toBe(200);
-            expect(__getSentEmails()).toHaveLength(0);
+            expect((await mail.sent())).toHaveLength(0);
         });
 
         // User decision: an applicant receives EXACTLY ONE automatic *scholarship*
@@ -494,11 +495,11 @@ describe('Membership payment-plan routes', () => {
         it('certify (approve) sends no automatic scholarship email', async () => {
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
-            __clearSentEmails();
+            await mail.clear();
             const res = await PlansPost(nextReq('http://localhost', { method: 'POST', body: JSON.stringify({ processId: leadProcessId, reason: 'Board approved scholarship' }) }));
             expect(res.status).toBe(200);
 
-            const scholarshipEmails = __getSentEmails().filter(
+            const scholarshipEmails = (await mail.sent()).filter(
                 (e) => !e.subject.startsWith('Welcome to the Treehouse'),
             );
             expect(scholarshipEmails).toHaveLength(0);
@@ -512,26 +513,26 @@ describe('Membership payment-plan routes', () => {
         it('deny sends no automatic email', async () => {
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
-            __clearSentEmails();
+            await mail.clear();
             const res = await DenyPost(denyReq({ processId: leadProcessId }));
             expect(res.status).toBe(200);
 
-            const sent = __getSentEmails().filter((e) => !e.subject.startsWith('Welcome to the Treehouse'));
+            const sent = (await mail.sent()).filter((e) => !e.subject.startsWith('Welcome to the Treehouse'));
             expect(sent).toHaveLength(0);
         });
 
         it('a no-op re-deny (flag already false) sends zero emails', async () => {
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             expect((await DenyPost(denyReq({ processId: leadProcessId }))).status).toBe(200);
-            __clearSentEmails();
+            await mail.clear();
             const res = await DenyPost(denyReq({ processId: leadProcessId }));
             expect(res.status).toBe(409);
-            expect(__getSentEmails()).toHaveLength(0);
+            expect((await mail.sent())).toHaveLength(0);
         });
 
         it('deny sends no automatic email regardless of household notification settings', async () => {
             const fresh = await makeProc('DenyGate', { requested: true, withLead: true });
-            await prisma.person.create({
+            await fixtureClient.person.create({
                 data: {
                     email: `deny-gate-out-${TAG}@example.com`, name: 'OptOut', householdId: fresh.householdId,
                     isHouseholdLead: true, notificationSettings: { emailScholarshipUpdates: false },
@@ -539,11 +540,11 @@ describe('Membership payment-plan routes', () => {
             });
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
-            __clearSentEmails();
+            await mail.clear();
             const res = await DenyPost(denyReq({ processId: fresh.processId }));
             expect(res.status).toBe(200);
 
-            const sent = __getSentEmails().filter((e) => !e.subject.startsWith('Welcome to the Treehouse'));
+            const sent = (await mail.sent()).filter((e) => !e.subject.startsWith('Welcome to the Treehouse'));
             expect(sent).toHaveLength(0);
         });
     });
@@ -563,7 +564,7 @@ describe('Membership payment-plan routes', () => {
             const res = await RequestPost(requestReq({ processId: fresh.processId }));
             expect(res.status).toBe(200);
 
-            const ack = __getSentEmails().find((e) => e.subject === 'Custom ACK Subject');
+            const ack = (await mail.sent()).find((e) => e.subject === 'Custom ACK Subject');
             expect(ack).toBeTruthy();
             expect(ack!.html).toContain('<p>Custom ACK body text.</p>');
         });
@@ -575,7 +576,7 @@ describe('Membership payment-plan routes', () => {
             const res = await RequestPost(requestReq({ processId: fresh.processId }));
             expect(res.status).toBe(200);
 
-            const ack = __getSentEmails().find((e) => e.subject === DEFAULT.defaultSubject);
+            const ack = (await mail.sent()).find((e) => e.subject === DEFAULT.defaultSubject);
             expect(ack).toBeTruthy();
             expect(ack!.html).toContain("we&#39;ve received your household&#39;s scholarship / payment-plan request");
         });
@@ -588,7 +589,7 @@ describe('Membership payment-plan routes', () => {
             const res = await RequestPost(requestReq({ processId: fresh.processId }));
             expect(res.status).toBe(200);
 
-            const ack = __getSentEmails().find((e) => e.subject === DEFAULT.defaultSubject);
+            const ack = (await mail.sent()).find((e) => e.subject === DEFAULT.defaultSubject);
             expect(ack).toBeTruthy();
             expect(ack!.html).toContain('The Scholarship Review Team will review it and follow up.');
         });

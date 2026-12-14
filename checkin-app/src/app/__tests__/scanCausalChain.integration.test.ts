@@ -11,6 +11,7 @@ import { authenticateRequest } from '@/lib/auth';
 import { processPostEventEmails } from '@/lib/postEventEmails';
 import { MAX_VISIT_MS } from '@/lib/visitTimes';
 import type { Person } from '@/generated/prisma/client';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/auth', () => ({ authenticateRequest: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({
@@ -42,11 +43,11 @@ describe('Scan causal chain — last isKeyholder closes facility', () => {
 
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
-        isKeyholder = await prisma.person.create({
+        isKeyholder = await fixtureClient.person.create({
             data: { name: 'Causal Key', email: `key-${TAG}@example.com`, isKeyholder: true, household: { create: { name: "Test HH" } } },
         });
         householdIds.push(isKeyholder.householdId);
-        normal = await prisma.person.create({
+        normal = await fixtureClient.person.create({
             data: { name: 'Causal Normal', email: `normal-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         householdIds.push(normal.householdId);

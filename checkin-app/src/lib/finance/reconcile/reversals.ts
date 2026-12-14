@@ -7,11 +7,12 @@ import { adjustProgramInventory } from "@/lib/shopify/stock";
 import { isSaleEnded, type SaleRow } from "@/lib/programs/saleState";
 import * as mirror from "@/lib/shopifyRead/client";
 import type { MirrorOrder } from "@/lib/shopifyRead/client";
-import { recordDeniedStoreRefund } from "@/lib/membership/refund";
+import { recordBlockedStoreRefund, recordDeniedStoreRefund } from "@/lib/membership/refund";
 import { refundableApplication } from "@/lib/membership/lifecycle";
 import { raisePaymentException, recordReversal, recordSettledPaymentException, type PaymentExceptionKind } from "./exceptions";
 import { isFullyRefunded, isReversed } from "./orderStatus";
-import { membershipVariantYears, usesVolunteerCodeUnentitled } from "./membership";
+import { membershipVariantYears, usesVolunteerCodeUnentitled, VOLUNTEER_CODE_UNENTITLED } from "./membership";
+import { formatCents } from "@checkin/money";
 import { orgToday } from "@/lib/appSettings";
 
 function classifyReversal(o: MirrorOrder, disputed: boolean): PaymentExceptionKind | null {
@@ -26,6 +27,14 @@ function reversalEvidence(o: MirrorOrder, disputes: number): string {
     return `refunded=${o.totalRefundedCents};disputes=${disputes};cancelled=${o.cancelledAt?.toISOString() ?? ""}`;
 }
 
+/** What the Board reads on a reversal; `o` is the mirror's order when the raiser has it. */
+export function reversalReason(kind: PaymentExceptionKind, o?: MirrorOrder, disputes = 0): string {
+    if (kind === "CANCELLED") return "Shopify shows the order cancelled after it paid for this.";
+    if (kind === "CHARGEBACK") return `The buyer disputed the payment with their bank${disputes > 1 ? ` (${disputes} disputes)` : ""}.`;
+    if (o && o.totalRefundedCents > 0) return `Shopify shows ${formatCents(o.totalRefundedCents)} refunded on the order after it paid for this.`;
+    return "Shopify shows a refund on the order after it paid for this.";
+}
+
 /** A refunded order line Shopify put back in stock (refund_line_items with a restock_type other than no_restock). */
 export interface RestockedLine {
     variantId: string;
@@ -38,6 +47,7 @@ export interface RestockedLine {
 }
 
 const DENIED_REFUND_NOTE = "Refund recorded on its own: the household is denied.";
+const BLOCKED_REFUND_NOTE = "Refund recorded on its own: the application is blocked, so the refund was expected.";
 
 /**
  * Fast-path entry for the reversal webhooks (refunds/create, orders/cancelled,
@@ -60,13 +70,13 @@ export async function raiseReversalByOrderId(
     await recordReversal(orderLegacyId, kind);
     let matched = false;
     const proc = await prisma.orgMembershipProcess.findFirst({ where: { shopifyOrderId: orderLegacyId }, select: { id: true, status: true, paidAt: true } });
-    if (proc && kind === "REFUND" && (await mirrorShowsFullRefund(orderLegacyId)) && (await recordDeniedStoreRefund(proc.id, orderLegacyId))) {
-        await recordSettledPaymentException("REFUND", { shopifyOrderId: orderLegacyId, processId: proc.id }, DENIED_REFUND_NOTE);
+    const settledNote = proc && kind === "REFUND" && (await mirrorShowsFullRefund(orderLegacyId)) ? await recordExpectedStoreRefund(proc.id, orderLegacyId) : null;
+    if (proc && settledNote) {
+        await recordSettledPaymentException("REFUND", { shopifyOrderId: orderLegacyId, processId: proc.id, reason: settledNote }, settledNote);
         matched = true;
     } else if (proc) {
-        // Paid and still waiting on its check: it must not activate, so the Board hears now.
-        const waiting = !!proc.paidAt && (proc.status === "PENDING_BG_CLEARANCE" || proc.status === "PENDING_BG_REVIEW");
-        await raisePaymentException(kind, { shopifyOrderId: orderLegacyId, processId: proc.id, ...(waiting ? { severity: "CRITICAL" as const } : {}) });
+        const waiting = !!proc.paidAt && awaitsCheck(proc.status);
+        await raisePaymentException(kind, { shopifyOrderId: orderLegacyId, processId: proc.id, reason: reversalReason(kind), ...(waiting ? { severity: "CRITICAL" as const } : {}) });
         matched = true;
     }
     const enrolls = await prisma.programParticipant.findMany({
@@ -74,7 +84,7 @@ export async function raiseReversalByOrderId(
         select: { programId: true, personId: true, program: { select: { shopifyVariantId: true, claimantShopifyVariantId: true, startAt: true, offSaleAt: true, saleEndedAt: true } } },
     });
     for (const e of enrolls) {
-        await raisePaymentException(kind, { shopifyOrderId: orderLegacyId, programId: e.programId, personId: e.personId });
+        await raisePaymentException(kind, { shopifyOrderId: orderLegacyId, programId: e.programId, personId: e.personId, reason: reversalReason(kind) });
         matched = true;
     }
     if (kind === "REFUND" && refundId) {
@@ -316,6 +326,13 @@ async function keepRefundedEnrollment(programId: number, personId: number, order
     return active > 0 ? 1 : 0;
 }
 
+/** Records a full store refund the application expects (denied household, or BLOCKED); returns its settlement note, or null. */
+async function recordExpectedStoreRefund(processId: number, orderLegacyId: string): Promise<string | null> {
+    if (await recordDeniedStoreRefund(processId, orderLegacyId)) return DENIED_REFUND_NOTE;
+    if (await recordBlockedStoreRefund(processId, orderLegacyId)) return BLOCKED_REFUND_NOTE;
+    return null;
+}
+
 /**
  * Whether the mirror already shows the order fully refunded. The mirror can lag the
  * webhook; a refund it does not show yet is raised, and the daily pass records it.
@@ -329,13 +346,15 @@ async function mirrorShowsFullRefund(orderLegacyId: string): Promise<boolean> {
  * A full store refund on a DENIED household's paid application records itself; a
  * partial one stays with the Board. The daily pass for a refund whose webhook never
  * arrived, one the mirror did not yet show, or one that arrived before the denial.
+ * Returns how many it raised, and the applications it recorded or raised, for the main pass to skip.
  */
-async function recordDeniedStoreRefunds(): Promise<number> {
+async function recordDeniedStoreRefunds(): Promise<{ raised: number; handled: Set<number> }> {
     const procs = await prisma.orgMembershipProcess.findMany({
         where: { AND: [refundableApplication.where, { shopifyOrderId: { not: null }, orgMembership: { status: "DENIED" } }] },
         select: { id: true, shopifyOrderId: true, status: true },
     });
-    if (procs.length === 0) return 0;
+    const handled = new Set<number>();
+    if (procs.length === 0) return { raised: 0, handled };
     const orders = await mirror.ordersByLegacyIds([...new Set(procs.map((p) => p.shopifyOrderId!))]);
     const byLegacy = new Map(orders.map((o) => [o.legacyId ?? "", o]));
     const disputes = await mirror.orderDisputeCounts(orders.map((o) => o.orderGid));
@@ -344,27 +363,47 @@ async function recordDeniedStoreRefunds(): Promise<number> {
         const o = byLegacy.get(proc.shopifyOrderId!);
         if (!o || classifyReversal(o, disputes.has(o.orderGid)) !== "REFUND") continue;
         const ref = { shopifyOrderId: proc.shopifyOrderId!, processId: proc.id, evidence: reversalEvidence(o, disputes.get(o.orderGid) ?? 0) };
+        const reason = reversalReason("REFUND", o);
         await recordReversal(proc.shopifyOrderId!, "REFUND");
         if (isFullyRefunded(o)) {
-            // False when the Board recorded it first: nothing is left to raise.
-            if (await recordDeniedStoreRefund(proc.id, proc.shopifyOrderId!)) await recordSettledPaymentException("REFUND", ref, DENIED_REFUND_NOTE);
-        } else if (proc.status !== "PENDING_BG_CLEARANCE") {
-            // A partial refund the main pass below does not read goes to the Board here.
-            await raisePaymentException("REFUND", { ...ref, ...(proc.status === "PENDING_BG_REVIEW" ? { severity: "CRITICAL" as const } : {}) });
+            // False when the Board recorded it first: paidAt is cleared, so the main pass does not read it.
+            if (await recordDeniedStoreRefund(proc.id, proc.shopifyOrderId!)) {
+                await recordSettledPaymentException("REFUND", { ...ref, reason: DENIED_REFUND_NOTE }, DENIED_REFUND_NOTE);
+                handled.add(proc.id);
+            }
+        } else {
+            await raisePaymentException("REFUND", { ...ref, reason, ...(awaitsCheck(proc.status) ? { severity: "CRITICAL" as const } : {}) });
+            handled.add(proc.id);
             raised++;
         }
     }
-    return raised;
+    return { raised, handled };
 }
 
+/** Paid and still waiting on its check: it must not activate, so the Board hears at once. */
+function awaitsCheck(status: string): boolean {
+    return status === "PENDING_BG_CLEARANCE" || status === "PENDING_BG_REVIEW";
+}
+
+/**
+ * What a reversed membership payment means for its application. On a BLOCKED one a
+ * full refund is the fix the Board asked for; anything else goes to the Board.
+ */
+export function membershipReversalVerdict(status: string, kind: PaymentExceptionKind, o: MirrorOrder): "EXPECTED" | "CRITICAL" | "RAISE" {
+    if (status === "BLOCKED" && kind === "REFUND" && isFullyRefunded(o)) return "EXPECTED";
+    return awaitsCheck(status) ? "CRITICAL" : "RAISE";
+}
+
+/** The steps whose paid order is also audited for a dropped membership item and an unentitled volunteer code. */
+const ITEM_AUDITED_STATUSES = new Set(["ACTIVE", "PENDING_BG_CLEARANCE"]);
+
 export async function reconcileReversals(): Promise<number> {
-    const deniedRaised = await recordDeniedStoreRefunds();
-    // App-side activated orders: money recorded (paidAt) with an order id. BLOCKED
-    // stays out — a refund on a paid-while-blocked application is the expected fix.
-    const procs = await prisma.orgMembershipProcess.findMany({
-        where: { shopifyOrderId: { not: null }, paidAt: { not: null }, status: { in: ["ACTIVE", "PENDING_BG_CLEARANCE"] } },
+    const denied = await recordDeniedStoreRefunds();
+    // Every recorded membership payment, whatever its step; a recorded refund has cleared paidAt.
+    const procs = (await prisma.orgMembershipProcess.findMany({
+        where: { shopifyOrderId: { not: null }, paidAt: { not: null } },
         select: { id: true, shopifyOrderId: true, orgMembershipId: true, status: true },
-    });
+    })).filter((p) => !denied.handled.has(p.id));
     // A withdrawn row keeps its order, so a late reversal is raised against it.
     const enrolls = await prisma.programParticipant.findMany({
         where: { shopifyOrderId: { not: null }, status: { not: "PENDING" } },
@@ -375,7 +414,7 @@ export async function reconcileReversals(): Promise<number> {
         ...procs.map((p) => p.shopifyOrderId!),
         ...enrolls.map((e) => e.shopifyOrderId!),
     ];
-    if (orderIds.length === 0) return 0;
+    if (orderIds.length === 0) return denied.raised;
 
     const orders = await mirror.ordersByLegacyIds([...new Set(orderIds)]);
     const byLegacy = new Map(orders.map((o) => [o.legacyId ?? "", o]));
@@ -391,13 +430,14 @@ export async function reconcileReversals(): Promise<number> {
         : [];
     const isVolunteerFamilyById = new Map(members.map((m) => [m.id, m.isVolunteerFamily]));
     const unreversedMembershipGids = procs
+        .filter((p) => ITEM_AUDITED_STATUSES.has(p.status))
         .map((p) => byLegacy.get(p.shopifyOrderId!))
         .filter((o): o is MirrorOrder => !!o && !classifyReversal(o, disputes.has(o.orderGid)))
         .map((o) => o.orderGid);
     const membershipVariants = new Set((await membershipVariantYears(settings ?? null, new Date())).keys());
     const droppedMembership = await ordersDroppingMembershipLine([...new Set(unreversedMembershipGids)], membershipVariants);
 
-    let raised = deniedRaised;
+    let raised = denied.raised;
     for (const proc of procs) {
         const o = byLegacy.get(proc.shopifyOrderId!);
         if (!o) continue; // pre-cutover / not yet mirrored — can't judge.
@@ -407,7 +447,7 @@ export async function reconcileReversals(): Promise<number> {
             logger.warn(`[reconcile] activated order ${proc.shopifyOrderId} no longer carries the membership item (process ${proc.id})`);
             kind = "AMOUNT_MISMATCH";
         }
-        if (!kind && usesVolunteerCodeUnentitled(o, settings?.volunteerFamilyDiscountCode, isVolunteerFamilyById.get(proc.orgMembershipId ?? -1) ?? false)) {
+        if (!kind && ITEM_AUDITED_STATUSES.has(proc.status) && usesVolunteerCodeUnentitled(o, settings?.volunteerFamilyDiscountCode, isVolunteerFamilyById.get(proc.orgMembershipId ?? -1) ?? false)) {
             // Coupon entitlement, shared with the forward pass — and load-bearing here:
             // orders the webhook activated in real time never reach the forward pass
             // (already recorded on the process → early return), so this loop over
@@ -419,9 +459,20 @@ export async function reconcileReversals(): Promise<number> {
         if (kind) {
             const reversed = kind !== "AMOUNT_MISMATCH" && kind !== "DISCOUNT_UNAUTHORIZED";
             if (reversed) await recordReversal(proc.shopifyOrderId!, kind);
-            const waiting = reversed && proc.status === "PENDING_BG_CLEARANCE";
+            const verdict = reversed ? membershipReversalVerdict(proc.status, kind, o) : "RAISE";
+            if (verdict === "EXPECTED") {
+                // False when the Board recorded it first: nothing is left to settle.
+                if (await recordBlockedStoreRefund(proc.id, proc.shopifyOrderId!)) {
+                    await recordSettledPaymentException("REFUND", { shopifyOrderId: proc.shopifyOrderId!, processId: proc.id, evidence: reversalEvidence(o, disputes.get(o.orderGid) ?? 0), reason: BLOCKED_REFUND_NOTE }, BLOCKED_REFUND_NOTE);
+                }
+                continue;
+            }
+            const waiting = verdict === "CRITICAL";
             const evidence = reversed ? reversalEvidence(o, disputes.get(o.orderGid) ?? 0) : undefined;
-            await raisePaymentException(kind, { shopifyOrderId: proc.shopifyOrderId, processId: proc.id, evidence, ...(waiting ? { severity: "CRITICAL" as const } : {}) });
+            const reason = kind === "AMOUNT_MISMATCH" ? MEMBERSHIP_LINE_DROPPED
+                : kind === "DISCOUNT_UNAUTHORIZED" ? VOLUNTEER_CODE_UNENTITLED
+                : reversalReason(kind, o, disputes.get(o.orderGid) ?? 0);
+            await raisePaymentException(kind, { shopifyOrderId: proc.shopifyOrderId, processId: proc.id, evidence, reason, ...(waiting ? { severity: "CRITICAL" as const } : {}) });
             raised++;
         }
     }
@@ -435,7 +486,8 @@ export async function reconcileReversals(): Promise<number> {
         // every past member-priced order the morning after an ordinary deactivation.
         const kind = classifyReversal(o, disputes.has(o.orderGid));
         if (kind) {
-            await raisePaymentException(kind, { shopifyOrderId: e.shopifyOrderId, programId: e.programId, personId: e.personId, evidence: reversalEvidence(o, disputes.get(o.orderGid) ?? 0) });
+            const count = disputes.get(o.orderGid) ?? 0;
+            await raisePaymentException(kind, { shopifyOrderId: e.shopifyOrderId, programId: e.programId, personId: e.personId, evidence: reversalEvidence(o, count), reason: reversalReason(kind, o, count) });
             raised++;
         } else {
             unreversed.set(e.shopifyOrderId!, o);
@@ -444,6 +496,8 @@ export async function reconcileReversals(): Promise<number> {
     raised += await raiseUnderSeatedOrders(enrolls.filter((e) => e.status === "ACTIVE" && unreversed.has(e.shopifyOrderId!)), unreversed);
     return raised;
 }
+
+const MEMBERSHIP_LINE_DROPPED = "An edit took the membership product off this order after it paid for the membership.";
 
 /**
  * Orders whose membership line an edit removed or took to zero: the mirror shows a
@@ -505,7 +559,8 @@ async function raiseUnderSeatedOrders(
         const seats = orderLines.filter((l) => variants.has(l.variantId)).reduce((n, l) => n + l.currentQuantity, 0);
         if (seats >= personIds.length) continue;
         logger.warn(`[reconcile] program order ${orderId} pays for ${seats} seat(s) of program ${programId} but ${personIds.length} people hold them — raised, nobody removed`);
-        await raisePaymentException("AMOUNT_MISMATCH", { shopifyOrderId: orderId, programId, personId: Math.min(...personIds), evidence: `seats=${seats}` });
+        const reason = `The order now pays for ${seats} seat${seats === 1 ? "" : "s"}, but ${personIds.length} people hold seats on it; nobody was removed.`;
+        await raisePaymentException("AMOUNT_MISMATCH", { shopifyOrderId: orderId, programId, personId: Math.min(...personIds), evidence: `seats=${seats}`, reason });
         raised++;
     }
     return raised;

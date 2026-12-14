@@ -11,6 +11,7 @@
 import { POST } from '@/app/api/system-status/unsynced-scans/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/auth-options', () => ({ authOptions: {} }));
@@ -32,12 +33,12 @@ describe('unsynced-scans record resolution (real DB)', () => {
     let keyholderVisitId: number;
 
     beforeAll(async () => {
-        const keyholder = await prisma.person.create({
+        const keyholder = await fixtureClient.person.create({
             data: { name: 'Record Key', email: `key-${TAG}@example.com`, isKeyholder: true, household: { create: { name: 'Test HH' } } },
         });
         keyholderId = keyholder.id;
         householdIds.push(keyholder.householdId);
-        const member = await prisma.person.create({
+        const member = await fixtureClient.person.create({
             data: { name: 'Record Member', email: `member-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
         });
         memberId = member.id;

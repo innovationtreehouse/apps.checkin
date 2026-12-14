@@ -129,6 +129,23 @@ it("rethrows any other error", async () => {
   await expect(handler({})).rejects.toThrow("boom");
 });
 
+it("stops before any run when the store is unreachable", async () => {
+  vi.mocked(ensureStore).mockRejectedValue(new Error("store unreachable"));
+  await expect(handler({})).rejects.toThrow("store unreachable");
+  expect(runIncremental).not.toHaveBeenCalled();
+  expect(runBackfill).not.toHaveBeenCalled();
+  expect(runRetention).not.toHaveBeenCalled();
+});
+
+it("stops before resolving the store or starting a run when the reaper fails", async () => {
+  vi.mocked(reapStaleRuns).mockRejectedValue(new Error("database unreachable"));
+  await expect(handler({})).rejects.toThrow("database unreachable");
+  expect(ensureStore).not.toHaveBeenCalled();
+  expect(runIncremental).not.toHaveBeenCalled();
+  expect(runBackfill).not.toHaveBeenCalled();
+  expect(runRetention).not.toHaveBeenCalled();
+});
+
 it("rejects an unknown mode at the Zod boundary", async () => {
   await expect(handler({ mode: "sideways" })).rejects.toThrow();
   expect(reapStaleRuns).not.toHaveBeenCalled(); // failed before doing any work

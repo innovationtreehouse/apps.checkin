@@ -1,8 +1,7 @@
 import { ServiceError } from "@checkin/component-kit";
 import type { EnrollmentBasis, ProgramParticipant } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
-import { personActor, recordAudit } from "@/lib/auditActor";
-import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
+import { activateByHand, type ByHandColumns } from "@/lib/programs/enrollmentCommands";
 import { publicStockDelta, unspentSeats } from "@/lib/programs/activateEnrollment";
 import { saleStockDelta } from "@/lib/programs/saleState";
 import { isOrderReversed } from "@/lib/finance/reconcile/exceptions";
@@ -90,33 +89,18 @@ export async function enrollByHandIn(
 
     const now = new Date();
     const capped = program.maxParticipants !== null;
-    const byHand = (held: boolean) => ({
+    const byHand = (held: boolean): ByHandColumns => ({
         pendingSince: null,
         enrollmentBasis: basis,
         shopifyOrderId: order?.shopifyOrderId ?? null,
         ...(!matched && (held || capped) && { seatTakenWithoutSaleAt: now }),
     });
-    const at = { programId: program.id, personId };
-    const held = (await tx.programParticipant.updateMany({
-        where: { ...at, ...ENROLLMENT_WRITES.enrollByHandHeld.where },
-        data: { ...ENROLLMENT_WRITES.enrollByHandHeld.data(), ...byHand(true) },
-    })).count;
-    const unheld = held ? 0 : (await tx.programParticipant.updateMany({
-        where: { ...at, ...ENROLLMENT_WRITES.enrollByHandUnheld.where },
-        data: { ...ENROLLMENT_WRITES.enrollByHandUnheld.data(), ...byHand(false) },
-    })).count;
-    if (!held && !unheld) throw new ServiceError(409, "This place is no longer unpaid. Reload and try again.");
+    const activated = await activateByHand(tx, { programId: program.id, personId }, byHand, actorId, note);
+    if (!activated) throw new ServiceError(409, "This place is no longer unpaid. Reload and try again.");
+    const { row, held } = activated;
 
     const claimantSeat = order && capped && order.lines.some((l) => l.variantId === program.claimantShopifyVariantId && l.currentQuantity > 0) ? 1 : 0;
     const raw = matched ? publicStockDelta(held, claimantSeat) : held || !capped ? 0 : -1;
 
-    const row = await tx.programParticipant.findUniqueOrThrow({ where: { programId_personId: at } });
-    await recordAudit(tx, personActor(actorId), {
-        action: "EDIT",
-        tableName: "ProgramParticipant",
-        affectedEntityId: personId,
-        secondaryAffectedEntity: program.id,
-        newData: { ...row, ...(note && { note }) },
-    });
     return { row, delta: saleStockDelta(program, raw, today) };
 }

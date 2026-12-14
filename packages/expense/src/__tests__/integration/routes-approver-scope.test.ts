@@ -51,6 +51,14 @@ describeDb("approver routes filter to the caller's buckets", () => {
     expect(await call(expenses.list, "/expenses")).toMatchObject({ Expense: [{ id: expenseId }] });
   });
 
+  it("the bucket's approver is never read why the outcome email is stuck", async () => {
+    await db.expenseOutcomeNotice.create({
+      data: { orgId: ORG, expenseId, event: "reimbursement_complete", firstFailedAt: new Date(), failureReason: "Not handed to the email outbox: outbox down" },
+    });
+    as(APPROVER);
+    expect(await call(expenses.detail, `/expenses/${expenseId}`, ids())).toMatchObject({ Expense: { id: expenseId }, ExpenseOutcomeNoticeView: null });
+  });
+
   it("the approver's owner-approval queue lists a line finance moved into their bucket", async () => {
     await db.lineItemOwnerApproval.update({ where: { id: approvalId }, data: { status: "finance_assigned" } });
     as(APPROVER);

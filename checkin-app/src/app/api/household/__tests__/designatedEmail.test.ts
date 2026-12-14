@@ -36,6 +36,7 @@ jest.mock("@/lib/household/leads", () => ({
 const tx = {
     person: { update: jest.fn(), create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     auditLog: { create: jest.fn() },
+    emailOutbox: { updateMany: jest.fn() },
 };
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
@@ -121,6 +122,15 @@ describe("PATCH /api/household — adding a member with a designated address", (
             member: { id: 99, householdId: 10, email: "new@example.com", name: "New Person" },
             warning: null,
         });
+    });
+});
+
+describe("PATCH /api/household — an invalid email", () => {
+    it("refuses a member email that is not an address and creates no person", async () => {
+        const res = await call(householdPATCH, "/api/household", { memberName: "New Person", memberOver25: true, memberEmail: "not-an-email" });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe("Invalid email format");
+        expect(tx.person.create).not.toHaveBeenCalled();
     });
 });
 

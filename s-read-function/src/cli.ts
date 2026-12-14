@@ -203,7 +203,7 @@ async function main(): Promise<void> {
     case "inject": {
       // Injected rows land in the same live tables checkin reconciles memberships and
       // payments from, so every inject is deliberate and attributed. injectFile refuses the
-      // production copy unless the load is --historic.
+      // production copy in every mode; only the historic-load command writes there.
       const test = rest.includes("--test");
       const historic = rest.includes("--historic");
       const reason = parseFlag(rest, "reason")?.trim();

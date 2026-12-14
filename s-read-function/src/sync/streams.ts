@@ -1,8 +1,8 @@
 /**
  * Building blocks shared by the incremental and backfill orchestrators: drain a
- * node stream into the ingest pipeline, then advance the watermark to the newest
- * timestamp seen. The re-read helpers walk a fixed recent window instead and never
- * touch the watermark.
+ * node stream into the ingest pipeline, then advance the watermark toward the newest
+ * timestamp seen, held behind the read's start. The re-read helpers walk a fixed
+ * recent window instead and never touch the watermark.
  */
 import {
   type PrismaClient,
@@ -53,6 +53,7 @@ export async function syncOrders(
   source: EventSource,
   syncRunId?: bigint,
 ): Promise<StreamSummary> {
+  const readStartedAt = new Date();
   const since = await readSinceIso(prisma, storeId, ObjectType.ORDER, cfg.cutoverDate);
   // Datetimes in Shopify search filters MUST be quoted: ':' is the syntax's
   // own separator, so an unquoted ISO value truncates at 'T00' — the payments
@@ -61,7 +62,7 @@ export async function syncOrders(
   const filter = `updated_at:>='${since}' status:any`;
   logger.info("sync orders", { since, source });
   const summary = await ingestStream(prisma, storeId, ObjectType.ORDER, source, fetchOrders(client, filter), syncRunId);
-  await advanceWatermark(prisma, storeId, ObjectType.ORDER, summary.maxOccurredAt);
+  await advanceWatermark(prisma, storeId, ObjectType.ORDER, summary.maxOccurredAt, readStartedAt);
   return summary;
 }
 
@@ -73,11 +74,12 @@ export async function syncPayouts(
   source: EventSource,
   syncRunId?: bigint,
 ): Promise<StreamSummary> {
+  const readStartedAt = new Date();
   const since = await readSinceIso(prisma, storeId, ObjectType.PAYOUT, cfg.cutoverDate);
   const filter = `issued_at:>='${since}'`;
   logger.info("sync payouts", { since, source });
   const summary = await ingestStream(prisma, storeId, ObjectType.PAYOUT, source, fetchPayouts(client, filter), syncRunId);
-  await advanceWatermark(prisma, storeId, ObjectType.PAYOUT, summary.maxOccurredAt);
+  await advanceWatermark(prisma, storeId, ObjectType.PAYOUT, summary.maxOccurredAt, readStartedAt);
   return summary;
 }
 
@@ -89,6 +91,7 @@ export async function syncBalanceTransactions(
   source: EventSource,
   syncRunId?: bigint,
 ): Promise<StreamSummary> {
+  const readStartedAt = new Date();
   const since = await readSinceIso(prisma, storeId, ObjectType.BALANCE_TXN, cfg.cutoverDate);
   // `processed_at` (the search field) is the same instant as the node's `transactionDate`,
   // which is what occurredAt/the watermark tracks — filter axis == watermark axis. See
@@ -103,7 +106,7 @@ export async function syncBalanceTransactions(
     fetchBalanceTransactions(client, filter),
     syncRunId,
   );
-  await advanceWatermark(prisma, storeId, ObjectType.BALANCE_TXN, summary.maxOccurredAt);
+  await advanceWatermark(prisma, storeId, ObjectType.BALANCE_TXN, summary.maxOccurredAt, readStartedAt);
   return summary;
 }
 

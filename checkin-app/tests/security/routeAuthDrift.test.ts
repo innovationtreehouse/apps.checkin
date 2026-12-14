@@ -463,7 +463,7 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
         '(names only to keyholders/board/sysadmins; a household lead sees a count). ' +
         'Keyholder/board/sysadmin: full roster (the pickup/emergency-contact grant). Signed kiosk: display-only ' +
         'roster, no last names or contact fields',
-    'cron/lifecycle-reconcile': 'cron-gated — withCron (shared CRON_SECRET); response is the run summary counts (scanned/violations/healed/reported), no rows or person ids',
+    'cron/lifecycle-reconcile': 'cron-gated — withCron (shared CRON_SECRET); response is the run summary counts (scanned/violations/healed/newViolations/failed), no rows or person ids',
     'cron/nightly': 'cron-gated — withCron, no user-facing response',
     'cron/pending-participants': 'cron-gated — withCron, no user-facing response',
     'cron/post-event': 'cron-gated — withCron (shared CRON_SECRET); response is the run summary counts (processedEvents/emailsSent), no rows or person ids',
@@ -473,6 +473,7 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
     'facility/trends': 'admin-role-gated — sysadmin/board/operations',
     'facility/visits': 'admin-role-gated — sysadmin/board',
     'finance-ops/payment-plans': 'admin-role-gated — registry authorize finance-or-board',
+    'finance-ops/payments': 'admin-role-gated — registry authorize finance-or-board; reads ProgramParticipant only to word a problem\'s reason (seats used, who holds a paid seat), never returns its rows',
     'finance-ops/payment-plans/past': 'admin-role-gated — registry authorize finance-or-board',
     'finance-ops/s-read/match-audit': 'admin-role-gated — registry authorize BOARD; Board ops screen, Board may see enrollment match rows',
     'household/visits': "query-shaped — own household only (where householdId = caller's); a sibling's times reach only a lead (registry view)",
@@ -480,7 +481,6 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
         'in-building display — withAuth roles [sysadmin, board, keyholder] + signed kiosk; Visit limits the grid to who is present. ' +
         'Presence and tool levels are posted in the building by design (the kiosk shows everyone inside, kiosk labels ' +
         'only; tool levels are displayed in the shop area and the matrix is readable by keyholders)',
-    'membership-audit/compliance': 'admin-role-gated — sysadmin/board; reads ProgramParticipant/Volunteer to flag people needing a background check',
     'membership-audit/turning-18': 'admin-role-gated — registry authorize anyRole [sysadmin, board]; reads ProgramParticipant to mark which 18-year-olds are enrolled in a program',
     'membership-ops/households': 'admin-role-gated — sysadmin/board; ?id= branch includes each member ProgramParticipant for the household detail view',
     'membership-ops/people/merge/analyze': 'admin-role-gated — sysadmin/board',
@@ -510,7 +510,7 @@ const FIX_3 =
 // anonymous visitor, which is exactly the intended "public read" happy path in
 // prod/dev. On ops-stg that collapse is wrong for a route whose data is real
 // prod-copied content: "undefined" must ALSO mean "deny", not "serve the
-// public view" (see programs/route.ts, attendance/route.ts). Scoped to actual
+// public view" (see attendance/route.ts). Scoped to actual
 // CALLS of getOptionalSessionUser specifically — not authenticateRequest,
 // which programs/[id]/route.ts also calls but only to ADD viewer-only fields
 // on top of an already-registry-gated response (resolveAccess gates it

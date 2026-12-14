@@ -8,6 +8,7 @@
 
 import { POST, DELETE } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteAndReleaseHold } from '@/lib/program/capacity';
 import { checkoutVariantId } from '@/lib/programs/variants';
 import { getServerSession } from 'next-auth/next';
@@ -50,7 +51,7 @@ describe('Program Participants API Integration Tests', () => {
         });
         const existingUserIds = existingUsers.map(u => u.id);
 
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { personId: { in: existingUserIds } }
         });
 
@@ -71,7 +72,7 @@ describe('Program Participants API Integration Tests', () => {
         });
 
         // Create Admin
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             // Adult DOB: this persona self-enrolls in the conflict-of-interest
             // capacity test, which must reach the capacity limit rather than stop
             // at the known-adult self-gate.
@@ -87,7 +88,7 @@ describe('Program Participants API Integration Tests', () => {
         adminId = admin.id;
 
         // Create Lead
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             // Adult DOB: this persona self-enrolls in the double-submit test below.
             data: {
                 email: 'lead-partic-api-test@example.com',
@@ -100,7 +101,7 @@ describe('Program Participants API Integration Tests', () => {
         leadId = lead.id;
 
         // Create Common User (25 years old)
-        const commonUser = await prisma.person.create({
+        const commonUser = await fixtureClient.person.create({
             data: {
                 email: 'common-partic-api-test@example.com',
                 name: 'Common',
@@ -113,7 +114,7 @@ describe('Program Participants API Integration Tests', () => {
 
         // Create Other User (underage: 10 years old), in a household with an adult lead
         const otherHousehold = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
-        const otherGuardian = await prisma.person.create({
+        const otherGuardian = await fixtureClient.person.create({
             data: {
                 email: 'other-guardian-partic-api-test@example.com',
                 name: 'Other Guardian',
@@ -123,7 +124,7 @@ describe('Program Participants API Integration Tests', () => {
             }
         });
         otherGuardianId = otherGuardian.id;
-        const otherUser = await prisma.person.create({
+        const otherUser = await fixtureClient.person.create({
             data: {
                 email: 'other-partic-api-test@example.com',
                 name: 'Other Underage',
@@ -136,11 +137,11 @@ describe('Program Participants API Integration Tests', () => {
         // Board member who leads a household containing a 25yo dependent. The
         // board flag lives on the session, not the DB row — see the mocks below.
         const boardHousehold = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: 'board-partic-api-test@example.com', name: 'Board Parent', householdId: boardHousehold.id }
         });
         boardId = board.id;
-        const dependent = await prisma.person.create({
+        const dependent = await fixtureClient.person.create({
             data: {
                 email: 'dep-partic-api-test@example.com',
                 name: 'Board Dependent',
@@ -149,7 +150,7 @@ describe('Program Participants API Integration Tests', () => {
             }
         });
         depId = dependent.id;
-        const youthDependent = await prisma.person.create({
+        const youthDependent = await fixtureClient.person.create({
             data: {
                 email: 'youthdep-partic-api-test@example.com',
                 name: 'Board Youth Dependent',
@@ -166,11 +167,11 @@ describe('Program Participants API Integration Tests', () => {
         // Same household, board flag, but NOT the lead — the case `isHouseholdLead`
         // alone misses. Plus a second dependent so this actor has an own-household
         // target that no other test has already enrolled.
-        const boardNonLead = await prisma.person.create({
+        const boardNonLead = await fixtureClient.person.create({
             data: { email: 'board-nonlead-partic-api-test@example.com', name: 'Board Non-Lead', householdId: boardHousehold.id }
         });
         boardNonLeadId = boardNonLead.id;
-        const dependent2 = await prisma.person.create({
+        const dependent2 = await fixtureClient.person.create({
             data: {
                 email: 'dep2-partic-api-test@example.com',
                 name: 'Board Dependent Two',
@@ -180,7 +181,7 @@ describe('Program Participants API Integration Tests', () => {
         });
         dep2Id = dependent2.id;
 
-        const boardRemover = await prisma.person.create({
+        const boardRemover = await fixtureClient.person.create({
             data: {
                 email: 'board-remover-partic-api-test@example.com',
                 name: 'Board Remover',
@@ -227,11 +228,11 @@ describe('Program Participants API Integration Tests', () => {
 
         // Treehouse Member (household carries the ACTIVE OrgMembership) + the
         // members-only program they are the only eligible enroller for.
-        const memberHousehold = await prisma.household.create({
+        const memberHousehold = await fixtureClient.household.create({
             data: { name: "Test HH", orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT }
         });
         memberHouseholdId = memberHousehold.id;
-        const member = await prisma.person.create({
+        const member = await fixtureClient.person.create({
             data: {
                 email: 'member-partic-api-test@example.com',
                 name: 'Org Member',
@@ -253,7 +254,7 @@ describe('Program Participants API Integration Tests', () => {
         const validProgramIds = [standardProgramId, freeProgramId, fullProgramId, exactAgeProgramId, memberOnlyProgramId].filter(id => id !== undefined);
 
         if (existingUserIds.length > 0) {
-            await prisma.programParticipant.deleteMany({
+            await fixtureClient.programParticipant.deleteMany({
                 where: { personId: { in: existingUserIds } }
             });
         }
@@ -345,7 +346,7 @@ describe('Program Participants API Integration Tests', () => {
                 await prisma.boardSettings.update({ where: { id: 1 }, data: { programStoreClosedAt: null } });
             });
             afterAll(async () => {
-                await prisma.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
                 await prisma.program.deleteMany({ where: { id: { in: programIds } } });
             });
 
@@ -590,7 +591,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -647,7 +648,7 @@ describe('Program Participants API Integration Tests', () => {
                 process.env.CHECKIN_ENV = prevCheckinEnv;
                 if (prevDomain === undefined) delete process.env.SHOPIFY_STORE_DOMAIN;
                 else process.env.SHOPIFY_STORE_DOMAIN = prevDomain;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -693,7 +694,7 @@ describe('Program Participants API Integration Tests', () => {
         // program to — a household whose membership fee is paid and whose background check
         // is still with the board sees this program, so it must be able to enroll.
         it('should allow a household that has paid but is awaiting background clearance', async () => {
-             const paidPending = await prisma.person.create({
+             const paidPending = await fixtureClient.person.create({
                  data: {
                      email: 'paid-pending-partic-api-test@example.com',
                      name: 'Paid Pending',
@@ -728,7 +729,7 @@ describe('Program Participants API Integration Tests', () => {
                  const data = await res.json();
                  expect(data.success).toBe(true);
              } finally {
-                 await prisma.programParticipant.deleteMany({ where: { personId: paidPending.id } });
+                 await fixtureClient.programParticipant.deleteMany({ where: { personId: paidPending.id } });
                  await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: paidPending.householdId } } });
                  await prisma.orgMembership.deleteMany({ where: { householdId: paidPending.householdId } });
                  await prisma.person.delete({ where: { id: paidPending.id } });
@@ -774,10 +775,10 @@ describe('Program Participants API Integration Tests', () => {
         it('should block a self-enroller whose age is unverifiable, pointing them at age capture', async () => {
              // An adult lead lets the household enroll, so the refusal is about this person's own age.
              const noAgeHousehold = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
-             const noAgeLead = await prisma.person.create({
+             const noAgeLead = await fixtureClient.person.create({
                  data: { email: 'noage-lead-partic-api-test@example.com', name: 'No Age Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: noAgeHousehold.id }
              });
-             const noAge = await prisma.person.create({
+             const noAge = await fixtureClient.person.create({
                  data: { email: 'noage-partic-api-test@example.com', name: 'No Age', householdId: noAgeHousehold.id }
              });
              try {
@@ -794,7 +795,7 @@ describe('Program Participants API Integration Tests', () => {
                  // Not the lead-required message: the remedy is to establish an age.
                  expect((await res.json()).error).toMatch(/date of birth|over 25/i);
              } finally {
-                 await prisma.programParticipant.deleteMany({ where: { personId: noAge.id } });
+                 await fixtureClient.programParticipant.deleteMany({ where: { personId: noAge.id } });
                  await prisma.person.deleteMany({ where: { id: { in: [noAge.id, noAgeLead.id] } } });
                  await prisma.household.deleteMany({ where: { householdMembers: { none: {} }, name: "Test HH" } });
              }
@@ -872,7 +873,7 @@ describe('Program Participants API Integration Tests', () => {
         });
 
         it('lets a family with a PENDING claim back to checkout (409) even once the program is full and closed', async () => {
-             const program = await prisma.program.create({
+             const program = await fixtureClient.program.create({
                  data: {
                      appliesToYear: 2026,
                      startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Pending Claim Partic API Test',
@@ -894,13 +895,13 @@ describe('Program Participants API Integration Tests', () => {
                  expect((await res.json()).error).toMatch(/already enrolled/i);
                  expect(await prisma.programParticipant.count({ where: { programId: program.id } })).toBe(1);
              } finally {
-                 await prisma.programParticipant.deleteMany({ where: { programId: program.id } });
+                 await fixtureClient.programParticipant.deleteMany({ where: { programId: program.id } });
                  await prisma.program.delete({ where: { id: program.id } });
              }
         });
 
         it('refuses a PENDING claim on an ended program with a 400, so no checkout opens', async () => {
-             const program = await prisma.program.create({
+             const program = await fixtureClient.program.create({
                  data: {
                      appliesToYear: 2026,
                      startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Ended Pending Claim Partic API Test',
@@ -922,7 +923,7 @@ describe('Program Participants API Integration Tests', () => {
                  expect((await res.json()).error).toMatch(/program has ended/i);
                  expect(await prisma.programParticipant.count({ where: { programId: program.id } })).toBe(1);
              } finally {
-                 await prisma.programParticipant.deleteMany({ where: { programId: program.id } });
+                 await fixtureClient.programParticipant.deleteMany({ where: { programId: program.id } });
                  await prisma.program.delete({ where: { id: program.id } });
              }
         });
@@ -999,12 +1000,12 @@ describe('Program Participants API Integration Tests', () => {
                     data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Own HH Partic API Test', phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), leadMentorId: boardNonLeadId, orgMemberPriceCents: 1000, nonOrgMemberPriceCents: 1500, shopifyVariantId: 'dev-mock-variant-own-hh-partic' },
                 });
                 ledProgramId = program.id;
-                await prisma.programParticipant.createMany({
+                await fixtureClient.programParticipant.createMany({
                     data: [depId, commonId].map(personId => ({ programId: ledProgramId, personId, status: 'ACTIVE' as const })),
                 });
             });
             afterEach(async () => {
-                await prisma.programParticipant.deleteMany({ where: { programId: ledProgramId } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: ledProgramId } });
                 await prisma.program.delete({ where: { id: ledProgramId } });
             });
 
@@ -1069,7 +1070,7 @@ describe('Program Participants API Integration Tests', () => {
             });
 
             it("still lets the program leader and a sysadmin remove an unpaid place without a reason", async () => {
-                await prisma.programParticipant.update({
+                await fixtureClient.programParticipant.update({
                     where: { programId_personId: { programId: ledProgramId, personId: commonId } },
                     data: { status: 'PENDING' },
                 });
@@ -1077,14 +1078,14 @@ describe('Program Participants API Integration Tests', () => {
                 expect(res.status).toBe(200);
                 expect(await placeOf(commonId)).toBeNull();
 
-                await prisma.programParticipant.create({ data: { programId: ledProgramId, personId: commonId, status: 'PENDING' } });
+                await fixtureClient.programParticipant.create({ data: { programId: ledProgramId, personId: commonId, status: 'PENDING' } });
                 const res2 = await removeAs({ id: adminId, isSysadmin: true }, commonId);
                 expect(res2.status).toBe(200);
                 expect(await placeOf(commonId)).toBeNull();
             });
 
             it("lets the program leader and a board member remove their own household's unpaid place", async () => {
-                await prisma.programParticipant.update({
+                await fixtureClient.programParticipant.update({
                     where: { programId_personId: { programId: ledProgramId, personId: depId } },
                     data: { status: 'PENDING' },
                 });
@@ -1092,7 +1093,7 @@ describe('Program Participants API Integration Tests', () => {
                 expect(res.status).toBe(200);
                 expect(await placeOf(depId)).toBeNull();
 
-                await prisma.programParticipant.create({ data: { programId: ledProgramId, personId: depId, status: 'PENDING' } });
+                await fixtureClient.programParticipant.create({ data: { programId: ledProgramId, personId: depId, status: 'PENDING' } });
                 await prisma.person.update({ where: { id: boardId }, data: { isBoardMember: true } });
                 try {
                     const res2 = await removeAs({ id: boardId, isBoardMember: true }, depId);
@@ -1128,7 +1129,7 @@ describe('Program Participants API Integration Tests', () => {
         it('should allow an adult to drop out of their own program', async () => {
              // An earlier POST test may already have seated them; make the fixture
              // independent of test order.
-             await prisma.programParticipant.upsert({
+             await fixtureClient.programParticipant.upsert({
                  where: { programId_personId: { programId: freeProgramId, personId: commonId } },
                  create: { programId: freeProgramId, personId: commonId, status: 'ACTIVE' },
                  update: { status: 'ACTIVE' },
@@ -1167,7 +1168,7 @@ describe('Program Participants API Integration Tests', () => {
         });
 
         it('removes an active place outright when staff choose remove, and rejects an unknown mode', async () => {
-             await prisma.programParticipant.upsert({
+             await fixtureClient.programParticipant.upsert({
                  where: { programId_personId: { programId: freeProgramId, personId: otherId } },
                  create: { programId: freeProgramId, personId: otherId, status: 'ACTIVE' },
                  update: { status: 'ACTIVE', endedAt: null },
@@ -1186,7 +1187,7 @@ describe('Program Participants API Integration Tests', () => {
         });
 
         it('returns 409 and keeps the place when it is paid between the read and an explicit remove', async () => {
-             await prisma.programParticipant.upsert({
+             await fixtureClient.programParticipant.upsert({
                  where: { programId_personId: { programId: freeProgramId, personId: otherId } },
                  create: { programId: freeProgramId, personId: otherId, status: 'ACTIVE', shopifyOrderId: '9900777' },
                  update: { status: 'ACTIVE', shopifyOrderId: '9900777', endedAt: null },
@@ -1209,7 +1210,7 @@ describe('Program Participants API Integration Tests', () => {
                  where: { programId_personId: { programId: freeProgramId, personId: otherId } },
              });
              expect(row?.status).toBe('ACTIVE');
-             await prisma.programParticipant.delete({ where: { programId_personId: { programId: freeProgramId, personId: otherId } } });
+             await fixtureClient.programParticipant.delete({ where: { programId_personId: { programId: freeProgramId, personId: otherId } } });
         });
 
         // Paid while priced, then the Board zeroed the price.
@@ -1218,7 +1219,7 @@ describe('Program Participants API Integration Tests', () => {
             ['an approved scholarship', { wasOrgMemberAtApproval: false }],
             ['an outside payment', { enrollmentBasis: 'OUTSIDE_PAYMENT' as const }],
         ])('refuses self-withdrawal of a place paid by %s even when the program is free now', async (_label, paid) => {
-             await prisma.programParticipant.upsert({
+             await fixtureClient.programParticipant.upsert({
                  where: { programId_personId: { programId: freeProgramId, personId: commonId } },
                  create: { programId: freeProgramId, personId: commonId, status: 'ACTIVE', ...paid },
                  update: { status: 'ACTIVE', shopifyOrderId: null, wasOrgMemberAtApproval: null, enrollmentBasis: null, endedAt: null, ...paid },
@@ -1237,13 +1238,13 @@ describe('Program Participants API Integration Tests', () => {
                      where: { programId_personId: { programId: freeProgramId, personId: commonId } },
                  }))?.status).toBe('ACTIVE');
              } finally {
-                 await prisma.programParticipant.deleteMany({ where: { programId: freeProgramId, personId: commonId } });
+                 await fixtureClient.programParticipant.deleteMany({ where: { programId: freeProgramId, personId: commonId } });
              }
         });
 
         it('refuses the leader and a non-Board sysadmin removing an order-paid place on a now-free program', async () => {
              // Paid while priced (order on the place), then the Board zeroed the price.
-             await prisma.programParticipant.upsert({
+             await fixtureClient.programParticipant.upsert({
                  where: { programId_personId: { programId: freeProgramId, personId: commonId } },
                  create: { programId: freeProgramId, personId: commonId, status: 'ACTIVE', shopifyOrderId: '9900124' },
                  update: { status: 'ACTIVE', shopifyOrderId: '9900124', endedAt: null },
@@ -1269,7 +1270,7 @@ describe('Program Participants API Integration Tests', () => {
                  });
                  expect(row?.status).toBe('ACTIVE');
              } finally {
-                 await prisma.programParticipant.deleteMany({ where: { programId: freeProgramId, personId: commonId } });
+                 await fixtureClient.programParticipant.deleteMany({ where: { programId: freeProgramId, personId: commonId } });
              }
         });
 
@@ -1285,7 +1286,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Withdraw Shopify Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-withdraw-partic' },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: {
                         programId: shopifyProgram.id,
                         personId: commonId,
@@ -1340,7 +1341,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1358,7 +1359,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Notice Shopify Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 5, shopifyVariantId: 'dev-mock-variant-notice-partic' },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'ACTIVE' },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } }); // staff removal
@@ -1385,7 +1386,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1398,7 +1399,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2099-12-31'), name: 'Notice Sale Ended Partic API Test', enrollmentStatus: 'CLOSED', maxParticipants: 5, shopifyVariantId: 'dev-mock-variant-notice-ended', saleEndedAt: new Date() },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'ACTIVE' },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
@@ -1418,7 +1419,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1428,7 +1429,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2099-12-31'), name: 'Notice Over Capacity Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 5, shopifyVariantId: 'dev-mock-variant-notice-over', shopifyStockCarry: -2 },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'ACTIVE' },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
@@ -1444,7 +1445,7 @@ describe('Program Participants API Integration Tests', () => {
                 expect(res.status).toBe(200);
                 expect((await res.json()).notice).toBeUndefined();
             } finally {
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1469,7 +1470,7 @@ describe('Program Participants API Integration Tests', () => {
                 },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'ACTIVE', shopifyOrderId, seatTakenWithoutSaleAt },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardRemoverId, isBoardMember: true } });
@@ -1491,7 +1492,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1507,7 +1508,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Notice Lead Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 5, shopifyVariantId: 'dev-mock-variant-notice-lead', leadMentorId: leadId },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'ACTIVE' },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } }); // lead-mentor removal
@@ -1533,7 +1534,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1549,7 +1550,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Notice Self Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 5, shopifyVariantId: 'dev-mock-variant-notice-self' },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'ACTIVE' },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } }); // self-removal
@@ -1575,7 +1576,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1587,7 +1588,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Notice Pending Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 5, shopifyVariantId: 'dev-mock-variant-notice-pending' },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'PENDING' },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } }); // self-removal
@@ -1603,7 +1604,7 @@ describe('Program Participants API Integration Tests', () => {
                 const data = await res.json();
                 expect(data.notice).toBeUndefined();
             } finally {
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -1618,7 +1619,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Notice Uncapped Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: null, shopifyVariantId: 'dev-mock-variant-notice-uncapped' },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: uncappedProgram.id, personId: commonId, status: 'ACTIVE' },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } }); // self-removal
@@ -1638,7 +1639,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: uncappedProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: uncappedProgram.id } });
                 await prisma.program.delete({ where: { id: uncappedProgram.id } });
             }
         });
@@ -1647,7 +1648,7 @@ describe('Program Participants API Integration Tests', () => {
             ['PENDING', 200],
             ['ACTIVE', 403],
         ] as const)('lets a household lead withdraw their own %s child only while unpaid (%i)', async (status, expected) => {
-            await prisma.programParticipant.upsert({
+            await fixtureClient.programParticipant.upsert({
                 where: { programId_personId: { programId: freeProgramId, personId: youthDepId } },
                 create: { programId: freeProgramId, personId: youthDepId, status },
                 update: { status },
@@ -1669,7 +1670,7 @@ describe('Program Participants API Integration Tests', () => {
             if (expected === 403) {
                 expect((await res.json()).error).toMatch(/ask the board/i);
                 expect(row).not.toBeNull();
-                await prisma.programParticipant.delete({ where: { programId_personId: { programId: freeProgramId, personId: youthDepId } } });
+                await fixtureClient.programParticipant.delete({ where: { programId_personId: { programId: freeProgramId, personId: youthDepId } } });
             } else {
                 expect(row).toBeNull();
             }
@@ -1683,7 +1684,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Self Withdraw Priced ${status} Partic API Test`, enrollmentStatus: 'OPEN', nonOrgMemberPriceCents: 5000 },
             });
             try {
-                await prisma.programParticipant.create({ data: { programId: priced.id, personId: commonId, status } });
+                await fixtureClient.programParticipant.create({ data: { programId: priced.id, personId: commonId, status } });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } }); // self-removal
 
                 const res = await DELETE(
@@ -1704,7 +1705,7 @@ describe('Program Participants API Integration Tests', () => {
                     expect(row).toBeNull();
                 }
             } finally {
-                await prisma.programParticipant.deleteMany({ where: { programId: priced.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: priced.id } });
                 await prisma.program.delete({ where: { id: priced.id } });
             }
         });
@@ -1712,7 +1713,7 @@ describe('Program Participants API Integration Tests', () => {
         // The lead path's paid check lives in the delete itself, so a row that
         // turned ACTIVE after any earlier read is still refused, never deleted.
         it('refuses the unpaid-only delete once the row is ACTIVE, keeping the row', async () => {
-            await prisma.programParticipant.upsert({
+            await fixtureClient.programParticipant.upsert({
                 where: { programId_personId: { programId: freeProgramId, personId: youthDepId } },
                 create: { programId: freeProgramId, personId: youthDepId, status: 'ACTIVE' },
                 update: { status: 'ACTIVE' },
@@ -1725,7 +1726,7 @@ describe('Program Participants API Integration Tests', () => {
                 });
                 expect(row?.status).toBe('ACTIVE');
             } finally {
-                await prisma.programParticipant.deleteMany({ where: { programId: freeProgramId, personId: youthDepId } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: freeProgramId, personId: youthDepId } });
             }
         });
 
@@ -1756,7 +1757,7 @@ describe('Program Participants API Integration Tests', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Held Lead Partic API Test', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-held-lead', leadMentorId: leadId },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'PENDING', inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date() },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } });
@@ -1776,7 +1777,7 @@ describe('Program Participants API Integration Tests', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });

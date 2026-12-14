@@ -15,6 +15,7 @@ import { isOrderReversed, ORDER_REVERSAL_ADVISORY_CLASS, recordReversal } from '
 import { raiseMembershipPaymentOutcome } from '@/lib/finance/reconcile/membership';
 import { resetTokenCache } from '@/lib/shopify/client';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { sendEmail } from '@/lib/email';
 import { Client } from 'pg';
@@ -28,7 +29,7 @@ const TAG = 'refund-gate-test';
 const orderId = (label: string) => `${TAG}-${label}-${Math.random().toString(36).slice(2)}`;
 
 async function makePerson(label: string, extra: { isBackgroundCheckReviewer?: boolean; isBoardMember?: boolean }) {
-    const p = await prisma.person.create({
+    const p = await fixtureClient.person.create({
         data: { email: `${label}-${TAG}@example.com`, name: label, ...extra, household: { create: { name: `${label} HH ${TAG}` } } },
     });
     return p.id;
@@ -37,9 +38,9 @@ async function makePerson(label: string, extra: { isBackgroundCheckReviewer?: bo
 /** A household with one lead, a NONE membership, an INITIAL process in the given state, and its check review naming the lead. */
 async function makeApplicant(data: { status: 'PENDING_PAYMENT' | 'PENDING_BG_CLEARANCE' | 'PENDING_BG_REVIEW' | 'BLOCKED'; paid?: boolean; bgCleared?: boolean; shopifyOrderId?: string }) {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG} ${Math.random()}` } });
-    const lead = await prisma.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
+    const lead = await fixtureClient.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
     await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
-    const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const now = new Date();
     const proc = await prisma.orgMembershipProcess.create({
         data: {
@@ -219,9 +220,9 @@ describe('a refunded order never activates', () => {
             /** A cleared lead and an adult whose review blocks the paid application. */
             async function blockPaid(oid: string) {
                 const hh = await prisma.household.create({ data: { name: `Lifted ${TAG} ${Math.random()}` } });
-                await prisma.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
-                const adult = await prisma.person.create({ data: { email: `adult-${Math.random()}-${TAG}@example.com`, name: 'Adult', householdId: hh.id } });
-                const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+                await fixtureClient.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
+                const adult = await fixtureClient.person.create({ data: { email: `adult-${Math.random()}-${TAG}@example.com`, name: 'Adult', householdId: hh.id } });
+                const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
                 const now = new Date();
                 const proc = await prisma.orgMembershipProcess.create({
                     data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: now, bgConsentAt: now, paidAt: now, shopifyOrderId: oid },
@@ -237,7 +238,7 @@ describe('a refunded order never activates', () => {
             async function blockThenLift(oid: string) {
                 const { adultId, reviewId, ...app } = await blockPaid(oid);
                 const elsewhere = await prisma.household.create({ data: { name: `Elsewhere ${TAG} ${Math.random()}` } });
-                await prisma.person.update({ where: { id: adultId }, data: { householdId: elsewhere.id } });
+                await fixtureClient.person.update({ where: { id: adultId }, data: { householdId: elsewhere.id } });
                 await prisma.orgMembershipProcess.update({ where: { id: reviewId }, data: { status: 'PENDING_BG_REVIEW' } });
                 await prisma.auditLog.create({ data: { actorId: 0, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId: reviewId, oldData: { status: 'BLOCKED' }, newData: { status: 'PENDING_BG_REVIEW', action: 'board reset' } } });
                 return app;
@@ -280,7 +281,7 @@ describe('a refunded order never activates', () => {
 
             it('decides afresh when a new rejection lands while the order is read', async () => {
                 const { processId, orgMembershipId, householdId } = await blockThenLift(orderId('lifted-reblocked'));
-                const adult = await prisma.person.create({ data: { email: `late-${Math.random()}-${TAG}@example.com`, name: 'Late', householdId } });
+                const adult = await fixtureClient.person.create({ data: { email: `late-${Math.random()}-${TAG}@example.com`, name: 'Late', householdId } });
                 resetTokenCache();
                 global.fetch = jest.fn(async (url: string | URL | Request) => {
                     if (String(url).includes('access_token')) return new Response(JSON.stringify({ access_token: 't' }));

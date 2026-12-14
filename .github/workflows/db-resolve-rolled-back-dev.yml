@@ -1,0 +1,137 @@
+# One-off, human-triggered escape from a P3009 wedge on the DEV database: marks
+# a failed migration as rolled back (`prisma migrate resolve --rolled-back`) so
+# the next deploy-dev run applies it again. Use it only when the failed
+# migration left nothing behind: a migration wrapped in BEGIN/COMMIT rolls back
+# whole. Fix whatever made it fail first, then run this, then re-run the failed
+# Deploy dev job.
+#
+# Runs against the LATEST checkin-migrate-dev task-definition revision, which
+# the failed deploy registered with the image that carries the migration.
+#
+# DEV-ONLY, with the same layers as db-reconcile-dev.yml:
+#   1. IAM: the workflow can only assume checkin-deploy-dev, whose iam:PassRole
+#      is scoped to the dev task/execution roles.
+#   2. Preflight step: asserts the assumed identity, the task definition's
+#      family/roles, and that its DATABASE_URL secret is checkin-dev's.
+#   3. In-container guard: refuses unless DATABASE_URL names checkin_dev.
+name: Resolve a failed dev migration
+
+on:
+  workflow_dispatch:
+    inputs:
+      migration:
+        description: "Failed migration to mark rolled back (directory under checkin-app/prisma/migrations)"
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-2
+  ECS_CLUSTER: checkin-dev
+  ECS_SERVICE: checkin-dev
+  MIGRATE_TASK_FAMILY: checkin-migrate-dev
+  DEPLOY_ROLE: arn:aws:iam::639595353568:role/checkin-deploy-dev
+  DEV_DB_SECRET_NEW: "secret:checkin-dev/app-config-*:DATABASE_URL_DDL::"
+  DEV_DB_SECRET_OLD: "secret:checkin-dev/database-url"
+  DEV_DB_NAME: checkin_dev
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Validate migration input
+        env:
+          MIGRATION: ${{ inputs.migration }}
+        run: |
+          set -euo pipefail
+          # Also the injection guard: $MIGRATION lands inside the container's sh -c command.
+          if [[ ! "$MIGRATION" =~ ^[0-9]{14}_[a-z0-9_]+$ ]]; then
+            echo "::error::migration '$MIGRATION' does not look like a migration directory name (expected <14-digit timestamp>_<snake_case>)"
+            exit 1
+          fi
+
+      # For scripts/dump-task-logs.sh.
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: "Preflight: verify everything points at DEV"
+        run: |
+          set -euo pipefail
+
+          IDENTITY_ARN=$(aws sts get-caller-identity --query Arn --output text)
+          echo "Assumed identity: $IDENTITY_ARN"
+          case "$IDENTITY_ARN" in
+            *"assumed-role/checkin-deploy-dev/"*) ;;
+            *) echo "::error::identity is not the checkin-deploy-dev role"; exit 1 ;;
+          esac
+
+          TASKDEF=$(aws ecs describe-task-definition \
+            --task-definition "$MIGRATE_TASK_FAMILY" \
+            --query taskDefinition --output json)
+
+          FAMILY=$(jq -r '.family' <<<"$TASKDEF")
+          TASK_ROLE=$(jq -r '.taskRoleArn' <<<"$TASKDEF")
+          EXEC_ROLE=$(jq -r '.executionRoleArn' <<<"$TASKDEF")
+          DB_SECRET=$(jq -r '.containerDefinitions[0].secrets[] | select(.name=="DATABASE_URL") | .valueFrom' <<<"$TASKDEF")
+          PLAINTEXT_DB=$(jq -r '[.containerDefinitions[0].environment[]? | select(.name=="DATABASE_URL")] | length' <<<"$TASKDEF")
+
+          echo "family=$FAMILY taskRole=$TASK_ROLE execRole=$EXEC_ROLE dbSecret=$DB_SECRET"
+
+          [ "$FAMILY" = "checkin-migrate-dev" ] || { echo "::error::task definition family is not checkin-migrate-dev"; exit 1; }
+          case "$TASK_ROLE" in *"checkin-ecs-task-role-dev"*) ;; *) echo "::error::taskRoleArn is not the dev task role: $TASK_ROLE"; exit 1 ;; esac
+          case "$EXEC_ROLE" in *"checkin-ecs-execution-role-dev"*) ;; *) echo "::error::executionRoleArn is not the dev execution role: $EXEC_ROLE"; exit 1 ;; esac
+          case "$DB_SECRET" in *$DEV_DB_SECRET_NEW | *"$DEV_DB_SECRET_OLD"*) ;; *) echo "::error::DATABASE_URL secret is not checkin-dev's DDL connection string: $DB_SECRET"; exit 1 ;; esac
+          [ "$PLAINTEXT_DB" = "0" ] || { echo "::error::task definition has a plaintext DATABASE_URL env override"; exit 1; }
+
+      - name: Run resolve task
+        env:
+          MIGRATION: ${{ inputs.migration }}
+        run: |
+          set -euo pipefail
+
+          NETWORK_CONFIG=$(aws ecs describe-services \
+            --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+            --query 'services[0].networkConfiguration' --output json)
+
+          # Dev-database guard, then deploy-dev's Aurora auto-pause retry loop.
+          GUARD="case \"\$DATABASE_URL\" in *\"/$DEV_DB_NAME\"*) echo \"guard ok: database is $DEV_DB_NAME\";; *) echo \"REFUSING: DATABASE_URL does not point at $DEV_DB_NAME\"; exit 1;; esac"
+          RESOLVE="cd checkin-app && for i in 1 2 3 4 5; do npx prisma migrate resolve --rolled-back $MIGRATION && exit 0; echo \"attempt \$i failed — DB may be resuming from auto-pause; retrying in 20s\"; sleep 20; done; exit 1"
+
+          jq -n --arg cmd "$GUARD; $RESOLVE" \
+            '{containerOverrides: [{name: "checkin-migrate", command: ["sh", "-c", $cmd]}]}' \
+            > "$RUNNER_TEMP/resolve-overrides.json"
+
+          TASK_ARN=$(aws ecs run-task \
+            --cluster "$ECS_CLUSTER" \
+            --task-definition "$MIGRATE_TASK_FAMILY" \
+            --launch-type FARGATE \
+            --network-configuration "$NETWORK_CONFIG" \
+            --overrides "file://$RUNNER_TEMP/resolve-overrides.json" \
+            --query 'tasks[0].taskArn' --output text)
+          echo "Resolve task: $TASK_ARN"
+
+          aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN"
+
+          EXIT_CODE=$(aws ecs describe-tasks \
+            --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
+            --query 'tasks[0].containers[0].exitCode' --output text)
+          echo "Resolve exit code: $EXIT_CODE"
+
+          TASK_ID="${TASK_ARN##*/}"
+          echo "--- resolve container logs (/ecs/checkin-migrate-dev) ---"
+          ./scripts/dump-task-logs.sh /ecs/checkin-migrate-dev "ecs/checkin-migrate/$TASK_ID"
+          echo "--- end resolve container logs ---"
+
+          if [ "$EXIT_CODE" != "0" ]; then
+            echo "::error::Migration resolve failed (exit $EXIT_CODE) — see container logs above"
+            exit 1
+          fi

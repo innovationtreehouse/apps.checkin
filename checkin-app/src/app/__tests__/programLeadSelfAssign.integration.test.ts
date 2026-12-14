@@ -11,6 +11,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const savedProgram = (id: number) => prisma.program.findUniqueOrThrow({ where: { id } });
 
@@ -48,18 +49,18 @@ describe('program lead assignment refuses self and own household', () => {
     const currentLead = async () => (await prisma.program.findUniqueOrThrow({ where: { id: programId } })).leadMentorId;
 
     beforeAll(async () => {
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isDeclaredAdult: true, household: { create: { name: TAG } } },
         });
         boardId = board.id;
         householdIds.push(board.householdId);
 
-        const housemate = await prisma.person.create({
+        const housemate = await fixtureClient.person.create({
             data: { email: `housemate-${TAG}@example.com`, name: 'Housemate', isDeclaredAdult: true, householdId: board.householdId },
         });
         housemateId = housemate.id;
 
-        const outsider = await prisma.person.create({
+        const outsider = await fixtureClient.person.create({
             data: { email: `outsider-${TAG}@example.com`, name: 'Outsider', isDeclaredAdult: true, household: { create: { name: TAG } } },
         });
         outsiderId = outsider.id;

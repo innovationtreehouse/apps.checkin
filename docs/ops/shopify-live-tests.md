@@ -2,7 +2,7 @@
 
 The suite in `checkin-app/shopify-live/` drives the app's real `lib/shopify/`
 functions against a real Shopify **dev store**, with no fetch mocks. It runs
-nightly, never in PR CI.
+weekly, never in PR CI.
 
 ## What it catches that mocks cannot
 
@@ -15,7 +15,7 @@ with it. Three classes only a live store answers:
   inventory delta under the same idempotency key never applies it twice.
 - **API-version sunsets.** The Admin API version is pinned. Shopify retires
   versions quarterly, and a lapsed pin is silently served by a different version
-  rather than refused. The canary suite turns that into a red nightly instead of
+  rather than refused. The canary suite turns that into a red weekly run instead of
   a quiet change in production behaviour.
 - **Contract shape.** Fields, headers and scopes as Shopify actually stores and
   enforces them, not as fixtures remember them. The first live run is what caught
@@ -23,10 +23,11 @@ with it. Three classes only a live store answers:
 
 ## Running it
 
-- **Nightly and on demand** via `.github/workflows/shopify-live.yml`
-  (`workflow_dispatch`), gated on the `SHOPIFY_LIVE_ENABLED` repo variable.
-  Serialized against the dev store's rate budget. Failures notify; the suite
-  gates no deploy.
+- **Weekly (Mondays 08:17 UTC) and on demand** via the `shopify` job of
+  `.github/workflows/vendor-live.yml` (`workflow_dispatch`), gated on the
+  `SHOPIFY_LIVE_ENABLED` repo variable. One run at a time. A failing scheduled
+  run opens an issue per failing assumption ID (see "Failure path" in
+  `docs/ops/vendor-assumptions.md`); the suite gates no deploy.
 - **By hand:** `npm run test:shopify-live` from `checkin-app/`, with dev-store
   credentials in the environment.
 - **Credentials a run needs:** `SHOPIFY_STORE_DOMAIN` and

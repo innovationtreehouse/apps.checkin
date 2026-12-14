@@ -1,15 +1,16 @@
-// Acknowledgements of mailed receipts: one per message, sent once the message has a receipt, to
-// its sender and to the person the receipt is credited to when that is someone else, so a person
-// whose name someone else mailed a receipt under hears about it. A verified sender is also told
-// once which files were refused: on the acknowledgement when it is going out then, else on its own.
+// Replies to mailed receipts, sent once every file in a message is settled. A verified sender gets
+// one email naming what was accepted and what was refused. Each other person credited with a
+// receipt from the message gets one email listing theirs, so a person whose name someone else
+// mailed a receipt under hears about it.
 // Each is handed to the host's email outbox under a key fixed per message and copy, so a second
 // hand-over writes nothing, and a send that fails is the outbox's stuck item.
 import { db } from "../db";
 import type { MailAcknowledgement, MailPart, MailRefusal, ReceiptReplies } from "../contract";
 import type { Prisma } from "../generated/prisma/client";
 import { byDeadline } from "../lib/deadline";
+import { DAY_MS } from "../lib/limits";
 import { withLivePeople } from "../lib/livePeople";
-import { getOrgId, replies } from "../runtime";
+import { getOrgId, rawMailRetentionDays, replies } from "../runtime";
 
 /** Messages acknowledged per run; the rest wait for the next run. */
 export const REPLY_CAP = 50;
@@ -37,105 +38,93 @@ export function isAutomated(payload: MailPart, address: string | null): boolean 
   return address !== null && /^(mailer-daemon|postmaster)@/.test(address);
 }
 
-/**
- * Close the owed reply of each message left with no stored or assigned file, which can no longer
- * become a receipt, so the sweep never scans it again. An unsent refusal notice keeps its row open.
- */
-export async function closeUnreplyable(tx: Prisma.TransactionClient | typeof db, gmailMessageIds: string[]): Promise<void> {
-  const live = await tx.receiptMailItem.findMany({
-    where: { gmailMessageId: { in: gmailMessageIds }, status: { in: ["held", "deferred", "assigned"] } },
-    select: { gmailMessageId: true },
-  });
-  const liveIds = new Set(live.map((l) => l.gmailMessageId));
-  const dead = gmailMessageIds.filter((id) => !liveIds.has(id));
-  if (dead.length > 0) {
-    await tx.receiptMailReply.updateMany({
-      where: { gmailMessageId: { in: dead }, doneAt: null, OR: [{ refusals: { equals: [] } }, { refusalSentAt: { not: null } }] },
-      data: { doneAt: new Date() },
-    });
-  }
-}
-
-type Send = { fields: ("senderSentAt" | "creditedSentAt" | "refusalSentAt")[]; ack: MailAcknowledgement };
+type Send = { stamp: Prisma.ReceiptMailReplyUpdateInput; ack: MailAcknowledgement };
 
 /**
- * The copies still owed on a row. The sender's copy counts as the credited person's only
- * when it is actually sent, so a forged From credited to the person it names still reaches them.
- * Refused files ride on the sender's copy when one is going out, else go alone.
+ * The copies still owed on a settled message's row. A verified sender gets one copy naming the
+ * receipts, every refused file, and whether the message's copy expired with files never read;
+ * neither goes alone, and a copy with no receipt is keyed as a refusal notice. Each other person credited with a receipt from the message gets one copy
+ * listing theirs, even when the sender failed DMARC, so a forged From credited to the person it
+ * names still reaches them. A sender who is credited gets only the sender's copy, naming their own.
  */
-async function owedSends(out: ReceiptReplies, id: number, receiptId: string | null): Promise<Send[]> {
+async function owedSends(out: ReceiptReplies, id: number): Promise<Send[]> {
   const row = await db.receiptMailReply.findUniqueOrThrow({ where: { id } });
-  const refused = row.refusalSentAt || !row.replyToSender ? [] : (row.refusals as unknown as MailRefusal[]);
-  const base = { senderAddress: row.senderAddress, receivedAt: row.receivedAt };
-  const noticeId = (field: Send["fields"][number]) => `${row.gmailMessageId}.${field}`;
-  const notice = refused.length > 0 ? ["refusalSentAt" as const] : [];
+  const refused = row.refusalSentAt ? [] : (row.refusals as unknown as MailRefusal[]);
+  const base = { senderAddress: row.senderAddress, receivedAt: row.receivedAt, refused: [], unprocessed: false };
+  // On a settled message, an unprocessed copy is one past retention.
+  const unprocessed = (await db.receiptMailMessage.count({ where: { orgId: row.orgId, gmailMessageId: row.gmailMessageId, processedAt: null } })) > 0;
+  const noticeId = (copy: string) => `${row.gmailMessageId}.${copy}`;
+  const toSender = row.replyToSender && !row.senderSentAt;
   const sends: Send[] = [];
 
-  if (receiptId) {
-    // ponytail: a message whose files finance credits to different people acknowledges only the first; add a reply per receipt if that happens.
-    const [receipt] = await withLivePeople([await db.receipt.findUniqueOrThrow({ where: { id: receiptId }, select: { uploadedByUserId: true } })]);
-    const credited = await out.contactOf(receipt.uploadedByUserId);
-    const sameAsSender = row.replyToSender && credited !== null && credited.email.toLowerCase() === row.senderAddress;
-    const ack = { ...base, receiptId, refused: [] };
-    if (row.replyToSender && !row.senderSentAt) {
+  const items = await db.receiptMailItem.findMany({ where: { gmailMessageId: row.gmailMessageId, receiptId: { not: null } }, orderBy: { id: "asc" }, select: { receiptId: true } });
+  const receiptIds = items.flatMap((i) => (i.receiptId ? [i.receiptId] : []));
+  if (receiptIds.length === 0) {
+    if (toSender && (refused.length > 0 || unprocessed)) {
       sends.push({
-        fields: ["senderSentAt", ...notice],
-        ack: { ...ack, refused, to: row.senderAddress, mine: sameAsSender, creditedName: sameAsSender ? credited.name : null, noticeId: noticeId("senderSentAt") },
+        stamp: refused.length > 0 ? { senderSentAt: new Date(), refusalSentAt: new Date() } : { senderSentAt: new Date() },
+        ack: { ...base, receiptIds: [], refused, unprocessed, to: row.senderAddress, mine: false, creditedName: null, noticeId: noticeId("refusalSentAt") },
       });
     }
-    if (credited && !sameAsSender && !row.creditedSentAt) {
-      sends.push({ fields: ["creditedSentAt"], ack: { ...ack, to: credited.email, mine: true, creditedName: credited.name, noticeId: noticeId("creditedSentAt") } });
-    }
+    return sends;
   }
-  if (refused.length > 0 && !sends.some((s) => s.fields.includes("refusalSentAt"))) {
-    sends.push({ fields: notice, ack: { ...base, receiptId: null, refused, to: row.senderAddress, mine: false, creditedName: null, noticeId: noticeId("refusalSentAt") } });
+  const receipts = await withLivePeople(await db.receipt.findMany({ where: { id: { in: receiptIds } }, select: { id: true, uploadedByUserId: true } }));
+  const byPerson = new Map<number, string[]>();
+  for (const receiptId of receiptIds) {
+    const person = receipts.find((r) => r.id === receiptId)?.uploadedByUserId;
+    if (person !== undefined) byPerson.set(person, [...(byPerson.get(person) ?? []), receiptId]);
+  }
+  const credited = await Promise.all([...byPerson].map(async ([personId, theirs]) => ({ personId, theirs, contact: await out.contactOf(personId) })));
+  const self = row.replyToSender ? credited.find((c) => c.contact?.email.toLowerCase() === row.senderAddress) : undefined;
+  if (toSender) {
+    sends.push({
+      stamp: refused.length > 0 ? { senderSentAt: new Date(), refusalSentAt: new Date() } : { senderSentAt: new Date() },
+      ack: { ...base, receiptIds: self ? self.theirs : receiptIds, refused, unprocessed, to: row.senderAddress, mine: self !== undefined, creditedName: self?.contact?.name ?? null, noticeId: noticeId("senderSentAt") },
+    });
+  }
+  if (row.creditedSentAt) return sends;
+  for (const copy of credited) {
+    const { personId, theirs, contact } = copy;
+    if (!contact || copy === self || row.creditedSentTo.includes(personId)) continue;
+    sends.push({
+      stamp: { creditedSentTo: { push: personId } },
+      ack: { ...base, receiptIds: theirs, to: contact.email, mine: true, creditedName: contact.name, noticeId: noticeId(`credited.${personId}`) },
+    });
   }
   return sends;
 }
 
-/** Finish a row once every copy is handed over; a row that only handed over a refusal notice stays open while a stored file may still earn an acknowledgement. */
-async function settle(id: number, hasReceipt: boolean): Promise<void> {
-  if (hasReceipt) {
-    await db.receiptMailReply.update({ where: { id }, data: { doneAt: new Date() } });
-    return;
-  }
-  const { gmailMessageId } = await db.receiptMailReply.findUniqueOrThrow({ where: { id }, select: { gmailMessageId: true } });
-  await closeUnreplyable(db, [gmailMessageId]);
-}
-
 /**
- * Hand over each owed acknowledgement whose message now has a receipt, and each refusal notice not yet
- * handed over. A copy is stamped once the outbox holds it; one that fails to hand over is tried again
- * on a later run under the same key. Past `deadline` (epoch ms) no hand-over starts, and one
- * abandoned at it is tried again on a later run. Does nothing while the host's mail out is unbound.
- * A row claimed and unfinished was tried outside the outbox and is never handed over.
+ * Hand over every copy owed on each settled message. A message is settled when none of its files
+ * is held or deferred and its captured copy is processed or past retention, so nothing more can be
+ * refused or become a receipt; no copy goes out before then. A copy is stamped once the outbox
+ * holds it; one that fails to hand over is tried again on a later run under the same key, and only
+ * it. A row is finished once every copy is handed over. Past `deadline` (epoch ms) no hand-over
+ * starts, and one abandoned at it is tried again on a later run. Does nothing while the host's mail
+ * out is unbound. A row claimed and unfinished was tried outside the outbox and is never handed over.
  */
 export async function sendMailReplies(deadline = Infinity): Promise<{ sent: number; failed: number }> {
   const out = replies();
   const counts = { sent: 0, failed: 0 };
   if (!out) return counts;
   const orgId = await getOrgId();
-  // The first receipt made from each waiting message, by ledger order.
-  const owed = await db.$queryRaw<{ id: number; receiptId: string | null }[]>`
-    SELECT r.id, (
-      SELECT i.receipt_id FROM receipt_mail_items i
-      WHERE i.gmail_message_id = r.gmail_message_id AND i.receipt_id IS NOT NULL
-      ORDER BY i.id LIMIT 1
-    ) AS "receiptId"
-    FROM receipt_mail_replies r
+  const retained = new Date(Date.now() - rawMailRetentionDays() * DAY_MS);
+  const owed = await db.$queryRaw<{ id: number }[]>`
+    SELECT r.id FROM receipt_mail_replies r
     WHERE r.org_id = ${orgId} AND r.done_at IS NULL AND r.claimed_at IS NULL
-      AND (
-        EXISTS (SELECT 1 FROM receipt_mail_items i WHERE i.gmail_message_id = r.gmail_message_id AND i.receipt_id IS NOT NULL)
-        OR (r.reply_to_sender AND r.refusals <> '[]'::jsonb AND r.refusal_sent_at IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM receipt_mail_items i WHERE i.gmail_message_id = r.gmail_message_id AND i.status IN ('held', 'deferred'))
+      AND NOT EXISTS (
+        SELECT 1 FROM receipt_mail_message m
+        WHERE m.org_id = r.org_id AND m.gmail_message_id = r.gmail_message_id AND m.processed_at IS NULL AND m.captured_at > ${retained}
       )
     ORDER BY r.id
     LIMIT ${REPLY_CAP}`;
 
-  for (const { id, receiptId } of owed) {
+  for (const { id } of owed) {
     if (Date.now() >= deadline) break;
     let sends: Send[];
     try {
-      sends = await owedSends(out, id, receiptId);
+      sends = await owedSends(out, id);
     } catch (err) {
       console.error("[receipt] mail acknowledgement could not be prepared for one message:", err);
       counts.failed++;
@@ -143,7 +132,7 @@ export async function sendMailReplies(deadline = Infinity): Promise<{ sent: numb
     }
 
     let allHandedOver = true;
-    for (const { fields, ack } of sends) {
+    for (const { stamp, ack } of sends) {
       let ok = false;
       if (Date.now() < deadline) {
         try {
@@ -154,14 +143,14 @@ export async function sendMailReplies(deadline = Infinity): Promise<{ sent: numb
         }
       }
       if (ok) {
-        await db.receiptMailReply.update({ where: { id }, data: Object.fromEntries(fields.map((f) => [f, new Date()])) });
+        await db.receiptMailReply.update({ where: { id }, data: stamp });
         counts.sent++;
       } else {
         allHandedOver = false;
         counts.failed++;
       }
     }
-    if (allHandedOver) await settle(id, receiptId !== null);
+    if (allHandedOver) await db.receiptMailReply.update({ where: { id }, data: { doneAt: new Date() } });
   }
   return counts;
 }

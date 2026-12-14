@@ -82,7 +82,7 @@
  * `public`, whether its envelope exists and when it was signed (`internal`
  * Zoho columns), and `signerName`, `pii` since it falls back to the email.
  *
- * MergeAnalysis — GET /api/membership-ops/participants/merge/analyze:
+ * MergeAnalysis — GET /api/membership-ops/people/merge/analyze:
  * `membershipBlock`, refusal messages computed from the households'
  * OrgMembership.status and member counts, `public`; `bgNotice`, the check date
  * a keeper would adopt, at Person.lastBackgroundCheck's `internal`.

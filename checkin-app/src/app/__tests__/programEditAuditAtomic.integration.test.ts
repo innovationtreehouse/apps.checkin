@@ -8,6 +8,7 @@
  */
 import prisma from '@/lib/prisma';
 import { updateProgram } from '@/lib/programs/update';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const TAG = 'program-edit-audit-atomic-test';
 
@@ -38,7 +39,7 @@ describe('program edit — change and audit are atomic', () => {
 
     beforeAll(async () => {
         await wipe();
-        const actor = await prisma.person.create({
+        const actor = await fixtureClient.person.create({
             data: { name: 'Board', email: `board-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } } },
         });
         actorId = actor.id;

@@ -21,6 +21,11 @@ export const STUCK_NOTICE = { doneAt: null, claimedAt: null, firstFailedAt: { no
 /** What a Retry answers when the hand-over failed again. */
 export const HAND_OVER_FAILED_AGAIN = "Retried, and the email could not be handed to the outbox again";
 
+/** Why this expense's outcome email could not be handed over, when it is stuck; null otherwise. */
+export async function stuckNoticeReason(expenseId: string): Promise<{ failureReason: string | null } | null> {
+  return db.expenseOutcomeNotice.findFirst({ where: { orgId: await getOrgId(), expenseId, ...STUCK_NOTICE }, select: { failureReason: true } });
+}
+
 type Recipient = "uploader" | "reimbursee";
 type Counts = { handedOver: number; failed: number };
 type Tx = Pick<Prisma.TransactionClient, "expense" | "expenseOutcomeNotice">;
@@ -54,7 +59,7 @@ export async function oweOutcomeNotice(tx: Tx, expenseId: string, state: string)
   });
 }
 
-/** The notice and the copies it owes. */
+/** The notice and the copies it still owes; a copy stamped sent went out before the outbox and is never handed over. */
 async function noticeOf(id: number): Promise<{ notice: OutcomeNotice; copies: Recipient[] }> {
   const row = await db.expenseOutcomeNotice.findUniqueOrThrow({ where: { id } });
   const expense = await db.expense.findUniqueOrThrow({
@@ -71,7 +76,10 @@ async function noticeOf(id: number): Promise<{ notice: OutcomeNotice; copies: Re
     receiptDate: expense.receiptDate,
   };
   const separateReimbursee = reimburseePersonId !== null && reimburseePersonId !== submitterId;
-  return { notice, copies: separateReimbursee ? ["uploader", "reimbursee"] : ["uploader"] };
+  const copies: Recipient[] = [];
+  if (!row.uploaderSentAt) copies.push("uploader");
+  if (separateReimbursee && !row.reimburseeSentAt) copies.push("reimbursee");
+  return { notice, copies };
 }
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));

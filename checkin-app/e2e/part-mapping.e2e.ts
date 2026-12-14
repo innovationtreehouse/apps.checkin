@@ -75,7 +75,7 @@ test.describe("Part mapping in the browser", () => {
     const { context, page, watch } = await openAsManager(browser, id);
 
     await resolveAndReopen(page, () => lineRow(page, line).getByRole("button", { name: "Not inventory" }).click());
-    await expect(page.getByText("Resolved", { exact: true })).toBeVisible();
+    await expect(page.locator(".mantine-Badge-root").getByText("Received", { exact: true })).toBeVisible();
     await noProblems(watch, "not inventory");
     await context.close();
   });
@@ -96,7 +96,7 @@ test.describe("Part mapping in the browser", () => {
     await page.getByPlaceholder("Usage behavior").click();
     await page.getByRole("option", { name: "Durable" }).click();
     await resolveAndReopen(page, () => page.getByRole("button", { name: "Save", exact: true }).click());
-    await expect(page.getByText("Resolved", { exact: true })).toBeVisible();
+    await expect(page.locator(".mantine-Badge-root").getByText("Received", { exact: true })).toBeVisible();
     await noProblems(watch, "propose");
     await context.close();
   });

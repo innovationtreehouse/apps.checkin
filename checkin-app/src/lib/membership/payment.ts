@@ -10,16 +10,18 @@ import { config, DEV_MOCK_MEMBERSHIP_VARIANT_ID } from "@/lib/config";
 import { systemActor, personOrSystemActor } from "@/lib/auditActor";
 import { asHouseholdProcess, fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { variantSaleState, type VariantSaleState } from "@/lib/shopify/products";
-import { setHouseholdStatus, raiseDeniedHouseholdActivity, type HouseholdStatus } from "@/lib/membership/householdStatus";
+import { HOUSEHOLD, raiseDeniedHouseholdActivity, stampMemberSinceOnJoin, type HouseholdStatus } from "@/lib/membership/householdStatus";
+import { HOUSEHOLD_CHANGED } from "@/lib/membership/grantRefusals";
+import { apply } from "@/lib/lifecycle/machine";
 import { isOrderReversed } from "@/lib/finance/reconcile/exceptions";
 import { recordUnreportedReversal } from "@/lib/finance/reconcile/liveOrder";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { applicationYear, endedPaymentPlanYearRefusal, membershipYearEnded, membershipYearLabel } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
 import { householdHasDisputedCheck } from "@/lib/membership/checkStanding";
-import type { Prisma } from "@/generated/prisma/client";
 import { lockProcessRows } from "@/lib/lockOrder";
-import type { DbClient } from "@/lib/db-client";
+import type { DbClient, TxClient } from "@/lib/db-client";
+import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from "@/lib/household/leads";
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
 const settleModule = () => import("@/lib/membership/settleHouseholdBg");
@@ -184,9 +186,10 @@ export async function ensurePaymentLinkForUser(userId: number) {
  * under the row lock and certified in place of `appliesToYear`. It also goes with
  * `acknowledgeYearMismatch`: a Board-named year that differs from the application's
  * own year is refused unless that is true. A payment-plan approval is never refused
- * for a mismatch.
+ * for a mismatch. `expectedHouseholdStatus` refuses a manual certify once the
+ * household, read under the row lock, has left that status.
  */
-type SettleOpts = { via: "payment" | "manual"; actorId?: number; shopifyOrderId?: string; hasMembershipItem?: boolean; reason?: string; appliesToYear?: number | null; grantedYear?: number; requireRequested?: boolean; acknowledgeYearMismatch?: boolean; boundary?: Date | null };
+type SettleOpts = { via: "payment" | "manual"; actorId?: number; shopifyOrderId?: string; hasMembershipItem?: boolean; reason?: string; appliesToYear?: number | null; grantedYear?: number; requireRequested?: boolean; acknowledgeYearMismatch?: boolean; boundary?: Date | null; expectedHouseholdStatus?: HouseholdStatus };
 
 /**
  * What a payment did. `noop` is a redelivery of the order already recorded;
@@ -279,6 +282,9 @@ async function settle(
             if (membership.status === "DENIED") {
                 throw new PaymentError("wrong_phase", "This household is denied. Restore it before recording a payment.");
             }
+            if (opts.expectedHouseholdStatus && membership.status !== opts.expectedHouseholdStatus) {
+                throw new PaymentError("wrong_phase", HOUSEHOLD_CHANGED);
+            }
         }
 
         if (opts.shopifyOrderId && process.shopifyOrderId === opts.shopifyOrderId) return { outcome: "noop" as const };
@@ -350,13 +356,12 @@ async function settle(
         const activating = !!process.bgClearedAt && !disputed && !unsigned;
         const heldAt = unsigned ? "PENDING_EXTERNAL_ACTION" : "PENDING_BG_CLEARANCE";
         if (activating) {
-            const applied = await setHouseholdStatus(tx, process.orgMembershipId, {
-                from: ["NONE", "REVOKED", "ACTIVE"],
-                to: "ACTIVE",
+            const converged = await apply(tx, HOUSEHOLD, process.orgMembershipId, "converge", {
                 actor,
                 reason: `application #${processId} paid (${opts.via}) with background check cleared`,
             });
-            if (!applied) return { outcome: "denied" as const, householdId: membership.householdId };
+            if (!converged.applied) return { outcome: "denied" as const, householdId: membership.householdId };
+            await stampMemberSinceOnJoin(tx, process.orgMembershipId, converged, process, actor);
         }
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere("PENDING_PAYMENT"), paidAt: null, ...(closesRequest ? { isPaymentPlanRequested: true } : {}) },
@@ -417,7 +422,7 @@ async function settle(
     return result;
 }
 
-async function auditNoItem(tx: Prisma.TransactionClient, processId: number, status: "BLOCKED" | "PENDING_PAYMENT", shopifyOrderId?: string) {
+async function auditNoItem(tx: TxClient, processId: number, status: "BLOCKED" | "PENDING_PAYMENT", shopifyOrderId?: string) {
     await tx.auditLog.create({
         data: {
             ...systemActor("webhook:shopify-order"),
@@ -445,7 +450,7 @@ export function yearMismatchRefusal(appliedFor: number, paidFor: number): string
 }
 
 type CertifyOpts =
-    | { year: number; reason?: string; acknowledgeYearMismatch?: boolean; grant?: boolean; requireRequested?: never }
+    | { year: number; reason?: string; acknowledgeYearMismatch?: boolean; grant?: boolean; expectedHouseholdStatus?: HouseholdStatus; requireRequested?: never }
     | { requireRequested: true; reason?: string };
 
 /**
@@ -477,6 +482,9 @@ export async function certifyPaymentPlan(processId: number, actorId: number, opt
     if (await hasHouseholdConflict(prisma, actorId, process.orgMembership?.householdId)) {
         throw new PaymentError("forbidden", "You cannot certify your own household's membership — someone outside your household must.");
     }
+    if (process.orgMembership && !(await hasLeadWithEmail(prisma, process.orgMembership.householdId))) {
+        throw new PaymentError("wrong_phase", GRANT_NEEDS_LEAD_EMAIL);
+    }
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
     const boundary = settings?.orgMembershipYearBoundary;
     if (opts.requireRequested) {
@@ -489,6 +497,7 @@ export async function certifyPaymentPlan(processId: number, actorId: number, opt
         appliesToYear: opts.year,
         grantedYear: opts.grant ? opts.year : undefined,
         acknowledgeYearMismatch: opts.acknowledgeYearMismatch,
+        expectedHouseholdStatus: opts.expectedHouseholdStatus,
         boundary,
     });
 }

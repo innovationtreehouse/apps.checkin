@@ -71,6 +71,15 @@ describe('Problems list retry route', () => {
         expect(await res.json()).toEqual({ results: STRIPPED });
     });
 
+    it('passes the reason Retry dismissed an item unsent', async () => {
+        signIn({ isBoardMember: true });
+        const dismissed = { step: 'send', id: '12', ok: false, dismissed: 'The household was denied' };
+        const impl = jest.fn(async () => ({ ProblemRetryResult: [dismissed] }));
+        const req = new NextRequest('http://localhost/api/system-status/problems/retry', { method: 'POST' });
+        const res = await handler(ENDPOINT, impl)(req, { params: Promise.resolve({}) });
+        expect(await res.json()).toEqual({ results: [dismissed] });
+    });
+
     it.each([
         ['FINANCE', { isFinance: true }],
         ['an inventory manager', { isInventoryManager: true }],

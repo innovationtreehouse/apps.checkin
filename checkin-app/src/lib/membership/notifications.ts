@@ -6,8 +6,17 @@ export interface MembershipNotifications {
     pendingReviews: number;
     /** Applications stuck at BLOCKED (board/isSysadmin). */
     blocked: number;
-    /** Open payment-reconciliation problems needing board action (board/isSysadmin). */
+    /** Open payment-reconciliation problems needing board action (Board only). */
     openPaymentExceptions: number;
+}
+
+/**
+ * Reconciler-detected payment problems still open or acknowledged. Only the Board acts on
+ * one, so everyone else gets 0.
+ */
+export async function openPaymentProblems(user: { isBoardMember?: boolean }): Promise<number> {
+    if (!user.isBoardMember) return 0;
+    return prisma.paymentException.count({ where: { status: { in: ["OPEN", "ACKNOWLEDGED"] } } });
 }
 
 /**
@@ -24,8 +33,6 @@ export async function getMembershipNotifications(user: {
     const pendingReviews = canReviewBackgroundChecks(user) ? (await eligibleReviewProcessIds(user.id)).length : 0;
     const forBoard = !!(user.isSysadmin || user.isBoardMember);
     const blocked = forBoard ? await prisma.orgMembershipProcess.count({ where: { status: "BLOCKED" } }) : 0;
-    const openPaymentExceptions = forBoard
-        ? await prisma.paymentException.count({ where: { status: { in: ["OPEN", "ACKNOWLEDGED"] } } })
-        : 0;
+    const openPaymentExceptions = await openPaymentProblems(user);
     return { pendingReviews, blocked, openPaymentExceptions };
 }

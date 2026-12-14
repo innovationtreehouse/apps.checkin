@@ -9,6 +9,7 @@
 import { GET } from '@/app/api/attendance/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -41,13 +42,13 @@ describe('Attendance API Integration Tests', () => {
         });
         testHouseholdId = household.id;
 
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-attendance-test@example.com', name: 'Admin Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
         testAdminHouseholdId = admin.householdId;
 
-        const participant = await prisma.person.create({
+        const participant = await fixtureClient.person.create({
             data: { 
                 email: 'participant-attendance-test@example.com', 
                 name: 'Participant Test',

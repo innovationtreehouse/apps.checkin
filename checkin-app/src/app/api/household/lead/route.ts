@@ -3,7 +3,7 @@ import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import type { TxClient } from "@/lib/db-client";
-import { addHouseholdLead, removeHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadYouthError, HouseholdLeadDeniedError } from "@/lib/household/leads";
+import { addHouseholdLead, removeHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadYouthError, HouseholdLeadDeniedError, LEAD_WITH_EMAIL_REQUIRED } from "@/lib/household/leads";
 import { apiError } from "@/lib/api-response";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type GrantAttempt, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
@@ -179,6 +179,7 @@ export const DELETE = withAuth(
                 if (result.reason === "last_lead") {
                     return apiError("Cannot remove the last lead of a household.", 400);
                 }
+                if (result.reason === "last_lead_with_email") return apiError(LEAD_WITH_EMAIL_REQUIRED, 409);
                 return apiError("This household member is not a lead", 400);
             }
 

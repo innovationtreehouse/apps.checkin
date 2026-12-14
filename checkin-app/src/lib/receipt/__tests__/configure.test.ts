@@ -1,7 +1,7 @@
 import { configureReceipt, type ReceiptConfig } from '@checkin/receipt';
 import type { Session } from 'next-auth';
 import prisma from '@/lib/prisma';
-import { emailAlert } from '@/lib/emailRecipients';
+import { postToList } from '@/lib/emailOutbox';
 import { expenseOutcomes } from '@checkin/expense';
 import { receivingOutcomes } from '@checkin/workflow-mapping';
 import { giftOutcomes } from '@checkin/bulk-donation';
@@ -21,7 +21,7 @@ jest.mock('@checkin/expense', () => ({ reimbursementStatus: {}, expenseOutcomes:
 jest.mock('@checkin/workflow-mapping', () => ({ ingestReceipt: jest.fn(), receivingOutcomes: jest.fn() }));
 jest.mock('@checkin/bulk-donation', () => ({ recordInKindDonor: jest.fn(), withdrawInKind: jest.fn(), giftOutcomes: jest.fn() }));
 jest.mock('@/lib/components/host', () => ({ getOrg: jest.fn(), sessionUser: jest.fn() }));
-jest.mock('@/lib/emailRecipients', () => ({ emailAlert: jest.fn().mockResolvedValue(true) }));
+jest.mock('@/lib/emailOutbox', () => ({ postToList: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/purchaseOutcomeMail', () => ({ postPurchaseOutcome: jest.fn() }));
 jest.mock('@/lib/appSettings', () => ({ ...jest.requireActual('@/lib/appSettings'), resolveDisplayTimezone: jest.fn().mockResolvedValue('America/Chicago') }));
 
@@ -192,21 +192,36 @@ describe('receipt runtime: mail intake bindings', () => {
 
     it('alerts finance when mail is about to leave the window unread', async () => {
         await boundConfig().alerts?.mailAgingOut({ orgId: 'org', messages: 4, oldestReceivedAt: new Date('2026-10-25T09:00:00Z') });
-        const [key, values] = jest.mocked(emailAlert).mock.calls[0];
+        const [list, key, values] = jest.mocked(postToList).mock.calls[0];
+        expect(list).toBe('finance');
         expect(key).toBe('finance.receiptMailAgeing');
         expect(values).toMatchObject({ messages: '4', since: expect.stringContaining('25 Oct 2026'), actionLink: expect.stringContaining('/receipts/mail') });
     });
 
-    it('throws when the ageing alert was not sent, so the mail stays unmarked and is alerted again', async () => {
-        jest.mocked(emailAlert).mockResolvedValueOnce(false);
-        await expect(boundConfig().alerts!.mailAgingOut({ orgId: 'org', messages: 4, oldestReceivedAt: null })).rejects.toThrow('not sent');
+    it('resolves once the ageing alert is written, so the mail is marked and a failed send stays on the Problems list', async () => {
+        await expect(boundConfig().alerts!.mailAgingOut({ orgId: 'org', messages: 4, oldestReceivedAt: null })).resolves.toBeUndefined();
     });
 
-    it('alerts finance when mail intake stops holding mail', async () => {
-        await boundConfig().alerts?.mailHoldCeilingReached({ orgId: 'org', unresolved: 500, refused: 3 });
-        const [key, values] = jest.mocked(emailAlert).mock.calls[0];
-        expect(key).toBe('finance.receiptMailCeiling');
-        expect(values).toMatchObject({ unresolved: '500', refused: '3', actionLink: expect.stringContaining('/receipts/mail') });
+    it('throws when the ageing alert could not be written, so the mail stays unmarked and is alerted again', async () => {
+        jest.mocked(postToList).mockRejectedValueOnce(new Error('db down'));
+        await expect(boundConfig().alerts!.mailAgingOut({ orgId: 'org', messages: 4, oldestReceivedAt: null })).rejects.toThrow('db down');
+    });
+
+    it('alerts finance and the sysadmins when mail intake pauses', async () => {
+        await boundConfig().alerts?.mailHoldCeilingReached({ orgId: 'org', unresolved: 500, waiting: 3 });
+        const calls = jest.mocked(postToList).mock.calls;
+        expect(calls.map(([list, key]) => [list, key])).toEqual([['finance', 'finance.receiptMailCeiling'], ['sysadmin', 'finance.receiptMailCeiling']]);
+        expect(calls[0][2]).toMatchObject({ unresolved: '500', waiting: '3', actionLink: expect.stringContaining('/receipts/mail') });
+    });
+
+    it('alerts finance naming the sender who reached the mailed-receipt cap', async () => {
+        await boundConfig().alerts?.mailSenderCapReached({ orgId: 'org', senderAddress: 'pat@example.org', waiting: 50, cap: 50 });
+        const calls = jest.mocked(postToList).mock.calls;
+        expect(calls).toHaveLength(1);
+        const [list, key, values] = calls[0];
+        expect(list).toBe('finance');
+        expect(key).toBe('finance.receiptMailSenderCap');
+        expect(values).toMatchObject({ sender: 'pat@example.org', waiting: '50', cap: '50', actionLink: expect.stringContaining('/receipts/mail') });
     });
 });
 

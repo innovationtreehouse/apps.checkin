@@ -328,6 +328,10 @@ export const OPT_OUT_PENDING_ROUTE = new Set<string>([
     'InKindDonation',
     'ProgramPaymentPlanDecision',
     'MembershipPaymentPlanDecision',
+    // Not pending: which people a program's store order has seated. Written by
+    // activation and moved by person merge; no route serves it, and a family's
+    // own places already come from ProgramParticipant.
+    'ProgramOrderSeat',
     'PaymentQueueRow',
     'MatchAuditEnrollmentRow',
     // Served only nested in Expense. A their_own binding on userId would drop staff views only from a top-level response.

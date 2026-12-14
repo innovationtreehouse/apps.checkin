@@ -52,6 +52,9 @@ model ExpenseOrgSettings {
   qbMaxCreatesPerRun           Int    @default(25) @map("qb_max_creates_per_run")
   /// @sensitivity:internal
   qbMaxCreatesPerDay           Int    @default(50) @map("qb_max_creates_per_day")
+  // Days a record may wait to post to QuickBooks, in any lane, before finance is warned.
+  /// @sensitivity:internal
+  qbWaitWarningDays            Int    @default(7) @map("qb_wait_warning_days")
 
   @@map("org_settings")
 }
@@ -193,6 +196,9 @@ model Expense {
   // up the app's own entry created since then before anything creates, matches or skips it.
   /// @sensitivity:internal
   qbCreateAttemptedAt DateTime? @map("qb_create_attempted_at")
+  // Timeouts, network errors and 5xx answers since the last post that did not fail; one is retried on the next run.
+  /// @sensitivity:internal
+  qbTransientFailures Int       @default(0) @map("qb_transient_failures")
   // Set only outside prod (seed, FINANCE toggle). Outside prod only test data posts to QuickBooks; prod never posts it.
   /// @sensitivity:internal
   isTestData         Boolean   @default(false) @map("is_test_data")
@@ -461,10 +467,10 @@ model ExpenseOutcomeNotice {
   // Set only by a send made outside the email outbox; a row with it set and unfinished is never handed over.
   /// @sensitivity:internal
   claimedAt        DateTime? @map("claimed_at")
-  // Read and written by nothing; the outbox key stands in for a per-copy stamp.
+  // Set only by a send made outside the email outbox; a copy with it set is never handed over.
   /// @sensitivity:internal
   uploaderSentAt   DateTime? @map("uploader_sent_at")
-  // Read and written by nothing.
+  // Set only by a send made outside the email outbox; a copy with it set is never handed over.
   /// @sensitivity:internal
   reimburseeSentAt DateTime? @map("reimbursee_sent_at")
   // Set once every owed copy is handed to the email outbox, or at creation when nothing is owed.

@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Group, Modal, Text, Textarea } from '@mantine/core';
+import { kindTitle } from './payments';
 
 export function ResolveProblemModal({ opened, onClose, problemKind, note, onNoteChange, onConfirm }: {
   opened: boolean;
@@ -18,7 +19,7 @@ export function ResolveProblemModal({ opened, onClose, problemKind, note, onNote
       centered
     >
       <Text mb="sm">
-        Mark this {problemKind?.replace(/_/g, ' ').toLowerCase()} problem as resolved. Add a note
+        Mark this problem{problemKind && <> (<b>{kindTitle(problemKind)}</b>)</>} as resolved. Add a note
         describing what was done.
       </Text>
       <Textarea

@@ -1,7 +1,7 @@
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import type { Prisma } from "./generated/prisma/client";
 import { db } from "./db";
-import { pushReceipt, runFullFlow } from "./lib/receipt-flow";
+import { getOrgSettings, pushReceipt, runFullFlow } from "./lib/receipt-flow";
 import { DAY_MS } from "./lib/limits";
 import { getOrgId, rawMailRetentionDays } from "./runtime";
 import { dismissMailIntakeAlert, isMailIntakeAlertStep, mailIntakeAlertItems, type MailIntakeAlertItem } from "./mailIntakeAlerts";
@@ -121,10 +121,12 @@ const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
  * The Problems list's lines for reading that leaves nothing stuck: readings that failed
  * (`ocr_failed:<kind>`) in the day before `now`, once there are READING_FAILURES_NOTICE_AT of them;
  * and receipts waiting to be read longer than WAITING_NOTICE_MS, which a daily drain has passed by.
+ * While automatic reading is switched off, receipts wait by design and make no line.
  * Counts only, with no error text or names.
  */
 export async function problemNotices(now = new Date()): Promise<string[]> {
   const orgId = await getOrgId();
+  const { ocrEnabled } = await getOrgSettings(orgId);
   const [failed, waiting] = await Promise.all([
     db.receiptAuditLog.count({
       where: { action: { startsWith: "ocr_failed:" }, changedAt: { gt: new Date(now.getTime() - DAY_MS) }, receipt: { orgId } },
@@ -137,7 +139,7 @@ export async function problemNotices(now = new Date()): Promise<string[]> {
   ]);
   const lines = failed >= READING_FAILURES_NOTICE_AT ? [`Receipt reading failed ${failed} times in the last day`] : [];
   const oldest = waiting._min.ocrQueuedAt;
-  if (oldest) {
+  if (ocrEnabled && oldest) {
     const days = Math.floor((now.getTime() - oldest.getTime()) / DAY_MS);
     lines.push(`${plural(waiting._count._all, "receipt")} waiting to be read, the oldest for ${plural(days, "day")}`);
   }

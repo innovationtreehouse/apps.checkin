@@ -9,6 +9,7 @@
 
 import { PATCH } from '@/app/api/programs/[id]/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { notifyNewProgramAnnounced } from '@/lib/notifications';
 import { logger } from '@/lib/logger';
@@ -47,7 +48,7 @@ describe('Program Settings API Integration Tests', () => {
         });
         const existingUserIds = existingUsers.map(u => u.id);
 
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { personId: { in: existingUserIds } }
         });
         await prisma.programVolunteer.deleteMany({
@@ -67,25 +68,25 @@ describe('Program Settings API Integration Tests', () => {
         });
 
         // Create Admin
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-settings-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         adminId = admin.id;
 
         // Create Lead
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: 'lead-settings-api-test@example.com', name: 'Lead', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
         });
         leadId = lead.id;
 
         // Create New Lead Candidate
-        const newLead = await prisma.person.create({
+        const newLead = await fixtureClient.person.create({
             data: { email: 'newlead-settings-api-test@example.com', name: 'New Lead', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
         });
         newLeadId = newLead.id;
 
         // Create Common User
-        const commonUser = await prisma.person.create({
+        const commonUser = await fixtureClient.person.create({
             data: { email: 'common-settings-api-test@example.com', name: 'Common', household: { create: { name: "Test HH" } } }
         });
         commonId = commonUser.id;
@@ -102,14 +103,14 @@ describe('Program Settings API Integration Tests', () => {
 
         // Participant cleanup mirrors the program sweep below — id-scoped alone
         // would FK-block deletion if an announce-case program ever enrolls anyone.
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { program: { name: { contains: 'Settings API Test' } } }
         });
         await prisma.event.deleteMany({
             where: { program: { name: { contains: 'Settings API Test' } } }
         });
         if (targetProgramId) {
-            await prisma.programParticipant.deleteMany({
+            await fixtureClient.programParticipant.deleteMany({
                 where: { programId: targetProgramId }
             });
             await prisma.event.deleteMany({
@@ -272,7 +273,7 @@ describe('Program Settings API Integration Tests', () => {
 
         it('should reject shrinking maxParticipants below current enrollment and not persist it', async () => {
              // Enroll 2 participants.
-             await prisma.programParticipant.createMany({
+             await fixtureClient.programParticipant.createMany({
                  data: [
                      { programId: targetProgramId, personId: commonId, status: 'ACTIVE' },
                      { programId: targetProgramId, personId: leadId, status: 'PENDING' },

@@ -12,6 +12,7 @@ import { attest } from '@/lib/membership/review';
 import { notifyBoardCheckRejected, notifyBoardPaidReject } from '@/lib/membership/boardAlerts';
 import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 
 jest.mock('@/lib/email', () => ({
@@ -27,7 +28,7 @@ jest.mock('@/lib/membership/personBgTriggers', () => ({ openPersonBgForNewMember
 const TAG = 'review-after-commit-test';
 
 async function makeReviewer(label: string) {
-    const p = await prisma.person.create({
+    const p = await fixtureClient.person.create({
         data: { email: `${label}-${TAG}@example.com`, name: label, isBackgroundCheckReviewer: true, household: { create: { name: `${label} HH ${TAG}` } } },
     });
     return p.id;
@@ -35,8 +36,8 @@ async function makeReviewer(label: string) {
 
 async function makeApplicant(data: { membership: 'NONE' | 'DENIED'; paid: boolean }) {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG} ${Math.random()}` } });
-    const lead = await prisma.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: true } });
-    const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: data.membership } });
+    const lead = await fixtureClient.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: true } });
+    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: data.membership } });
     const now = new Date();
     const proc = await prisma.orgMembershipProcess.create({
         data: {

@@ -13,13 +13,14 @@ const ONE_A_DAY: ReceiptLimits = {
   uploadBytesPerPersonPerDay: 10 * 1024 * 1024,
   uploadBytesPerDay: 10 * 1024 * 1024,
   ocrCallsPerPersonPerDay: 1,
+  mailWaitingPerSender: 100,
 };
 
 const known = new Set([ALICE.id, BOB.id]);
 const people = { ...inertReimbursees, byId: async (id: number) => (known.has(id) ? { id, name: "Someone", isAdult: true } : null) };
 
 const read = () => uploadRead(textFile(), "text/plain", {});
-/** An upload over the allowance is saved, and lands in ocr_failed with the allowance note. */
+/** An upload over the allowance is saved, and waits in ocr_queued with the allowance note. */
 const readOverAllowance = async () => expect((await read()).validationNotes).toMatch(/allowance is used up/);
 
 async function reset(personId: number, reason = "a batch of conference receipts") {

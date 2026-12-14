@@ -67,21 +67,38 @@ registry copy and keeps it as an `EmailOutbox` row:
   transaction the email commits or rolls back with the decision. `deliverOutbox` sends it after
   commit. `emailListDecision` does both for a caller with no transaction of its own.
   `withdrawOutbox` deletes a row no send has taken yet, for an email a later step replaces.
-- **One key per email.** Each row carries a Resend `Idempotency-Key`, the same on every try.
+- **One key per email.** Each row carries a key, and Resend's `Idempotency-Key` is derived from it and
+  the address: the same on every try to one address. When a person's address is corrected or they
+  are merged into another person, their unsent and stuck emails move to the new address, under a
+  new Resend key.
 - **Handed over by a library.** The receipt and expense libraries keep their own databases, so
   they cannot write in the outbox's transaction. Each owes its email in its own transaction and
   then hands it to the host binding (`OutcomeMail.post`, `ReceiptReplies.post`), which calls
-  `postKeyed` with a key the library fixes per email and recipient. A hand-over that fails is
-  tried again on the library's next run; a repeat under the same key writes nothing new.
+  `postKeyed` with a key the library fixes per email and recipient. A hand-over that fails is a
+  stuck notice on the Problems list until a person retries it; a repeat under the same key writes
+  nothing new.
   A row can carry message headers, such as the `Auto-Submitted` and `Message-ID` of a reply to a
   mailed receipt.
-- **Stuck until a person acts.** A failed send, a send with no answer after 15 minutes, and an
-  email to a role list that is unset are stuck items on the System Status Problems list, with
-  what the email is and why it is stuck. Retry resends the stored copy; Dismiss takes it off. Once
-  the email is over a day old, the provider no longer recognises its key, so the item warns that
-  Retry may deliver a second copy. Retry still sends it.
-- **Nothing resends on its own.** The nightly job marks unanswered sends unconfirmed and sends
-  only rows no after-commit send took.
+- **One automatic retry for a network failure.** A first send that the provider could not be
+  reached for, rate-limited, answered with a 5xx, or left unanswered for 15 minutes waits for
+  one automatic retry, and is not on the Problems list meanwhile. Every cron run ends by sending
+  the retries that are due, first waiting out the one-minute pause of a failure from that run, so
+  an email that failed during a run is retried in the same run. The retry goes under the same key
+  and only within 23 hours 45 minutes of the first send, so the provider still recognises the key
+  and a delivered first try is not sent twice.
+  `autoRetryBy` on the row records that deadline and is cleared when the retry is claimed, so the
+  retry happens once and survives a restart. A permanent refusal (a 4xx, a flagged address, a key
+  reused with a different body) and an email to an unset list get no retry. A corrected address
+  reaches an email that waits for its retry, so the retry goes to the new address.
+- **Then stuck until a person acts.** A send that failed otherwise, a retry that failed too, a
+  retry the window closed on, and an email to a role list that is unset are stuck items on the
+  System Status Problems list, with what the email is and why it is stuck. Retry resends the
+  stored copy; Dismiss takes it off. Once the email is over a day old, the provider no longer
+  recognises its key, so the item warns that Retry may deliver a second copy. Retry still sends
+  it. A person's Retry gets no automatic retry after it.
+- **The nightly job** marks unanswered sends unconfirmed, sends the automatic retries that are
+  due, then sends rows no after-commit send took. It sends the retries due from its own sends
+  before the daily Problems email, so a retry that fails tonight is on tonight's email.
 
 Courtesy emails still go through `sendTemplated`.
 

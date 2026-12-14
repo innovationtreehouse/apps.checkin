@@ -18,8 +18,17 @@ jest.mock('@/lib/quickbooks/health', () => ({
 
 jest.mock('@/lib/receipt/mailboxHealth', () => ({ getReceiptMailboxHealth: async () => [] }));
 
-jest.mock('@/lib/membership/legacyCheckFlagHealth', () => ({
-    legacyCheckFlagCheck: async () => ({ id: 'membership-legacy-check-flag', label: 'Applications on the old household check flag', ok: true, detail: '0.' }),
+jest.mock('@/lib/shopify/accessScopes', () => ({ getShopifyScopeHealth: async () => [] }));
+
+jest.mock('@/lib/membership/agreementFileCheck', () => ({
+    agreementVersionChecks: async () => [
+        { id: 'agreement-versions-membership', label: 'Membership agreement versions', ok: true, detail: 'Version 8 adopted.' },
+        { id: 'agreement-versions-key-volunteer', label: 'Key Volunteer agreement versions', ok: false, detail: 'Version 3 file changed.' },
+    ],
+}));
+
+jest.mock('@/lib/programs/leaderlessCheck', () => ({
+    leaderlessProgramsCheck: async () => ({ id: 'programs-without-leader', label: 'Programs or sessions with no leader', ok: true, detail: '0 programs, 0 sessions' }),
 }));
 
 jest.mock('@/lib/problems', () => ({
@@ -61,12 +70,23 @@ describe('GET /api/system-status/config-health — auth gate', () => {
         expect(Array.isArray(body.checks)).toBe(true);
         expect(body.checks.some((c: { id: string }) => c.id === 'zoho-esign')).toBe(true);
         expect(body.checks.some((c: { id: string }) => c.id === 'quickbooks-connection')).toBe(true);
-        expect(body.checks.some((c: { id: string }) => c.id === 'membership-legacy-check-flag')).toBe(true);
+        expect(body.checks.some((c: { id: string }) => c.id === 'programs-without-leader')).toBe(true);
         // Never leaks secret values — only booleans + labels + detail.
         for (const c of body.checks) {
             expect(typeof c.ok).toBe('boolean');
             expect(Object.keys(c).filter((k) => k !== 'href').sort()).toEqual(['detail', 'id', 'label', 'ok']);
         }
+    });
+
+    it('lists the per-agreement version rows beside the agreement bucket row', async () => {
+        const res = await call({ type: 'session', user: { isSysadmin: false, isBoardMember: true } });
+        const ids = (await res.json()).checks.map((c: { id: string }) => c.id);
+        expect(ids).toEqual(expect.arrayContaining([
+            'agreement-versions-membership',
+            'agreement-versions-key-volunteer',
+            'agreement-pdf-s3',
+        ]));
+        expect(ids).not.toContain('kva-pdf-s3');
     });
 
     it('200 for a sysadmin', async () => {

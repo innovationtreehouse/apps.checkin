@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { runSaleSweep } from '@/lib/programs/saleSweep';
 import { deleteAndReleaseHold } from '@/lib/program/capacity';
 import { reportShopifyFailure } from '@/lib/shopify/client';
@@ -55,7 +56,7 @@ async function mkProgram(name: string, data: Partial<{ startAt: Date; offSaleAt:
 async function cleanup() {
     await prisma.emailOutbox.deleteMany({ where: { templateKey: 'board.unpaidClaims', html: { contains: TAG } } });
     const programs = await prisma.program.findMany({ where: { name: { startsWith: TAG } }, select: { id: true } });
-    await prisma.programParticipant.deleteMany({ where: { programId: { in: programs.map((p) => p.id) } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programs.map((p) => p.id) } } });
     await prisma.program.deleteMany({ where: { name: { startsWith: TAG } } });
     await prisma.person.deleteMany({ where: { email: { contains: 'sale-sweep-test' } } });
     await prisma.household.deleteMany({ where: { name: HH } });
@@ -187,9 +188,9 @@ describe('program sale sweep', () => {
     it('emails the board unpaid claims a week after the sale ended, once per program', async () => {
         const program = await mkProgram('unpaid', { startAt: day('2026-10-01'), saleEndedAt: new Date(NOW.getTime() - 7 * DAY_MS) });
         const recent = await mkProgram('recent', { startAt: day('2026-10-10'), saleEndedAt: new Date(NOW.getTime() - 2 * DAY_MS) });
-        const kid = await prisma.person.create({ data: { name: 'Unpaid Kid', email: 'kid-sale-sweep-test@example.com', household: { create: { name: HH } } } });
-        const paid = await prisma.person.create({ data: { name: 'Paid Kid', email: 'paid-sale-sweep-test@example.com', household: { create: { name: HH } } } });
-        await prisma.programParticipant.createMany({
+        const kid = await fixtureClient.person.create({ data: { name: 'Unpaid Kid', email: 'kid-sale-sweep-test@example.com', household: { create: { name: HH } } } });
+        const paid = await fixtureClient.person.create({ data: { name: 'Paid Kid', email: 'paid-sale-sweep-test@example.com', household: { create: { name: HH } } } });
+        await fixtureClient.programParticipant.createMany({
             data: [
                 { programId: program.id, personId: kid.id, status: 'PENDING' },
                 { programId: program.id, personId: paid.id, status: 'ACTIVE' },
@@ -215,8 +216,8 @@ describe('program sale sweep', () => {
 
         async function mkUnpaidProgram(name: string) {
             const program = await mkProgram(name, { startAt: day('2026-10-01'), saleEndedAt: new Date(NOW.getTime() - 7 * DAY_MS) });
-            const kid = await prisma.person.create({ data: { name: 'Unpaid Kid', email: `${name}-sale-sweep-test@example.com`, household: { create: { name: HH } } } });
-            await prisma.programParticipant.create({ data: { programId: program.id, personId: kid.id, status: 'PENDING' } });
+            const kid = await fixtureClient.person.create({ data: { name: 'Unpaid Kid', email: `${name}-sale-sweep-test@example.com`, household: { create: { name: HH } } } });
+            await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: kid.id, status: 'PENDING' } });
             return program;
         }
         const stampOf = async (id: number) => (await prisma.program.findUniqueOrThrow({ where: { id } })).unpaidClaimsNotifiedAt;
@@ -255,11 +256,11 @@ describe('program sale sweep', () => {
     });
 
     it('does not put a withdrawn held seat back on sale after the sale ended', async () => {
-        const kid = await prisma.person.create({ data: { name: 'Held Kid', email: 'held-sale-sweep-test@example.com', household: { create: { name: HH } } } });
+        const kid = await fixtureClient.person.create({ data: { name: 'Held Kid', email: 'held-sale-sweep-test@example.com', household: { create: { name: HH } } } });
         const ended = await mkProgram('ended', { startAt: day('2020-01-01') });
         const open = await mkProgram('open', { startAt: day('2099-01-01') });
         for (const p of [ended, open]) {
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId: p.id, personId: kid.id, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date() },
             });
         }

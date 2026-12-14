@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { PDFDocument } from "pdf-lib";
-import { Prisma, type AgreementDocument, type AgreementSignatureSource, type PrismaClient } from "@/generated/prisma/client";
+import { Prisma, type AgreementDocument, type AgreementSignatureSource } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
+import type { SealedClient } from "@/lib/lifecycle/sealed";
 import { personActor, systemActor } from "@/lib/auditActor";
 import { config } from "@/lib/config";
 import { AgreementUnavailableError, readAgreementObject } from "@/lib/membership/contract/agreementDocument";
@@ -140,9 +141,8 @@ export async function adoptAgreementVersions(
 ): Promise<AdoptionResult> {
     const { files, adoptedById, production } = input;
 
-    // Serialises against a concurrent run and the Board's KVA version bump.
-    const [settings] = await tx.$queryRaw<{ keyVolunteerAgreementVersion: number }[]>`
-        SELECT "keyVolunteerAgreementVersion" FROM "BoardSettings" WHERE id = 1 FOR UPDATE`;
+    // Serialises against a concurrent run.
+    await tx.$queryRaw`SELECT 1 FROM "BoardSettings" WHERE id = 1 FOR UPDATE`;
 
     const existing = await tx.agreementDocumentVersion.findMany({
         where: { document: { in: files.map((f) => f.document) } },
@@ -153,11 +153,10 @@ export async function adoptAgreementVersions(
     const adopter = await tx.personRole.findFirst({ where: { personId: adoptedById, role: "BOARD" }, select: { personId: true } });
     if (!adopter) throw new AdoptionRefused(`Person ${adoptedById} is not a Board member; name the Board member who adopted the versions.`);
 
-    const kvaCounter = settings?.keyVolunteerAgreementVersion ?? KVA_VERSION_BEFORE;
     const laterKva = await tx.orgMembershipProcess.count({
         where: { kind: "KEY_VOLUNTEER_AGREEMENT", agreementVersion: { gt: KVA_VERSION } },
     });
-    if (kvaCounter > KVA_VERSION || laterKva > 0) {
+    if (laterKva > 0) {
         throw new AdoptionRefused(
             `The Key Volunteer Agreement version has moved past ${KVA_VERSION} on this instance, so its signatures cannot be renumbered. Resolve this by hand.`,
         );
@@ -191,24 +190,6 @@ export async function adoptAgreementVersions(
                     sha256: file.sha256,
                     minimumVersion: file.version,
                 },
-            },
-        });
-    }
-
-    if (kvaCounter < KVA_VERSION) {
-        await tx.boardSettings.upsert({
-            where: { id: 1 },
-            create: { id: 1, keyVolunteerAgreementVersion: KVA_VERSION },
-            update: { keyVolunteerAgreementVersion: KVA_VERSION },
-        });
-        await tx.auditLog.create({
-            data: {
-                ...BACKFILL_ACTOR,
-                action: "EDIT",
-                tableName: "BoardSettings",
-                affectedEntityId: 1,
-                oldData: { keyVolunteerAgreementVersion: kvaCounter },
-                newData: { keyVolunteerAgreementVersion: KVA_VERSION },
             },
         });
     }
@@ -306,7 +287,7 @@ function readFirstVersion(file: FirstVersion): Promise<Buffer> {
 
 /** Reads and fingerprints both files, then adopts them in one transaction. */
 export async function runAgreementVersionAdoption(
-    db: PrismaClient,
+    db: SealedClient,
     adoptedById: number,
     deps: Partial<AdoptionDeps> = {},
 ): Promise<AdoptionResult> {
