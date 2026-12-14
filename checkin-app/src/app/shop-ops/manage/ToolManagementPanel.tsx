@@ -10,6 +10,7 @@ import { ScrollableTabsList } from '@/components/ui/ScrollableTabsList';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 import { personQueryMatcher } from "@/lib/searchId";
+import { isSafetyGuideUrl } from "@/lib/safetyGuide";
 
 type Tool = {
   id: number;
@@ -180,8 +181,10 @@ function ToolsTab({ tools, members, isAdmin, isCertifier }: {
               <Group gap="md" p="md" wrap="wrap" style={{ cursor: 'pointer' }} onClick={() => toggle(tool.id)}>
                 <Text fw={600} c={isOpen ? 'cyan' : undefined} style={{ flex: '1 1 160px', minWidth: 120 }}>{tool.name}</Text>
                 <Text size="sm" c="dimmed" style={{ whiteSpace: 'nowrap' }}>{tool._count?.toolStatuses ?? '?'} certified</Text>
-                {tool.safetyGuide ? (
+                {isSafetyGuideUrl(tool.safetyGuide) ? (
                   <Anchor href={tool.safetyGuide} target="_blank" rel="noopener noreferrer" size="sm" onClick={(e) => e.stopPropagation()}>Safety Guide ↗</Anchor>
+                ) : tool.safetyGuide ? (
+                  <Text size="sm" c="orange">{tool.safetyGuide} (not a valid link; edit the guide)</Text>
                 ) : (
                   <Text size="sm" c="dimmed">No guide</Text>
                 )}
