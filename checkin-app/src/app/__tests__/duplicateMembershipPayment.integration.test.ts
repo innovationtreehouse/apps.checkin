@@ -9,7 +9,7 @@
 
 import { activateByProcessId, certifyPaymentPlan } from '@/lib/membership/payment';
 import { grantMembership } from '@/lib/membership/grant';
-import { DUPLICATE_MEMBERSHIP_WORDING, raiseMembershipPaymentOutcome } from '@/lib/finance/reconcile/membership';
+import { DUPLICATE_MEMBERSHIP_EVIDENCE, DUPLICATE_MEMBERSHIP_WORDING, raiseMembershipPaymentOutcome } from '@/lib/finance/reconcile/membership';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
@@ -82,7 +82,7 @@ describe('a second payment for a settled membership year', () => {
 
         expect(outcome).toBe('nothing_due');
         expect(exceptions).toEqual([
-            expect.objectContaining({ kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', processId, evidence: DUPLICATE_MEMBERSHIP_WORDING.store }),
+            expect.objectContaining({ kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', processId, evidence: DUPLICATE_MEMBERSHIP_EVIDENCE.store, reason: DUPLICATE_MEMBERSHIP_WORDING.store }),
         ]);
     });
 
@@ -93,7 +93,7 @@ describe('a second payment for a settled membership year', () => {
         const { exceptions } = await payAgain(processId);
 
         expect(exceptions).toEqual([
-            expect.objectContaining({ kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', processId, evidence: 'the household paid after its payment plan was approved: a refund may be needed' }),
+            expect.objectContaining({ kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', processId, evidence: 'the household paid after the Board certified a plan: a refund may be needed', reason: 'the household paid after its payment plan was approved: a refund may be needed' }),
         ]);
     });
 
@@ -104,7 +104,7 @@ describe('a second payment for a settled membership year', () => {
         const { exceptions } = await payAgain(processId);
 
         expect(exceptions).toEqual([
-            expect.objectContaining({ kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', processId, evidence: DUPLICATE_MEMBERSHIP_WORDING.granted }),
+            expect.objectContaining({ kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', processId, evidence: DUPLICATE_MEMBERSHIP_EVIDENCE.granted, reason: DUPLICATE_MEMBERSHIP_WORDING.granted }),
         ]);
     });
 
