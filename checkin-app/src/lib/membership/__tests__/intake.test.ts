@@ -26,7 +26,8 @@ const txQueryRaw = jest.fn();
 // so the assertions in this file stay pointed at one place.
 const mockPerson = { findUnique: jest.fn(), update: jest.fn(), create: jest.fn(), findMany: jest.fn().mockResolvedValue([]) };
 const mockHousehold = { update: jest.fn() };
-const tx = { $queryRaw: txQueryRaw, person: mockPerson, household: mockHousehold, orgMembershipProcess: txMembershipProcess, auditLog: txAuditLog };
+const txEmergencyContact = { findMany: jest.fn().mockResolvedValue([]), update: jest.fn(), count: jest.fn().mockResolvedValue(0) };
+const tx = { $queryRaw: txQueryRaw, person: mockPerson, household: mockHousehold, orgMembershipProcess: txMembershipProcess, auditLog: txAuditLog, emergencyContact: txEmergencyContact };
 /** The id txQueryRaw hands back for mintPersonId. */
 const MINTED_ID = 2503;
 
@@ -56,9 +57,10 @@ jest.mock('@/lib/prisma', () => ({
 
 jest.mock('@/lib/membership/external', () => ({ getExternalStatus: jest.fn(), advanceExternalIfComplete: jest.fn() }));
 jest.mock('@/lib/membership/checkStarted', () => ({ getOwnBackgroundCheck: jest.fn() }));
+// The real conflict check runs, against the tx mock's people and contacts.
 jest.mock('@/lib/emergencyContacts/service', () => ({
     upsertPrimaryContact: jest.fn(),
-    reconcileHouseholdConflicts: jest.fn(),
+    reconcileAndWarn: jest.fn(jest.requireActual<typeof import('@/lib/emergencyContacts/service')>('@/lib/emergencyContacts/service').reconcileAndWarn),
 }));
 jest.mock('@/lib/household/leads', () => {
     const actual = jest.requireActual('@/lib/household/leads');
@@ -86,7 +88,7 @@ const prisma = require('@/lib/prisma').default;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { getExternalStatus } = require('@/lib/membership/external');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { upsertPrimaryContact, reconcileHouseholdConflicts } = require('@/lib/emergencyContacts/service');
+const { upsertPrimaryContact, reconcileAndWarn } = require('@/lib/emergencyContacts/service');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { addHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, MAX_HOUSEHOLD_LEADS } = require('@/lib/household/leads');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -762,7 +764,47 @@ describe('saveIntake', () => {
             phone: '555-555-2000',
             email: undefined,
         });
-        expect(reconcileHouseholdConflicts).toHaveBeenCalledWith(tx, 7);
+        expect(reconcileAndWarn).toHaveBeenCalledWith(tx, 7);
+    });
+
+    describe('a new child who matches an emergency contact', () => {
+        const contact = { id: 31, householdId: 7, name: 'Aunt May', phone: '555-555-2000', email: 'may@example.com', relationship: null, priority: 0, conflictParticipantId: null, conflictedAt: null };
+        // The household's people as read after the save, the new child among them.
+        const withChild = (child: { name: string; email?: string }) =>
+            mockPerson.findMany.mockResolvedValue([{ id: 1, name: 'Lead', email: null, phone: null }, { id: MINTED_ID, name: child.name, email: child.email ?? null, phone: null }]);
+        afterEach(() => mockPerson.findMany.mockResolvedValue([]));
+
+        it.each([
+            ['name', { name: 'Aunt May' }],
+            ['email', { name: 'Junior', email: 'MAY@example.com' }],
+        ])('flags the contact and warns when the child shares its %s', async (_key, child: { name: string; email?: string }) => {
+            txEmergencyContact.findMany.mockResolvedValueOnce([contact]);
+            withChild(child);
+
+            const { warning } = await saveIntake(1, { children: [child] });
+
+            expect(txEmergencyContact.update).toHaveBeenCalledWith({
+                where: { id: 31 },
+                data: { conflictParticipantId: MINTED_ID, conflictedAt: expect.any(Date) },
+            });
+            expect(warning).toMatchObject({
+                code: 'EMERGENCY_CONTACT_CONFLICT',
+                householdId: 7,
+                conflictedContactIds: [31],
+                hasValidContact: false,
+                message: expect.stringContaining('no valid emergency contact'),
+            });
+        });
+
+        it('returns no warning when the child matches no contact', async () => {
+            txEmergencyContact.findMany.mockResolvedValueOnce([contact]);
+            withChild({ name: 'Junior' });
+
+            const { warning } = await saveIntake(1, { children: [{ name: 'Junior' }] });
+
+            expect(txEmergencyContact.update).not.toHaveBeenCalled();
+            expect(warning).toBeNull();
+        });
     });
 
     it('no address keys and no emergency-contact keys → neither household.update nor upsertPrimaryContact is called', async () => {
@@ -988,7 +1030,7 @@ describe('saveIntake', () => {
 
             const result = await saveIntake(1, { primaryParent: { name: 'Pat' } });
 
-            expect(result).toEqual({ state: null, rejections: [] });
+            expect(result).toEqual({ state: null, rejections: [], warning: null });
             expect(prisma.person.update).toHaveBeenCalled();
             expect(logBackendError).toHaveBeenCalledWith(dbDown, 'saveIntake state read', { userId: 1 });
         });
