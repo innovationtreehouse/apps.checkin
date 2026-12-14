@@ -35,6 +35,7 @@ export const AUTO_RETRY_PAUSE_MS = 60 * 1000;
 const NO_ANSWER = "No answer from the mail provider within 15 minutes; it may or may not have been delivered";
 const IN_FLIGHT = "The mail provider was still processing an earlier try";
 const DECIDE = "Over a day old: Retry may deliver a second copy, so decide whether it should still go";
+const NO_ADDRESS = "The person this email is for no longer has an email address";
 
 /** The Problems list's name for each outbox email. */
 const LABELS: Partial<Record<TemplateKey, string>> = {
@@ -205,7 +206,7 @@ async function record(id: number, row: Row, claim: Date, delivery: Delivery, arm
             // A late answer still records the truth, whatever the row was marked meanwhile.
             await prisma.emailOutbox.update({
                 where: { id },
-                data: { status: "SENT", sentAt: new Date(), providerMessageId: delivery.messageId, claimedAt: null, failureReason: null, autoRetryBy: null },
+                data: { status: "SENT", recipient: row.recipient, sentAt: new Date(), providerMessageId: delivery.messageId, claimedAt: null, failureReason: null, autoRetryBy: null },
             });
             return;
         case "in_flight":
@@ -490,7 +491,8 @@ export async function retryOutboxEmail({ id, step }: { id: string; step: string 
     const row = await prisma.emailOutbox.findFirst({ where: { AND: [{ id: outboxId }, stuckWhere(now)] }, select: { recipient: true, list: true } });
     if (!row) throw new ServiceError(404, "No such email on the Problems list");
     if (!row.recipient) {
-        const to = row.list && isEmailList(row.list) ? await listAddress(row.list) : null;
+        if (!row.list) throw new ServiceError(409, NO_ADDRESS);
+        const to = isEmailList(row.list) ? await listAddress(row.list) : null;
         if (!to) throw new ServiceError(409, "The list this email is for is still not set");
         await prisma.emailOutbox.update({ where: { id: outboxId }, data: { recipient: to } });
     }
@@ -500,24 +502,23 @@ export async function retryOutboxEmail({ id, step }: { id: string; step: string 
 }
 
 /**
- * Points the unsent and stuck emails to a person's `prior` address at their `next` one, in the
- * transaction that corrects the address, so Retry and the sweep send to the corrected address.
- * A send still in flight keeps the address it went out with. Nothing changes when either is empty
- * or the two are the same address.
+ * Points a person's unsent, stuck and in-flight emails at their `prior` address to their `next` one,
+ * in the transaction that changes the address, so every later try sends to the address they have now.
+ * A send in flight goes out to the address it read; if it fails, its retry sends to `next`. When
+ * `next` is empty those emails are stuck with nothing to send to. Nothing changes when `prior` is
+ * empty or the two are the same address.
  */
-export async function readdressUnsentEmails(db: DbClient, prior: string | null | undefined, next: string | null | undefined, now = new Date()): Promise<void> {
+export async function readdressUnsentEmails(db: DbClient, prior: string | null | undefined, next: string | null | undefined): Promise<void> {
     const from = normalizeEmail(prior ?? "");
     const to = normalizeEmail(next ?? "");
-    if (!from || !to || from === to) return;
-    await db.emailOutbox.updateMany({
-        where: {
-            AND: [
-                { recipient: { equals: from, mode: "insensitive" }, list: null },
-                { OR: [stuckWhere(now), awaitingRetry(now), { status: "PENDING", claimedAt: null }] },
-            ],
-        },
-        data: { recipient: to },
-    });
+    if (!from || from === to) return;
+    const where: Prisma.EmailOutboxWhereInput = { recipient: { equals: from, mode: "insensitive" }, list: null, status: { in: ["PENDING", "FAILED", "UNCONFIRMED"] } };
+    if (to) {
+        await db.emailOutbox.updateMany({ where, data: { recipient: to } });
+        return;
+    }
+    await db.emailOutbox.updateMany({ where: { ...where, firstFailedAt: null }, data: { firstFailedAt: new Date() } });
+    await db.emailOutbox.updateMany({ where, data: { recipient: "", status: "FAILED", claimedAt: null, autoRetryBy: null, failureReason: NO_ADDRESS } });
 }
 
 /** Marks one stuck email dismissed, in the transaction that records the dismissal. */
