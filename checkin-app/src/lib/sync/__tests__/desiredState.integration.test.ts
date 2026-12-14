@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import prisma from "@/lib/prisma";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { computeDesiredState, type DesiredTarget } from "../desiredState";
 
 const TAG = `ds${Date.now()}`;
@@ -8,18 +9,21 @@ const ADULT = new Date(Date.UTC(1985, 0, 1));
 const TEEN = new Date(Date.UTC(2011, 0, 1)); // 15
 const KID = new Date(Date.UTC(2018, 0, 1)); // 8
 const addr = (n: string) => `${n}-${TAG}@lists.example.org`;
+const ENDED = new Date(Date.UTC(2026, 10, 30));
+const SUMMER = { startAt: new Date(Date.UTC(2026, 5, 1)), endAt: ENDED };
 
 describe("computeDesiredState", () => {
     const id: Record<string, number> = {};
     const households: number[] = [];
     let programIds: number[] = [];
+    let fallId = 0;
     let saved: { membersGoogleGroupEmail: string | null; newsletterGoogleGroupEmail: string | null; orgMembershipYearBoundary: Date | null } | null;
 
     async function household(name: string, o: { status?: "ACTIVE" | "NONE"; settled?: boolean; archived?: boolean } = {}) {
         const hh = await prisma.household.create({ data: { name: `${TAG} ${name}`, archivedAt: o.archived ? NOW : null } });
         households.push(hh.id);
         if (o.status) {
-            const ms = await prisma.orgMembership.create({ data: { householdId: hh.id, status: o.status } });
+            const ms = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: o.status } });
             if (o.settled) await prisma.orgMembershipProcess.create({ data: { orgMembershipId: ms.id, kind: "RENEWAL", status: "ACTIVE", appliesToYear: 2026 } });
         }
         return hh.id;
@@ -34,6 +38,7 @@ describe("computeDesiredState", () => {
         id[key] = p.id;
     }
     const find = (all: DesiredTarget[], kind: string, ref: string) => all.find((t) => t.targetKind === kind && t.targetRef === ref);
+    const group = async (kind: string, ref: string) => find(await computeDesiredState(prisma, NOW), kind, ref);
     const has = (t: DesiredTarget | undefined, key: string) => !!t?.members.some((m) => m.personId === id[key]);
 
     beforeAll(async () => {
@@ -63,30 +68,68 @@ describe("computeDesiredState", () => {
         await person("staff", former);
         await person("core", former);
         await person("leader", former);
+        await person("admin", former);
+        const carry = await household("carry");
+        await person("carryLead", carry, { lead: true });
+        await person("carriedTeen", carry, { dob: TEEN });
+        await person("pendTeen", carry, { dob: TEEN });
+        const fresh = await household("fresh");
+        await person("freshLead", fresh, { lead: true });
+        await person("newTeen", fresh, { dob: TEEN });
+        await person("sumTeen", fresh, { dob: TEEN });
+        await person("doneTeen", fresh, { dob: TEEN });
+        const shared = await household("shared");
+        await person("shLead", shared, { lead: true });
+        await person("shKid", shared, { dob: KID });
 
         const mk = (name: string, extra: object) => prisma.program.create({
             data: { name: `${TAG} ${name}`, startAt: NOW, endAt: NOW, appliesToYear: 2026, phase: "RUNNING", ...extra },
         });
+        const prev = await mk("prev", {
+            ...SUMMER,
+            participants: { create: [{ personId: id.carriedTeen, status: "ACTIVE" }, { personId: id.pendTeen, status: "ACTIVE" }] },
+        });
         const all = await mk("all", {
+            previousRunId: prev.id,
             participantsGoogleGroupEmail: addr("part"), parentsGoogleGroupEmail: addr("par"),
             mentorsGoogleGroupEmail: addr("men"), externalGoogleGroupEmail: addr("ext"), leadMentorId: id.leader,
             volunteers: { create: [{ personId: id.core, isCore: true }, { personId: id.staff, isCore: false }] },
+            administrators: { create: [{ personId: id.admin }] },
             participants: { create: [
                 { personId: id.curTeen, status: "ACTIVE" }, { personId: id.youngKid, status: "ACTIVE" },
                 { personId: id.curKid, status: "PENDING" }, { personId: id.formerLead, status: "WITHDRAWN" },
+                { personId: id.carriedTeen, status: "RESERVED" }, { personId: id.pendTeen, status: "PENDING" },
+                { personId: id.newTeen, status: "RESERVED" },
             ] },
         });
+        const summer = await mk("summer", {
+            ...SUMMER, ongoing: true, leadMentorId: id.leader,
+            participantsGoogleGroupEmail: addr("summer"), mentorsGoogleGroupEmail: addr("summerMen"),
+            participants: { create: [{ personId: id.sumTeen, status: "ACTIVE" }] },
+        });
+        fallId = (await mk("fall", {
+            previousRunId: summer.id, startAt: new Date(Date.UTC(2027, 0, 10)), endAt: new Date(Date.UTC(2027, 4, 1)),
+            participants: { create: [{ personId: id.sumTeen, status: "RESERVED" }] },
+        })).id;
+        const done = await mk("done", {
+            ...SUMMER, leadMentorId: id.leader, participantsGoogleGroupEmail: addr("done"),
+            participants: { create: [{ personId: id.doneTeen, status: "ACTIVE" }] },
+        });
+        const shareA = await mk("shareA", { participantsGoogleGroupEmail: addr("shared"), participants: { create: [{ personId: id.shLead, status: "ACTIVE" }] } });
+        const shareB = await mk("shareB", { parentsGoogleGroupEmail: addr("shared"), participants: { create: [{ personId: id.shKid, status: "ACTIVE" }] } });
         const none = await mk("none", { participants: { create: [{ personId: id.curLead, status: "ACTIVE" }] } });
-        programIds = [all.id, none.id];
+        programIds = [all.id, none.id, fallId, summer.id, prev.id, done.id, shareA.id, shareB.id];
         await prisma.programExternalContact.create({ data: { programId: all.id, email: `outside-${TAG}@elsewhere.example.org` } });
         await prisma.programExternalContact.create({ data: { programId: all.id, email: `removed-${TAG}@elsewhere.example.org`, removedAt: NOW } });
     });
 
     afterAll(async () => {
+        await prisma.listSyncState.deleteMany({ where: { personId: { in: Object.values(id) } } });
         await prisma.programExternalContact.deleteMany({ where: { programId: { in: programIds } } });
+        await prisma.programAdministrator.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.programVolunteer.deleteMany({ where: { programId: { in: programIds } } });
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
-        await prisma.program.deleteMany({ where: { id: { in: programIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
+        for (const programId of programIds) await prisma.program.delete({ where: { id: programId } });
         await prisma.person.deleteMany({ where: { id: { in: Object.values(id) } } });
         await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: households } } } });
         await prisma.orgMembership.deleteMany({ where: { householdId: { in: households } } });
@@ -106,7 +149,7 @@ describe("computeDesiredState", () => {
         for (const k of ["curKid", "youngKid", "curNoEmail", "archLead"]) expect(has(t, k)).toBe(false);
     });
 
-    it("program lists: participants 13+, leads of an 8-year-old, leader plus core, external contacts", async () => {
+    it("program lists: participants 13+, leads of an 8-year-old, leader, core and administrators, external contacts", async () => {
         const all = await computeDesiredState(prisma, NOW);
         const part = find(all, "PROGRAM_PARTICIPANTS", addr("part"));
         expect(has(part, "curTeen")).toBe(true);
@@ -116,7 +159,7 @@ describe("computeDesiredState", () => {
         expect(has(parents, "curLead")).toBe(true);
         expect(has(parents, "formerLead")).toBe(false);
         const mentors = find(all, "PROGRAM_MENTORS", addr("men"));
-        expect(["leader", "core"].map((k) => has(mentors, k))).toEqual([true, true]);
+        expect(["leader", "core", "admin"].map((k) => has(mentors, k))).toEqual([true, true, true]);
         expect(has(mentors, "staff")).toBe(false);
         expect(find(all, "PROGRAM_EXTERNAL", addr("ext"))?.members.map((m) => [m.personId, m.email])).toEqual([[null, `outside-${TAG}@elsewhere.example.org`]]);
     });
@@ -131,10 +174,34 @@ describe("computeDesiredState", () => {
 
     it("a list with no address is no target", async () => {
         const all = await computeDesiredState(prisma, NOW);
-        expect(all.filter((t) => t.targetRef.includes(TAG)).map((t) => t.targetKind).sort()).toEqual(
-            ["MEMBERS", "NEWSLETTER", "PROGRAM_EXTERNAL", "PROGRAM_MENTORS", "PROGRAM_PARENTS", "PROGRAM_PARTICIPANTS"],
-        );
+        expect(all.filter((t) => t.targetRef.includes(TAG)).map((t) => `${t.targetKind} ${t.targetRef}`).sort()).toEqual([
+            "MEMBERS members", "NEWSLETTER news", "PROGRAM_EXTERNAL ext", "PROGRAM_MENTORS men", "PROGRAM_MENTORS summerMen",
+            "PROGRAM_PARENTS par", "PROGRAM_PARENTS shared", "PROGRAM_PARTICIPANTS done", "PROGRAM_PARTICIPANTS part",
+            "PROGRAM_PARTICIPANTS shared", "PROGRAM_PARTICIPANTS summer",
+        ].map((x) => x.replace(/ (\S+)$/, (_, n: string) => ` ${addr(n)}`)).sort());
         await prisma.boardSettings.update({ where: { id: 1 }, data: { newsletterGoogleGroupEmail: null } });
         expect(find(await computeDesiredState(prisma, NOW), "NEWSLETTER", addr("news"))).toBeUndefined();
+    });
+
+    it("RESERVED or PENDING counts only when carried over from the previous run, and keeps the lead on the parents list", async () => {
+        const all = await computeDesiredState(prisma, NOW);
+        const part = find(all, "PROGRAM_PARTICIPANTS", addr("part"));
+        const parents = find(all, "PROGRAM_PARENTS", addr("par"));
+        expect(["carriedTeen", "pendTeen", "newTeen"].map((k) => has(part, k))).toEqual([true, true, false]);
+        expect(["carryLead", "freshLead"].map((k) => has(parents, k))).toEqual([true, false]);
+    });
+
+    it("an ended ongoing run keeps its people and staff until its next run starts with carry-over done", async () => {
+        expect(has(await group("PROGRAM_PARTICIPANTS", addr("summer")), "sumTeen")).toBe(true);
+        expect(has(await group("PROGRAM_MENTORS", addr("summerMen")), "leader")).toBe(true);
+        await prisma.program.update({ where: { id: fallId }, data: { startAt: ENDED } });
+        expect(has(await group("PROGRAM_PARTICIPANTS", addr("summer")), "sumTeen")).toBe(false);
+        expect(has(await group("PROGRAM_MENTORS", addr("summerMen")), "leader")).toBe(false);
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: fallId } });
+        expect(has(await group("PROGRAM_PARTICIPANTS", addr("summer")), "sumTeen")).toBe(true);
+    });
+
+    it("an ended run not marked ongoing contributes no one", async () => {
+        expect((await group("PROGRAM_PARTICIPANTS", addr("done")))?.members).toEqual([]);
     });
 });

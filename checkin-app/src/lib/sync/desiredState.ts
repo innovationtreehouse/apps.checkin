@@ -4,6 +4,7 @@ import { canonicalizeEmail } from "@/lib/emailNormalize";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import { coveredThrough, membershipYearCycle } from "@/lib/membership/renewal";
+import { orgToday } from "@/lib/appSettings";
 import { calculateAge } from "@/lib/time";
 
 export type DesiredMember = { personId: number | null; email: string; reasons: string[] };
@@ -85,6 +86,7 @@ export async function computeDesiredState(db: DbClient, now: Date): Promise<Desi
         for (const p of people) putPerson("NEWSLETTER", settings?.newsletterGoogleGroupEmail, p.id, "newsletter");
     }
 
+    const runDay = await orgToday(now, db);
     const programs = await db.program.findMany({
         where: {
             OR: [
@@ -95,18 +97,25 @@ export async function computeDesiredState(db: DbClient, now: Date): Promise<Desi
             ],
         },
         select: {
-            id: true, phase: true, leadMentorId: true,
+            id: true, endAt: true, ongoing: true, leadMentorId: true,
             participantsGoogleGroupEmail: true, parentsGoogleGroupEmail: true, mentorsGoogleGroupEmail: true, externalGoogleGroupEmail: true,
             volunteers: { where: { isCore: true }, select: { personId: true } },
-            participants: { where: { status: "ACTIVE" }, select: { personId: true } },
+            administrators: { select: { personId: true } },
+            participants: { where: { status: { not: "WITHDRAWN" } }, select: { personId: true, status: true } },
+            previousRun: { select: { participants: { select: { personId: true } } } },
+            nextRun: { select: { startAt: true, participants: { select: { personId: true } } } },
             externalContacts: { where: { removedAt: null }, select: { email: true } },
         },
     });
     for (const g of programs) {
-        // Current = not FINISHED; a finished program's lists are desired empty.
-        const live = g.phase !== "FINISHED";
-        const enrolled = live ? g.participants.map((x) => x.personId) : [];
         const scope = `program:${g.id}`;
+        // Design §2.6: a run counts through endAt; an ongoing run until its next run starts with carry-over done.
+        const roster = new Set(g.participants.map((x) => x.personId));
+        const handedOver = !!g.nextRun && g.nextRun.startAt <= runDay && g.nextRun.participants.some((x) => roster.has(x.personId));
+        const live = runDay <= g.endAt || (g.ongoing && !handedOver);
+        // §2.3: ACTIVE counts; RESERVED or PENDING counts only when carried over from the previous run.
+        const carried = new Set(g.previousRun?.participants.map((x) => x.personId));
+        const enrolled = live ? g.participants.filter((x) => x.status === "ACTIVE" || carried.has(x.personId)).map((x) => x.personId) : [];
         put("PROGRAM_PARTICIPANTS", g.participantsGoogleGroupEmail, null, null, "");
         put("PROGRAM_PARENTS", g.parentsGoogleGroupEmail, null, null, "");
         put("PROGRAM_MENTORS", g.mentorsGoogleGroupEmail, null, null, "");
@@ -118,6 +127,7 @@ export async function computeDesiredState(db: DbClient, now: Date): Promise<Desi
         if (live) {
             putPerson("PROGRAM_MENTORS", g.mentorsGoogleGroupEmail, g.leadMentorId, `${scope}:leader`);
             for (const v of g.volunteers) putPerson("PROGRAM_MENTORS", g.mentorsGoogleGroupEmail, v.personId, `${scope}:core`);
+            for (const a of g.administrators) putPerson("PROGRAM_MENTORS", g.mentorsGoogleGroupEmail, a.personId, `${scope}:administrator`);
         }
         put("PROGRAM_EXTERNAL", g.externalGoogleGroupEmail, null, null, "");
         for (const c of g.externalContacts) put("PROGRAM_EXTERNAL", g.externalGoogleGroupEmail, null, c.email, `${scope}:external`);
