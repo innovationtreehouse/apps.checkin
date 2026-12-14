@@ -35,21 +35,30 @@ beforeEach(() => {
 });
 
 const BARE_ADDRESS_FIELDS = ['boardEmailAddress', 'sysadminEmailAddress', 'bgReviewerEmailAddress', 'financeContactEmail'];
+/** The bounced mark a save of each list address clears; the finance contact address is no list. */
+const BOUNCED: Record<string, string> = {
+    financeAlertEmailAddress: 'financeAlertEmailBouncedAt',
+    boardEmailAddress: 'boardEmailBouncedAt',
+    sysadminEmailAddress: 'sysadminEmailBouncedAt',
+    bgReviewerEmailAddress: 'bgReviewerEmailBouncedAt',
+};
+const cleared = (field: string) => (BOUNCED[field] ? { [BOUNCED[field]]: null } : {});
 
 describe('PUT /api/settings/email — group and contact addresses', () => {
     it.each(BARE_ADDRESS_FIELDS)('saves a valid %s and records the edit', async (field) => {
         const res = await put({ [field]: ' list@example.org ' });
         expect(res.status).toBe(200);
-        expect(upsert.mock.calls[0][0].update).toEqual({ [field]: 'list@example.org' });
+        const written = { [field]: 'list@example.org', ...cleared(field) };
+        expect(upsert.mock.calls[0][0].update).toEqual(written);
         expect(audit).toHaveBeenCalledWith({
-            data: expect.objectContaining({ actorId: 9, action: 'EDIT', tableName: 'BoardSettings', newData: { [field]: 'list@example.org' } }),
+            data: expect.objectContaining({ actorId: 9, action: 'EDIT', tableName: 'BoardSettings', newData: written }),
         });
     });
 
     it('saves the finance alert address to its own column alone', async () => {
         const res = await put({ financeAlertEmailAddress: ' finance@example.org ' });
         expect(res.status).toBe(200);
-        const written = { financeAlertEmailAddress: 'finance@example.org' };
+        const written = { financeAlertEmailAddress: 'finance@example.org', financeAlertEmailBouncedAt: null };
         expect(upsert.mock.calls[0][0].update).toEqual(written);
         expect(upsert.mock.calls[0][0].create).toEqual({ id: 1, ...written });
         expect(audit).toHaveBeenCalledWith({ data: expect.objectContaining({ newData: written }) });
@@ -77,11 +86,21 @@ describe('PUT /api/settings/email — group and contact addresses', () => {
 
     it.each(BARE_ADDRESS_FIELDS)('clears a blank %s to null', async (field) => {
         await put({ [field]: '' });
-        expect(upsert.mock.calls[0][0].update).toEqual({ [field]: null });
+        expect(upsert.mock.calls[0][0].update).toEqual({ [field]: null, ...cleared(field) });
     });
 
     it('clears a blank finance alert address in its own column alone', async () => {
         await put({ financeAlertEmailAddress: '' });
-        expect(upsert.mock.calls[0][0].update).toEqual({ financeAlertEmailAddress: null });
+        expect(upsert.mock.calls[0][0].update).toEqual({ financeAlertEmailAddress: null, financeAlertEmailBouncedAt: null });
+    });
+
+    it('clears only the bounced mark of the list whose address is saved again, unchanged', async () => {
+        await put({ boardEmailAddress: 'board@example.org' });
+        expect(upsert.mock.calls[0][0].update).toEqual({ boardEmailAddress: 'board@example.org', boardEmailBouncedAt: null });
+    });
+
+    it('leaves every bounced mark alone when no list address is saved', async () => {
+        await put({ emailReplyToAddress: 'info@example.org' });
+        expect(upsert.mock.calls[0][0].update).toEqual({ emailReplyToAddress: 'info@example.org' });
     });
 });

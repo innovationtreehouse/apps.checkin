@@ -51,10 +51,11 @@ Board edits the sentence around it.
 An email meant for a role goes through `emailList` (`checkin-app/src/lib/emailRecipients.ts`)
 as one send to that role's list address on Settings → Email: finance, the Board, the
 sysadmins or the background-check reviewers. A list address is a group address, so no
-personal opt-out applies. When the address is unset, nothing is sent and the gap is logged;
-Settings → Email and System Status show it too. An outbox email to an unset list is instead a
-stuck item, whose Retry reads the address again. Which list a key goes to is set by its
-sender's code, not by the template.
+personal opt-out applies. When the address is unset, or the mail provider reported it as a
+bounce, nothing is sent and the gap is logged; Settings → Email and System Status show it too.
+An outbox email to an unset or bounced list is instead a stuck item, whose Retry reads the
+address again. A bounce marks the list until its address is saved again on Settings → Email,
+new or the same. Which list a key goes to is set by its sender's code, not by the template.
 
 ## Decision and money emails go through the outbox
 

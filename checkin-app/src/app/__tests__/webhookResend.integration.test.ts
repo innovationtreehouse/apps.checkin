@@ -10,6 +10,7 @@
  *   - a bounce flags only the exact address when another shares its canonical form
  *   - a bounce for an address with no matching Person no-ops cleanly (200)
  *   - email.delivery_delayed logs only — never sets the flag
+ *   - email.bounced for a role list's address marks that list bounced; a complaint does not
  *   - rate limiting precedes signature verification (mirrors webhookShopify's ordering test)
  */
 import { Webhook } from 'svix';
@@ -157,6 +158,29 @@ describe('POST /api/webhooks/resend', () => {
 
         const person = await prisma.person.findUnique({ where: { id: personId } });
         expect(person?.emailUndeliverableAt).toBeNull();
+    });
+
+    it('marks a role list bounced when its address bounces, whatever its case, and leaves the other lists', async () => {
+        const LIST = { boardEmailAddress: true, boardEmailBouncedAt: true, financeAlertEmailAddress: true, financeAlertEmailBouncedAt: true } as const;
+        const prior = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: LIST });
+        const listAddress = `board-${TAG}@example.com`;
+        const reset = { boardEmailAddress: listAddress, boardEmailBouncedAt: null, financeAlertEmailAddress: `finance-${TAG}@example.com`, financeAlertEmailBouncedAt: null };
+        await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...reset }, update: reset });
+        try {
+            await POST(webhookReq(resendEvent('email.complained', listAddress)));
+            expect((await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 }, select: LIST })).boardEmailBouncedAt).toBeNull();
+
+            const res = await POST(webhookReq(resendEvent('email.bounced', listAddress.toUpperCase())));
+            expect(res.status).toBe(200);
+            const after = await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 }, select: LIST });
+            expect(after.boardEmailBouncedAt).not.toBeNull();
+            expect(after.financeAlertEmailBouncedAt).toBeNull();
+        } finally {
+            await prisma.boardSettings.update({
+                where: { id: 1 },
+                data: prior ?? { boardEmailAddress: null, boardEmailBouncedAt: null, financeAlertEmailAddress: null, financeAlertEmailBouncedAt: null },
+            });
+        }
     });
 
     it('acknowledges (200) an unrecognized event type without acting', async () => {

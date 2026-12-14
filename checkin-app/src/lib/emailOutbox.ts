@@ -5,7 +5,7 @@ import type { DbClient, TxClient } from "@/lib/db-client";
 import { deliverEmail, type Delivery } from "@/lib/emailTransport";
 import { renderTemplated } from "@/lib/email-templates/send";
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
-import { householdLeadAddresses, isEmailList, listAddress, listLabel, type EmailList } from "@/lib/emailRecipients";
+import { householdLeadAddresses, isEmailList, listLabel, listTarget, type EmailList } from "@/lib/emailRecipients";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
@@ -164,16 +164,16 @@ async function writeRow<K extends TemplateKey>(
 }
 
 /**
- * Writes the email `key` to a role list through `db`. While the list is unset the row is written
- * failed, so it is a stuck item; its Retry reads the address again.
+ * Writes the email `key` to a role list through `db`. While the list is unset or bounced the row
+ * is written failed, so it is a stuck item; its Retry reads the address again.
  */
 export async function enqueueToList<K extends TemplateKey>(db: DbClient, list: EmailList, key: K, ctx: TemplateCtx<K>): Promise<number> {
-    const to = await listAddress(list, db);
+    const target = await listTarget(list, db);
     const about = `${label(key)} to the ${listLabel(list)}`;
-    if (to) return writeRow(db, key, ctx, { recipient: to, about, list });
+    if (target.to !== null) return writeRow(db, key, ctx, { recipient: target.to, about, list });
     return writeRow(db, key, ctx, {
         recipient: "", about, list,
-        status: "FAILED", firstFailedAt: new Date(), failureReason: `The ${listLabel(list)} is not set (Settings → Email)`,
+        status: "FAILED", firstFailedAt: new Date(), failureReason: target.reason,
     });
 }
 
@@ -482,7 +482,7 @@ const isOutboxStep = (step: string): boolean => step === FAILED_STEP || step ===
 /**
  * Resends one stuck email once, the stored copy under its own idempotency key; past a day that may
  * deliver a second copy, which the Problems list warns of. 404 when it is not stuck, 409 when the
- * send fails again or is still unanswered, or its list is still unset.
+ * send fails again or is still unanswered, or its list is still unset or bounced.
  */
 export async function retryOutboxEmail({ id, step }: { id: string; step: string }, now = new Date()): Promise<void> {
     if (!isOutboxStep(step)) throw new ServiceError(404, "No such email on the Problems list");
@@ -490,9 +490,10 @@ export async function retryOutboxEmail({ id, step }: { id: string; step: string 
     const row = await prisma.emailOutbox.findFirst({ where: { AND: [{ id: outboxId }, stuckWhere(now)] }, select: { recipient: true, list: true } });
     if (!row) throw new ServiceError(404, "No such email on the Problems list");
     if (!row.recipient) {
-        const to = row.list && isEmailList(row.list) ? await listAddress(row.list) : null;
-        if (!to) throw new ServiceError(409, "The list this email is for is still not set");
-        await prisma.emailOutbox.update({ where: { id: outboxId }, data: { recipient: to } });
+        if (!row.list || !isEmailList(row.list)) throw new ServiceError(409, "The list this email is for is still not set");
+        const target = await listTarget(row.list);
+        if (target.to === null) throw new ServiceError(409, target.reason);
+        await prisma.emailOutbox.update({ where: { id: outboxId }, data: { recipient: target.to } });
     }
     const outcome = await claimAndSend(outboxId, stuckWhere(now), false);
     if (outcome === null) throw new ServiceError(404, "No such email on the Problems list");

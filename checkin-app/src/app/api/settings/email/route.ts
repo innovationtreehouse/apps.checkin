@@ -7,6 +7,7 @@ import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { handler } from "@/security/handler";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { unknownTokenError, writeTemplateFields, type FieldTargets } from "@/lib/email-templates/settingsFields";
+import { clearedBounces } from "@/lib/emailRecipients";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,10 @@ const SELECT = {
     sysadminEmailAddress: true,
     bgReviewerEmailAddress: true,
     financeContactEmail: true,
+    financeAlertEmailBouncedAt: true,
+    boardEmailBouncedAt: true,
+    sysadminEmailBouncedAt: true,
+    bgReviewerEmailBouncedAt: true,
 } as const;
 
 const ACK_BODY_MAX_LEN = 5000;
@@ -64,7 +69,7 @@ export const GET = handler('GET /api/settings/email', async () => {
  * ACK_BODY_MAX_LEN chars. A malformed value rejects the whole update (400) so the
  * previous value survives. Blank/empty clears back to null (env default From; no
  * Reply-To; default ACK copy). The From must be on a Resend-verified domain to
- * actually deliver.
+ * actually deliver. Saving a list address, new or the same, clears its bounced mark.
  */
 export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (req, auth) => {
     let body: {
@@ -116,13 +121,14 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
     if (tokenError) return apiError(tokenError, 400);
 
     await prisma.$transaction(async (tx) => {
-        await tx.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data, select: SELECT });
+        const update = { ...data, ...clearedBounces(Object.keys(data)) };
+        await tx.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...update }, update, select: SELECT });
         await writeTemplateFields(tx, ACK_TARGETS, ack, auth.user.id);
         await recordAudit(tx, personActor(auth.user.id), {
             action: "EDIT",
             tableName: "BoardSettings",
             affectedEntityId: 1,
-            newData: { ...data, ...ack },
+            newData: { ...update, ...ack },
         });
     });
     const settings = await readSettings();

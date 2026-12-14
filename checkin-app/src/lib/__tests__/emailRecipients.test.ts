@@ -1,14 +1,15 @@
 import prisma from "@/lib/prisma";
 import { sendTemplated } from "@/lib/email-templates/send";
 import { logBackendError } from "@/lib/logger";
-import { emailList, type EmailList } from "@/lib/emailRecipients";
+import { clearedBounces, emailList, markListBounced, type EmailList } from "@/lib/emailRecipients";
 
-jest.mock("@/lib/prisma", () => ({ __esModule: true, default: { person: { findMany: jest.fn() }, boardSettings: { findUnique: jest.fn() } } }));
+jest.mock("@/lib/prisma", () => ({ __esModule: true, default: { person: { findMany: jest.fn() }, boardSettings: { findUnique: jest.fn(), update: jest.fn() } } }));
 jest.mock("@/lib/email-templates/send", () => ({ sendTemplated: jest.fn() }));
 jest.mock("@/lib/logger", () => ({ ...jest.requireActual("@/lib/logger"), logBackendError: jest.fn() }));
 
 const findPeople = prisma.person.findMany as jest.Mock;
 const findSettings = prisma.boardSettings.findUnique as jest.Mock;
+const updateSettings = prisma.boardSettings.update as jest.Mock;
 const send = jest.mocked(sendTemplated);
 const CTX = { programName: "Robots", names: "A Kid", actionLink: "https://example.com/p/1" };
 const ALL_LISTS = {
@@ -57,6 +58,25 @@ describe("emailList", () => {
         expect(logBackendError).toHaveBeenCalledWith(expect.any(Error), "emailList", { list: "board", key: "board.unpaidClaims" });
     });
 
+    it("sends nothing, to no one else, and logs that the list bounced while it is marked bounced", async () => {
+        findSettings.mockResolvedValue({ ...ALL_LISTS, boardEmailBouncedAt: new Date() });
+        await expect(emailList("board", "board.unpaidClaims", CTX)).resolves.toBe(false);
+        expect(send).not.toHaveBeenCalled();
+        expect(findPeople).not.toHaveBeenCalled();
+        expect(logBackendError).toHaveBeenCalledWith(
+            expect.objectContaining({ message: "Email not sent: The Board address bounced (Settings → Email)" }),
+            "emailList",
+            { list: "board", key: "board.unpaidClaims" },
+        );
+    });
+
+    it("still sends to another list while one is marked bounced", async () => {
+        findSettings.mockResolvedValue({ ...ALL_LISTS, boardEmailBouncedAt: new Date() });
+        send.mockResolvedValue(true);
+        await expect(emailList("finance", "board.unpaidClaims", CTX)).resolves.toBe(true);
+        expect(send).toHaveBeenCalledWith("board.unpaidClaims", "finance@example.com", CTX);
+    });
+
     it("resolves false when the provider refuses the send", async () => {
         findSettings.mockResolvedValue(ALL_LISTS);
         send.mockResolvedValue(false);
@@ -69,5 +89,35 @@ describe("emailList", () => {
         await expect(emailList("board", "board.unpaidClaims", CTX)).resolves.toBe(false);
         expect(send).not.toHaveBeenCalled();
         logged.mockRestore();
+    });
+});
+
+describe("markListBounced", () => {
+    const NOW = new Date("2026-12-14T12:00:00Z");
+
+    it("marks every list whose address is the bounced one, whatever its case or spacing", async () => {
+        findSettings.mockResolvedValue({ ...ALL_LISTS, sysadminEmailAddress: " Board@Example.com " });
+        await markListBounced("board@example.com", NOW);
+        expect(updateSettings).toHaveBeenCalledWith({ where: { id: 1 }, data: { boardEmailBouncedAt: NOW, sysadminEmailBouncedAt: NOW } });
+    });
+
+    it("changes nothing for an address no list has", async () => {
+        findSettings.mockResolvedValue(ALL_LISTS);
+        await markListBounced("someone@example.com", NOW);
+        expect(updateSettings).not.toHaveBeenCalled();
+    });
+
+    it("changes nothing when there is no settings row, or no address", async () => {
+        findSettings.mockResolvedValue(null);
+        await markListBounced("board@example.com", NOW);
+        await markListBounced("", NOW);
+        expect(updateSettings).not.toHaveBeenCalled();
+    });
+});
+
+describe("clearedBounces", () => {
+    it("clears the mark of each saved list address and nothing for other fields", () => {
+        expect(clearedBounces(["boardEmailAddress", "financeContactEmail", "emailFromAddress"])).toEqual({ boardEmailBouncedAt: null });
+        expect(clearedBounces([])).toEqual({});
     });
 });

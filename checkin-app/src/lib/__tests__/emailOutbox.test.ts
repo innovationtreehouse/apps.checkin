@@ -55,6 +55,7 @@ function apply(row: OutboxRow, data: Record<string, unknown>): void {
 let rows: OutboxRow[] = [];
 let nextId = 1;
 let boardAddress: string | null = "board@example.org";
+let boardBouncedAt: Date | null = null;
 
 const outbox = {
     create: jest.fn(async ({ data }: { data: Partial<OutboxRow> }) => {
@@ -106,7 +107,7 @@ const outbox = {
 const mockPrisma = {
     emailOutbox: outbox,
     emailTemplate: { findUnique: jest.fn(async () => null) },
-    boardSettings: { findUnique: jest.fn(async () => ({ boardEmailAddress: boardAddress, financeAlertEmailAddress: "finance@example.org" })) },
+    boardSettings: { findUnique: jest.fn(async () => ({ boardEmailAddress: boardAddress, boardEmailBouncedAt: boardBouncedAt, financeAlertEmailAddress: "finance@example.org" })) },
     person: { findMany: jest.fn(async () => [{ email: "lead@example.org" }, { email: "LEAD@example.org" }, { email: "other@example.org" }]) },
     household: { findUnique: jest.fn(async () => ({ name: "Smith" })) },
 };
@@ -165,6 +166,7 @@ beforeEach(() => {
     rows = [];
     nextId = 1;
     boardAddress = "board@example.org";
+    boardBouncedAt = null;
     mockDeliver.mockReset();
     mockLoggerError.mockReset();
 });
@@ -429,6 +431,31 @@ describe("an unset list", () => {
         mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_2" });
         await retryOutboxEmail({ id: "1", step: FAILED_STEP });
         expect(mockDeliver).toHaveBeenCalledWith("board@example.org", expect.any(String), expect.any(String), expect.anything());
+        expect(rows[0].status).toBe("SENT");
+    });
+});
+
+describe("a bounced list", () => {
+    const notRenewing = () => emailListDecision("board", "board.notRenewing", { householdName: "Smith", personName: "Sam Smith", year: "2027-2028", actionLink: "https://example.org" });
+
+    it("writes the email stuck and unsent; Retry re-reads the address and sends once the address is saved again", async () => {
+        boardBouncedAt = new Date();
+        await notRenewing();
+        expect(mockDeliver).not.toHaveBeenCalled();
+        expect(rows[0]).toMatchObject({ status: "FAILED", recipient: "", failureReason: "The Board address bounced (Settings → Email)" });
+        expect(await outboxStuckItems()).toEqual([expect.objectContaining({ detail: "Not-renewing email to the Board address. The Board address bounced (Settings → Email)" })]);
+
+        await expect(retryOutboxEmail({ id: "1", step: FAILED_STEP })).rejects.toMatchObject({ status: 409, message: "The Board address bounced (Settings → Email)" });
+        expect(mockDeliver).not.toHaveBeenCalled();
+        await sweepEmailOutbox();
+        expect(mockDeliver).not.toHaveBeenCalled();
+
+        boardBouncedAt = null;
+        boardAddress = "board-new@example.org";
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_3" });
+        await retryOutboxEmail({ id: "1", step: FAILED_STEP });
+        expect(mockDeliver).toHaveBeenCalledTimes(1);
+        expect(mockDeliver).toHaveBeenCalledWith("board-new@example.org", expect.any(String), expect.any(String), expect.anything());
         expect(rows[0].status).toBe("SENT");
     });
 });
