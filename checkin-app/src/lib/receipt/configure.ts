@@ -200,11 +200,18 @@ function receiptMailbox(): MailboxReader | undefined {
 }
 
 const alerts: ReceiptAlerts = {
-  async mailHoldCeilingReached({ unresolved, refused }) {
+  async mailHoldCeilingReached({ unresolved, waiting }) {
     const { postToList } = await import("@/lib/emailOutbox");
-    await postToList("finance", "finance.receiptMailCeiling", {
-      unresolved: String(unresolved),
-      refused: String(refused),
+    const ctx = { unresolved: String(unresolved), waiting: String(waiting), actionLink: `${config.baseUrl()}/receipts/mail` };
+    await postToList("finance", "finance.receiptMailCeiling", ctx);
+    await postToList("sysadmin", "finance.receiptMailCeiling", ctx);
+  },
+  async mailSenderCapReached({ senderAddress, waiting, cap }) {
+    const { postToList } = await import("@/lib/emailOutbox");
+    await postToList("finance", "finance.receiptMailSenderCap", {
+      sender: senderAddress,
+      waiting: String(waiting),
+      cap: String(cap),
       actionLink: `${config.baseUrl()}/receipts/mail`,
     });
   },

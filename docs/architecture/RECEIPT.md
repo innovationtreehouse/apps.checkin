@@ -238,7 +238,7 @@ A mail run captures first and reads later. It runs as a step of the daily
    the windowed sweep instead. Both are described below.
 4. **Process** each captured message with no `processedAt` and still inside its
    retention, oldest received first, from its stored copy.
-5. Send the ageing alert, the acknowledgements owed and the held-ceiling alert, then
+5. Send the ageing alert, the acknowledgements owed and the held-ceiling (pause) alert, then
    record the backlog and raise the intake alerts.
 
 **Capture** fetches a message with Gmail's `format=raw`, the whole RFC 822 message
@@ -379,6 +379,7 @@ shows a DMARC pass for that domain and a DKIM pass signed by exactly that domain
 |---|---|
 | Resolved sender, within limits | a receipt, at `ocr_queued`, with its ledger row in the same insert |
 | Resolved sender, over their daily limit | `deferred`: stored, retried first on later runs, and finance may release it early |
+| Resolved sender with their waiting cap reached | `refused` for good, reason `sender_cap`; the sender's notice says how many of their receipts wait |
 | Anyone else | `held`, with a reason, until finance assigns or discards it |
 | Anyone else, file refused | `held` with no file, naming the file and why, until finance discards it |
 
@@ -407,7 +408,32 @@ daily run cover mail.
 | A capture in flight when the budget ends | 10 s more to finish | the same |
 | End-of-run calls (dating unread mail, alerts, acknowledgements, counting the backlog) | 15 s after the capture budget | the same |
 | Files charged to held mail | 50 files or 50 MB | the same |
-| Held and deferred items stored in total, across runs | 500; past it nothing more is stored and finance is alerted | the same |
+| Held and deferred items stored in total, across runs | 500; past it intake pauses storing (see below) | the same |
+
+**Per-sender cap.** A resolved sender may have `mailWaitingPerSender` (50, in
+`ReceiptLimits`) of their own items waiting: their deferred files, and their mailed
+receipts still being read or waiting on them (`ocr_queued`, `auto_upload`, `uploaded`,
+`ocr_failed`, `validation_failed`, `submitter_review`). Held items and receipts in
+finance review never count, so finance's pace never refuses anyone, and neither do
+other senders' items. At the cap, the sender's next file is refused with reason
+`sender_cap`. The first such refusal of an episode alerts finance with the sender's
+address and count (`finance.receiptMailSenderCap`); an episode ends when a file from
+that sender is taken again. With a median of no mailed receipts a day, reaching the cap
+is the abuse signal. There is no sender block: finance can only follow up with the
+person. Receipts count per person, but deferred files and alert episodes count per
+address, so a person with a finance-approved mail alias has a separate deferred count
+and a separate alert for each address.
+
+**Held-ceiling pause.** At 500 held and deferred items, a file that would be stored
+(held, or deferred over a daily limit) is not stored and its message stays unprocessed,
+to be read again on a later run. Nothing is refused, and no sender is told anything.
+Receipts from senders within their limits are still made. Each run that puts a file off
+this way alerts finance and the sysadmins (`finance.receiptMailCeiling`). Capture
+continues during a pause, so paused mail is safe from the 30-day reading window; what
+bounds a pause is the raw copy's retention (90 days in prod, 30 in dev and staging),
+after which an unprocessed message expires. Once the count is under the ceiling, the
+next run reads the waiting messages from their copies, and the ledger skips any file
+already taken, so the result is the one a run without the pause would have made.
 
 **Lease.** One mail lease per org covers a run from the start of capture to the end
 of its drain, so the cron and a catch-up never overlap. Its length is the capture

@@ -288,13 +288,23 @@ export interface MailHistoryExpired {
   status: "expired";
 }
 
-/** Mail intake stopped storing mail because too many held or deferred items are stored. */
+/** Mail intake paused storing mail because too many held or deferred items are stored; the mail waits in the mailbox. */
 export interface MailHoldCeilingEvent {
   orgId: string;
-  /** Held and deferred items stored when the run stopped storing. */
+  /** Held and deferred items stored when the run paused. */
   unresolved: number;
-  /** Files this run did not hold. */
-  refused: number;
+  /** Files this run left in the mailbox for a later run. */
+  waiting: number;
+}
+
+/** A sender reached their cap of mailed receipts waiting, and their new file was refused; raised once per episode. */
+export interface MailSenderCapEvent {
+  orgId: string;
+  /** The sender's verified address. */
+  senderAddress: string;
+  /** Their receipts and deferred files waiting when the file was refused. */
+  waiting: number;
+  cap: number;
 }
 
 /** Mail the run did not fully read that leaves the window within 10 days. */
@@ -310,12 +320,16 @@ export interface MailAgingOutEvent {
 /**
  * Why a mailed file was not accepted. `no_receipt` stands for a whole message that held nothing to
  * read, `no_amount` for a message whose only candidate was its text, which named no amount.
+ * `sender_cap`: the sender already had their cap of receipts waiting. `ceiling` is only read from
+ * stored refusals; intake never writes it.
  */
-export type MailRefusalReason = "too_large" | "wrong_type" | "empty" | "forwarded" | "ceiling" | "no_receipt" | "no_amount";
+export type MailRefusalReason = "too_large" | "wrong_type" | "empty" | "forwarded" | "ceiling" | "sender_cap" | "no_receipt" | "no_amount";
 
 export interface MailRefusal {
   file: string;
   reason: MailRefusalReason;
+  /** On `sender_cap`, the sender's receipts waiting when it was refused. */
+  waiting?: number;
 }
 
 export interface MailAcknowledgement {
@@ -384,6 +398,7 @@ export interface OutcomeMail {
 /** Finance alerts the host binds. */
 export interface ReceiptAlerts {
   mailHoldCeilingReached(event: MailHoldCeilingEvent): Promise<void>;
+  mailSenderCapReached(event: MailSenderCapEvent): Promise<void>;
   mailAgingOut(event: MailAgingOutEvent): Promise<void>;
 }
 

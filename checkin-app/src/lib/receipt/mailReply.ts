@@ -3,7 +3,7 @@
  * to when that is someone else, who can say "not me" by discarding it and replying. The sender
  * is also told which of the message's files were refused and why.
  */
-import { noticeMessageId, type MailAcknowledgement, type MailRefusalReason } from "@checkin/receipt";
+import { noticeMessageId, type MailAcknowledgement, type MailRefusal, type MailRefusalReason } from "@checkin/receipt";
 import { postKeyed } from "@/lib/emailOutbox";
 import { config } from "@/lib/config";
 
@@ -13,6 +13,7 @@ const REFUSAL_TEXT: Record<MailRefusalReason, string> = {
   empty: "the file is empty",
   forwarded: "it is an email attached as a file, which we do not open. Forward the receipt itself instead",
   ceiling: "our receipt queue is full. Please send it again in a few days",
+  sender_cap: "you have too many receipts waiting to be processed. Send more once those are done",
   no_receipt: "We found no receipt file or receipt text in it",
   no_amount: "We found text in it but no amount, so we did not take it as a receipt",
 };
@@ -32,6 +33,14 @@ function receiptsText(ack: MailAcknowledgement): string | undefined {
   return `This email made ${ack.receiptIds.length} receipts:\n${links.join("\n")}`;
 }
 
+/** Why one file was refused; a reason this instance does not know, stored by a newer one, reads as unreadable rather than "undefined". */
+function refusalReason(r: MailRefusal): string {
+  if (r.reason === "sender_cap" && r.waiting !== undefined) {
+    return `you have ${r.waiting} receipts waiting to be processed. Send more once those are done`;
+  }
+  return REFUSAL_TEXT[r.reason] ?? REFUSAL_TEXT.wrong_type;
+}
+
 /** Fixed text outside the editable templates, so a Board edit can never drop what was refused. */
 function refusedText(ack: MailAcknowledgement): string | undefined {
   if (ack.refused.length === 0) return undefined;
@@ -39,8 +48,7 @@ function refusedText(ack: MailAcknowledgement): string | undefined {
   if (whole) {
     return `${REFUSAL_TEXT[whole.reason]}. To send a receipt, send a new email with the receipt attached as a PDF or image file, or with its total (such as $40.00) in the text, or upload it at ${config.baseUrl()}/receipts/upload.`;
   }
-  // A reason this instance does not know, stored by a newer one, reads as unreadable rather than "undefined".
-  const lines = ack.refused.map((r) => `${r.file}: ${REFUSAL_TEXT[r.reason] ?? REFUSAL_TEXT.wrong_type}`);
+  const lines = ack.refused.map((r) => `${r.file}: ${refusalReason(r)}`);
   return `We could not accept these files from your email of ${day(ack.receivedAt)}:\n${lines.join("\n")}`;
 }
 

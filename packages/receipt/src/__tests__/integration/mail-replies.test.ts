@@ -618,28 +618,30 @@ describeDb("mailed receipt acknowledgements", () => {
     expect((await db.receiptMailReply.findFirstOrThrow()).doneAt).toBeNull();
   });
 
-  it("refuses a file finally at the held ceiling, tells the sender, and never reads it again", async () => {
+  it("at the held ceiling tells the sender nothing, and acknowledges the receipt the file becomes once the ceiling clears", async () => {
     setup({ limits: { mailUploadsPerPersonPerDay: 0 } });
     await fillToCeiling();
     send("m1");
-    expect(await readMailbox()).toMatchObject({ overCeiling: 1 });
-    expect(await db.receiptMailItem.findFirstOrThrow({ where: { gmailMessageId: "m1" } })).toMatchObject({ status: "refused", fileBlob: null });
-    // The pass that refused it left the message for a later pass, which settles it.
-    expect(await readMailbox()).toMatchObject({ overCeiling: 0, captured: 0 });
-    await readMailbox();
-    expect(sent).toEqual([expect.objectContaining({ receiptIds: [], refused: [{ file: "m1.pdf", reason: "ceiling" }] })]);
+    expect(await readMailbox()).toMatchObject({ overCeiling: 1, rejected: 0 });
+    expect(sent).toEqual([]);
+    expect(await db.receiptMailItem.count({ where: { gmailMessageId: "m1" } })).toBe(0);
+
+    await db.receiptMailItem.deleteMany({ where: { gmailMessageId: { startsWith: "old" } } });
+    setup();
+    expect(await readMailbox()).toMatchObject({ receipts: 1, overCeiling: 0 });
+    const [receipt] = await db.receipt.findMany();
+    expect(sent).toEqual([expect.objectContaining({ receiptIds: [receipt.id], refused: [] })]);
   });
 
-  it("still names a file refused at the ceiling when a later file's read failed on that pass", async () => {
-    setup({ limits: { mailUploadsPerPersonPerDay: 0 } });
-    await fillToCeiling();
+  it("still names a file refused at the sender cap when a later file's read failed on that pass", async () => {
+    setup({ limits: { mailWaitingPerSender: 0 } });
     const b = Buffer.from(`%PDF-1.4 b ${Date.now()}`);
     const bHash = createHash("sha256").update(b).digest("hex");
     mailWith("m1", [
       { mimeType: "application/pdf", filename: "a.pdf", body: { data: b64(`%PDF-1.4 a ${Date.now()}`), size: 30 } },
       { mimeType: "application/pdf", filename: "b.pdf", body: { data: b.toString("base64url"), size: b.length } },
     ]);
-    // b's ledger lookup fails on this pass, after a was refused at the ceiling.
+    // b's ledger lookup fails on this pass, after a was refused at the cap.
     const ledger = getPrisma().receiptMailItem;
     const findUnique = ledger.findUnique;
     const lookup = vi.spyOn(ledger, "findUnique").mockImplementation(function (this: typeof ledger, args) {
@@ -647,14 +649,15 @@ describeDb("mailed receipt acknowledgements", () => {
       return findUnique.call(this, args);
     });
     vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(await readMailbox()).toMatchObject({ overCeiling: 1, failed: 1 });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await readMailbox()).toMatchObject({ rejected: 1, failed: 1 });
     expect(sent).toEqual([]);
 
     lookup.mockRestore();
     setup();
     await readMailbox();
     const [receipt] = await db.receipt.findMany();
-    expect(sent).toEqual([expect.objectContaining({ receiptIds: [receipt.id], refused: [{ file: "a.pdf", reason: "ceiling" }] })]);
+    expect(sent).toEqual([expect.objectContaining({ receiptIds: [receipt.id], refused: [{ file: "a.pdf", reason: "sender_cap", waiting: 0 }] })]);
   });
 
   it("still names a stored refusal when every file of the message is already in the ledger", async () => {

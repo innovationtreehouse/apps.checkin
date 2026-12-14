@@ -12,6 +12,7 @@ const LIMITS: ReceiptLimits = {
   uploadsPerPersonPerDay: 100,
   mailUploadsPerPersonPerDay: 100,
   mailUploadsPerRaisedPersonPerDay: 100,
+  mailWaitingPerSender: 100,
   uploadBytesPerPersonPerDay: 10 * 1024 * 1024,
   uploadBytesPerDay: 10 * 1024 * 1024,
   ocrCallsPerPersonPerDay: 100,
