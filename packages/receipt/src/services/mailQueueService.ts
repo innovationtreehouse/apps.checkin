@@ -9,8 +9,7 @@ import type { Prisma } from "../generated/prisma/client";
 import type { ReceiptPrincipal } from "../contract";
 import { getOrgId, ports, rawMailRetentionDays, requireActor } from "../runtime";
 import { copyExpired, intakeDeferred, isRefusalNote, MAIL_CATCH_UP_BUDGET_MS, MAIL_CATCH_UP_CAP, mailRunState, processCapturedMessage, startMailRun, STORED_STATUSES, type CapturedOutcome, type DmarcVerdict } from "./mailIntake";
-import { intakeMailedReceipt, readInBackground } from "./receiptService";
-import { settleMailedBody } from "./ocrDrain";
+import { intakeMailedReceipt, readInBackground, settleLogged } from "./receiptService";
 import { deleteStoredFiles, readStoredFile } from "../lib/fileStorage";
 import { DAY_MS } from "../lib/limits";
 import { MAIL_WARNING_MS } from "../lib/mailWarnings";
@@ -151,7 +150,7 @@ export const mailQueueService = {
     const { fileBlob: _file, fileKey: _key, ...shown } = item;
     if (release) {
       const receiptId = await intakeDeferred(item, assignee, { uploadLimits: false, onClaim: auditClaim });
-      void readInBackground(receiptId, assignee, () => settleMailedBody(receiptId));
+      void readInBackground(receiptId, assignee);
       return { ...shown, status: "assigned", receiptId };
     }
     const receiptId = await intakeMailedReceipt(assignee, Buffer.from(item.fileBlob), item.mimeType, async (tx, newId) => {
@@ -168,7 +167,7 @@ export const mailQueueService = {
         ? (insert) => rememberAlias({ actorId: actor.id, personId: assignee.id, address: item.senderAddress, mailItemId: id }, insert)
         : undefined,
     });
-    void readInBackground(receiptId, assignee, () => settleMailedBody(receiptId));
+    void readInBackground(receiptId, assignee);
     return { ...shown, status: "assigned", receiptId };
   },
 
@@ -204,29 +203,32 @@ export const mailQueueService = {
     const actor = await requireActor();
     const { reason, ignoreFile } = parse(DiscardSchema, rawInput);
     const orgId = await getOrgId();
-    const { item, fileKeys } = await db.$transaction(async (tx) => {
+    const { item, fileKeys, messages } = await db.$transaction(async (tx) => {
       const done = await tx.receiptMailItem.updateMany({ where: { id, orgId, status: { in: STORED_STATUSES } }, data: { status: "discarded" } });
       if (done.count !== 1) throw new ServiceError(404, "Mail item not found");
       await auditItem(tx, actor, id, "mail_discarded", reason);
-      const { attachmentHash, fileKey, ...item } = await tx.receiptMailItem.findUniqueOrThrow({
+      const { attachmentHash, fileKey, gmailMessageId, ...item } = await tx.receiptMailItem.findUniqueOrThrow({
         where: { id },
-        select: { ...ITEM_FIELDS, attachmentHash: true, fileKey: true },
+        select: { ...ITEM_FIELDS, attachmentHash: true, fileKey: true, gmailMessageId: true },
       });
       if (ignoreFile && isRefusalNote({ attachmentHash })) throw new ServiceError(409, "This item keeps no file to ignore");
       const fileKeys = [fileKey];
+      const messages = [gmailMessageId];
       if (ignoreFile) {
         await addIgnored(tx, actor, attachmentHash, reason, "mail_item", String(id));
         const copies = await tx.receiptMailItem.updateManyAndReturn({
           where: { orgId, attachmentHash, status: { in: STORED_STATUSES } },
           data: { status: "discarded" },
-          select: { id: true, fileKey: true },
+          select: { id: true, fileKey: true, gmailMessageId: true },
         });
         fileKeys.push(...copies.map((c) => c.fileKey));
+        messages.push(...copies.map((c) => c.gmailMessageId));
         for (const copy of copies) await auditItem(tx, actor, copy.id, "mail_discarded", reason);
       }
-      return { item, fileKeys };
+      return { item, fileKeys, messages };
     });
     await deleteStoredFiles(fileKeys);
+    for (const message of new Set(messages)) await settleLogged(orgId, message);
     return item;
   },
 

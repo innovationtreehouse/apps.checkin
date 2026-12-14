@@ -6,7 +6,7 @@ import { DeadlineError } from "../lib/deadline";
 import { withLivePeople } from "../lib/livePeople";
 import { getOrgSettings } from "../lib/receipt-flow";
 import { getOrgId, ports } from "../runtime";
-import { discardBodyCopy, readQueued } from "./receiptService";
+import { readQueued } from "./receiptService";
 
 /** Readings per drain, one at a time; the rest wait for the next run. */
 export const DRAIN_CAP = 20;
@@ -22,36 +22,12 @@ export type DrainCounts = {
   waiting: number;
 };
 
-/** A body read beside its message's other receipts is discarded when its reading repeats one of them. */
-async function discardIfCopy(gmailMessageId: string, receiptId: string): Promise<void> {
-  const siblings = await db.receiptMailItem.findMany({
-    where: { gmailMessageId, receiptId: { not: null }, NOT: { receiptId } },
-    select: { receiptId: true },
-  });
-  try {
-    await discardBodyCopy(receiptId, siblings.flatMap((s) => (s.receiptId ? [s.receiptId] : [])));
-  } catch (err) {
-    // The body stays its own receipt; finance discards it the ordinary way.
-    console.error("[receipt] body copy check failed for one receipt:", err);
-  }
-}
-
-/** After a mailed body is read, discards it when it repeats a receipt from its own message. */
-export async function settleMailedBody(receiptId: string): Promise<void> {
-  const receipt = await db.receipt.findUnique({ where: { id: receiptId }, select: { intakeSource: true, mimeType: true } });
-  if (receipt?.intakeSource !== "email" || receipt.mimeType !== "text/plain") return;
-  const item = await db.receiptMailItem.findFirst({ where: { receiptId }, select: { gmailMessageId: true } });
-  if (item) await discardIfCopy(item.gmailMessageId, receiptId);
-}
-
 /**
  * Reads up to `cap` queued receipts, oldest `ocrQueuedAt` first, each charged to its uploader's
  * allowance. Stops at `deadline` (epoch ms), or at the first call that ran past it. A receipt
  * another reader claimed first is skipped. An uploader whose allowance is used up has their first
  * receipt put back and the rest passed over for this drain, which counts none of them against `cap`.
  * With reading switched off it reads nothing, and stops once reading is switched off mid-drain.
- * Mailed bodies are checked for copies once every reading is done, so a body is compared with its
- * message's other receipts as read.
  */
 export async function drainOcrQueue(deadline: number, cap = DRAIN_CAP): Promise<DrainCounts> {
   const orgId = await getOrgId();
@@ -86,6 +62,5 @@ export async function drainOcrQueue(deadline: number, cap = DRAIN_CAP): Promise<
       }
     }
   }
-  for (const id of read) await settleMailedBody(id);
   return { read: read.length, failed, waiting: await db.receiptDetail.count({ where: { orgId, state: "ocr_queued" } }) };
 }

@@ -13,6 +13,7 @@ import { deleteStoredFiles, newMailItemFileKey, newRawMailKey, readStoredFile, s
 import { parseRawMail } from "../lib/rawMail";
 import { fileStore, getOrgId, mailbox, ports, rawMailRetentionDays } from "../runtime";
 import { intakeMailedReceipt } from "./receiptService";
+import { isRefusalNote, REFUSAL_NOTE_KEY } from "../lib/mailLedger";
 import { DRAIN_BUDGET_MS, drainOcrQueue, type DrainCounts } from "./ocrDrain";
 import { OrgUploadLimitError } from "../lib/insert";
 import type { Actor } from "../repositories/receipt";
@@ -422,11 +423,7 @@ export type HoldReason = "unverified_sender" | "not_a_submitter" | "side_copy";
 /** Refused files finance is told about, in a held note with no file, when no submitter sent the mail. */
 const HELD_REFUSALS = new Set<MailRefusalReason>(["wrong_type", "forwarded", "too_large", "empty"]);
 
-/** The ledger key of a message's one refusal note, which names what finance should hear of and keeps no file. */
-export const REFUSAL_NOTE_KEY = createHash("sha256").update("receipt mail refusal note").digest("hex");
-
-/** A message's refusal note, held or since discarded: never the ledger row of a file. */
-export const isRefusalNote = (row: { attachmentHash: string }) => row.attachmentHash === REFUSAL_NOTE_KEY;
+export { isRefusalNote, REFUSAL_NOTE_KEY };
 
 const sameRefusal = (a: MailRefusal) => (b: MailRefusal) => a.file === b.file && a.reason === b.reason;
 

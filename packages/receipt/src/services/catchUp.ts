@@ -2,6 +2,7 @@
 // person acts on; none retries a step. Each is idempotent, capped, and returns counts only.
 // Nothing here runs at boot or on its own schedule.
 import { db } from "../db";
+import { bodyWaits } from "../lib/mailLedger";
 import { audit, recordFailure } from "../repositories/receipt";
 import { getOrgId } from "../runtime";
 
@@ -43,7 +44,8 @@ export const STUCK_UPLOADED_AFTER_MS = 60 * 60 * 1000;
 
 /**
  * A receipt left in `uploaded` by a flow that never ran its checks moves to `flow_error`, which
- * finance's queue lists and can restart. Its last audit entry (or its upload) dates the wait.
+ * finance's queue lists and can restart. Its last audit entry (or its upload) dates the wait. A
+ * mailed body waiting for its message's other files is not stuck.
  */
 export async function sweepStuckUploaded(now = new Date()): Promise<{ swept: number; failed: number }> {
   const cutoff = new Date(now.getTime() - STUCK_UPLOADED_AFTER_MS);
@@ -51,7 +53,12 @@ export async function sweepStuckUploaded(now = new Date()): Promise<{ swept: num
     where: { orgId: await getOrgId(), details: { state: "uploaded" } },
     select: { id: true, uploadedAt: true, auditLogs: { select: { changedAt: true }, orderBy: { id: "desc" }, take: 1 } },
   });
-  const stuck = rows.filter((r) => (r.auditLogs[0]?.changedAt ?? r.uploadedAt) < cutoff).slice(0, CATCH_UP_CAP);
+  const old = rows.filter((r) => (r.auditLogs[0]?.changedAt ?? r.uploadedAt) < cutoff);
+  const stuck: typeof old = [];
+  for (const row of old) {
+    if (stuck.length === CATCH_UP_CAP) break;
+    if (!(await bodyWaits(row.id))) stuck.push(row);
+  }
   let swept = 0;
   let failed = 0;
   for (const { id } of stuck) {

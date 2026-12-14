@@ -11,6 +11,7 @@ import { BODY_COPY_DISCARDED } from "../lib/receipt-flow";
 import { HELD_MAIL_DISCARD_AFTER_MS, MAIL_WARNING_MS } from "../lib/mailWarnings";
 import { CATCH_UP_CAP } from "./catchUp";
 import { auditItem } from "./mailQueueService";
+import { settleMessage } from "./receiptService";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const AUTO_DISCARD_REASON = "Held 90 days with no action";
@@ -64,15 +65,16 @@ export async function countHeldMailDueForDiscard(now = new Date()): Promise<numb
 
 /** A held mail item nobody assigned or discarded within 90 days of being held is discarded, as a finance discard is. */
 export async function discardUnclaimedHeldMail(now = new Date()): Promise<{ discarded: number; failed: number }> {
+  const orgId = await getOrgId();
   const stale = await db.receiptMailItem.findMany({
     where: await heldBefore(new Date(now.getTime() - HELD_MAIL_DISCARD_AFTER_MS)),
-    select: { id: true },
+    select: { id: true, gmailMessageId: true },
     orderBy: { createdAt: "asc" },
     take: CATCH_UP_CAP,
   });
   let discarded = 0;
   let failed = 0;
-  for (const { id } of stale) {
+  for (const { id, gmailMessageId } of stale) {
     try {
       const fileKey = await db.$transaction(async (tx) => {
         const moved = await tx.receiptMailItem.updateManyAndReturn({ where: { id, status: "held" }, data: { status: "discarded" }, select: { fileKey: true } });
@@ -82,6 +84,7 @@ export async function discardUnclaimedHeldMail(now = new Date()): Promise<{ disc
       });
       if (fileKey === undefined) continue;
       discarded++;
+      await settleMessage(orgId, gmailMessageId, null);
       // A failed delete leaves the object for sweepExpiredFiles, which deletes it again when it clears the key.
       if (fileKey) await fileStore().delete(fileKey);
     } catch (err) {

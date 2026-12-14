@@ -24,13 +24,13 @@ import { fileStore } from "../../runtime";
 import { createGmailReader } from "../../lib/gmail";
 import { mailQueueService } from "../../services/mailQueueService";
 import { OCR_INTERRUPTED_AFTER_MS, sweepInterruptedOcr } from "../../services/catchUp";
-import { DRAIN_BUDGET_MS } from "../../services/ocrDrain";
+import { DRAIN_BUDGET_MS, drainOcrQueue } from "../../services/ocrDrain";
 import { describeDb } from "../helpers/db";
 import { HistoryMailbox } from "../helpers/mailHistory";
 import { toRaw } from "../helpers/mime";
 import type { ReceiptLimits } from "../../lib/limits";
-import { receiptService } from "../../services/receiptService";
-import { actAs, ALICE, BOB, clearAll, configure, FINANCE, manualDetails, okOcr, stateOf, storedBytes, storeFile, TEST_ORG_ID, textFile, uploadRead } from "../helpers/setup";
+import { intakeMailedReceipt, receiptService } from "../../services/receiptService";
+import { actAs, ALICE, BOB, clearAll, configure, FINANCE, manualDetails, okOcr, retryRead, stateOf, storedBytes, storeFile, TEST_ORG_ID, textFile, uploadRead } from "../helpers/setup";
 
 const GOOGLE_PASS = "mx.google.com; dkim=pass header.i=@example.org; spf=pass; dmarc=pass (p=NONE sp=NONE) header.from=example.org";
 const b64 = (s: string) => Buffer.from(s).toString("base64url");
@@ -276,7 +276,102 @@ describeDb("mail intake", () => {
     });
     send("m1", { parts: [{ mimeType: "text/plain", body: { data: b64(textReceipt("Order total 9.00")) } }, attachment("a", pdf("a"))] });
     expect(await readMailbox()).toMatchObject({ receipts: 2 });
-    expect((await messageReceipts()).map(([, , state]) => state)).not.toContain("discarded");
+    const states = (await messageReceipts()).map(([, , state]) => state);
+    expect(states).not.toContain("discarded");
+    expect(states).not.toContain("uploaded");
+  });
+
+  /** OCR that fails each file type named, until `heal` is called. */
+  const failingOcr = (...types: string[]) => {
+    let healed = false;
+    configure({
+      ocr: {
+        extract: async (file, mimeType) =>
+          !healed && types.includes(mimeType) ? { success: false, kind: "system", error: "the reading service did not answer" } : okOcr().extract(file, mimeType),
+      },
+      mailbox: mail.reader,
+      people: { submitterByEmail: async (address) => (address === "alice@example.org" ? ALICE : null) },
+    });
+    return () => void (healed = true);
+  };
+
+  it("holds a body read before its attachment until the attachment is read, then discards it as a copy", async () => {
+    const heal = failingOcr("application/pdf", "text/plain");
+    send("m1", { parts: [{ mimeType: "text/plain", body: { data: b64(textReceipt("Order total 5.00")) } }, attachment("a", pdf("a"))] });
+    await readMailbox();
+    const [[pdfId], [bodyId]] = await messageReceipts();
+    heal();
+    await db.receiptDetail.update({ where: { id: pdfId as string }, data: { state: "ocr_queued", ocrQueuedAt: new Date() } });
+    actAs(ALICE);
+    await retryRead(bodyId as string, "submitter");
+    expect(await stateOf(bodyId as string)).toBe("uploaded");
+
+    expect(await drainOcrQueue(Date.now() + 60_000)).toMatchObject({ read: 1 });
+    expect(await stateOf(bodyId as string)).toBe("discarded");
+    expect(await stateOf(pdfId as string)).toBe("submitter_review");
+  });
+
+  it("settles a body read again the same way, after its attachment", async () => {
+    const heal = failingOcr("text/plain");
+    send("m1", { parts: [{ mimeType: "text/plain", body: { data: b64(textReceipt("Order total 5.00")) } }, attachment("a", pdf("a"))] });
+    await readMailbox();
+    const [[pdfId], [bodyId]] = await messageReceipts();
+    expect(await stateOf(bodyId as string)).toBe("ocr_failed");
+    heal();
+    actAs(ALICE);
+    await retryRead(bodyId as string, "submitter");
+    expect(await stateOf(bodyId as string)).toBe("discarded");
+    expect(await stateOf(pdfId as string)).toBe("submitter_review");
+  });
+
+  it("holds a body while its attachment's reading has failed, and discards it once the attachment is read again", async () => {
+    const heal = failingOcr("application/pdf");
+    send("m1", { parts: [{ mimeType: "text/plain", body: { data: b64(textReceipt("Order total 5.00")) } }, attachment("a", pdf("a"))] });
+    await readMailbox();
+    const [[pdfId], [bodyId]] = await messageReceipts();
+    expect(await stateOf(pdfId as string)).toBe("ocr_failed");
+    expect(await stateOf(bodyId as string)).toBe("uploaded");
+    heal();
+    actAs(ALICE);
+    await retryRead(pdfId as string, "submitter");
+    expect(await stateOf(bodyId as string)).toBe("discarded");
+    expect(await stateOf(pdfId as string)).toBe("submitter_review");
+  });
+
+  it("holds a body while its attachment's reading has failed, and discards it once the details typed in repeat it", async () => {
+    failingOcr("application/pdf");
+    send("m1", { parts: [{ mimeType: "text/plain", body: { data: b64(textReceipt("Order total 5.00")) } }, attachment("a", pdf("a"))] });
+    await readMailbox();
+    const [[pdfId], [bodyId]] = await messageReceipts();
+    actAs(ALICE);
+    await receiptService.edit(pdfId as string, "submitter", { retailer: "OCR Hardware", receiptDate: new Date().toISOString().slice(0, 10), receiptTotal: 5 });
+    expect(await stateOf(bodyId as string)).toBe("uploaded");
+    await receiptService.resubmit(pdfId as string, "submitter");
+    expect(await stateOf(bodyId as string)).toBe("discarded");
+    expect(await stateOf(pdfId as string)).not.toBe("duplicate_flagged");
+  });
+
+  it("decides a body once Keep this one rejects its attachment, whose reading failed, as a copy", async () => {
+    failingOcr("application/pdf");
+    send("m1", { parts: [{ mimeType: "text/plain", body: { data: b64(textReceipt("Order total 5.00")) } }, attachment("a", pdf("a"))] });
+    await readMailbox();
+    const [[pdfId], [bodyId]] = await messageReceipts();
+    actAs(ALICE);
+    const kept = await uploadRead(Buffer.from(pdf("a")), "application/pdf", { details: manualDetails() });
+    expect(kept.state).toBe("duplicate_flagged");
+    expect(await stateOf(bodyId as string)).toBe("uploaded");
+
+    actAs(FINANCE);
+    await receiptService.keepThisOne(kept.id, [pdfId as string, kept.id]);
+    expect(await stateOf(pdfId as string)).toBe("rejected");
+    expect(await stateOf(bodyId as string)).toBe("submitter_review");
+  });
+
+  it("decides a body that is its message's only file at once", async () => {
+    send("m1", { parts: [{ mimeType: "text/plain", body: { data: b64(textReceipt("Order total 5.00")) } }] });
+    await readMailbox();
+    const [[bodyId]] = await messageReceipts();
+    expect(await stateOf(bodyId as string)).toBe("submitter_review");
   });
 
   it("reads inline images of an accepted type, skips those under the floor, and skips unaccepted types", async () => {
@@ -1388,5 +1483,85 @@ describeDb("mail intake with files in the store", () => {
     configureStore({ mailUploadsPerPersonPerDay: 30 });
     expect(await readMailbox()).toMatchObject({ receipts: 0, failed: 1 });
     expect(await db.receiptMailItem.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({ status: "deferred" });
+  });
+});
+
+describeDb("a mailed message read as one unit", () => {
+  const LIMITS: Partial<ReceiptLimits> = { mailUploadsPerPersonPerDay: 100, ocrCallsPerPersonPerDay: 100 };
+  const withOcrAllowance = (ocrCallsPerPersonPerDay: number) => configure({ ocr: okOcr(), limits: { ...LIMITS, ocrCallsPerPersonPerDay } });
+
+  /** One file of message m1 taken in as Alice's receipt, queued to be read at `queuedAt`. */
+  const intake = async (hash: string, mimeType: string, queuedAt: number) => {
+    const id = await intakeMailedReceipt(ALICE, Buffer.from(`${hash} ${PAD}`), mimeType, (tx, receiptId) =>
+      tx.receiptMailItem.create({ data: { orgId: TEST_ORG_ID, gmailMessageId: "m1", attachmentHash: hash, receivedAt: new Date(), senderAddress: "alice@example.org", status: "assigned", receiptId } }),
+    );
+    await db.receiptDetail.update({ where: { id }, data: { ocrQueuedAt: new Date(queuedAt) } });
+    return id;
+  };
+
+  /** A body queued before its attachment, so it is read first. */
+  const bodyFirst = async () => {
+    const t = Date.now();
+    return { bodyId: await intake("body", "text/plain", t - 2_000), pdfId: await intake("pdf", "application/pdf", t - 1_000) };
+  };
+  const drain = () => drainOcrQueue(Date.now() + 60_000);
+
+  beforeEach(() => withOcrAllowance(100));
+
+  it("holds a body while its attachment's reading waits for the allowance, and discards it once the attachment is read", async () => {
+    withOcrAllowance(1);
+    const { bodyId, pdfId } = await bodyFirst();
+    await drain();
+    expect(await stateOf(pdfId)).toBe("ocr_queued");
+    expect(await stateOf(bodyId)).toBe("uploaded");
+
+    withOcrAllowance(100);
+    await drain();
+    expect(await stateOf(bodyId)).toBe("discarded");
+    expect(await stateOf(pdfId)).toBe("submitter_review");
+  });
+
+  it("holds a body while a file of its message is held for finance, and decides it once finance discards that file", async () => {
+    const { bodyId, pdfId } = await bodyFirst();
+    const held = await db.receiptMailItem.create({
+      data: { orgId: TEST_ORG_ID, gmailMessageId: "m1", attachmentHash: "held", receivedAt: new Date(), senderAddress: "alice@example.org", status: "held", heldAt: new Date(), fileKey: await storeFile(Buffer.from(pdf("held"))), mimeType: "application/pdf" },
+    });
+    await drain();
+    expect(await stateOf(pdfId)).toBe("submitter_review");
+    expect(await stateOf(bodyId)).toBe("uploaded");
+
+    actAs(FINANCE);
+    await mailQueueService.discard(held.id, { reason: "not a receipt" });
+    expect(await stateOf(bodyId)).toBe("discarded");
+  });
+
+  it("decides a body once a sibling still waiting to be read is discarded, and keeps it when nothing else repeats it", async () => {
+    withOcrAllowance(1);
+    const { bodyId, pdfId } = await bodyFirst();
+    await drain();
+    expect(await stateOf(bodyId)).toBe("uploaded");
+
+    actAs(ALICE);
+    await receiptService.discard(pdfId, "submitter");
+    expect(await stateOf(bodyId)).toBe("submitter_review");
+  });
+
+  it("gives the same receipts whether or not the allowance ran out first", async () => {
+    const outcome = async () => {
+      const t = Date.now();
+      const pdfId = await intake("pdf", "application/pdf", t - 2_000);
+      const bodyId = await intake("body", "text/plain", t - 1_000);
+      await drain();
+      if ((await stateOf(bodyId)) === "ocr_queued") {
+        withOcrAllowance(100);
+        await drain();
+      }
+      return [await stateOf(pdfId), await stateOf(bodyId)];
+    };
+    const unhurried = await outcome();
+    await clearAll();
+    withOcrAllowance(1);
+    expect(await outcome()).toEqual(unhurried);
+    expect(unhurried).toEqual(["submitter_review", "discarded"]);
   });
 });
