@@ -218,11 +218,12 @@ export async function seedBaseline(prisma: Db): Promise<void> {
 
     const certifiedAdult = await prisma.person.upsert({
         where: { email: "certified.adult@example.com" },
-        update: { name: "Certified Adult", phone: "555-555-0007" },
+        update: { name: "Certified Adult", phone: "555-555-0007", dateOfBirth: yearsAgo(40) },
         create: {
             email: "certified.adult@example.com",
             name: "Certified Adult",
             phone: "555-555-0007",
+            dateOfBirth: yearsAgo(40),
             household: { create: { name: "Certified Adult Household" } },
         },
     });
