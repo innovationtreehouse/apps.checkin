@@ -11,6 +11,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import * as verifyKiosk from '@/lib/verify-kiosk';
 import { ORG_DOMAIN } from '@/lib/config';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // Mock Kiosk util
 jest.mock('@/lib/verify-kiosk', () => ({
@@ -59,13 +60,13 @@ describe('General Attendance API Integration Tests', () => {
         });
 
         // Create Admin
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-attend-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         adminId = admin.id;
 
         // Create Common User
-        const commonUser = await prisma.person.create({
+        const commonUser = await fixtureClient.person.create({
             data: { email: 'common-attend-api-test@example.com', name: 'Common', household: { create: { name: "Test HH" } } }
         });
         commonId = commonUser.id;
@@ -75,7 +76,7 @@ describe('General Attendance API Integration Tests', () => {
             data: { name: 'Attend API Household Test' }
         });
 
-        const householdChild = await prisma.person.create({
+        const householdChild = await fixtureClient.person.create({
             data: { 
                 email: 'child-attend-api-test@example.com', 
                 name: 'Household Child',

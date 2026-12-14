@@ -4,7 +4,7 @@
  * The catalog review queues, and filing into them, are INVENTORY_MANAGER-only;
  * finished catalog data stays open to every catalog viewer.
  */
-import { getRoute } from '@/security/core';
+import { getRoute, type OrderedViewEntry } from '@/security/core';
 import '@/security/registry';
 
 const REVIEW_QUEUE_READS = [
@@ -28,21 +28,27 @@ const FINISHED_CATALOG_READS = [
     'GET /api/catalog/audit',
 ];
 
+// The manager reads internal catalog fields; any other catalog viewer reads public ones alone.
+const MANAGER_VIEW: readonly OrderedViewEntry[] = [['isInventoryManager', ['everyones:internal', 'public']]];
+const VIEWER_VIEW: readonly OrderedViewEntry[] = [...MANAGER_VIEW, ['authenticated', ['public']]];
+
 describe('catalog read admission', () => {
     it.each(REVIEW_QUEUE_READS)('%s admits INVENTORY_MANAGER only', (endpoint) => {
         const spec = getRoute(endpoint);
         expect(spec?.authorize).toBe('inventory-manager');
-        expect(spec?.orderedView.map(([role]) => role)).toEqual(['isInventoryManager']);
+        expect(spec?.orderedView).toEqual(MANAGER_VIEW);
     });
 
     it.each(REVIEW_QUEUE_FILINGS)('%s admits INVENTORY_MANAGER only', (endpoint) => {
         const spec = getRoute(endpoint);
         expect(spec?.authorize).toBe('inventory-manager');
-        expect(spec?.orderedView.map(([role]) => role)).toEqual(['isInventoryManager']);
+        expect(spec?.orderedView).toEqual(MANAGER_VIEW);
         expect(spec?.returns).toEqual(['ConversionChallenge']);
     });
 
     it.each(FINISHED_CATALOG_READS)('%s admits any catalog viewer', (endpoint) => {
-        expect(getRoute(endpoint)?.authorize).toBe('catalog-viewer');
+        const spec = getRoute(endpoint);
+        expect(spec?.authorize).toBe('catalog-viewer');
+        expect(spec?.orderedView).toEqual(VIEWER_VIEW);
     });
 });

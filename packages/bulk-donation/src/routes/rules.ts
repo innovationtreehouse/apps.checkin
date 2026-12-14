@@ -1,12 +1,12 @@
 /** Finance curation: comment rules (read + delete) and the GL account map. */
-import { httpError, mapServiceErrors, parseBody, parseId } from "@checkin/component-kit";
+import { httpError, mapServiceErrors, pageArgs, parseBody, parseId, query } from "@checkin/component-kit";
 import { LINE_ACCOUNT_TYPES, QUICKBOOKS_LIST_STALE, staleListRefusal } from "@checkin/quickbooks";
 import { z } from "zod";
 import { accountMapService } from "../services/accountMapService";
 import { commentRuleService } from "../services/commentRuleService";
 import { getOrgId, getQuickBooksAccounts } from "../runtime";
 import type { DonationRouteHandler } from "../contract";
-import { auditContext, pageArgs } from "./_shared";
+import { auditContext } from "./_shared";
 
 async function actor(req: Request): Promise<{ userId: number; username: string; correlationId: string | null }> {
   const audit = await auditContext(req);
@@ -45,7 +45,7 @@ async function refuseWrongTypes(data: AccountMapBody, stored?: StoredAccounts | 
 }
 
 export const listCommentRules: DonationRouteHandler = async ({ req }) => {
-  return { TransactionCommentRule: await commentRuleService.listCommentRules(await getOrgId(), pageArgs(req)) };
+  return { TransactionCommentRule: await commentRuleService.listCommentRules(await getOrgId(), pageArgs(query(req))) };
 };
 
 export const deleteCommentRule: DonationRouteHandler = async ({ req, params }) => {
@@ -57,7 +57,7 @@ export const deleteCommentRule: DonationRouteHandler = async ({ req, params }) =
 };
 
 export const listAccountMap: DonationRouteHandler = async ({ req }) => ({
-  AccountMap: await accountMapService.listAccountMaps(await getOrgId(), pageArgs(req)),
+  AccountMap: await accountMapService.listAccountMaps(await getOrgId(), pageArgs(query(req))),
 });
 
 export const createAccountMap: DonationRouteHandler = async ({ req }) => {

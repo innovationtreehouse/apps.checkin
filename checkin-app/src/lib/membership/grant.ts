@@ -1,12 +1,16 @@
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import type { Prisma, OrgMembershipProcess } from "@/generated/prisma/client";
-import { certifyPaymentPlan, PaymentError } from "@/lib/membership/payment";
+import { certifyPaymentPlan, yearVariantId, PaymentError } from "@/lib/membership/payment";
+import { applicationStepRefusal, HOUSEHOLD_CHANGED, renewalProductMissingMessage } from "@/lib/membership/grantRefusals";
 import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import type { DbClient } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { ensureHouseholdMembership, type HouseholdStatus } from "@/lib/membership/householdStatus";
 import { householdApplicationOpenOrBlockedWhere, createRenewalProcess, liveMembershipYear } from "@/lib/membership/renewal";
+import { orgToday } from "@/lib/appSettings";
+import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from "@/lib/household/leads";
+import { membershipYearLabel, NO_MEMBERSHIP_YEAR_REFUSAL } from "@/lib/programYear";
 
 /**
  * The Board's grant control for one membership year: it either maps a payment
@@ -27,6 +31,12 @@ import { householdApplicationOpenOrBlockedWhere, createRenewalProcess, liveMembe
  *   household gets an INITIAL at INTAKE.
  * - A BLOCKED application: refused. Only a board reset or override moves it on.
  * - DENIED: refused.
+ * - No lead of the household has an email on file: refused.
+ * - No membership-year boundary set: opening is refused, since an application
+ *   never opens without its year.
+ * - The household is no longer in `expectedStatus`, the status the Board saw:
+ *   refused and nothing changes. Each write path re-checks it under the
+ *   membership row lock.
  */
 export type GrantResult =
     | { paid: true; process: OrgMembershipProcess }
@@ -41,91 +51,121 @@ export function grantMessage(result: GrantResult): string {
     return `${what} ${result.opened ? "opened" : "already open"}: the family completes it, then grant once it reaches payment.`;
 }
 
-const IN_FLIGHT_WHERE: Prisma.OrgMembershipProcessWhereInput = {
+/** The application a grant acts on: the household's newest one matching this. */
+export const grantInFlightWhere: Prisma.OrgMembershipProcessWhereInput = {
     OR: [
         { kind: "INITIAL", status: { in: [...IN_FLIGHT_INITIAL] } },
         { kind: "RENEWAL", status: { in: [...IN_FLIGHT_RENEWAL] } },
     ],
 };
 
-/** Refuse any board grant on a DENIED household. */
-export async function refuseGrantIfDenied(householdId: number): Promise<void> {
-    const membership = await prisma.orgMembership.findUnique({ where: { householdId }, select: { status: true } });
-    if (membership?.status === "DENIED") refuseDenied();
-}
-
 function refuseDenied(): never {
     throw new PaymentError("wrong_phase", "This household is denied. Restore it before granting membership.");
+}
+
+function refuseChanged(): never {
+    throw new PaymentError("wrong_phase", HOUSEHOLD_CHANGED);
 }
 
 export async function grantMembership(
     householdId: number,
     actor: { actorId: number; reason: string },
     year: number,
+    expectedStatus: HouseholdStatus,
+    acknowledgeYearMismatch = false,
 ): Promise<GrantResult> {
-    await refuseGrantIfDenied(householdId);
-    const membership = await ensureHouseholdMembership(prisma, householdId);
-
+    const current = await prisma.orgMembership.findUnique({ where: { householdId }, select: { status: true } });
+    if (current?.status === "DENIED") refuseDenied();
+    if ((current?.status ?? "NONE") !== expectedStatus) refuseChanged();
     const existing = await prisma.orgMembershipProcess.findFirst({
-        where: { orgMembershipId: membership.id, ...IN_FLIGHT_WHERE },
+        where: { orgMembership: { householdId }, ...grantInFlightWhere },
         orderBy: { id: "desc" },
     });
 
     if (existing) {
-        if (existing.status === "PENDING_BG_CLEARANCE") {
-            throw new PaymentError("wrong_phase", "This application is already paid and is waiting for its background check.");
-        }
         // COI is enforced inside certifyPaymentPlan, which also refuses any status but PENDING_PAYMENT.
         if (existing.status !== "PENDING_PAYMENT") {
-            throw new PaymentError("wrong_phase", `The household's application is at ${existing.status}; it can be granted once it reaches payment.`);
+            throw new PaymentError("wrong_phase", applicationStepRefusal(existing.status));
         }
         // The certify row records the reason and the granted year in its own transaction.
-        await certifyPaymentPlan(existing.id, actor.actorId, { reason: actor.reason, year });
+        await certifyPaymentPlan(existing.id, actor.actorId, { reason: actor.reason, year, acknowledgeYearMismatch, grant: true, expectedHouseholdStatus: expectedStatus });
         return { paid: true, process: await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: existing.id } }) };
     }
+    // certifyPaymentPlan checks the lead email after the Board check; this covers opening an application.
+    if (!(await hasLeadWithEmail(prisma, householdId))) throw new PaymentError("wrong_phase", GRANT_NEEDS_LEAD_EMAIL);
+    const membership = await ensureHouseholdMembership(prisma, householdId);
 
-    if (membership.status === "ACTIVE") return openRenewal(membership.id);
+    const liveYear = await openingYear();
+    // createRenewalProcess opens only while the locked row is still ACTIVE.
+    if (expectedStatus === "ACTIVE") return openRenewal(membership.id, liveYear);
 
-    const opened = await openInitial(membership.id, householdId, actor);
-    if (opened === "active") {
-        throw new PaymentError("wrong_phase", "This household is already an active member; there is no application to pay.");
-    }
-    if (opened === "denied") refuseDenied();
+    const opened = await openInitial(membership.id, householdId, actor, liveYear, expectedStatus);
+    if (opened === "changed") refuseChanged();
     if (opened === "blocked") {
         throw new PaymentError("wrong_phase", "This household has a blocked application. Reset or override it before granting membership.");
     }
     return { paid: false, ...opened };
 }
 
-/** A lapsed ACTIVE household renews; one already paid for the live year has nothing to pay. */
-async function openRenewal(orgMembershipId: number): Promise<GrantResult> {
+/** The live year on the org's today, which an application the grant opens is for. Refused with no boundary set. */
+async function openingYear(): Promise<number> {
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
-    const liveYear = liveMembershipYear(settings?.orgMembershipYearBoundary, new Date());
+    const liveYear = liveMembershipYear(settings?.orgMembershipYearBoundary, await orgToday());
+    if (liveYear === null) throw new PaymentError("wrong_phase", NO_MEMBERSHIP_YEAR_REFUSAL);
+    return liveYear;
+}
+
+export type RenewalBar = { reason: "settled" } | { reason: "no_product"; yearLabel: string };
+
+/**
+ * The live membership year (null with no boundary set) and why a renewal for it
+ * can't open for this household: already paid for it, or no store product to pay
+ * through. Out of renewal season the live year is the one in progress, so an
+ * unpaid household is lapsed; in season it is the coming year.
+ */
+export async function liveYearRenewalBar(orgMembershipId: number): Promise<{ liveYear: number | null; bar: RenewalBar | null }> {
+    const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
+    const liveYear = liveMembershipYear(settings?.orgMembershipYearBoundary, await orgToday());
     const settled = await prisma.orgMembershipProcess.findFirst({ where: { orgMembershipId, ...settledThisCycleWhere(liveYear) }, select: { id: true } });
-    if (settled) throw new PaymentError("wrong_phase", "This household has already paid for the current membership year.");
-    const process = await createRenewalProcess(orgMembershipId);
-    if (!process) throw new PaymentError("wrong_phase", "This household's membership changed while you were looking at it. Reload and try again.");
+    if (settled) return { liveYear, bar: { reason: "settled" } };
+    if (liveYear !== null && !(await yearVariantId(liveYear))) {
+        return { liveYear, bar: { reason: "no_product", yearLabel: membershipYearLabel(liveYear) } };
+    }
+    return { liveYear, bar: null };
+}
+
+/**
+ * A lapsed ACTIVE household renews for the live year; one already paid for it has nothing to pay.
+ * The renewal pays for that year, so it opens only while the year has a store product.
+ */
+async function openRenewal(orgMembershipId: number, liveYear: number): Promise<GrantResult> {
+    const { bar } = await liveYearRenewalBar(orgMembershipId);
+    if (bar?.reason === "settled") throw new PaymentError("wrong_phase", "This household has already paid for the current membership year.");
+    if (bar?.reason === "no_product") throw new PaymentError("wrong_phase", renewalProductMissingMessage(bar.yearLabel));
+    const process = await createRenewalProcess(orgMembershipId, liveYear);
+    if (!process) refuseChanged();
     return { paid: false, process, opened: true };
 }
 
 /**
  * Open an INITIAL application at INTAKE, serialized on the membership row like
- * startIntake. The DENIED, ACTIVE and BLOCKED checks sit under that row lock, so a
- * deny, an activation or a block that lands after the caller's pre-check still
- * stops the open: an active household only renews.
+ * startIntake. The status and BLOCKED checks sit under that row lock, so a deny,
+ * an activation, a revoke or a block that lands after the caller's pre-check
+ * still stops the open.
  */
 async function openInitial(
     orgMembershipId: number,
     householdId: number,
     actor: { actorId: number; reason: string },
-): Promise<{ process: OrgMembershipProcess; opened: boolean } | "denied" | "active" | "blocked"> {
+    membershipYear: number,
+    expectedStatus: HouseholdStatus,
+): Promise<{ process: OrgMembershipProcess; opened: boolean } | "changed" | "blocked"> {
     const findInFlight = (db: DbClient) =>
         db.orgMembershipProcess.findFirst({ where: { orgMembershipId, kind: "INITIAL", status: { in: [...IN_FLIGHT_INITIAL] } }, orderBy: { id: "desc" } });
     try {
         return await prisma.$transaction(async (tx) => {
             const [locked] = await tx.$queryRaw<{ status: HouseholdStatus }[]>`SELECT status FROM "OrgMembership" WHERE id = ${orgMembershipId} FOR UPDATE`;
-            if (locked?.status === "DENIED") return "denied" as const;
-            if (locked?.status === "ACTIVE") return "active" as const;
+            if (locked?.status !== expectedStatus) return "changed" as const;
             await lockLiveHouseholds(tx, [householdId]);
             const open = await tx.orgMembershipProcess.findMany({
                 where: { orgMembershipId, ...householdApplicationOpenOrBlockedWhere },
@@ -133,7 +173,7 @@ async function openInitial(
             });
             if (open.some((p) => p.status === "BLOCKED")) return "blocked" as const;
             if (open[0]) return { process: open[0], opened: false };
-            const process = await tx.orgMembershipProcess.create({ data: { orgMembershipId, kind: "INITIAL", status: "INTAKE" } });
+            const process = await tx.orgMembershipProcess.create({ data: { orgMembershipId, kind: "INITIAL", status: "INTAKE", membershipYear } });
             await tx.auditLog.create({
                 data: {
                     actorId: actor.actorId,
@@ -141,7 +181,7 @@ async function openInitial(
                     tableName: "OrgMembershipProcess",
                     affectedEntityId: process.id,
                     secondaryAffectedEntity: householdId,
-                    newData: { orgMembershipId, kind: "INITIAL", status: "INTAKE", openedByGrant: true, reason: actor.reason },
+                    newData: { orgMembershipId, kind: "INITIAL", status: "INTAKE", membershipYear, openedByGrant: true, reason: actor.reason },
                 },
             });
             return { process, opened: true };

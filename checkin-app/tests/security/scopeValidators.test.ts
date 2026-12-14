@@ -132,6 +132,7 @@ describe('CI gate — zero errors over the real registry', () => {
 describe('coverage-only bindings stay inert', () => {
     const COVERAGE_ONLY = [
         'VolunteerRosterRow',
+        'AgreementResignRow',
         'BudgetOwnerApprover',
         'BudgetOwnerTreasurer',
         'PersonMailAlias',
@@ -139,6 +140,12 @@ describe('coverage-only bindings stay inert', () => {
         'UnconfirmedStockRow',
         'UnconfirmedStockSettlement',
         'FinanceViewLog',
+        'CompliancePerson',
+        'CompliancePositionHolder',
+        'ComplianceUpcomingLapse',
+        'ComplianceStampedLead',
+        'ComplianceMergeInherited',
+        'ComplianceBlanketStamp',
     ];
     const views = [
         ...[...allRoutes()].map(([endpoint, spec]) => ({ endpoint, models: spec.returns ?? [], orderedView: spec.orderedView })),

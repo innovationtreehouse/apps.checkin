@@ -21,7 +21,10 @@ vi.mock("../../src/sync/streams.js", () => ({
   rereadBalanceTransactions: vi.fn(),
 }));
 
+vi.mock("../../src/shopify/scopes.js", () => ({ assertRequiredScopes: vi.fn() }));
+
 import { runIncremental } from "../../src/sync/incremental.js";
+import { assertRequiredScopes } from "../../src/shopify/scopes.js";
 import {
   syncOrders,
   syncPayouts,
@@ -94,9 +97,20 @@ it("re-reads after every forward pull, so a re-read can never hold back the forw
     return reread;
   });
 
+  vi.mocked(assertRequiredScopes).mockImplementationOnce(async () => {
+    order.push("scopes");
+  });
+
   await runIncremental(prismaSentinel, client, "store-1", cfg);
 
-  expect(order).toEqual(["orders", "payouts", "balance", "reread payouts", "reread balance"]);
+  expect(order).toEqual(["scopes", "orders", "payouts", "balance", "reread payouts", "reread balance"]);
+});
+
+it("reads nothing when the app is missing a scope, so the run fails on that alone", async () => {
+  vi.mocked(assertRequiredScopes).mockRejectedValueOnce(new Error("Shopify app is missing access scope: read_products."));
+
+  await expect(runIncremental(prismaSentinel, client, "store-1", cfg)).rejects.toThrow("read_products");
+  expect(syncOrders).not.toHaveBeenCalled();
 });
 
 it("gives the re-read half of the run deadline and reports when it stopped there", async () => {

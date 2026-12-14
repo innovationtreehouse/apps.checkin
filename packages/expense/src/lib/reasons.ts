@@ -8,7 +8,6 @@ export type QueueTab = "expenses" | "holds" | "qb" | "board";
 
 export type ReasonCode =
   | "BUCKET_TO_ASSIGN"
-  | "BUCKET_UNKNOWN"
   | "OWNER_EXCEPTION"
   | "CAPITAL_REVIEW"
   | "CAPITAL_THRESHOLDS_UNSET"
@@ -57,7 +56,7 @@ export interface ReasonFacts {
   capitalThresholdsUnset: boolean;
   /** The tax finance approved on the expense, or null when it approved none. */
   approvedTaxCents: number | null;
-  approvals: { status: string; ownerId: number | null }[];
+  approvals: { status: string; budgetOwnerId: number | null }[];
   /** Lines with a pending account-mapping hold. */
   heldLines: number;
   boardApprovalNeeded: boolean;
@@ -98,8 +97,7 @@ export function deriveReasons(f: ReasonFacts): DerivedReason[] {
   const out: DerivedReason[] = [];
 
   if (open) {
-    if (e.state === "assign_ownership" && f.approvals.some((a) => a.ownerId === null)) out.push(reason("BUCKET_TO_ASSIGN", "expenses"));
-    if (f.approvals.some((a) => a.status === "unknown")) out.push(reason("BUCKET_UNKNOWN", "expenses"));
+    if (e.state === "assign_ownership" && f.approvals.some((a) => a.budgetOwnerId === null)) out.push(reason("BUCKET_TO_ASSIGN", "expenses"));
     if (f.approvals.some((a) => a.status === "exception_raised")) out.push(reason("OWNER_EXCEPTION", "expenses"));
     if (e.state === "capital_review") out.push(reason("CAPITAL_REVIEW", "expenses"));
     if (e.state === "capital_review" && f.capitalThresholdsUnset) out.push(reason("CAPITAL_THRESHOLDS_UNSET", "expenses"));

@@ -2,30 +2,25 @@
 
 import { useState } from "react";
 import { useSession } from "next-auth/react";
-import { Alert, Button, Card, Checkbox, Container, Group, Radio, Stack, Text, Textarea, Title } from "@mantine/core";
-import { notifications } from "@mantine/notifications";
-import { LoadError, showSuccess } from "@checkin/component-ui";
+import { Card, Checkbox, Container, Stack, Text, Title } from "@mantine/core";
+import { errorMessage, FAILURE_TEXT, HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { modals } from "@mantine/modals";
 import { type AlertTone } from "@/components/admin/AlertBanner";
-import { useLoad } from "@/lib/api";
+import { api, useLoad } from "@/lib/api";
 import { notifyNavRefresh } from "@/lib/nav-refresh";
 
 import { PageLoader } from "@/components/ui/PageLoader";
-interface Person {
-    id: number;
-    name: string | null;
-    email: string | null;
-}
-// Shape returned by GET /api/membership/reviews (security-stripped model rows).
-// Every item is a check review. One with a person returns them (name + household);
-// one a household asked for also returns that household and its leads, the people
-// its first reviewer names from. Children are never sent.
-interface QueueItem {
-  id: number;
-  subjectPerson: { id: number; name: string | null; householdId: number | null; household: { name: string | null } | null } | null;
-  requestedForHousehold: { name: string | null; householdMembers: Person[] } | null;
-  _count: { attestations: number };
-}
+import { ApprovedList } from "./ApprovedList";
+import { QueueCard } from "./QueueCard";
+import { openReasonModal } from "./reasonModal";
+import { RejectedList } from "./RejectedList";
+import { applicantLabel, approvalsSoFar, personName, type QueueItem } from "./reviewQueue";
+
+/** The route's words for a failure, else this action's own text. */
+const failureText = (e: unknown, fallback: string) => {
+  const text = errorMessage(e);
+  return text === FAILURE_TEXT ? fallback : text;
+};
 
 export default function MembershipReviewPage() {
   const { data: session, status: sessionStatus } = useSession();
@@ -46,31 +41,19 @@ export default function MembershipReviewPage() {
   const [showMine, setShowMine] = useState(false);
   // Reviews this reviewer already approved that have not cleared.
   const { data: mineAnswer, error: mineError, reload: reloadMine } = useLoad<{ queue?: QueueItem[] }>(showMine ? "/api/membership/reviews?mine=1" : null);
-  const mine = mineAnswer?.queue ?? [];
   const [showRejected, setShowRejected] = useState(false);
   // Blocked reviews whose rejection is this reviewer's.
   const { data: rejectedAnswer, error: rejectedError, reload: reloadRejected } = useLoad<{ queue?: QueueItem[] }>(showRejected ? "/api/membership/reviews?rejected=1" : null);
-  const rejected = rejectedAnswer?.queue ?? [];
 
   const changeToApprove = async (processId: number) => {
     setBusyId(processId);
     try {
-      const res = await fetch("/api/membership/reviews", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ processId, result: "APPROVE" }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        showSuccess("Your answer is now an approval. The review needs one more reviewer to clear.");
-        notifyNavRefresh();
-      } else {
-        notifications.show({ color: "red", message: data.error || "Could not change your answer.", autoClose: false });
-      }
-      reload();
-      reloadRejected();
-    } catch {
-      notifications.show({ color: "red", message: "Network error.", autoClose: false });
+      await api("/api/membership/reviews", { method: "POST", body: JSON.stringify({ processId, result: "APPROVE" }) });
+      showSuccess("Your answer is now an approval. The review needs one more reviewer to clear.");
+      notifyNavRefresh();
+    } catch (e) {
+      showError(failureText(e, "Could not change your answer."));
+      if (e instanceof HttpError) { reload(); reloadRejected(); }
     } finally {
       setBusyId(null);
     }
@@ -96,228 +79,144 @@ export default function MembershipReviewPage() {
   const resetReview = async (processId: number, reason: string, wrongPerson: boolean, closeAsWrongPerson = false) => {
     setBusyId(processId);
     try {
-      const res = await fetch("/api/membership-ops/applications/review-override", {
+      await api("/api/membership-ops/applications/review-override", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ processId, action: "reset", reason, wrongPerson, closeAsWrongPerson }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        showSuccess(closeAsWrongPerson ? "Review closed as opened for the wrong person." : "Review started over — reviewers have been notified.");
-        // A repeated reset passes the server's check once the review is open, so the row stays busy until it re-reads.
-        await Promise.all([reload(), reloadMine()]);
-        notifyNavRefresh();
-      } else {
-        notifications.show({ color: "red", message: data.error || "Could not reset this review.", autoClose: false });
-        await Promise.all([reload(), reloadMine()]);
-      }
-    } catch {
-      notifications.show({ color: "red", message: "Network error.", autoClose: false });
+      showSuccess(closeAsWrongPerson ? "Review closed as opened for the wrong person." : "Review started over — reviewers have been notified.");
+      // A repeated reset passes the server's check once the review is open, so the row stays busy until it re-reads.
+      await Promise.all([reload(), reloadMine()]);
+      notifyNavRefresh();
+    } catch (e) {
+      showError(failureText(e, "Could not reset this review."));
+      if (e instanceof HttpError) await Promise.all([reload(), reloadMine()]);
     } finally {
       setBusyId(null);
     }
   };
 
   const confirmReset = (item: QueueItem) => {
-    let reason = "";
     let wrongPerson = false;
-    const modalId = modals.openConfirmModal({
+    openReasonModal({
       title: "Start this background-check review over?",
-      children: (
-        <Stack gap="xs">
-          <Text size="sm">
-            This discards all {item._count.attestations} approval(s) recorded for{" "}
-            <strong>{applicantLabel(item)}</strong> — yours included — and asks the reviewers to start
-            again. The check has not cleared, so nothing else changes.
-          </Text>
-          <Textarea label="Reason" required autosize minRows={2} onChange={(e) => { reason = e.currentTarget.value; }} />
-          {item.requestedForHousehold && item.subjectPerson && (
-            <Checkbox
-              label="The review names the wrong person — the next reviewer names again"
-              onChange={(e) => { wrongPerson = e.currentTarget.checked; }}
-            />
-          )}
-        </Stack>
+      body: (
+        <>
+          This discards all {item._count.attestations} approval(s) recorded for{" "}
+          <strong>{applicantLabel(item)}</strong> — yours included — and asks the reviewers to start
+          again. The check has not cleared, so nothing else changes.
+        </>
       ),
-      labels: { confirm: "Start over", cancel: "Cancel" },
-      confirmProps: { color: "orange" },
-      closeOnConfirm: false,
-      onConfirm: () => {
-        if (!reason.trim()) {
-          notifications.show({ color: "red", message: "A reason is required to start a review over.", autoClose: false });
-          return;
-        }
-        modals.close(modalId);
-        resetReview(item.id, reason.trim(), wrongPerson);
-      },
+      extra: item.requestedForHousehold && item.subjectPerson && (
+        <Checkbox
+          label="The review names the wrong person — the next reviewer names again"
+          onChange={(e) => { wrongPerson = e.currentTarget.checked; }}
+        />
+      ),
+      confirmLabel: "Start over",
+      color: "orange",
+      missingReason: "A reason is required to start a review over.",
+      onReason: (reason) => resetReview(item.id, reason, wrongPerson),
     });
   };
 
   // B27: the Board closes a review opened for the wrong person; its decisions stay on record and stop counting.
-  const confirmCloseWrongPerson = (item: QueueItem) => {
-    let reason = "";
-    const modalId = modals.openConfirmModal({
+  const confirmCloseWrongPerson = (item: QueueItem) =>
+    openReasonModal({
       title: "Close this check review as opened for the wrong person?",
-      children: (
-        <Stack gap="xs">
-          <Text size="sm">
-            This closes the review of <strong>{applicantLabel(item)}</strong>. Its decisions stay on record
-            against it but no longer count against anyone. The Board can reopen it.
-          </Text>
-          <Textarea label="Reason" required autosize minRows={2} onChange={(e) => { reason = e.currentTarget.value; }} />
-        </Stack>
+      body: (
+        <>
+          This closes the review of <strong>{applicantLabel(item)}</strong>. Its decisions stay on record
+          against it but no longer count against anyone. The Board can reopen it.
+        </>
       ),
-      labels: { confirm: "Close review", cancel: "Cancel" },
-      confirmProps: { color: "red" },
-      closeOnConfirm: false,
-      onConfirm: () => {
-        if (!reason.trim()) {
-          notifications.show({ color: "red", message: "A reason is required to close a review as opened for the wrong person.", autoClose: false });
-          return;
-        }
-        modals.close(modalId);
-        resetReview(item.id, reason.trim(), false, true);
-      },
+      confirmLabel: "Close review",
+      color: "red",
+      missingReason: "A reason is required to close a review as opened for the wrong person.",
+      onReason: (reason) => resetReview(item.id, reason, false, true),
     });
-  };
 
   const undoApproval = async (processId: number, reason: string) => {
     setBusyId(processId);
     try {
-      const res = await fetch("/api/membership/reviews/undo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ processId, reason }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        showSuccess("Your approval was withdrawn. The review is waiting for reviewers again.");
-        notifyNavRefresh();
-      } else {
-        notifications.show({ color: "red", message: data.error || "Could not undo your approval.", autoClose: false });
-      }
-      reload();
-      reloadMine();
-    } catch {
-      notifications.show({ color: "red", message: "Network error.", autoClose: false });
+      await api("/api/membership/reviews/undo", { method: "POST", body: JSON.stringify({ processId, reason }) });
+      showSuccess("Your approval was withdrawn. The review is waiting for reviewers again.");
+      notifyNavRefresh();
+    } catch (e) {
+      showError(failureText(e, "Could not undo your approval."));
+      if (e instanceof HttpError) { reload(); reloadMine(); }
     } finally {
       setBusyId(null);
     }
   };
 
-  const confirmUndo = (item: QueueItem) => {
-    let reason = "";
-    const modalId = modals.openConfirmModal({
+  const confirmUndo = (item: QueueItem) =>
+    openReasonModal({
       title: "Undo your approval?",
-      children: (
-        <Stack gap="xs">
-          <Text size="sm">
-            This withdraws your approval of <strong>{applicantLabel(item)}</strong>. The review goes back
-            to waiting for two approvals. The person it names stays named.
-          </Text>
-          <Textarea label="Reason" required autosize minRows={2} onChange={(e) => { reason = e.currentTarget.value; }} />
-        </Stack>
+      body: (
+        <>
+          This withdraws your approval of <strong>{applicantLabel(item)}</strong>. The review goes back
+          to waiting for two approvals. The person it names stays named.
+        </>
       ),
-      labels: { confirm: "Undo my approval", cancel: "Cancel" },
-      confirmProps: { color: "orange" },
-      closeOnConfirm: false,
-      onConfirm: () => {
-        if (!reason.trim()) {
-          notifications.show({ color: "red", message: "A reason is required to undo an approval.", autoClose: false });
-          return;
-        }
-        modals.close(modalId);
-        undoApproval(item.id, reason.trim());
-      },
+      confirmLabel: "Undo my approval",
+      color: "orange",
+      missingReason: "A reason is required to undo an approval.",
+      onReason: (reason) => undoApproval(item.id, reason),
     });
-  };
 
   const dismissReview = async (processId: number, reason: string) => {
     setBusyId(processId);
     try {
-      const res = await fetch("/api/membership/reviews/dismiss", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ processId, reason }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        notifications.show({ message: "Dismissed: the check is no longer marked started." });
-        notifyNavRefresh();
-      } else {
-        notifications.show({ color: "red", message: data.error || "Could not dismiss this check review.", autoClose: false });
-      }
-      reload();
-    } catch {
-      notifications.show({ color: "red", message: "Network error.", autoClose: false });
+      await api("/api/membership/reviews/dismiss", { method: "POST", body: JSON.stringify({ processId, reason }) });
+      showSuccess("Dismissed: the check is no longer marked started.");
+      notifyNavRefresh();
+    } catch (e) {
+      showError(failureText(e, "Could not dismiss this check review."));
+      if (e instanceof HttpError) reload();
     } finally {
       setBusyId(null);
     }
   };
 
-  const confirmDismiss = (item: QueueItem) => {
-    let reason = "";
-    const modalId = modals.openConfirmModal({
+  const confirmDismiss = (item: QueueItem) =>
+    openReasonModal({
       title: "Dismiss: opened by mistake",
-      children: (
-        <Stack gap="xs">
-          <Text size="sm">
-            This undoes the &quot;check started&quot; mark on <strong>{applicantLabel(item)}</strong>. It decides
-            nothing: no approval, no rejection. Check the background-check tool first.
-          </Text>
-          <Textarea label="Reason" required autosize minRows={2} onChange={(e) => { reason = e.currentTarget.value; }} />
-        </Stack>
+      body: (
+        <>
+          This undoes the &quot;check started&quot; mark on <strong>{applicantLabel(item)}</strong>. It decides
+          nothing: no approval, no rejection. Check the background-check tool first.
+        </>
       ),
-      labels: { confirm: "Dismiss", cancel: "Cancel" },
-      closeOnConfirm: false,
-      onConfirm: () => {
-        if (!reason.trim()) {
-          notifications.show({ color: "red", message: "A reason is required to dismiss a check review.", autoClose: false });
-          return;
-        }
-        modals.close(modalId);
-        dismissReview(item.id, reason.trim());
-      },
+      confirmLabel: "Dismiss",
+      missingReason: "A reason is required to dismiss a check review.",
+      onReason: (reason) => dismissReview(item.id, reason),
     });
-  };
 
   const submit = async (processId: number, result: "APPROVE" | "REJECT") => {
     if (result === "REJECT" && !reviewNotes[processId]?.trim()) return;
     setBusyId(processId);
     setMessage(undefined);
     try {
-      const res = await fetch("/api/membership/reviews", {
+      await api("/api/membership/reviews", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ processId, result, isMarkedVolunteerFamily: !!volunteer[processId], note: reviewNotes[processId]?.trim() || undefined, subjectPersonIds: subjectIdsFor(processId) }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        showSuccess(result === "APPROVE" ? "Attestation recorded — thank you." : "Recorded. The board has been notified.");
-        setSubjects((s) => { const next = { ...s }; delete next[processId]; return next; });
+      showSuccess(result === "APPROVE" ? "Attestation recorded — thank you." : "Recorded. The board has been notified.");
+      setSubjects((s) => { const next = { ...s }; delete next[processId]; return next; });
+      notifyNavRefresh();
+    } catch (e) {
+      if (e instanceof HttpError && e.code === "already_attested") {
+        showError(failureText(e, "Already attested."));
         reload();
-        notifyNavRefresh();
-      } else if (data.code === "already_attested") {
-        notifications.show({ color: "red", message: data.error || "Already attested.", autoClose: false });
-        reload();
+      } else if (e instanceof HttpError) {
+        setMessage({ processId, text: failureText(e, "Could not record your attestation."), tone: "error" });
       } else {
-        setMessage({ processId, text: data.error || "Could not record your attestation.", tone: "error" });
+        showError(errorMessage(e));
       }
-    } catch {
-      notifications.show({ color: "red", message: "Network error.", autoClose: false });
     } finally {
       setBusyId(null);
     }
   };
-
-  // Who this review is about — its person, else the household that asked for it.
-  const applicantLabel = (item: QueueItem) =>
-    item.subjectPerson
-      ? item.subjectPerson.name || `Person #${item.subjectPerson.id}`
-      : item.requestedForHousehold?.name || `Household (review #${item.id})`;
-
-  // A queue review only ever holds approvals.
-  const approvalsSoFar = (item: QueueItem) => item._count.attestations;
 
   // The person this reviewer is deciding on — the named one, else the lead they picked.
   const chosenSubject = (item: QueueItem) => item.subjectPerson?.id ?? subjects[item.id] ?? null;
@@ -330,12 +229,6 @@ export default function MembershipReviewPage() {
     const item = queue.find((q) => q.id === processId);
     const picked = item && !item.subjectPerson ? subjects[processId] : undefined;
     return picked === undefined ? [] : [picked];
-  };
-
-  const personName = (item: QueueItem, personId: number) => {
-    if (item.subjectPerson?.id === personId) return item.subjectPerson.name || `Person #${personId}`;
-    const p = (item.requestedForHousehold?.householdMembers ?? []).find((m) => m.id === personId);
-    return p?.name || p?.email || `Person #${personId}`;
   };
 
   // Attesting is a one-click, two-of-two decision, and the SECOND approval
@@ -418,55 +311,26 @@ export default function MembershipReviewPage() {
       />
 
       {showRejected && (
-        <Stack mt="md">
-          {rejectedError && <LoadError what="the reviews you rejected" message={rejectedError} onRetry={reloadRejected} />}
-          {rejectedAnswer === null ? null : rejected.length === 0 ? (
-            <Text size="sm" c="dimmed">None — no blocked review carries your rejection.</Text>
-          ) : rejected.map((item) => (
-            <Card key={item.id} withBorder radius="md" padding="lg" bg="var(--mantine-color-gray-0)">
-              <Text fw={700}>{applicantLabel(item)}</Text>
-              <Text size="xs" c="dimmed" mt={4}>You rejected this, so it is blocked.</Text>
-              <Group mt="sm">
-                <Button size="xs" variant="default" loading={busyId === item.id} onClick={() => confirmChangeToApprove(item)}>
-                  Change to approve
-                </Button>
-              </Group>
-            </Card>
-          ))}
-        </Stack>
+        <RejectedList
+          rejectedAnswer={rejectedAnswer}
+          rejectedError={rejectedError}
+          reloadRejected={reloadRejected}
+          busyId={busyId}
+          onChangeToApprove={confirmChangeToApprove}
+        />
       )}
 
       {showMine && (
-        <Stack mt="md">
-          {mineError && <LoadError what="the reviews you approved" message={mineError} onRetry={reloadMine} />}
-          {mineAnswer === null ? null : mine.length === 0 ? (
-            <Text size="sm" c="dimmed">None — every review you approved has cleared.</Text>
-          ) : mine.map((item) => (
-            <Card key={item.id} withBorder radius="md" padding="lg" bg="var(--mantine-color-gray-0)">
-              <Text fw={700}>{applicantLabel(item)}</Text>
-              <Text size="xs" c="dimmed" mt={4}>
-                You approved this. {approvalsSoFar(item)}/2 approvals so far.
-              </Text>
-              <Group mt="sm">
-                <Button size="xs" variant="default" loading={busyId === item.id} onClick={() => confirmUndo(item)}>
-                  Undo my approval
-                </Button>
-                {canReset ? (
-                  <>
-                    <Button size="xs" variant="default" loading={busyId === item.id} onClick={() => confirmReset(item)}>
-                      Start review over
-                    </Button>
-                    <Button size="xs" variant="default" color="red" loading={busyId === item.id} onClick={() => confirmCloseWrongPerson(item)}>
-                      Close: opened for the wrong person
-                    </Button>
-                  </>
-                ) : (
-                  <Text size="xs" c="dimmed">A board member can start this review over.</Text>
-                )}
-              </Group>
-            </Card>
-          ))}
-        </Stack>
+        <ApprovedList
+          mineAnswer={mineAnswer}
+          mineError={mineError}
+          reloadMine={reloadMine}
+          busyId={busyId}
+          canReset={canReset}
+          onUndo={confirmUndo}
+          onReset={confirmReset}
+          onCloseWrongPerson={confirmCloseWrongPerson}
+        />
       )}
 
       {loadError && <Stack mt="md"><LoadError what="the review queue" message={loadError} onRetry={reload} /></Stack>}
@@ -477,92 +341,24 @@ export default function MembershipReviewPage() {
         </Card>
       ) : (
         <Stack mt="md">
-          {queue.map((item) => {
-            const subject = item.subjectPerson;
-            const requested = item.requestedForHousehold;
-            const leads = requested?.householdMembers ?? [];
-            return (
-            <Card key={item.id} withBorder radius="md" padding="lg">
-              <Text fw={700} fz="lg">{applicantLabel(item)}</Text>
-              <Text size="sm" c="dimmed" mt={4}>
-                {subject
-                  ? `Background check for ${subject.name || `Person #${subject.id}`} · ${subject.household?.name ? `Household: ${subject.household.name}` : "No household on file"}`
-                  : leads.length > 0
-                    ? leads.map((p) => `${p.name || "—"}${p.email ? ` <${p.email}>` : ""}`).join(", ")
-                    : "No household lead on file."}
-              </Text>
-              <Text size="xs" c="dimmed" mt={4}>{approvalsSoFar(item)}/2 approvals so far.</Text>
-
-              {/* Whose report did you read? A review a household asked for names nobody
-                  until its first decision, approve or reject; the server refuses one
-                  without a name. Once named, a later reviewer decides on that person. */}
-              {!subject && (
-                <Stack gap={4} mt="md">
-                  {leads.length === 0 ? (
-                    <Text size="sm" c="dimmed">No household leads on file — this review cannot be decided.</Text>
-                  ) : (
-                    <Radio.Group
-                      label="Whose check did you review?"
-                      description="One adult. A second adult's own check is tracked separately."
-                      value={String(subjects[item.id] ?? "")}
-                      onChange={(v) => pickSubject(item.id, Number(v))}
-                    >
-                      <Stack gap={4} mt={4}>
-                        {leads.map((p) => (
-                          <Radio key={p.id} value={String(p.id)} label={p.name || p.email || `Person #${p.id}`} />
-                        ))}
-                      </Stack>
-                    </Radio.Group>
-                  )}
-                </Stack>
-              )}
-
-              {/* The volunteer-only mark is offered only on a review of one of the requesting household's leads. */}
-              {requested && (!subject || leads.some((p) => p.id === subject.id)) && (
-                <Checkbox
-                  my="md"
-                  checked={!!volunteer[item.id]}
-                  onChange={(e) => { const checked = e.currentTarget.checked; setVolunteer((v) => ({ ...v, [item.id]: checked })); }}
-                  label="This is a volunteer only family (no students)"
-                />
-              )}
-
-              <Textarea
-                mt="md"
-                label="Notes"
-                placeholder="Optional for approval, required for rejection"
-                value={reviewNotes[item.id] ?? ""}
-                onChange={(e) => { const value = e.currentTarget.value; setReviewNotes((n) => ({ ...n, [item.id]: value })); }}
-                autosize
-                minRows={2}
-              />
-
-              <Group gap="sm" wrap="wrap" mt="md">
-                <Button
-                  disabled={busyId === item.id || (!subject && chosenSubject(item) === null)}
-                  loading={busyId === item.id}
-                  onClick={() => confirmSubmit(item, "APPROVE")}
-                >
-                  Attest — approve this person
-                </Button>
-                <Button color="red" variant="light" disabled={busyId === item.id || !reviewNotes[item.id]?.trim() || chosenSubject(item) === null} onClick={() => confirmSubmit(item, "REJECT")}>
-                  Reject
-                </Button>
-                {approvalsSoFar(item) === 0 && (
-                  <Button variant="subtle" disabled={busyId === item.id} onClick={() => confirmDismiss(item)}>
-                    Dismiss: opened by mistake
-                  </Button>
-                )}
-              </Group>
-
-              {message?.processId === item.id && (
-                <Alert color={message.tone === "success" ? "treehouseGreen" : "red"} variant="light" mt="md">
-                  {message.text}
-                </Alert>
-              )}
-            </Card>
-            );
-          })}
+          {queue.map((item) => (
+            <QueueCard
+              key={item.id}
+              item={item}
+              busyId={busyId}
+              pickedSubject={subjects[item.id]}
+              chosenSubject={chosenSubject(item)}
+              volunteer={!!volunteer[item.id]}
+              note={reviewNotes[item.id]}
+              message={message?.processId === item.id ? message : undefined}
+              onPick={(personId) => pickSubject(item.id, personId)}
+              onVolunteer={(checked) => setVolunteer((v) => ({ ...v, [item.id]: checked }))}
+              onNote={(value) => setReviewNotes((n) => ({ ...n, [item.id]: value }))}
+              onApprove={() => confirmSubmit(item, "APPROVE")}
+              onReject={() => confirmSubmit(item, "REJECT")}
+              onDismiss={() => confirmDismiss(item)}
+            />
+          ))}
         </Stack>
       )}
     </Container>

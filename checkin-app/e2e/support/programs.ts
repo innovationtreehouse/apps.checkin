@@ -17,7 +17,7 @@ export interface Named { id: number; name: string }
 export async function adultFamily(): Promise<string> {
   const email = await settledFamily();
   const lead = await loginAs(email);
-  const declared = await send(lead, "PATCH", "/api/household/member", { participantId: lead.personaId, over25: true });
+  const declared = await send(lead, "PATCH", "/api/household/member", { personId: lead.personaId, over25: true });
   if (declared.status !== 200) throw new Error(`declare lead over 25: ${declared.status}`);
   return email;
 }
@@ -35,8 +35,8 @@ export async function newProgram(capacity = 2): Promise<Named & { leader: string
     name,
     leadMentorId: (await loginAs(LEADER)).personaId,
     ...PROGRAM_DATES,
-    memberPrice: "40",
-    nonMemberPrice: "50",
+    orgMemberPrice: "40",
+    nonOrgMemberPrice: "50",
     maxParticipants: capacity,
   }).finally(restoreWindow);
   if (created.status !== 200) throw new Error(`create program: ${created.status}`);
@@ -68,15 +68,15 @@ export async function newSession(programId: number, startMinutes: number, endMin
 /** The family's lead claims a place for each youth, leaving them waiting on payment. */
 export async function claim(email: string, programId: number, youthIds: number[]): Promise<void> {
   const lead = await loginAs(email);
-  for (const participantId of youthIds) {
-    const claimed = await send(lead, "POST", `/api/programs/${programId}/participants`, { participantId });
+  for (const personId of youthIds) {
+    const claimed = await send(lead, "POST", `/api/programs/${programId}/participants`, { personId });
     if (claimed.status !== 200) throw new Error(`claim place: ${claimed.status} ${(claimed.json as { error?: string }).error ?? ""}`);
   }
 }
 
 /** Pays the family's claims through the dev Shopify mock, one order per checkout, and checks every place came out active. */
 export async function pay(email: string, programId: number, youthIds: number[]): Promise<void> {
-  const paid = await send(await loginAs(email), "POST", "/api/dev/shopify/orders-paid", { programId, participantIds: youthIds });
+  const paid = await send(await loginAs(email), "POST", "/api/dev/shopify/orders-paid", { programId, personIds: youthIds });
   if (paid.status !== 200) throw new Error(`pay places: ${paid.status}`);
   const { participants } = paid.json as { participants: Array<{ status: string }> };
   if (participants.some((p) => p.status !== "ACTIVE")) throw new Error(`payment left places ${participants.map((p) => p.status)}`);

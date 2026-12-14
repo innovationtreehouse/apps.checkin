@@ -21,11 +21,20 @@
 import { createTrustedAdult, decideReview, renewTrustedAdult, TrustedAdultError } from '@/lib/trusted-adult/service';
 import { normalizeAuditData } from '@/lib/auditPayload';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const sendEmail = jest.fn().mockResolvedValue(true);
 jest.mock('@/lib/email', () => ({
     sendEmail: (...a: unknown[]) => sendEmail(...a),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
+}));
+// An outbox send reaches the same mock as a direct send: recipient, subject and html. Like the
+// real transport it never rejects: a false or a rejection answers failed.
+jest.mock('@/lib/emailTransport', () => ({
+    deliverEmail: async (to: string, subject: string, html: string) => {
+        const sent = await Promise.resolve(sendEmail(to, subject, html)).catch(() => false);
+        return sent ? { outcome: 'sent', messageId: null } : { outcome: 'failed', reason: 'mock send failed' };
+    },
 }));
 
 const TAG = 'trustedadult-concurrency-test';
@@ -55,11 +64,11 @@ describe('trusted-adult mutation concurrency', () => {
         await wipe();
         const hh = await prisma.household.create({ data: { name: `Family HH ${TAG}` } });
         householdId = hh.id;
-        const lead = await prisma.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
         leadId = lead.id;
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         const boardHh = await prisma.household.create({ data: { name: `Board HH ${TAG}` } });
-        boardId = (await prisma.person.create({ data: { name: 'Boardie', isBoardMember: true, householdId: boardHh.id } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'Boardie', isBoardMember: true, householdId: boardHh.id } })).id;
     });
 
     afterAll(async () => {
@@ -139,7 +148,7 @@ describe('trusted-adult mutation concurrency', () => {
 
         // The holder is a move of the board member into the family: it holds the family's
         // household row, as the move route does, until the decision queues on it.
-        const holder = prisma.$transaction(async (tx) => {
+        const holder = fixtureClient.$transaction(async (tx) => {
             await tx.$queryRaw`SELECT id FROM "Household" WHERE id = ${householdId} FOR UPDATE`;
             for (let i = 0; ; i++) {
                 if (i === 100) throw new Error('The action never queued on the Household lock.');
@@ -163,7 +172,7 @@ describe('trusted-adult mutation concurrency', () => {
             expect(await prisma.auditLog.count({ where: { tableName: 'SelfGrantRefusal', actorId: boardId, affectedEntityId: reviewId } })).toBe(1);
         } finally {
             await prisma.auditLog.deleteMany({ where: { tableName: 'SelfGrantRefusal', actorId: boardId } });
-            await prisma.person.update({ where: { id: boardId }, data: { householdId: boardHouseholdId } });
+            await fixtureClient.person.update({ where: { id: boardId }, data: { householdId: boardHouseholdId } });
         }
     });
 });

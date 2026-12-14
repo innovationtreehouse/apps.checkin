@@ -84,9 +84,12 @@ describe("self-grant writers", () => {
         });
     }
 
+    // The dev seed writes grants as the seed, with no acting person to refuse, and never runs in prod.
+    const EXEMPT = new Set(["lib/dev/seedScenario.ts"]);
+
     const writers = sourceFiles(srcRoot)
         .map((f) => ({ rel: path.relative(srcRoot, f), src: fs.readFileSync(f, "utf8") }))
-        .filter(({ src }) => WRITES_GRANT.some((re) => re.test(src)));
+        .filter(({ rel, src }) => !EXEMPT.has(rel) && WRITES_GRANT.some((re) => re.test(src)));
 
     it("finds the known writers", () => {
         expect(writers.map((w) => w.rel).sort()).toEqual([
@@ -94,6 +97,7 @@ describe("self-grant writers", () => {
             "app/api/programs/[id]/volunteers/route.ts",
             "app/api/settings/membership/volunteer-designations/route.ts",
             "lib/membership/review.ts",
+            "lib/programs/copy.ts",
         ]);
     });
 
@@ -111,6 +115,7 @@ describe("self-grant writers", () => {
             "app/api/programs/[id]/volunteers/route.ts": 3,
             "app/api/settings/membership/volunteer-designations/route.ts": 3,
             "lib/membership/review.ts": 4,
+            "lib/programs/copy.ts": 2,
         });
     });
 });

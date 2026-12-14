@@ -18,7 +18,6 @@ export const classifications = {
         lastBackgroundCheck: 'internal',
         emailUndeliverableAt: 'internal',
         notificationSettings: 'personal',
-        emailSuppressed: 'personal',
         householdId: 'public',
         isHouseholdLead: 'public',
         allergies: 'personal',
@@ -49,6 +48,7 @@ export const classifications = {
     Tool: {
         id: 'public',
         name: 'public',
+        nameKey: 'internal',
         safetyGuide: 'public',
     },
     ToolStatus: {
@@ -105,6 +105,8 @@ export const classifications = {
         zohoClaimedAt: 'internal',
         contractSignedAt: 'internal',
         agreementVersion: 'internal',
+        agreementSha256: 'internal',
+        signatureSource: 'internal',
         bgConsentAt: 'internal',
         bgClearedAt: 'internal',
         bgSettleFailedAt: 'internal',
@@ -114,12 +116,20 @@ export const classifications = {
         shopifyOrderId: 'internal',
         paidAt: 'internal',
         appliesToYear: 'public',
+        membershipYear: 'public',
         manualPaymentById: 'internal',
         certificationNote: 'internal',
         renewalReminderSentAt: 'internal',
         isPaymentPlanRequested: 'hardship',
         scholarshipRequestKind: 'hardship',
         paymentPlanYear: 'hardship',
+        submittedAt: 'internal',
+        refundOwedAt: 'internal',
+        checkGate: 'internal',
+        blockedAt: 'internal',
+        archivedAt: 'internal',
+        archivedReason: 'internal',
+        derivedStatus: 'internal',
     },
     ClearanceStepFailure: {
         id: 'public',
@@ -127,6 +137,29 @@ export const classifications = {
         step: 'internal',
         failedAt: 'internal',
         error: 'internal',
+    },
+    AgreementDocumentVersion: {
+        id: 'public',
+        document: 'public',
+        version: 'public',
+        s3Key: 'internal',
+        sha256: 'internal',
+        byteSize: 'internal',
+        pageCount: 'internal',
+        minimumVersion: 'public',
+        resignTiming: 'internal',
+        adoptedAt: 'public',
+        adoptedById: 'internal',
+        note: 'internal',
+    },
+    AgreementMinimumChange: {
+        id: 'public',
+        document: 'public',
+        minimumVersion: 'public',
+        resignTiming: 'internal',
+        changedAt: 'public',
+        changedById: 'internal',
+        note: 'internal',
     },
     MembershipYearVariant: {
         membershipYear: 'public',
@@ -160,23 +193,15 @@ export const classifications = {
         devSigningTarget: 'internal',
         emailFromAddress: 'public',
         emailReplyToAddress: 'public',
-        scholarshipNotifyEmail: 'internal',
-        alertEmailAddress: 'internal',
         boardEmailAddress: 'internal',
         financeContactEmail: 'public',
         financeAlertEmailAddress: 'internal',
         sysadminEmailAddress: 'internal',
         bgReviewerEmailAddress: 'internal',
-        scholarshipAckSubject: 'internal',
-        scholarshipAckMembershipBody: 'internal',
-        scholarshipAckProgramBody: 'internal',
-        outreachOpeningSubject: 'internal',
-        outreachOpeningBody: 'internal',
-        outreachReminderSubject: 'internal',
-        outreachReminderBody: 'internal',
         shopifyOrgMembershipProductId: 'internal',
         shopifyPriceSyncedAt: 'internal',
         shopifyReconcileCursorAt: 'internal',
+        shopifyReconcileCursorGid: 'internal',
         shopifyReconcileLeaseUntil: 'internal',
         shopifyReconcileLeaseToken: 'internal',
         releasedLibraries: 'public',
@@ -286,14 +311,22 @@ export const classifications = {
         shopifyStockParked: 'internal',
         shopifySyncStartedAt: 'internal',
         shopifySyncToken: 'internal',
+        previousRunId: 'public',
+        ongoing: 'public',
+        ongoingReminderSentAt: 'internal',
+        reservationsEnabled: 'public',
+        confirmationDeadline: 'public',
+        confirmationReminderDays: 'public',
+        confirmationRemindersSetAt: 'internal',
+        confirmationRemindersSent: 'internal',
     },
     ProgramInstance: {
         id: 'public',
         programId: 'public',
         name: 'public',
         leadMentorId: 'public',
-        startAt: 'public',
-        endAt: 'public',
+        startDate: 'public',
+        endDate: 'public',
         phase: 'public',
         enrollmentStatus: 'public',
         maxParticipants: 'public',
@@ -318,10 +351,31 @@ export const classifications = {
         wasOrgMemberAtApproval: 'hardship',
         inventoryHeldAt: 'hardship',
         paymentPlanDeniedAt: 'hardship',
+        feeHelpRequest: 'hardship',
         shopifyOrderId: 'internal',
         seatTakenWithoutSaleAt: 'hardship',
         enrollmentBasis: 'hardship',
         endedAt: 'personal',
+        reservedById: 'personal',
+        reservedAt: 'personal',
+    },
+    ProgramOrderSeat: {
+        shopifyOrderId: 'internal',
+        programId: 'public',
+        personId: 'public',
+        seatedAt: 'internal',
+    },
+    ProgramAdministrator: {
+        programId: 'public',
+        personId: 'public',
+    },
+    ReservationNotice: {
+        id: 'public',
+        personId: 'public',
+        programId: 'public',
+        kind: 'public',
+        createdAt: 'public',
+        sentAt: 'public',
     },
     Event: {
         id: 'public',
@@ -501,6 +555,11 @@ export const classifications = {
         invariant: 'internal',
         firstReportedAt: 'internal',
     },
+    SignInFailure: {
+        signIn: 'internal',
+        reason: 'internal',
+        failingSince: 'internal',
+    },
     PersonMerge: {
         id: 'internal',
         fromId: 'internal',
@@ -527,6 +586,32 @@ export const classifications = {
         html: 'internal',
         createdAt: 'internal',
     },
+    OrderReversal: {
+        shopifyOrderId: 'internal',
+        kind: 'internal',
+        recordedAt: 'internal',
+    },
+    RefundRestock: {
+        refundId: 'internal',
+        orderLegacyId: 'internal',
+        recordedAt: 'internal',
+    },
+    RefundRestockLine: {
+        id: 'internal',
+        refundId: 'internal',
+        variantId: 'internal',
+        quantity: 'internal',
+    },
+    RefundRestockSettlement: {
+        refundId: 'internal',
+        programId: 'internal',
+        claimedAt: 'internal',
+    },
+    TestOrderStockReturn: {
+        orderLegacyId: 'internal',
+        programId: 'internal',
+        claimedAt: 'internal',
+    },
     PaymentException: {
         id: 'public',
         kind: 'internal',
@@ -541,6 +626,7 @@ export const classifications = {
         resolutionNote: 'personal',
         detectedAt: 'internal',
         evidence: 'internal',
+        reason: 'internal',
     },
     BulkSend: {
         id: 'internal',
@@ -607,6 +693,28 @@ export const classifications = {
         failedAt: 'internal',
         dismissedById: 'internal',
         dismissedAt: 'internal',
+        note: 'internal',
+    },
+    EmailOutbox: {
+        id: 'internal',
+        templateKey: 'internal',
+        recipient: 'pii',
+        list: 'internal',
+        subject: 'personal',
+        html: 'personal',
+        headers: 'internal',
+        about: 'personal',
+        idempotencyKey: 'internal',
+        status: 'internal',
+        attempts: 'internal',
+        claimedAt: 'internal',
+        firstFailedAt: 'internal',
+        failureReason: 'internal',
+        providerMessageId: 'internal',
+        sentAt: 'internal',
+        dismissedAt: 'internal',
+        autoRetryBy: 'internal',
+        createdAt: 'internal',
     },
 } as const;
 
@@ -621,6 +729,8 @@ export const relations = {
         bgAttestationsAsSubject: { model: 'BackgroundCheckAttestation', isList: true },
         personBgProcesses: { model: 'OrgMembershipProcess', isList: true },
         zohoSigningRequests: { model: 'OrgMembershipProcess', isList: true },
+        agreementVersionsAdopted: { model: 'AgreementDocumentVersion', isList: true },
+        agreementMinimumChanges: { model: 'AgreementMinimumChange', isList: true },
         corporationLeads: { model: 'CorporationLead', isList: true },
         corporationMembers: { model: 'CorporationMember', isList: true },
         programVolunteers: { model: 'ProgramVolunteer', isList: true },
@@ -628,6 +738,10 @@ export const relations = {
         budgetOwnerTreasurerships: { model: 'BudgetOwnerTreasurer', isList: true },
         mailAliases: { model: 'PersonMailAlias', isList: true },
         programParticipants: { model: 'ProgramParticipant', isList: true },
+        programOrderSeats: { model: 'ProgramOrderSeat', isList: true },
+        placesReserved: { model: 'ProgramParticipant', isList: true },
+        programsAdministered: { model: 'ProgramAdministrator', isList: true },
+        reservationNotices: { model: 'ReservationNotice', isList: true },
         programsLed: { model: 'Program', isList: true },
         instancesLed: { model: 'ProgramInstance', isList: true },
         rsvps: { model: 'RSVP', isList: true },
@@ -681,6 +795,12 @@ export const relations = {
     ClearanceStepFailure: {
         process: { model: 'OrgMembershipProcess', isList: false },
     },
+    AgreementDocumentVersion: {
+        adoptedBy: { model: 'Person', isList: false },
+    },
+    AgreementMinimumChange: {
+        changedBy: { model: 'Person', isList: false },
+    },
     MembershipYearVariant: {
     },
     BackgroundCheckAttestation: {
@@ -720,8 +840,13 @@ export const relations = {
     },
     Program: {
         leadMentor: { model: 'Person', isList: false },
+        previousRun: { model: 'Program', isList: false },
+        nextRun: { model: 'Program', isList: false },
         volunteers: { model: 'ProgramVolunteer', isList: true },
+        administrators: { model: 'ProgramAdministrator', isList: true },
         participants: { model: 'ProgramParticipant', isList: true },
+        orderSeats: { model: 'ProgramOrderSeat', isList: true },
+        reservationNotices: { model: 'ReservationNotice', isList: true },
         events: { model: 'Event', isList: true },
         instances: { model: 'ProgramInstance', isList: true },
     },
@@ -737,6 +862,19 @@ export const relations = {
     ProgramParticipant: {
         program: { model: 'Program', isList: false },
         person: { model: 'Person', isList: false },
+        reservedBy: { model: 'Person', isList: false },
+    },
+    ProgramOrderSeat: {
+        program: { model: 'Program', isList: false },
+        person: { model: 'Person', isList: false },
+    },
+    ProgramAdministrator: {
+        program: { model: 'Program', isList: false },
+        person: { model: 'Person', isList: false },
+    },
+    ReservationNotice: {
+        person: { model: 'Person', isList: false },
+        program: { model: 'Program', isList: false },
     },
     Event: {
         attendanceConfirmedBy: { model: 'Person', isList: false },
@@ -790,6 +928,8 @@ export const relations = {
     },
     LifecycleDriftReport: {
     },
+    SignInFailure: {
+    },
     PersonMerge: {
         to: { model: 'Person', isList: false },
     },
@@ -798,6 +938,18 @@ export const relations = {
     DevLedger: {
     },
     DevSentEmail: {
+    },
+    OrderReversal: {
+    },
+    RefundRestock: {
+        lines: { model: 'RefundRestockLine', isList: true },
+    },
+    RefundRestockLine: {
+        refund: { model: 'RefundRestock', isList: false },
+    },
+    RefundRestockSettlement: {
+    },
+    TestOrderStockReturn: {
     },
     PaymentException: {
     },
@@ -827,11 +979,13 @@ export const relations = {
     },
     ProblemDismissal: {
     },
+    EmailOutbox: {
+    },
 } as const;
 
 export const marks = {
     OrgMembershipProcess: ['isPaymentPlanRequested', 'scholarshipRequestKind', 'paymentPlanYear'],
-    ProgramParticipant: ['isPaymentPlanRequested', 'scholarshipRequestKind', 'inventoryHeldAt', 'paymentPlanDeniedAt', 'seatTakenWithoutSaleAt', 'enrollmentBasis'],
+    ProgramParticipant: ['isPaymentPlanRequested', 'scholarshipRequestKind', 'inventoryHeldAt', 'paymentPlanDeniedAt', 'feeHelpRequest', 'seatTakenWithoutSaleAt', 'enrollmentBasis'],
 } as const;
 
 export type Models = keyof typeof classifications;

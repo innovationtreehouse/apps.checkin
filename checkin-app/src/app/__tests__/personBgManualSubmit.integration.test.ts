@@ -17,9 +17,12 @@
 import { submitPersonBgForReview } from '@/lib/membership/personBgSubmit';
 import { POST as SUBMIT_BG } from '@/app/api/membership-audit/person-bg/route';
 import { GET as REVIEW_QUEUE } from '@/app/api/membership/reviews/route';
-import { GET as COMPLIANCE } from '@/app/api/membership-audit/compliance/route';
+import { orgToday } from '@/lib/appSettings';
+import { loadCompliancePolicy } from '@/lib/membership/compliance/policy';
+import { peopleOwingCheck } from '@/lib/membership/compliance/people';
 import { attest, eligibleReviewProcessIds } from '@/lib/membership/review';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
@@ -30,6 +33,7 @@ jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>
 const sendEmailMock = sendEmail as jest.Mock;
 
 const TAG = 'person-bg-submit-test';
+const REVIEWER_LIST = `reviewers-${TAG}@example.com`;
 const RECHECK_MONTHS = 12;
 const BOUNDARY_SEED = new Date('2000-09-01');
 const ADULT_DOB = new Date('1990-01-01');
@@ -48,7 +52,7 @@ async function makeHousehold(slug: string) {
     return prisma.household.create({ data: { name: `${TAG} ${slug}` } });
 }
 async function makePerson(slug: string, householdId: number, data: Partial<{ dateOfBirth: Date | null; lastBackgroundCheck: Date | null; isBackgroundCheckReviewer: boolean; isBoardMember: boolean }> = {}) {
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: {
             email: `${slug}-${TAG}@example.com`,
             name: slug,
@@ -62,7 +66,7 @@ async function makePerson(slug: string, householdId: number, data: Partial<{ dat
 }
 async function attachToProgram(slug: string, personId: number) {
     const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `${TAG} ${slug} program` } });
-    await prisma.programParticipant.create({ data: { programId: program.id, personId } });
+    await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
     return program.id;
 }
 function personBgFor(personId: number) {
@@ -96,7 +100,7 @@ async function cleanup() {
     });
     const pids = procs.map((p) => p.id);
     await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: pids } } });
-    await prisma.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
     await prisma.programVolunteer.deleteMany({ where: { programId: { in: progIds } } });
     await prisma.program.deleteMany({ where: { id: { in: progIds } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: pids } } });
@@ -112,6 +116,7 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
     beforeAll(async () => {
         await cleanup();
         restoreBoardSettings = await snapshotBoardSettings();
+        await prisma.boardSettings.upsert({ where: { id: 1 }, update: { bgReviewerEmailAddress: REVIEWER_LIST }, create: { id: 1, bgReviewerEmailAddress: REVIEWER_LIST } });
         await setRecheckMonths(RECHECK_MONTHS);
 
         const hhA = await makeHousehold('revA');
@@ -124,6 +129,7 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
     });
 
     afterAll(async () => {
+        await prisma.emailOutbox.deleteMany({ where: { recipient: REVIEWER_LIST } });
         await cleanup();
         await restoreBoardSettings();
         await prisma.$disconnect();
@@ -135,6 +141,8 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
         await attachToProgram('submit', subject.id);
 
         sendEmailMock.mockClear();
+        const reviewerPings = () => prisma.emailOutbox.count({ where: { recipient: REVIEWER_LIST, templateKey: 'membership.reviewNeeded' } });
+        const pingsBefore = await reviewerPings();
         await submitPersonBgForReview(subject.id, board);
 
         const proc = await personBgFor(subject.id);
@@ -145,13 +153,14 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
         // Audit: the open (CREATE) + the consent mark (EDIT) both landed on this process.
         const audits = await prisma.auditLog.count({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: proc!.id } });
         expect(audits).toBeGreaterThanOrEqual(1);
-        // First submit pinged reviewers.
-        expect(sendEmailMock.mock.calls.length).toBeGreaterThan(0);
+        // First submit pinged the reviewer list alone, through the email outbox.
+        expect(await reviewerPings()).toBe(pingsBefore + 1);
+        expect(sendEmailMock.mock.calls.length).toBe(0);
 
         // Idempotent: a second submit does not double-open and does not re-ping.
-        sendEmailMock.mockClear();
         await submitPersonBgForReview(subject.id, board);
         expect(await personBgCountFor(subject.id)).toBe(1);
+        expect(await reviewerPings()).toBe(pingsBefore + 1);
         expect(sendEmailMock.mock.calls.length).toBe(0);
     });
 
@@ -227,10 +236,13 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
         const mate = await makePerson('e2e-mate', hh.id, { dateOfBirth: ADULT_DOB });
         await prisma.person.update({ where: { id: mate.id }, data: { isHouseholdLead: true } });
 
+        const needsCheck = async () => {
+            const { needingCheck } = await peopleOwingCheck(prisma, await loadCompliancePolicy(prisma, await orgToday(new Date())));
+            return needingCheck.some((p) => p.personId === subject.id);
+        };
+
         // Before: the subject is on the dashboard's PERSON_BG_NEEDED list.
-        as(board, { isBoardMember: true });
-        let compliance = await (await COMPLIANCE(getReq())).json();
-        expect(compliance.peopleNeedingBgCheck.some((p: { personId: number }) => p.personId === subject.id)).toBe(true);
+        expect(await needsCheck()).toBe(true);
 
         // Submit, then two distinct-household reviewers attest.
         await submitPersonBgForReview(subject.id, board);
@@ -248,8 +260,6 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
         expect((await prisma.person.findUnique({ where: { id: mate.id } }))?.lastBackgroundCheck).toBeNull();
 
         // After: the subject has dropped off the dashboard PERSON_BG_NEEDED list.
-        as(board, { isBoardMember: true });
-        compliance = await (await COMPLIANCE(getReq())).json();
-        expect(compliance.peopleNeedingBgCheck.some((p: { personId: number }) => p.personId === subject.id)).toBe(false);
+        expect(await needsCheck()).toBe(false);
     });
 });

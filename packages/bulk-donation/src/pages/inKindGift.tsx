@@ -51,6 +51,8 @@ interface Gift {
   budgetOwnerName: string | null;
   bucketHeld: boolean;
   capitalReviewNeeded: boolean | null;
+  /** Why the capital asset registration last failed; null unless stuck. */
+  capitalLastError?: string | null;
   totalValueCents: number | null;
   state: WaitingOn | null;
   waitingOn: WaitingOn[];
@@ -58,6 +60,8 @@ interface Gift {
   expenseBooking: string | null;
   qbFirstFailedAt?: string | null;
   qbLastError?: string | null;
+  /** Sent to finance alone; the registry strips it for every other role. */
+  qbFaultText?: string | null;
   inventorySourceKey: string | null;
   inventoryLoadedAt: string | null;
   inventoryLoadFailureReason: string | null;
@@ -181,7 +185,7 @@ function CapitalPanel({ gift, onDone }: { gift: Gift; onDone: () => void }) {
   if (!canWrite) return <Text size="sm">Waiting on finance&apos;s capital review.</Text>;
   let form: ReactNode;
   if (designating) {
-    const body = { lineItems: gift.lines.map((l) => ({ lineItemId: l.id, isCapital: marks[l.id] ?? false, ...(marks[l.id] && owner(l) ? { capitalOwnerId: Number(owner(l)) } : {}) })) };
+    const body = { lineItems: gift.lines.map((l) => ({ lineItemId: l.id, isCapital: marks[l.id] ?? false, ...(marks[l.id] && owner(l) ? { capitalBudgetOwnerId: Number(owner(l)) } : {}) })) };
     form = (
       <>
         <Text size="sm">This gift meets a capital threshold. Mark each line that is a capital asset.</Text>
@@ -193,7 +197,7 @@ function CapitalPanel({ gift, onDone }: { gift: Gift; onDone: () => void }) {
     );
   } else {
     const ready = capital.every((l) => typeof years[l.id] === "number" && owner(l));
-    const body = { items: capital.map((l) => ({ lineItemId: l.id, depreciationYears: Number(years[l.id]), ownerId: Number(owner(l)) })) };
+    const body = { items: capital.map((l) => ({ lineItemId: l.id, depreciationYears: Number(years[l.id]), budgetOwnerId: Number(owner(l)) })) };
     form = (
       <>
         <Text size="sm">Set each capital line&apos;s depreciation period and owner. The assets get their numbers before the gift books.</Text>
@@ -256,6 +260,8 @@ function InKindGiftPage({ source }: { source: InKindSource }) {
           <Text>Bucket: {g.budgetOwnerName ?? "—"}{g.bucketHeld ? " (archived or has no Class)" : ""}</Text>
           <Text>Bookings: revenue {g.revenueBooking ?? "—"}, expense {g.expenseBooking ?? "—"}</Text>
           {g.qbFirstFailedAt && <Text size="sm" c="red">Last error: {g.qbLastError ?? "no error recorded"}</Text>}
+          {g.qbFirstFailedAt && g.qbFaultText && <Text size="sm" c="red">QuickBooks said: {g.qbFaultText}</Text>}
+          {g.capitalLastError && <Text size="sm" c="red">Capital registration failed: {g.capitalLastError}</Text>}
         </Stack>
       </Group>
 

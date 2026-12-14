@@ -16,6 +16,8 @@ import {
   isServiceError,
   mapServiceErrors,
   orgEventStep,
+  pageArgs,
+  pageParams,
   parseBody,
   parseId,
   readJson,
@@ -108,6 +110,38 @@ describe("parseId", () => {
     "0x1f", "0b11", "0o7", "1e2", " 42", "42 ", "012", "+5", "Infinity", "2147483648", "9007199254740993",
   ])("rejects %p with a 400", (raw) => {
     expect(() => parseId(raw, "item id")).toThrow(expect.objectContaining({ status: 400, message: "Invalid item id" }));
+  });
+});
+
+describe("pageParams", () => {
+  const sp = (q: string) => new URLSearchParams(q);
+
+  it("defaults to page 1 of 50", () => {
+    expect(pageParams(sp(""))).toEqual({ page: 1, limit: 50 });
+  });
+
+  it("reads page and limit", () => {
+    expect(pageParams(sp("page=3&limit=20"))).toEqual({ page: 3, limit: 20 });
+  });
+
+  it("clamps limit to 1–200 and page to at least 1", () => {
+    expect(pageParams(sp("page=-4&limit=500"))).toEqual({ page: 1, limit: 200 });
+    expect(pageParams(sp("limit=-3"))).toEqual({ page: 1, limit: 1 });
+  });
+
+  it.each(["abc", "", "NaN", "0"])("takes the default for %j", (raw) => {
+    expect(pageParams(sp(`page=${raw}&limit=${raw}`))).toEqual({ page: 1, limit: 50 });
+  });
+
+  it("truncates decimals and trailing junk the way parseInt does", () => {
+    expect(pageParams(sp("page=2.9&limit=15abc"))).toEqual({ page: 2, limit: 15 });
+  });
+});
+
+describe("pageArgs", () => {
+  it("turns page and limit into skip/take", () => {
+    expect(pageArgs(new URLSearchParams("page=3&limit=20"))).toEqual({ skip: 40, take: 20 });
+    expect(pageArgs(new URLSearchParams(""))).toEqual({ skip: 0, take: 50 });
   });
 });
 

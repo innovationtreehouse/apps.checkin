@@ -48,6 +48,8 @@ const VISITORS_ONLY: CtxNeeds = {
     ledHouseholdMembers: false,
     householdMembers: false,
     enrolledPrograms: false,
+    administeredPrograms: false,
+    administeredHouseholds: false,
 };
 
 function ctx(opts: Partial<CallerContext> = {}): CallerContext {

@@ -158,16 +158,23 @@ export const confirmRelease = (r: ProcessRow, releaseApplication: (reason: strin
 // Closing a long-idle, unpaid application removes it from the board list. Confirm
 // because it's a deliberate cleanup action (kept in the audit log, not deleted).
 export const confirmArchive = (r: ProcessRow, archive: () => void) => {
+  const isReview = r.kind === "PERSON_BG";
   modals.openConfirmModal({
-    title: "Close this application?",
-    children: (
+    title: isReview ? "Close this check review?" : "Close this application?",
+    children: isReview ? (
+      <Text size="sm">
+        This removes the check review of <strong>{processLabel(r)}</strong> (review #{r.id}) from the board list.
+        A record is kept in the audit log, and the board can reopen it. Only do this for
+        a review that has sat idle.
+      </Text>
+    ) : (
       <Text size="sm">
         This removes <strong>{processLabel(r)}</strong> (application #{r.id}) from the board list.
         A record is kept in the audit log, and the board can reopen it. Only do this for
         applications that have sat idle and unpaid.
       </Text>
     ),
-    labels: { confirm: "Close application", cancel: "Cancel" },
+    labels: { confirm: isReview ? "Close check review" : "Close application", cancel: "Cancel" },
     confirmProps: { color: "red" },
     onConfirm: () => archive(),
   });

@@ -11,7 +11,6 @@ export const PATCH = withAuth(
     {},
     async (req, auth) => {
         try {
-            if (auth.type !== 'session') return apiError("Unauthorized", 401);
             const userId = auth.user.id;
 
             const body = await req.json();
@@ -23,14 +22,14 @@ export const PATCH = withAuth(
             if (Object.keys(addressData).length > 0) assertValidAddress(addressData);
             const user = await prisma.person.findUnique({
                 where: { id: userId },
-                select: { householdId: true, isHouseholdLead: true, isSysadmin: true }
+                select: { householdId: true, isHouseholdLead: true }
             });
 
             if (!user || !user.householdId) {
                 return apiError("Household not found", 404);
             }
 
-            if (!user.isHouseholdLead && !user.isSysadmin) {
+            if (!user.isHouseholdLead) {
                 return apiError("Only household leads can edit household settings", 403);
             }
 

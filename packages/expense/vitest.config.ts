@@ -14,5 +14,20 @@ export default defineConfig({
     // DB-backed suites share one expense DB and clean after each test (src/__tests__/setup.ts),
     // so files must not run in parallel against each other.
     fileParallelism: false,
+    coverage: {
+      provider: "v8",
+      include: ["src/**"],
+      // Pages are covered by the browser e2e tier, not here.
+      exclude: [
+        "src/pages/**",
+        "**/*.tsx",
+        "src/**/__tests__/**",
+        "src/**/*.test.ts",
+        "**/*.d.ts",
+        "src/generated/**",
+      ],
+      // Finance-library floor, measured with the database tier on.
+      thresholds: { lines: 85 },
+    },
   },
 });

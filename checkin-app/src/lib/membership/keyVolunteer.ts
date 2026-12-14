@@ -1,21 +1,20 @@
 import prisma from "@/lib/prisma";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
-import { personActor } from "@/lib/auditActor";
 import { zohoSign } from "@/lib/membership/contract/zohoProvider";
 import { signingMockActive } from "@/lib/membership/contract/signingTarget";
-import { kvaDocumentInPlace, KVA_FILENAME, loadKvaPdf } from "@/lib/membership/contract/agreementDocument";
+import { currentAgreementFileInPlace, KVA_FILENAME } from "@/lib/membership/contract/agreementDocument";
 import { KVA_SIGN_FIELDS } from "@/lib/membership/contract/signFields";
 import { ExternalError, pullSignatureStatus, signingUrlForProcess, type SigningDocument } from "@/lib/membership/external";
-import { archiveOpenKvas, createKva, currentKvaVersion, findOpenKva } from "@/lib/membership/keyVolunteerProcess";
+import { currentKvaVersion, findOpenKva } from "@/lib/membership/keyVolunteerProcess";
 
 /**
- * The Key Volunteer Agreement's self-service signing and the Board's version
- * bump. Granting and removing the role is `setRoleFlag` (lib/roles.ts).
+ * The Key Volunteer Agreement's self-service signing. Granting and removing the
+ * role is `setRoleFlag` (lib/roles.ts); adopting a version is agreementAdoption.ts.
  */
 
 const KVA_DOCUMENT: SigningDocument = {
-    load: () => loadKvaPdf(),
+    agreement: "KEY_VOLUNTEER",
     filename: KVA_FILENAME,
     fieldSpecs: KVA_SIGN_FIELDS,
     title: "Key Volunteer Agreement",
@@ -36,7 +35,7 @@ export interface KeyVolunteerSelfStatus {
 export async function kvaDocumentConfigured(): Promise<boolean> {
     if (await signingMockActive()) return true;
     try {
-        return await kvaDocumentInPlace();
+        return await currentAgreementFileInPlace("KEY_VOLUNTEER");
     } catch (e) {
         logger.error(`Key Volunteer Agreement document check failed: ${e instanceof Error ? e.message : String(e)}`);
         return false;
@@ -72,9 +71,9 @@ export async function syncKeyVolunteerSignature(personId: number): Promise<KeyVo
 }
 
 /**
- * Best-effort recall of Zoho requests whose agreements were archived. A failed
- * recall is logged and left: the archived agreement no longer matches the
- * webhook, so a late signature changes nothing.
+ * Best-effort recall of Zoho requests the app no longer holds: their agreement
+ * was archived or the request was cleared from it. A failed recall is logged and
+ * left: nothing matches the request at the webhook, so a late signature changes nothing.
  */
 export async function recallSigningRequests(requestIds: readonly string[]): Promise<void> {
     if (requestIds.length === 0 || !config.zohoAvailable()) return;
@@ -90,46 +89,4 @@ export async function recallSigningRequests(requestIds: readonly string[]): Prom
     } catch (e) {
         logger.warn(`Zoho token for recalling ${requestIds.length} request(s) failed: ${e instanceof Error ? e.message : String(e)}`);
     }
-}
-
-/**
- * The Board's "new version (material change)": increments the version, archives
- * every open agreement at an older version, and opens one at the new version for
- * every Key Volunteer. Removes no role. Recalls the archived agreements'
- * Zoho requests after the transaction commits.
- */
-export async function bumpKeyVolunteerAgreementVersion(actorId: number): Promise<{ agreementVersion: number; agreementsOpened: number }> {
-    const actor = personActor(actorId);
-    const { agreementVersion, agreementsOpened, recallRequestIds } = await prisma.$transaction(async (tx) => {
-        const settings = await tx.boardSettings.upsert({
-            where: { id: 1 },
-            create: { id: 1, keyVolunteerAgreementVersion: 2 },
-            update: { keyVolunteerAgreementVersion: { increment: 1 } },
-            select: { keyVolunteerAgreementVersion: true },
-        });
-        const version = settings.keyVolunteerAgreementVersion;
-        await tx.auditLog.create({
-            data: {
-                ...actor,
-                action: "EDIT",
-                tableName: "BoardSettings",
-                affectedEntityId: 1,
-                oldData: { keyVolunteerAgreementVersion: version - 1 },
-                newData: { keyVolunteerAgreementVersion: version },
-            },
-        });
-        const recalls = await archiveOpenKvas(tx, { agreementVersion: { lt: version } }, actor, `Key Volunteer Agreement version ${version}`);
-        const holders = await tx.personRole.findMany({
-            where: { role: "KEY_VOLUNTEER" },
-            select: { personId: true },
-        });
-        let opened = 0;
-        for (const { personId } of holders) {
-            await createKva(tx, personId, version, actor);
-            opened++;
-        }
-        return { agreementVersion: version, agreementsOpened: opened, recallRequestIds: recalls };
-    });
-    await recallSigningRequests(recallRequestIds);
-    return { agreementVersion, agreementsOpened };
 }

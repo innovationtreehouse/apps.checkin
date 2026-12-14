@@ -19,10 +19,10 @@ import { day, REJECTED_AS_COPY } from "../lib/describeReceipt";
 import type { DuplicateGroup } from "../lib/duplicateGroup";
 import { missingDetails } from "../lib/missingDetails";
 import { OCR_OFF_NOTE } from "../lib/ocrOff";
-import { DAILY_LIMIT_REACHED } from "../lib/ocrAllowance";
+import { OCR_DELAYED } from "../lib/ocrAllowance";
 import AllowanceReset from "../components/AllowanceReset";
 import ReadingNotice, { READING_STATES } from "../components/ReadingNotice";
-import { describeCorrection, editsSinceReading, submitterCorrections, type SubmitterCorrection } from "../lib/submitterCorrections";
+import { describeCorrection, submitterCorrections, type SubmitterCorrection } from "../lib/submitterCorrections";
 
 const REVIEW_REASON_LABELS: Record<string, string> = {
   tax: "tax was charged",
@@ -51,6 +51,12 @@ interface Receipt extends ReceiptListRow {
   lineItems: ServerLine[];
   /** The viewer's own other copy of this receipt; never another person's. */
   duplicateNotice?: { matchId: string; uploadedAt: string } | null;
+}
+
+/** The single-receipt read: the receipt, and why its outcome email is stuck when the viewer may see it. */
+interface ReceiptRead {
+  ReceiptView: Receipt;
+  ReceiptOutcomeNoticeView?: { failureReason: string | null } | null;
 }
 
 interface AuditRow {
@@ -93,7 +99,7 @@ function PurchaseOutcomePanel({ receipt }: { receipt: Receipt }) {
   );
 }
 
-const EDITABLE = new Set(["ocr_failed", "validation_failed", "submitter_review"]);
+const EDITABLE = new Set(["ocr_queued", "ocr_failed", "validation_failed", "submitter_review"]);
 
 const REIMBURSED_HINT = "A donation is never reimbursed. Turn off reimbursement first.";
 
@@ -145,7 +151,9 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   const fromReview = queueParam !== null && queueBase !== undefined;
   const viewer = useViewer();
   const { isFinance, isBoard } = useRoles();
-  const receipt = useLoad<Receipt>(`/${id}`);
+  const read = useLoad<ReceiptRead>(`/${id}`);
+  const receipt = { ...read, data: read.data?.ReceiptView ?? null };
+  const stuckNotice = read.data?.ReceiptOutcomeNoticeView ?? null;
   const audit = useLoad<AuditRow[]>(isFinance || isBoard ? `/${id}/audit-logs` : null);
   const ocrOff = useLoad<{ ocrEnabled: boolean }>("/settings/ocr").data?.ocrEnabled === false;
   const open = receipt.data != null && !TERMINAL.has(receipt.data.state);
@@ -217,7 +225,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   // Finance and the Board read the audit log, so they see whether each correction entered a value or changed one.
   const corrections = audit.data
     ? submitterCorrections(
-        editsSinceReading(audit.data).filter((a) => a.userId === r.uploadedByUserId),
+        audit.data.filter((a) => a.action === "field_edit" && a.userId === r.uploadedByUserId),
         { taxCents: r.taxCents, receiptDate: r.receiptDate },
       )
     : [];
@@ -273,8 +281,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   // A saved receipt whose lines already add up still needs a way out of Totals off.
   const savedAddsUp = totalsOff && draftMath(r, EMPTY_DRAFT)?.balanced === true;
   const unread = r.state === "ocr_failed";
-  const lastFailure = audit.data?.filter((a) => a.action.startsWith("ocr_failed")).at(-1);
-  const allowanceUsedUp = unread && lastFailure?.action === "ocr_failed" && lastFailure.valueAfter === DAILY_LIMIT_REACHED;
+  const allowanceUsedUp = r.state === "ocr_queued" && audit.data?.filter((a) => a.action.startsWith("ocr_")).at(-1)?.action === OCR_DELAYED;
   // Details saved before a failed resubmit still need a way out of Couldn't read.
   const savedTyped = unread && missingDetails(r).length === 0;
   const failed = (message: string) => showError(message, { title: "Receipt not saved" });
@@ -389,6 +396,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
       ) : (
         r.validationNotes && <Alert color="yellow">{r.validationNotes}</Alert>
       )}
+      {stuckNotice && <Text size="sm" c="red">Outcome email not sent: {stuckNotice.failureReason ?? "no error recorded"}</Text>}
       {READING_STATES.has(r.state) && <ReadingNotice state={r.state} reload={reloadReceipt} />}
       <PurchaseOutcomePanel receipt={r} />
       {r.financialReviewReasons.length > 0 && (
@@ -492,6 +500,9 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
             {(own || isFinance) && r.state === "ocr_failed" && !ocrOff && (
               <Button size="xs" variant="light" disabled={saving} onClick={() => (dirty || hasTypedDetails(r) ? setConfirmingRead(true) : void readAgain())}>Read it again</Button>
             )}
+            {isFinance && r.state === "ocr_queued" && ocrOff && (
+              <Button size="xs" variant="light" disabled={saving} onClick={() => void act("/retry-ocr", "POST", {}, "Reading this receipt", "Couldn't read this receipt")}>Read this one</Button>
+            )}
             {(isFinance || isBoard) && allowanceUsedUp && <AllowanceReset personId={r.uploadedByUserId} />}
             {own && !TERMINAL.has(r.state) && (
               <Button size="xs" variant="subtle" color="red" disabled={saving} onClick={() => void act("/discard", "POST", {}, "Discarded", "Couldn't discard this receipt", true)}>Discard</Button>
@@ -558,7 +569,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
 
       <Modal opened={confirmingRead} onClose={() => setConfirmingRead(false)} title="Read it again">
         <Stack>
-          <Text>A good reading replaces the details and lines typed on this receipt. Unsaved changes are lost either way.</Text>
+          <Text>A good reading keeps the details and lines saved by hand on this receipt, and fills in the rest. Unsaved changes are lost.</Text>
           <Group justify="end">
             <Button variant="default" onClick={() => setConfirmingRead(false)}>Cancel</Button>
             <Button

@@ -5,13 +5,13 @@
  * provisional parts, whose names are, and search asks the catalog which GTINs a name matches.
  */
 import { formatGtinDisplay, isValidGtin13, parseGtinInput } from "@checkin/gtin";
-import { catalogSettingsMessage, httpError, mapServiceErrors, parseBody, query } from "@checkin/component-kit";
+import { catalogSettingsMessage, httpError, mapServiceErrors, pageArgs, parseBody, query } from "@checkin/component-kit";
 import { z } from "zod";
 import type { Prisma } from "../generated/prisma/client";
 import { db } from "../lib/db";
 import { catalogHasActiveItem, catalogSearchGtins, getOrgId, getPrincipal, getServices, unlocatedWhere } from "../runtime";
 import type { InventoryRouteHandler } from "../contract";
-import { pageArgs, provisionalNames } from "./_shared";
+import { provisionalNames } from "./_shared";
 
 const include = { location: true, backstockLocation: true } as const;
 
@@ -49,13 +49,19 @@ export function itemSearch(q: string, nameGtins: readonly string[] = []): Prisma
   ];
 }
 
-// ponytail: first 200 catalog matches only; a broad query can miss org items past the cap. Ask the catalog with this org's GTINs instead if that bites.
-const CATALOG_NAME_MATCHES = 200;
+/** How many catalog name matches a search uses; a broader query is cut there and its count says so. */
+export const CATALOG_NAME_MATCHES = 200;
+
+interface NameMatches {
+  gtins: string[];
+  /** The catalog had more than CATALOG_NAME_MATCHES name matches, so some were left out. */
+  truncated: boolean;
+}
 
 /** GTINs whose catalog name or this org's provisional name contains q. A failed catalog search leaves catalog names out. */
-async function nameMatchedGtins(orgId: string, q: string): Promise<string[]> {
+async function nameMatchedGtins(orgId: string, q: string): Promise<NameMatches> {
   const [catalog, provisional] = await Promise.all([
-    catalogSearchGtins(q, CATALOG_NAME_MATCHES).catch((err: unknown) => {
+    catalogSearchGtins(q, CATALOG_NAME_MATCHES + 1).catch((err: unknown) => {
       console.error("[local-inventory] catalog name search failed", err);
       return [];
     }),
@@ -64,16 +70,21 @@ async function nameMatchedGtins(orgId: string, q: string): Promise<string[]> {
       select: { provisionalGtin13: true },
     }),
   ]);
-  return [...catalog, ...provisional.map((p) => p.provisionalGtin13)];
+  return {
+    gtins: [...catalog.slice(0, CATALOG_NAME_MATCHES), ...provisional.map((p) => p.provisionalGtin13)],
+    truncated: catalog.length > CATALOG_NAME_MATCHES,
+  };
 }
 
-/** The filter shared by the list and its count, so page totals match rows. */
-async function itemWhere(sp: URLSearchParams): Promise<Prisma.OrgItemWhereInput> {
+/** The filter shared by the list and its count, so page totals match rows, and whether its name matches were cut. */
+async function itemWhere(sp: URLSearchParams): Promise<{ where: Prisma.OrgItemWhereInput; truncated: boolean }> {
   const orgId = await getOrgId();
   const where: Prisma.OrgItemWhereInput = sp.get("unlocated") === "true" ? unlocatedWhere(orgId) : { orgId };
   const q = sp.get("q")?.trim();
-  if (q) where.OR = itemSearch(q, await nameMatchedGtins(orgId, q));
-  return where;
+  if (!q) return { where, truncated: false };
+  const names = await nameMatchedGtins(orgId, q);
+  where.OR = itemSearch(q, names.gtins);
+  return { where, truncated: names.truncated };
 }
 
 /**
@@ -96,7 +107,7 @@ async function findItem(gtin13: string) {
 export const list: InventoryRouteHandler = async ({ req }) => {
   const sp = query(req);
   const items = await db.orgItem.findMany({
-    where: await itemWhere(sp),
+    where: (await itemWhere(sp)).where,
     orderBy: itemOrderBy(sp),
     include,
     ...pageArgs(sp),
@@ -104,9 +115,10 @@ export const list: InventoryRouteHandler = async ({ req }) => {
   return { OrgItem: items, InventoryProvisionalItem: await provisionalNames(await getOrgId(), items.map((i) => i.gtin13)) };
 };
 
-export const count: InventoryRouteHandler = async ({ req }) => ({
-  InventoryCount: { total: await db.orgItem.count({ where: await itemWhere(query(req)) }) },
-});
+export const count: InventoryRouteHandler = async ({ req }) => {
+  const { where, truncated } = await itemWhere(query(req));
+  return { InventoryCount: { total: await db.orgItem.count({ where }), truncated } };
+};
 
 export const get: InventoryRouteHandler = async ({ params }) => {
   const item = await findItem(params.gtin13);

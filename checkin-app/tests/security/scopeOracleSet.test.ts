@@ -26,6 +26,9 @@ const ORACLE_DIR = path.join(__dirname, '..', '..', 'src', 'security', '__tests_
 // Each entry is a model or route whose visibility nothing else asserts.
 const ORACLES = [
     'active-visitors-tombstone.test.ts',
+    'agreement-minimum-route.test.ts',
+    'agreement-version-strip.test.ts',
+    'applications-with-no-year-route.test.ts',
     'budget-owner-strip.test.ts',
     'caller-context-no-id.integration.test.ts',
     'catalog-review-queue-admission.test.ts',
@@ -45,8 +48,10 @@ const ORACLES = [
     'expense-reimbursee-vendor-routes.test.ts',
     'expense-strip.test.ts',
     'expense-test-data-route.test.ts',
+    'facility-safety-reads.test.ts',
     'facility-visits-route.test.ts',
     'file-route.test.ts',
+    'finance-tier.test.ts',
     'hardship-tier-strip.test.ts',
     'hidden-relation-strip.test.ts',
     'finance-program-roster.test.ts',
@@ -55,9 +60,11 @@ const ORACLES = [
     'household-archive-routes.test.ts',
     'household-bg-status-strip.test.ts',
     'household-lead-program-scope.test.ts',
+    'household-people-reads.test.ts',
     'household-route-strip.test.ts',
     'impersonatedBy-inertness.test.ts',
     'income-strip.test.ts',
+    'intake-reads.test.ts',
     'inventory-strip.test.ts',
     'key-volunteer-strip.test.ts',
     'kiosk-heartbeat-route.test.ts',
@@ -65,13 +72,21 @@ const ORACLES = [
     'mail-alias-routes.test.ts',
     'member-tier.test.ts',
     'membership-application-strip.test.ts',
+    'membership-audit-reads.test.ts',
+    'membership-ops-reads.test.ts',
+    'membership-payment-routes.test.ts',
+    'my-activity-reads.test.ts',
+    'notifications-outreach-reads.test.ts',
     'payment-plans-strip.test.ts',
+    'private-read-refusals.test.ts',
     'problems-dismiss-route.test.ts',
     'problems-retry-route.test.ts',
+    'program-administrator-scope.test.ts',
     'program-participant-payment-method-strip.test.ts',
     'program-participant-pending-since-strip.test.ts',
     'program-roster-age-strip.test.ts',
     'program-scope-withdrawn.test.ts',
+    'programs-catalog-read.test.ts',
     'qbo-fault-codes-route.test.ts',
     'receipt-allowance-reset-routes.test.ts',
     'receipt-flow-status-routes.test.ts',
@@ -82,16 +97,18 @@ const ORACLES = [
     'receipt-routes.test.ts',
     'receipt-strip.test.ts',
     'reference-conflict-strip.test.ts',
+    'reservation-staffed-route.test.ts',
     'review-queue-strip.test.ts',
+    'roles-route.test.ts',
     'roster-token.test.ts',
     'rsvp-program-scope.test.ts',
     'scopeValidators.test.ts',
-    'settle-waiting-applications-route.test.ts',
     'shop-certifications-strip.test.ts',
     'shop-org-members-strip.test.ts',
     'shopify-read-strip.test.ts',
     'stripper-scalar.test.ts',
     'toolstatus-self-scope.test.ts',
+    'trusted-adult-conflicts-strip.test.ts',
     'trusted-adult-queue-strip.test.ts',
     'unconfirmed-stock-strip.test.ts',
     'visit-household-lead-scope.test.ts',
@@ -102,7 +119,10 @@ const ORACLES = [
 ] as const;
 
 describe('scope oracle set', () => {
-    const present = readdirSync(ORACLE_DIR).filter(f => f.endsWith('.test.ts')).sort();
+    const present = readdirSync(ORACLE_DIR, { recursive: true, encoding: 'utf8' })
+        .map(f => f.split(path.sep).join('/'))
+        .filter(f => /\.(test|spec)\.tsx?$/.test(f))
+        .sort();
 
     it('has not lost an oracle', () => {
         // Sorted set equality, so the failure names the missing file rather than
@@ -117,5 +137,11 @@ describe('scope oracle set', () => {
     it.each(ORACLES)('%s still asserts something', (name) => {
         const src = readFileSync(path.join(ORACLE_DIR, name), 'utf8');
         expect(src).toMatch(/\bexpect\(/);
+    });
+
+    // A skipped or focused suite or case passes both checks above while asserting nothing, or silences the rest of its file.
+    it.each(ORACLES)('%s skips nothing', (name) => {
+        const src = readFileSync(path.join(ORACLE_DIR, name), 'utf8');
+        expect(src.match(/\b(?:describe|it|test)\.(?:skip|only)\b|\bx(?:describe|it|test)\b|\bf(?:describe|it)\b/g)).toBeNull();
     });
 });

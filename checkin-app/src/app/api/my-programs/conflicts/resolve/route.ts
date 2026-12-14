@@ -25,9 +25,6 @@ import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
  * the kiosk side too.
  */
 export const POST = withAuth({}, async (req, auth) => {
-  if (auth.type !== "session") {
-    return apiError("Unauthorized", 401);
-  }
   const user = auth.user;
 
   const body = await req.json().catch(() => null);

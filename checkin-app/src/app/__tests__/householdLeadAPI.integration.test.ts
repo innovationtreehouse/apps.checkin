@@ -9,6 +9,7 @@
 import { POST, DELETE } from '@/app/api/household/lead/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -57,7 +58,7 @@ describe('Household Lead API Integration Tests', () => {
         });
         householdId = household.id;
 
-        const leadUser = await prisma.person.create({
+        const leadUser = await fixtureClient.person.create({
             data: { email: 'lead-lead-api-test@example.com', name: 'Lead User', householdId: household.id }
         });
         testLeadId = leadUser.id;
@@ -67,20 +68,21 @@ describe('Household Lead API Integration Tests', () => {
         // Adult DOB (30 years ago) — promoting them to lead must succeed.
         const adultDob = new Date();
         adultDob.setFullYear(adultDob.getFullYear() - 30);
-        const adultUser = await prisma.person.create({
+        const adultUser = await fixtureClient.person.create({
             data: { email: 'adult-lead-api-test@example.com', name: 'Adult User', householdId: household.id, dateOfBirth: adultDob }
         });
         testAdultId = adultUser.id;
 
-        const childUser = await prisma.person.create({
-            data: { email: 'child-lead-api-test@example.com', name: 'Child User', householdId: household.id }
+        // A known adult, so promoting them as a third lead reaches the lead-count limit.
+        const childUser = await fixtureClient.person.create({
+            data: { email: 'child-lead-api-test@example.com', name: 'Child User', isDeclaredAdult: true, householdId: household.id }
         });
         testChildId = childUser.id;
 
         // Clearly a youth (DOB 10 years ago) — server must refuse promoting them to lead.
         const youthDob = new Date();
         youthDob.setFullYear(youthDob.getFullYear() - 10);
-        const youthUser = await prisma.person.create({
+        const youthUser = await fixtureClient.person.create({
             data: { email: 'youth-lead-api-test@example.com', name: 'Youth User', householdId: household.id, dateOfBirth: youthDob }
         });
         testYouthId = youthUser.id;
@@ -90,14 +92,14 @@ describe('Household Lead API Integration Tests', () => {
         });
         otherHouseholdId = otherHousehold.id;
         
-        const otherLead = await prisma.person.create({
+        const otherLead = await fixtureClient.person.create({
             data: { email: 'other-lead-lead-api-test@example.com', name: 'Other Lead User', householdId: otherHousehold.id }
         });
         testOtherLeadId = otherLead.id;
 
         await prisma.person.update({ where: { id: otherLead.id }, data: { isHouseholdLead: true } });
 
-        const otherMember = await prisma.person.create({
+        const otherMember = await fixtureClient.person.create({
             data: { email: 'other-adult-lead-api-test@example.com', name: 'Other Adult', householdId: otherHousehold.id }
         });
         testOtherMemberId = otherMember.id;
@@ -131,7 +133,7 @@ describe('Household Lead API Integration Tests', () => {
 
              const req = new Request('http://localhost:4000/api/household/lead', {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: testAdultId })
+                 body: JSON.stringify({ personId: testAdultId })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest);
              expect(res.status).toBe(401);
@@ -142,13 +144,13 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'POST',
-                body: JSON.stringify({ participantId: testChildId })
+                body: JSON.stringify({ personId: testChildId })
             });
 
             const res = await POST(req as unknown as import("next/server").NextRequest);
             expect(res.status).toBe(403);
             const data = await res.json();
-            expect(data.error).toBe('Only household leads, board members, or sysadmins can promote members');
+            expect(data.error).toBe('Only household leads, board members, or sysadmins can promote household members');
         });
 
         it('should return 403 Forbidden if a non-privileged lead tries to promote a member outside of their household', async () => {
@@ -156,13 +158,13 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'POST',
-                body: JSON.stringify({ participantId: testOtherMemberId })
+                body: JSON.stringify({ personId: testOtherMemberId })
             });
 
             const res = await POST(req as unknown as import("next/server").NextRequest);
             expect(res.status).toBe(403);
             const data = await res.json();
-            expect(data.error).toBe('Only household leads, board members, or sysadmins can promote members');
+            expect(data.error).toBe('Only household leads, board members, or sysadmins can promote household members');
         });
 
         it('should reject promoting a youth to lead (server-side youth exclusion)', async () => {
@@ -170,7 +172,7 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'POST',
-                body: JSON.stringify({ participantId: testYouthId })
+                body: JSON.stringify({ personId: testYouthId })
             });
 
             const res = await POST(req as unknown as import("next/server").NextRequest);
@@ -191,12 +193,12 @@ describe('Household Lead API Integration Tests', () => {
              
              const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'POST',
-                body: JSON.stringify({ participantId: testLeadId })
+                body: JSON.stringify({ personId: testLeadId })
             });
             const res = await POST(req as unknown as import("next/server").NextRequest);
             expect(res.status).toBe(200);
             const data = await res.json();
-            expect(data.message).toBe('Member is already a lead');
+            expect(data.message).toBe('This household member is already a lead');
         });
 
         it('should successfully promote a household member to lead', async () => {
@@ -204,7 +206,7 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'POST',
-                body: JSON.stringify({ participantId: testAdultId })
+                body: JSON.stringify({ personId: testAdultId })
             });
 
             const res = await POST(req as unknown as import("next/server").NextRequest);
@@ -212,7 +214,7 @@ describe('Household Lead API Integration Tests', () => {
             
             const data = await res.json();
             expect(data.lead).toBeDefined();
-            expect(data.message).toBe('Member promoted to lead successfully.');
+            expect(data.message).toBe('Household member promoted to lead successfully.');
 
             // Validate the changes
             const newLead = await prisma.person.findFirst({
@@ -235,7 +237,7 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'POST',
-                body: JSON.stringify({ participantId: testChildId })
+                body: JSON.stringify({ personId: testChildId })
             });
 
             const res = await POST(req as unknown as import("next/server").NextRequest);
@@ -258,7 +260,7 @@ describe('Household Lead API Integration Tests', () => {
 
              const req = new Request('http://localhost:4000/api/household/lead', {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: testAdultId })
+                 body: JSON.stringify({ personId: testAdultId })
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest);
              expect(res.status).toBe(401);
@@ -269,7 +271,7 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'DELETE',
-                body: JSON.stringify({ participantId: testAdultId })
+                body: JSON.stringify({ personId: testAdultId })
             });
 
             const res = await DELETE(req as unknown as import("next/server").NextRequest);
@@ -284,7 +286,7 @@ describe('Household Lead API Integration Tests', () => {
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testOtherLeadId } });
              const req = new Request('http://localhost:4000/api/household/lead', {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: testOtherLeadId })
+                 body: JSON.stringify({ personId: testOtherLeadId })
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest);
              expect(res.status).toBe(400);
@@ -298,7 +300,7 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'DELETE',
-                body: JSON.stringify({ participantId: testAdultId })
+                body: JSON.stringify({ personId: testAdultId })
             });
 
             const res = await DELETE(req as unknown as import("next/server").NextRequest);
@@ -322,7 +324,7 @@ describe('Household Lead API Integration Tests', () => {
             const boardHousehold = await prisma.household.create({
                 data: { name: 'Board Lead Test Household' }
             });
-            const boardUser = await prisma.person.create({
+            const boardUser = await fixtureClient.person.create({
                 data: { email: 'board-lead-api-test@example.com', name: 'Board User', isBoardMember: true, householdId: boardHousehold.id }
             });
             await prisma.person.update({ where: { id: testOtherMemberId }, data: { isHouseholdLead: true } });
@@ -331,7 +333,7 @@ describe('Household Lead API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/household/lead', {
                 method: 'DELETE',
-                body: JSON.stringify({ participantId: testOtherLeadId })
+                body: JSON.stringify({ personId: testOtherLeadId })
             });
             const res = await DELETE(req as unknown as import("next/server").NextRequest);
             expect(res.status).toBe(200);

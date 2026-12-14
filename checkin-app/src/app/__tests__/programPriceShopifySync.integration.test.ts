@@ -9,16 +9,19 @@
 
 import { PATCH } from '@/app/api/programs/[id]/route';
 import prisma from '@/lib/prisma';
+import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { resetTokenCache } from '@/lib/shopify/client';
-import { sendEmail } from '@/lib/email';
+import { deliverEmail } from '@/lib/emailTransport';
 import { logIntegrationError } from '@/lib/logger';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
-jest.mock('@/lib/email', () => ({
-    sendEmail: jest.fn().mockResolvedValue(true),
+jest.mock('@/lib/emailTransport', () => ({
+    ...jest.requireActual('@/lib/emailTransport'),
+    deliverEmail: jest.fn().mockResolvedValue({ outcome: 'sent', messageId: 'test' }),
 }));
 jest.mock('@/lib/logger', () => ({
     ...jest.requireActual('@/lib/logger'),
@@ -26,6 +29,7 @@ jest.mock('@/lib/logger', () => ({
 }));
 
 const TAG = 'Price Shopify Sync Test';
+const SYSADMIN_LIST = 'sysadmins-price-shopify-sync-test@example.com';
 
 describe('PATCH /api/programs/[id] — Shopify price sync', () => {
     let adminId: number;
@@ -33,29 +37,34 @@ describe('PATCH /api/programs/[id] — Shopify price sync', () => {
     let fetchMock: jest.Mock;
     const originalFetch = global.fetch;
     const originalEnv = { ...process.env };
+    let restoreBoardSettings: () => Promise<void> = async () => {};
 
     beforeAll(async () => {
+        restoreBoardSettings = await snapshotBoardSettings();
+        await prisma.boardSettings.upsert({ where: { id: 1 }, update: { sysadminEmailAddress: SYSADMIN_LIST }, create: { id: 1, sysadminEmailAddress: SYSADMIN_LIST } });
         const stale = await prisma.person.findMany({ where: { email: { contains: 'price-shopify-sync-test' } }, select: { id: true } });
         const staleIds = stale.map(u => u.id);
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.auditLog.deleteMany({ where: { actorId: { in: staleIds } } });
         await prisma.person.deleteMany({ where: { id: { in: staleIds } } });
 
-        adminId = (await prisma.person.create({
+        adminId = (await fixtureClient.person.create({
             data: { email: 'admin-price-shopify-sync-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: 'Test HH' } } },
         })).id;
-        leadId = (await prisma.person.create({
+        leadId = (await fixtureClient.person.create({
             data: { email: 'lead-price-shopify-sync-test@example.com', name: 'Lead', isDeclaredAdult: true, household: { create: { name: 'Test HH' } } },
         })).id;
     });
 
     afterAll(async () => {
+        await restoreBoardSettings();
         global.fetch = originalFetch;
         process.env = originalEnv;
         const ids = [adminId, leadId];
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
+        await prisma.emailOutbox.deleteMany({ where: { recipient: SYSADMIN_LIST } });
     });
 
     beforeEach(() => {
@@ -86,7 +95,7 @@ describe('PATCH /api/programs/[id] — Shopify price sync', () => {
 
     async function patch(programId: number, body: Record<string, unknown>) {
         const req = new Request(`http://localhost:4000/api/programs/${programId}`, { method: 'PATCH', body: JSON.stringify(body) });
-        return PATCH(req as unknown as Request, { params: Promise.resolve({ id: String(programId) }) });
+        return PATCH(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(programId) }) });
     }
 
     const variantPuts = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('/variants/'));
@@ -94,7 +103,7 @@ describe('PATCH /api/programs/[id] — Shopify price sync', () => {
     it('pushes a changed base price to the public and the claimant variant', async () => {
         const program = await createProgram('changed');
 
-        const res = await patch(program.id, { memberPrice: '80', nonMemberPrice: '125.50' });
+        const res = await patch(program.id, { orgMemberPrice: '80', nonOrgMemberPrice: '125.50' });
 
         expect(res.status).toBe(200);
         expect((await res.json()).warning).toBeUndefined();
@@ -111,29 +120,31 @@ describe('PATCH /api/programs/[id] — Shopify price sync', () => {
     it('does not touch Shopify when only the member price changes', async () => {
         const program = await createProgram('member-only');
 
-        const res = await patch(program.id, { memberPrice: '70', nonMemberPrice: '100' });
+        const res = await patch(program.id, { orgMemberPrice: '70', nonOrgMemberPrice: '100' });
 
         expect(res.status).toBe(200);
         expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it('saves a $0 base but skips Shopify, warns, and alerts admins', async () => {
+    it('saves a $0 base but skips Shopify, warns, and alerts the sysadmin list', async () => {
         const program = await createProgram('zero');
 
-        const res = await patch(program.id, { nonMemberPrice: '0' });
+        const res = await patch(program.id, { nonOrgMemberPrice: '0' });
 
         expect(res.status).toBe(200);
         expect((await res.json()).warning).toContain('Shopify price is out of date');
         expect(fetchMock).not.toHaveBeenCalled();
         expect(logIntegrationError).toHaveBeenCalledWith('shopify', expect.any(Error), expect.objectContaining({ operation: 'syncProgramPrice', programId: program.id }));
-        expect(sendEmail).toHaveBeenCalledWith('admin-price-shopify-sync-test@example.com', 'Shopify Integration Error', expect.stringContaining('out of date'));
+        expect(deliverEmail).toHaveBeenCalledWith(SYSADMIN_LIST, 'Shopify Integration Error', expect.stringContaining('out of date'), expect.anything());
+        expect(deliverEmail).not.toHaveBeenCalledWith('admin-price-shopify-sync-test@example.com', expect.anything(), expect.anything(), expect.anything());
+        expect(await prisma.emailOutbox.count({ where: { templateKey: 'shopify.error', recipient: SYSADMIN_LIST, status: 'SENT' } })).toBeGreaterThan(0);
         expect((await prisma.program.findUniqueOrThrow({ where: { id: program.id } })).nonOrgMemberPriceCents).toBe(0);
     });
 
     it('never sends the member price when the full price is cleared', async () => {
         const program = await createProgram('cleared');
 
-        const res = await patch(program.id, { memberPrice: '80', nonMemberPrice: '' });
+        const res = await patch(program.id, { orgMemberPrice: '80', nonOrgMemberPrice: '' });
 
         expect(res.status).toBe(200);
         expect((await res.json()).warning).toContain('Shopify price is out of date');
@@ -147,7 +158,7 @@ describe('PATCH /api/programs/[id] — Shopify price sync', () => {
             ? { ok: true, json: async () => ({ access_token: 'test_token', expires_in: 86400 }) }
             : { ok: false, status: 500, text: async () => 'boom' });
 
-        const res = await patch(program.id, { nonMemberPrice: '150' });
+        const res = await patch(program.id, { nonOrgMemberPrice: '150' });
 
         expect(res.status).toBe(200);
         expect((await res.json()).warning).toContain('Shopify price is out of date');

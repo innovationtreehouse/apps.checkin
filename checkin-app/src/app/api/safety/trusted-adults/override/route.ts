@@ -12,7 +12,6 @@ export const dynamic = "force-dynamic";
  * back to board review, or revoke the adult. Body: { reviewId, action: reset|revoke, reason }.
  */
 export const POST = withAuth({ roles: ["isBoardMember", "isSysadmin"] }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     let body: { reviewId?: number; action?: "reset" | "revoke"; reason?: string };
     try {
         body = await req.json();

@@ -295,11 +295,12 @@ interface Posting {
   qbNote: string | null;
   qbFirstFailedAt: Date | null;
   qbLastError: string | null;
+  qbFaultText: string | null;
 }
 
 /** Each gift's way to QuickBooks: its match state, finance's note, and when its post first failed and why it last failed. */
 async function readPostings(handle: DbOrTx, orgId: string, where: { source?: InKindSource; giftId?: number } = {}): Promise<Map<string, Posting>> {
-  const rows = await handle.inKindPosting.findMany({ where: { orgId, ...where }, select: { source: true, giftId: true, matchState: true, qbNote: true, qbFirstFailedAt: true, qbLastError: true } });
+  const rows = await handle.inKindPosting.findMany({ where: { orgId, ...where }, select: { source: true, giftId: true, matchState: true, qbNote: true, qbFirstFailedAt: true, qbLastError: true, qbFaultText: true } });
   return new Map(rows.map(({ source, giftId, ...posting }) => [bookingKey(source, giftId), posting]));
 }
 
@@ -628,12 +629,12 @@ const DONOR_SELECT = { donorFirstName: true, donorLastName: true, donorCompanyNa
  */
 async function readPageExtras(orgId: string, source: InKindSource, id: number) {
   if (source === "receipt") {
-    const donor = await db.inKindDonation.findFirstOrThrow({ where: { id, orgId }, select: DONOR_SELECT });
+    const donor = await db.inKindDonation.findFirstOrThrow({ where: { id, orgId }, select: { ...DONOR_SELECT, capitalLastError: true } });
     return { ...donor, recordedAt: null, recordedByUsername: null, inventoryLoadedAt: null, inventoryLoadFailureReason: null };
   }
   const row = await db.manualInKindDonation.findFirstOrThrow({
     where: { id, orgId },
-    select: { ...DONOR_SELECT, recordedAt: true, recordedByUsername: true, inventoryLoadedAt: true },
+    select: { ...DONOR_SELECT, recordedAt: true, recordedByUsername: true, inventoryLoadedAt: true, capitalLastError: true },
   });
   const inventoryLoadFailureReason = row.inventoryLoadedAt ? null : await readLoadFailure(id);
   return { ...row, inventoryLoadFailureReason };
@@ -702,12 +703,14 @@ async function getGift(orgId: string, source: InKindSource, id: number) {
     bucketAssignedAt: gift.bucketAssignedAt,
     totalValueCents: totalValueCents(gift),
     capitalReviewNeeded: gift.capitalReviewNeeded,
+    capitalLastError: extras.capitalLastError,
     state: waits[0] ?? null,
     waitingOn: waits,
     revenueBooking: bookedSide(sides, "revenue"),
     expenseBooking: bookedSide(sides, "expense"),
     qbFirstFailedAt: posting?.qbFirstFailedAt ?? null,
     qbLastError: posting?.qbLastError ?? null,
+    qbFaultText: posting?.qbFaultText ?? null,
     inventorySourceKey: source === "manual" ? inventorySourceKey(id) : null,
     inventoryLoadedAt: extras.inventoryLoadedAt,
     inventoryLoadFailureReason: extras.inventoryLoadFailureReason,

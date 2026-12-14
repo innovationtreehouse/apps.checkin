@@ -44,12 +44,28 @@ Prisma 7's driver-adapter mode is Rust-free: the query compiler ships as a porta
 A generated client is version-locked to its `@prisma/client` runtime. The pins in
 [`nodejs/package.json`](./nodejs/package.json) **must exactly match** the `prisma`
 version used by `prisma generate` in `packages/s-ingest-core` and
-`packages/monitoring-db` (currently `7.8.0`). Bump all of them together.
+`packages/monitoring-db` (currently `7.10.1`). Bump all of them together.
+
+`pg`, and through `overrides` its sub-dependencies `pg-pool`, `pg-protocol`,
+`pg-connection-string` and `pg-cloudflare`, are pinned to the exact versions the root
+`package-lock.json` resolves, because the functions' tests load them from the root tree
+while Lambda loads them from this layer.
+`npm run check:prisma-layer-versions` fails when the layer and root lockfiles resolve
+any of these packages to different versions; CI runs it.
 
 ## Build
 
 ```sh
 npm run build:prisma-layer        # -> layers/prisma-runtime/prisma-runtime-layer.zip
+```
+
+The build runs `npm ci --omit=dev` against the committed
+[`nodejs/package-lock.json`](./nodejs/package-lock.json), so every build ships the same
+dependency tree. After changing a version in `nodejs/package.json`, regenerate the
+lockfile in `nodejs/` and commit both files together:
+
+```sh
+npm install --package-lock-only --omit=dev
 ```
 
 Then publish the zip as a new `aws_lambda_layer_version` and point the functions at its

@@ -18,7 +18,7 @@ describeDb("GET ownership-map", () => {
   it("returns the catalog name of each mapped part on the page, and nothing for an unknown GTIN", async () => {
     const getItemNames = vi.fn(async (gtins: string[]) => [{ gtin13: NAMED, name: "Hex bolt M6" }].filter((i) => gtins.includes(i.gtin13)));
     bindPorts({ catalog: { ...catalogResolving({}), getItemNames } });
-    await db.partOwnerMap.createMany({ data: [{ orgId: ORG, gtin13: NAMED, ownerId: 100 }, { orgId: ORG, gtin13: UNNAMED, ownerId: 100 }] });
+    await db.partOwnerMap.createMany({ data: [{ orgId: ORG, gtin13: NAMED, budgetOwnerId: 100 }, { orgId: ORG, gtin13: UNNAMED, budgetOwnerId: 100 }] });
 
     const res = await finance.ownershipMap({ req: new Request("http://test/api/expense/ownership-map"), params: {}, principal: principal(3, { isFinance: true }) });
 
@@ -33,7 +33,7 @@ describeDb("GET ownership-map", () => {
   it("carries only each item's GTIN and name, whatever else the catalog returns", async () => {
     const fullRow = { gtin13: NAMED, name: "Hex bolt M6", categoryId: 1, subcategoryId: 10, createdByUserId: 9, createdByUsername: "jordan" };
     bindPorts({ catalog: { ...catalogResolving({}), getItemNames: async () => [fullRow] } });
-    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: NAMED, ownerId: 100 } });
+    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: NAMED, budgetOwnerId: 100 } });
 
     const res = await finance.ownershipMap({ req: new Request("http://test/api/expense/ownership-map"), params: {}, principal: principal(3, { isFinance: true }) });
 
@@ -49,7 +49,7 @@ describeDb("GET ownership-map", () => {
   });
 
   it("shows the map without names and no unavailable flag, when no catalog is connected", async () => {
-    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: NAMED, ownerId: 100 } });
+    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: NAMED, budgetOwnerId: 100 } });
 
     const res = await finance.ownershipMap({ req: new Request("http://test/api/expense/ownership-map"), params: {}, principal: principal(3, { isFinance: true }) });
 
@@ -58,7 +58,7 @@ describeDb("GET ownership-map", () => {
   });
 
   it("shows the map without names when an unbound catalog comes from another copy of the kit", async () => {
-    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: NAMED, ownerId: 100 } });
+    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: NAMED, budgetOwnerId: 100 } });
     bindPorts({ catalog: { ...catalogResolving({}), getItemNames: async () => { throw foreignNotWired("catalog.getItemNames"); } } });
 
     const res = await finance.ownershipMap({ req: new Request("http://test/api/expense/ownership-map"), params: {}, principal: principal(3, { isFinance: true }) });
@@ -68,7 +68,7 @@ describeDb("GET ownership-map", () => {
 
   it("shows the map without names, flagged unavailable, when the catalog database is unreachable", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: NAMED, ownerId: 100 } });
+    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: NAMED, budgetOwnerId: 100 } });
     bindPorts({ catalog: { ...catalogResolving({}), getItemNames: async () => { throw catalogDown(); } } });
 
     const res = await finance.ownershipMap({ req: new Request("http://test/api/expense/ownership-map"), params: {}, principal: principal(3, { isFinance: true }) });
@@ -76,7 +76,7 @@ describeDb("GET ownership-map", () => {
     expect(res).toMatchObject({ PartOwnerMap: [{ gtin13: NAMED }], Item: [], ExpenseCatalogNames: { unavailable: true } });
   });
   it("answers 503 naming who fixes it when the catalog database does not exist, not a map without names", async () => {
-    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: NAMED, ownerId: 100 } });
+    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: NAMED, budgetOwnerId: 100 } });
     bindPorts({ catalog: { ...catalogResolving({}), getItemNames: async () => { throw Object.assign(new Error("Database does not exist"), { code: "P1003" }); } } });
 
     await expect(finance.ownershipMap({ req: new Request("http://test/api/expense/ownership-map"), params: {}, principal: principal(3, { isFinance: true }) }))

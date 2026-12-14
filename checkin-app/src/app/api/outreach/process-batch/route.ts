@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
-import { sendTemplated } from "@/lib/email-templates/send";
+import { deliverOutbox, enqueueKeyed } from "@/lib/emailOutbox";
 import { outreachCtx, OUTREACH_KEY, resolveBoundary, BoundaryNotSetError, type EmailType } from "@/lib/outreach/render";
+import { outreachOutboxKey, outreachRecipient } from "@/lib/outreach/outbox";
 import { outreachAudienceAt } from "@/lib/outreach/recipients";
 import type { BusinessRole } from "@/types/auth";
 
@@ -13,20 +14,14 @@ const ROLES: BusinessRole[] = ["isBoardMember", "isSysadmin", "isOperations"];
 const BATCH_SIZE = 40; // within the spec's ~25-50/round
 
 /**
- * POST /api/outreach/process-batch — claim and drain one batch of a BulkSend's `queued`
- * items. The browser calls this in a loop until `remaining` is 0 (see the send panel).
+ * POST /api/outreach/process-batch — drain one batch of a BulkSend's `queued` items. The
+ * browser calls this in a loop until `remaining` is 0 (see the send panel).
  *
- * No double-send: each candidate item is claimed with a guarded `updateMany where
- * id=<id> AND status='queued'` BEFORE it is sent — the claim must land before the send,
- * not after, because the ledger can only prevent a double *write*, not a double *send*, if
- * the guard ran afterward. A losing claim (count 0, e.g. a retried/duplicate POST racing
- * another in-flight process-batch call for the same item) is simply skipped.
- *
- * ponytail: the claim writes a transient "sending" status, outside the ledger's
- * queued/sent/failed/skipped_* set, as the atomic marker, since Prisma's
- * updateMany can't return which rows it touched. A crash in the narrow window between claim
- * and finalize could strand a single item in "sending" (not resumable by count-of-queued or
- * retry-failed); add a stale-"sending" reaper if that's ever observed in practice.
+ * An item that fails a send-time check is marked skipped. Otherwise one transaction claims it
+ * (queued → "sending", guarded, so two overlapping calls never both take it) and writes its
+ * message to the email outbox under the item's own key; the send runs after commit. From then
+ * on the outbox row is the item's state: a failed or cut-off send is a stuck item on the
+ * Problems list, retried or dismissed there.
  */
 export const POST = withAuth({ roles: ROLES }, async (req) => {
     let body: { bulkSendId?: number } = {};
@@ -60,34 +55,24 @@ export const POST = withAuth({ roles: ROLES }, async (req) => {
 
     let processed = 0;
     for (const item of candidates) {
-        const claim = await prisma.bulkSendItem.updateMany({ where: { id: item.id, status: "queued" }, data: { status: "sending" } });
-        if (claim.count === 0) continue; // already claimed elsewhere — skip, don't send
-
-        const person = await prisma.person.findUnique({
-            where: { id: item.personId },
-            select: { name: true, household: { select: { orgMembership: { select: { status: true } } } } },
+        const to = await outreachRecipient(item.personId, audience);
+        if ("skip" in to) {
+            await prisma.bulkSendItem.updateMany({ where: { id: item.id, status: "queued" }, data: { status: to.skip } });
+            continue;
+        }
+        const outboxId = await prisma.$transaction(async (tx) => {
+            const claim = await tx.bulkSendItem.updateMany({ where: { id: item.id, status: "queued" }, data: { status: "sending" } });
+            if (claim.count === 0) return null;
+            return enqueueKeyed(tx, {
+                key,
+                to: item.email,
+                ctx: outreachCtx(to.name, boundary),
+                about: `to ${to.name}`,
+                idempotencyKey: outreachOutboxKey(item.id),
+            });
         });
-        // Outreach is member-only at send too: the snapshot may predate a denial, an archive,
-        // a revocation, or this rule.
-        const membershipStatus = person?.household?.orgMembership?.status;
-        if (!person?.household || membershipStatus === "DENIED") {
-            await prisma.bulkSendItem.update({ where: { id: item.id }, data: { status: "skipped_denied" } });
-            continue;
-        }
-        if (membershipStatus !== "ACTIVE") {
-            await prisma.bulkSendItem.update({ where: { id: item.id }, data: { status: "skipped_not_member" } });
-            continue;
-        }
-        // The snapshot may predate a note, a renewal, or a change of lead.
-        if ((await prisma.person.count({ where: { AND: [{ id: item.personId }, audience] } })) === 0) {
-            await prisma.bulkSendItem.update({ where: { id: item.id }, data: { status: "skipped_not_audience" } });
-            continue;
-        }
-        const ok = await sendTemplated(key, item.email, outreachCtx(person.name, boundary));
-        await prisma.bulkSendItem.update({
-            where: { id: item.id },
-            data: ok ? { status: "sent", sentAt: new Date() } : { status: "failed", error: "sendEmail failed" },
-        });
+        if (outboxId === null) continue;
+        await deliverOutbox([outboxId]);
         processed++;
     }
 

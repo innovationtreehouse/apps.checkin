@@ -28,12 +28,12 @@ beforeEach(() => {
 
 describe("retryClearanceStep", () => {
     it.each([
-        ["person background-check trigger", openPersonBgForNewMember],
-        ["person agreement trigger", openPersonAgreementForNewMember],
-    ])("re-runs only the %s, as of its first failure, and clears the item", async (step, trigger) => {
+        ["person background-check trigger", openPersonBgForNewMember, [4, FAILED_AT]],
+        ["person agreement trigger", openPersonAgreementForNewMember, [4, 12, FAILED_AT]],
+    ])("re-runs only the %s, as of its first failure, and clears the item", async (step, trigger, args) => {
         await retryClearanceStep({ id: "12", step });
 
-        expect(trigger).toHaveBeenCalledWith(4, FAILED_AT);
+        expect(trigger).toHaveBeenCalledWith(...args);
         expect(raisePaymentException).not.toHaveBeenCalled();
         expect(clearStuck).toHaveBeenCalledWith({ where: { id: 3 } });
     });
@@ -42,7 +42,7 @@ describe("retryClearanceStep", () => {
         await retryClearanceStep({ id: "12", step: "refunded order raise" });
 
         expect(findStuck).toHaveBeenCalledWith(expect.objectContaining({ where: { processId_step: { processId: 12, step: "REFUNDED_ORDER_RAISE" } } }));
-        expect(raisePaymentException).toHaveBeenCalledWith("REVERSED_BEFORE_ACTIVATION", { processId: 12, shopifyOrderId: "5001", severity: "CRITICAL" });
+        expect(raisePaymentException).toHaveBeenCalledWith("REVERSED_BEFORE_ACTIVATION", { processId: 12, shopifyOrderId: "5001", severity: "CRITICAL", reason: "The order was refunded, cancelled or disputed before the background check cleared, so the membership did not activate." });
         expect(openPersonBgForNewMember).not.toHaveBeenCalled();
         expect(clearStuck).toHaveBeenCalled();
     });

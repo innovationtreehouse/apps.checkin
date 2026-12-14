@@ -23,7 +23,9 @@ export const classifications = {
         updatedAt: 'internal',
         postClaimedAt: 'internal',
         qbCreateAttemptedAt: 'internal',
+        qbTransientFailures: 'internal',
         qbNote: 'internal',
+        qbFaultText: 'finance',
         expected: 'internal',
     },
     IncomeItemCategory: {

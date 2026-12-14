@@ -29,7 +29,10 @@ export type CtxSet =
     | 'householdIdsInScopePrograms'
     | 'eventIdsInScopePrograms'
     | 'activeVisitorIds'
-    | 'ledHouseholdMemberIds';
+    | 'ledHouseholdMemberIds'
+    | 'programsAdministered'
+    | 'participantIdsInAdministeredPrograms'
+    | 'householdIdsInAdministeredPrograms';
 export type CtxFlag = 'isKeyholder' | 'isKiosk';
 
 export type ScopePredicate = (row: Record<string, unknown>, ctx: CallerContext) => boolean;
@@ -78,7 +81,8 @@ export function evalMatch(m: Match, row: Record<string, unknown>, ctx: CallerCon
     const v = row[m.field];
     if (typeof v !== 'number') return false;
     const sets: readonly CtxSet[] = Array.isArray(m.inCtx) ? m.inCtx : [m.inCtx];
-    return sets.some(s => ctx[s].has(v));
+    // An unfetched optional set is undefined and matches nothing.
+    return sets.some(s => ctx[s]?.has(v) === true);
 }
 
 /**

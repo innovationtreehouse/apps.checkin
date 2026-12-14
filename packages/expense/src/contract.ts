@@ -2,7 +2,7 @@
 // here; an unbound port behaves as that adapter, so nothing reaches another library, checkin
 // or QuickBooks until the host binds it.
 import { z } from "zod";
-import { NotWiredError, ServiceError } from "@checkin/component-kit";
+import { NotWiredError, ServiceError, type OrgIdentity } from "@checkin/component-kit";
 import type { QboAccountList, QuickBooksClient } from "@checkin/quickbooks";
 import {
   CatalogCategorySchema,
@@ -12,11 +12,7 @@ import {
   LookupResultArraySchema,
 } from "./lib/catalog-schemas";
 
-/** Org identity stamped on every row (checkin's Org registry row). */
-export interface OrgIdentity {
-  id: string;
-  name: string;
-}
+export type { OrgIdentity };
 
 /** The acting checkin person, from the session. Ids in a payload never stand in for this. */
 export interface ExpensePrincipal {
@@ -363,8 +359,12 @@ export interface OutcomeNotice {
 
 /** The host's mail out, for purchase outcomes. */
 export interface OutcomeMail {
-  /** Sends one notice to one recipient; false when it was not delivered. */
-  send(notice: OutcomeNotice, to: "uploader" | "reimbursee"): Promise<boolean>;
+  /**
+   * Hands one notice for one recipient to the host's email outbox, which sends it and lists a
+   * failed send as stuck. A second hand-over under the same `idempotencyKey` writes nothing.
+   * Rejects when it could not be handed over.
+   */
+  post(notice: OutcomeNotice, to: "uploader" | "reimbursee", idempotencyKey: string): Promise<void>;
 }
 
 /** The org's money thresholds, in cents. Read and updated through services/settingsService. */
@@ -379,6 +379,8 @@ export interface ExpenseSettings {
   qbMatchWindowDays: number;
   qbMaxCreatesPerRun: number;
   qbMaxCreatesPerDay: number;
+  /** Days a record may wait to post to QuickBooks, in any lane, before finance is warned. */
+  qbWaitWarningDays: number;
 }
 
 // ── Route factories (mounted by the host under its handler()) ──────────────────

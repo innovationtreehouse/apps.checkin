@@ -111,8 +111,13 @@ describe('donation registry — shape', () => {
     });
 
     it('registers the fees-only hold release like resubmit: finance only, same models', () => {
-        const { authorize, returns, orderedView } = getRoute('POST /api/donations/disbursement-holds/[disbursementId]/release') ?? {};
-        expect({ authorize, returns, orderedView }).toEqual({
+        const admission = (endpoint: string) => {
+            const { authorize, returns, orderedView } = getRoute(endpoint) ?? {};
+            return { authorize, returns, orderedView };
+        };
+        const release = admission('POST /api/donations/disbursement-holds/[disbursementId]/release');
+        expect(release).toEqual(admission('POST /api/donations/disbursement-holds/[disbursementId]/resubmit'));
+        expect(release).toEqual({
             authorize: 'finance',
             returns: ['DisbursementHold', 'DisbursementEvent'],
             orderedView: [['isFinance', ['everyones:pii', 'everyones:internal', 'public']]],
@@ -440,6 +445,7 @@ describe('in-kind gift detail routes', () => {
         qbFirstFailedAt: '2026-10-03T00:00:00.000Z',
         qbLastError: 'QuickBooks 500',
         capitalReviewNeeded: true,
+        capitalLastError: 'Capital register refused line 2: no depreciation period',
         lines: [{
             id: 2, gtin13: '0000000000017', description: 'Bench vise', quantity: 3, valueCents: 900, suggestedValueCents: 800,
             isCapital: true, depreciationYears: 5, capitalBucketId: 4, capitalDecidedAt: '2026-10-04T00:00:00.000Z', registeredAt: '2026-10-05T00:00:00.000Z',
@@ -467,7 +473,7 @@ describe('in-kind gift detail routes', () => {
     }
 
     it.each(DETAILS.flatMap(e => [{ isFinance: true }, { isBoardMember: true }].map(flags => [e, flags] as const)))(
-        '%s shows %p the gift with its donor, lines and history and nothing else',
+        '%s shows %p the gift with its donor, lines, history and capital registration error, and nothing else',
         async (endpoint, flags) => {
             const { status, body } = await getAs(endpoint, flags);
             expect(status).toBe(200);

@@ -19,7 +19,6 @@ const SAMPLE_NAME = "Jordan Rivera";
  * sends that campaign's default; `emailType` defaults to "opening".
  */
 export const POST = withAuth({ roles: ROLES }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     const to = auth.user.email;
     if (!to) return apiError("Your account has no email on file.", 400);
 

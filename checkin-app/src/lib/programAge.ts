@@ -2,8 +2,8 @@ import { calculateAge, isYouth } from "@/lib/time";
 
 /**
  * Whether we KNOW this person is an adult: declared over 25, or 18+ by DOB.
- * Fails closed — an unknown age is not an adult — because the only caller is the
- * self-enrollment gate, where "can't prove adult" must refuse rather than admit.
+ * Fails closed — an unknown age is not an adult — because every caller is a gate
+ * where "can't prove adult" must refuse rather than admit.
  *
  * A declared adult is trusted whoever set the flag, including the member
  * themselves: the rules take an unverified self-declaration as a

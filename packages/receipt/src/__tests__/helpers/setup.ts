@@ -66,6 +66,7 @@ export function configure(overrides: Partial<ReceiptConfig> = {}): void {
     org: async () => ({ id: TEST_ORG_ID, name: "Test Org" }),
     fileStore: testStore,
     rawMailRetentionDays: 30,
+    fiscalYearEndMonth: 6,
     ...overrides,
   });
 }
@@ -83,9 +84,11 @@ export async function storedBytes(fileKey: string | null): Promise<string> {
   return Buffer.from(bytes ?? []).toString();
 }
 
+/** Clears every receipt table and the file store, and acts as ALICE again. */
 export async function clearAll(): Promise<void> {
   // A reading the last test left running would write audit rows after they are cleared.
   await settleReads();
+  current = ALICE;
   testStore.objects.clear();
   await db.receiptAuditLog.deleteMany();
   await db.receiptPairDecision.deleteMany();
@@ -100,6 +103,8 @@ export async function clearAll(): Promise<void> {
   await db.receiptMailMessage.deleteMany();
   await db.receiptMailLease.deleteMany();
   await db.receiptOutcomeNotice.deleteMany();
+  await db.receiptMailIntakeAlert.deleteMany();
+  await db.receiptMailCheckpoint.deleteMany();
 }
 
 let seq = 0;

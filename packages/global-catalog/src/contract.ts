@@ -4,6 +4,7 @@
  * runtime. The dependency arrow points one way — the library NEVER imports the
  * host, so "understand the catalog" stays "read this package."
  */
+import type { OrgIdentity, OrgEventRecord as OrgEventBase } from "@checkin/component-kit";
 
 /** The acting host user, projected to what catalog rows stamp. */
 export interface CatalogPrincipal {
@@ -13,11 +14,7 @@ export interface CatalogPrincipal {
   name: string | null;
 }
 
-/** Org identity stamped on proposals / provisional items / OrgEvent. */
-export interface OrgIdentity {
-  id: string;
-  name: string;
-}
+export type { OrgIdentity };
 
 export interface CatalogAuth {
   /**
@@ -43,14 +40,8 @@ export interface CatalogRuntimeConfig {
   orgEventConsumers?: Record<string, OrgEventConsumer>;
 }
 
-/** One OrgEvent row as consumers receive it; `payload` is the stored JSON body without `eventType`. */
-export interface OrgEventRecord {
-  id: number;
-  orgId: string;
-  eventType: string;
-  payload: string;
-  createdAt: Date;
-}
+/** The catalog OrgEvent row with its `createdAt`. */
+export type OrgEventRecord = OrgEventBase & { createdAt: Date };
 
 export interface OrgEventConsumer {
   onOrgEvents(events: OrgEventRecord[]): Promise<void>;

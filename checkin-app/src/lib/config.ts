@@ -2,6 +2,7 @@
  * Centralized environment & configuration management.
  * All process.env access should go through this module.
  */
+import { parseFiscalYearEndMonth } from '@checkin/utils/recordRetention';
 
 function requireEnv(name: string): string {
     const value = process.env[name];
@@ -20,6 +21,9 @@ function requireEnv(name: string): string {
  * Client components must read it via useCheckinEnv() (see components/EnvProvider), never here.
  */
 export type CheckinEnv = 'prod' | 'dev' | 'local';
+
+/** The Org registry id seeded by the initial org migration, used when CHECKIN_ORG_ID is unset. */
+export const DEFAULT_ORG_ID = 'treehouse';
 
 /** Verified Google Workspace hosted-domain (`hd`) allowed on the dev instance. */
 export const ORG_DOMAIN = 'innovationtreehouse.org';
@@ -260,17 +264,13 @@ export const config = {
     // default covers local dev. Credentials come from the task role / local profile.
     awsRegion: (): string => process.env.AWS_REGION || 'us-east-2',
 
-    // Membership-agreement PDF — stored in a private S3 bucket (uploaded
-    // out-of-band, never committed) and fetched at runtime by the task role.
-    // Bucket null when unset → the sign endpoint reports the agreement
-    // unavailable (503), the same failure as a missing object. The key has a
-    // default so only the bucket must be wired per-env.
+    // Agreement PDFs — stored in a private S3 bucket (placed out-of-band, never
+    // committed) and fetched at runtime by the task role. Null when unset → the
+    // sign endpoint reports the agreement unavailable (503), the same failure as
+    // a missing object.
     agreementPdfBucket: (): string | null => process.env.AGREEMENT_PDF_S3_BUCKET || null,
     // Receipt files: the private bucket.
     receiptFilesBucket: (): string | null => process.env.RECEIPT_FILES_S3_BUCKET || null,
-    agreementPdfKey: (): string => process.env.AGREEMENT_PDF_S3_KEY || 'membership-agreement.pdf',
-    // The Key Volunteer Agreement PDF, a second object in the same bucket.
-    kvaPdfKey: (): string => process.env.KVA_PDF_S3_KEY || 'key-volunteer-agreement.pdf',
 
     // Zoho Sign — membership-agreement e-signing. The three OAuth secrets are
     // null when unset (integration "off"); the two endpoints default to the .com
@@ -291,8 +291,17 @@ export const config = {
     // zohoConfigured() checks, so the mock can drive them in dev.
     zohoAvailable: (): boolean => zohoConfiguredEnv() || zohoMockActiveEnv(),
 
+    // The month whose last day ends the org's fiscal year; must match s-read's FISCAL_YEAR_END_MONTH.
+    fiscalYearEndMonth: (): number => parseFiscalYearEndMonth(process.env.FISCAL_YEAR_END_MONTH),
+
+    // The one org this deployment and its databases serve; must match the sole Org registry row.
+    orgId: (): string => process.env.CHECKIN_ORG_ID || DEFAULT_ORG_ID,
+
     // Cron — shared secret gating the session-less cron routes (see cronAuth.ts).
     cronSecret: (): string | null => process.env.CRON_SECRET || null,
+
+    // The cron jobs' AWS Scheduler entries, JSON set by infrastructure; unset where nothing is scheduled.
+    cronSchedules: (): string | null => process.env.CRON_SCHEDULES || null,
 
     // s-read mirror — read-only connection string to the `shopify_read` Postgres
     // (the s-read-function's Shopify order/refund/payout mirror). Null when not

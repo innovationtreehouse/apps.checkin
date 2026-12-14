@@ -13,6 +13,7 @@
 import { GET } from '@/app/api/cron/nightly/route';
 import prisma from '@/lib/prisma';
 import { lockFacility } from '@/lib/facilityLock';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/email', () => ({
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -34,7 +35,7 @@ describe('GET /api/cron/nightly lock', () => {
     let householdId: number;
 
     beforeAll(async () => {
-        const p = await prisma.person.create({
+        const p = await fixtureClient.person.create({
             data: { name: 'Racer', email: `racer-${TAG}@example.com`, household: { create: { name: 'HH' } } },
         });
         personId = p.id;

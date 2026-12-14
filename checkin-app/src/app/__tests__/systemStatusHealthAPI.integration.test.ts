@@ -14,8 +14,9 @@
 
 import { GET } from '@/app/api/system-status/health/route';
 import prisma from '@/lib/prisma';
-import { orgToday } from '@/lib/appSettings';
+import { resolveDisplayTimezone } from '@/lib/appSettings';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -30,7 +31,7 @@ describe('System status health API', () => {
     let staleMetricId: number;
 
     beforeAll(async () => {
-        const keyholder = await prisma.person.create({
+        const keyholder = await fixtureClient.person.create({
             data: { email: `keyholder-${TAG}@example.com`, name: 'Keyholder', isKeyholder: true, household: { create: { name: "Test HH" } } },
         });
         keyholderId = keyholder.id;
@@ -84,7 +85,8 @@ describe('System status health API', () => {
         const data = await res.json();
         expect(data.days).toHaveLength(30);
 
-        const todayStr = (await orgToday()).toISOString().split('T')[0];
+        // en-CA formats as yyyy-mm-dd, independent of the route's calendarDayIn helper.
+        const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: await resolveDisplayTimezone() }).format(new Date());
         const today = data.days.find((d: { date: string }) => d.date === todayStr);
         expect(today).toBeDefined();
         expect(today.count).toBe(3); // the 'other_metric' row must not count

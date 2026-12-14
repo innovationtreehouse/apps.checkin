@@ -19,10 +19,6 @@ import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/arch
 export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
     { roles: ['isSysadmin', 'isBoardMember'] },
     async (request: NextRequest, auth, { params }) => {
-    if (auth.type !== 'session') {
-        return apiError("Unauthorized", 401);
-    }
-
     try {
         const { id: idParam } = await params;
         const id = parseInt(idParam, 10);
@@ -61,11 +57,11 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
         if (typeof body.memberSince === "string" && body.memberSince !== "") {
             const parsed = new Date(`${body.memberSince}T00:00:00.000Z`);
             if (isNaN(parsed.getTime())) {
-                return apiError("Invalid member-since date", 400);
+                return apiError("Invalid Treehouse Member since date", 400);
             }
             // Org didn't exist before this date, so no membership can predate it.
             if (parsed.getTime() < Date.UTC(2023, 10, 1)) {
-                return apiError("Member-since cannot be before Nov 1, 2023", 400);
+                return apiError("Treehouse Member since cannot be before Nov 1, 2023", 400);
             }
             if (!membership) {
                 return apiError("Household has no membership record", 400);

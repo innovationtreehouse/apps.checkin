@@ -89,7 +89,6 @@ describe("isTerminalApproval", () => {
   it("treats undecided statuses as non-terminal", () => {
     expect(isTerminalApproval("pending")).toBe(false);
     expect(isTerminalApproval("exception_raised")).toBe(false);
-    expect(isTerminalApproval("unknown")).toBe(false);
   });
 
   it("a finance-assigned line waits for its new bucket's approver", () => {

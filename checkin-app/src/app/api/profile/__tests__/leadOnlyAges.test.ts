@@ -11,12 +11,15 @@ import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { PATCH } from "@/app/api/profile/route";
 import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL } from "@/lib/person/adultDob";
+import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
+import { deliverOutbox } from "@/lib/emailOutbox";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() } }));
 jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
-jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardOfYouthLeads: jest.fn() }));
+jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardOfYouthLeads: jest.fn().mockResolvedValue([]) }));
+jest.mock("@/lib/emailOutbox", () => ({ deliverOutbox: jest.fn() }));
 const tx = {
     person: { update: jest.fn() },
     auditLog: { create: jest.fn() },
@@ -105,5 +108,27 @@ describe("PATCH /api/profile — an age must stay on file", () => {
     it("lets someone with no age on file declare over 25", async () => {
         expect((await patch({ dob: null, over25: true })).status).toBe(200);
         expect(update.mock.calls[0][0].data.isDeclaredAdult).toBe(true);
+    });
+});
+
+describe("PATCH /api/profile — the under-18 lead email", () => {
+    beforeEach(() => findLeads.mockResolvedValue([{ id: ME }]));
+
+    it("is written in the save's transaction and sent after it commits", async () => {
+        jest.mocked(notifyBoardOfYouthLeads).mockResolvedValueOnce([93]);
+        expect((await patch({ dob: "2015-01-01", over25: false })).status).toBe(200);
+        expect(notifyBoardOfYouthLeads).toHaveBeenCalledWith(tx, [{ id: ME, dateOfBirth: null }]);
+        expect(deliverOutbox).toHaveBeenCalledWith([93]);
+    });
+
+    it("is never sent when the save rolls back", async () => {
+        jest.mocked(notifyBoardOfYouthLeads).mockResolvedValueOnce([94]);
+        (prisma.$transaction as jest.Mock).mockImplementationOnce(async (fn: (t: unknown) => unknown) => {
+            await fn(tx);
+            throw new Error("commit failed");
+        });
+        expect((await patch({ dob: "2015-01-01", over25: false })).status).toBe(500);
+        expect(notifyBoardOfYouthLeads).toHaveBeenCalledWith(tx, expect.anything());
+        expect(deliverOutbox).not.toHaveBeenCalled();
     });
 });

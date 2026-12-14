@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 /**
  * ProgramInstance backfill against a populated
@@ -52,7 +53,7 @@ describe('ProgramInstance backfill', () => {
     beforeAll(async () => {
         const household = await prisma.household.create({ data: { name: 'Backfill Test HH' } });
         householdId = household.id;
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { name: 'Backfill Lead', email: `backfill.lead.${Date.now()}@example.com`, householdId },
         });
         leadId = lead.id;
@@ -129,7 +130,7 @@ describe('ProgramInstance backfill', () => {
         expect(inst.phase).toBe('RUNNING');
         expect(inst.enrollmentStatus).toBe('OPEN');
         expect(inst.maxParticipants).toBe(12);
-        expect(inst.startAt?.toISOString()).toBe(new Date('2026-09-01').toISOString());
+        expect(inst.startDate?.toISOString()).toBe(new Date('2026-09-01').toISOString());
         expect(inst.shopifyProductId).toBe('prod_full');
         expect(inst.shopifyVariantId).toBe('var_full');
         // narrowing overrides start NULL = inherit the parent definition

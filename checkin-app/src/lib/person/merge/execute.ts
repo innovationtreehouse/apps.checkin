@@ -9,13 +9,17 @@ import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { LEAD_WITH_EMAIL_REQUIRED, leavesNoLeadWithEmail } from "@/lib/household/leads";
 import { KIND_TO_FLAG, setRoleFlag, lockBoardRoles, RoleMatrixError, trustStatus } from "@/lib/roles";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
+import { deliverOutbox, readdressUnsentEmails } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { anyMergedAway } from "@/lib/person/archivedPeople";
 import { isBlankEmail, leadsUnfinishedProgram, LEADER_EMAIL_REQUIRED, LEADER_NEEDS_EMAIL } from "@/lib/programs/leaderEligibility";
-import { bgSubjectKey, disputedCheckBlock, type CheckSide } from "./guard";
+import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
+import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
 import {
     KEEP_INCLUDE,
     MERGE_INCLUDE,
@@ -127,7 +131,7 @@ export async function prepareMerge(
         }
     }
 
-    const subjectBlock = subjectRefusal(keep, merge, actor);
+    const subjectBlock = subjectRefusal(keep, merge, actor) ?? await treehouseMergeRefusal(prisma, keep, merge);
     if (subjectBlock) return { refused: subjectBlock };
 
     const collisionBlock = await collisionRefusal(prisma, keep, merge);
@@ -138,6 +142,9 @@ export async function prepareMerge(
 
     const keeperUpdate = planKeeperUpdate(keep, merge, parsed.choices);
     if ('error' in keeperUpdate) return { refused: { status: 400, error: keeperUpdate.error } };
+
+    const signInBlock = await treehouseSignInMergeRefusal(prisma, keep, keeperUpdate.data);
+    if (signInBlock) return { refused: signInBlock };
 
     const disputedBlock = await disputedCheckRefusal(prisma, keep, merge, keeperUpdate.data);
     if (disputedBlock) return { refused: disputedBlock };
@@ -161,14 +168,29 @@ async function ownHouseholdRefusal(db: DbClient, actor: AuthenticatedUser, keep:
 
 /**
  * A merge whose keeper ends with no email while a program it leads, or one it takes
- * over from the merged-away side, hasn't finished, as a refusal, or null.
+ * over from the merged-away side, hasn't finished, or while it is its household's only
+ * lead with an email, as a refusal, or null.
  */
 async function leaderEmailMergeRefusal(db: DbClient, keep: KeepSubject, merge: MergeSubject, keeperUpdate: Record<string, unknown>): Promise<MergeRefusal | null> {
     const finalEmail = "email" in keeperUpdate ? keeperUpdate.email : keep.email;
     if (!isBlankEmail(finalEmail ?? null)) return null;
     if (!isBlankEmail(keep.email) && await leadsUnfinishedProgram(db, [keep.id])) return { status: 409, error: LEADER_EMAIL_REQUIRED };
     if (await leadsUnfinishedProgram(db, [merge.id])) return { status: 409, error: LEADER_NEEDS_EMAIL };
+    if (keep.isHouseholdLead && await leavesNoLeadWithEmail(db, keep.householdId, keep.id, { email: null })) return { status: 409, error: LEAD_WITH_EMAIL_REQUIRED };
     return null;
+}
+
+/** A merge that brings someone into a Treehouse account's household, as a refusal, or null. */
+async function treehouseMergeRefusal(db: DbClient, keep: KeepSubject, merge: MergeSubject): Promise<MergeRefusal | null> {
+    const liveOthers = merge.household?.householdMembers.filter(p => p.id !== merge.id).length ?? 0;
+    if (!bringsOthersIntoKeeperHousehold({ sameHousehold: keep.householdId === merge.householdId, liveOthers })) return null;
+    return await isTreehouseHousehold(db, keep.householdId) ? { status: 409, error: TREEHOUSE_MERGE_REFUSAL } : null;
+}
+
+/** A merge that gives a keeper in a family's household a Treehouse sign-in, as a refusal, or null. */
+async function treehouseSignInMergeRefusal(db: DbClient, keep: KeepSubject, keeperUpdate: Record<string, unknown>): Promise<MergeRefusal | null> {
+    if (!("email" in keeperUpdate)) return null;
+    return await refusesTreehouseSignIn(db, keep, keeperUpdate.email) ? { status: 409, error: TREEHOUSE_SIGN_IN_MERGE_REFUSAL } : null;
 }
 
 /** A merge that would change a disputed person's check facts, as a refusal, or null. */
@@ -221,6 +243,11 @@ function emptyTallies() {
         archivedMerges: 0,
         roleGrants: 0,
         bucketOwners: 0,
+        agreementAdoptions: 0,
+        agreementMinimumChanges: 0,
+        placesReserved: 0,
+        reservationNotices: 0,
+        orderSeats: 0,
         roles: { migrated: 0, deduped: 0 },
         bgAttestationSubjects: { migrated: 0, left: 0 },
         programParticipants: { migrated: 0, left: 0 },
@@ -231,6 +258,7 @@ function emptyTallies() {
         corporationLeads: { migrated: 0, deduped: 0 },
         corporationMembers: { migrated: 0, deduped: 0 },
         bucketTreasurers: { migrated: 0, deduped: 0 },
+        programAdministrators: { migrated: 0, deduped: 0 },
         mailAliases: { migrated: [] as number[], deduped: [] as number[] },
     };
 }
@@ -250,11 +278,12 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
     const mergeId = merge.id;
 
     // The timeout also covers the waits in lockMergeRows.
-    const { personMergeId, lockedKeeper, recallRequestIds } = await prisma.$transaction(async (tx) => {
+    const { personMergeId, emails, recallRequestIds } = await prisma.$transaction(async (tx) => {
         await lockMergeRows(tx, keepId, mergeId, [keep.householdId, merge.householdId]);
         const live = await recheckSubjects(tx, plan, actor);
         await clearMergedIdentity(tx, mergeId);
         await applyKeeperChoices(tx, keepId, live.keeperUpdate);
+        await readdressToKeeper(tx, live);
 
         const moved = emptyTallies();
         await moveVisits(tx, keepId, mergeId, moved);
@@ -264,6 +293,7 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
         await moveAttestations(tx, live.keep, live.merge, moved);
         await moveCorporations(tx, live.keep, live.merge, moved);
         await moveBucketTreasurers(tx, keepId, mergeId, moved);
+        await moveProgramAdministrators(tx, keepId, mergeId, moved);
         await moveMailAliases(tx, keepId, mergeId, moved);
         refuseLeftRows(moved);
 
@@ -273,8 +303,13 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
 
         const archiveId = await archiveMerge(tx, keepId, live.merge);
         await deleteMergedPerson(tx, mergeId);
+        // The merged-away record has left its household and the keeper may carry its name, phone or email.
+        for (const householdId of new Set([keep.householdId, merge.householdId])) {
+            await reconcileHouseholdConflicts(tx, householdId);
+        }
         await auditMerge(tx, plan, live, actor, moved);
-        return { personMergeId: archiveId, lockedKeeper: live.keep, recallRequestIds };
+        const emails = await notifyBoardOfYouthLeads(tx, [live.keep]);
+        return { personMergeId: archiveId, emails, recallRequestIds };
     }, { maxWait: 5_000, timeout: 15_000 }).catch(async (e: unknown) => {
         if (e instanceof SelfGrantMergeRefusedError) await recordSelfGrantRefusal(prisma, e.selfGrant);
         throw e;
@@ -286,7 +321,7 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
     for (const householdId of new Set([keep.householdId, merge.householdId])) {
         await settleAfterEvent(householdId, "merge", { trigger: { kind: "merge", personMergeId } }, { keepId, mergeId });
     }
-    await notifyBoardOfYouthLeads([lockedKeeper]);
+    await deliverOutbox(emails);
     await recallSigningRequests(recallRequestIds);
 
     invalidateAttendanceCache();
@@ -345,11 +380,13 @@ async function recheckSubjects(tx: TxClient, plan: MergePlan, actor: Authenticat
     // The actor's household is re-read under the Household locks, so an actor who joined either household since the plan is refused.
     const selfGrant = actor ? await ownHouseholdRefusal(tx, actor, keep, merge) : null;
     if (selfGrant) throw new SelfGrantMergeRefusedError(selfGrant);
-    const refusal = subjectRefusal(keep, merge, actor) ?? await collisionRefusal(tx, keep, merge);
+    const refusal = subjectRefusal(keep, merge, actor) ?? await treehouseMergeRefusal(tx, keep, merge) ?? await collisionRefusal(tx, keep, merge);
     if (refusal) throw new MergeRefusedError(refusal);
     const parsed = parseFieldChoices(keep, merge, plan.choices);
     const keeperUpdate = 'error' in parsed ? parsed : planKeeperUpdate(keep, merge, parsed.choices);
     if ('error' in keeperUpdate) throw new MergeRefusedError(CHANGED_WHILE_MERGING);
+    const signInBlock = await treehouseSignInMergeRefusal(tx, keep, keeperUpdate.data);
+    if (signInBlock) throw new MergeRefusedError(signInBlock);
     const disputedBlock = await disputedCheckRefusal(tx, keep, merge, keeperUpdate.data);
     if (disputedBlock) throw new MergeRefusedError(disputedBlock);
     const trustBlock = await trustedLoginRefusal(tx, { emailChangeReason: plan.emailChangeReason, keeperUpdate: keeperUpdate.data, keepId: keep.id, mergeId: merge.id }, actor);
@@ -369,6 +406,7 @@ async function clearMergedIdentity(tx: TxClient, mergeId: number): Promise<void>
         data: {
             googleId: null,
             email: `merged-${mergeId}@deleted.invalid`,
+            emailUndeliverableAt: null,
             // Null the verified stamp with the identity, so the sentinel
             // address never carries a "verified" mark.
             emailVerified: null,
@@ -389,6 +427,14 @@ async function applyKeeperChoices(tx: TxClient, keepId: number, data: Record<str
     if (Object.keys(data).length > 0) {
         await tx.person.update({ where: { id: keepId }, data });
     }
+}
+
+/** Points both people's unsent and stuck emails at the address the keeper ends with, or none. */
+async function readdressToKeeper(tx: TxClient, { keep, merge, keeperUpdate }: LiveSubjects): Promise<void> {
+    const ends = "email" in keeperUpdate ? keeperUpdate.email : keep.email;
+    const kept = typeof ends === "string" ? ends : null;
+    await readdressUnsentEmails(tx, merge.email, kept);
+    await readdressUnsentEmails(tx, keep.email, kept);
 }
 
 /**
@@ -524,6 +570,17 @@ async function moveRemainingRelations(tx: TxClient, keepId: number, mergeId: num
     // constraint on toId, so a plain updateMany.
     moved.archivedMerges = (await tx.personMerge.updateMany({ where: { toId: mergeId }, data: { toId: keepId } })).count;
     moved.bucketOwners = (await tx.budgetOwner.updateMany({ where: { ownerId: mergeId }, data: { ownerId: keepId } })).count;
+    // Which Board member adopted an agreement version or changed its minimum; RESTRICT, so a row left behind blocks the delete.
+    moved.agreementAdoptions = (await tx.agreementDocumentVersion.updateMany({ where: { adoptedById: mergeId }, data: { adoptedById: keepId } })).count;
+    moved.agreementMinimumChanges = (await tx.agreementMinimumChange.updateMany({ where: { changedById: mergeId }, data: { changedById: keepId } })).count;
+    // Who reserved a place; SET NULL, so left behind it reads as nobody.
+    moved.placesReserved = (await tx.programParticipant.updateMany({ where: { reservedById: mergeId }, data: { reservedById: keepId } })).count;
+    // Queued nightly-summary notices; RESTRICT, so an unsent one left behind blocks the delete.
+    moved.reservationNotices = (await tx.reservationNotice.updateMany({ where: { personId: mergeId }, data: { personId: keepId } })).count;
+    // Seats an order spent on the merged-away record are the survivor's; one the survivor already holds is the same seat.
+    const seats = await tx.programOrderSeat.findMany({ where: { personId: mergeId }, select: { shopifyOrderId: true, programId: true, seatedAt: true } });
+    await tx.programOrderSeat.createMany({ data: seats.map((s) => ({ ...s, personId: keepId })), skipDuplicates: true });
+    moved.orderSeats = (await tx.programOrderSeat.deleteMany({ where: { personId: mergeId } })).count;
     return kva.recallRequestIds;
 }
 
@@ -659,6 +716,24 @@ async function moveBucketTreasurers(tx: TxClient, keepId: number, mergeId: numbe
         } else {
             await tx.budgetOwnerTreasurer.update({ where, data: { personId: keepId } });
             moved.bucketTreasurers.migrated++;
+        }
+    }
+}
+
+/** Program administrators: a bare join, auto-dedupe. */
+async function moveProgramAdministrators(tx: TxClient, keepId: number, mergeId: number, moved: Tallies): Promise<void> {
+    const keepPrograms = new Set(
+        (await tx.programAdministrator.findMany({ where: { personId: keepId }, select: { programId: true } })).map(a => a.programId),
+    );
+    const mergeRows = await tx.programAdministrator.findMany({ where: { personId: mergeId }, select: { programId: true } });
+    for (const { programId } of mergeRows) {
+        const where = { programId_personId: { programId, personId: mergeId } };
+        if (keepPrograms.has(programId)) {
+            await tx.programAdministrator.delete({ where });
+            moved.programAdministrators.deduped++;
+        } else {
+            await tx.programAdministrator.update({ where, data: { personId: keepId } });
+            moved.programAdministrators.migrated++;
         }
     }
 }

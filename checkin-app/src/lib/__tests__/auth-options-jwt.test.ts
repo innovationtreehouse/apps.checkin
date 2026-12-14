@@ -17,7 +17,7 @@
 
 import prisma from '@/lib/prisma';
 import { config, ORG_DOMAIN } from '@/lib/config';
-import { addHouseholdLead } from '@/lib/household/leads';
+import { addFoundingHouseholdLead } from '@/lib/household/leads';
 
 // Real ORG_DOMAIN/evaluateMint; settable env predicates so auth-options constructs cleanly
 // (GoogleProvider reads the client env at module load).
@@ -54,7 +54,7 @@ jest.mock('@/lib/prisma', () => ({
     },
 }));
 
-jest.mock('@/lib/household/leads', () => ({ addHouseholdLead: jest.fn() }));
+jest.mock('@/lib/household/leads', () => ({ addFoundingHouseholdLead: jest.fn() }));
 jest.mock('@/lib/household/archiveAction', () => ({ unarchiveOnSignIn: jest.fn() }));
 jest.mock('@/lib/household/archived', () => ({
     ...jest.requireActual('@/lib/household/archived'),
@@ -68,14 +68,11 @@ jest.mock('@/lib/appSettings', () => ({ orgToday: () => mockOrgToday() }));
 // setRoleFlag's write-choke-point plumbing (matrix + last-board guard + the PersonRole
 // upsert/mirror dual-write) has its own integration coverage (adminRolesAPI.integration.test.ts);
 // this file only drives the jwt() callback WIRING around it, so it's mocked here like
-// addHouseholdLead above.
+// addFoundingHouseholdLead above.
 jest.mock('@/lib/roles', () => ({
     ...jest.requireActual('@/lib/roles'),
     setRoleFlag: jest.fn(),
 }));
-
-// jest.setup.js globally mocks @/lib/auth-options to `{}`; unmock to get the real callbacks.
-jest.unmock('@/lib/auth-options');
 
 import { authOptions, PERSONA_MINT_PROVIDER_ID, SESSION_EXPIRED, SESSION_MAX_AGE_SECONDS } from '@/lib/auth-options';
 import { FLAG_TO_KIND, type RoleFlag } from '@/lib/roles';
@@ -150,6 +147,14 @@ describe('jwt() callback — revocation enforcement on refresh', () => {
         mockFindUnique.mockResolvedValue(dbParticipant({ email: 'new@example.com' }));
 
         const result = await callRefresh({ id: 7, email: 'p@example.com', isBoardMember: true });
+
+        expect(result).toEqual({});
+    });
+
+    it('token carries no email while the person has one ⇒ returns an empty token', async () => {
+        mockFindUnique.mockResolvedValue(dbParticipant());
+
+        const result = await callRefresh({ id: 7, email: undefined, isBoardMember: true });
 
         expect(result).toEqual({});
     });
@@ -582,7 +587,7 @@ describe('adapter — createUser / getUser (Participant.id is an Int, NextAuth I
         expect(prismaMockTx.person.create).toHaveBeenCalledWith({
             data: { name: 'New Person', email: 'new@x.org', ageStepPending: true, id: 2503, householdId: 55 },
         });
-        expect(addHouseholdLead).toHaveBeenCalledWith(expect.anything(), 55, 9);
+        expect(addFoundingHouseholdLead).toHaveBeenCalledWith(expect.anything(), 55, 9);
         expect(created).toEqual({ id: '9', email: 'new@x.org', name: 'New Person' });
     });
 

@@ -28,7 +28,7 @@ const SECRET = 'qbo-posting-secret-under-test';
 const EXPENSE_DRAIN = { posted: 0, matched: 0, queued: 0, failed: 0, throttled: 0, waiting: 0, not_sent: 0, needs_finance: 0, no_class: 0, unpostable: 0, capped: null, closeDateRead: true, sweep: { entries: 0, flagged: 0, full: false } };
 const IN_KIND_DRAIN = { posted: 0, matched: 0, unbooked: 0, needs_finance: 0, held: 0, failed: 0, throttled: 0, waiting: 0, capped: false, closeDateRead: true, sweep: { entries: 0, flagged: 0, full: false }, drift: { checked: 0, drifted: 0 }, capital: { registered: 0, failed: 0 } };
 const expensePosting = (qbPost: Awaited<ReturnType<typeof runExpenseQbPosting>>['qbPost']) =>
-    ({ stranded: { checked: 0, failed: 0 }, qbPost, qbDrift: 'unbound' as const, outcomeNotices: { sent: 0, failed: 0 }, failedParts: [] });
+    ({ stranded: { checked: 0, failed: 0 }, qbPost, qbDrift: 'unbound' as const, outcomeNotices: { handedOver: 0, failed: 0 }, failedParts: [] });
 const req = (secret = SECRET) =>
     new NextRequest('http://localhost/api/cron/qbo-posting', { headers: { authorization: `Bearer ${secret}` } });
 
@@ -48,7 +48,7 @@ describe('GET /api/cron/qbo-posting', () => {
         prisma.quickBooksPostingSlot.findUnique = jest.fn().mockResolvedValue(null);
         prisma.quickBooksPostingQueue.findMany = jest.fn().mockResolvedValue([]);
         prisma.quickBooksPostingQueue.deleteMany = jest.fn().mockResolvedValue({ count: 0 });
-        jest.mocked(runExpenseQbPosting).mockResolvedValue({ stranded: { checked: 0, failed: 0 }, qbPost: 'unbound', qbDrift: 'unbound', outcomeNotices: { sent: 0, failed: 0 }, failedParts: [] });
+        jest.mocked(runExpenseQbPosting).mockResolvedValue({ stranded: { checked: 0, failed: 0 }, qbPost: 'unbound', qbDrift: 'unbound', outcomeNotices: { handedOver: 0, failed: 0 }, failedParts: [] });
         jest.mocked(runDonationDepositHandOver).mockResolvedValue('unbound');
         jest.mocked(runInKindQbPosting).mockResolvedValue('unbound');
         jest.mocked(drainIncomeOutbox).mockResolvedValue({ reconcile: { status: 'unbound' }, post: 'unbound' });
@@ -125,7 +125,7 @@ describe('GET /api/cron/qbo-posting', () => {
     });
 
     it('records the expense parts that failed and still runs the other steps', async () => {
-        jest.mocked(runExpenseQbPosting).mockResolvedValue({ stranded: { checked: 0, failed: 0 }, qbPost: { error: true }, qbDrift: { error: true }, outcomeNotices: { sent: 0, failed: 0 }, failedParts: ['qbPost', 'qbDrift'] });
+        jest.mocked(runExpenseQbPosting).mockResolvedValue({ stranded: { checked: 0, failed: 0 }, qbPost: { error: true }, qbDrift: { error: true }, outcomeNotices: { handedOver: 0, failed: 0 }, failedParts: ['qbPost', 'qbDrift'] });
 
         const res = await GET(req());
 
@@ -176,6 +176,22 @@ describe('GET /api/cron/qbo-posting', () => {
         expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: in-kind duplicate check' });
     });
 
+    it('records an in-kind drift check that could not read QuickBooks', async () => {
+        jest.mocked(runInKindQbPosting).mockResolvedValue({ ...IN_KIND_DRAIN, drift: { failed: true } });
+
+        await GET(req());
+
+        expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: in-kind drift check' });
+    });
+
+    it('records a donation hand-over that income would not take', async () => {
+        jest.mocked(runDonationDepositHandOver).mockResolvedValue({ acknowledged: 1, sent: 0, failed: 2 });
+
+        await GET(req());
+
+        expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: donation hand-over' });
+    });
+
     it('skips a lane another run holds the slot for, leaving it to that run', async () => {
         jest.mocked(prisma.quickBooksPostingSlot.updateMany).mockResolvedValueOnce({ count: 0 });
         prisma.quickBooksPostingSlot.findUnique = jest.fn().mockResolvedValue({ orgId: 'org-1', holder: 'expense', runId: 'catch-up', until: new Date(Date.now() + 60_000), lastRuns: null });
@@ -213,5 +229,26 @@ describe('GET /api/cron/qbo-posting', () => {
             error: 'failed: expense posting warning, income posting warning',
             failuresByKind: { system: 1, connection: 1 },
         });
+    });
+
+    it('records a lane whose last run crashed as a failure of the run', async () => {
+        const lastRuns = { 'in-kind': { endedAt: '2026-11-18T13:00:00.000Z', ended: 'crashed', created: 0, matched: 0, capped: null, yieldsInRow: 0 } };
+        prisma.quickBooksPostingSlot.findUnique = jest.fn().mockResolvedValue({ orgId: 'org-1', holder: null, runId: null, until: new Date(0), lastRuns });
+
+        await GET(req());
+
+        expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: in-kind posting warning', failuresByKind: { system: 1 } });
+    });
+
+    it('records a lane that crashed in this run once, not again as a posting warning', async () => {
+        const lastRuns = { 'in-kind': { endedAt: '2026-11-18T13:00:00.000Z', ended: 'crashed', created: 0, matched: 0, capped: null, yieldsInRow: 0 } };
+        prisma.quickBooksPostingSlot.findUnique = jest.fn().mockResolvedValue({ orgId: 'org-1', holder: null, runId: null, until: new Date(0), lastRuns });
+        jest.mocked(runInKindQbPosting).mockRejectedValue(new Error('donation db down'));
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        await GET(req());
+
+        expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: in-kind' });
+        expect(create.mock.calls[0][0].data.failuresByKind).toEqual({ bug: 1 });
     });
 });

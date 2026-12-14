@@ -62,11 +62,6 @@ jest.mock('@/lib/prisma', () => ({
     default: { person: { findUnique: jest.fn(), findFirst: jest.fn() } },
 }));
 
-// jest.setup.js globally mocks @/lib/auth-options to `{}` (it normally pulls GoogleProvider's heavy
-// import chain + requireEnv at load). We want the REAL module here — our config mock supplies the
-// Google client env so it constructs cleanly. unmock overrides the global setup mock for this file.
-jest.unmock('@/lib/auth-options');
-
 // Imported after the mocks so the provider binds to them.
 import { authOptions, PERSONA_MINT_PROVIDER_ID } from '@/lib/auth-options';
 

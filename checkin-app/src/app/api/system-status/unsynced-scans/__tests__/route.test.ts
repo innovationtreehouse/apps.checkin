@@ -343,6 +343,26 @@ describe("POST /api/system-status/unsynced-scans/[id] (record — ruled branches
         expect(db.presenceEvent.create).toHaveBeenCalledTimes(2);
         expect(db.auditLog.create).toHaveBeenCalled();
     });
+
+    it("audits the recorded visit as a score-0, unflagged create", async () => {
+        const res = await POST(
+            recordReq({ action: "record", departedAt: "2026-08-20T21:00:00.000Z" }),
+            dismissCtx(),
+        );
+        expect(res.status).toBe(200);
+        expect(db.auditLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                action: "CREATE",
+                tableName: "Visit",
+                newData: expect.objectContaining({
+                    type: "parked_scan_resolution",
+                    significance: { score: 0, flagged: false },
+                }),
+            }),
+        });
+        const { newData } = db.auditLog.create.mock.calls[0][0].data;
+        expect(newData).not.toHaveProperty("overlapsVisitIds");
+    });
 });
 
 describe("POST /api/system-status/unsynced-scans/[id] (record — merged person)", () => {

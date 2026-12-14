@@ -28,6 +28,7 @@ async function seedFixtures() {
 }
 
 const BASE_CONFLICT = {
+  orgId: "org-conflict",
   existingGtin13: "1234567890128",
   proposedGtin13: "9999999999994",
   manufacturer: "Mfr",
@@ -45,6 +46,7 @@ describeDb("reportConflict", () => {
     const result = await reportConflict({ itemReferenceId: refId, ...BASE_CONFLICT });
     expect(typeof result.id).toBe("number");
     expect(result.id).toBeGreaterThan(0);
+    expect((await prisma.referenceConflict.findUniqueOrThrow({ where: { id: result.id } })).orgId).toBe("org-conflict");
   });
 
   it("throws 400 when existingGtin13 not in items table", async () => {
@@ -64,7 +66,7 @@ describeDb("reportConflict", () => {
   it("persists optional fields as null when omitted", async () => {
     await resetDb();
     const { refId } = await seedFixtures();
-    const result = await reportConflict({ itemReferenceId: refId, existingGtin13: "1234567890128", proposedGtin13: "9999999999994", receiptId: "r-2", lineItemId: 2 });
+    const result = await reportConflict({ orgId: "org-conflict", itemReferenceId: refId, existingGtin13: "1234567890128", proposedGtin13: "9999999999994", receiptId: "r-2", lineItemId: 2 });
     const row = await prisma.referenceConflict.findFirst({ where: { id: result.id } });
     expect(row?.manufacturer).toBeNull();
     expect(row?.retailer).toBeNull();

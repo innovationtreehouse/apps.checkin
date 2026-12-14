@@ -1,5 +1,4 @@
 import type { PersonRoleKind } from "@/generated/prisma/client";
-import { orgToday } from "@/lib/appSettings";
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import { personActor } from "@/lib/auditActor";
 import { config } from "@/lib/config";
@@ -47,31 +46,32 @@ export type Position = keyof typeof POSITION_LABELS;
 /** A program position's acknowledgement also names the program, for the email and the Problems link. */
 type AckData = { position?: string; programId?: number };
 
-/** The earliest check date valid at the start of the membership year served now; null while the Board has set no interval or boundary. */
-export async function positionCheckThreshold(db: DbClient, now = new Date()): Promise<Date | null> {
+/** The earliest check date valid at the start of the membership year live on `today`, an org calendar day; null while the Board has set no interval or boundary. */
+export async function positionCheckThreshold(db: DbClient, today: Date): Promise<Date | null> {
     const settings = await db.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
-    return checkValidFor(liveMembershipYear(settings?.orgMembershipYearBoundary, now), db);
+    return checkValidFor(liveMembershipYear(settings?.orgMembershipYearBoundary, today), db);
 }
 
-/** Whether `personId` lacks a current check that a position needs. Under-18s are never checked; an unknown age counts as adult. */
-export async function lacksCurrentCheck(db: DbClient, personId: number, now = new Date()): Promise<boolean> {
+/** Whether `personId` lacks a current check that a position needs on `today`, an org calendar day. Under-18s are never checked; an unknown age counts as adult. */
+export async function lacksCurrentCheck(db: DbClient, personId: number, today: Date): Promise<boolean> {
     const person = await db.person.findUnique({ where: { id: personId }, select: { dateOfBirth: true, lastBackgroundCheck: true } });
-    if (!person || isYouth(person.dateOfBirth, await orgToday(now, db))) return false;
-    const [threshold, reviews] = await Promise.all([positionCheckThreshold(db, now), loadCheckReviews(db, [personId])]);
+    if (!person || isYouth(person.dateOfBirth, today)) return false;
+    const [threshold, reviews] = await Promise.all([positionCheckThreshold(db, today), loadCheckReviews(db, [personId])]);
     return checkStanding(person.lastBackgroundCheck, reviews.get(personId) ?? [], threshold) !== "CLEARED";
 }
 
 /**
- * The shared gate every assignment path runs inside its transaction. A person with a
+ * The shared gate every assignment path runs inside its transaction, judged on `today`,
+ * the org calendar day its caller resolves before the transaction. A person with a
  * current check passes with null. Otherwise it throws a 409 carrying
  * CHECK_ACKNOWLEDGEMENT_CODE until `acknowledged`, then writes the acknowledgement's
  * audit row and returns its id, for `emailAfterAssignment` once the transaction commits.
  */
 export async function gatePositionCheck(
     tx: TxClient,
-    { personId, position, programId, actorId, acknowledged }: { personId: number; position: Position; programId?: number; actorId: number; acknowledged: boolean },
+    { personId, position, programId, actorId, acknowledged, today }: { personId: number; position: Position; programId?: number; actorId: number; acknowledged: boolean; today: Date },
 ): Promise<number | null> {
-    if (!(await lacksCurrentCheck(tx, personId))) return null;
+    if (!(await lacksCurrentCheck(tx, personId, today))) return null;
     if (!acknowledged) {
         throw new ServiceError(409, "This person isn't current on their background check, which this position needs. Acknowledge to assign it anyway; they'll be emailed how to start a check.", CHECK_ACKNOWLEDGEMENT_CODE);
     }

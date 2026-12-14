@@ -151,6 +151,25 @@ describe('receipt donor and reimbursee names', () => {
     });
 });
 
+describe('receipt push failure fields under the submitter view', () => {
+    // The submitter's own-set tokens, read from the registry: the list and the single-receipt read.
+    const ownTokens = (endpoint: string): readonly Token[] =>
+        getRoute(endpoint)?.orderedView.find(([role]) => role === 'authenticated')?.[1] ?? [];
+    const asCaller = (selfId: number): CallerContext => ({ ...ctx(), selfId });
+
+    it.each(['GET /api/receipts/mine', 'GET /api/receipts/[id]'])('%s shows the uploader their own receipt\'s failure time and error', (endpoint) => {
+        const out = stripValue('ReceiptView', receiptView(), ownTokens(endpoint), asCaller(7)) as Record<string, unknown>;
+        expect(out.lastPushFailedAt).toBe('2026-10-20T00:00:00.000Z');
+        expect(out.lastError).toBe('receiver timed out');
+    });
+
+    it.each(['GET /api/receipts/mine', 'GET /api/receipts/[id]'])('%s strips both from a receipt someone else uploaded', (endpoint) => {
+        const out = stripValue('ReceiptView', receiptView(), ownTokens(endpoint), asCaller(8)) as Record<string, unknown>;
+        expect(out).not.toHaveProperty('lastPushFailedAt');
+        expect(out).not.toHaveProperty('lastError');
+    });
+});
+
 describe('receipt audit change values', () => {
     const AUDIT_LOGS = 'GET /api/receipts/[id]/audit-logs';
     const PERSONAL_ONLY: readonly Token[] = ['everyones:personal', 'everyones:internal', 'public'];

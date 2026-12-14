@@ -83,6 +83,15 @@ async function getClient(): Promise<PrismaClient | null> {
     return client;
 }
 
+/** Closes the cached mirror client and its pool; the next read opens fresh ones. */
+export async function disconnectMirror(): Promise<void> {
+    const [openClient, openPool] = [client, pool];
+    client = null;
+    pool = null;
+    await openClient?.$disconnect();
+    await openPool?.end();
+}
+
 export function isConfigured(): boolean {
     return !!config.shopifyReadDatabaseUrl();
 }
@@ -93,6 +102,8 @@ export interface MirrorOrder {
     orderGid: string;
     /** Numeric order id — joins to OrgMembershipProcess/ProgramParticipant.shopifyOrderId. */
     legacyId: string | null;
+    /** Shopify order name, e.g. "#1042" — what the board sees in Shopify admin. */
+    name: string | null;
     customerEmail: string | null;
     /** Shopify displayFinancialStatus, verbatim (uppercase): PAID, REFUNDED, … */
     financialStatus: string | null;
@@ -113,6 +124,8 @@ export interface MirrorOrder {
     /** When Shopify processed the order; a membership line without its own year row sells the live year at this moment. */
     processedAt: Date | null;
     updatedAt: Date | null;
+    /** When the mirror last wrote this row; the reconciler's cursor reads by it. */
+    lastSyncedAt: Date;
     /**
      * The cart attributes we set on the checkout link (Membership_Process_ID,
      * CheckMeIn_Account_ID, Program_ID), mirrored from Shopify. Null for orders
@@ -124,6 +137,7 @@ export interface MirrorOrder {
 const ORDER_SELECT = {
     shopifyGid: true,
     legacyId: true,
+    name: true,
     customerEmail: true,
     financialStatus: true,
     totalCents: true,
@@ -134,6 +148,7 @@ const ORDER_SELECT = {
     cancelledAt: true,
     processedAt: true,
     updatedAt: true,
+    lastSyncedAt: true,
     noteAttributes: true,
 } as const;
 
@@ -165,31 +180,44 @@ function apiSource() {
 }
 
 /** Read one cart attribute off a mirrored order. Null when absent. */
-export function orderAttr(o: MirrorOrder, key: string): string | null {
+export function orderAttr(o: Pick<MirrorOrder, "noteAttributes">, key: string): string | null {
     return o.noteAttributes?.find((a) => a.key === key)?.value ?? null;
 }
 
+/** A position in the reconciler's read order: one order's sync stamp and GID. */
+export interface MirrorCursor {
+    syncedAt: Date;
+    orderGid: string;
+}
+
 /**
- * Orders whose mirror row changed after `since` (the reconciler's high-water mark),
- * excluding Shopify test orders and operator injects. Oldest-first so the caller can
- * advance the cursor to the last row it processed. `since` null → from the beginning.
- *
- * ponytail: the cursor is Shopify's `updated_at`, not the source stamp, so a hand-loaded
- * row the API later restamps with the SAME updated_at stays behind the cursor and is
- * never reconciled. Inject refuses API-owned GIDs, so this needs a pre-cutover order the
- * CSV loaded and Shopify then re-serves unchanged; the board's manual paths cover it.
- * Key the cursor on last_synced_at if that ever matters.
+ * Orders the mirror wrote after `after`, excluding Shopify test orders and operator
+ * injects, ordered by sync stamp then GID so the caller can advance the cursor to the
+ * last row it processed. The GID gives rows sharing a stamp a fixed order; the WHERE
+ * and ORDER BY compare it under the same collation, so no row falls between batches.
+ * `after` null → from the beginning.
  */
-export async function ordersChangedSince(since: Date | null, limit = 1000): Promise<MirrorOrder[]> {
+export async function ordersSyncedAfter(after: MirrorCursor | null, limit = 1000): Promise<MirrorOrder[]> {
     const db = await getClient();
     if (!db) return [];
+    const pastCursor: Prisma.ShopOrderWhereInput = after
+        ? { OR: [{ lastSyncedAt: { gt: after.syncedAt } }, { lastSyncedAt: after.syncedAt, shopifyGid: { gt: after.orderGid } }] }
+        : {};
     const rows = await db.shopOrder.findMany({
-        where: { test: false, ...apiSource(), ...(since ? { updatedAt: { gt: since } } : {}) },
-        orderBy: { updatedAt: { sort: "asc", nulls: "first" } },
+        where: { test: false, AND: [apiSource(), pastCursor] },
+        orderBy: [{ lastSyncedAt: "asc" }, { shopifyGid: "asc" }],
         take: limit,
         select: ORDER_SELECT,
     });
     return rows.map(toMirrorOrder);
+}
+
+/** The mirror database's clock, or null when the mirror isn't wired. */
+export async function mirrorNow(): Promise<Date | null> {
+    const db = await getClient();
+    if (!db) return null;
+    const [row] = await db.$queryRaw<{ now: Date }[]>`SELECT now() AS now`;
+    return row.now;
 }
 
 /**
@@ -284,6 +312,8 @@ export async function latestSyncRun(): Promise<MirrorSyncRun | null> {
 export interface ScheduledReadState {
     /** The status the latest finished scheduled read ended in, or null when none has finished. */
     latestStatus: string | null;
+    /** s-read's error text on that latest finished scheduled read, or null when it recorded none. */
+    latestError: string | null;
     /** When a scheduled read last completed, or null when none has. */
     lastCompletedAt: Date | null;
 }
@@ -296,7 +326,7 @@ export async function scheduledReadState(): Promise<ScheduledReadState | null> {
         db.syncRun.findFirst({
             where: { kind: "INCREMENTAL", status: { not: "RUNNING" } },
             orderBy: { startedAt: "desc" },
-            select: { status: true },
+            select: { status: true, error: true },
         }),
         db.syncRun.findFirst({
             where: { kind: "INCREMENTAL", status: "COMPLETED" },
@@ -304,18 +334,19 @@ export async function scheduledReadState(): Promise<ScheduledReadState | null> {
             select: { finishedAt: true },
         }),
     ]);
-    return { latestStatus: latest?.status ?? null, lastCompletedAt: completed?.finishedAt ?? null };
+    return { latestStatus: latest?.status ?? null, latestError: latest?.error ?? null, lastCompletedAt: completed?.finishedAt ?? null };
 }
 
 const SYNC_RUN_SELECT = { status: true, kind: true, startedAt: true, finishedAt: true, counts: true, error: true } as const;
 
-/** The latest finished daily read, and the latest repair (ADMIN or BACKFILL run) that finished after it. */
+/** The latest finished daily read, a daily read started after it that is still running, and the latest repair (ADMIN or BACKFILL run) that finished after it. */
 export interface MirrorSyncStatus {
     scheduled: MirrorSyncRun | null;
+    running: MirrorSyncRun | null;
     laterRepair: MirrorSyncRun | null;
 }
 
-/** The daily read and any later repair, or null when the mirror is unconfigured. A manual sync is an INCREMENTAL run, so it counts as a daily read. */
+/** The daily read, any running one, and any later repair, or null when the mirror is unconfigured. A manual sync is an INCREMENTAL run, so it counts as a daily read. */
 export async function syncStatus(): Promise<MirrorSyncStatus | null> {
     const db = await getClient();
     if (!db) return null;
@@ -325,17 +356,29 @@ export async function syncStatus(): Promise<MirrorSyncStatus | null> {
         select: SYNC_RUN_SELECT,
     });
     const after = scheduled ? scheduled.finishedAt ?? scheduled.startedAt : null;
-    const laterRepair = await db.syncRun.findFirst({
-        where: {
-            kind: { in: ["ADMIN", "BACKFILL"] },
-            status: { not: "RUNNING" },
-            objectScope: { not: RETENTION_SCOPE },
-            finishedAt: after ? { gt: after } : { not: null },
-        },
-        orderBy: { finishedAt: "desc" },
-        select: SYNC_RUN_SELECT,
-    });
-    return { scheduled, laterRepair };
+    const [laterRepair, running] = await Promise.all([
+        db.syncRun.findFirst({
+            where: {
+                kind: { in: ["ADMIN", "BACKFILL"] },
+                status: { not: "RUNNING" },
+                objectScope: { not: RETENTION_SCOPE },
+                finishedAt: after ? { gt: after } : { not: null },
+            },
+            orderBy: { finishedAt: "desc" },
+            select: SYNC_RUN_SELECT,
+        }),
+        db.syncRun.findFirst({
+            where: {
+                kind: "INCREMENTAL",
+                status: "RUNNING",
+                objectScope: { not: RETENTION_SCOPE },
+                ...(scheduled && { startedAt: { gt: scheduled.startedAt } }),
+            },
+            orderBy: { startedAt: "desc" },
+            select: SYNC_RUN_SELECT,
+        }),
+    ]);
+    return { scheduled, running, laterRepair };
 }
 
 /**
@@ -386,6 +429,7 @@ export interface MirrorAuditOrder {
     totalCents: number;
     totalRefundedCents: number;
     cancelledAt: Date | null;
+    processedAt: Date | null;
     /** Order-level coupon codes (shop_order.discount_codes text[] @default([])). */
     discountCodes: string[];
     /** Which of the requested variant ids this order's lines matched. */
@@ -426,9 +470,24 @@ export async function ordersForVariants(variantIds: string[]): Promise<MirrorAud
             totalRefundedCents: true,
             discountCodes: true,
             cancelledAt: true,
+            processedAt: true,
         },
     });
     return orders.map(({ shopifyGid, ...o }) => ({ ...o, matchedVariantIds: [...(matched.get(shopifyGid) ?? [])].sort() }));
+}
+
+/** Every non-test order whose buyer email is one of `emails`, compared case-insensitively. */
+export async function ordersByCustomerEmails(emails: string[]): Promise<MirrorOrder[]> {
+    const wanted = [...new Set(emails.map((e) => e.trim()).filter(Boolean))];
+    if (wanted.length === 0) return [];
+    const db = await getClient();
+    if (!db) return [];
+    const rows = await db.shopOrder.findMany({
+        where: { test: false, AND: [apiSource(), { OR: wanted.map((email) => ({ customerEmail: { equals: email, mode: "insensitive" as const } })) }] },
+        orderBy: { legacyId: { sort: "asc", nulls: "last" } },
+        select: ORDER_SELECT,
+    });
+    return rows.map(toMirrorOrder);
 }
 
 /**

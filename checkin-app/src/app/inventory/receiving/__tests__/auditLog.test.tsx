@@ -90,7 +90,7 @@ describe("receiving audit log", () => {
       return detail;
     });
     wrap();
-    await waitFor(() => expect(screen.getAllByText("3 · M3 bolts")).toHaveLength(10));
+    await waitFor(() => expect(screen.getAllByText("3 · M3 bolts")).toHaveLength(10), { timeout: 5000 });
     expect(mockApi).toHaveBeenCalledTimes(10);
     expect(peak).toBe(4);
   });

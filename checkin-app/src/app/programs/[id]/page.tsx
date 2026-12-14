@@ -8,6 +8,8 @@ import { PageLoader } from "@/components/ui/PageLoader";
 import { useProgramEnrollment } from './useProgramEnrollment';
 import ProgramDetailsCard from './ProgramDetailsCard';
 import EnrollmentPicker from './EnrollmentPicker';
+import { ReservationPanel } from './ReservationPanel';
+import { NO_ADULT_LEAD_REFUSAL } from '@/lib/household/adultLead';
 
 export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -40,7 +42,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
   );
 
   const user = session?.user;
-  const canManage = !!(session && (user?.isSysadmin || user?.isBoardMember || user?.isFinance || user?.id === program.leadMentorId));
+  const canManage = !!(session && (user?.isSysadmin || user?.isBoardMember || user?.isFinance || user?.id === program.leadMentorId || program.viewerAdministers));
 
   // My household's already-enrolled members — shown so a returning parent doesn't
   // re-attempt an enrollment that would 409. name/householdId are public tier, so
@@ -51,6 +53,15 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
       name: p.personId === user?.id ? (p.person?.name || 'You') : (p.person?.name || 'Household member'),
       // Only a household lead receives status (lib/programs/paymentVisibility).
       unpaid: p.status === 'PENDING',
+      reserved: p.status === 'RESERVED',
+    }));
+  const reservedPlaces = (program.participants ?? [])
+    .filter(p => p.status === 'RESERVED' && p.person && (p.personId === user?.id || (user?.householdId != null && p.person.householdId === user.householdId)))
+    .map(p => ({
+      personId: p.personId,
+      name: p.personId === user?.id ? 'You' : (p.person?.name || 'Household member'),
+      // The server accepts only the person, if an adult, or an adult lead of their household.
+      canAct: user?.ageBand === 'adult' && (p.personId === user.id || !!user.householdLead),
     }));
   const hasPrice = !!(program.orgMemberPriceCents || program.nonOrgMemberPriceCents);
   // Only a known adult is shown a payment obligation, action, or status — their
@@ -113,16 +124,27 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
             `reason` reinforces this at checkout time, so it isn't repeated here. */}
         {program.viewerIsMember === true && program.viewerMemberPricingEligible === false && (
           <Alert color="yellow" variant="light" mb="lg">
-            Your membership ends before this program finishes, so member pricing doesn&apos;t apply — renew your membership first to enroll at the member price.
+            Your membership ends before this program finishes, so the Treehouse Member price doesn&apos;t apply — renew your membership first to enroll at the Treehouse Member price.
           </Alert>
         )}
+
+        <ReservationPanel
+          programId={program.id}
+          places={reservedPlaces}
+          deadline={program.confirmationDeadline ?? null}
+          orgMemberPriceCents={program.orgMemberPriceCents}
+          nonOrgMemberPriceCents={program.nonOrgMemberPriceCents}
+          onChanged={programLoad.reload}
+        />
 
         {successMessage && <Alert mb="lg">{successMessage}</Alert>}
 
         <Center mt="xl">
           {!showEnrollmentSelection ? (
             <Group justify="center" wrap="wrap">
-              {session ? (
+              {session && program.viewerHasAdultLead === false && !ageUnknown ? (
+                <Text c="dimmed" ta="center">{NO_ADULT_LEAD_REFUSAL}</Text>
+              ) : session ? (
                 <Button size="md" onClick={startEnrollmentProcess} disabled={(isClosed && !canResume && !ageUnknown) || viewerIsYouth}>
                   {/* A payment-pending household reads "Continue enrollment" — the
                       button resumes their checkout (see the pending picker state),

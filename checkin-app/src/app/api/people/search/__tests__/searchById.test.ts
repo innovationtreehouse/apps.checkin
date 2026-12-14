@@ -7,6 +7,7 @@
  * text match (a number can also live inside a name or email) and must never reach
  * Prisma as an out-of-int4 literal.
  */
+import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import type { Prisma } from '@/generated/prisma/client';
 import { GET } from '../route';
@@ -25,7 +26,7 @@ jest.mock('@/lib/prisma', () => ({
 const mockSession = getServerSession as jest.Mock;
 
 function req(query: string) {
-    return new Request(`http://localhost/api/people/search?${query}`);
+    return new Request(`http://localhost/api/people/search?${query}`) as unknown as NextRequest;
 }
 
 // The `q` clause is the first entry of the where AND array (see route).

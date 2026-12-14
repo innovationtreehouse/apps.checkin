@@ -34,7 +34,7 @@ export async function linesAwaitingBoardSeat(bucketId: number, client: Db = db):
       needsReimbursement: false,
       state: { notIn: [...CLOSED_STATES] },
       OR: [{ everydayWithinLimits: false }, { everydayWithinLimits: null }],
-      approvals: { some: { ownerId: bucketId } },
+      approvals: { some: { budgetOwnerId: bucketId } },
     },
   });
   const facts = await signoffFactsForExpenses(client, expenses, { readOnly: true });
@@ -42,7 +42,7 @@ export async function linesAwaitingBoardSeat(bucketId: number, client: Db = db):
   for (const { byLine, filled, approvals } of facts.values()) {
     for (const [lineId, line] of byLine) {
       const signed = (filled.get(lineId) ?? []).some((f) => f.seat === "BOARD");
-      if (approvals.get(lineId)?.ownerId === bucketId && line.boardSeat && !signed) count++;
+      if (approvals.get(lineId)?.budgetOwnerId === bucketId && line.boardSeat && !signed) count++;
     }
   }
   return count;
@@ -51,7 +51,7 @@ export async function linesAwaitingBoardSeat(bucketId: number, client: Db = db):
 /** Open card-charge expenses with a line in the bucket, by id. */
 async function openCardChargesIn(client: Db, bucketId: number): Promise<string[]> {
   const rows = await client.expense.findMany({
-    where: { orgId: await getOrgId(), backfill: false, needsReimbursement: false, state: { notIn: [...CLOSED_STATES] }, approvals: { some: { ownerId: bucketId } } },
+    where: { orgId: await getOrgId(), backfill: false, needsReimbursement: false, state: { notIn: [...CLOSED_STATES] }, approvals: { some: { budgetOwnerId: bucketId } } },
     select: { id: true },
     orderBy: { id: "asc" },
   });

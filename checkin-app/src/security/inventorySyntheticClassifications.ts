@@ -8,7 +8,9 @@
  * count route.
  *
  * `total` is `public`: a row count of a list the caller is already admitted to,
- * exposing no actor attribution or free text. No relations.
+ * exposing no actor attribution or free text. `truncated` is `public`: whether
+ * the org-items search left out catalog name matches past its cap, a flag about
+ * the caller's own query. No relations.
  *
  * Hand-authored, not generated: it describes an API response, not a table. This
  * is a security-boundary artifact — changes ship in a boundary PR.
@@ -16,6 +18,7 @@
 export const classifications = {
   InventoryCount: {
     total: "public",
+    truncated: "public",
   },
 } as const;
 

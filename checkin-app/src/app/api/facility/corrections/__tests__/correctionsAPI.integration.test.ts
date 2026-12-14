@@ -13,6 +13,7 @@ import { GET } from '@/app/api/facility/corrections/route';
 import prisma from '@/lib/prisma';
 import type { Prisma } from '@/generated/prisma/client';
 import { SYSTEM_ACTOR } from '@/lib/auditActor';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/auth-options', () => ({ authOptions: {} }));
@@ -38,21 +39,21 @@ describe('GET /api/facility/corrections', () => {
     const mergeIds: number[] = [];
 
     beforeAll(async () => {
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { name: 'Corr Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: 'Test HH' } } },
         });
         boardId = board.id;
         householdIds.push(board.householdId);
         personIds.push(boardId);
 
-        const self = await prisma.person.create({
+        const self = await fixtureClient.person.create({
             data: { name: 'Corr Self', email: `self-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
         });
         selfId = self.id;
         householdIds.push(self.householdId);
         personIds.push(selfId);
 
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { name: 'Corr Lead', email: `lead-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
         });
         leadId = lead.id;
@@ -79,7 +80,7 @@ describe('GET /api/facility/corrections', () => {
     }
 
     async function createPerson(name: string) {
-        const p = await prisma.person.create({
+        const p = await fixtureClient.person.create({
             data: { name, email: `${name.replace(/\s+/g, '-').toLowerCase()}-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
         });
         householdIds.push(p.householdId);

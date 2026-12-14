@@ -1,14 +1,12 @@
-import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { withAuth } from "@/lib/auth";
-import { apiError } from "@/lib/api-response";
+import { handler, ApiResponseError } from "@/security/handler";
 import { UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE } from "@/lib/household/filters";
 
 export const dynamic = 'force-dynamic';
 
-export const GET = withAuth(
-    { roles: ['isSysadmin', 'isBoardMember'] },
+export const GET = handler(
+    'GET /api/membership-audit/unclaimed-households',
     async () => {
         try {
             // Two kinds of household land here:
@@ -39,10 +37,10 @@ export const GET = withAuth(
                     .map(p => ({ id: p.id, name: p.name, email: p.email }))
             }));
 
-            return NextResponse.json({ households: result });
+            return { UnclaimedHousehold: result };
         } catch (error) {
             logger.error("Failed to fetch unclaimed households:", error);
-            return apiError("Failed to fetch unclaimed households", 500);
+            throw new ApiResponseError(500, "Failed to fetch unclaimed households");
         }
     }
 );

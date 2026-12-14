@@ -9,7 +9,8 @@
  */
 // The lib's failure path reports through prisma + email — keep the live suite
 // DB- and mail-free (a live failure should fail the test, not email the board).
-// The stock writer's bookkeeping gets one in-memory Program row (increment / lease-token semantics).
+// The stock writer's bookkeeping gets one in-memory Program row (increment / lease-token semantics)
+// and a BoardSettings row with the program store open.
 jest.mock("@/lib/prisma", () => {
     const row: Record<string, unknown> = {
         shopifyStockCarry: 0, shopifyStockPendingWrite: null, shopifyStockPushNeededAt: null, shopifyStockUnconfirmed: 0,
@@ -33,6 +34,7 @@ jest.mock("@/lib/prisma", () => {
                 },
                 findUnique: async () => ({ ...row }),
             },
+            boardSettings: { findUnique: async () => ({ programStoreClosedAt: null }) },
             person: { findMany: async () => [] },
         },
     };
@@ -64,7 +66,7 @@ describe("live: single-pool product + inventory contract", () => {
         await cleanupTracked();
     });
 
-    it("createShopifySingleVariantProgram creates an active product with a managed, deny-policy variant", async () => {
+    it("[SHOP-08] createShopifySingleVariantProgram creates an active product with a managed, deny-policy variant", async () => {
         const created = await createShopifySingleVariantProgram(testRunName("prodinv"), 2500, MAX_PARTICIPANTS);
         expect(created).not.toBeNull();
         productId = created!.shopifyProductId;
@@ -80,13 +82,13 @@ describe("live: single-pool product + inventory contract", () => {
         expect(variant.inventory_policy).toBe("deny");
     });
 
-    it("adjustProgramInventory activates the fresh item and seeds initial inventory to maxParticipants", async () => {
+    it("[SHOP-25] adjustProgramInventory activates the fresh item and seeds initial inventory to maxParticipants", async () => {
         expect(await adjustProgramInventory({ id: 0, shopifyVariantId: variantId }, MAX_PARTICIPANTS, "initial-stock")).toBe(true);
         const variant = await getVariant(variantId);
         expect(await getAvailable(variant.inventory_item_id)).toBe(MAX_PARTICIPANTS);
     });
 
-    it("adjustProgramInventory applies deltas (scholarship hold -1, release +1)", async () => {
+    it("[SHOP-25] adjustProgramInventory applies deltas (scholarship hold -1, release +1)", async () => {
         const program = { id: 0, shopifyVariantId: variantId };
         const variant = await getVariant(variantId);
 
@@ -97,7 +99,7 @@ describe("live: single-pool product + inventory contract", () => {
         expect(await getAvailable(variant.inventory_item_id)).toBe(MAX_PARTICIPANTS);
     });
 
-    it("free programs (no price) create nothing", async () => {
+    it("[SHOP-08] free programs (no price) create nothing", async () => {
         expect(await createShopifySingleVariantProgram(testRunName("free"), null, 5)).toBeNull();
         expect(await createShopifySingleVariantProgram(testRunName("zero"), 0, 5)).toBeNull();
     });

@@ -52,6 +52,9 @@ model ExpenseOrgSettings {
   qbMaxCreatesPerRun           Int    @default(25) @map("qb_max_creates_per_run")
   /// @sensitivity:internal
   qbMaxCreatesPerDay           Int    @default(50) @map("qb_max_creates_per_day")
+  // Days a record may wait to post to QuickBooks, in any lane, before finance is warned.
+  /// @sensitivity:internal
+  qbWaitWarningDays            Int    @default(7) @map("qb_wait_warning_days")
 
   @@map("org_settings")
 }
@@ -180,6 +183,9 @@ model Expense {
   // The latest error of that failed step; the expense's own page shows it to finance and the Board while it is stuck.
   /// @sensitivity:personal
   qbLastError        String?   @map("qb_last_error")
+  // The fault's own words from QuickBooks' refusal of the latest post, beside qbLastError's codes; finance's alone.
+  /// @sensitivity:finance
+  qbFaultText        String?   @map("qb_fault_text")
   // When a post claimed the expense (POSTING) before calling QuickBooks; cleared when it settles.
   /// @sensitivity:internal
   qbClaimedAt        DateTime? @map("qb_claimed_at")
@@ -190,6 +196,9 @@ model Expense {
   // up the app's own entry created since then before anything creates, matches or skips it.
   /// @sensitivity:internal
   qbCreateAttemptedAt DateTime? @map("qb_create_attempted_at")
+  // Timeouts, network errors and 5xx answers since the last post that did not fail; one is retried on the next run.
+  /// @sensitivity:internal
+  qbTransientFailures Int       @default(0) @map("qb_transient_failures")
   // Set only outside prod (seed, FINANCE toggle). Outside prod only test data posts to QuickBooks; prod never posts it.
   /// @sensitivity:internal
   isTestData         Boolean   @default(false) @map("is_test_data")
@@ -305,7 +314,7 @@ model ExpenseLineItem {
   /// @sensitivity:internal
   isCapital         Boolean  @default(false) @map("is_capital")
   /// @sensitivity:pii
-  capitalOwnerId    Int?     @map("capital_owner_id")
+  capitalBudgetOwnerId Int? @map("capital_owner_id")
   /// @sensitivity:internal
   depreciationYears Int?     @map("depreciation_years")
   /// @sensitivity:internal
@@ -361,7 +370,7 @@ model LineItemOwnerApproval {
   /// @sensitivity:internal
   lineItemId        Int       @map("line_item_id")
   /// @sensitivity:internal
-  ownerId           Int?      @map("owner_id")
+  budgetOwnerId     Int?      @map("owner_id")
   /// @sensitivity:internal
   status            String    @default("pending")
   /// @sensitivity:internal
@@ -455,23 +464,25 @@ model ExpenseOutcomeNotice {
   // expense_line_rejected | reimbursement_complete
   /// @sensitivity:internal
   event            String
-  // Set before sending, so a send is never repeated; cleared only after a send that reported failure.
+  // Set only by a send made outside the email outbox; a row with it set and unfinished is never handed over.
   /// @sensitivity:internal
   claimedAt        DateTime? @map("claimed_at")
+  // Set only by a send made outside the email outbox; a copy with it set is never handed over.
   /// @sensitivity:internal
   uploaderSentAt   DateTime? @map("uploader_sent_at")
+  // Set only by a send made outside the email outbox; a copy with it set is never handed over.
   /// @sensitivity:internal
   reimburseeSentAt DateTime? @map("reimbursee_sent_at")
-  // Set once every owed copy is sent, or at creation when nothing is owed.
+  // Set once every owed copy is handed to the email outbox, or at creation when nothing is owed.
   /// @sensitivity:internal
   doneAt           DateTime? @map("done_at")
   // Read and written by nothing.
   /// @sensitivity:internal
   attempts         Int       @default(0)
-  // When a send first failed; set while null. A failed notice is stuck until a person retries it.
+  // Set by the first hand-over to the email outbox that failed; an unfinished row with it set is stuck until a person retries it.
   /// @sensitivity:internal
   firstFailedAt    DateTime? @map("first_failed_at")
-  // The latest failure's error text.
+  // Why the latest hand-over failed.
   /// @sensitivity:internal
   failureReason    String?   @map("failure_reason")
   /// @sensitivity:internal
@@ -537,7 +548,7 @@ model PartOwnerMap {
   /// @sensitivity:internal
   gtin13  String
   /// @sensitivity:internal
-  ownerId Int    @map("owner_id")
+  budgetOwnerId Int @map("owner_id")
 
   @@unique([orgId, gtin13], name: "part_owner_map_org_gtin_unique")
   @@map("part_owner_map")
@@ -672,9 +683,6 @@ model CapitalAsset {
   // QuickBooks entity type of source_qb_txn_id (Bill | Purchase); null when the seed did not say.
   /// @sensitivity:internal
   sourceQbTxnEntity    String?  @map("source_qb_txn_entity")
-  // Not read or written; dropped in a later release, once no running code reads it.
-  /// @sensitivity:internal
-  sourceDonatedLineId  Int?     @map("source_donated_line_id") @ignore
   // "expense_line" or "gift_line"; null on seeded rows and rows minted before it existed.
   /// @sensitivity:internal
   sourceKind           String?  @map("source_kind")

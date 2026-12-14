@@ -24,10 +24,10 @@ const zipPath = resolve(layerDir, "prisma-runtime-layer.zip");
 const run = (cmd, args, opts = {}) =>
   execFileSync(cmd, args, { stdio: "inherit", ...opts });
 
-console.log("→ installing layer dependencies (production only)…");
+console.log("→ installing layer dependencies from the lockfile (production only)…");
 rmSync(resolve(nodejsDir, "node_modules"), { recursive: true, force: true });
 rmSync(zipPath, { force: true });
-run("npm", ["install", "--omit=dev", "--no-package-lock", "--no-audit", "--no-fund"], {
+run("npm", ["ci", "--omit=dev", "--no-audit", "--no-fund"], {
   cwd: nodejsDir,
 });
 

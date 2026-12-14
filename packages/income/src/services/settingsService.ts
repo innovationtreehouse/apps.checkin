@@ -3,6 +3,7 @@
 import { db } from "../db";
 import { recordAudit, type TxClient } from "../lib/audit";
 import { ServiceError } from "@checkin/component-kit";
+import { MAX_INT4 } from "@checkin/component-kit/int4";
 import { MAX_CREATES_PER_RUN_CEILING, MAX_MATCH_WINDOW_DAYS } from "@checkin/quickbooks";
 import { BENEVITY_MATCH_WINDOW_DAYS } from "../lib/sources";
 import type { Actor } from "./reconciliationService";
@@ -29,7 +30,6 @@ export interface SettingsActor extends Actor {
 
 const KEYS = Object.keys(DEFAULT_INCOME_SETTINGS) as (keyof IncomeSettings)[];
 const SELECT = { maxCreatesPerRun: true, maxCreateCentsPerRun: true, benevityMaxCreateCentsPerRun: true, benevityMatchWindowDays: true } as const;
-const MAX_INT = 2_147_483_647;
 
 export async function readIncomeSettings(client: TxClient | typeof db, orgId: string): Promise<IncomeSettings> {
   const row = await client.incomeOrgSettings.findUnique({ where: { orgId }, select: SELECT });
@@ -45,7 +45,7 @@ export function settingsChanges(current: IncomeSettings, patch: unknown, actor: 
   const changes: Partial<IncomeSettings> = {};
   for (const [key, value] of Object.entries(patch)) {
     if (!KEYS.includes(key as keyof IncomeSettings)) throw new ServiceError(400, `Unknown setting "${key}"`);
-    if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_INT) {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_INT4) {
       throw new ServiceError(400, `${key} must be a positive whole number`);
     }
     const k = key as keyof IncomeSettings;

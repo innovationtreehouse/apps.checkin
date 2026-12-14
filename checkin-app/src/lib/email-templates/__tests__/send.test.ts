@@ -76,10 +76,10 @@ describe("sendTemplated", () => {
     it("drops a paragraph whose only token is empty", async () => {
         const ctx = { name: "Alex", emoji: "✅", visitWord: "Started", action: "checked in to", date: "Mar 7", time: "10:05" };
 
-        await sendTemplated("checkin.receipt", "a@example.org", { ...ctx, via: "" });
+        await sendTemplated("checkin.visit", "a@example.org", { ...ctx, via: "" });
         expect(send.mock.calls[0][2]).toContain("<p>📅 Mar 7<br>🕐 10:05</p>\n");
 
-        await sendTemplated("checkin.receipt", "a@example.org", { ...ctx, via: "📍 via badge scan" });
+        await sendTemplated("checkin.visit", "a@example.org", { ...ctx, via: "📍 via badge scan" });
         expect(send.mock.calls[1][2]).toContain("<p>📅 Mar 7<br>🕐 10:05</p><p>📍 via badge scan</p>");
     });
 

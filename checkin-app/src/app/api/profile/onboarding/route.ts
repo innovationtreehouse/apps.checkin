@@ -19,7 +19,6 @@ function contactFields(error: EmergencyContactError, phone: unknown) {
 export const POST = withAuth(
     {},
     async (req, auth) => {
-        if (auth.type !== 'session') return apiError("Unauthorized", 401);
         const userId = auth.user.id;
         let contactPhone: unknown;
 

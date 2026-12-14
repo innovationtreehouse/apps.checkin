@@ -11,15 +11,16 @@ import { PATCH as manualPatch, DELETE as manualDelete } from '@/app/api/attendan
 import { PATCH as staffPatch, DELETE as staffDelete } from '@/app/api/facility/visits/route';
 import { POST as staffInsert } from '@/app/api/facility/visits/insert/route';
 import { POST as recordScan } from '@/app/api/system-status/unsynced-scans/[id]/route';
-import { emailBoardMembers } from '@/lib/emailRecipients';
+import { emailList } from '@/lib/emailRecipients';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/emailRecipients', () => ({
     ...jest.requireActual('@/lib/emailRecipients'),
-    emailBoardMembers: jest.fn(),
+    emailList: jest.fn(),
 }));
 
 const TAG = 'visit-audit-atomic-test';
@@ -51,7 +52,7 @@ describe('visit writes roll back when their audit row is refused', () => {
     }
 
     beforeAll(async () => {
-        const actor = await prisma.person.create({
+        const actor = await fixtureClient.person.create({
             data: {
                 email: `actor-${TAG}@example.com`,
                 name: 'Audit Atomic Actor',
@@ -80,7 +81,7 @@ describe('visit writes roll back when their audit row is refused', () => {
     beforeEach(() => {
         // The routes log the refused write; that error is this suite's premise.
         jest.spyOn(console, 'error').mockImplementation(() => {});
-        (emailBoardMembers as jest.Mock).mockClear();
+        (emailList as jest.Mock).mockClear();
     });
 
     afterEach(async () => {
@@ -108,7 +109,7 @@ describe('visit writes roll back when their audit row is refused', () => {
         const res = await manualPatch(req('PATCH', `/api/attendance/manual/${visit.id}`, { arrivedAt: movedArrival }), ctx(visit.id));
         expect(res.status).toBe(500);
         await expectUntouched(visit.id);
-        expect(emailBoardMembers).not.toHaveBeenCalled();
+        expect(emailList).not.toHaveBeenCalled();
     });
 
     it('DELETE /api/attendance/manual/[id] leaves the visit live and flags no one', async () => {
@@ -116,7 +117,7 @@ describe('visit writes roll back when their audit row is refused', () => {
         const res = await manualDelete(req('DELETE', `/api/attendance/manual/${visit.id}`, {}), ctx(visit.id));
         expect(res.status).toBe(500);
         await expectUntouched(visit.id);
-        expect(emailBoardMembers).not.toHaveBeenCalled();
+        expect(emailList).not.toHaveBeenCalled();
     });
 
     it('PATCH /api/facility/visits keeps the old times', async () => {

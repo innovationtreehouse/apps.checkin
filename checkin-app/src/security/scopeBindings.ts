@@ -34,6 +34,15 @@ export const SCOPE_BINDINGS = {
                 { field: 'isHouseholdLead', isTrue: true },
             ],
         },
+        // A program administrator's participants and the household leads they chase
+        // to confirm a reservation. Same shape as the leader's pair above.
+        their_administered_participants: { field: 'id', inCtx: 'participantIdsInAdministeredPrograms' },
+        their_administered_households: {
+            all: [
+                { field: 'householdId', inCtx: 'householdIdsInAdministeredPrograms' },
+                { field: 'isHouseholdLead', isTrue: true },
+            ],
+        },
         // Global front-desk grant, unconditional per row (mirrors TrustedAdult).
         // Only GET /api/safety/board-contacts grants keyholders:* on Person, and
         // that route returns board members only. Any future Person view granting
@@ -64,14 +73,41 @@ export const SCOPE_BINDINGS = {
         led_households: { field: 'personId', inCtx: 'ledHouseholdMemberIds' },
     },
     EmergencyContactWarning: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    // A lead's own household contacts and the caller's onboarding answer,
+    // row-scoped (see ROW_SCOPE_KEY) so a row without its key fails closed.
+    LeadEmergencyContact: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    OnboardingStatus: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    // The membership intake state, row-scoped (see ROW_SCOPE_KEY): the caller's
+    // own state and agreement, their household, its application and re-sign, and each
+    // member's private fields for the household's lead.
+    IntakeState: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    IntakeHousehold: { their_households: { field: 'id', eqCtx: 'householdId' } },
+    IntakeMember: { led_households: { field: 'id', inCtx: 'ledHouseholdMemberIds' } },
+    IntakeProcess: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    IntakeExternal: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    IntakePersonAgreement: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    IntakeHouseholdResign: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    IntakeOwnBackgroundCheck: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     Program: {
         their_program_participants: { field: 'id', inCtx: ['programsLed', 'programsCoreVolIn'] },
+        their_administered_participants: { field: 'id', inCtx: 'programsAdministered' },
     },
     ProgramParticipant: {
         their_program_participants: {
             field: 'programId',
             inCtx: ['programsLed', 'programsCoreVolIn'],
         },
+        their_administered_participants: { field: 'programId', inCtx: 'programsAdministered' },
+        their_own: { field: 'personId', eqCtx: 'selfId' },
+    },
+    // A program's administrators: its leader and core volunteers, its fellow
+    // administrators, and the administrator themself.
+    ProgramAdministrator: {
+        their_program_participants: {
+            field: 'programId',
+            inCtx: ['programsLed', 'programsCoreVolIn'],
+        },
+        their_administered_participants: { field: 'programId', inCtx: 'programsAdministered' },
         their_own: { field: 'personId', eqCtx: 'selfId' },
     },
     // Same bindings as Person's on personId, so age follows dateOfBirth's grants.
@@ -140,6 +176,8 @@ export const SCOPE_BINDINGS = {
         their_own: { field: 'personId', eqCtx: 'selfId' },
         led_households: { field: 'personId', inCtx: 'ledHouseholdMemberIds' },
     },
+    // The /api/programs/mine enrollments: a lead's own household's rows.
+    MyProgramEnrollment: { led_households: { field: 'personId', inCtx: 'ledHouseholdMemberIds' } },
     ToolStatus: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     Account: { their_own: { field: 'userId', eqCtx: 'selfId' } },
     Session: { their_own: { field: 'userId', eqCtx: 'selfId' } },
@@ -154,6 +192,18 @@ export const SCOPE_BINDINGS = {
     // view is sysadmin-or-board with everyones grants, so no route grants a
     // their_households token on it.
     VolunteerRosterRow: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    // Bound for coverage on each row's natural key; Board-only by tier-grant
+    // control. The compliance dashboard's only view is sysadmin-or-board with
+    // everyones grants, so these bindings resolve but no view grants their token.
+    CompliancePerson: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    CompliancePositionHolder: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    ComplianceUpcomingLapse: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    ComplianceStampedLead: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    ComplianceMergeInherited: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    ComplianceBlanketStamp: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
+    // Bound for coverage; Board-only by tier-grant control. The needs-to-re-sign
+    // list's only view is sysadmin-or-board with everyones grants.
+    AgreementResignRow: { their_households: { field: 'householdId', eqCtx: 'householdId' } },
     // Bound for coverage; finance-or-Board-only by tier-grant control. Every
     // route returning these grants only everyones tokens, so the bound scope
     // never reaches them, and none carries a finance mark, so isOwnRow never
@@ -204,6 +254,16 @@ export const ROW_SCOPE_KEY: Record<string, string> = {
     HouseholdPageHousehold: 'id',
     HouseholdPeer: 'householdId',
     EmergencyContactWarning: 'householdId',
+    LeadEmergencyContact: 'householdId',
+    OnboardingStatus: 'personId',
+    IntakeState: 'personId',
+    IntakeHousehold: 'id',
+    IntakeMember: 'id',
+    IntakeProcess: 'householdId',
+    IntakeExternal: 'householdId',
+    IntakePersonAgreement: 'personId',
+    IntakeHouseholdResign: 'householdId',
+    IntakeOwnBackgroundCheck: 'personId',
 };
 
 /**
@@ -268,10 +328,19 @@ export const OPT_OUT_PENDING_ROUTE = new Set<string>([
     'InKindDonation',
     'ProgramPaymentPlanDecision',
     'MembershipPaymentPlanDecision',
+    // Not pending: which people a program's store order has seated. Written by
+    // activation and moved by person merge; no route serves it, and a family's
+    // own places already come from ProgramParticipant.
+    'ProgramOrderSeat',
     'PaymentQueueRow',
     'MatchAuditEnrollmentRow',
     // Served only nested in Expense. A their_own binding on userId would drop staff views only from a top-level response.
     'ExpenseAuditLog',
+    // Not pending: once-only finance bookkeeping (docs/in-design/ONCE_ONLY_FACTS.md).
+    // No route reads them, and their programId names the program a settlement
+    // moved stock on, not a viewer's place in it.
+    'RefundRestockSettlement',
+    'TestOrderStockReturn',
 ]);
 
 /**

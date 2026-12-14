@@ -37,14 +37,23 @@ const nodeEnvRules = [
 
 // The lifecycle modules are imported by client components, so a Prisma VALUE
 // reaching them drags the generated client into a page bundle. Types are erased
-// at build, so `import type` stays legal. The regex covers the `@/` alias and any
-// relative path to the same directory.
+// at build, so `import type` stays legal. The regex covers the `@/` alias, any
+// relative path to the same directory, and `@prisma/client` for the shared package.
 const noPrismaValueImport = [
   {
-    regex: "(^@/|/)generated/prisma(/|$)",
+    regex: "(^@/|/)generated/prisma(/|$)|^@prisma/client(/|$)",
     message:
-      "Client-safe module: use `import type` for @/generated/prisma — a value import pulls the Prisma client into the page bundle.",
+      "Client-safe module: use `import type` for Prisma — a value import pulls the Prisma client into the page bundle.",
     allowTypeImports: true,
+  },
+];
+
+// The fixture client writes columns only a state machine may write, so only tests
+// and the dev seed import it. The regex covers the `@/` alias and relative paths.
+const fixtureClientImport = [
+  {
+    regex: "(^|/)dev/fixtureClient$",
+    message: "Only tests and the dev seed write fixtures through lib/dev/fixtureClient; app code writes through @/lib/prisma.",
   },
 ];
 
@@ -66,12 +75,6 @@ const rawNotificationImport = [
   },
 ];
 
-// Files still on raw notifications: background-check pages wait for that process's redesign.
-const rawNotificationExemptions = [
-  "checkin-app/src/app/membership-ops/review/page.tsx",
-  "checkin-app/src/app/membership/BackgroundChecksPanel.tsx",
-];
-
 // Client code reads through useLoad and writes through api() from @/lib/api, so a
 // write re-reads every load on screen and a failure arrives as the route's words.
 const rawFetchGlobal = [
@@ -85,7 +88,7 @@ const rawFetchProperties = ["window", "globalThis", "self"].map((object) => ({
 
 // Files that still call fetch, one reason each.
 const rawFetchExemptions = [
-  // Each read is billed when it wakes the database, so it runs only from a button.
+  // Reads the payments and sync status on load; only the sync-run lookup, billed per wake, runs from a button.
   "checkin-app/src/app/finance-ops/payments/page.tsx",
   // Billed diagnostics behind buttons, plus public GitHub calls outside the app's routes.
   "checkin-app/src/components/admin/SystemHealthPanels.tsx",
@@ -101,10 +104,6 @@ const rawFetchExemptions = [
   "checkin-app/src/app/membership/KeyVolunteerAgreementPanel.tsx",
   // A 409 refusal carries the matching people, which HttpError cannot hold.
   "checkin-app/src/app/membership-ops/volunteer-memberships/page.tsx",
-  // Background-check pages wait for that process's redesign.
-  "checkin-app/src/app/membership-ops/review/page.tsx",
-  "checkin-app/src/app/membership/BackgroundChecksPanel.tsx",
-  "checkin-app/src/app/dev/bg-consent/DevBgConsentClient.tsx",
 ];
 
 const eslintConfig = defineConfig([
@@ -149,7 +148,6 @@ const eslintConfig = defineConfig([
       "checkin-app/src/app/layout.tsx",
       "**/__tests__/**",
       "**/*.test.{ts,tsx}",
-      ...rawNotificationExemptions,
     ],
     rules: {
       "no-restricted-imports": ["error", { paths: rawNotificationImport }],
@@ -188,11 +186,26 @@ const eslintConfig = defineConfig([
     rules: { "no-console": "warn" },
   },
   {
+    files: ["checkin-app/**/*.{ts,tsx}"],
+    ignores: [
+      "**/__tests__/**",
+      "**/*.test.{ts,tsx}",
+      "checkin-app/tests/**",
+      "checkin-app/src/lib/dev/**",
+      "checkin-app/prisma/seed.ts",
+    ],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": ["error", { patterns: fixtureClientImport }],
+    },
+  },
+  {
     // Lifecycle definitions are shared server/client, so they stay Prisma-free at
     // runtime. Tests are excluded: they are not the client bundle and may value-
-    // import the generated enum (see lifecycle/enumParity.ts).
+    // import the generated enum (see lifecycle/enumParity.ts). Flat config
+    // replaces a same-named rule, so this block re-spreads the fixture-client pattern.
     files: [
       "**/src/lib/lifecycle/**/*.ts",
+      "**/packages/lifecycle/src/**/*.ts",
       "**/src/lib/membership/lifecycle.ts",
       "**/src/lib/programs/enrollmentState.ts",
     ],
@@ -200,7 +213,7 @@ const eslintConfig = defineConfig([
     rules: {
       "@typescript-eslint/no-restricted-imports": [
         "error",
-        { patterns: noPrismaValueImport },
+        { patterns: [...noPrismaValueImport, ...fixtureClientImport] },
       ],
     },
   },

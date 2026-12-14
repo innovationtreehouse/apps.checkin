@@ -13,7 +13,7 @@ import { reviewTransitionError } from "./categoryService";
 import { assertItemReferenceProposalTransition } from "../workflows/item-reference-proposal.machine";
 import { normalizeDescription } from "../lib/normalizeDescription";
 import { emitOrgEvent, recordTransition, transactionWithEvents } from "./orgEventService";
-import { assertNoReferenceConflict } from "./referenceMatchingService";
+import { assertNoReferenceConflict, isItemArchived } from "./referenceMatchingService";
 
 /** The host nav's pill counts: every org's open items in the queues a catalog manager reviews. A failed count is left out. */
 export async function getNavCounts(): Promise<
@@ -126,16 +126,19 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
   }
 
   const matchClause = buildSupersessionMatchClause(proposal);
-  const supersededWhere: Prisma.ItemReferenceProposalWhereInput | undefined = matchClause
-    ? { status: "pending", id: { not: proposalId }, ...matchClause }
-    : undefined;
 
   await transactionWithEvents(async (tx) => {
     const reviewedAt = new Date();
     const claimed = await proposalRepo.transitionItemReferenceProposal(tx, proposalId, proposal.status, { status: approvedStatus, reviewedByUserId: userId, reviewedAt });
     if (claimed === 0) throw new ServiceError(409, "Proposal was already reviewed");
 
-    await assertNoReferenceConflict(tx, proposal.gtin13, proposal);
+    // An archived item's new reference is born archived: it holds no lookup key, so it can't conflict
+    // and can't supersede another item's proposal for the same part.
+    const itemArchived = await isItemArchived(tx, proposal.gtin13);
+    if (!itemArchived) await assertNoReferenceConflict(tx, proposal.gtin13, proposal);
+    const supersededWhere: Prisma.ItemReferenceProposalWhereInput | undefined = matchClause
+      ? { status: "pending", id: { not: proposalId }, ...(itemArchived ? { gtin13: proposal.gtin13 } : {}), ...matchClause }
+      : undefined;
 
     await tx.itemReference.create({
       data: {
@@ -149,10 +152,11 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
         updatedByUserId: userId,
         createdByUsername: username ?? null,
         updatedByUsername: username ?? null,
+        archivedAt: itemArchived ? reviewedAt : null,
       },
     });
 
-    await recordTransition(tx, "item_reference_proposal", proposalId, proposal.status, approvedStatus, userId);
+    await recordTransition(tx, "item_reference_proposal", proposalId, proposal.orgId, proposal.status, approvedStatus, userId);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "item_reference_proposal_approved",
       version: 1,
@@ -175,7 +179,7 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
           supersededByProposalId: proposalId,
         });
         for (const row of toSupersede) {
-          await recordTransition(tx, "item_reference_proposal", row.id, "pending", supersededStatus, userId, `Superseded by approved proposal #${proposalId}`);
+          await recordTransition(tx, "item_reference_proposal", row.id, row.orgId, "pending", supersededStatus, userId, `Superseded by approved proposal #${proposalId}`);
           await emitOrgEvent(tx, row.orgId, {
             eventType: "item_reference_proposal_superseded",
             version: 1,
@@ -205,7 +209,7 @@ export async function rejectItemReferenceProposal(
   await transactionWithEvents(async (tx) => {
     const claimed = await proposalRepo.transitionItemReferenceProposal(tx, proposalId, proposal.status, { status: rejectedStatus, reviewedByUserId: userId, reviewedAt: new Date(), rejectionReason: reason });
     if (claimed === 0) throw new ServiceError(409, "Proposal was already reviewed");
-    await recordTransition(tx, "item_reference_proposal", proposalId, proposal.status, rejectedStatus, userId, reason);
+    await recordTransition(tx, "item_reference_proposal", proposalId, proposal.orgId, proposal.status, rejectedStatus, userId, reason);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "item_reference_proposal_rejected",
       version: 1,

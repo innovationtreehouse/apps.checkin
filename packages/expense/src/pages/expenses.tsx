@@ -31,11 +31,6 @@ const VIEWS = [
     description: "Expenses with lines that have no owner yet. FINANCE assigns each line an owner.",
   },
   {
-    value: "resolve_ownership",
-    label: "Resolve ownership",
-    description: "Lines the submitter marked as owner unknown. FINANCE picks an owner for each.",
-  },
-  {
     value: "owner_approval",
     label: "Owner approval",
     description: "Lines waiting on their bucket's approval. The bucket owner or a treasurer approves each or raises an exception.",
@@ -57,8 +52,8 @@ const VIEWS = [
   },
   {
     value: "qb_pending",
-    label: "QB pending",
-    description: "Approved expenses waiting on their last signatures or on posting to QuickBooks.",
+    label: "Sign-off & posting",
+    description: "Approved expenses on their way to QuickBooks. Each names the sign-off it awaits, or reads Ready to post when nobody needs to act.",
   },
 ];
 

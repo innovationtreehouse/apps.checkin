@@ -12,12 +12,23 @@ const mockSnapshots = new Map<number, Row>();
 const mockStock: number[] = [];
 // People an earlier activation of the order seated: what seatsSpentBy reads back.
 const mockSpent: { personId: number }[] = [];
+// Seats written to ProgramOrderSeat on the activation's transaction.
+const mockSeatWrites: { shopifyOrderId: string; programId: number; personId: number }[] = [];
 
 jest.mock("@/lib/prisma", () => {
+    type Filter = { status?: unknown; inventoryHeldAt?: unknown };
     const client = {
+        $queryRawUnsafe: jest.fn(async () => []),
         program: { findUnique: jest.fn() },
+        person: { findUnique: jest.fn(async () => ({ name: "Ava" })), findMany: jest.fn(async () => [{ householdId: 1 }]) },
         auditLog: { findMany: jest.fn(async () => []) },
+        programOrderSeat: {
+            createMany: jest.fn(async ({ data }: { data: typeof mockSeatWrites }) => { mockSeatWrites.push(...data); return { count: data.length }; }),
+        },
         programParticipant: {
+            // The order check counts the named people still awaiting payment.
+            count: jest.fn(async ({ where }: { where: { personId: { in: number[] } } }) =>
+                [...mockRows.values()].filter((r) => r.status === "PENDING" && where.personId.in.includes(r.personId)).length),
             // peopleSpentBy asks by order; surplusSeats asks for the named people who are active.
             findMany: jest.fn(async ({ where }: { where: { shopifyOrderId?: string; personId?: { in: number[] } } }) =>
                 where.shopifyOrderId !== undefined
@@ -29,10 +40,16 @@ jest.mock("@/lib/prisma", () => {
                 const id = where.programId_personId.personId;
                 return mockSnapshots.get(id) ?? mockRows.get(id) ?? null;
             }),
-            updateMany: jest.fn(async ({ where, data }: { where: { personId: number; status?: unknown; inventoryHeldAt?: unknown }; data: Partial<Row> }) => {
+            findFirst: jest.fn(async ({ where }: { where: { personId: number } }) => {
                 const row = mockRows.get(where.personId);
+                return row && { isPaymentPlanRequested: false, paymentPlanDeniedAt: null, ...row };
+            }),
+            // The engine's compare-and-set: the row's key, and the step's filter first in AND.
+            updateMany: jest.fn(async ({ where, data }: { where: { personId: number; AND: Filter[] }; data: Partial<Row> }) => {
+                const row = mockRows.get(where.personId);
+                const [filter] = where.AND;
                 if (!row || row.status !== "PENDING") return { count: 0 };
-                if ("inventoryHeldAt" in where && (where.inventoryHeldAt === null) !== (row.inventoryHeldAt === null)) return { count: 0 };
+                if ("inventoryHeldAt" in filter && (filter.inventoryHeldAt === null) !== (row.inventoryHeldAt === null)) return { count: 0 };
                 Object.assign(row, { status: data.status, inventoryHeldAt: data.inventoryHeldAt, shopifyOrderId: data.shopifyOrderId });
                 return { count: 1 };
             }),
@@ -56,6 +73,8 @@ jest.mock("@/lib/finance/reconcile/exceptions", () => ({
     raisePaymentException: jest.fn(),
     recordReversal: jest.fn(),
 }));
+
+jest.mock("@/lib/programs/checkoutSignature", () => ({ verifyCheckout: jest.fn(() => true) }));
 
 jest.mock("@/lib/finance/reconcile/reversals", () => ({
     takeBackRestockedSeats: jest.fn().mockResolvedValue(0),
@@ -88,7 +107,21 @@ describe("activateProgramEnrollment public stock", () => {
         mockSnapshots.clear();
         mockStock.length = 0;
         mockSpent.length = 0;
+        mockSeatWrites.length = 0;
         (prisma.program.findUnique as jest.Mock).mockResolvedValue(program);
+    });
+
+    it("records the seat the order spent on each person it activates, and none on a redelivery", async () => {
+        seat(1, false);
+        seat(2, true);
+        await activateProgramEnrollment({ programId: 7, personIds: [1, 2], shopifyOrderId: "9", lines: [{ variantId: "pub", quantity: 2 }] });
+        expect(mockSeatWrites).toEqual([
+            { shopifyOrderId: "9", programId: 7, personId: 1 },
+            { shopifyOrderId: "9", programId: 7, personId: 2 },
+        ]);
+        mockSeatWrites.length = 0;
+        await activateProgramEnrollment({ programId: 7, personIds: [1, 2], shopifyOrderId: "9", lines: [{ variantId: "pub", quantity: 2 }] });
+        expect(mockSeatWrites).toEqual([]);
     });
 
     it("held seat paid on the public variant: releases the hold (+1)", async () => {
@@ -154,7 +187,7 @@ describe("activateProgramEnrollment public stock", () => {
         expect(res).toEqual({ activatedCount: 0, releasedHoldCount: 0, claimantSeatCount: 0, reversed: true });
         expect(prisma.programParticipant.updateMany).not.toHaveBeenCalled();
         expect(raisePaymentException).toHaveBeenCalledTimes(2);
-        expect(raisePaymentException).toHaveBeenCalledWith("REVERSED_BEFORE_ACTIVATION", { shopifyOrderId: "9", programId: 7, personId: 2, severity: "CRITICAL" });
+        expect(raisePaymentException).toHaveBeenCalledWith("REVERSED_BEFORE_ACTIVATION", { shopifyOrderId: "9", programId: 7, personId: 2, severity: "CRITICAL", reason: "The order was refunded, cancelled or disputed before the enrollment activated." });
         expect(takeBackRestockedSeats).toHaveBeenCalledWith("9", { id: 7, shopifyVariantId: "pub" });
         expect(recordReversal).toHaveBeenCalledWith("9", "REVERSED_BEFORE_ACTIVATION");
         expect(adjustProgramInventory).not.toHaveBeenCalled();
@@ -166,7 +199,10 @@ describe("activateProgramEnrollment public stock", () => {
         const res = await activateProgramEnrollment({ programId: 7, personIds: [1, 2], shopifyOrderId: "5", lines: [{ variantId: "pub", quantity: 1 }] });
         expect(res).toMatchObject({ activatedCount: 1, refusedPersonIds: [2] });
         expect(mockRows.get(2)).toMatchObject({ status: "PENDING" });
-        expect(raisePaymentException).toHaveBeenCalledWith("AMOUNT_MISMATCH", { shopifyOrderId: "5", programId: 7, personId: 2 });
+        expect(raisePaymentException).toHaveBeenCalledWith("AMOUNT_MISMATCH", {
+            shopifyOrderId: "5", programId: 7, personId: 2,
+            reason: "The order has 1 seat: 1 already used, 1 person still waiting to pay. There are not enough seats left for everyone waiting to pay.",
+        });
     });
 
     it("an order whose seat another activation already spent seats nobody", async () => {
@@ -211,7 +247,10 @@ describe("activateProgramEnrollment public stock", () => {
         seat(2, true);
         const res = await activateProgramEnrollment({ programId: 7, personIds: [1, 2], shopifyOrderId: "5", lines: [{ variantId: "pub", quantity: 2 }] });
         expect(res.activatedCount).toBe(1);
-        expect(raisePaymentException).toHaveBeenCalledWith("DUPLICATE_PAYMENT", { shopifyOrderId: "5", programId: 7, personId: 1 });
+        expect(raisePaymentException).toHaveBeenCalledWith("DUPLICATE_PAYMENT", {
+            shopifyOrderId: "5", programId: 7, personId: 1,
+            reason: "Ava is already enrolled without a store payment (comped or approved); this order's 1 seat is unused.",
+        });
     });
 
     it("raises nothing when every seat it was paid for is filled", async () => {
@@ -241,7 +280,9 @@ describe("a seat paid at a price other than the program's", () => {
         expect(res.activatedCount).toBe(2);
         expect(raisePaymentException).toHaveBeenCalledTimes(1);
         expect(raisePaymentException).toHaveBeenCalledWith("AMOUNT_MISMATCH", {
-            shopifyOrderId: "5", programId: 7, personId: 1, evidence: expect.stringContaining("$75.00 per seat; the program's price is $80.00"),
+            shopifyOrderId: "5", programId: 7, personId: 1,
+            evidence: expect.stringContaining("$75.00 per seat; the program's price is $80.00"),
+            reason: expect.stringContaining("$75.00 per seat; the program's price is $80.00"),
         });
     });
 
@@ -267,5 +308,46 @@ describe("priceMismatch", () => {
 
     it("is null when the program has no full price", () => {
         expect(priceMismatch({ ...p, nonOrgMemberPriceCents: null }, [{ variantId: "pub", quantity: 1, unitPriceCents: 7500 }])).toBeNull();
+    });
+});
+
+describe("activateProgramEnrollment judges the order under the lock", () => {
+    const paidOrder = (quantity: number) => ({
+        financialStatus: "PAID", cancelledAt: null, totalRefundedCents: 0, legacyId: "5", checkoutSig: "sig",
+        lines: [{ variantId: "pub", quantity, currentQuantity: quantity }],
+    });
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockRows.clear();
+        mockSnapshots.clear();
+        mockStock.length = 0;
+        mockSpent.length = 0;
+        (prisma.program.findUnique as jest.Mock).mockResolvedValue(program);
+    });
+
+    it("seats nobody when a re-claim leaves the order short, and raises everyone waiting", async () => {
+        // The caller judged one seat for one waiting person; the other re-claimed before the lock.
+        seat(1, false);
+        seat(2, false);
+        const order = paidOrder(1);
+        const res = await activateProgramEnrollment({ programId: 7, personIds: [1, 2], shopifyOrderId: "5", lines: order.lines, order });
+        expect(res).toMatchObject({ activatedCount: 0, refusedPersonIds: [1, 2] });
+        expect(mockRows.get(1)?.status).toBe("PENDING");
+        expect(mockRows.get(2)?.status).toBe("PENDING");
+        expect(raisePaymentException).toHaveBeenCalledTimes(2);
+        for (const personId of [1, 2]) {
+            expect(raisePaymentException).toHaveBeenCalledWith("AMOUNT_MISMATCH", expect.objectContaining({ shopifyOrderId: "5", programId: 7, personId, reason: expect.stringContaining("not enough seats") }));
+        }
+        expect(mockStock).toEqual([]);
+    });
+
+    it("seats everyone when the order covers them all", async () => {
+        seat(1, false);
+        seat(2, false);
+        const order = paidOrder(2);
+        const res = await activateProgramEnrollment({ programId: 7, personIds: [1, 2], shopifyOrderId: "5", lines: order.lines, order });
+        expect(res).toEqual({ activatedCount: 2, releasedHoldCount: 0, claimantSeatCount: 0 });
+        expect(raisePaymentException).not.toHaveBeenCalled();
     });
 });

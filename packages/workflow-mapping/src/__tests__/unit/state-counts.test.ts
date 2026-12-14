@@ -9,7 +9,7 @@ describe("receiving state tally", () => {
       { state: "pending_review", label: "Needs mapping", count: 0 },
       { state: "applying", label: "Applying", count: 0 },
       { state: "apply_failed", label: "Apply failed", count: 0 },
-      { state: "resolved", label: "Resolved", count: 0 },
+      { state: "resolved", label: "Received", count: 0 },
       { state: "closed_by_hand", label: "Closed by hand", count: 0 },
     ]);
   });

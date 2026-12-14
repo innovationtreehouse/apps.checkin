@@ -7,6 +7,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const MIGRATION = join(
     __dirname,
@@ -31,7 +32,7 @@ afterAll(async () => {
 
 test('migration moves audited roster marks to LEAD_MARKED, the rest to TYPED, and snapshots both', async () => {
     const hh = await prisma.household.create({ data: { name: `hh-${TAG}` } });
-    const person = await prisma.person.create({ data: { name: `Person ${TAG}`, householdId: hh.id } });
+    const person = await fixtureClient.person.create({ data: { name: `Person ${TAG}`, householdId: hh.id } });
     const mk = (arrivedVia: 'WEB' | 'LEAD_MARKED', departedVia: 'WEB' | 'LEAD_MARKED') =>
         prisma.visit.create({
             data: {

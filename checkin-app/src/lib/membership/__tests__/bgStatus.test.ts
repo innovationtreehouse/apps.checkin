@@ -9,7 +9,7 @@ const MARCH = new Date(Date.UTC(2026, 2, 15, 18));
 
 type Settings = Parameters<typeof bgStatusIn>[1];
 /** bgStatus with today taken in Chicago, the zone these cases were written for. */
-const bgStatus = (check: Date | null, s: Settings, now: Date) => bgStatusIn(check, s, now, calendarDayIn(now, "America/Chicago"));
+const bgStatus = (check: Date | null, s: Settings, now: Date) => bgStatusIn(check, s, calendarDayIn(now, "America/Chicago"));
 
 describe("bgStatus", () => {
     it("is VALID from the upcoming boundary's threshold on", () => {
@@ -37,8 +37,16 @@ describe("bgStatus", () => {
         // Valid until the 1 Sept 2025 boundary; 12:30 AM on 2 Sept in New York, 11:30 PM on 1 Sept in Chicago.
         const check = day(2024, 8, 15);
         const instant = new Date("2025-09-02T04:30:00Z");
-        expect(bgStatusIn(check, settings, instant, calendarDayIn(instant, "America/New_York"))).toBe("EXPIRED");
-        expect(bgStatusIn(check, settings, instant, calendarDayIn(instant, "America/Chicago"))).toBe("EXPIRES_BEFORE_NEXT_YEAR");
+        expect(bgStatusIn(check, settings, calendarDayIn(instant, "America/New_York"))).toBe("EXPIRED");
+        expect(bgStatusIn(check, settings, calendarDayIn(instant, "America/Chicago"))).toBe("EXPIRES_BEFORE_NEXT_YEAR");
+    });
+
+    it("judges against the upcoming boundary on the org's day", () => {
+        // 8 PM on 31 Aug in Chicago, already 1 Sept in UTC: the upcoming boundary is still 1 Sept 2026.
+        const instant = new Date("2026-09-01T01:00:00Z");
+        const check = day(2026, 1, 1);
+        expect(bgStatusIn(check, settings, calendarDayIn(instant, "America/Chicago"))).toBe("VALID");
+        expect(bgStatusIn(check, settings, calendarDayIn(instant, "UTC"))).not.toBe("VALID");
     });
 
     it("shows nothing with the interval or boundary unset, or no check on file", () => {

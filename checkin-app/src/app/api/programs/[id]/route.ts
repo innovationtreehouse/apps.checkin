@@ -1,19 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { leadMembersWhere } from "@/lib/household/leads";
+import { leadMembersWhere, personHouseholdHasAdultLead } from "@/lib/household/leads";
 import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
-import { logger } from "@/lib/logger";
-import { withAuth, authenticateRequest } from "@/lib/auth";
+import { authenticateRequest } from "@/lib/auth";
 import prisma from "@/lib/prisma";
-import { handler, notFound, forbidden } from "@/security/handler";
+import { ApiResponseError, handler, notFound, forbidden, badRequest, unauthorized } from "@/security/handler";
 import { getRoute, type Role } from "@/security/core";
 import { isActiveOrgMember, isMembershipFeeSettled, isMembershipFeeSettledThrough, programCoverageDate } from "@/lib/orgMembership";
-import { apiError } from "@/lib/api-response";
-import { isComponentHttpError, parseId } from "@checkin/component-kit";
+import { parseId } from "@checkin/component-kit";
 import { toApiResponseError } from "@/lib/components/route";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { adultPhoneOnly, emailWithheldParticipants, rosterHousehold, rosterPerson, withholdEmail } from "@/lib/person/leaderEmail";
 import { householdPaymentViewer } from "@/lib/programs/paymentVisibility";
-import { authorizeProgramEdit, updateProgram, type ProgramRefusal } from "@/lib/programs/update";
+import { authorizeProgramEdit, updateProgram, type ProgramPatch, type ProgramRefusal } from "@/lib/programs/update";
+import { DEADLINE_ACKNOWLEDGEMENT_CODE } from "@/lib/programs/reservationRules";
 import { enrollmentClosedBy } from "@/lib/programs/saleState";
 import { orgToday } from "@/lib/appSettings";
 import { calculateAge } from "@/lib/time";
@@ -26,7 +25,7 @@ import { calculateAge } from "@/lib/time";
 // generated from /// @sensitivity comments) — it has no channel for a
 // viewer-computed scalar that isn't a real Program column, and adding one
 // would mean a schema change this feature doesn't get. So viewerIsMember /
-// viewerMemberPricingEligible are computed AFTER the registry response comes
+// viewerMemberPricingEligible / viewerHasAdultLead are computed AFTER the registry response comes
 // back and merged on top, session callers only, as is enrollmentClosedBy for
 // every caller — the registry envelope above
 // (roster shaping, per-tier stripping) runs completely untouched first.
@@ -38,7 +37,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     if (res.status !== 200) return res;
 
     const body = withRosterAges((await res.json()) as ProgramBag);
-    const closure = { enrollmentClosedBy: closedBy(body, await orgToday()) };
+    const today = await orgToday();
+    const closure = { enrollmentClosedBy: closedBy(body, today) };
 
     const auth = await authenticateRequest(req);
     if (auth.type !== 'session') return NextResponse.json({ ...body, ...closure });
@@ -49,12 +49,14 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     });
     // viewerIsMember answers "is this household a Treehouse Member" (ACTIVE only);
     // viewerMemberPricingEligible answers the pricing question, which also covers a
-    // paid household still awaiting background clearance.
-    const [viewerIsMember, viewerMemberPricingEligible] = await Promise.all([
+    // paid household still awaiting background clearance. viewerHasAdultLead is false
+    // while no lead of the viewer's household is a known adult, so nobody in it enrolls.
+    const [viewerIsMember, viewerMemberPricingEligible, viewerHasAdultLead] = await Promise.all([
         isActiveOrgMember(auth.user.id),
         isMembershipFeeSettledThrough(auth.user.id, coverageDate),
+        personHouseholdHasAdultLead(prisma, auth.user.id, today),
     ]);
-    return NextResponse.json({ ...body, ...closure, viewerIsMember, viewerMemberPricingEligible });
+    return NextResponse.json({ ...body, ...closure, viewerIsMember, viewerMemberPricingEligible, viewerHasAdultLead });
 }
 
 type ProgramBody = {
@@ -63,10 +65,15 @@ type ProgramBody = {
 };
 
 type RosterAge = { personId: number; age?: number | null };
-type ProgramBag = { Program: ProgramBody & { participants?: { personId: number }[] }; ProgramRosterAge: RosterAge[] };
+type ProgramBag = { Program: ProgramBody & { participants?: { personId: number }[] }; ProgramRosterAge: RosterAge[]; ProgramReservationSetup: { remindersSaved: boolean; viewerAdministers: boolean } };
 
 // Each roster row carries `age` only where the stripper kept it: null is an unknown date of birth.
-function withRosterAges({ Program, ProgramRosterAge }: ProgramBag): ProgramBag['Program'] {
+function withRosterAges({ Program, ProgramRosterAge, ProgramReservationSetup }: ProgramBag): ProgramBag['Program'] & ProgramBag['ProgramReservationSetup'] {
+    const { remindersSaved, viewerAdministers } = ProgramReservationSetup;
+    return { ...withAges({ Program, ProgramRosterAge }), remindersSaved, viewerAdministers };
+}
+
+function withAges({ Program, ProgramRosterAge }: Pick<ProgramBag, 'Program' | 'ProgramRosterAge'>): ProgramBag['Program'] {
     const ages = new Map(ProgramRosterAge.filter(r => 'age' in r).map(r => [r.personId, r.age ?? null]));
     if (!Program.participants) return Program;
     return {
@@ -131,6 +138,16 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
                 shopifyProductId: true,
                 shopifyVariantId: true,
                 claimantShopifyVariantId: true,
+                // Stock bookkeeping: internal, so only the Board's and sysadmins' views keep it.
+                shopifyStockCarry: true,
+                previousRunId: true,
+                ongoing: true,
+                reservationsEnabled: true,
+                confirmationDeadline: true,
+                confirmationReminderDays: true,
+                confirmationRemindersSetAt: true,
+                previousRun: { select: { id: true, name: true } },
+                nextRun: { select: { id: true, name: true } },
                 events: {
                     orderBy: { startAt: 'asc' },
                     select: {
@@ -207,14 +224,20 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
     ]);
 
     if (!program) throw notFound('Program not found');
+    const { confirmationRemindersSetAt, ...run } = program;
 
     const isSessionUser = auth.type === 'session';
     const sessionUser = isSessionUser ? auth.user : undefined;
     const isSysAdminOrBoard = !!(sessionUser?.isSysadmin || sessionUser?.isBoardMember);
     const isLeadMentor = !!sessionUser && sessionUser.id === program.leadMentorId;
     const isCoreVolunteer = !!sessionUser && !!rosterBag?.volunteers.some(v => v.personId === sessionUser.id && v.isCore);
-    // Finance reads the roster to enroll places paid outside the store.
-    const isPrivileged = isSysAdminOrBoard || !!sessionUser?.isFinance || isLeadMentor || isCoreVolunteer;
+    const isAdministrator = role === 'programAdministrator';
+    // The view goes to the first role a caller holds, so a core volunteer or Finance who also administers is asked directly.
+    const alsoAdministers = !!sessionUser && (role === 'programCoreVolunteer' || role === 'isFinance')
+        && (await prisma.programAdministrator.findMany({ where: { programId, personId: sessionUser.id }, select: { programId: true } })).length > 0;
+    const setup = { programId: program.id, remindersSaved: confirmationRemindersSetAt !== null, viewerAdministers: isAdministrator || alsoAdministers };
+    // Finance reads the roster to enroll places paid outside the store; administrators chase unconfirmed and unpaid places.
+    const isPrivileged = isSysAdminOrBoard || !!sessionUser?.isFinance || isLeadMentor || isCoreVolunteer || isAdministrator;
 
     // A members-only program is hidden unless its leader opted it into the public
     // catalogue (publiclyVisible) — then anyone may view its detail, but the
@@ -223,13 +246,13 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
     if (program.orgMemberOnly && !program.publiclyVisible && !isPrivileged) {
         if (!sessionUser) throw notFound('Program not found');
         const membershipFeeSettled = await isMembershipFeeSettled(sessionUser.id);
-        if (!membershipFeeSettled) throw forbidden('Forbidden: Member-Only Program');
+        if (!membershipFeeSettled) throw forbidden('Forbidden: Treehouse Members-only program');
     }
 
     // Anonymous and non-enrolled callers get the catalog fields and counts only.
-    if (!rosterBag) return { Program: program, ProgramRosterAge: [] };
+    if (!rosterBag) return { Program: run, ProgramRosterAge: [], ProgramReservationSetup: setup };
 
-    const viewerIsLeader = (isLeadMentor || isCoreVolunteer) && !isSysAdminOrBoard;
+    const viewerIsLeader = (isLeadMentor || isCoreVolunteer || isAdministrator) && !isSysAdminOrBoard;
     const today = await orgToday();
     const emailWithheldFrom = emailWithheldParticipants(rosterBag.participants, viewerIsLeader, today);
     const ages = rosterBag.participants.map(p => ({
@@ -243,7 +266,7 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
 
     if (isPrivileged) {
         const volunteers = rosterBag.volunteers.map(v => ({ ...v, person: withholdEmail(v.person, emailWithheldFrom) }));
-        return { Program: { ...program, volunteers, participants: roster }, ProgramRosterAge: ages };
+        return { Program: { ...run, volunteers, participants: roster }, ProgramRosterAge: ages, ProgramReservationSetup: setup };
     }
 
     // The enrolled household's view. Payment status (status = paid vs not paid yet)
@@ -256,44 +279,51 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
         p.personId === sessionUser?.id ||
         p.person?.householdId === viewer.householdId
     );
-    const participants = roster.map(({ status, pendingSince, ...row }) =>
-        seesPayment(row) ? { ...row, status, pendingSince } : row
-    );
-    return { Program: { ...program, volunteers: rosterBag.volunteers, participants }, ProgramRosterAge: ages };
+    // A reservation owes nothing, so its status says nothing about payment: everyone
+    // in the household sees it.
+    const ownHouseholdId = viewer?.householdId ?? (sessionUser
+        ? (await prisma.person.findUnique({ where: { id: sessionUser.id }, select: { householdId: true } }))?.householdId
+        : undefined);
+    const inHousehold = (p: { personId: number; person: { householdId: number } | null }) =>
+        p.personId === sessionUser?.id || (ownHouseholdId !== undefined && p.person?.householdId === ownHouseholdId);
+    const participants = roster.map(({ status, pendingSince, ...row }) => {
+        if (seesPayment(row)) return { ...row, status, pendingSince };
+        return status === 'RESERVED' && inHousehold(row) ? { ...row, status } : row;
+    });
+    return { Program: { ...run, volunteers: rosterBag.volunteers, participants }, ProgramRosterAge: ages, ProgramReservationSetup: setup };
 });
 
 
-// withAuth rejects unauthenticated AND denied households at admission, so a
-// denied lead mentor cannot edit their program.
-export const PATCH = withAuth({}, async (req, auth, ctx: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
-    const { id } = await ctx.params;
-
+// The lead mentor, a sysadmin or a board member edits the program; lib/programs/update.ts gates each field.
+export const PATCH = handler<{ id: string }>('PATCH /api/programs/[id]', async ({ req, auth, params }) => {
+    if (auth.type !== 'session') throw unauthorized();
+    let programId: number;
     try {
-        const programId = parseId(id, "program ID");
-
-        const access = await authorizeProgramEdit(programId, auth.user);
-        if (!access.ok) return apiError(access.message, REFUSAL_STATUS[access.refusal]);
-
-        const result = await updateProgram(access.program, await req.json(), auth.user);
-        if (!result.ok) return apiError(result.message, REFUSAL_STATUS[result.refusal]);
-
-        const responseObj: Record<string, unknown> = { success: true, program: result.program };
-        if (result.warning) responseObj.warning = result.warning;
-        if (result.notice) responseObj.notice = result.notice;
-        return NextResponse.json(responseObj);
+        programId = parseId(params.id, "program ID");
     } catch (error) {
-        if (isComponentHttpError(error)) {
-            return apiError(error.message, error.status);
-        }
-        logger.error("Program update error:", error);
-        return apiError("Failed to update program", 500);
+        throw toApiResponseError(error);
     }
+
+    const access = await authorizeProgramEdit(programId, auth.user);
+    if (!access.ok) throw refusalError(access.refusal, access.message);
+
+    const body: unknown = await req.json().catch(() => null);
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) throw badRequest("Send the program fields to change.");
+    const patch: ProgramPatch = body;
+    const result = await updateProgram(access.program, patch, auth.user);
+    if (!result.ok) throw refusalError(result.refusal, result.message);
+
+    return { ProgramSaved: { programId, ...(result.warning && { warning: result.warning }), ...(result.notice && { notice: result.notice }) } };
 });
+
+function refusalError(refusal: ProgramRefusal, message: string): ApiResponseError {
+    return new ApiResponseError(REFUSAL_STATUS[refusal], message, refusal === 'acknowledge' ? DEADLINE_ACKNOWLEDGEMENT_CODE : undefined);
+}
 
 const REFUSAL_STATUS: Record<ProgramRefusal, number> = {
     invalid: 400,
     forbidden: 403,
     not_found: 404,
     conflict: 409,
+    acknowledge: 409,
 };

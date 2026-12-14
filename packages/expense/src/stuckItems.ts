@@ -21,7 +21,7 @@ const FAILED_POST = { state: { notIn: ["qb_error", "rejected"] }, qbMatchState: 
 /**
  * Receipt payloads and catalog events that failed to apply, expenses that failed to prepare for
  * QuickBooks (qb_error), expenses whose QuickBooks post failed (NEEDS_FINANCE with a first
- * failure), and outcome emails that failed to send, each timed by its first failure. A qb_error expense with no stamp is timed from its submission.
+ * failure), and outcome emails not handed to the email outbox, each timed by its first failure. A qb_error expense with no stamp is timed from its submission.
  */
 export async function stuckItems(): Promise<StuckItem[]> {
   const orgId = await getOrgId();

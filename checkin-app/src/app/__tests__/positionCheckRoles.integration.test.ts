@@ -9,12 +9,14 @@
  */
 import { PATCH } from '@/app/api/roles/route';
 import prisma from '@/lib/prisma';
+import { orgToday } from '@/lib/appSettings';
 import { sendEmail } from '@/lib/email';
 import { retryProblem } from '@/lib/problems';
 import { checkEmailStuckItems, positionCheckThreshold } from '@/lib/membership/positionCheck';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -31,7 +33,7 @@ function patch(body: Record<string, unknown>) {
 
 async function person(fields: { lastBackgroundCheck?: Date | null; dateOfBirth?: Date } = {}) {
     seq += 1;
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: { email: `p${seq}-${TAG}@example.com`, name: `Grantee ${seq}`, dateOfBirth: fields.dateOfBirth ?? new Date('1985-04-01'), lastBackgroundCheck: fields.lastBackgroundCheck ?? null, household: { create: { name: `${TAG} HH ${seq}` } } },
     });
 }
@@ -104,7 +106,7 @@ describe('a grantee without a current check', () => {
     });
 
     it('is warned when the check lapsed before the yardstick date, by one day', async () => {
-        const threshold = await positionCheckThreshold(prisma);
+        const threshold = await positionCheckThreshold(prisma, await orgToday());
         const grantee = await person({ lastBackgroundCheck: dateOnly(new Date(threshold!.getTime() - DAY)) });
         expect((await patch({ targetUserId: grantee.id, isKeyholder: true })).status).toBe(409);
     });
@@ -120,7 +122,7 @@ describe('a grantee with a current check', () => {
     });
 
     it('counts a check dated exactly on the yardstick date', async () => {
-        const threshold = await positionCheckThreshold(prisma);
+        const threshold = await positionCheckThreshold(prisma, await orgToday());
         const grantee = await person({ lastBackgroundCheck: dateOnly(threshold!) });
         expect((await patch({ targetUserId: grantee.id, isKeyholder: true })).status).toBe(200);
         expect(sendEmail).not.toHaveBeenCalled();

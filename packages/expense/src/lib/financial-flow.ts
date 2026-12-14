@@ -36,12 +36,12 @@ export interface BucketFlip {
 export async function deriveSystemApprovals(tx: Prisma.TransactionClient, actor: Actor, expenseId: string, flip?: BucketFlip): Promise<void> {
   const expense = (await tx.expense.findUnique({ where: { id: expenseId }, select: { needsReimbursement: true, backfill: true, state: true } }))!;
   if (expense.needsReimbursement || expense.backfill || CLOSED_STATES.has(expense.state)) return;
-  const approvals = await tx.lineItemOwnerApproval.findMany({ where: { expenseId, ownerId: { not: null } }, orderBy: { id: "asc" } });
+  const approvals = await tx.lineItemOwnerApproval.findMany({ where: { expenseId, budgetOwnerId: { not: null } }, orderBy: { id: "asc" } });
   const orgLevel = async (bucketId: number) =>
     flip?.bucketId === bucketId ? flip.orgLevel : (await getExpenseRuntime().signoff.bucketApprovers(bucketId)).orgLevel;
   const reopen: number[] = [];
   for (const a of approvals) {
-    const org = await orgLevel(a.ownerId!);
+    const org = await orgLevel(a.budgetOwnerId!);
     if (org && APPROVABLE_STATUSES.has(a.status)) {
       await tx.lineItemOwnerApproval.update({ where: { id: a.id }, data: { status: "approved", decidedAt: new Date(), decidedByUserId: null, notes: null } });
       await writeAudit(tx, actor, { expenseId, action: "line_item_approved_org_level", lineItemId: a.lineItemId, valueBefore: a.status, valueAfter: "approved" });
@@ -86,7 +86,7 @@ export async function initFinancialFlow(expenseId: string, orgId: string, backfi
         data: {
           expenseId,
           lineItemId: li.id,
-          ownerId: resolvedOwners.get(li.id) ?? null,
+          budgetOwnerId: resolvedOwners.get(li.id) ?? null,
           status: backfill ? "approved" : "pending",
           decidedAt: backfill ? now : null,
           notes: backfill ? "backfill: already booked in QuickBooks" : null,
@@ -110,10 +110,9 @@ export async function checkOwnershipAutoTransition(expenseId: string, actor: Act
 
   const approvals = await db.lineItemOwnerApproval.findMany({ where: { expenseId } });
 
-  const allHaveOwners = approvals.length > 0 && approvals.every((a) => a.ownerId !== null);
-  const hasUnknowns = approvals.some((a) => a.status === "unknown");
+  const allHaveOwners = approvals.length > 0 && approvals.every((a) => a.budgetOwnerId !== null);
 
-  if (allHaveOwners && !hasUnknowns) {
+  if (allHaveOwners) {
     const moved = await advanceWorkflow({
       db,
       expenseId,

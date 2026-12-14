@@ -4,7 +4,7 @@
  * bulk copy, kept 90 days after the run that captured it ended, whether or not that run loaded it.
  * Each run is capped and recorded as an ADMIN sync_run carrying its counts.
  */
-import { form990DueBefore } from "@checkin/utils";
+import { recordRetentionCutoff } from "@checkin/utils/recordRetention";
 import { logger } from "@checkin/telemetry";
 import type { PrismaClient } from "../db/client.js";
 import { SyncKind } from "../generated/prisma/client.js";
@@ -38,8 +38,8 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
  * store time, so an order entry goes only once a later-logged, later-dated one supersedes it.
  * Columns hold UTC without a zone, so the cutoff is passed as a zone-less timestamp.
  */
-export async function sweepRawEvents(prisma: PrismaClient, storeId: string, now: Date): Promise<SweepResult> {
-  const dueBefore = form990DueBefore(now, RAW_EVENT_KEEP_YEARS).toISOString();
+export async function sweepRawEvents(prisma: PrismaClient, storeId: string, now: Date, fiscalYearEndMonth: number): Promise<SweepResult> {
+  const dueBefore = recordRetentionCutoff(now, RAW_EVENT_KEEP_YEARS, fiscalYearEndMonth).toISOString();
   try {
     const due = await prisma.$queryRaw<{ id: bigint }[]>`
       SELECT e.id FROM shopify_raw_event e
@@ -97,9 +97,14 @@ export async function sweepExports(prisma: PrismaClient, storeId: string, now: D
 }
 
 /** One capped retention pass for a store, under the store's run lock so no sync or replay interleaves. */
-export function runRetention(prisma: PrismaClient, storeId: string, now: Date = new Date()): Promise<RetentionResult> {
+export function runRetention(
+  prisma: PrismaClient,
+  storeId: string,
+  fiscalYearEndMonth: number,
+  now: Date = new Date(),
+): Promise<RetentionResult> {
   return withSyncRun(prisma, storeId, SyncKind.ADMIN, RETENTION_SCOPE, async () => {
-    const raw = await sweepRawEvents(prisma, storeId, now);
+    const raw = await sweepRawEvents(prisma, storeId, now, fiscalYearEndMonth);
     const exp = await sweepExports(prisma, storeId, now);
     return { rawEvents: raw.deleted, exports: exp.deleted, failed: raw.failed + exp.failed };
   }, { actor: RETENTION_ACTOR, reason: "retention period ended" });

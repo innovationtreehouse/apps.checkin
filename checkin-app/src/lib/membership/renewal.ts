@@ -4,15 +4,18 @@ import { ServiceError } from "@checkin/component-kit";
 import { RENEWAL_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { logger } from "@/lib/logger";
-import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, asHouseholdProcess, handledThisCycleWhere, fromWhere } from "@/lib/membership/lifecycle";
+import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, asHouseholdProcess, handledThisCycleWhere, fromWhere, feeSettledWhere } from "@/lib/membership/lifecycle";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { personActor, systemActor } from "@/lib/auditActor";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
-import { membershipYearLabel, membershipYearOf, membershipYearStart, nextBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear, RENEWAL_LEAD_MONTHS } from "@/lib/programYear";
+import { membershipYearLabel, membershipYearStart, nextBoundary, upcomingBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear, grantableYears, RENEWAL_LEAD_MONTHS } from "@/lib/programYear";
+import { resolveDisplayTimezone } from "@/lib/appSettings";
+import { calendarDayIn, dayStartIn } from "@/lib/time";
 import { lockProcessRows } from "@/lib/lockOrder";
+import { type TxClient } from "@/lib/db-client";
 
-export { nextBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear };
+export { nextBoundary, upcomingBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear, grantableYears };
 
 /**
  * Annual renewal. A common membership-year boundary (BoardSettings) drives every
@@ -88,16 +91,6 @@ export function bgValidUntilBoundary(
 }
 
 
-/**
- * The years a board grant may record at `now`, earliest first: the year in progress
- * and, inside the renewal window, the coming year. None with no boundary set.
- */
-export function grantableYears(configuredBoundary: Date | null | undefined, now: Date): { year: number; label: string }[] {
-    if (!configuredBoundary) return [];
-    const inProgress = membershipYearOf(configuredBoundary, now);
-    const live = membershipYearCycle(configuredBoundary, now).cycleStart.getUTCFullYear();
-    return (live > inProgress ? [inProgress, live] : [inProgress]).map((year) => ({ year, label: membershipYearLabel(year) }));
-}
 
 /**
  * How far a household's membership fee reaches in the live cycle: the boundary that closes it
@@ -107,6 +100,37 @@ export function grantableYears(configuredBoundary: Date | null | undefined, now:
  */
 export function coveredThrough(cycle: { cycleStart: Date; cycleEnd: Date }, settled: boolean): Date {
     return settled ? cycle.cycleEnd : cycle.cycleStart;
+}
+
+/**
+ * The "Valid through" date a household is shown: the boundary closing the latest
+ * membership year it settled, and the live year's closing boundary once it settled
+ * that year. With no settled year on record it falls back to {@link coveredThrough}'s
+ * unsettled answer, the boundary that opened the live year.
+ */
+export function validThroughShown(
+    configuredBoundary: Date,
+    cycle: { cycleStart: Date; cycleEnd: Date },
+    lastSettledYear: number | null,
+): Date {
+    if (lastSettledYear === null) return cycle.cycleStart;
+    if (lastSettledYear >= cycle.cycleStart.getUTCFullYear()) return cycle.cycleEnd;
+    return membershipYearStart(configuredBoundary, lastSettledYear + 1);
+}
+
+/** Each membership's latest settled year ({@link feeSettledWhere}), keyed by membership id; a membership with none is absent. */
+export async function lastSettledYears(orgMembershipIds: number[]): Promise<Map<number, number>> {
+    if (orgMembershipIds.length === 0) return new Map();
+    const rows = await prisma.orgMembershipProcess.groupBy({
+        by: ["orgMembershipId"],
+        where: { orgMembershipId: { in: orgMembershipIds }, ...feeSettledWhere, appliesToYear: { not: null } },
+        _max: { appliesToYear: true },
+    });
+    const years = new Map<number, number>();
+    for (const { orgMembershipId, _max } of rows) {
+        if (orgMembershipId !== null && _max.appliesToYear !== null) years.set(orgMembershipId, _max.appliesToYear);
+    }
+    return years;
 }
 
 /**
@@ -134,7 +158,8 @@ export function membershipYearCycleForLabel(
  * Open renewal processes for every ACTIVE membership, inside the lead window only
  * and only while the coming year has a product to pay through, unless the
  * household was already handled this cycle. Backs the board's
- * "Open renewals" button, the only way renewals start. Returns a summary.
+ * "Open renewals" button; a household lead can also open their own household's
+ * renewal (openRenewalForUser). Returns a summary.
  */
 export async function runRenewalSweep(now: Date) {
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
@@ -142,22 +167,26 @@ export async function runRenewalSweep(now: Date) {
         return { opened: 0, skipped: 0, reason: "no membership-year boundary configured" };
     }
 
-    const { boundary, windowStart, inSeason } = renewalWindow(settings.orgMembershipYearBoundary, now);
+    const timeZone = await resolveDisplayTimezone();
+    const today = calendarDayIn(now, timeZone);
+    const { boundary, windowStart, inSeason } = renewalWindow(settings.orgMembershipYearBoundary, today);
     if (!inSeason) {
         return { opened: 0, skipped: 0, reason: "not yet within renewal window" };
     }
 
     // In season the live year is the coming year. Lazy: payment.ts imports this module.
-    const comingYear = membershipYearCycle(settings.orgMembershipYearBoundary, now).cycleStart.getUTCFullYear();
-    const { liveYearVariantId } = await import("@/lib/membership/payment");
-    if (!(await liveYearVariantId(settings.orgMembershipYearBoundary, now))) {
+    const comingYear = membershipYearCycle(settings.orgMembershipYearBoundary, today).cycleStart.getUTCFullYear();
+    const { yearVariantId } = await import("@/lib/membership/payment");
+    if (!(await yearVariantId(comingYear))) {
         return { opened: 0, skipped: 0, reason: `no membership product set for ${membershipYearLabel(comingYear)}` };
     }
 
+    const opensAt = dayStartIn(windowStart, timeZone);
     const memberships = await prisma.orgMembership.findMany({
         where: { status: "ACTIVE" },
-        // "Handled this cycle" = an in-flight RENEWAL by status (matches the partial
-        // unique index), OR handledThisCycleWhere: an ACTIVE process that bought the
+        // "Handled this cycle" = a RENEWAL in flight since this window opened (an
+        // earlier one is closed by the open), OR handledThisCycleWhere on a joining or renewal
+        // application (a re-sign of an adopted version buys no year): an ACTIVE process that bought the
         // live year (opening a renewal would bill them twice), or a board archive
         // in-window (already looked at — reopening would pester a family the board
         // just declined). ARCHIVED counts HERE only; money horizons use the narrower
@@ -167,8 +196,8 @@ export async function runRenewalSweep(now: Date) {
             processes: {
                 where: {
                     OR: [
-                        { kind: "RENEWAL", status: { in: [...IN_FLIGHT_RENEWAL] } },
-                        handledThisCycleWhere(comingYear, windowStart),
+                        { kind: "RENEWAL", status: { in: [...IN_FLIGHT_RENEWAL] }, createdAt: { gte: opensAt } },
+                        { kind: { in: ["INITIAL", "RENEWAL"] }, ...handledThisCycleWhere(comingYear, opensAt) },
                     ],
                 },
                 select: { id: true },
@@ -180,7 +209,7 @@ export async function runRenewalSweep(now: Date) {
     let skipped = 0;
     for (const m of memberships) {
         if (m.processes.length > 0) { skipped++; continue; } // already opened this cycle
-        const p = await createRenewalProcess(m.id);
+        const p = await createRenewalProcess(m.id, comingYear, { closeRenewalsOpenedBefore: opensAt });
         if (p) opened++; else skipped++; // null = concurrent run beat us to it
     }
 
@@ -231,7 +260,7 @@ export async function beginRenewal(processId: number, actorId: number) {
                 data: { ...personActor(actorId), action: "EDIT", tableName: "OrgMembershipProcess", affectedEntityId: processId, oldData: { status: "PENDING_RENEWAL" }, newData: { status: "PENDING_EXTERNAL_ACTION" } },
             });
             // Confirming the renewal takes back a "won't renew" note.
-            await clearNotRenewingInTx(tx, orgMembershipId, actorId);
+            await clearNotRenewingInTx(tx, orgMembershipId, personActor(actorId));
         }
         return count === 1 ? ("moved" as const) : null;
     });
@@ -257,7 +286,8 @@ export async function beginRenewal(processId: number, actorId: number) {
 }
 
 /**
- * Create one PENDING_RENEWAL process (+ audit) for an ACTIVE household, or no-op
+ * Create one PENDING_RENEWAL process (+ audit) for membership year `membershipYear`
+ * for an ACTIVE household, or no-op
  * when the household is no longer ACTIVE or already has an open or BLOCKED
  * household application ({@link householdApplicationOpenOrBlockedWhere}).
  * The callers' check-then-act is NOT atomic, so this function serializes its own
@@ -275,23 +305,24 @@ export async function beginRenewal(processId: number, actorId: number) {
  * boundary dropped from the signature (#PR-2) along with the reminder they only existed
  * to feed — renewalReminderSentAt is now write-never (column kept, see its schema doc).
  */
-export async function createRenewalProcess(orgMembershipId: number) {
+export async function createRenewalProcess(orgMembershipId: number, membershipYear: number, opts: { closeRenewalsOpenedBefore?: Date } = {}) {
     let process;
     try {
         process = await prisma.$transaction(async (tx) => {
             // Lock the membership row so overlapping opens serialize here, not at the INSERT.
             const [locked] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "OrgMembership" WHERE id = ${orgMembershipId} FOR UPDATE`;
             if (locked?.status !== "ACTIVE") return null;
+            if (opts.closeRenewalsOpenedBefore && !(await closeEarlierRenewals(tx, orgMembershipId, opts.closeRenewalsOpenedBefore))) return null;
             const existing = await tx.orgMembershipProcess.findFirst({
                 where: { orgMembershipId, ...householdApplicationOpenOrBlockedWhere },
                 select: { id: true },
             });
             if (existing) return null;
             const created = await tx.orgMembershipProcess.create({
-                data: { orgMembershipId, kind: "RENEWAL", status: "PENDING_RENEWAL" },
+                data: { orgMembershipId, kind: "RENEWAL", status: "PENDING_RENEWAL", membershipYear },
             });
             await tx.auditLog.create({
-                data: { ...systemActor("system:renewal-open"), action: "CREATE", tableName: "OrgMembershipProcess", affectedEntityId: created.id, newData: { kind: "RENEWAL", status: "PENDING_RENEWAL" } },
+                data: { ...systemActor("system:renewal-open"), action: "CREATE", tableName: "OrgMembershipProcess", affectedEntityId: created.id, newData: { kind: "RENEWAL", status: "PENDING_RENEWAL", membershipYear } },
             });
             return created;
         });
@@ -309,6 +340,42 @@ export async function createRenewalProcess(orgMembershipId: number) {
     return process;
 }
 
+/**
+ * The start of the renewal window that opened the live membership year, at the org's
+ * midnight: a renewal opened before it belongs to an earlier year. Null with no boundary set.
+ */
+export async function liveRenewalWindowOpenedAt(): Promise<Date | null> {
+    const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
+    if (!settings?.orgMembershipYearBoundary) return null;
+    const timeZone = await resolveDisplayTimezone();
+    const { settledSince } = membershipYearCycle(settings.orgMembershipYearBoundary, calendarDayIn(new Date(), timeZone));
+    return dayStartIn(settledSince, timeZone);
+}
+
+/**
+ * Closes a household's in-flight renewals opened before `openedBefore`, as the system,
+ * so an earlier year's renewal never holds back the year now opening; an open signing
+ * request is left as a Board close leaves it. Returns false and closes nothing while one
+ * of them has a payment recorded: that household keeps its earlier renewal, logged at
+ * warn, for the Board to settle. Call under the Membership row lock.
+ */
+export async function closeEarlierRenewals(tx: TxClient, orgMembershipId: number, openedBefore: Date): Promise<boolean> {
+    const earlier = { orgMembershipId, kind: "RENEWAL" as const, status: { in: [...IN_FLIGHT_RENEWAL] }, createdAt: { lt: openedBefore } };
+    const found = await tx.orgMembershipProcess.findMany({ where: earlier, select: { id: true } });
+    if (found.length === 0) return true;
+    await lockProcessRows(tx, found.map((p) => p.id));
+    const stale = await tx.orgMembershipProcess.findMany({ where: earlier, select: { id: true, status: true, paidAt: true } });
+    const paid = stale.find((p) => p.paidAt);
+    if (paid) {
+        logger.warn("Renewal not opened for membership %d — earlier renewal %d has a payment recorded, so it stays open for the Board", orgMembershipId, paid.id);
+        return false;
+    }
+    // Lazy: archive.ts reaches payment.ts, which imports this module.
+    const { closeHouseholdApplications } = await import("@/lib/membership/archive");
+    await closeHouseholdApplications(tx, stale, systemActor("system:renewal-open"), "nextYearOpened");
+    return true;
+}
+
 /** Resolve and begin the caller's household renewal. Lead-gated like every
  *  other membership action (intake assertLead): confirming a renewal advances
  *  the household's membership state, which is the lead's call — a non-lead
@@ -316,10 +383,10 @@ export async function createRenewalProcess(orgMembershipId: number) {
 export async function beginRenewalForUser(userId: number) {
     const user = await prisma.person.findUnique({
         where: { id: userId },
-        select: { householdId: true, isHouseholdLead: true, isSysadmin: true },
+        select: { householdId: true, isHouseholdLead: true },
     });
     if (!user?.householdId) throw new RenewalError("not_found", "You are not in a household.");
-    if (!user.isHouseholdLead && !user.isSysadmin) {
+    if (!user.isHouseholdLead) {
         throw new RenewalError("not_lead", "Only a household lead can confirm the renewal.");
     }
     const process = await prisma.orgMembershipProcess.findFirst({

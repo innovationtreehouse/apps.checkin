@@ -3,9 +3,10 @@ name: Deploy s-read
 # Thin wrapper around the reusable `.github/actions/deploy-s-read` composite
 # action (which holds all the build/register/migrate logic). Two entry points:
 #
-#   • workflow_dispatch — ad-hoc deploy of one env (dev | prod), run deliberately
-#     after the change has merged and CI is green on main. A prod dispatch keeps
-#     its own `environment: production` approval gate below.
+#   • workflow_dispatch — ad-hoc deploy of one env (dev | prod). A dev dispatch
+#     runs from main. A prod dispatch runs from a release tag (`v*`): the
+#     `production` environment refuses any other ref, and keeps its own approval
+#     gate below.
 #   • workflow_call — used by deploy-dev.yml (environment: dev) so every DEV app
 #     deploy also ships its s-read counterpart. PROD does NOT call this workflow:
 #     deploy-prod.yml runs the same composite action inside its already-approved
@@ -22,8 +23,8 @@ name: Deploy s-read
 # AWS auth (GitHub OIDC) uses the per-env checkin-deploy-<env> role; infra wires
 # PassRole on both envs' s-read task roles onto both checkin deploy roles. The
 # dev role's trust is pinned to refs/heads/main, so a dev dispatch/call MUST come
-# from main; the prod role additionally requires `environment: production` (the
-# gate below). Infra preconditions (per env: cluster, both task-def families with
+# from main; the prod role requires `environment: production` (the gate below),
+# which deploys only from `v*` tags. Infra preconditions (per env: cluster, both task-def families with
 # ghcr repositoryCredentials, the trigger Lambda + schedule, secret shells + IAM;
 # secret VALUES via the bootstrap task + Shopify creds by hand; repo variable
 # S_READ_NETWORK_CONFIG set) are unchanged — see s-read-function/DEPLOY.md.

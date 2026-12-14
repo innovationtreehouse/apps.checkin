@@ -24,10 +24,75 @@
  * date say a request existed, so they carry the request's `hardship` tier; the
  * decider is staff-action metadata, `internal`.
  *
+ * CarryOverCandidate — one person on the previous run's roster, as the carry-over
+ * screen lists them (GET /api/programs/[id]/carry-over): name, their place's status
+ * on the previous run (paid or unpaid, never how), whether it starts ticked, and a
+ * verdict against the new run ("eligible", "too old", "too young", "membership",
+ * "already on run"). Admission to the new run's reservation staff is the boundary;
+ * no date of birth leaves.
+ *
+ * ReservationBatch — the outcome of one reserve call
+ * (POST /api/programs/[id]/reservations): how many places were reserved, the
+ * run's confirmation deadline, and whether the call fell inside the reminder
+ * window, which the reserve screen warns about.
+ *
+ * ProgramSaved — the outcome of one program edit (PATCH /api/programs/[id]): the
+ * program's id, plus a warning (a Shopify stock or price sync that did not land;
+ * the save stands) or a notice (the sale reopened but the public product stays
+ * hidden), each absent when there is none. The edit form reloads the program
+ * through GET /api/programs/[id] after a save, so no Program row ships here.
+ *
+ * ProgramCopyNotice — the outcome of "Start next run" (POST
+ * /api/programs/[id]/next-run): the new run's id, and a notice naming what the
+ * copy left out or changed (volunteers of archived households, core volunteers
+ * who are not known adults, the store products still to sync), or null.
+ *
+ * ProgramReservationSetup — whether a run's leader has saved its confirmation
+ * reminder schedule (GET /api/programs/[id]). Reserving and opening wait for it;
+ * the save time itself (Program.confirmationRemindersSetAt) stays internal.
+ * `viewerAdministers` says whether the caller is viewing as one of the program's
+ * administrators, which opens its reservation screens; it describes the caller only.
+ *
+ * ProgramCatalogRow — one program in the public catalog (GET /api/programs): the
+ * Program columns of tier `public`, each at its column's tier, and
+ * `enrollmentClosedBy`, why a new claim would be refused ("FULL", "SALE_ENDED",
+ * "CLOSED") or null. That reason is computed from public columns and the
+ * enrolled count the catalog already shows, so it is `public` too. Its
+ * `_count` gates on the real ProgramParticipant, ProgramVolunteer and Event models.
+ *
  * Hand-authored, not generated: this describes an API response, not a table.
  * This is a security-boundary artifact — changes ship in a boundary PR.
  */
 export const classifications = {
+  ProgramCatalogRow: {
+    id: "public",
+    name: "public",
+    leadMentorId: "public",
+    startAt: "public",
+    endAt: "public",
+    appliesToYear: "public",
+    phase: "public",
+    enrollmentStatus: "public",
+    offSaleAt: "public",
+    orgMemberOnly: "public",
+    publiclyVisible: "public",
+    announceOnOpen: "public",
+    minAge: "public",
+    maxAge: "public",
+    maxParticipants: "public",
+    orgMemberPriceCents: "public",
+    nonOrgMemberPriceCents: "public",
+    shopifyProductId: "public",
+    shopifyVariantId: "public",
+    claimantShopifyProductId: "public",
+    claimantShopifyVariantId: "public",
+    previousRunId: "public",
+    ongoing: "public",
+    reservationsEnabled: "public",
+    confirmationDeadline: "public",
+    confirmationReminderDays: "public",
+    enrollmentClosedBy: "public",
+  },
   EligibleCandidate: {
     id: "public",
     name: "public",
@@ -36,6 +101,33 @@ export const classifications = {
   ProgramRosterAge: {
     personId: "public",
     age: "personal",
+  },
+  CarryOverCandidate: {
+    personId: "public",
+    name: "public",
+    previousStatus: "public",
+    ticked: "public",
+    verdict: "public",
+  },
+  ReservationBatch: {
+    programId: "public",
+    reserved: "public",
+    confirmationDeadline: "public",
+    insideReminderWindow: "public",
+  },
+  ProgramCopyNotice: {
+    programId: "public",
+    notice: "public",
+  },
+  ProgramReservationSetup: {
+    programId: "public",
+    remindersSaved: "public",
+    viewerAdministers: "public",
+  },
+  ProgramSaved: {
+    programId: "public",
+    warning: "public",
+    notice: "public",
   },
   UnconfirmedStockRow: {
     programId: "internal",
@@ -75,7 +167,13 @@ export const classifications = {
   },
 } as const;
 
-export const relations = {} as const;
+export const relations = {
+  ProgramCatalogRow: {
+    participants: { model: "ProgramParticipant", isList: true },
+    volunteers: { model: "ProgramVolunteer", isList: true },
+    events: { model: "Event", isList: true },
+  },
+} as const;
 
 // Finance marks: the fields whose presence in a response makes it a logged finance view.
 export const marks = {

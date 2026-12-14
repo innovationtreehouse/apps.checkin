@@ -9,8 +9,9 @@
 
 import { activateByProcessId, certifyPaymentPlan } from '@/lib/membership/payment';
 import { grantMembership } from '@/lib/membership/grant';
-import { DUPLICATE_MEMBERSHIP_WORDING, raiseMembershipPaymentOutcome } from '@/lib/finance/reconcile/membership';
+import { DUPLICATE_MEMBERSHIP_EVIDENCE, DUPLICATE_MEMBERSHIP_WORDING, raiseMembershipPaymentOutcome } from '@/lib/finance/reconcile/membership';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -26,8 +27,8 @@ let boardId: number;
 /** A household with one lead and an INITIAL application at the given step; the check is not cleared, so a payment holds it. */
 async function makeApplicant(status: 'PENDING_PAYMENT' | 'PENDING_BG_REVIEW') {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG} ${Math.random()}` } });
-    const lead = await prisma.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: true } });
-    const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    const lead = await fixtureClient.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: true } });
+    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const now = new Date();
     const proc = await prisma.orgMembershipProcess.create({
         data: { orgMembershipId: m.id, kind: 'INITIAL', status, contractSignedAt: now, bgConsentAt: now },
@@ -61,7 +62,7 @@ async function wipe() {
 
 beforeAll(async () => {
     await wipe();
-    const board = await prisma.person.create({
+    const board = await fixtureClient.person.create({
         data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
     boardId = board.id;
@@ -81,29 +82,29 @@ describe('a second payment for a settled membership year', () => {
 
         expect(outcome).toBe('nothing_due');
         expect(exceptions).toEqual([
-            expect.objectContaining({ kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', processId, evidence: DUPLICATE_MEMBERSHIP_WORDING.store }),
+            expect.objectContaining({ kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', processId, evidence: DUPLICATE_MEMBERSHIP_EVIDENCE.store, reason: DUPLICATE_MEMBERSHIP_WORDING.store }),
         ]);
     });
 
-    it('paid after the Board certified a plan raises a duplicate membership payment', async () => {
+    it('paid after finance approved a payment plan raises a duplicate membership payment that names the approved plan', async () => {
         const { processId } = await makeApplicant('PENDING_PAYMENT');
-        await certifyPaymentPlan(processId, boardId, { reason: 'plan agreed' });
+        await certifyPaymentPlan(processId, boardId, { reason: 'plan agreed', year: 2026 });
 
         const { exceptions } = await payAgain(processId);
 
         expect(exceptions).toEqual([
-            expect.objectContaining({ kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', processId, evidence: DUPLICATE_MEMBERSHIP_WORDING.certified }),
+            expect.objectContaining({ kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', processId, evidence: 'the household paid after the Board certified a plan: a refund may be needed', reason: 'the household paid after its payment plan was approved: a refund may be needed' }),
         ]);
     });
 
     it('paid after the Board granted the year raises a duplicate membership payment', async () => {
         const { processId, householdId } = await makeApplicant('PENDING_PAYMENT');
-        await grantMembership(householdId, { actorId: boardId, reason: 'hardship' }, 2026);
+        await grantMembership(householdId, { actorId: boardId, reason: 'hardship' }, 2026, 'NONE');
 
         const { exceptions } = await payAgain(processId);
 
         expect(exceptions).toEqual([
-            expect.objectContaining({ kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', processId, evidence: DUPLICATE_MEMBERSHIP_WORDING.granted }),
+            expect.objectContaining({ kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', processId, evidence: DUPLICATE_MEMBERSHIP_EVIDENCE.granted, reason: DUPLICATE_MEMBERSHIP_WORDING.granted }),
         ]);
     });
 

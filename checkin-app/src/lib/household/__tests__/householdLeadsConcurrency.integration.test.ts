@@ -29,6 +29,7 @@ import {
     MAX_HOUSEHOLD_LEADS,
     type RemoveLeadResult,
 } from '@/lib/household/leads';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const TAG = 'hh-lead-conc-test';
 
@@ -51,7 +52,7 @@ async function makeHousehold(label: string, existingLeads: number, spares: numbe
     });
     const leadIds: number[] = [];
     for (let i = 0; i < existingLeads; i++) {
-        const p = await prisma.person.create({
+        const p = await fixtureClient.person.create({
             data: { email: `lead-${i}-${label}-${TAG}@example.com`, name: `Lead ${i}`, householdId: household.id },
         });
         await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
@@ -59,8 +60,8 @@ async function makeHousehold(label: string, existingLeads: number, spares: numbe
     }
     const spareIds: number[] = [];
     for (let i = 0; i < spares; i++) {
-        const p = await prisma.person.create({
-            data: { email: `spare-${i}-${label}-${TAG}@example.com`, name: `Spare ${i}`, householdId: household.id },
+        const p = await fixtureClient.person.create({
+            data: { email: `spare-${i}-${label}-${TAG}@example.com`, name: `Spare ${i}`, isDeclaredAdult: true, householdId: household.id },
         });
         spareIds.push(p.id);
     }

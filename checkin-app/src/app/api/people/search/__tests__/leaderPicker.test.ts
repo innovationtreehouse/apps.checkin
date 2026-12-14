@@ -5,6 +5,7 @@
  * GET /api/people/search?filter=adults backs the Program Leader pickers: each person
  * carries the reason the server's leader check would refuse them, from the same helper.
  */
+import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { GET } from '../route';
 import { leaderIneligibilities } from '@/lib/programs/leaderEligibility';
@@ -27,7 +28,7 @@ const person = (id: number, status: string) => ({
     lastBackgroundCheck: checked, roles: [], household: { id, name: 'H', householdMembers: [], orgMembership: { status } },
 });
 
-const get = async (query: string) => (await (await GET(new Request(`http://localhost/api/people/search?${query}`))).json()).people;
+const get = async (query: string) => (await (await GET(new Request(`http://localhost/api/people/search?${query}`) as unknown as NextRequest)).json()).people;
 
 beforeEach(() => {
     jest.clearAllMocks();

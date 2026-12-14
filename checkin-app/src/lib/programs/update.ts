@@ -1,13 +1,15 @@
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { maybeAnnounceOnOpen } from "@/lib/programAnnounce";
+import { notifyLeaderChange } from "@/lib/notifications";
 import { adjustProgramInventory, setProgramInventory, STOCK_BOOKKEEPING_RESET, syncProgramPrice } from "@/lib/shopify/stock";
 import { dollarsToCentsOrNull } from "@checkin/money";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { validateProgramAgeBounds, isLeaderAgeEligible, checkProgramAge } from "@/lib/programAge";
 import { recordSelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { emailBoardMembers } from "@/lib/emailRecipients";
+import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
+import type { TxClient } from "@/lib/db-client";
 import { config } from "@/lib/config";
 import { parseDateOnly } from "@/lib/time";
 import { orgToday } from "@/lib/appSettings";
@@ -21,6 +23,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
+import { deadlineMoveWarnings, parseReminderDays, passedReminderDays, REMINDERS_FIRST } from "@/lib/programs/reservationRules";
 
 export interface ProgramEditor {
     id: number;
@@ -45,13 +48,20 @@ export interface ProgramPatch {
     maxAge?: number | null;
     maxParticipants?: unknown;
     leadMentorNotificationSettings?: unknown;
-    memberPrice?: unknown;
-    nonMemberPrice?: unknown;
+    orgMemberPrice?: unknown;
+    nonOrgMemberPrice?: unknown;
     shopifyProductId?: string | null;
     shopifyVariantId?: string | null;
+    reservationsEnabled?: unknown;
+    ongoing?: unknown;
+    confirmationDeadline?: unknown;
+    confirmationReminderDays?: unknown;
+    /** The editor has seen and confirmed the deadline edit's warnings. */
+    acknowledgeDeadlineWarnings?: unknown;
 }
 
-export type ProgramRefusal = "invalid" | "forbidden" | "not_found" | "conflict";
+/** "acknowledge": the save waits for the editor to confirm its warnings. */
+export type ProgramRefusal = "invalid" | "forbidden" | "not_found" | "conflict" | "acknowledge";
 
 export type ProgramEditAccess =
     | { ok: true; program: Program }
@@ -141,6 +151,8 @@ export async function authorizeProgramEdit(programId: number, actor: ProgramEdit
     return { ok: true, program };
 }
 
+const SALE_ENDED_REOPEN = "Sales for this program have ended. To reopen enrollment, move the off-sale date later.";
+
 /**
  * Apply an edit to a program the actor may edit (see authorizeProgramEdit),
  * then propagate it: audit row, age re-check board email, announce-on-open,
@@ -151,7 +163,9 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     const isSysAdminOrBoard = actor.isSysadmin || actor.isBoardMember;
     const today = await orgToday();
 
-    const { name, startAt, endAt, orgMemberOnly, publiclyVisible, announceOnOpen, phase, enrollmentStatus, minAge, maxAge, maxParticipants, leadMentorNotificationSettings, memberPrice, nonMemberPrice, shopifyProductId, shopifyVariantId } = patch;
+    const { name, startAt, endAt, orgMemberOnly, publiclyVisible, announceOnOpen, phase, enrollmentStatus, minAge, maxAge, maxParticipants, leadMentorNotificationSettings, orgMemberPrice, nonOrgMemberPrice, shopifyProductId, shopifyVariantId } = patch;
+    const reservation = parseReservationPatch(patch, currentProgram, isSysAdminOrBoard, today);
+    if (!reservation.ok) return reservation;
     let leadMentorId: number | undefined;
     let namedLeader: { lastBackgroundCheck: Date | null } | undefined;
 
@@ -255,6 +269,17 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         }
     }
 
+    // A run taking reservations opens or publishes only once its leader has saved the reminder schedule.
+    const opens = (enrollmentStatus === 'OPEN' && currentProgram.enrollmentStatus !== 'OPEN')
+        || (phase === 'UPCOMING' && currentProgram.phase !== 'UPCOMING');
+    const effReservationsEnabled = reservation.data.reservationsEnabled ?? currentProgram.reservationsEnabled;
+    const effRemindersSetAt = reservation.data.confirmationRemindersSetAt !== undefined
+        ? reservation.data.confirmationRemindersSetAt
+        : currentProgram.confirmationRemindersSetAt;
+    if (opens && effReservationsEnabled && !effRemindersSetAt) {
+        return refuse("conflict", REMINDERS_FIRST);
+    }
+
     if (startAt !== undefined && !startAt) {
         return refuse("invalid", "Start date is required");
     }
@@ -305,20 +330,24 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     // later: that re-arms the sweep. Enrollment stays closed unless this save opens it.
     const rearmSale = actor.isBoardMember && saleEndedNow && offSaleAt !== undefined
         && !isSaleEnded({ startAt: newStartAt ?? currentProgram.startAt, offSaleAt: newOffSaleAt ?? null, saleEndedAt: null }, today);
-    if (enrollmentStatus === 'OPEN' && currentProgram.enrollmentStatus !== 'OPEN' && saleEndedNow && !rearmSale) {
-        return refuse("conflict", "Sales for this program have ended. To reopen enrollment, move the off-sale date later.");
+    const opensEnrollment = enrollmentStatus === 'OPEN' && currentProgram.enrollmentStatus !== 'OPEN';
+    if (opensEnrollment && saleEndedNow && !rearmSale) {
+        return refuse("conflict", SALE_ENDED_REOPEN);
     }
     const effPhase = phase ?? currentProgram.phase;
     if (rearmSale && effPhase === 'FINISHED') {
         return refuse("conflict", "This program has ended, so its sale can't be reopened.");
     }
     // A program ends only once nothing is on sale: its sale has ended or enrollment is closed (saleState TRANSITIONS).
-    const saleAfterSave = classify({
-        phase: currentProgram.phase,
-        enrollmentStatus: enrollmentStatus ?? currentProgram.enrollmentStatus,
+    const saleDatesAfterSave = {
         startAt: effStartAt,
         offSaleAt: newOffSaleAt !== undefined ? newOffSaleAt : currentProgram.offSaleAt,
         saleEndedAt: rearmSale ? null : currentProgram.saleEndedAt,
+    };
+    const saleAfterSave = classify({
+        phase: currentProgram.phase,
+        enrollmentStatus: enrollmentStatus ?? currentProgram.enrollmentStatus,
+        ...saleDatesAfterSave,
     }, today);
     if (phase === 'FINISHED' && currentProgram.phase !== 'FINISHED' && saleAfterSave === 'ON_SALE') {
         return refuse("conflict", "This program is still on sale. Close enrollment or end the sale before ending the program.");
@@ -332,11 +361,11 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     // program, and nulling both prices out from under an existing variant.
     // One check on the effective state covers both — guarding only one
     // direction is a false sense of safety.
-    const newOrgMemberPriceCents = memberPrice !== undefined
-        ? dollarsToCentsOrNull(memberPrice != null ? String(memberPrice) : undefined)
+    const newOrgMemberPriceCents = orgMemberPrice !== undefined
+        ? dollarsToCentsOrNull(orgMemberPrice != null ? String(orgMemberPrice) : undefined)
         : undefined;
-    const newNonOrgMemberPriceCents = nonMemberPrice !== undefined
-        ? dollarsToCentsOrNull(nonMemberPrice != null ? String(nonMemberPrice) : undefined)
+    const newNonOrgMemberPriceCents = nonOrgMemberPrice !== undefined
+        ? dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined)
         : undefined;
     // Prices are sysadmin/board-only. The edit page echoes the current prices on
     // every save, so only a value that differs from the stored one is rejected.
@@ -414,13 +443,15 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         ...(newShopifyVariantId !== undefined && { shopifyVariantId: newShopifyVariantId }),
         // What was owed or in flight belongs to the old variant's stock, not the new one's.
         ...(newShopifyVariantId !== undefined && newShopifyVariantId !== currentProgram.shopifyVariantId && STOCK_BOOKKEEPING_RESET),
+        ...reservation.data,
     };
 
     const newLeader = leadMentorId !== undefined && leadMentorId !== currentProgram.leadMentorId ? leadMentorId : null;
     let lockedBefore: Program | null;
     let updatedProgram: Program;
+    let emails: number[];
     try {
-        ({ before: lockedBefore, after: updatedProgram } = await prisma.$transaction(async (tx) => {
+        ({ before: lockedBefore, after: updatedProgram, emails } = await prisma.$transaction(async (tx) => {
             // Locked so the audit's "before" is the row this update replaces. Program before
             // households, the order enrollment takes them in (changeProgramStockWith).
             await tx.$queryRaw`SELECT id FROM "Program" WHERE id = ${programId} FOR UPDATE`;
@@ -429,6 +460,31 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
             // The refusals, re-arm and variant reset above were decided on the caller's read.
             if (before && decisionInputsDrifted(currentProgram, before)) {
                 throw new ServiceError(409, "This program changed while you were editing. Reload and try again.");
+            }
+            // The off-sale date can arrive while this save waits for the lock.
+            if (opensEnrollment && isSaleEnded(saleDatesAfterSave, await orgToday(new Date(), tx))) {
+                throw new ServiceError(409, SALE_ENDED_REOPEN);
+            }
+            // Counted under the lock a reservation also takes.
+            if (reservation.data.reservationsEnabled === false || reservation.deadlineMoved) {
+                const reserved = await tx.programParticipant.count({ where: { programId, status: 'RESERVED' } });
+                if (reservation.data.reservationsEnabled === false && reserved > 0) {
+                    throw new ServiceError(409, `${reserved} place${reserved === 1 ? " is" : "s are"} reserved on this run. Reservations stay on until each is confirmed, declined, removed or released.`);
+                }
+                const newDeadline = reservation.data.confirmationDeadline;
+                if (reservation.deadlineMoved && newDeadline === null && reserved > 0) {
+                    throw new ServiceError(409, `${reserved} place${reserved === 1 ? " is" : "s are"} reserved on this run, so it keeps a confirmation deadline.`);
+                }
+                if (newDeadline && patch.acknowledgeDeadlineWarnings !== true) {
+                    const warnings = deadlineMoveWarnings({
+                        newDeadline,
+                        today,
+                        reservedCount: reserved,
+                        reminderDays: reservation.data.confirmationReminderDays ?? currentProgram.confirmationReminderDays,
+                        remindersSent: currentProgram.confirmationRemindersSent,
+                    });
+                    if (warnings.length > 0) throw new DeadlineWarnings(warnings);
+                }
             }
             // Counted under the lock a claim also takes, so a cut and a claim cannot both pass on stale counts.
             if (newCap !== null) {
@@ -443,19 +499,19 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
                 oldData: before ?? undefined,
                 newData: after,
             });
-            return { before, after };
+            return { before, after, emails: await flagEnrollmentsNoLongerFitting(tx, before ?? currentProgram, after) };
         }));
     } catch (e) {
+        if (e instanceof DeadlineWarnings) return refuse("acknowledge", e.message);
         if (e instanceof ServiceError) return refuse(e.status === 400 ? "invalid" : "conflict", e.message);
         if (isProgramNameTaken(e)) return refuse("conflict", PROGRAM_NAME_TAKEN);
         throw e;
     }
 
+    await deliverOutbox(emails);
+
     // The post-commit checks compare against the row the update replaced, not the caller's earlier read.
     const before = lockedBefore ?? currentProgram;
-    // The edit has landed; a failed re-check is logged, not reported as a failed save.
-    await flagEnrollmentsNoLongerFitting(before, updatedProgram)
-        .catch(e => logger.error("Program age re-check failed:", e));
 
     // Announce trigger — transition rule, once-per-lifetime claim, audit row,
     // and fire-without-await all live in the helper. Never throws.
@@ -505,7 +561,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     if (newBase !== before.nonOrgMemberPriceCents) {
         const ok = await syncProgramPrice(updatedProgram, newBase);
         if (!ok) {
-            const priceWarning = "Program saved, but the Shopify price is out of date — admins have been emailed. Set the price by hand in Shopify on both the public and reserved-seat products.";
+            const priceWarning = "Program saved, but the Shopify price is out of date — the sysadmin list has been emailed. Set the price by hand in Shopify on both the public and reserved-seat products.";
             warning = warning ? `${warning} ${priceWarning}` : priceWarning;
         }
     }
@@ -515,15 +571,99 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         ? "Sale reopened. The public store product stays hidden: re-list it in Shopify by hand if it should sell again."
         : undefined;
     if (newLeader !== null) await openPersonAgreementOnEngage(newLeader);
+    await notifyLeaderChange(updatedProgram, before.leadMentorId, updatedProgram.leadMentorId);
     return { ok: true, program: updatedProgram, warning, notice };
+}
+
+/** A deadline edit's warnings, each a sentence, waiting for the editor to confirm them. */
+class DeadlineWarnings extends Error {
+    constructor(warnings: readonly string[]) {
+        super(warnings.join(" "));
+        this.name = "DeadlineWarnings";
+    }
+}
+
+type ReservationData = {
+    reservationsEnabled?: boolean;
+    ongoing?: boolean;
+    confirmationDeadline?: Date | null;
+    confirmationReminderDays?: number[];
+    confirmationRemindersSetAt?: Date | null;
+    confirmationRemindersSent?: number[];
+};
+
+type ReservationPatch =
+    | { ok: true; data: ReservationData; deadlineMoved: boolean }
+    | { ok: false; refusal: ProgramRefusal; message: string };
+
+/**
+ * The reservation settings a patch changes. The switch, the deadline and the
+ * ongoing checkbox are the Board's or a sysadmin's; the reminder schedule is also
+ * the leader's. A form that resends a stored value unchanged is not refused.
+ * Saving the schedule marks it set; changing it or moving the deadline resets the
+ * reminders sent to the days already past, so reminders count back from the
+ * current settings and a day before today is not sent late.
+ */
+function parseReservationPatch(patch: ProgramPatch, current: Program, isSysAdminOrBoard: boolean, today: Date): ReservationPatch {
+    const data: ReservationData = {};
+    const boardOnly = (field: string) => refuse("forbidden", `Forbidden: Only the Board can change ${field}`);
+
+    if (patch.reservationsEnabled !== undefined) {
+        if (typeof patch.reservationsEnabled !== "boolean") return refuse("invalid", "reservationsEnabled must be a boolean");
+        if (patch.reservationsEnabled !== current.reservationsEnabled) {
+            if (!isSysAdminOrBoard) return boardOnly("whether a run takes reservations");
+            data.reservationsEnabled = patch.reservationsEnabled;
+        }
+    }
+    if (patch.ongoing !== undefined) {
+        if (typeof patch.ongoing !== "boolean") return refuse("invalid", "ongoing must be a boolean");
+        if (patch.ongoing !== current.ongoing) {
+            if (!isSysAdminOrBoard) return boardOnly("whether a run is ongoing");
+            data.ongoing = patch.ongoing;
+        }
+    }
+    let deadlineMoved = false;
+    if (patch.confirmationDeadline !== undefined) {
+        const raw = patch.confirmationDeadline;
+        if (raw !== null && (typeof raw !== "string" || isNaN(Date.parse(raw)))) return refuse("invalid", "Invalid confirmation deadline");
+        const deadline = parseDateOnly(raw);
+        if ((deadline?.getTime() ?? null) !== (current.confirmationDeadline?.getTime() ?? null)) {
+            if (!isSysAdminOrBoard) return boardOnly("the confirmation deadline");
+            data.confirmationDeadline = deadline;
+            data.confirmationRemindersSent = [];
+            deadlineMoved = true;
+        }
+    }
+    if (patch.confirmationReminderDays !== undefined) {
+        const parsed = parseReminderDays(patch.confirmationReminderDays);
+        if (!parsed.ok) return refuse("invalid", parsed.message);
+        data.confirmationRemindersSetAt = new Date();
+        if (String(parsed.days) !== String(current.confirmationReminderDays)) {
+            data.confirmationReminderDays = parsed.days;
+            data.confirmationRemindersSent = [];
+        }
+    }
+    if (data.confirmationRemindersSent !== undefined) {
+        const days = data.confirmationReminderDays ?? current.confirmationReminderDays;
+        const deadline = data.confirmationDeadline !== undefined ? data.confirmationDeadline : current.confirmationDeadline;
+        // Under an unchanged deadline a day already sent keeps its date, so it stays sent.
+        const stillSent = deadlineMoved ? [] : current.confirmationRemindersSent.filter((d) => days.includes(d));
+        data.confirmationRemindersSent = [...new Set([...stillSent, ...passedReminderDays(deadline, days, today)])].sort((a, b) => b - a);
+    }
+    return { ok: true, data, deadlineMoved };
 }
 
 /** Whether a field the pre-lock refusals, re-arm or variant reset read differs between two reads of a program. */
 function decisionInputsDrifted(read: Program, locked: Program): boolean {
-    const time = (d: Date | null) => d?.getTime() ?? null;
+    const time = (d: Date | null | undefined) => d?.getTime() ?? null;
     return read.phase !== locked.phase
         || read.enrollmentStatus !== locked.enrollmentStatus
         || read.shopifyVariantId !== locked.shopifyVariantId
+        || read.reservationsEnabled !== locked.reservationsEnabled
+        || time(read.confirmationRemindersSetAt) !== time(locked.confirmationRemindersSetAt)
+        || time(read.confirmationDeadline) !== time(locked.confirmationDeadline)
+        || String(read.confirmationReminderDays) !== String(locked.confirmationReminderDays)
+        || String(read.confirmationRemindersSent) !== String(locked.confirmationRemindersSent)
         || time(read.startAt) !== time(locked.startAt)
         || time(read.endAt) !== time(locked.endAt)
         || time(read.offSaleAt) !== time(locked.offSaleAt)
@@ -533,11 +673,11 @@ function decisionInputsDrifted(read: Program, locked: Program): boolean {
 // A start-date or age-bound edit can leave enrolled people outside the program's
 // ages (measured at the start date). The Board is told who; enrollments are
 // never changed. Only people who fitted before the edit are named, so a re-save
-// doesn't repeat old news.
-async function flagEnrollmentsNoLongerFitting(before: Program, after: Program): Promise<void> {
-    if (before.minAge === after.minAge && before.maxAge === after.maxAge && before.startAt.getTime() === after.startAt.getTime()) return;
+// doesn't repeat old news. Written in the edit's transaction; returns the outbox ids.
+async function flagEnrollmentsNoLongerFitting(tx: TxClient, before: Program, after: Program): Promise<number[]> {
+    if (before.minAge === after.minAge && before.maxAge === after.maxAge && before.startAt.getTime() === after.startAt.getTime()) return [];
     const rule = (p: Program) => ({ minAge: p.minAge, maxAge: p.maxAge, asOf: p.startAt });
-    const enrolled = await prisma.programParticipant.findMany({
+    const enrolled = await tx.programParticipant.findMany({
         where: { programId: after.id, ...ENROLLED_PARTICIPANT },
         select: { status: true, person: { select: { name: true, dateOfBirth: true, isDeclaredAdult: true } } },
     });
@@ -545,12 +685,12 @@ async function flagEnrollmentsNoLongerFitting(before: Program, after: Program): 
         const now = checkProgramAge(person, rule(after));
         return !now.ok && checkProgramAge(person, rule(before)).ok ? [{ name: person.name, status, label: now.label }] : [];
     });
-    if (misfits.length === 0) return;
+    if (misfits.length === 0) return [];
 
-    await emailBoardMembers("board.programAgeMisfit", {
+    return [await enqueueToList(tx, "board", "board.programAgeMisfit", {
         programName: after.name,
         count: String(misfits.length),
-        people: misfits.map(m => `${m.name ?? "Unnamed"}: ${m.label} (${m.status === "ACTIVE" ? "paid" : "not paid yet"})`).join("\n"),
+        people: misfits.map(m => `${m.name ?? "Unnamed"}: ${m.label} (${m.status === "ACTIVE" ? "paid" : m.status === "RESERVED" ? "reserved" : "not paid yet"})`).join("\n"),
         actionLink: `${config.baseUrl()}/program-ops/programs/${after.id}`,
-    }, "Program age re-check board alert failed:");
+    })];
 }

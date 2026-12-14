@@ -14,7 +14,6 @@ export const dynamic = "force-dynamic";
  * Zoho webhook. Returns the current external status.
  */
 export const POST = withAuth({}, async (_req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     try {
         const status = await syncContractStatus(auth.user.id);
         return NextResponse.json({ status });

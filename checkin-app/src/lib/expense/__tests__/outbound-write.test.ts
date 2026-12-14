@@ -22,7 +22,7 @@ function rows() {
       { id: 1, expenseId: "e1", description: "Plywood", resolvedQbAccount: "60", totalPriceCents: 700, allocatedTaxCents: 50, allocatedShippingCents: 20, allocatedDiscountCents: 10 },
       { id: 2, expenseId: "e1", description: "Screws", resolvedQbAccount: "61", totalPriceCents: 300, allocatedTaxCents: null, allocatedShippingCents: null, allocatedDiscountCents: null },
     ],
-    LineItemOwnerApproval: [{ lineItemId: 1, ownerId: 7 }, { lineItemId: 2, ownerId: 100 }],
+    LineItemOwnerApproval: [{ lineItemId: 1, budgetOwnerId: 7 }, { lineItemId: 2, budgetOwnerId: 100 }],
     BudgetOwner: [
       { id: 7, name: "Robotics", archivedAt: null, quickBooksClassId: "97" },
       { id: 100, name: "Woodshop", archivedAt: null, quickBooksClassId: "9100" },

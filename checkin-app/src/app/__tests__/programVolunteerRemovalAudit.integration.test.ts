@@ -10,6 +10,7 @@ import { DELETE } from '@/app/api/programs/[id]/volunteers/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -19,7 +20,7 @@ const remove = (programId: number, participantId: number) =>
     DELETE(
         new Request(`http://localhost:4000/api/programs/${programId}/volunteers`, {
             method: 'DELETE',
-            body: JSON.stringify({ participantId }),
+            body: JSON.stringify({ personId: participantId }),
         }) as unknown as NextRequest,
         { params: Promise.resolve({ id: String(programId) }) } as unknown as never,
     );
@@ -39,7 +40,7 @@ describe('volunteer removal commits with its audit row', () => {
 
     beforeAll(async () => {
         const person = (role: string, extra: object = {}) =>
-            prisma.person.create({
+            fixtureClient.person.create({
                 data: { email: `${role}-${TAG}@example.com`, name: role, ...extra, household: { create: { name: 'Test HH' } } },
             });
         const actor = await person('actor', { isSysadmin: true });

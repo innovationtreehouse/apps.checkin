@@ -175,7 +175,7 @@ describe("RolesEditModal", () => {
         const patchFetch = jest.fn(async () => ({
             ok: true,
             status: 200,
-            text: async () => JSON.stringify({ message: "Roles updated successfully", user: updatedUser }),
+            text: async () => JSON.stringify({ user: updatedUser }),
         }));
         global.fetch = patchFetch as unknown as typeof fetch;
 
@@ -222,7 +222,7 @@ describe("RolesEditModal", () => {
             const patchFetch = jest.fn(async () => ({
                 ok: true,
                 status: 200,
-                text: async () => JSON.stringify({ message: "Roles updated successfully", user: updatedUser }),
+                text: async () => JSON.stringify({ user: updatedUser }),
             }));
             global.fetch = patchFetch as unknown as typeof fetch;
 

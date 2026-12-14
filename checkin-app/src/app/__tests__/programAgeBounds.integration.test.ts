@@ -9,6 +9,7 @@
 
 import { POST as enrollParticipant } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 // Mock NextAuth
@@ -62,7 +63,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         // Clean up any leaked state from previous runs
         await prisma.auditLog.deleteMany({});
-        await prisma.programParticipant.deleteMany({});
+        await fixtureClient.programParticipant.deleteMany({});
         await prisma.programVolunteer.deleteMany({});
         await prisma.event.deleteMany({});
         await prisma.programInstance.deleteMany({});
@@ -72,15 +73,16 @@ describe('Program Age Bounds Integration Tests', () => {
         });
 
         // Setup mock database records
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-age-test@example.com', name: 'Admin Age Test', isSysadmin: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         testAdminId = admin.id;
 
-        // Eligible-age youth live in a household with an adult lead: only a lead
-        // may enroll a participant under 18.
+        // Youth and no-DOB participants live in a household with an adult lead: only a
+        // lead may enroll a participant under 18, and a household without an adult lead
+        // enrolls nobody. Each adult self-enroller leads their own household.
         const guardianHousehold = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
-        const guardian = await prisma.person.create({
+        const guardian = await fixtureClient.person.create({
             data: {
                 email: 'guardian-age-test@example.com',
                 name: 'Guardian Age Test',
@@ -91,43 +93,43 @@ describe('Program Age Bounds Integration Tests', () => {
         });
         guardianUserId = guardian.id;
 
-        const pValid = await prisma.person.create({
+        const pValid = await fixtureClient.person.create({
             data: { email: 'valid-age-test@example.com', name: 'Valid Age Test', dateOfBirth: dob16, householdId: guardianHousehold.id }
         });
         validUserId = pValid.id;
 
-        const pUnder = await prisma.person.create({
-            data: { email: 'underage-test@example.com', name: 'Underage Test', dateOfBirth: dob12, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+        const pUnder = await fixtureClient.person.create({
+            data: { email: 'underage-test@example.com', name: 'Underage Test', dateOfBirth: dob12, householdId: guardianHousehold.id }
         });
         underageUserId = pUnder.id;
 
-        const pOver = await prisma.person.create({
-            data: { email: 'overage-test@example.com', name: 'Overage Test', dateOfBirth: dob20, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+        const pOver = await fixtureClient.person.create({
+            data: { email: 'overage-test@example.com', name: 'Overage Test', dateOfBirth: dob20, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         overageUserId = pOver.id;
 
-        const pNoDob = await prisma.person.create({
-            data: { email: 'no-dob-test@example.com', name: 'No DOB Test', household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+        const pNoDob = await fixtureClient.person.create({
+            data: { email: 'no-dob-test@example.com', name: 'No DOB Test', householdId: guardianHousehold.id }
         });
         noDobUserId = pNoDob.id;
 
-        const pExactlyMin = await prisma.person.create({
+        const pExactlyMin = await fixtureClient.person.create({
             data: { email: 'exactly-min-age-test@example.com', name: 'Exactly Min Age Test', dateOfBirth: dobExactly14, householdId: guardianHousehold.id }
         });
         exactlyMinUserId = pExactlyMin.id;
 
-        const pExactlyMax = await prisma.person.create({
-            data: { email: 'exactly-max-age-test@example.com', name: 'Exactly Max Age Test', dateOfBirth: dobExactly18, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+        const pExactlyMax = await fixtureClient.person.create({
+            data: { email: 'exactly-max-age-test@example.com', name: 'Exactly Max Age Test', dateOfBirth: dobExactly18, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         exactlyMaxUserId = pExactlyMax.id;
 
-        const pTurns14Tomorrow = await prisma.person.create({
-            data: { email: 'turns-14-tomorrow-age-test@example.com', name: 'Turns 14 Tomorrow Test', dateOfBirth: dobTurns14Tomorrow, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+        const pTurns14Tomorrow = await fixtureClient.person.create({
+            data: { email: 'turns-14-tomorrow-age-test@example.com', name: 'Turns 14 Tomorrow Test', dateOfBirth: dobTurns14Tomorrow, householdId: guardianHousehold.id }
         });
         turns14TomorrowUserId = pTurns14Tomorrow.id;
 
-        const pTurned19Yesterday = await prisma.person.create({
-            data: { email: 'turned-19-yesterday-age-test@example.com', name: 'Turned 19 Yesterday Test', dateOfBirth: dobTurned19Yesterday, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+        const pTurned19Yesterday = await fixtureClient.person.create({
+            data: { email: 'turned-19-yesterday-age-test@example.com', name: 'Turned 19 Yesterday Test', dateOfBirth: dobTurned19Yesterday, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         turned19YesterdayUserId = pTurned19Yesterday.id;
 
@@ -149,7 +151,7 @@ describe('Program Age Bounds Integration Tests', () => {
     afterAll(async () => {
         // Clean up
         if (testProgramId !== undefined) {
-            await prisma.programParticipant.deleteMany({ where: { programId: testProgramId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: testProgramId } });
             await prisma.programInstance.deleteMany({ where: { programId: testProgramId } });
             await prisma.program.deleteMany({ where: { id: testProgramId } });
         }
@@ -167,7 +169,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
     afterEach(async () => {
         // Ensure enrollments are wiped clean after each test to prevent ID conflicts
-        await prisma.programParticipant.deleteMany({ where: { programId: testProgramId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: testProgramId } });
     });
 
     it('should allow a household lead to enroll a participant within the valid age range', async () => {
@@ -177,7 +179,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: validUserId })
+            body: JSON.stringify({ personId: validUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -195,7 +197,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: underageUserId })
+            body: JSON.stringify({ personId: underageUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -214,7 +216,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: overageUserId })
+            body: JSON.stringify({ personId: overageUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -233,7 +235,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: noDobUserId })
+            body: JSON.stringify({ personId: noDobUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -251,7 +253,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: exactlyMinUserId })
+            body: JSON.stringify({ personId: exactlyMinUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -268,7 +270,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: exactlyMaxUserId })
+            body: JSON.stringify({ personId: exactlyMaxUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -285,7 +287,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: turns14TomorrowUserId })
+            body: JSON.stringify({ personId: turns14TomorrowUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -303,7 +305,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: turned19YesterdayUserId })
+            body: JSON.stringify({ personId: turned19YesterdayUserId })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });
@@ -322,7 +324,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         const req = new Request(`http://localhost:4000/api/programs/${testProgramId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: underageUserId, override: true })
+            body: JSON.stringify({ personId: underageUserId, override: true })
         });
 
         const res = await enrollParticipant(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: testProgramId.toString() }) });

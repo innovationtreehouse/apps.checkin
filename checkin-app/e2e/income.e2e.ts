@@ -1,7 +1,7 @@
 /**
  * Income in the browser. Finance and the Board see income; only finance matches payouts and
  * settles problems, recording why. The flow stack has no store
- * mirror or QuickBooks, so the seed's one open reconciliation row is what the screens work on
+ * mirror or QuickBooks, so the seed's open and settled reconciliation rows are what the screens work on
  * (packages/income/prisma/seed.ts).
  */
 import { expect, test } from "@playwright/test";
@@ -41,7 +41,10 @@ test.describe("income in the browser", () => {
     const { context, session } = await signIn(browser, FINANCE);
     // Settling is final and no route reopens a row, so only the stack's first run has one to settle.
     const queue = await api<Array<{ payoutGid: string; status: string }>>(session, "/api/income/reconciliation");
-    test.skip(!queue.json.some((r) => r.payoutGid === SEED_PAYOUT && r.status === "OPEN"), "an earlier run on this stack settled the seed's open row");
+    expect(queue.status).toBe(200);
+    const settleable = queue.json.some((r) => r.payoutGid === SEED_PAYOUT && r.status === "OPEN");
+    if (!settleable) await context.close();
+    test.skip(!settleable, "an earlier run on this stack settled the seed's open row");
     const page = await context.newPage();
     const watch = watchPage(page);
     await page.goto("/income/reconciliation");

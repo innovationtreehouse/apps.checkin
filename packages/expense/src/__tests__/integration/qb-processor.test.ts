@@ -126,6 +126,41 @@ describeDb("checkAndProcessExpense — negative / hold paths", () => {
   });
 });
 
+describeDb("checkAndProcessExpense — capital lines", () => {
+  it("holds a capital line as NO_MATCH when only unmarked rules cover it, with isCapital in the hold's context", async () => {
+    const id = await seedExpense({ state: "qb_pending" });
+    const li = await seedLineItem(id, { partNumber: "PN-1", totalPriceCents: 100, isCapital: true });
+    catalogResolvesAll({ [li]: "0000000000017" });
+    await seedAccountMapping({ qbAccount: "4000" });
+
+    await signAllLines(id);
+    await checkAndProcessExpense(ORG, id);
+
+    expect(await stateOf(id)).toBe("qb_on_hold");
+    const holds = await holdsFor(id);
+    expect(holds).toMatchObject([{ reason: "NO_MATCH", status: "PENDING", lineItemId: li }]);
+    expect(JSON.parse(holds[0].matchedRows)).toEqual([expect.objectContaining({ _lookupContext: expect.objectContaining({ isCapital: true }) })]);
+    expect(await eventsFor(id)).toHaveLength(0);
+  });
+
+  it("books a capital line to the rule marked capital and an ordinary line to the unmarked rule", async () => {
+    const id = await seedExpense({ state: "qb_pending" });
+    const capital = await seedLineItem(id, { partNumber: "PN-1", totalPriceCents: 100, isCapital: true });
+    const ordinary = await seedLineItem(id, { partNumber: "PN-2", totalPriceCents: 50 });
+    catalogResolvesAll({ [capital]: "0000000000017", [ordinary]: "0000000000024" });
+    await seedAccountMapping({ qbAccount: "4000" });
+    await seedAccountMapping({ isCapital: true, qbAccount: "1500" });
+
+    await signAllLines(id);
+    await checkAndProcessExpense(ORG, id);
+
+    expect(await stateOf(id)).toBe("qb_complete");
+    const lis = await db.expenseLineItem.findMany({ where: { expenseId: id } });
+    expect(lis.find((l) => l.id === capital)!.resolvedQbAccount).toBe("1500");
+    expect(lis.find((l) => l.id === ordinary)!.resolvedQbAccount).toBe("4000");
+  });
+});
+
 describeDb("checkAndProcessExpense — non-inventory lines", () => {
   it("holds a part-numbered non-inventory line as NON_INVENTORY without a catalog lookup", async () => {
     const id = await seedExpense({ state: "qb_pending" });

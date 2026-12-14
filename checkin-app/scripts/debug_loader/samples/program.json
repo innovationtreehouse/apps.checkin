@@ -8,8 +8,8 @@
     "orgMemberOnly": false,
     "minAge": 13,
     "maxAge": 18,
-    "memberPrice": "25.00",
-    "nonMemberPrice": "40.00",
+    "orgMemberPrice": "25.00",
+    "nonOrgMemberPrice": "40.00",
     "maxParticipants": 12
   },
   "sessions": [

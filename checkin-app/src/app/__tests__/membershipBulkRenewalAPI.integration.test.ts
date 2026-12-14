@@ -10,6 +10,7 @@
 
 import { POST as BULK } from '@/app/api/settings/membership/bulk-open-renewals/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
@@ -63,7 +64,7 @@ describe('Bulk renewal migration', () => {
 
     async function makeActive(label: string) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
         return m.id;
     }
 
@@ -84,9 +85,9 @@ describe('Bulk renewal migration', () => {
         preMaxProcessId = maxRow?.id ?? 0;
         restoreBoardSettings = await snapshotBoardSettings();
         await wipe();
-        sysId = (await prisma.person.create({ data: { email: `sys-${TAG}@example.com`, name: 'Sys', isSysadmin: true, household: { create: { name: `Sys HH ${TAG}` } } } })).id;
-        boardId = (await prisma.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } } })).id;
-        plainId = (await prisma.person.create({ data: { email: `plain-${TAG}@example.com`, name: 'Plain', household: { create: { name: `Plain HH ${TAG}` } } } })).id;
+        sysId = (await fixtureClient.person.create({ data: { email: `sys-${TAG}@example.com`, name: 'Sys', isSysadmin: true, household: { create: { name: `Sys HH ${TAG}` } } } })).id;
+        boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } } })).id;
+        plainId = (await fixtureClient.person.create({ data: { email: `plain-${TAG}@example.com`, name: 'Plain', household: { create: { name: `Plain HH ${TAG}` } } } })).id;
         mA = await makeActive('A');
         mB = await makeActive('B');
         // Already renewed for the coming year inside this window: must not be billed again.

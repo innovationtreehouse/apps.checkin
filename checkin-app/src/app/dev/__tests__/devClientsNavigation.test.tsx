@@ -49,6 +49,15 @@ describe("dev mock clients navigate back to /membership", () => {
 });
 
 describe("dev mock clients show a refused write as an error message", () => {
+  it("bg-consent shows the refusal and its status, and stays put", async () => {
+    refuse("Your check is already marked started");
+    render(<DevBgConsentClient />);
+    fireEvent.click(screen.getByRole("button", { name: /Consent to background check/ }));
+    expect(await screen.findByText("Your check is already marked started (409)")).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /Consent to background check/ })).toBeEnabled();
+  });
+
   it("zoho-sign complete stays put", async () => {
     refuse("No such signing request");
     render(<DevZohoSignClient rid="r1" />);

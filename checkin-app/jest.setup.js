@@ -109,11 +109,17 @@ jest.mock('next-auth/next', () => ({
   getServerSession: jest.fn(() => Promise.resolve(null)),
 }));
 
-// Mock auth-options to prevent cascading ESM imports
-// (GoogleProvider → openid-client → jose uses ESM exports that Jest can't handle)
-jest.mock('@/lib/auth-options', () => ({
-  authOptions: {},
-}));
+// auth-options reads these when it builds its providers at import.
+process.env.NEXTAUTH_SECRET ??= 'test-nextauth-secret';
+process.env.GOOGLE_CLIENT_ID ??= 'test-google-client-id';
+process.env.GOOGLE_CLIENT_SECRET ??= 'test-google-client-secret';
+
+// Node-environment suites get the real authOptions. Under jsdom its server-only
+// imports (jose, @panva/hkdf, @aws-sdk/*) resolve to browser ESM builds Jest
+// cannot parse, so jsdom suites get an empty stub.
+jest.mock('@/lib/auth-options', () => (
+  typeof document === 'undefined' ? jest.requireActual('@/lib/auth-options') : { authOptions: {} }
+));
 
 // Default safety net for `@/lib/prisma`: in unit tests we should never hit a
 // real database. Suites that legitimately need DB behavior live in
@@ -208,6 +214,7 @@ const KNOWN_INTENTIONAL = [
   /cannot contain a nested/,               // React DOM-nesting validation (alt phrasing)
   // Bracketed service log namespaces (incidental negative-path logs).
   /^\[Email Template\]/,                    // sendTemplated falls back to the default under a prisma mock with no emailTemplate
+  /^\[Email\] Could not read whether/,      // the transport sends anyway under a prisma mock with no person.findFirst
   /^\[Shopify/,                            // [Shopify], [Shopify Error], [Shopify API Error]
   /^\[s-read diagnose\]/,                  // shopify-read diagnostics probes
   /^\[enroll\]/,                           // program enroll compensation logs
@@ -222,7 +229,7 @@ const KNOWN_INTENTIONAL = [
   /^Failed to trigger s-read sync:/,
   /^Failed to read the s-read sync status:/,
   /^Failed to obtain Shopify access token:/,
-  /^Participants page action failed:/,     // membership-ops/participants/page.tsx catches
+  /^Participants page action failed:/,     // membership-ops/people/page.tsx catches
   /^Attendance action failed:/,            // attendance/current/page.tsx catches
   /^Failed to update event:/,
   /^Zoho webhook received but ZOHO_WEBHOOK_SECRET is not configured\./,

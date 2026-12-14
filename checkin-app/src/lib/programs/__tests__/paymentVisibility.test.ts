@@ -7,6 +7,10 @@ jest.mock("@/lib/prisma", () => ({
 }));
 
 const findFirst = prisma.person.findFirst as jest.Mock;
+const LEAD_LOOKUP = {
+    where: { id: 1, isHouseholdLead: true },
+    select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true },
+};
 
 describe("householdPaymentViewer", () => {
     beforeEach(() => findFirst.mockReset());
@@ -17,6 +21,7 @@ describe("householdPaymentViewer", () => {
     ])("gives %s lead their household", async (_label, age) => {
         findFirst.mockResolvedValue({ ...age, householdId: 7 });
         await expect(householdPaymentViewer(1)).resolves.toEqual({ householdId: 7 });
+        expect(findFirst.mock.calls).toStrictEqual([[LEAD_LOOKUP]]);
     });
 
     it.each([
@@ -30,5 +35,6 @@ describe("householdPaymentViewer", () => {
     it("gives a non-lead nothing", async () => {
         findFirst.mockResolvedValue(null);
         await expect(householdPaymentViewer(1)).resolves.toBeNull();
+        expect(findFirst.mock.calls).toStrictEqual([[LEAD_LOOKUP]]);
     });
 });

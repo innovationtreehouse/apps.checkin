@@ -4,9 +4,8 @@
 import, reads it with OCR when nobody typed the details, holds it for a person
 when something looks wrong, and hands each finalized receipt to the rest of the
 purchasing pipeline. It runs in the checkin process against its own database,
-`RECEIPT_DATABASE_URL`. Files are stored in that database today; the move to a
-private S3 bucket is partly built, and [File storage](#file-storage) says exactly
-how far it has got.
+`RECEIPT_DATABASE_URL`. Its files live in a private S3 bucket per environment,
+described in [File storage](#file-storage).
 
 This file describes the shape of the code.
 
@@ -32,7 +31,7 @@ so work waits for a retry and nothing pretends to have been delivered.
 | `ocr` | `fixtureOcr` under `CHECKIN_ENV=local`, else `createAnthropicOcr` | every reading fails with "OCR is not configured" |
 | `mailbox` | a Gmail reader, on the conditions under [Mail](#mail) | mail intake reports `unbound` and does nothing |
 | `replies` | checkin's outgoing mail | acknowledgements wait unsent |
-| `alerts` | checkin's alert address | logged only |
+| `alerts` | checkin's finance alert address | logged only |
 | `fileStore` | see [File storage](#file-storage) | every file read and write throws |
 
 ## Intake paths
@@ -53,6 +52,8 @@ such as its limit pre-check, does not reach import.
   already loaded, by the unique `(orgId, importSourceId)`. A receipt with a
   QuickBooks link skips the submitter step and the age check, and goes downstream
   marked `backfill`.
+  The operator scripts that prepare these batches from an old mailbox are in
+  `packages/receipt/scripts/`; `docs/ops/receipt-backfill.md` is their runbook.
 
 **File checks** (`src/lib/file-type.ts`). A file may be at most 10 MB (11 MB for
 the whole upload request), and a receipt at most 200 lines. The file's type is one
@@ -100,8 +101,9 @@ its reading.
 |---|---|---|
 | The upload's background read (`readInBackground`) | started as the upload answers, in the process that took it | that one receipt |
 | "Read it again" | moves `ocr_failed` back to `ocr_queued`, answers, then reads in the background the same way | that one receipt |
-| Finance assigning a held mail item, or releasing a deferred one (`src/services/mailQueueService.ts`) | reads the new receipt in the background the same way, then checks a mailed body for a copy | that one receipt |
-| The drain (`drainOcrQueue` in `src/services/ocrDrain.ts`) | after the daily mail run and after finance's catch-up, under the mail lease | 20 readings, one at a time, oldest `ocrQueuedAt` first, within 10 minutes |
+| Finance's "Read this one" | on a queued receipt, reads it in the background the same way, even with reading switched off | that one receipt |
+| Finance assigning a held mail item, or releasing a deferred one (`src/services/mailQueueService.ts`) | reads the new receipt in the background the same way | that one receipt |
+| The drain (`drainOcrQueue` in `src/services/ocrDrain.ts`) | after the daily mail run and after finance's catch-up, under the mail lease | 20 readings, one at a time, oldest `ocrQueuedAt` first, within 10 minutes; an uploader out of allowance is passed over |
 
 The background read is not awaited and holds no lease. A process that dies before
 it claims the receipt leaves it at `ocr_queued` for the next daily drain; one that
@@ -115,11 +117,26 @@ background read and the drain never read one receipt twice. The result is writte
 only while the receipt is still `auto_upload`.
 
 **Allowance.** The claim charges the uploader's daily reading allowance, for uploads
-and mail alike, and saving an upload charges nothing. A receipt over the allowance
-lands in `ocr_failed` with a note to type the details or read it again tomorrow. With
-automatic reading switched off, a new receipt lands in `ocr_failed` with the
-switched-off note as it is saved, and a claimed one the same way; "Read it again"
-answers 503 with that note.
+and mail alike, and saving an upload charges nothing. The allowance delays a reading
+but never changes its result. A receipt over it goes back to `ocr_queued`, unread and
+charged nothing, audited as `ocr_delayed`, with the note "Will be read automatically
+tomorrow". It keeps its `ocrQueuedAt`, so a later drain reads it first once the
+allowance has room. A drain that meets an uploader out of allowance puts back that one
+receipt and passes over the rest of theirs until it ends; they count against neither
+its cap nor anyone else's turn. Finance or the Board can reset the allowance, and the
+next drain, or finance's catch-up, then reads the receipt. While it waits the
+submitter may type details into it; the reading keeps every field and line they
+typed and fills in the rest.
+
+**Switched off.** With automatic reading switched off, a receipt stays at
+`ocr_queued` with the note "Automatic reading is paused; this will be read when it
+is turned back on", and the drain reads nothing. Once reading is back on, the next
+drain reads them as usual. Typed details survive that reading the same way.
+"Read it again" on a receipt in `ocr_failed` answers 503 while reading is off.
+Finance's "Read this one" on a queued receipt (`retryOcr` with finance access, on
+the same route) reads that one receipt now despite the switch, charged to its
+uploader's allowance, and audited as `ocr_read_one`; it starts no drain. Receipts
+that landed in `ocr_failed` while reading was off before this rule stay there.
 
 **The page.** While a receipt is `ocr_queued` or `auto_upload`, its page shows
 "Saved. Waiting to be read." or "Saved. Reading it now." and reloads it every 3
@@ -150,8 +167,10 @@ reading. A reading with lines but no retailer, date or total counts as good; the
 pipeline sends it to `submitter_review` to be filled in.
 
 From `ocr_failed` a person can type the details and resubmit, retry the reading,
-discard the receipt or reject it. A good reading replaces whatever was typed, so the
-page asks first, and `editsSinceReading` in `src/lib/submitterCorrections.ts` counts
+discard the receipt or reject it. At `ocr_queued` a person can type details too; saving them
+leaves the receipt queued for its reading. A good reading keeps every field and line a
+person typed (`handEdited`) and fills in the rest; the page asks before "Read it again",
+since unsaved changes are lost, and `editsSinceReading` in `src/lib/submitterCorrections.ts` counts
 only the field edits after the latest `ocr_complete` audit row as corrections. A receipt whose
 reading died mid-call stays in `auto_upload` until the daily sweep moves it to
 `ocr_failed`, once its reading started more than ten minutes ago. Nothing sweeps
@@ -182,8 +201,8 @@ Reading comes before the chain:
 
 ```
 ocr_queued ──OCR_STARTED──▶ auto_upload ──OCR_SUCCEEDED──▶ uploaded ─▶ (the chain above)
-    │                            └────────OCR_FAILED─────▶ ocr_failed   (a failed reading, reading switched off, allowance used up, file missing)
-    ├──OCR_FAILED──▶ ocr_failed      (reading switched off when the receipt is saved)
+    │                            ├────────OCR_FAILED─────▶ ocr_failed   (a failed reading, file missing)
+    │                            └────────OCR_DELAYED────▶ ocr_queued   (allowance used up)
     ├──DISCARD──▶ discarded
     └──REJECT───▶ rejected
 ocr_failed ──OCR_RETRY──▶ ocr_queued
@@ -196,8 +215,10 @@ pipeline that threw or never ran, and finance can restart it. `receipt_finalized
 
 ## Mail
 
-`readMailbox` in `src/services/mailIntake.ts` reads one Gmail mailbox with a
-read-only token. The app never labels, moves or deletes mail.
+A mail run (`startMailRun` in `src/services/mailIntake.ts`) reads one Gmail
+mailbox with a read-only token. The app never labels, moves or deletes mail. It reads only what
+changed since the last run, from Gmail's change history (`users.history.list`), and
+falls back to a 30-day listing when it has no place in that history.
 
 **Binding.** `receiptMailbox()` in `configure.ts` binds the reader only on
 `CHECKIN_ENV` `prod`, `dev` or `stg` with both `GMAIL_REFRESHER_FN` and
@@ -210,31 +231,114 @@ A mail run captures first and reads later. It runs as a step of the daily
 `reconcile-shopify` request, or as finance's catch-up, and in this order:
 
 1. Retry deferred items, oldest first (see the table below).
-2. **List** the last 30 days, with no stored cursor. The query is
-   `newer_than:30d -in:sent -in:drafts`, and Gmail's default search leaves out
-   Spam and Trash.
-3. **Capture** each listed message not yet captured and not finished, oldest first:
-   fetch it with Gmail's `format=raw`, the whole RFC 822 message with Gmail's own
-   `Authentication-Results` on top, write it to the file store, then insert its
-   `ReceiptMailMessage` row. A message the `ReceiptMailItem` ledger shows finished is
-   not fetched: it has a ledger row, none of them deferred, and no
-   `ReceiptMailAtRisk` row.
+2. **Retry the at-risk ledger.** Fetch each message in `ReceiptMailAtRisk`, oldest
+   first, under the capture budgets. A captured one leaves the ledger.
+3. **Read the history** after the mailbox's checkpoint, and capture each message it
+   brings in that the ledger doesn't hold. With no checkpoint, or an expired one, run
+   the windowed sweep instead. Both are described below.
 4. **Process** each captured message with no `processedAt` and still inside its
    retention, oldest received first, from its stored copy.
-5. Send the ageing alert, the acknowledgements owed and the held-ceiling alert.
+5. Send the ageing alert, the acknowledgements owed and the held-ceiling (pause) alert, then
+   record the backlog and raise the intake alerts.
+
+**Capture** fetches a message with Gmail's `format=raw`, the whole RFC 822 message
+with Gmail's own `Authentication-Results` on top, writes it to the file store, then
+inserts its `ReceiptMailMessage` row. A failed capture leaves the message in
+`ReceiptMailAtRisk`. The ledger already holds a message that is captured, waiting in
+`ReceiptMailAtRisk`, or shown finished by `ReceiptMailItem` from before capture
+existed (a ledger row, none of them deferred). Such a message is never fetched again.
+
+**The checkpoint.** `ReceiptMailCheckpoint` stores one Gmail history ID per org and
+mailbox address, so pointing an environment at another mailbox starts afresh.
+Gmail sends history IDs as decimal strings of unsigned 64-bit numbers, and the code
+compares them as `BigInt`. The checkpoint is written only under the mail lease, and
+every write is a compare-and-set on the ID the run last read or wrote. A run whose
+write is refused stops reading.
+
+**Reading the history.** `users.history.list` from the checkpoint returns the
+records after it, oldest first, in pages of up to 500. The reader keeps the messages a
+record added, or took `SPAM` or `TRASH` off, and drops any carrying `SENT`, `DRAFT`,
+`SPAM` or `TRASH`. That matches the sweep's query; mail a filter archives on arrival
+still counts, and mail moved out of Spam or Trash counts as arriving. For each record:
+
+- the checkpoint moves past it only once each of its messages has a committed ledger
+  row: captured, already held, or at risk after a failed capture;
+- a run out of time, or past the 100 MB raw budget, stops before the next record with
+  a message to fetch, and keeps its place; the next run resumes there, and the ledger
+  skips anything taken from a record read twice;
+- only a run that reads every page moves the checkpoint to the mailbox's current
+  history ID, from the last page.
+
+A failed history read leaves the checkpoint where it was and fails the run. Listing
+pages fetches no mail, so it runs inside the end-of-run time: a run whose capture budget
+is already spent still reads the history and counts its backlog.
+
+**The windowed sweep.** A first run (no checkpoint for this mailbox) and a run whose
+checkpoint Gmail no longer keeps (404, or 400 naming the start ID) both sweep:
+
+1. Read the mailbox's current history ID (`users.getProfile`) as `H`, before listing,
+   so mail arriving during the sweep is read from the history next run.
+2. List `newer_than:30d -in:sent -in:drafts`, and capture each message the ledger
+   doesn't hold, oldest first. Messages not reached go to `ReceiptMailAtRisk`, dated
+   by the oldest of them.
+3. Set the checkpoint to `H`.
+
+A first run logs that the checkpoint was started from a 30-day sweep and raises
+nothing. An expired history raises `history_expired`. A failed listing leaves the
+checkpoint as it was and fails the run, and the next run sweeps again. Gmail keeps
+history for about a week, so a cron outage up to then resumes from the history, and
+one up to 30 days loses no mail through the sweep.
+
+**Retries.** History reports each message once, so a message is retried from the
+ledger, never by reading the history again:
+
+| Waiting in | Why | Retried by |
+|---|---|---|
+| `ReceiptMailAtRisk` | Capture failed, or the sweep didn't reach it | Step 2 |
+| `ReceiptMailMessage` with no `processedAt` | Processing failed or was put off by a cap | Step 4 |
+| `ReceiptMailItem` with status `deferred` | Sender over their daily limit | Step 1 |
+
+An at-risk row is retried until it has been alerted and either Gmail answers 404 for
+the message or it is older than the 30-day window; the row is then deleted. Before the
+alert a row's date may be only the oldest unread message's, so it is not trusted to
+give up. The alert re-dates each row from its message; a row it can't re-date is
+stamped with an unknown age and retried until 30 days after it was stored. A message
+Gmail no longer has when a run first fetches it was deleted, so it never enters the
+retry ledger.
+
+**Backlog.** At the end of a run the backlog is the history left unread after the
+checkpoint plus the at-risk rows still being retried. A run that stopped early reads
+the rest of the history without fetching, inside its end-of-run time, and counts the
+messages the ledger doesn't hold; if that time runs out, the count is a lower bound
+(`backlogExact` false). A run that drained the history counts no history. The
+checkpoint row keeps the backlog and the last known figure before it
+(`priorBacklog`); a run that couldn't read the history writes null and leaves the
+figure before it in place, so the streak resumes from the next real reading. The run summary's `unread` includes the backlog, so "more waiting" and
+finance's catch-up button follow it.
 
 Processing reads no receipt. `parseRawMail` in `src/lib/rawMail.ts` parses the raw
 copy with postal-mime into the `MailMessage` shape the sender check and part
 selection read, and a submitter's file becomes a receipt at `ocr_queued`. The drain
-reads it after the run, and then discards a mailed body whose reading repeats a
-receipt from its own message. A message processed without error gets `processedAt`.
+reads it after the run. A message is one unit, so capacity and timing delay its
+outcome but never change it. Its body waits at `uploaded`, with no checks run, until
+every other file of the message has data: an OCR reading, or details a person typed
+in. A file held or deferred, or one whose reading failed for any reason, keeps it
+waiting until someone reads it again or types its details; a file discarded,
+refused or rejected stops counting. The body is then decided once: discarded when its
+reading repeats another receipt's total and date, otherwise its checks run. A body
+that is its message's only file is decided at once. The rule is `messageFiles` in
+`src/lib/mailLedger.ts`; `settleMessage` in `src/services/receiptService.ts` applies
+it after every reading, typed-in resubmission, discard or rejection of a mailed
+receipt, and after finance or the retention sweep discards a held mail item. Bodies
+are settled before an attachment's own checks, and the duplicate check does not meet
+a body still waiting from the other files of its message, so an attachment is never
+flagged against its own body before that body is decided. A waiting body is not
+stuck: the stuck-upload sweep passes it by. A message processed without error gets `processedAt`.
 One whose files were put off by a cap keeps it unset, and a failed one keeps its
 kind and a short reason in `processError`; the next run processes either again,
 from the stored copy. The ledger's unique `(gmailMessageId, attachmentHash)` makes
-that free: it creates only what is missing. A message listed and not captured stays
-in `ReceiptMailAtRisk`, so mail a run did not reach is fetched again, and runs can
-stop for up to 30 days without losing mail. Once captured, a message no longer
-depends on Gmail's 30-day window.
+that free: it creates only what is missing. Once captured, a message no longer
+depends on Gmail.
 
 **Replay.** `processCapturedMessage(id)` runs step 4 for one captured message from
 its stored copy. It is the same code the run uses, so a replay creates only what is
@@ -243,6 +347,10 @@ runs, and has 30 seconds in all. Its receipts are not read in the
 background: they wait at `ocr_queued` for the next daily drain. Replay is finance's
 work:
 
+- `GET /api/receipts/mail-messages` lists the captured emails not yet processed, to
+  finance only, as `ReceiptMailMessageView`: id, received and captured times, whether
+  the stored copy has expired and when it expires (`expiresAt`), and the last
+  processing error. Never the key or any email content.
 - `POST /api/receipts/mail-messages/[id]/replay` admits finance only, and no
   sysadmin. The answer is the outcome alone, never the email, its key or its headers.
 - Retry on a stuck "mail message" item on the Problems list is the Board's only, and
@@ -271,8 +379,23 @@ shows a DMARC pass for that domain and a DKIM pass signed by exactly that domain
 |---|---|
 | Resolved sender, within limits | a receipt, at `ocr_queued`, with its ledger row in the same insert |
 | Resolved sender, over their daily limit | `deferred`: stored, retried first on later runs, and finance may release it early |
+| Resolved sender with their waiting cap reached | `refused` for good, reason `sender_cap`; the sender's notice says how many of their receipts wait |
 | Anyone else | `held`, with a reason, until finance assigns or discards it |
 | Anyone else, file refused | `held` with no file, naming the file and why, until finance discards it |
+
+**Replies.** No email about a mailed message goes out until the message is settled:
+none of its files is held or deferred, and its stored copy is processed. Then a sender
+whose DMARC passed, on mail a person wrote, gets one email naming the receipts and, for
+a resolved sender, every refused file; a refusal never goes alone. A message whose stored
+copy expires before a pass reads all its files is settled too, and the sender's email
+then adds one fixed line saying some attachments weren't processed and finance has been
+notified (the Problems list keeps the message), with no call to resend. A message never
+processed at all gets no reply: its sender was never read. Each other person
+credited with a receipt from the message gets one email listing theirs, whatever the
+sender's check said; a sender who is credited gets only the sender's email. A refusal
+can wait while finance decides a held file, at most until the 90-day auto-discard.
+Each copy has one fixed outbox key, and each credited person's copy is stamped on its
+own, so a failed hand-over is retried alone and a repeat writes nothing.
 
 **Per-run budgets.** The volume is about 500 receipts a year, so one lease and one
 daily run cover mail.
@@ -282,26 +405,63 @@ daily run cover mail.
 | New receipts | 10 | 50 |
 | Capture and processing time | 30 s, inside the scheduler's 60-second wait for the whole request | 10 minutes, after its request has answered |
 | Raw mail captured | 100 MB | 100 MB |
-| End-of-run calls (dating unread mail, alerts, acknowledgements) | 15 s after the capture budget | the same |
+| A capture in flight when the budget ends | 10 s more to finish | the same |
+| End-of-run calls (dating unread mail, alerts, acknowledgements, counting the backlog) | 15 s after the capture budget | the same |
 | Files charged to held mail | 50 files or 50 MB | the same |
-| Held and deferred items stored in total, across runs | 500; past it nothing more is stored and finance is alerted | the same |
+| Held and deferred items stored in total, across runs | 500; past it intake pauses storing (see below) | the same |
+
+**Per-sender cap.** A resolved sender may have `mailWaitingPerSender` (50, in
+`ReceiptLimits`) of their own items waiting: their deferred files, and their mailed
+receipts still being read or waiting on them (`ocr_queued`, `auto_upload`, `uploaded`,
+`ocr_failed`, `validation_failed`, `submitter_review`). Held items and receipts in
+finance review never count, so finance's pace never refuses anyone, and neither do
+other senders' items. At the cap, the sender's next file is refused with reason
+`sender_cap`. The first such refusal of an episode alerts finance with the sender's
+address and count (`finance.receiptMailSenderCap`); an episode ends when a file from
+that sender is taken again. With a median of no mailed receipts a day, reaching the cap
+is the abuse signal. There is no sender block: finance can only follow up with the
+person. Receipts count per person, but deferred files and alert episodes count per
+address, so a person with a finance-approved mail alias has a separate deferred count
+and a separate alert for each address.
+
+**Held-ceiling pause.** At 500 held and deferred items, a file that would be stored
+(held, or deferred over a daily limit) is not stored and its message stays unprocessed,
+to be read again on a later run. Nothing is refused, and no sender is told anything.
+Receipts from senders within their limits are still made. Each run that puts a file off
+this way alerts finance and the sysadmins (`finance.receiptMailCeiling`). Capture
+continues during a pause, so paused mail is safe from the 30-day reading window; what
+bounds a pause is the raw copy's retention (90 days in prod, 30 in dev and staging),
+after which an unprocessed message expires. Once the count is under the ceiling, the
+next run reads the waiting messages from their copies, and the ledger skips any file
+already taken, so the result is the one a run without the pause would have made.
 
 **Lease.** One mail lease per org covers a run from the start of capture to the end
 of its drain, so the cron and a catch-up never overlap. Its length is the capture
 budget, the drain's 10 minutes and 10 minutes of slack: 20½ minutes for the daily
 run and 30 for a catch-up, and a crashed run blocks the next until it expires. Each
-outside call races a deadline taken from it: capture's calls end with the capture
+outside call races a deadline taken from it: processing's calls end with the capture
 budget, and the drain's 10 minutes after the drain starts, both at least 3 minutes
-before the lease ends. The daily request answers once capture and processing are
+before the lease ends. A capture started inside the budget has 10 more seconds to
+finish, so a budget that runs out mid-capture is a clean stop; a fetch or store still
+unanswered after that counts as hung and fails the run. The daily request answers once capture and processing are
 done, with their counts. The drain runs on after the answer and leaves its counts in
 the lease's last-run summary, which the mail page shows, `crashed` for a drain that
 crashed. With no mailbox bound, the daily step still runs the drain under the lease.
 
-Mail a run leaves uncaptured is stored in `ReceiptMailAtRisk`, and finance gets one
-alert once such a message would leave the window before the next run. A failed
-listing sends no alert of its own: it counts as a failure in the cron result, so
-the Problems list shows the job's latest run as failed and the daily problems email
-lists it.
+**Alerts.** Finance gets one ageing alert once an at-risk message is more than 20
+days old, 10 days before it leaves the 30-day window, or its age is unknown. Three conditions show on
+the System Status Problems list and in the daily problems email:
+
+| Alert | Trigger | Clears |
+|---|---|---|
+| Failed run | The mail step returns `listing_failed`: the history or the sweep's listing couldn't be read, or an outside call passed its deadline. The cron result counts it as a failure | When a later daily run succeeds |
+| History expired | A run swept because the checkpoint had expired; the line dates the expired checkpoint | When a person dismisses it |
+| Backlog growing | Two runs in a row each ended with a higher backlog than the run before: 50 → 80 → 120 raises it on the run ending at 120; 0 → 300 → 203 never does | When a person dismisses it, even once the backlog is back to 0 |
+
+The two intake alerts are rows of `ReceiptMailIntakeAlert`, at most one undismissed
+row per kind (a partial unique index). Raising a kind again refreshes its
+`lastSeenAt` and counts; after a dismissal, the next trigger adds a new row.
+`stuckItems()` lists them as dismiss-only items.
 
 ## Daily steps
 
@@ -314,9 +474,17 @@ each in its own `try/catch` and each returning counts only. None retries a faile
 | `sweepInterruptedOcr` | `auto_upload` older than ten minutes to `ocr_failed` | 50 |
 | `sweepStuckUploaded` | `uploaded` idle for over an hour to `flow_error` | 50 |
 | `takeInMailbox` | captures and processes the mailbox, and answers once that is done; the reading drain (`drainOcrQueue`) then reads `ocr_queued` receipts under the mail lease after the request answers, with or without a mailbox bound | see [Mail](#mail) and [OCR](#ocr) |
-| `sweepOutcomeNotices` | sends the outcome emails still owed to a receipt's uploader and the person reimbursed; a notice is given up after three failed sends | 50 |
-| `discardUnclaimedHeldMail` | a `held` mail item 90 days after it was held to `discarded`, audited as a finance discard is, with no actor; deletes its object | 50 |
+| `sweepOutcomeNotices` | hands the outcome emails still owed to a receipt's uploader and the person reimbursed to checkin's email outbox, oldest first. A failed send is the outbox's stuck item; the sweep never resends one. A hand-over that fails leaves the notice stuck on the Problems list (`outcome email`, with Retry) and counts toward the run's failures; the sweep never hands a stuck notice over again | 50 |
+| `discardUnclaimedHeldMail` | a `held` mail item 90 days after it was held to `discarded`, audited as a finance discard is, with no actor; deletes its object. The original email stays in the org mailbox | 50 |
 | `sweepExpiredFiles` | deletes a receipt's object once its retention has ended and clears `file_key`; clears a discarded mail item's `file_key` 30 days after the discard, once its restore window has closed. Each is audited | 50 of each |
+
+Finance is warned 10 days ahead (`MAIL_WARNING_MS`, beside
+`HELD_MAIL_DISCARD_AFTER_MS` in `src/lib/mailWarnings.ts`). The incoming receipt queue's nav
+tab carries a red pill counting the held items due for discard within the window
+(`countHeldMailDueForDiscard`, the `heldMailDiscardSoon` nav count, FINANCE only). The queue
+page lists them at the top, soonest first, with each one's sender, arrival and discard date,
+and each held item's card shows its discard date. No email is sent. The discard itself does
+not wait for the warning: an item held 90 days is discarded whether or not anyone saw it.
 
 ## Stuck receipts
 
@@ -330,6 +498,13 @@ Problems list with no error text, timed by `firstFailedAt`, or failing that by t
 runs the step once ("flow" or "push to mapping"), and nothing retries by itself. It answers 404
 for a receipt not stuck in that step and 409 when the receipt is still stuck afterwards. Finance sees
 `lastError` on the receipt's own page.
+
+`stuckItems()` also lists each outcome email whose hand-over to the email outbox failed, as
+step "outcome email", timed by the notice's `firstFailedAt` and linking to the receipt's page.
+The failure's text is kept in `failureReason`. `retryStuckItem` runs step "outcome email" by
+handing the notice's copies over once; their fixed outbox keys make a repeat safe. It answers
+404 for a notice not stuck, 503 when outcome emails are not set up, and 409 when the hand-over
+fails again, leaving the notice stuck.
 
 `stuckItems()` also lists each captured email still unprocessed more than 25 hours after
 capture (`WAITING_NOTICE_MS`), so the next daily run failed it too, as step "mail message",
@@ -353,7 +528,8 @@ A failed reading leaves nothing stuck: the receipt waits in `ocr_failed` for its
 "Receipt reading failed N times in the last day". A receipt waiting at `ocr_queued` is not
 stuck either, and once any has waited more than 25 hours, so a daily drain has passed it by,
 the Problems list carries one line, "N receipts waiting to be read, the oldest for D days".
-A drain that crashed shows the same way the next day. Both lines reach the daily problems
+A drain that crashed shows the same way the next day. While automatic reading is switched
+off, receipts wait by design and that line is left out. Both lines reach the daily problems
 email.
 
 ## Crossings
@@ -390,7 +566,18 @@ is not yet paid, and a failed read shows as "status unavailable".
 
 Every receipt and held mail item keeps its file in the store, under the row's
 `file_key`. The `file_blob` column still exists, unread and unwritten, until its
-drop. The buckets are set up outside this repo.
+drop.
+
+**The buckets**, set up outside this repo. Each environment has its own private
+bucket, and only that environment's app task role reads or writes it; no access key
+is stored anywhere. Public access is blocked, objects are encrypted with an
+AWS-managed key, and a file can be read only from inside the organization's AWS
+network, through its S3 endpoint. Versioning is on and the task role cannot delete a
+version, so an app delete only hides an object: prod keeps a deleted object for 30
+days, the window in which an admin can restore a mistaken discard, and dev and
+staging for 1 day. Dev and staging expire every object 30 days after it is written.
+A deployed instance outside AWS, such as the self-hosted compose stack, has no
+bucket and refuses receipt files.
 
 **Built.**
 
@@ -403,15 +590,17 @@ drop. The buckets are set up outside this repo.
   `receipts.file_blob` is nullable.
 - Every new file goes to the store. The object goes first and the row second, and
   a failed insert deletes the object. Keys are `receipts/<receiptId>` and
-  `mail-items/<uuid>`, and say nothing about the file.
+  `mail-items/<uuid>`, and say nothing about the file. A crash between the put and that
+  delete leaves an object no row names; it is never served, and nothing sweeps it.
 - `readStoredFile` reads by `file_key` only. A row with no key logs and reads as
   missing: the file route answers 404 and OCR lands in `ocr_failed`.
 - Assigning or discarding a stored mail item deletes its object after the commit.
   A discarded item keeps its `fileKey`, to name the object for an admin restore; an
   assigned one clears it.
 - Retention (`src/services/retention.ts`): an approved receipt's file is kept until
-  7 years after its fiscal year's Form 990 deadline (November 15; the fiscal year
-  ends June 30), dated by the receipt's date, else its approval; a rejected or
+  7 years after its fiscal year's Form 990 deadline (the 15th day of the 5th month
+  after the year ends; the year ends in the month the `FISCAL_YEAR_END_MONTH` env
+  value names, June when unset, so November 15), dated by the receipt's date, else its approval; a rejected or
   discarded receipt's for 1 year after that decision; an undecided receipt's for
   good. The receipt row stays, and its file route answers 404.
 - Daily byte limits sum `file_size`. The config-health page reports a deployed
@@ -430,6 +619,13 @@ stays after the copy expires, so a message is never captured twice.
   the rule that expires the whole bucket at 30 days in dev and staging. Both are set
   up outside this repo. The app holds the matching number, `rawMailRetentionDays`,
   bound in `configure.ts` from `CHECKIN_ENV`.
+- **Warning before expiry.** A message still unprocessed for any reason (deferred, put
+  off by a cap, or paused) whose copy expires within 10 days (`MAIL_WARNING_MS`) is
+  counted for FINANCE by `countUnprocessedMailExpiringSoon`, leaving out one dismissed
+  from the Problems list, and shown in the incoming receipt queue's red nav pill as "N
+  mailed messages will expire unprocessed in the next 10 days". Expiry is unchanged. The
+  queue page lists each unprocessed message's copy expiry, oldest capture first, marks an
+  expired message and says the original is still in the org mailbox.
 - **No delete.** The app never deletes raw mail, and the grant set up for it outside
   this repo gives put and get on `mail-raw/*`, never delete. A copy whose row failed to insert, or that lost a race
   to capture the same message, expires with the rest.
@@ -449,7 +645,9 @@ stays after the copy expires, so a message is never captured twice.
 
 **Serving a file.** `GET /api/receipts/[id]/file` and
 `GET /api/receipts/mail-items/[id]/file` are the only way a file's bytes leave, and
-no presigned URL is issued. Both are `defineFileRoute` entries served by
+no presigned URL is issued: a presigned URL would bypass `fileHandler`'s headers,
+the audit row per view and the per-row check at request time, and would need the
+bucket reachable from outside the network. Both are `defineFileRoute` entries served by
 `fileHandler`, and both registry entries still name `fileBlob` as the served field,
 whichever store the bytes came from: the route loads them and passes them in under
 that name.

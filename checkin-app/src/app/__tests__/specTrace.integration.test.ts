@@ -16,6 +16,7 @@ import { POST as scanPOST } from '@/app/api/scan/route';
 import prisma from '@/lib/prisma';
 import { startSpecTrace } from '@/lib/specTrace';
 import type { Person } from '@/generated/prisma/client';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/verify-kiosk', () => ({
     getKioskPublicKeys: jest.fn(() => ['test-key']),
@@ -61,7 +62,7 @@ describe('spec trace scenarios (real DB)', () => {
 
     beforeAll(async () => {
         mkdirSync(traceDir, { recursive: true });
-        const mk = (name: string, isKeyholder: boolean) => prisma.person.create({
+        const mk = (name: string, isKeyholder: boolean) => fixtureClient.person.create({
             data: { name, email: `${name.toLowerCase()}-${TAG}@example.com`, isKeyholder, household: { create: { name: 'Test HH' } } },
         });
         k1 = await mk('KeyOne', true);

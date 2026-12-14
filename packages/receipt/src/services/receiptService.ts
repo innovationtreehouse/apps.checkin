@@ -22,6 +22,7 @@ import { checkReceiptFile } from "../lib/file-type";
 import { insertReceipt, toLineRows, type NewLine } from "../lib/insert";
 import { liveIds } from "../lib/livePeople";
 import { lineTotalAfterEdit } from "../lib/lineMath";
+import { messageFiles } from "../lib/mailLedger";
 import { deleteStoredFiles, readStoredFile, RETENTION_FILE_DELETED } from "../lib/fileStorage";
 import { listFilterWhere, type ReceiptListFilter } from "../lib/listFilter";
 import { oweOutcomeNotice, sendOutcomeNotices } from "./outcomeNotices";
@@ -42,8 +43,8 @@ import {
 } from "../lib/schemas";
 import { audit, ReceiptStateConflictError, receiptRepo, stuckSince, stuckUndelivered, type Actor, type ReceiptRow, type ReceiptUpdate } from "../repositories/receipt";
 import { getOrgId, limits, ports, requireActor } from "../runtime";
-import { OCR_OFF_NOTE } from "../lib/ocrOff";
-import { DAILY_LIMIT_REACHED } from "../lib/ocrAllowance";
+import { OCR_OFF_NOTE, OCR_PAUSED_NOTE } from "../lib/ocrOff";
+import { DAILY_LIMIT_REACHED, OCR_DELAYED } from "../lib/ocrAllowance";
 import { DAY_MS } from "../lib/limits";
 import { byDeadline } from "../lib/deadline";
 import { assertExpectedState, assertLegalTransition, NEUTRAL_CONTEXT, WorkflowTransitionError } from "../workflows/receipt.invariants";
@@ -59,7 +60,7 @@ export type Access = "submitter" | "finance";
 /** Receipts waiting on one FINANCE viewer: all of them, and per FINANCE_ACTION_STATES state. */
 export type FinanceCounts = { total: number; byState: Record<string, number> };
 
-const EDITABLE: ReadonlySet<string> = new Set(["ocr_failed", "validation_failed", "submitter_review"]);
+const EDITABLE: ReadonlySet<string> = new Set(["ocr_queued", "ocr_failed", "validation_failed", "submitter_review"]);
 const IN_SUBMITTER_REVIEW: ReadonlySet<string> = new Set(["submitter_review"]);
 const NEEDS_ATTENTION = ["duplicate_flagged", "validation_failed", "submitter_review", "ocr_failed", "flow_error"];
 
@@ -152,7 +153,7 @@ async function loadForChange(id: string, access: Access, actor: ReceiptPrincipal
   return row;
 }
 
-const EDIT_STATE_MESSAGE = "Receipt can only be edited in ocr_failed, validation_failed or submitter_review state";
+const EDIT_STATE_MESSAGE = "Receipt can only be edited in ocr_queued, ocr_failed, validation_failed or submitter_review state";
 
 /**
  * Re-check the state under a row lock inside an edit's transaction, so the edit commits before any
@@ -323,6 +324,28 @@ function ocrDetail(data: OcrData) {
   };
 }
 
+type ReadDetail = ReturnType<typeof ocrDetail>;
+
+/** The details and lines a person typed or corrected, from the receipt's audited edits. */
+async function handEdited(tx: Prisma.TransactionClient, id: string): Promise<{ fields: ReadonlySet<string>; lines: boolean }> {
+  const edits = await tx.receiptAuditLog.findMany({
+    where: { receiptId: id, action: { in: ["field_edit", "line_added", "line_deleted"] } },
+    select: { action: true, fieldChanged: true, lineItemId: true },
+  });
+  return {
+    fields: new Set(edits.flatMap((e) => (e.action === "field_edit" && e.lineItemId === null && e.fieldChanged ? [e.fieldChanged] : []))),
+    lines: edits.some((e) => e.lineItemId !== null || e.action !== "field_edit"),
+  };
+}
+
+/** A reading's details without the fields a person set, which stay as they typed them. */
+function unedited(detail: ReadDetail, edited: ReadonlySet<string>): Partial<ReadDetail> {
+  const fill: Partial<ReadDetail> = { ...detail };
+  const isDetail = (field: string): field is keyof ReadDetail => field in fill;
+  for (const field of edited) if (isDetail(field)) delete fill[field];
+  return fill;
+}
+
 type LineInput = { description: string; partNumber?: string | null; manufacturer?: string | null; quantity?: number; unitPrice?: number; totalPrice?: number; isDelayed?: boolean };
 /** A line as read or typed; a printed or typed total is stored as given, otherwise quantity × unit price rounded. */
 const toLine = (li: LineInput): NewLine => ({
@@ -407,9 +430,9 @@ export function ocrFailureNote({ kind, error }: OcrFailure): string {
 }
 
 /**
- * Read the file from `auto_upload` and land in `uploaded` (then the pipeline) or `ocr_failed`. A reader
- * call still out at `deadline` (epoch ms) throws DeadlineError and leaves the receipt in `auto_upload`;
- * a store read still out then is a store failure.
+ * Read the file from `auto_upload` and land in `uploaded` or `ocr_failed`. A reader call still out at
+ * `deadline` (epoch ms) throws DeadlineError and leaves the receipt in `auto_upload`; a store read
+ * still out then is a store failure.
  */
 async function applyOcr(id: string, actor: Actor, deadline = Infinity): Promise<void> {
   const file = await db.receipt.findUniqueOrThrow({ where: { id }, select: { fileKey: true, mimeType: true, rotation: true } });
@@ -433,21 +456,24 @@ async function applyOcr(id: string, actor: Actor, deadline = Infinity): Promise<
   if (result.success) {
     assertExpectedState("auto_upload", { type: "OCR_SUCCEEDED" }, NEUTRAL_CONTEXT, "uploaded");
     const landed = await db.$transaction(async (tx) => {
+      const edited = await handEdited(tx, id);
       const moved = await tx.receiptDetail.updateMany({
         where: { id, state: "auto_upload" },
-        data: { ...ocrDetail(result.data), state: "uploaded", validationNotes: null },
+        data: { ...unedited(ocrDetail(result.data), edited.fields), state: "uploaded", validationNotes: null },
       });
       if (moved.count === 0) {
         await audit(tx, id, actor, { action: "ocr_result_refused", valueAfter: "receipt left OCR while it was being read" });
         return false;
       }
-      await tx.receiptLineItem.deleteMany({ where: { receiptId: id } });
-      await tx.receipt.update({ where: { id }, data: { lineItems: { create: toLineRows(result.data.lineItems.map(toLine)) } } });
-      await audit(tx, id, actor, { action: READING_APPLIED });
+      if (!edited.lines) {
+        await tx.receiptLineItem.deleteMany({ where: { receiptId: id } });
+        await tx.receipt.update({ where: { id }, data: { lineItems: { create: toLineRows(result.data.lineItems.map(toLine)) } } });
+      }
+      const kept = [...edited.fields, ...(edited.lines ? ["lineItems"] : [])];
+      await audit(tx, id, actor, { action: READING_APPLIED, valueAfter: kept.length > 0 ? `kept as typed: ${kept.join(", ")}` : null });
       return true;
     });
     if (!landed) throw new ServiceError(409, "Receipt left OCR while it was being read");
-    await runFlowLogged(id, actor);
   } else {
     await failOcr(id, actor, { notes: ocrFailureNote(result), action: `ocr_failed:${result.kind}`, reason: result.error });
   }
@@ -458,20 +484,19 @@ async function ocrIsOn(): Promise<boolean> {
   return (await getOrgSettings(await getOrgId())).ocrEnabled;
 }
 
-const ALLOWANCE_USED_NOTE = `Today's automatic reading allowance is used up. Type the details, or press "Read it again" tomorrow.`;
-const SWITCHED_OFF = { notes: OCR_OFF_NOTE, action: "ocr_failed", reason: "automatic reading turned off" };
+const ALLOWANCE_USED_NOTE = "Today's automatic reading allowance is used up. Will be read automatically tomorrow; you can type the details in the meantime.";
 
-/** Lands the receipt in `ocr_failed` from `from`; a reading's failure is audited as `ocr_failed:<kind>`. */
-async function failOcr(
-  id: string,
-  actor: Actor,
-  { notes, action, reason }: { notes: string; action: string; reason: string },
-  from: "auto_upload" | "ocr_queued" = "auto_upload",
-): Promise<void> {
-  assertExpectedState(from, { type: "OCR_FAILED" }, NEUTRAL_CONTEXT, "ocr_failed");
+/** Notes on a queued receipt that it waits while automatic reading is turned off. */
+async function pauseOcr(id: string): Promise<void> {
+  await db.receiptDetail.updateMany({ where: { id, state: "ocr_queued" }, data: { validationNotes: OCR_PAUSED_NOTE } });
+}
+
+/** Lands the receipt in `ocr_failed` from `auto_upload`; a reading's failure is audited as `ocr_failed:<kind>`. */
+async function failOcr(id: string, actor: Actor, { notes, action, reason }: { notes: string; action: string; reason: string }): Promise<void> {
+  assertExpectedState("auto_upload", { type: "OCR_FAILED" }, NEUTRAL_CONTEXT, "ocr_failed");
   await db.$transaction(async (tx) => {
     const moved = await tx.receiptDetail.updateMany({
-      where: { id, state: from },
+      where: { id, state: "auto_upload" },
       data: { state: "ocr_failed", validationNotes: notes },
     });
     if (moved.count === 0) return;
@@ -480,41 +505,114 @@ async function failOcr(
 }
 
 /**
- * Reads one queued receipt. The claim, a compare-and-set from `ocr_queued` to `auto_upload`, is the
- * lock: false when another reader took it first. Reading then charges `reader`'s daily allowance; over
- * it, or with reading switched off, the receipt lands in `ocr_failed` with its note. A call still out
- * at `deadline` (epoch ms) throws and leaves the receipt in `auto_upload`, for the interrupted-OCR sweep.
+ * Puts a claimed receipt back in `ocr_queued` with the allowance note, keeping its `ocrQueuedAt`, so a
+ * later drain reads it first once the allowance has room.
  */
-export async function readQueued(id: string, reader: Actor, deadline = Infinity): Promise<boolean> {
+async function delayOcr(id: string, actor: Actor): Promise<void> {
+  assertExpectedState("auto_upload", { type: "OCR_DELAYED" }, NEUTRAL_CONTEXT, "ocr_queued");
+  await db.$transaction(async (tx) => {
+    const moved = await tx.receiptDetail.updateMany({
+      where: { id, state: "auto_upload" },
+      data: { state: "ocr_queued", ocrStartedAt: null, validationNotes: ALLOWANCE_USED_NOTE },
+    });
+    if (moved.count === 0) return;
+    await audit(tx, id, actor, { action: OCR_DELAYED, valueAfter: DAILY_LIMIT_REACHED });
+  });
+}
+
+/**
+ * What became of one `readQueued` call: another reader took it, it was read, it waits for the
+ * allowance, or it waits for reading to be turned back on.
+ */
+export type ReadOutcome = "taken" | "read" | "delayed" | "paused";
+
+/**
+ * Reads one queued receipt. With reading switched off it stays queued with the paused note, unless
+ * `despiteSwitch`. The claim, a compare-and-set from `ocr_queued` to `auto_upload`, is the lock:
+ * "taken" when another reader took it first. Reading then charges `reader`'s daily allowance; over
+ * it, the receipt goes back to `ocr_queued` with its note, unread and charged nothing. A call still
+ * out at `deadline` (epoch ms) throws and leaves the receipt in `auto_upload`, for the interrupted-OCR sweep.
+ * A receipt read, or whose reading failed, then goes on as `afterReading` decides.
+ */
+export async function readQueued(id: string, reader: Actor, deadline = Infinity, { despiteSwitch = false } = {}): Promise<ReadOutcome> {
+  if (!despiteSwitch && !(await ocrIsOn())) {
+    await pauseOcr(id);
+    return "paused";
+  }
   assertExpectedState("ocr_queued", { type: "OCR_STARTED" }, NEUTRAL_CONTEXT, "auto_upload");
   const claimed = await db.receiptDetail.updateMany({ where: { id, state: "ocr_queued" }, data: { state: "auto_upload", ocrStartedAt: new Date() } });
-  if (claimed.count === 0) return false;
-  if (!(await ocrIsOn())) {
-    await failOcr(id, reader, SWITCHED_OFF);
-    return true;
-  }
+  if (claimed.count === 0) return "taken";
   try {
     await reserveOcrCall(reader);
   } catch (err) {
     if (!(isServiceError(err) && err.status === 429)) throw err;
-    await failOcr(id, reader, { notes: ALLOWANCE_USED_NOTE, action: "ocr_failed", reason: DAILY_LIMIT_REACHED });
-    return true;
+    await delayOcr(id, reader);
+    return "delayed";
   }
   await applyOcr(id, reader, deadline);
-  return true;
+  await afterReading(id, reader);
+  return "read";
 }
 
 /**
- * Starts reading a queued receipt without waiting for it; `then` runs once this reader has read it.
- * The returned promise never rejects; callers leave it running.
+ * Decides each body of a mailed message still waiting at `uploaded`, once every other file of the
+ * message has data (`messageFiles`): discarded when it repeats another receipt's total and date,
+ * otherwise its flow runs. Answers the message's body ids.
  */
-export function readInBackground(id: string, reader: Actor, then?: () => Promise<unknown>): Promise<void> {
+export async function settleMessage(orgId: string, gmailMessageId: string, actor: Actor | null): Promise<Set<string>> {
+  const { receipts, ready } = await messageFiles(orgId, gmailMessageId);
+  const others = receipts.filter((r) => !r.body).map((r) => r.id);
+  for (const body of ready ? receipts : []) {
+    if (!body.body || body.state !== "uploaded") continue;
+    const discarded = await discardBodyCopy(body.id, others).catch((err: unknown) => {
+      // The body stays its own receipt; finance discards it the ordinary way.
+      console.error("[receipt] body copy check failed for one receipt:", err);
+      return false;
+    });
+    if (!discarded) await runFlowLogged(body.id, actor);
+  }
+  return new Set(receipts.flatMap((r) => (r.body ? [r.id] : [])));
+}
+
+/** The mail message a receipt came from, or null for one that did not come by mail. */
+const mailMessageOf = (receiptId: string) => db.receiptMailItem.findFirst({ where: { receiptId }, select: { orgId: true, gmailMessageId: true } });
+
+/**
+ * Runs a receipt's flow once it has data, or once its reading failed. A mailed receipt first
+ * settles its message (`settleMessage`), so an attachment's duplicate check never meets a body that
+ * copies it; a body's own flow runs only from there.
+ */
+async function afterReading(id: string, actor: Actor | null): Promise<void> {
+  const message = await mailMessageOf(id);
+  const bodies = message ? await settleMessage(message.orgId, message.gmailMessageId, actor) : new Set<string>();
+  if (!bodies.has(id)) await runFlowLogged(id, actor);
+}
+
+/**
+ * Settles the message of a receipt that may just have stopped counting, discarded or rejected. Its
+ * change is already committed, so a failure here is logged; a body left at `uploaded` meets the stuck sweep.
+ */
+async function afterLeaving(id: string): Promise<void> {
+  const message = await mailMessageOf(id);
+  if (message) await settleLogged(message.orgId, message.gmailMessageId);
+}
+
+/** `settleMessage` after a committed change to the message, logging a failure in place of throwing it. */
+export async function settleLogged(orgId: string, gmailMessageId: string): Promise<void> {
+  await settleMessage(orgId, gmailMessageId, null).catch((err: unknown) => {
+    console.error(`[receipt] settling mail message ${gmailMessageId} failed:`, err);
+  });
+}
+
+/**
+ * Starts reading a queued receipt without waiting for it. The returned promise never rejects;
+ * callers leave it running.
+ */
+export function readInBackground(id: string, reader: Actor, options?: { despiteSwitch?: boolean }): Promise<void> {
   // ponytail: outlives the response on the long-lived server, as mail catch-up does. A process that
   // dies before the claim leaves the receipt queued for the daily drain; after it, for the sweep.
-  const reading = readQueued(id, reader)
-    .then(async (claimed) => {
-      if (claimed) await then?.();
-    })
+  const reading = readQueued(id, reader, Infinity, options)
+    .then(() => undefined)
     .catch((err: unknown) => console.error(`[receipt] OCR failed for ${id}:`, err))
     .finally(() => readsInFlight.delete(reading));
   readsInFlight.add(reading);
@@ -528,7 +626,7 @@ export const readsInFlight = new Set<Promise<void>>();
  * A mailed file enters as an auto upload by its sender, queued to be read: the upload limits (counting
  * mailed receipts per person against the sender's mail limit), duplicate check and audit of a manual
  * upload. `ledger` runs inside the insert, so the receipt and its mail-ledger row exist together or not
- * at all. With reading switched off it lands in `ocr_failed` at once. `uploadLimits: false`
+ * at all. With reading switched off it waits with the paused note. `uploadLimits: false`
  * skips the daily upload limits for this one file, for a deferred file finance releases.
  * `mailAllowance: false` checks the manual upload limits in place of the mail limit, for a file
  * finance assigns. `heldFileKey` names the mail item's object, deleted once the insert has committed.
@@ -566,15 +664,16 @@ export async function intakeMailedReceipt(
     afterInsert: ledger,
   }));
   await deleteStoredFiles([heldFileKey], deadline);
-  if (!(await ocrIsOn())) await failOcr(id, actor, SWITCHED_OFF, "ocr_queued");
+  if (!(await ocrIsOn())) await pauseOcr(id);
   return id;
 }
 
 /**
  * Discard a mailed body receipt when its reading has the same total and date as a receipt from
  * the same message; a reading missing either keeps it. A system step, audited naming the match.
+ * Receipts the body held as a possible duplicate are re-checked once it is gone.
  */
-export async function discardBodyCopy(id: string, siblingIds: string[]): Promise<boolean> {
+async function discardBodyCopy(id: string, siblingIds: string[]): Promise<boolean> {
   const orgId = await getOrgId();
   const row = await receiptRepo.find(id, orgId);
   if (!row || row.receiptTotalCents == null || !row.receiptDate || row.pushedAt || siblingIds.length === 0) return false;
@@ -586,13 +685,16 @@ export async function discardBodyCopy(id: string, siblingIds: string[]): Promise
   } catch (e) {
     transitionError(e);
   }
+  const held = await memberIds(orgId, id);
   // The audit row marks the copy for checkDuplicate, so it commits with the state change.
-  return db.$transaction(async (tx) => {
+  const discarded = await db.$transaction(async (tx) => {
     const moved = await tx.receiptDetail.updateMany({ where: { id, state: row.state }, data: { state: "discarded" } });
     if (moved.count !== 1) return false;
     await audit(tx, id, null, { action: BODY_COPY_DISCARDED, valueAfter: `same as attachment ${match.id}` });
     return true;
   });
+  if (discarded) await recheck(orgId, held, null);
+  return discarded;
 }
 
 /**
@@ -849,6 +951,7 @@ async function decideGroup(
   });
   await sendOutcomeNotices(decided);
   await recheck(row.orgId, decided, actor);
+  for (const member of decided) await afterLeaving(member);
   const after = await load(id, "finance", actor);
   const holder = after.state === "duplicate_flagged" ? await checkDuplicate(after) : null;
   if (holder) {
@@ -977,7 +1080,7 @@ export const receiptService = {
       await runFlowLogged(id, actor);
       return toSubmitterView(await load(id, "submitter", actor));
     }
-    if (!(await ocrIsOn())) await failOcr(id, actor, SWITCHED_OFF, "ocr_queued");
+    if (!(await ocrIsOn())) await pauseOcr(id);
     // Answers as saved, waiting to be read; the reading starts once the answer is read back.
     const view = toSubmitterView(await load(id, "submitter", actor));
     void readInBackground(id, actor);
@@ -1028,7 +1131,7 @@ export const receiptService = {
     const actor = await requireActor();
     const line = parse(AddLineItemSchema, rawLine);
     const row = await loadForChange(id, access, actor);
-    const stateMessage = "Can only add lines in ocr_failed, validation_failed or submitter_review state";
+    const stateMessage = "Can only add lines in ocr_queued, ocr_failed, validation_failed or submitter_review state";
     if (!EDITABLE.has(row.state)) throw new ServiceError(400, stateMessage);
     await writeAccess(row, access, actor, "add line");
     return db.$transaction(async (tx) => {
@@ -1048,7 +1151,7 @@ export const receiptService = {
     const actor = await requireActor();
     const edit = parse(EditLineItemSchema, rawLine);
     const row = await loadForChange(id, access, actor);
-    const stateMessage = "Line items can only be edited in ocr_failed, validation_failed or submitter_review state";
+    const stateMessage = "Line items can only be edited in ocr_queued, ocr_failed, validation_failed or submitter_review state";
     if (!EDITABLE.has(row.state)) throw new ServiceError(400, stateMessage);
     await writeAccess(row, access, actor, "edit line");
 
@@ -1103,7 +1206,7 @@ export const receiptService = {
   async deleteLine(id: string, access: Access, lineItemId: number): Promise<void> {
     const actor = await requireActor();
     const row = await loadForChange(id, access, actor);
-    const stateMessage = "Can only delete lines in ocr_failed, validation_failed or submitter_review state";
+    const stateMessage = "Can only delete lines in ocr_queued, ocr_failed, validation_failed or submitter_review state";
     if (!EDITABLE.has(row.state)) throw new ServiceError(400, stateMessage);
     await writeAccess(row, access, actor, "delete line");
     await db.$transaction(async (tx) => {
@@ -1116,10 +1219,20 @@ export const receiptService = {
     });
   },
 
+  /**
+   * "Read it again" from `ocr_failed`. On a queued receipt it is finance's "Read this one": that one
+   * receipt is read now, even with reading switched off, charged to its uploader's allowance.
+   */
   async retryOcr(id: string, access: Access) {
     const actor = await requireActor();
     const row = await loadForChange(id, access, actor);
     await writeAccess(row, access, actor, "retry ocr");
+    if (row.state === "ocr_queued" && access === "finance") {
+      await audit(db, id, actor, { action: "ocr_read_one" });
+      const uploader = await ports().reimbursees.byId(row.uploadedByUserId);
+      void readInBackground(id, { id: row.uploadedByUserId, name: uploader?.name ?? null }, { despiteSwitch: true });
+      return load(id, access, actor);
+    }
     try {
       assertLegalTransition(row.state, { type: "OCR_RETRY" });
     } catch (e) {
@@ -1143,6 +1256,7 @@ export const receiptService = {
     const members = await memberIds(row.orgId, id);
     await step(row, { type: "DISCARD" }, "discarded", {}, actor, "discarded");
     await recheck(row.orgId, members, null);
+    await afterLeaving(id);
     return load(id, access, actor);
   },
 
@@ -1177,6 +1291,7 @@ export const receiptService = {
       for (const flagged of flaggedAgainst) await audit(tx, flagged.id, actor, { action: "suspected_original_rejected", valueAfter: row.id });
     });
     await sendOutcomeNotices([id]);
+    await afterLeaving(id);
     return load(id, "finance", actor);
   },
 
@@ -1286,7 +1401,7 @@ export const receiptService = {
     const row = await loadForChange(id, access, actor);
     await writeAccess(row, access, actor, "resubmit");
     await step(row, { type: "RESUBMIT" }, "uploaded", { detail: { validationNotes: null } }, actor, "resubmitted");
-    await runFlowLogged(id, actor);
+    await afterReading(id, actor);
     return load(id, access, actor);
   },
 

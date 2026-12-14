@@ -10,7 +10,6 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 
 export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promise<{ contactId: string }> }) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     const hh = await leadHousehold(auth.user.id);
     if (typeof hh !== "number") return apiError(hh.error, hh.status);
     const contactId = parseInt((await params).contactId, 10);
@@ -44,7 +43,6 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
 });
 
 export const DELETE = withAuth({}, async (_req, auth, { params }: { params: Promise<{ contactId: string }> }) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     const hh = await leadHousehold(auth.user.id);
     if (typeof hh !== "number") return apiError(hh.error, hh.status);
     const contactId = parseInt((await params).contactId, 10);

@@ -1,10 +1,11 @@
-import { catalogSettingsMessage, httpError, isServiceError } from "@checkin/component-kit";
+import { catalogSettingsMessage, httpError, isComponentHttpError, isServiceError, zodHttpError } from "@checkin/component-kit";
 import { formatGtinDisplay, isProvisionalGtin13, isValidGtin13 } from "@checkin/gtin";
 import {
   catalogCheckReferencesSchema,
   catalogItemReferenceProposalSchema,
   catalogProvisionalItemProposalSchema,
   catalogReferenceConflictSchema,
+  USAGE_BEHAVIORS,
 } from "@checkin/receipt-types";
 import { z } from "zod";
 import { activeCatalogItemSchema, createdIdSchema, gtin13Schema, orgProvisionalItemSchema, orgProvisionalPartsSchema, refCheckResultSchema, type OrgProvisionalPart } from "../contract";
@@ -24,7 +25,7 @@ export const ProposeBodySchema = z.object({
   proposedName: z.string().min(1),
   proposedCategoryId: z.number().int().positive(),
   proposedSubcategoryId: z.number().int().positive(),
-  proposedUsageBehavior: z.string().min(1),
+  proposedUsageBehavior: z.enum(USAGE_BEHAVIORS),
   // Human-entered: inventory units per receipt-line unit. Integer, default 1.
   conversionFactor: z.number().int().positive().optional(),
 });
@@ -41,20 +42,32 @@ function refuseCatalogSettings(err: unknown): void {
 }
 
 /**
- * Run a catalog call. An unbound catalog or a missing catalog database is a 503 saying so; any other failure
- * surfaces as 502. A catalog ServiceError keeps its message; any other error is logged and
- * answered with a plain message.
+ * Run a catalog call. An unbound catalog or a missing catalog database is a 503 saying so, and an
+ * HTTP error the binding throws (a payload outside the submission contract is a 400) keeps its status.
+ * Any other failure surfaces as 502: a catalog ServiceError keeps its message; any other error is
+ * logged and answered with a plain message.
  */
 async function viaCatalog<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (err) {
     refuseCatalogSettings(err);
+    if (isComponentHttpError(err)) throw err;
     if (isServiceError(err)) throw httpError(502, err.message);
     console.error("[workflow-mapping] catalog call failed", err);
     throw httpError(502, "The catalog couldn't be reached; try again");
   }
 }
+
+/** A submission payload checked against the catalog contract; a miss is the 400 the binding would answer. */
+function contractPayload<S extends z.ZodType>(schema: S, payload: unknown): z.infer<S> {
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) throw zodHttpError(parsed.error, "Invalid catalog submission");
+  return parsed.data;
+}
+
+/** A provisional proposal's fields, checked before a GTIN is allocated so a refused proposal spends no sequence id. */
+const provisionalProposalFieldsSchema = catalogProvisionalItemProposalSchema.omit({ provisionalGtin13: true });
 
 export const PROVISIONAL_PARTS_LIMIT = 20;
 
@@ -151,21 +164,16 @@ export const lineItemService = {
       (!lineItem.partNumber && lineItem.manufacturer && normalizedDesc && !refCheck.mfr_desc.exists);
 
     if (needsProposal) {
-      await viaCatalog(async () =>
-        createdIdSchema.parse(
-          await catalogSubmissions.proposeItemReference(
-            catalogItemReferenceProposalSchema.parse({
-              partNumber: lineItem.partNumber ?? undefined,
-              manufacturer: lineItem.manufacturer ?? undefined,
-              retailer,
-              description: normalizedDesc ?? undefined,
-              gtin13,
-              localUserId: actor.id,
-              conversionFactor,
-            }),
-          ),
-        ),
-      );
+      const proposal = contractPayload(catalogItemReferenceProposalSchema, {
+        partNumber: lineItem.partNumber ?? undefined,
+        manufacturer: lineItem.manufacturer ?? undefined,
+        retailer,
+        description: normalizedDesc ?? undefined,
+        gtin13,
+        localUserId: actor.id,
+        conversionFactor,
+      });
+      await viaCatalog(async () => createdIdSchema.parse(await catalogSubmissions.proposeItemReference(proposal)));
     }
 
     const conflicts: Array<{ ref: typeof refCheck.mfr_part; fields: Record<string, string | undefined> }> = [];
@@ -187,20 +195,15 @@ export const lineItemService = {
     for (const { ref, fields } of conflicts) {
       if (!ref.exists || ref.gtin13 === gtin13 || ref.id == null || ref.gtin13 == null) continue;
       const { id: itemReferenceId, gtin13: existingGtin13 } = ref;
-      await viaCatalog(async () =>
-        createdIdSchema.parse(
-          await catalogSubmissions.reportConflict(
-            catalogReferenceConflictSchema.parse({
-              itemReferenceId,
-              existingGtin13,
-              proposedGtin13: gtin13,
-              ...fields,
-              receiptId: received.receiptId,
-              lineItemId: lineItem.receiptLineItemId,
-            }),
-          ),
-        ),
-      );
+      const conflict = contractPayload(catalogReferenceConflictSchema, {
+        itemReferenceId,
+        existingGtin13,
+        proposedGtin13: gtin13,
+        ...fields,
+        receiptId: received.receiptId,
+        lineItemId: lineItem.receiptLineItemId,
+      });
+      await viaCatalog(async () => createdIdSchema.parse(await catalogSubmissions.reportConflict(conflict)));
     }
 
     // Manual association: the human-entered factor is authoritative; version 1.
@@ -227,25 +230,21 @@ export const lineItemService = {
     const { received, lineItem, receipt } = edit;
     const { catalogSubmissions } = ports();
 
+    const fields = contractPayload(provisionalProposalFieldsSchema, {
+      proposedName: body.proposedName,
+      proposedCategoryId: body.proposedCategoryId,
+      proposedSubcategoryId: body.proposedSubcategoryId,
+      proposedUsageBehavior: body.proposedUsageBehavior,
+      localUserId: actor.id,
+      partNumber: lineItem.partNumber ?? undefined,
+      manufacturer: lineItem.manufacturer ?? undefined,
+      retailer: receipt.vendorName ?? undefined,
+      conversionFactor,
+    });
     const provisionalGtin13 = await viaCatalog(async () =>
       gtin13Schema.parse(await catalogSubmissions.allocateProvisionalGtin()),
     );
-    await viaCatalog(() =>
-      catalogSubmissions.proposeProvisionalItem(
-        catalogProvisionalItemProposalSchema.parse({
-          provisionalGtin13,
-          proposedName: body.proposedName,
-          proposedCategoryId: body.proposedCategoryId,
-          proposedSubcategoryId: body.proposedSubcategoryId,
-          proposedUsageBehavior: body.proposedUsageBehavior,
-          localUserId: actor.id,
-          partNumber: lineItem.partNumber ?? undefined,
-          manufacturer: lineItem.manufacturer ?? undefined,
-          retailer: receipt.vendorName ?? undefined,
-          conversionFactor,
-        }),
-      ),
-    );
+    await viaCatalog(() => catalogSubmissions.proposeProvisionalItem({ ...fields, provisionalGtin13 }));
 
     // Provisional: human-entered factor; version 1 (no catalog reference yet).
     await updateEditableLine(edit, {

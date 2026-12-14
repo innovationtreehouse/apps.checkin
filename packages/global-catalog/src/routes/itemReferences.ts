@@ -1,10 +1,10 @@
 /** Item-reference route factories. Returns ItemReference model bags. */
-import { httpError, mapServiceErrors, parseBody, parseId, query } from "@checkin/component-kit";
+import { httpError, mapServiceErrors, pageParams, parseBody, parseId, query } from "@checkin/component-kit";
 import { z } from "zod";
 import type { ItemReference, Prisma } from "../generated/prisma/client";
 import { createItemReferenceRepository, type ItemReferenceRepository } from "../repositories/itemReference";
 import { createCatalogRepository } from "../repositories/catalog";
-import { assertNoReferenceConflict, type RefFields } from "../services/referenceMatchingService";
+import { assertItemNotArchived, assertNoReferenceConflict, type RefFields } from "../services/referenceMatchingService";
 import { normalizeDescription } from "../lib/normalizeDescription";
 import { getDb, getPrincipal } from "../runtime";
 import type { CatalogRouteHandler } from "../contract";
@@ -65,8 +65,7 @@ export const list: CatalogRouteHandler = async ({ req }) => {
   const gtin13 = sp.get("gtin13");
   if (gtin13) return { ItemReference: await refRepo().listByGtin13(gtin13) };
 
-  const page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
-  const limit = Math.min(200, Math.max(1, Number.parseInt(sp.get("limit") ?? "50", 10) || 50));
+  const { page, limit } = pageParams(sp);
   const showArchived = sp.get("showArchived") === "true";
   const q = sp.get("q")?.trim() ?? "";
   const sortByParam = sp.get("sortBy");
@@ -110,6 +109,7 @@ export const create: CatalogRouteHandler = async ({ req }) => {
   const now = new Date();
   const created = await mapServiceErrors(() =>
     getDb().$transaction(async (tx) => {
+      await assertItemNotArchived(tx, body.gtin13);
       await assertNoReferenceConflict(tx, body.gtin13, fields);
       return createItemReferenceRepository(tx).createItemReference({
         gtin13: body.gtin13,
@@ -144,6 +144,7 @@ export const update: CatalogRouteHandler = async ({ req, params }) => {
 
   const principal = await getPrincipal();
   const updated = await withLockedReference(id, async (tx, repo, existing) => {
+    await assertItemNotArchived(tx, existing.gtin13);
     await assertNoReferenceConflict(tx, existing.gtin13, fields);
     return repo.updateItemReference(id, {
       partNumber: fields.partNumber,
@@ -180,6 +181,7 @@ export const unarchive: CatalogRouteHandler = async ({ params }) => {
   const principal = await getPrincipal();
   return {
     ItemReference: await withLockedReference(id, async (tx, repo, existing) => {
+      await assertItemNotArchived(tx, existing.gtin13);
       await assertNoReferenceConflict(tx, existing.gtin13, {
         partNumber: existing.partNumber,
         manufacturer: existing.manufacturer,

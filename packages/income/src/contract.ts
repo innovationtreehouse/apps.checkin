@@ -1,5 +1,6 @@
 // Ports the host (checkin-app) binds via configureIncome(). Each is optional: unbound, the
 // feature that needs it no-ops.
+import type { OrgIdentity } from "@checkin/component-kit";
 
 /**
  * Where a mirror row came from, read from the mirror's `source` column on shop_payout and
@@ -128,11 +129,7 @@ export interface IncomePrincipal {
   name: string | null;
 }
 
-/** Org identity stamped on every income row. */
-export interface OrgIdentity {
-  id: string;
-  name: string;
-}
+export type { OrgIdentity };
 
 export interface IncomeAuth {
   /**

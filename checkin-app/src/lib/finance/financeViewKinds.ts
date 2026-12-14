@@ -4,6 +4,8 @@
  * Shared by GET /api/system-status/finance-views and the System status tab.
  */
 
+import { MAX_INT4 } from "@checkin/component-kit/int4";
+
 /** Rows on one page of the tab; the route returns one more to signal an older page. */
 export const FINANCE_VIEWS_PAGE_SIZE = 50;
 
@@ -158,14 +160,11 @@ export function financeViewCursor(row: Pick<FinanceViewRow, "viewedAt" | "id">):
   return `${new Date(row.viewedAt).getTime()}_${row.id}`;
 }
 
-/** The largest id a log row can hold (a Postgres `integer`). */
-const MAX_ROW_ID = 2_147_483_647;
-
 /** A `before` marker read back; null when it is not one. */
 export function parseFinanceViewCursor(value: string): FinanceViewCursor | null {
   const match = /^(\d{1,15})_(\d{1,10})$/.exec(value);
   if (!match) return null;
   const id = Number(match[2]);
   const viewedAt = new Date(Number(match[1]));
-  return id > 0 && id <= MAX_ROW_ID && !Number.isNaN(viewedAt.getTime()) ? { viewedAt, id } : null;
+  return id > 0 && id <= MAX_INT4 && !Number.isNaN(viewedAt.getTime()) ? { viewedAt, id } : null;
 }

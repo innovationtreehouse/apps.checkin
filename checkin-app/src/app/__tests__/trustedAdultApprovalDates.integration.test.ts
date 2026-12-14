@@ -18,11 +18,13 @@ import {
     withdrawTrustedAdult,
 } from '@/lib/trusted-adult/service';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
 }));
+jest.mock('@/lib/emailTransport', () => ({ deliverEmail: jest.fn().mockResolvedValue({ outcome: 'sent', messageId: null }) }));
 
 const TAG = 'trustedadult-approval-dates-test';
 const SHARED = 'Grandma may pick up the kids.';
@@ -53,11 +55,11 @@ describe('trusted-adult approval dates', () => {
     beforeAll(async () => {
         await wipe();
         householdId = (await prisma.household.create({ data: { name: `Family HH ${TAG}` } })).id;
-        leadId = (await prisma.person.create({
+        leadId = (await fixtureClient.person.create({
             data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId, isHouseholdLead: true },
         })).id;
         const boardHh = await prisma.household.create({ data: { name: `Board HH ${TAG}` } });
-        boardId = (await prisma.person.create({
+        boardId = (await fixtureClient.person.create({
             data: { name: 'Boardie', email: `board-${TAG}@ex.com`, isBoardMember: true, householdId: boardHh.id },
         })).id;
     });

@@ -31,7 +31,7 @@ const requests = [
 
 describe("finance-ops/payment-plan page", () => {
   it("loads and renders pending payment plan requests", async () => {
-    setSession({ id: 1, isBoardMember: true });
+    setSession({ id: 1, isFinance: true });
     mockFetchJson({ "/api/finance-ops/payment-plans": { ProgramParticipant: requests, BoardSettings: null } });
     renderWithProviders(<PendingParticipantsPage />);
 
@@ -43,7 +43,7 @@ describe("finance-ops/payment-plan page", () => {
   });
 
   it("approves a request, then re-reads the list once and shows it without the row", async () => {
-    setSession({ id: 1, isBoardMember: true });
+    setSession({ id: 1, isFinance: true });
     let approved = false;
     const fetchMock = mockFetchJson({
       [LIST]: () => {
@@ -64,7 +64,7 @@ describe("finance-ops/payment-plan page", () => {
         "/api/finance-ops/payment-plans",
         expect.objectContaining({
           method: "POST",
-          body: JSON.stringify({ programId: 10, participantId: 20 }),
+          body: JSON.stringify({ programId: 10, personId: 20 }),
         }),
       ),
     );
@@ -73,7 +73,7 @@ describe("finance-ops/payment-plan page", () => {
   });
 
   it("keeps the row's buttons disabled while an approve is in flight, so it sends once", async () => {
-    setSession({ id: 1, isBoardMember: true });
+    setSession({ id: 1, isFinance: true });
     let approved = false;
     const list = mockFetchJson({
       [LIST]: () => ({ ProgramParticipant: approved ? [] : requests, BoardSettings: null }),
@@ -104,7 +104,7 @@ describe("finance-ops/payment-plan page", () => {
 
   it("reads the list once on mount and not again on reconnect", async () => {
     jest.useFakeTimers();
-    setSession({ id: 1, isBoardMember: true });
+    setSession({ id: 1, isFinance: true });
     const fetchMock = mockFetchJson({ [LIST]: { ProgramParticipant: requests, BoardSettings: null } });
     renderWithProviders(<PendingParticipantsPage />);
     await screen.findByText("Pat Participant");
@@ -114,7 +114,7 @@ describe("finance-ops/payment-plan page", () => {
   });
 
   it("does not re-read after another page's write", async () => {
-    setSession({ id: 1, isBoardMember: true });
+    setSession({ id: 1, isFinance: true });
     const fetchMock = mockFetchJson({ [LIST]: { ProgramParticipant: requests, BoardSettings: null }, "/api/unrelated": {} });
     renderWithProviders(<PendingParticipantsPage />);
     await screen.findByText("Pat Participant");
@@ -124,7 +124,7 @@ describe("finance-ops/payment-plan page", () => {
   });
 
   it("shows a failed load in place of the table, not an empty list", async () => {
-    setSession({ id: 1, isBoardMember: true });
+    setSession({ id: 1, isFinance: true });
     const fetchMock = jest.fn(async () => new Response(JSON.stringify({ error: "Server down" }), { status: 500 }));
     global.fetch = fetchMock as unknown as typeof fetch;
     renderWithProviders(<PendingParticipantsPage />);

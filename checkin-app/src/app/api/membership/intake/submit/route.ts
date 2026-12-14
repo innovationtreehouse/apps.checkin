@@ -2,13 +2,11 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { submitIntake, getIntakeState } from "@/lib/membership/intake";
 import { intakeErrorResponse } from "@/lib/membership/intakeResponse";
-import { apiError } from "@/lib/api-response";
 
 export const dynamic = "force-dynamic";
 
 // POST /api/membership/intake/submit — validate + advance INTAKE -> EXTERNAL.
 export const POST = withAuth({}, async (_req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     try {
         await submitIntake(auth.user.id);
         const state = await getIntakeState(auth.user.id);

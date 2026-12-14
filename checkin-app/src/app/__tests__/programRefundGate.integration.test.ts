@@ -11,8 +11,9 @@ import { reconcileForwardProgram } from '@/lib/finance/reconcile/program';
 import * as mirror from '@/lib/shopifyRead/client';
 import type { MirrorOrder } from '@/lib/shopifyRead/client';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { adjustProgramInventory } from '@/lib/shopify/stock';
-import { sendEmail } from '@/lib/email';
 
 jest.mock('@/lib/shopify/stock', () => ({
     adjustProgramInventory: jest.fn().mockResolvedValue(true),
@@ -40,39 +41,41 @@ describe('a refunded order never activates a program place', () => {
     let nextPerson = 0;
 
     async function pendingChild(): Promise<number> {
-        const p = await prisma.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } });
-        await prisma.programParticipant.create({ data: { programId, personId: p.id, status: 'PENDING', pendingSince: new Date() } });
+        const p = await fixtureClient.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: p.id, status: 'PENDING', pendingSince: new Date() } });
         return p.id;
     }
     /** A refunded order as the mirror shows it, its cart naming these children. */
     const refundedMirrorOrder = (oid: string, children: number[]): MirrorOrder => ({
-        orderGid: `gid://shopify/Order/${oid}`, legacyId: oid, customerEmail: null, financialStatus: 'REFUNDED',
+        orderGid: `gid://shopify/Order/${oid}`, legacyId: oid, name: null, customerEmail: null, financialStatus: 'REFUNDED',
         totalCents: 10000, subtotalCents: 10000, totalRefundedCents: 10000, discountCents: 0, discountCodes: [],
-        processedAt: null, cancelledAt: null, updatedAt: new Date(),
+        processedAt: null, cancelledAt: null, updatedAt: new Date(), lastSyncedAt: new Date(),
         noteAttributes: [{ key: 'Program_ID', value: String(programId) }, { key: 'CheckMeIn_Account_ID', value: children.join(',') }],
     });
     const statusOf = async (personId: number) =>
         (await prisma.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId } } })).status;
 
+    let restoreBoardSettings: () => Promise<void> = async () => {};
+
     beforeAll(async () => {
+        // The Board list receives the CRITICAL email.
+        restoreBoardSettings = await snapshotBoardSettings();
+        await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: `board-${TAG}@example.com` }, create: { id: 1, boardEmailAddress: `board-${TAG}@example.com` } });
         householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
-        // A board member to receive the CRITICAL email.
-        await prisma.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, isBoardMember: true, householdId } });
         programId = (await prisma.program.create({
             data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT, claimantShopifyVariantId: CLAIMANT, maxParticipants: 2 },
         })).id;
     });
 
     afterAll(async () => {
+        await restoreBoardSettings();
         await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
-        for (const t of ['ShopifyOrderReversal', 'ShopifyRefundRestock']) {
-            await prisma.auditLog.deleteMany({ where: { tableName: t, newData: { path: ['orderLegacyId'], string_starts_with: `${TAG}-` } } });
-            await prisma.auditLog.deleteMany({ where: { tableName: t, newData: { path: ['shopifyOrderId'], string_starts_with: `${TAG}-` } } });
-        }
-        await prisma.auditLog.deleteMany({ where: { tableName: 'ShopifyRefundSettlement', secondaryAffectedEntity: programId } });
+        await prisma.orderReversal.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
+        await prisma.refundRestock.deleteMany({ where: { orderLegacyId: { startsWith: `${TAG}-` } } });
+        await prisma.refundRestockSettlement.deleteMany({ where: { programId } });
         await prisma.rSVP.deleteMany({ where: { event: { programId } } });
         await prisma.event.deleteMany({ where: { programId } });
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         await prisma.person.deleteMany({ where: { householdId } });
         await prisma.household.delete({ where: { id: householdId } });
@@ -92,7 +95,10 @@ describe('a refunded order never activates a program place', () => {
         expect(await statusOf(child)).toBe('PENDING');
         const raised = await prisma.paymentException.findMany({ where: { shopifyOrderId: oid } });
         expect(raised).toEqual([expect.objectContaining({ kind: 'REVERSED_BEFORE_ACTIVATION', severity: 'CRITICAL', status: 'OPEN', programId, personId: child })]);
-        expect(sendEmail).toHaveBeenCalled();
+        // The Board's payment-problem email goes through the email outbox.
+        const alerts = { templateKey: 'board.paymentException', html: { contains: `#${raised[0].id})` } };
+        expect(await prisma.emailOutbox.count({ where: { ...alerts, status: 'SENT' } })).toBe(1);
+        await prisma.emailOutbox.deleteMany({ where: alerts });
         expect(mockAdjust).toHaveBeenCalledTimes(1);
         expect(mockAdjust).toHaveBeenCalledWith({ id: programId, shopifyVariantId: VARIANT }, -1, 'refund-before-activation', { deferred: true });
 
@@ -135,7 +141,9 @@ describe('a refunded order never activates a program place', () => {
         const restock = [{ variantId: VARIANT, quantity: 1, lineQuantity: 1 }];
 
         await Promise.all([1, 2, 3].map(() => raiseReversalByOrderId(oid, 'REFUND', restock, `refund-${oid}`)));
-        expect(await prisma.auditLog.count({ where: { tableName: 'ShopifyRefundRestock', newData: { path: ['orderLegacyId'], equals: oid } } })).toBe(1);
+        expect(await prisma.refundRestock.findMany({ where: { orderLegacyId: oid }, select: { refundId: true, lines: { select: { variantId: true, quantity: true } } } })).toEqual([
+            { refundId: `refund-${oid}`, lines: [{ variantId: VARIANT, quantity: 1 }] },
+        ]);
 
         await activateProgramEnrollment({ programId, personIds: [child], shopifyOrderId: oid });
         expect(mockAdjust).toHaveBeenCalledTimes(1);
@@ -173,8 +181,8 @@ describe('a refunded order never activates a program place', () => {
 
     it("a restocked refund keeps the paid place and its RSVPs, and takes the seat back off sale", async () => {
         const oid = orderId('H');
-        const child = (await prisma.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } })).id;
-        await prisma.programParticipant.create({ data: { programId, personId: child, status: 'ACTIVE', shopifyOrderId: oid } });
+        const child = (await fixtureClient.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } })).id;
+        await fixtureClient.programParticipant.create({ data: { programId, personId: child, status: 'ACTIVE', shopifyOrderId: oid } });
         const start = new Date(Date.now() + 24 * 60 * 60 * 1000);
         const event = await prisma.event.create({ data: { name: TAG, programId, startAt: start, endAt: new Date(start.getTime() + 2 * 60 * 60 * 1000) } });
         await prisma.rSVP.create({ data: { eventId: event.id, personId: child, status: 'ATTENDING' } });

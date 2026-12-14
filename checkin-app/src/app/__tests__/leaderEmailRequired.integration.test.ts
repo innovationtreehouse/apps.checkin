@@ -8,7 +8,7 @@
  */
 import { POST as createProgram } from '@/app/api/programs/route';
 import { PATCH as editProgram } from '@/app/api/programs/[id]/route';
-import { PUT as boardEdit } from '@/app/api/membership-ops/participants/[id]/route';
+import { PUT as boardEdit } from '@/app/api/membership-ops/people/[id]/route';
 import { PATCH as memberEdit } from '@/app/api/household/member/route';
 import { POST as answerQuestion } from '@/app/api/profile/household-question/route';
 import { prepareMerge } from '@/lib/person/merge/execute';
@@ -17,6 +17,7 @@ import type { AuthenticatedUser } from '@/types/auth';
 import type { NextRequest } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -40,7 +41,7 @@ async function household() {
 
 async function person(householdId: number, data: { email?: string | null; googleId?: string; isHouseholdLead?: boolean; householdJoinPending?: boolean } = {}) {
     seq += 1;
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: { email: `p${seq}-${TAG}@example.com`, name: 'Same Person', householdId, isDeclaredAdult: true, ...data },
     });
 }
@@ -107,7 +108,7 @@ describe('naming a program leader', () => {
 
 describe('the Board clearing an email', () => {
     const put = (id: number, body: unknown) =>
-        boardEdit(json(`http://localhost/api/membership-ops/participants/${id}`, 'PUT', body), { params: Promise.resolve({ id: String(id) }) });
+        boardEdit(json(`http://localhost/api/membership-ops/people/${id}`, 'PUT', body), { params: Promise.resolve({ id: String(id) }) });
 
     it('is refused while they lead an unfinished program', async () => {
         const leader = await person(await household());
@@ -168,7 +169,7 @@ describe('a household edit clearing an email', () => {
         const { lead, member } = await leadAndMember();
         await program(member.id);
         signedInAs(lead.id);
-        const res = await patch({ participantId: member.id, email: '' });
+        const res = await patch({ personId: member.id, email: '' });
         expect(res.status).toBe(400);
         expect(await errorOf(res)).toMatch(/contact the Board/);
         expect(await storedEmail(member.id)).toBe(member.email);
@@ -178,7 +179,7 @@ describe('a household edit clearing an email', () => {
         const { lead } = await leadAndMember();
         await program(lead.id);
         signedInAs(lead.id);
-        expect((await patch({ participantId: lead.id, email: '' })).status).toBe(400);
+        expect((await patch({ personId: lead.id, email: '' })).status).toBe(400);
         expect(await storedEmail(lead.id)).toBe(lead.email);
     });
 
@@ -186,7 +187,7 @@ describe('a household edit clearing an email', () => {
         const { lead, member } = await leadAndMember();
         await reassign((await program(member.id)).id, otherLeaderId);
         signedInAs(lead.id);
-        expect((await patch({ participantId: member.id, email: '' })).status).toBe(200);
+        expect((await patch({ personId: member.id, email: '' })).status).toBe(200);
         expect(await storedEmail(member.id)).toBeNull();
     });
 });

@@ -6,7 +6,7 @@ import { financeQueueRows } from "../../services/financeQueueService";
 import { principal, ORG } from "../helpers/seed";
 import { DEFAULT_EXPENSE_SETTINGS, getExpenseSettings, updateExpenseSettings } from "../../services/settingsService";
 import { receiveCompletedReceipt } from "../../services/intakeService";
-import { switchQbPostingOn } from "../../lib/expense-qb-poster";
+import { qbPostingOnAt, switchQbPostingOn } from "../../lib/expense-qb-poster";
 
 const FINANCE = principal(3, { isFinance: true });
 const BOARD = principal(5, { isBoard: true });
@@ -46,6 +46,15 @@ describeDb("expense settings", () => {
     await updateExpenseSettings(ORG, { qbMatchWindowDays: 1 }, FINANCE);
     await expect(updateExpenseSettings(ORG, { qbMatchWindowDays: 31 }, FINANCE)).rejects.toThrow();
     await expect(updateExpenseSettings(ORG, { qbMatchWindowDays: 0 }, FINANCE)).rejects.toThrow();
+  });
+
+  it("lets finance move the posting wait warning either way, within 1 to 366 days, default 7", async () => {
+    expect((await getExpenseSettings(ORG)).qbWaitWarningDays).toBe(7);
+    await updateExpenseSettings(ORG, { qbWaitWarningDays: 366 }, FINANCE);
+    await updateExpenseSettings(ORG, { qbWaitWarningDays: 1 }, FINANCE);
+    expect((await getExpenseSettings(ORG)).qbWaitWarningDays).toBe(1);
+    await expect(updateExpenseSettings(ORG, { qbWaitWarningDays: 367 }, FINANCE)).rejects.toThrow();
+    await expect(updateExpenseSettings(ORG, { qbWaitWarningDays: 0 }, FINANCE)).rejects.toThrow();
   });
 
   it("answers a save with the per-run limit as read, a stored one above 100 as 100", async () => {
@@ -108,6 +117,30 @@ describeDb("expense settings", () => {
       capitalTotalThresholdCents: null,
       capitalLineItemThresholdCents: null,
     });
+  });
+
+  it("switching QuickBooks posting on twice keeps the first stamp and records one change", async () => {
+    const first = new Date("2026-10-01T12:00:00Z");
+    expect(await switchQbPostingOn(ORG, first)).toEqual(first);
+    expect(await switchQbPostingOn(ORG, new Date("2026-11-01T12:00:00Z"))).toEqual(first);
+
+    expect(await qbPostingOnAt(ORG)).toEqual(first);
+    const changes = await db.expenseOrgSettingsChange.findMany({ where: { orgId: ORG } });
+    expect(changes.map((c) => [JSON.parse(c.before!), JSON.parse(c.after)])).toEqual([
+      [{ qbPostingOnAt: null }, { qbPostingOnAt: first.toISOString() }],
+    ]);
+  });
+
+  it("a settings save cannot switch QuickBooks posting back off", async () => {
+    const on = new Date("2026-10-01T12:00:00Z");
+    await switchQbPostingOn(ORG, on);
+    await expect(updateExpenseSettings(ORG, { qbPostingOnAt: null }, BOARD)).rejects.toMatchObject({
+      name: "ZodError",
+      issues: [expect.objectContaining({ code: "unrecognized_keys", keys: ["qbPostingOnAt"] })],
+    });
+
+    expect(await qbPostingOnAt(ORG)).toEqual(on);
+    expect(await db.expenseOrgSettingsChange.count({ where: { orgId: ORG } })).toBe(1);
   });
 
   it("turning capital review off is the Board's and is recorded", async () => {

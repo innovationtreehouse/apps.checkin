@@ -2,10 +2,8 @@ import { Prisma, type OrgMembershipProcess, type OrgMembershipProcessStatus } fr
 import prisma from "@/lib/prisma";
 import { ServiceError } from "@checkin/component-kit";
 import { REVIEW_ERROR_STATUS } from "@/lib/domainErrorResponse";
-import { sendTemplated } from "@/lib/email-templates/send";
-import { emailHouseholdLeads } from "@/lib/emailRecipients";
-import { logBackendError, logger } from "@/lib/logger";
-import { sendCongrats } from "@/lib/membership/payment";
+import { deliverOutbox, enqueueToHouseholdLeads, enqueueToList, withdrawOutbox } from "@/lib/emailOutbox";
+import { enqueueCongrats } from "@/lib/membership/payment";
 import { notifyBoardCheckRejected } from "@/lib/membership/boardAlerts";
 import type { SettleStep } from "@/lib/membership/settleHouseholdBg";
 import { config } from "@/lib/config";
@@ -45,8 +43,8 @@ const REQUIRED_APPROVALS = 2;
 
 /**
  * Board members are implicit background-check reviewers (small-org policy):
- * anywhere an explicit reviewer is required — the queue, PII visibility, the
- * attestation, and the reviewer notification — a board member qualifies too.
+ * anywhere an explicit reviewer is required — the queue, PII visibility and the
+ * attestation — a board member qualifies too.
  * Single source of truth so the API gate, the service, and the UI can't drift.
  */
 export function canReviewBackgroundChecks(u: {
@@ -93,26 +91,9 @@ export async function reviewTransaction<T>(fn: (tx: TxClient) => Promise<T>): Pr
     }
 }
 
-/** Email every background-check reviewer that an application awaits review. */
-export async function notifyReviewers(): Promise<void> {
-    try {
-        const reviewers = await prisma.person.findMany({
-            where: { email: { not: null }, OR: [{ isBackgroundCheckReviewer: true }, { isBoardMember: true }] },
-            select: { email: true },
-        });
-        const actionLink = `${config.baseUrl()}/membership-ops/review`;
-        await Promise.all(
-            reviewers.map((r) =>
-                r.email
-                    // sendTemplated never rejects (resolves false + logs via logIntegrationError
-                    // on failure) — nothing here for a .catch to ever reach.
-                    ? sendTemplated("membership.reviewNeeded", r.email, { actionLink })
-                    : Promise.resolve(),
-            ),
-        );
-    } catch (e) {
-        logger.error("notifyReviewers failed:", e);
-    }
+/** Writes the email to the background-check reviewer list that an application awaits review; returns its outbox id. */
+export async function notifyReviewers(db: DbClient): Promise<number[]> {
+    return [await enqueueToList(db, "bgReviewer", "membership.reviewNeeded", { actionLink: `${config.baseUrl()}/membership-ops/review` })];
 }
 
 async function loadReviewer(reviewerId: number) {
@@ -270,8 +251,8 @@ export async function attest(reviewerId: number, processId: number, input: Attes
     const lockedHouseholds = await reviewHouseholds(prisma, { ...before, subjectPersonId: lockedSubject });
 
     type AttestOutcome = { status: OrgMembershipProcessStatus; approvals?: number; reopened?: true; rejected?: true; clearance?: ClearanceOutcome; households: number[] };
-    const result = await reviewTransaction<AttestOutcome>(async (tx) => {
-        await lockReview(tx, lockedHouseholds, [lockedSubject], processId);
+    const decide = async (tx: TxClient): Promise<AttestOutcome> => {
+        await lockReview(tx, lockedHouseholds, [lockedSubject], processId, [reviewer.householdId]);
 
         const process = await tx.orgMembershipProcess.findUnique({
             where: { id: processId },
@@ -294,13 +275,14 @@ export async function attest(reviewerId: number, processId: number, input: Attes
         await throwIfMoved(tx, target, lockedSubject, lockedHouseholds);
         if (naming) await throwIfOwnReview(tx, reviewerId, target, { attestation: input.result });
         if (process.attestations.some((a) => a.reviewerId === reviewerId)) throw new ReviewError("already_attested", "You have already reviewed this background check.");
-        if (process.attestations.some((a) => sharesHousehold(reviewer.householdId, a.reviewer.householdId))) throw new ReviewError("same_household_reviewer", "Another reviewer from your household has already reviewed this background check.");
+        const reviewerHouseholdId = await lockedReviewerHousehold(tx, reviewerId, reviewer.householdId);
+        if (process.attestations.some((a) => sharesHousehold(reviewerHouseholdId, a.reviewer.householdId))) throw new ReviewError("same_household_reviewer", "Another reviewer from your household has already reviewed this background check.");
 
         if (naming) await nameSubject(tx, reviewerId, processId, subjectPersonId);
         if (input.isMarkedVolunteerFamily) await markVolunteerFamily(tx, reviewerId, process.requestedForHouseholdId, processId, subjectPersonId);
         const households = await reviewHouseholds(tx, target);
-        // A check outcome follows the person, so a rejection still lands; an approval would clear into a denied household.
-        if (input.result === "APPROVE" && await lockAndFindDeniedHousehold(tx, households) !== null) {
+        // A rejection still lands; an approval would clear a person whose household is denied.
+        if (input.result === "APPROVE" && await deniedReviewHousehold(tx, target, households) !== null) {
             throw new ReviewError("wrong_phase", "This household has been denied membership, so its background check cannot be approved.");
         }
 
@@ -325,14 +307,23 @@ export async function attest(reviewerId: number, processId: number, input: Attes
         if (dependent) throw new ReviewError("same_household_reviewer", "An earlier approver is now in this person's household, so this review cannot clear. Ask the board to reset it.");
         const clearance = await clearBackgroundCheck(tx, processId, reviewerId, awaitingBgReview);
         return { status: clearance.status, clearance, households };
+    };
+    const reviewerEmails: number[] = [];
+    const rejectedEmails: number[] = [];
+    const result = await reviewTransaction(async (tx) => {
+        const outcome = await decide(tx);
+        if (outcome.reopened) reviewerEmails.push(...await notifyReviewers(tx));
+        if (outcome.rejected) rejectedEmails.push(...await notifyBoardCheckRejected(tx, processId));
+        return outcome;
     });
 
     // Side effects outside the transaction (a slow/failed send must not roll it back).
     if (result.clearance) await notifyClearanceOutcome(result.clearance);
-    if (result.reopened) await notifyReviewers();
+    await deliverOutbox(reviewerEmails);
     const settled = await settleAfterReview(result.households, { reviewJustCleared: !!result.clearance });
-    // One Board email per rejection: settle sends the paid-application one, this covers every other case.
-    if (result.rejected && !settled.includes("paidReject")) await notifyBoardCheckRejected(processId);
+    // One Board email per rejection: settle's paid-application email replaces this one.
+    if (settled.includes("paidReject")) await withdrawOutbox(rejectedEmails);
+    else await deliverOutbox(rejectedEmails);
 
     return result.approvals !== undefined ? { status: result.status, approvals: result.approvals } : { status: result.status };
 }
@@ -458,7 +449,7 @@ async function switchRejectionToApprove(
     const subjectPersonId = confirmedSubject(process.subjectPersonId, input.subjectPersonIds);
     await throwIfOwnReview(tx, reviewerId, process, { attestation: "APPROVE" });
     const households = await reviewHouseholds(tx, process);
-    if (await lockAndFindDeniedHousehold(tx, households) !== null) {
+    if (await deniedReviewHousehold(tx, process, households) !== null) {
         throw new ReviewError("wrong_phase", "This household has been denied membership, so its background-check review cannot be reopened.");
     }
     if (input.isMarkedVolunteerFamily) await markVolunteerFamily(tx, reviewerId, process.requestedForHouseholdId, processId, subjectPersonId);
@@ -572,7 +563,7 @@ export async function dismissCheckStarted(processId: number, actorId: number, ra
 /**
  * A check review's second approval: stamps its person's lastBackgroundCheck and
  * resolves the review. settleHouseholdBg moves the households after commit. The
- * caller has already refused an approval on a DENIED household.
+ * caller has already refused an approval when the person's household is denied.
  * Must run inside a tx holding a FOR UPDATE lock on the process row; `expected` is the
  * state the caller expects the process to still be in, re-checked here.
  */
@@ -622,46 +613,44 @@ export type ClearanceOutcome = {
 };
 
 /**
- * Runs an email whose failure must not change what the clearance reports: it has
- * committed, and retrying the attestation is refused, so a throw would only tell the
- * reviewer a saved clearance failed.
+ * The email a clearance owes its household, written through `db` in the clearance's
+ * transaction: congrats on activation, else the payment-open notice (`paymentOpen` picks
+ * which). A refunded order, or a check review with no household, emails no one.
  */
-async function afterClearanceCommitted(step: string, outcome: ClearanceOutcome, run: () => Promise<unknown>): Promise<void> {
-    try {
-        await run();
-    } catch (error) {
-        const context = { householdId: outcome.householdId, processId: outcome.processId };
-        logger.error(`clearance ${step} failed:`, context, error);
-        await logBackendError(error, `clearance ${step}`, context);
-    }
+export async function clearanceEmails(db: DbClient, outcome: ClearanceOutcome, paymentOpen: PaymentOpenNotice): Promise<number[]> {
+    const { refunded, householdId } = outcome;
+    if (refunded || !householdId) return [];
+    if (outcome.activated) return enqueueCongrats(db, householdId, outcome.isInitial);
+    // Household process cleared into PENDING_PAYMENT — tell the family payment is open.
+    return enqueueToHouseholdLeads(db, householdId, paymentOpen, { actionLink: `${config.baseUrl()}/membership` });
 }
 
 /**
- * The steps every clearance owes after it commits: the board item for a refunded
- * order, congrats + the new-member triggers on activation, else the payment-open
- * notice. Never throws. A failed raise or trigger becomes a stuck item on the
- * Problems list (runClearanceStep); a failed email is logged.
+ * Which payment-open notice a clearance sends: `membership.paymentOpen` when a review
+ * completed, `membership.paymentOpenExistingCheck` when a check the household already held
+ * was recognised and no reviewer read anything.
  */
-export async function notifyClearanceOutcome(outcome: ClearanceOutcome, opts?: { paymentOpenNotice?: (householdId: number) => Promise<void> }) {
+export type PaymentOpenNotice = "membership.paymentOpen" | "membership.paymentOpenExistingCheck";
+
+/**
+ * The steps every clearance owes after it commits: the board item for a refunded
+ * order, else the new-member triggers on an INITIAL activation. Never throws. A failed
+ * raise or trigger becomes a stuck item on the Problems list (runClearanceStep). Its
+ * email is written with the clearance (`clearanceEmails`).
+ */
+export async function notifyClearanceOutcome(outcome: ClearanceOutcome) {
     const { refunded, processId, householdId } = outcome;
     const asOf = new Date();
     if (refunded) {
         await runClearanceStep("REFUNDED_ORDER_RAISE", { processId, householdId, shopifyOrderId: refunded.shopifyOrderId, asOf });
         return;
     }
-    if (outcome.activated && householdId) {
-        await afterClearanceCommitted("congrats email", outcome, () => sendCongrats(householdId, outcome.isInitial));
-        // Trigger C: a brand-new (INITIAL) member just activated — open PERSON_BG
-        // for any program-attached ≥18 person in the household, and the agreement
-        // side, where an adult child signs their own.
-        if (outcome.isInitial) {
-            await runClearanceStep("PERSON_BG_TRIGGER", { processId, householdId, shopifyOrderId: null, asOf });
-            await runClearanceStep("PERSON_AGREEMENT_TRIGGER", { processId, householdId, shopifyOrderId: null, asOf });
-        }
-    } else if (householdId) {
-        // Household process cleared into PENDING_PAYMENT (a PERSON_BG has no
-        // household/payment) — tell the family payment is open.
-        await afterClearanceCommitted("payment-open notice", outcome, () => (opts?.paymentOpenNotice ?? notifyPaymentOpen)(householdId));
+    // Trigger C: a brand-new (INITIAL) member just activated — open PERSON_BG
+    // for any program-attached ≥18 person in the household, and the agreement
+    // side, where an adult child signs their own.
+    if (outcome.activated && householdId && outcome.isInitial) {
+        await runClearanceStep("PERSON_BG_TRIGGER", { processId, householdId, shopifyOrderId: null, asOf });
+        await runClearanceStep("PERSON_AGREEMENT_TRIGGER", { processId, householdId, shopifyOrderId: null, asOf });
     }
 }
 
@@ -727,6 +716,7 @@ export async function boardResetReview(processId: number, actorId: number, opts:
 
     const households = await boardReviewHouseholds(process, actorId, "reset");
 
+    const emails: number[] = [];
     const status = await reviewTransaction(async (tx) => {
         // The process lock is attest()'s: without it a concurrent second attestation could
         // clear the check between the phase test and the delete, leaving a cleared process
@@ -735,14 +725,15 @@ export async function boardResetReview(processId: number, actorId: number, opts:
         const fresh = await tx.orgMembershipProcess.findUnique({ where: { id: processId }, select: { status: true, kind: true, paidAt: true, bgConsentAt: true, bgClearedAt: true, contractSignedAt: true, subjectPersonId: true, orgMembershipId: true, requestedForHouseholdId: true } });
         if (!fresh) throw new ReviewError("not_found", "Application not found.");
         await throwIfMoved(tx, fresh, process.subjectPersonId, households);
-        await throwIfDenied(tx, households, "reset");
+        // A wrong-person reset leaves the review naming nobody for the household that asked for it.
+        await throwIfDenied(tx, opts.wrongPerson ? { ...fresh, subjectPersonId: null } : fresh, households, "reset");
         await throwIfActorJoined(tx, actorId, households, "reset");
         const blocked = fresh.status === "BLOCKED";
         if (!blocked && !awaitingBgReview.has({ kind: fresh.kind, status: fresh.status, bgConsentAt: !!fresh.bgConsentAt, bgClearedAt: !!fresh.bgClearedAt })) {
             throw new ReviewError("wrong_phase", "This background-check review is neither blocked nor still in progress.");
         }
         const clearsSubject = !!opts.wrongPerson && fresh.subjectPersonId !== null;
-        const reviewStatus = blocked ? blockedResetStatus(fresh, await applicationCheckStarted(tx, process.orgMembershipId, fresh)) : fresh.status;
+        const reviewStatus = blocked ? blockedResetStatus(fresh, await applicationCheckStarted(tx, process.orgMembershipId)) : fresh.status;
         // The deleted attestations, a rejection and its note included, live on only in the audit row.
         const attestations = await tx.backgroundCheckAttestation.findMany({ where: { processId }, orderBy: { id: "asc" } });
         await tx.backgroundCheckAttestation.deleteMany({ where: { processId } });
@@ -758,9 +749,10 @@ export async function boardResetReview(processId: number, actorId: number, opts:
             { status: fresh.status, attestations, ...(clearsSubject ? { subjectPersonId: fresh.subjectPersonId } : {}) },
             { status: reviewStatus, action: "board reset", reason: opts.reason, ...(clearsSubject ? { subjectPersonId: null } : {}) },
         );
+        emails.push(...await notifyReviewers(tx));
         return reviewStatus;
     });
-    await notifyReviewers();
+    await deliverOutbox(emails);
     await settleAfterReview(households);
     return { status };
 }
@@ -793,8 +785,18 @@ async function throwIfActorJoined(tx: TxClient, actorId: number, households: num
     }
 }
 
-async function throwIfDenied(tx: TxClient, households: number[], verb: string) {
-    if (await lockAndFindDeniedHousehold(tx, households) !== null) {
+/**
+ * The denied household that freezes a review, if any. A named review follows its
+ * person, so only their current household's denial counts; one naming nobody counts
+ * every household it touches.
+ */
+async function deniedReviewHousehold(tx: TxClient, review: ReviewTarget, households: number[]): Promise<number | null> {
+    const judged = review.subjectPersonId === null ? households : [await applicantHousehold(tx, review)].filter((id): id is number => id !== null);
+    return lockAndFindDeniedHousehold(tx, judged);
+}
+
+async function throwIfDenied(tx: TxClient, review: ReviewTarget, households: number[], verb: string) {
+    if (await deniedReviewHousehold(tx, review, households) !== null) {
         throw new ReviewError("wrong_phase", `This household has been denied membership, so its background-check review cannot be ${verb}.`);
     }
 }
@@ -818,7 +820,7 @@ async function closeAsWrongPerson(process: OrgMembershipProcess, actorId: number
         const fresh = await tx.orgMembershipProcess.findUnique({ where: { id: processId }, select: { status: true, orgMembershipId: true, subjectPersonId: true, requestedForHouseholdId: true } });
         if (!fresh) throw new ReviewError("not_found", "Application not found.");
         await throwIfMoved(tx, fresh, process.subjectPersonId, households);
-        await throwIfDenied(tx, households, "closed");
+        await throwIfDenied(tx, fresh, households, "closed");
         await throwIfActorJoined(tx, actorId, households, "close");
         if (!personBgOpen.has({ status: fresh.status })) throw new ReviewError("wrong_phase", "Only an open check review can be closed as opened for the wrong person.");
         const { count } = await tx.orgMembershipProcess.updateMany({
@@ -874,7 +876,7 @@ export async function boardReopenWrongPersonClose(processId: number, actorId: nu
         const people = await reopenPeople(tx, processId, fresh.subjectPersonId, unnamedFor);
         if (people.join() !== lockedPeople.join()) throw movedOn();
         await throwIfMoved(tx, fresh, process.subjectPersonId, households);
-        await throwIfDenied(tx, households, "reopened");
+        await throwIfDenied(tx, fresh, households, "reopened");
         await throwIfActorJoined(tx, actorId, households, "reopen");
         const later = await tx.orgMembershipProcess.findFirst({
             where: {
@@ -920,15 +922,29 @@ async function reopenPeople(tx: DbClient, processId: number, subjectPersonId: nu
 }
 
 /** Locks the rows a review act reads, in the order lib/lockOrder.ts states. */
-async function lockReview(tx: TxClient, households: number[], people: (number | null)[], processId: number) {
+async function lockReview(tx: TxClient, households: number[], people: (number | null)[], processId: number, otherHouseholds: (number | null)[] = []) {
     await lockAndFindDeniedHousehold(tx, households);
-    await lockHouseholdRows(tx, households);
+    await lockHouseholdRows(tx, [...households, ...otherHouseholds.filter((id): id is number => id !== null)]);
     await lockPersonRows(tx, people);
     await lockProcessRows(tx, [processId]);
 }
 
+/**
+ * The acting reviewer's household as it stands under lockReview's lock on it, for the
+ * same-household reviewer bar. A household move locks the household it leaves, so
+ * while attest() holds that lock the reviewer cannot move; a move that committed
+ * before the lock is refused here rather than judged on the household they left.
+ */
+async function lockedReviewerHousehold(tx: TxClient, reviewerId: number, lockedHouseholdId: number | null): Promise<number | null> {
+    const now = await tx.person.findUnique({ where: { id: reviewerId }, select: { householdId: true } });
+    if ((now?.householdId ?? null) !== lockedHouseholdId) {
+        throw new ReviewError("wrong_phase", "Your household changed while you were reviewing. Reload and try again.");
+    }
+    return lockedHouseholdId;
+}
+
 /** The locks were chosen before they were taken; refuse if the review's person or households have changed since. */
-async function throwIfMoved(tx: TxClient, fresh: ReviewTarget, lockedSubject: number | null, lockedHouseholds: number[]) {
+export async function throwIfMoved(tx: TxClient, fresh: ReviewTarget, lockedSubject: number | null, lockedHouseholds: number[]) {
     if (fresh.subjectPersonId !== lockedSubject) throw movedOn();
     const now = await reviewHouseholds(tx, fresh);
     if (now.length !== lockedHouseholds.length || now.some((id) => !lockedHouseholds.includes(id))) throw movedOn();
@@ -941,17 +957,17 @@ type BlockedResetRow = {
 };
 
 /** `householdCheckStarted` for a household application's own household; false for a check review. */
-async function applicationCheckStarted(db: DbClient, orgMembershipId: number | null, app: { bgConsentAt: Date | null }): Promise<boolean> {
+async function applicationCheckStarted(db: DbClient, orgMembershipId: number | null): Promise<boolean> {
     if (orgMembershipId === null) return false;
     const membership = await db.orgMembership.findUnique({ where: { id: orgMembershipId }, select: { householdId: true } });
-    return !!membership && householdCheckStarted(db, membership.householdId, app);
+    return !!membership && householdCheckStarted(db, membership.householdId);
 }
 
 /**
  * The step a BLOCKED review or application resumes at when its block is lifted. A
  * check review returns to waiting for review. A paid, signed household application
  * waits at PENDING_BG_CLEARANCE whatever its check track says: payment is never asked
- * for again, and settleHouseholdBg opens a review if none is under way. Any other
+ * for again. Any other
  * goes back to the external step when its check is not started
  * (`householdCheckStarted`) or the agreement is missing, so it never reaches payment
  * or activation unsigned; an unpaid one otherwise goes to PENDING_PAYMENT.
@@ -961,29 +977,6 @@ export function blockedResetStatus(process: BlockedResetRow, checkStarted: boole
         : process.paidAt && process.contractSignedAt ? "PENDING_BG_CLEARANCE"
         : !checkStarted || !process.contractSignedAt ? "PENDING_EXTERNAL_ACTION"
         : "PENDING_PAYMENT";
-}
-
-/**
- * Payment opened because a check the household already held was recognised, not
- * because anyone reviewed one. The notice above would tell a family a review
- * completed when no reviewer read anything.
- */
-export async function notifyPaymentOpenOnExistingCheck(householdId: number) {
-    await emailHouseholdLeads(
-        householdId,
-        "membership.paymentOpenExistingCheck",
-        { actionLink: `${config.baseUrl()}/membership` },
-        "Payment-open notice failed:",
-    );
-}
-
-async function notifyPaymentOpen(householdId: number) {
-    await emailHouseholdLeads(
-        householdId,
-        "membership.paymentOpen",
-        { actionLink: `${config.baseUrl()}/membership` },
-        "Payment-open notice failed:",
-    );
 }
 
 function audit(db: DbClient, actor: AuditActor, processId: number, oldData: object, newData: object) {

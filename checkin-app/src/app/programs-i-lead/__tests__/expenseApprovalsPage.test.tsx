@@ -75,6 +75,6 @@ describe("Programs I Lead › Expense approvals", () => {
   it("shows a FINANCE holder who approves a bucket the FINANCE views too", () => {
     mockUser = { id: 3, isFinance: true };
     render(<MantineProvider><Page /></MantineProvider>);
-    expect(tabs()).toEqual(expect.arrayContaining(["awaiting_me", "assign_ownership", "resolve_ownership", "owner_exception"]));
+    expect(tabs()).toEqual(expect.arrayContaining(["awaiting_me", "assign_ownership", "owner_exception"]));
   });
 });

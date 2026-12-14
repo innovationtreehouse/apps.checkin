@@ -27,6 +27,7 @@ import crypto from 'crypto';
 import { POST as programsPOST } from '@/app/api/programs/route';
 import { POST as webhookPOST } from '@/app/api/webhooks/shopify/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { DEV_MOCK_SHOPIFY_WEBHOOK_SECRET } from '@/lib/config';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
@@ -36,7 +37,7 @@ import { signCheckout } from '@/lib/programs/checkoutSignature';
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
 
 const TAG = 'shopify-roundtrip-test';
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
@@ -90,22 +91,22 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
         // suite default set by jest.setup.js is 'dev' — flip it here, restore in afterAll.
         process.env.CHECKIN_ENV = 'local';
 
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
         });
         boardId = board.id;
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, household: { create: { name: `Lead HH ${TAG}` } } },
         });
         leadId = lead.id;
-        const participant = await prisma.person.create({
+        const participant = await fixtureClient.person.create({
             data: { email: `participant-${TAG}@example.com`, name: 'Participant', household: { create: { name: `Participant HH ${TAG}` } } },
         });
         participantId = participant.id;
     });
 
     afterAll(async () => {
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.auditLog.deleteMany({ where: { actorId: boardId } });
         await prisma.program.deleteMany({ where: { id: { in: programIds } } });
         await prisma.person.deleteMany({ where: { id: { in: [boardId, leadId, participantId] } } });
@@ -129,8 +130,8 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
             leadMentorId: leadId,
             startAt: '2026-01-01',
             endAt: '2026-06-30',
-            memberPrice: '25.00',
-            nonMemberPrice: '35.00',
+            orgMemberPrice: '25.00',
+            nonOrgMemberPrice: '35.00',
             maxParticipants: 50,
         }));
         expect(res.status).toBe(200);
@@ -148,7 +149,7 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
 
         // Enroll the participant the normal PENDING-awaiting-payment way (what the
         // real enroll flow does before checkout; not the part under test here).
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId: data.program.id, personId: participantId, status: 'PENDING', pendingSince: new Date() },
         });
 
@@ -185,8 +186,8 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
                 leadMentorId: leadId,
                 startAt: '2026-01-01',
                 endAt: '2026-06-30',
-                memberPrice: '25.00',
-                nonMemberPrice: '35.00',
+                orgMemberPrice: '25.00',
+                nonOrgMemberPrice: '35.00',
                 maxParticipants: 50,
             }));
             expect(res.status).toBe(200);

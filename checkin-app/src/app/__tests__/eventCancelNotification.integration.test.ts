@@ -16,6 +16,7 @@ import { PATCH } from '@/app/api/events/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -38,13 +39,13 @@ describe("PATCH /api/events/[id] cancel — attendee notification (characterizat
     let adminHouseholdId: number;
 
     beforeAll(async () => {
-        const a = await prisma.person.create({
+        const a = await fixtureClient.person.create({
             data: { name: 'Notify Attendee', email: `attendee-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         attendeeId = a.id;
         attendeeHouseholdId = a.householdId;
 
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { name: 'Notify Admin', email: `admin-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;

@@ -32,8 +32,6 @@ type NewEvent = {
 };
 
 export const POST = withAuth({}, async (req, auth) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
-
     try {
         const body = await req.json();
         const { name, description, programId, startDate, startTime, endTime, recurrence } = body;

@@ -1,4 +1,4 @@
-import { db } from "../db";
+import { conflictOnUniqueRace, db } from "../db";
 import { createProposalRepository } from "../repositories/proposal";
 import { createCatalogRepository } from "../repositories/catalog";
 import { nextProvisionalSequenceId } from "../db/sequence";
@@ -7,7 +7,7 @@ import type { ProvisionalItem, ProvisionalItemStatus, UsageBehavior } from "../d
 import { buildProvisionalGtin13, isProvisionalGtin13, parseProvisionalSequence } from "../lib/gtin";
 import { ServiceError } from "@checkin/component-kit";
 import { reviewTransitionError } from "./categoryService";
-import { allocateAndInsertItem, resolveItemContext } from "./itemService";
+import { ITEM_NAME_TAKEN, allocateAndInsertItem, resolveItemContext } from "./itemService";
 import { emitOrgEvent, recordTransition, transactionWithEvents } from "./orgEventService";
 import { getCanonicalConversion } from "./referenceMatchingService";
 import { assertProvisionalProposalTransition } from "../workflows/provisional-proposal.machine";
@@ -84,7 +84,15 @@ export async function createProvisionalItem(
   });
 }
 
-export async function approveProvisionalProposal(
+export function approveProvisionalProposal(
+  proposalId: number,
+  userId: number,
+  overrides: ApproveProvisionalProposalOverrides
+): Promise<{ realGtin13: string }> {
+  return conflictOnUniqueRace(() => approveOnce(proposalId, userId, overrides), ITEM_NAME_TAKEN);
+}
+
+async function approveOnce(
   proposalId: number,
   userId: number,
   overrides: ApproveProvisionalProposalOverrides
@@ -141,13 +149,13 @@ export async function approveProvisionalProposal(
       mappingType: "approved_new",
     });
 
-    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.status, approvedStatus, userId);
+    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.orgId, proposal.status, approvedStatus, userId);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "provisional_approved",
       version: 1,
       provisionalGtin13: proposal.provisionalGtin13,
       realGtin13: created.gtin13,
-      name: finalName,
+      name: itemCtx.name,
       // The new item's canonical factor = the factor the human entered on the
       // provisional proposal at intake. version 1: brand-new item.
       conversionFactor: proposal.conversionFactor,
@@ -192,7 +200,7 @@ export async function rejectProvisionalProposal(
   await transactionWithEvents(async (tx) => {
     const claimed = await proposalRepo.transitionProvisionalItem(tx, proposalId, proposal.status, { status: rejectedStatus, reviewedByUserId: userId, reviewedAt: now, rejectionReason: reason });
     if (claimed === 0) throw new ServiceError(409, ALREADY_REVIEWED);
-    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.status, rejectedStatus, userId, reason);
+    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.orgId, proposal.status, rejectedStatus, userId, reason);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "provisional_rejected",
       version: 1,
@@ -216,7 +224,7 @@ export async function mapProvisionalToExisting(
     throw reviewTransitionError(err, proposal.status !== "pending", ALREADY_REVIEWED);
   }
 
-  const item = await catalogRepo.findItemByGtin13(realGtin13);
+  const item = await catalogRepo.findActiveItemByGtin13(realGtin13);
   if (!item) throw new ServiceError(400, "Item not found in catalog");
 
   const now = new Date();
@@ -238,7 +246,7 @@ export async function mapProvisionalToExisting(
       mappingType: "mapped_to_existing",
     });
 
-    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.status, mappedStatus, userId);
+    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.orgId, proposal.status, mappedStatus, userId);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "provisional_mapped_to_existing",
       version: 1,

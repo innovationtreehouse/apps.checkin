@@ -1,17 +1,11 @@
 import { db } from "../db";
-import { reimburseeUnknown } from "../lib/signoff";
-import { OUTBOX_HOLD_FIELDS, unsignedLinesForExpenses } from "../lib/signoff-facts";
+import { OUTBOX_HOLD_FIELDS, outboxHolds } from "../lib/signoff-facts";
 import { waitingOnLabel, type ExpenseWaitingOn } from "../lib/waiting-on";
 
-/** Each expense's state label, read for all of them together; a QB Pending one names what holds it. */
+/** Each expense's state label, read for all of them together; a held qb_pending one names what holds it. */
 export async function waitingOnLabels(rows: readonly { id: string; state: string }[]): Promise<ExpenseWaitingOn[]> {
   const pendingIds = rows.filter((r) => r.state === "qb_pending").map((r) => r.id);
   const pending = pendingIds.length === 0 ? [] : await db.expense.findMany({ where: { id: { in: pendingIds } }, select: OUTBOX_HOLD_FIELDS });
-  const holds = await unsignedLinesForExpenses(db, pending, { readOnly: true });
-  const byId = new Map(pending.map((e) => [e.id, e]));
-  return rows.map((r) => {
-    const e = byId.get(r.id);
-    const lineHolds = [...(holds.get(r.id)?.values() ?? [])].flat();
-    return { expenseId: r.id, label: waitingOnLabel(r.state, e ? reimburseeUnknown(e) : false, lineHolds) };
-  });
+  const holds = await outboxHolds(db, pending, { readOnly: true });
+  return rows.map((r) => ({ expenseId: r.id, label: waitingOnLabel(r.state, holds.get(r.id)) }));
 }

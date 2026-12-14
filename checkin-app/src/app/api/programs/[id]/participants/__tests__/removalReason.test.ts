@@ -11,7 +11,7 @@ jest.mock("@/lib/auth", () => ({
 }));
 
 const remove = (reason: string) => DELETE(
-    new Request("http://x/api/programs/1/participants", { method: "DELETE", body: JSON.stringify({ participantId: 5, reason }) }),
+    new Request("http://x/api/programs/1/participants", { method: "DELETE", body: JSON.stringify({ personId: 5, reason }) }),
     { params: Promise.resolve({ id: "1" }) },
 );
 

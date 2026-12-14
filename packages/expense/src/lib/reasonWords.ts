@@ -12,8 +12,7 @@ export function reasonText(r: QueueReason, currency: string): string {
   const money = (cents: number | null) => formatCents(cents ?? 0, currency);
   switch (r.code) {
     case "BUCKET_TO_ASSIGN": return "Bucket to assign";
-    case "BUCKET_UNKNOWN": return "Bucket unknown";
-    case "OWNER_EXCEPTION": return "Exception raised by a budget owner";
+    case "OWNER_EXCEPTION": return "Exception raised by a bucket's owner";
     case "CAPITAL_REVIEW": return "Capital review";
     case "CAPITAL_THRESHOLDS_UNSET": return "The capital review thresholds are not set, so every expense waits here; set them or turn capital review off";
     case "DEPRECIATION_CYCLE": return "Depreciation cycle";
@@ -40,7 +39,6 @@ export function reasonText(r: QueueReason, currency: string): string {
 /** Where on the expense page the reason is answered. */
 export const REASON_PLACE: Record<ReasonCode, string> = {
   BUCKET_TO_ASSIGN: "Assign bucket, in the lines",
-  BUCKET_UNKNOWN: "Resolve bucket, in the lines",
   OWNER_EXCEPTION: "Reject exception or Assign bucket, in the lines",
   CAPITAL_REVIEW: "Capital review panel",
   CAPITAL_THRESHOLDS_UNSET: "Expense settings",

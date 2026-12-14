@@ -1,13 +1,15 @@
-import { NextResponse } from "next/server";
-import { withAuth, getOptionalSessionUser } from "@/lib/auth";
+import { NextResponse, type NextRequest } from "next/server";
+import type { Program } from "@/generated/prisma/client";
+import { withAuth } from "@/lib/auth";
+import { ApiResponseError, handler } from "@/security/handler";
+import type { AuthenticatedUser } from "@/types/auth";
 import prisma from "@/lib/prisma";
 import { sendNotification } from "@/lib/notifications";
 import { createClaimantProduct, createShopifySingleVariantProgram, programProductHandle } from "@/lib/shopify/products";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { adjustProgramInventory } from "@/lib/shopify/stock";
-import { logBackendError, logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import { isMembershipFeeSettled } from "@/lib/orgMembership";
-import { config } from "@/lib/config";
 import { dollarsToCentsOrNull } from "@checkin/money";
 import { apiError } from "@/lib/api-response";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
@@ -25,6 +27,10 @@ import { ARCHIVED_HOUSEHOLD_REFUSAL, lockLiveHouseholdsOf } from "@/lib/househol
 import { ServiceError } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
+import { SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
+import { emailAfterAssignment } from "@/lib/membership/positionCheck";
+import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
+import { copyPriceRefusal, copyVolunteers, countLapsedChecks, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
 
 
 // Public catalog projection: every Program column whose `/// @sensitivity:` tier
@@ -55,133 +61,92 @@ const PUBLIC_PROGRAM_SELECT = {
     shopifyVariantId: true,
     claimantShopifyProductId: true,
     claimantShopifyVariantId: true,
+    previousRunId: true,
+    ongoing: true,
+    reservationsEnabled: true,
+    confirmationDeadline: true,
+    confirmationReminderDays: true,
 } as const;
 
-// GET is the PUBLIC program catalog — anonymous callers legitimately get the
-// non-draft list minus the members-only-and-hidden programs (asserted by
-// programsAPI.integration.test.ts), so it can't move to withAuth (which 401s
-// anonymous). getOptionalSessionUser applies the shared denied-household gate: a
-// denied member is locked out of the whole app, so it collapses to undefined
-// (anonymous) — they see only the public list and never the hidden members-only
-// programs isMembershipFeeSettled would otherwise reveal.
-export async function GET(req: Request) {
-    const user = await getOptionalSessionUser(req);
-
-    // ops-stg access gate: getOptionalSessionUser collapses a gate-rejected caller
-    // (denied household, or on staging a non-org/non-canAccessStaging caller) to
-    // `undefined` — the SAME shape as a genuinely anonymous visitor, which is the
-    // intended "public catalog" happy path in prod/dev. On staging this route
-    // serves the full prod-copied catalog (names, dates, prices, Shopify ids, live
-    // enrollment counts), so without this explicit check an anonymous curl reads it
-    // straight through the "public visitor" branch below. See
-    // tests/security/routeAuthDrift.test.ts rule 4, which fails any future
-    // getOptionalSessionUser caller that forgets this.
-    if (config.isStaging() && !user) {
-        return apiError("Unauthorized", 401);
-    }
-
+// The public catalog: every caller is admitted and sees the same columns; the
+// session only widens which rows. authenticateRequest turns a refused session
+// (denied household, open household question) into an unauthenticated one, so it
+// sees what an anonymous visitor sees. On staging, resolveAccess 401s anonymous.
+export const GET = handler('GET /api/programs', async ({ req, auth }) => {
+    const user = auth.type === 'session' ? auth.user : undefined;
     try {
-        const { searchParams } = new URL(req.url);
-        const activeOnly = searchParams.get("active") === "true";
-
-        // Determine if the user is allowed to see hidden members-only programs
-        let canSeeMembersOnly = false;
-
-        if (user) {
-            if (user.isSysadmin || user.isBoardMember) {
-                canSeeMembersOnly = true;
-            } else {
-                // The membership fee is settled, not "is a member": a paid household awaiting
-                // background clearance sees members-only programs too.
-                canSeeMembersOnly = await isMembershipFeeSettled(user.id);
-            }
-        }
-
-        const andClauses: Record<string, unknown>[] = [];
-
-        if (activeOnly) {
-            andClauses.push({ endAt: { gte: new Date() } });
-        }
-
-        // A members-only program is hidden from non-members unless its leader opted
-        // it into the public catalogue (publiclyVisible) — enrollment stays gated.
-        if (!canSeeMembersOnly) {
-            andClauses.push({ OR: [{ orgMemberOnly: false }, { publiclyVisible: true }] });
-        }
-
-        let canSeeDrafts = false;
-        let userId: number | undefined;
-        if (user) {
-            userId = user.id;
-            if (user.isSysadmin || user.isBoardMember) {
-                canSeeDrafts = true;
-            }
-        }
-
-        if (!canSeeDrafts) {
-            if (userId && !isNaN(userId)) {
-                andClauses.push({
-                    OR: [
-                        { phase: { not: 'PLANNING' } },
-                        { leadMentorId: userId }
-                    ]
-                });
-            } else {
-                andClauses.push({ phase: { not: 'PLANNING' } });
-            }
-        }
-
-        const fetchPrograms = () => prisma.program.findMany({
-            where: andClauses.length > 0 ? { AND: andClauses } : undefined,
-            orderBy: { startAt: 'asc' },
-            select: {
-                ...PUBLIC_PROGRAM_SELECT,
-                _count: {
-                    select: {
-                        participants: { where: ENROLLED_PARTICIPANT },
-                        volunteers: true,
-                        events: true
-                    }
-                }
-            }
-        });
-
-        // ANONYMOUS-ONLY cache (lib/staleCache): the where-clause is identical for
-        // every signed-out caller, so one entry serves them all — and a session
-        // (draft/mentor visibility varies the payload) never touches it, which is
-        // what makes the cache leak-proof by construction.
-        //
-        // ONLY the static rows are cached — never enrollment figures. The counts
-        // come from a separate LIVE query raced against a short timeout: merged in
-        // when the database answers, omitted entirely when it doesn't (resume).
-        // Stale program names are fine; stale "spots taken" numbers are not.
-        if (!userId && !canSeeDrafts) {
-            const { value: staticRows } = await staleWhileRevalidate(
-                "programs:public:static",
-                60_000,
-                () => prisma.program.findMany({
-                    where: andClauses.length > 0 ? { AND: andClauses } : undefined,
-                    orderBy: { startAt: 'asc' },
-                    select: PUBLIC_PROGRAM_SELECT,
-                }),
-            );
-            const counts = await Promise.race([
-                prisma.program.findMany({
-                    where: { id: { in: staticRows.map((prg) => prg.id) } },
-                    select: { id: true, _count: { select: { participants: { where: ENROLLED_PARTICIPANT }, volunteers: true, events: true } } },
-                }).catch(() => null),
-                new Promise<null>((resolve) => { const t = setTimeout(() => resolve(null), 2_500); t.unref?.(); }),
-            ]);
-            const countById = new Map((counts ?? []).map((c) => [c.id, c._count]));
-            const today = await orgToday();
-            return NextResponse.json(staticRows.map((prg) => withClosedBy({ ...prg, _count: countById.get(prg.id) }, today)));
-        }
-        const today = await orgToday();
-        return NextResponse.json((await fetchPrograms()).map((prg) => withClosedBy(prg, today)));
+        return { ProgramCatalogRow: await catalogRows(req, user) };
     } catch (error) {
         await logBackendError(error, "GET /api/programs");
-        return apiError("Failed to fetch programs", 500);
+        throw new ApiResponseError(500, "Failed to fetch programs");
     }
+});
+
+async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined) {
+    const { searchParams } = new URL(req.url);
+    const activeOnly = searchParams.get("active") === "true";
+
+    // The membership fee is settled, not "is a member": a paid household awaiting
+    // background clearance sees members-only programs too.
+    const isStaff = Boolean(user && (user.isSysadmin || user.isBoardMember));
+    const canSeeMembersOnly = isStaff || (user ? await isMembershipFeeSettled(user.id) : false);
+
+    const andClauses: Record<string, unknown>[] = [];
+
+    if (activeOnly) {
+        andClauses.push({ endAt: { gte: new Date() } });
+    }
+
+    // A members-only program is hidden from non-members unless its leader opted
+    // it into the public catalogue (publiclyVisible) — enrollment stays gated.
+    if (!canSeeMembersOnly) {
+        andClauses.push({ OR: [{ orgMemberOnly: false }, { publiclyVisible: true }] });
+    }
+
+    if (!isStaff) {
+        andClauses.push(user
+            ? { OR: [{ phase: { not: 'PLANNING' } }, { leadMentorId: user.id }] }
+            : { phase: { not: 'PLANNING' } });
+    }
+
+    const where = andClauses.length > 0 ? { AND: andClauses } : undefined;
+    const today = await orgToday();
+
+    // ANONYMOUS-ONLY cache (lib/staleCache): the where-clause is identical for
+    // every signed-out caller, so one entry serves them all — and a session
+    // (draft/mentor visibility varies the payload) never touches it, which is
+    // what makes the cache leak-proof by construction.
+    //
+    // ONLY the static rows are cached — never enrollment figures. The counts
+    // come from a separate LIVE query raced against a short timeout: merged in
+    // when the database answers, omitted entirely when it doesn't.
+    // Stale program names are fine; stale "spots taken" numbers are not.
+    if (!user) {
+        const { value: staticRows } = await staleWhileRevalidate(
+            "programs:public:static",
+            60_000,
+            () => prisma.program.findMany({ where, orderBy: { startAt: 'asc' }, select: PUBLIC_PROGRAM_SELECT }),
+        );
+        const counts = await Promise.race([
+            prisma.program.findMany({
+                where: { id: { in: staticRows.map((prg) => prg.id) } },
+                select: { id: true, _count: { select: { participants: { where: ENROLLED_PARTICIPANT }, volunteers: true, events: true } } },
+            }).catch(() => null),
+            new Promise<null>((resolve) => { const t = setTimeout(() => resolve(null), 2_500); t.unref?.(); }),
+        ]);
+        const countById = new Map((counts ?? []).map((c) => [c.id, c._count]));
+        return staticRows.map((prg) => {
+            const count = countById.get(prg.id);
+            return withClosedBy(count ? { ...prg, _count: count } : prg, today);
+        });
+    }
+
+    const rows = await prisma.program.findMany({
+        where,
+        orderBy: { startAt: 'asc' },
+        select: { ...PUBLIC_PROGRAM_SELECT, _count: { select: { participants: { where: ENROLLED_PARTICIPANT }, volunteers: true, events: true } } },
+    });
+    return rows.map((prg) => withClosedBy(prg, today));
 }
 
 // saleEndedAt is internal-tier and not selected; the off-sale date alone decides, as the claim route does until the sweep runs.
@@ -189,21 +154,37 @@ function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], '
     return { ...prg, enrollmentClosedBy: enrollmentClosedBy({ ...prg, saleEndedAt: null }, prg._count?.participants, today) };
 }
 
-// Creating a program names its lead, and only the Board assigns one.
-export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
+const STALE_PRICE_KEYS_MESSAGE = 'This page is out of date. Reload it and enter the prices again.';
 
-    // Hoisted so the catch can name an orphaned Shopify product (created, but its ids not saved) for manual cleanup.
+const CREATED_BUT_UNFINISHED = "Program created, but finishing its setup failed. Run Sync to Shopify to link its store products.";
+
+// Creating a program names its lead, and only the Board assigns one. With
+// `copyFromProgramId` it copies that program's announce opt-in and volunteers too.
+export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => {
     let shopifyData: { shopifyProductId: string, shopifyVariantId: string } | null = null;
     let claimantData: { claimantShopifyProductId: string, claimantShopifyVariantId: string } | null = null;
+    // Set once the program row commits; from then on the create has succeeded.
+    let newProgram: Program | null = null;
 
     try {
         const body = await req.json();
-        const { leadMentorId, startAt, endAt, appliesToYear, orgMemberOnly, publiclyVisible, minAge, maxAge, memberPrice, nonMemberPrice, maxParticipants } = body;
+        // A create page from an older build sends bare memberPrice/nonMemberPrice; reading
+        // neither would save a paid program as free, so ask that page to reload.
+        if ('memberPrice' in body || 'nonMemberPrice' in body) {
+            return apiError(STALE_PRICE_KEYS_MESSAGE, 400);
+        }
+        const { leadMentorId, startAt, endAt, appliesToYear, orgMemberOnly, publiclyVisible, minAge, maxAge, orgMemberPrice, nonOrgMemberPrice, maxParticipants } = body;
 
         const parsedName = parseProgramName(body.name ?? "");
         if (!parsedName.ok) return apiError(parsedName.message, 400);
         const { name } = parsedName;
+
+        let copySource: CopySource | null = null;
+        if (body.copyFromProgramId != null) {
+            const sourceId = Number(body.copyFromProgramId);
+            copySource = Number.isInteger(sourceId) ? await loadCopySource(sourceId) : null;
+            if (!copySource) return apiError("The program to copy was not found", 404);
+        }
 
         if (!leadMentorId) {
             return apiError("Program Leader is required", 400);
@@ -217,7 +198,8 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         if (!mentor) {
             return apiError("Program Leader not found", 400);
         }
-        if (!isLeaderAgeEligible(mentor, await orgToday())) {
+        const today = await orgToday();
+        if (!isLeaderAgeEligible(mentor, today)) {
             return apiError("Program Leader must be at least 23 years old", 400);
         }
         const noEmail = leaderEmailRefusal(mentor);
@@ -272,18 +254,28 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         }
 
         // Client sends a raw dollar string; tolerate a number too. Convert to cents here.
-        const mPrice = dollarsToCentsOrNull(memberPrice != null ? String(memberPrice) : undefined);
-        const nmPrice = dollarsToCentsOrNull(nonMemberPrice != null ? String(nonMemberPrice) : undefined);
+        const orgMemberCents = dollarsToCentsOrNull(orgMemberPrice != null ? String(orgMemberPrice) : undefined);
+        const nonOrgMemberCents = dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined);
+        if (copySource) {
+            const priceRefusal = copyPriceRefusal({ free: body.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: orgMemberOnly === true });
+            if (priceRefusal) return apiError(priceRefusal, 400);
+            if (await refuseCopiedVolunteers(auth.user.id, copySource)) return apiError(SELF_GRANT_REFUSAL_MESSAGE, 403);
+            const lapsed = await countLapsedChecks(copySource.volunteers, today);
+            if (lapsed > 0 && body.acknowledgeCheck !== true) {
+                return NextResponse.json({ error: lapsedCheckMessage(lapsed), code: CHECK_ACKNOWLEDGEMENT_CODE }, { status: 409 });
+            }
+        }
+        const copiedVolunteers = copySource?.volunteers ?? [];
 
         // Single-pool model: ONE Shopify variant, priced at the base/non-member
         // rate; member pricing is a checkout-time discount code, not a second
         // variant. The member price is never sent to the store: with no full
         // price there is no store product (sync-shopify mints it once one is set).
-        const basePriceCents = nmPrice;
+        const basePriceCents = nonOrgMemberCents;
 
         // The row commits before any store product exists, so a create refused as a duplicate name leaves nothing in Shopify.
-        const createdProgram = await prisma.$transaction(async (tx) => {
-            await lockLiveHouseholdsOf(tx, [mentorId]);
+        const { created: createdProgram, ackIds: copyAckIds } = await prisma.$transaction(async (tx) => {
+            await lockLiveHouseholdsOf(tx, [mentorId, ...copiedVolunteers.map((v) => v.personId)]);
             const created = await tx.program.create({
                 data: {
                     ...programNameFields(name),
@@ -298,23 +290,27 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
                     publiclyVisible: (orgMemberOnly || false) && (publiclyVisible || false),
                     minAge: minAge ?? null,
                     maxAge: maxAge ?? null,
-                    orgMemberPriceCents: mPrice,
-                    nonOrgMemberPriceCents: nmPrice,
+                    orgMemberPriceCents: orgMemberCents,
+                    nonOrgMemberPriceCents: nonOrgMemberCents,
                     maxParticipants: maxPart,
+                    announceOnOpen: copySource?.announceOnOpen ?? false,
                 }
             });
             await recordAudit(tx, personActor(auth.user.id), {
                 action: 'CREATE',
                 tableName: 'Program',
                 affectedEntityId: created.id,
-                newData: created
+                newData: copySource ? { ...created, copiedFromProgramId: copySource.id } : created
             });
-            return created;
+            const ackIds = await copyVolunteers(tx, created.id, copiedVolunteers, auth.user.id, body.acknowledgeCheck === true, today);
+            return { created, ackIds };
         });
+        newProgram = createdProgram;
         await openPersonAgreementOnEngage(mentorId);
+        for (const v of copiedVolunteers) await openPersonAgreementOnEngage(v.personId);
+        for (const ackId of copyAckIds) await emailAfterAssignment([ackId], auth.user.id);
 
         // Stable handles, so a Sync to Shopify run after a failure here finds these products instead of minting twice.
-        let newProgram = createdProgram;
         if (basePriceCents && basePriceCents > 0) {
             shopifyData = await createShopifySingleVariantProgram(name, basePriceCents, maxPart, programProductHandle(createdProgram, "public"), !(await isProgramStoreClosed()));
             // Without it checkout falls back to the public variant; the board can mint it later via sync-shopify.
@@ -343,7 +339,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         const stockOk = !shopifyData || await adjustProgramInventory(newProgram, maxPart, "initial-stock", { inRequest: true });
 
         const responseObj: Record<string, unknown> = { success: true, program: newProgram };
-        if (((mPrice && mPrice > 0) || (nmPrice && nmPrice > 0)) && !shopifyData) {
+        if (((orgMemberCents && orgMemberCents > 0) || (nonOrgMemberCents && nonOrgMemberCents > 0)) && !shopifyData) {
             responseObj.warning = "Program created, but Shopify integration failed or is not configured. Payment links will not work.";
         } else if (shopifyData && !claimantData) {
             responseObj.warning = "Program created, but its Shopify reserved-seat product failed, so payment links will not work. Run Sync to Shopify to retry.";
@@ -351,15 +347,21 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
             responseObj.warning = "Program created, but setting its Shopify stock failed, so it may show as sold out. Check System Status > Link Status.";
         }
 
+        const skipped = copySource?.skippedVolunteerIds.length ?? 0;
+        const demoted = copySource?.demotedCoreIds.length ?? 0;
+        const notices = [
+            skipped > 0 && `${skipped} volunteer${skipped === 1 ? " was" : "s were"} not copied because their household is archived.`,
+            demoted > 0 && `${demoted} core volunteer${demoted === 1 ? " was" : "s were"} copied as ${demoted === 1 ? "a plain volunteer" : "plain volunteers"}: a core volunteer must be an adult.`,
+        ].filter(Boolean);
+        if (notices.length > 0) responseObj.copyNotice = notices.join(" ");
+
         return NextResponse.json(responseObj);
     } catch (error: unknown) {
+        if (newProgram) {
+            await logBackendError(error, `POST /api/programs: program ${newProgram.id} created, a later step failed`);
+            return NextResponse.json({ success: true, program: newProgram, warning: CREATED_BUT_UNFINISHED });
+        }
         if (isProgramNameTaken(error)) return apiError(PROGRAM_NAME_TAKEN, 409);
-        if (shopifyData?.shopifyProductId) {
-            logger.error("[Shopify] Orphaned product after program DB write failed, manual cleanup needed:", shopifyData.shopifyProductId);
-        }
-        if (claimantData?.claimantShopifyProductId) {
-            logger.error("[Shopify] Orphaned claimant product after program DB write failed, manual cleanup needed:", claimantData.claimantShopifyProductId);
-        }
         if (error instanceof ServiceError) return apiError(error.message, error.status);
         await logBackendError(error, "POST /api/programs");
         return apiError("Failed to create program", 500);

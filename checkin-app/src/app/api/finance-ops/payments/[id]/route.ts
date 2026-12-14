@@ -6,6 +6,7 @@ import { apiError } from "@/lib/api-response";
 import type { Prisma } from "@/generated/prisma/client";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type GrantSubject } from "@/lib/membership/selfGrantGuard";
 import { orderAttr, ordersByLegacyIds, type MirrorOrder } from "@/lib/shopifyRead/client";
+import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
 import { walkMergeChain } from "@/lib/person/mergeChain";
 import { personActor, recordAudit } from "@/lib/auditActor";
 
@@ -20,10 +21,6 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
     { roles: ['isBoardMember'] },
     async (request: NextRequest, auth, { params }) => {
-        if (auth.type !== 'session') {
-            return apiError("Unauthorized", 401);
-        }
-
         try {
             const { id: idParam } = await params;
             const id = parseInt(idParam, 10);
@@ -31,10 +28,17 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
                 return apiError("Invalid exception ID", 400);
             }
 
-            const body = await request.json();
-            const action = body.action;
+            const body: unknown = await request.json().catch(() => null);
+            if (!body || typeof body !== 'object' || Array.isArray(body)) {
+                return apiError("Request body must be a JSON object", 400);
+            }
+            const action = 'action' in body ? body.action : undefined;
+            const note = 'note' in body ? body.note : undefined;
             if (action !== 'acknowledge' && action !== 'resolve') {
                 return apiError("action must be 'acknowledge' or 'resolve'", 400);
+            }
+            if (note !== undefined && note !== null && typeof note !== 'string') {
+                return apiError("note must be a string", 400);
             }
 
             const conflict = await exceptionConflict(id, auth.user.id, { action });
@@ -52,7 +56,7 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
                           status: 'RESOLVED' as const,
                           resolvedById: auth.user.id,
                           resolvedAt: new Date(),
-                          resolutionNote: typeof body.note === 'string' ? body.note : null,
+                          resolutionNote: typeof note === 'string' ? note : null,
                       };
 
             const updated = await prisma.$transaction(async (tx) => {
@@ -138,8 +142,7 @@ async function exceptionConflict(id: number, actorId: number, attempted: Prisma.
 }
 
 function orderAccountIds(order: MirrorOrder): number[] {
-    const raw = orderAttr(order, "CheckMeIn_Account_ID") ?? "";
-    return raw.split(",").map((s) => parseInt(s.trim(), 10)).filter((n) => !isNaN(n));
+    return parseCheckinAccountIds(orderAttr(order, "CheckMeIn_Account_ID") ?? "");
 }
 
 /** The person plus every record it was merged into, so a merged-away id still resolves to its survivor's household. */

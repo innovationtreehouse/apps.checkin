@@ -39,7 +39,7 @@ const everything: AuthenticatedUser = {
 const identified: AuthResult = { type: 'session', user: everything };
 const idless: AuthResult = { type: 'session', user: Object.assign({ ...everything }, { id: undefined }) };
 
-// A context as if the caller leads and core-vols program 1, so only the id guard can deny.
+// A context as if the caller leads, core-vols and administers program 1, so only the id guard can deny.
 const callerContext: CallerContext = {
     selfId: undefined,
     householdId: 7,
@@ -52,6 +52,7 @@ const callerContext: CallerContext = {
     eventIdsInScopePrograms: new Set<number>(),
     activeVisitorIds: new Set<number>(),
     ledHouseholdMemberIds: new Set<number>(),
+    programsAdministered: new Set([1]),
 };
 
 // With and without an id param: 'self' admits on a matching id, or on none.
@@ -73,7 +74,7 @@ describe('id-less session', () => {
 
     test.each<Authorize>([
         'authenticated', 'self', 'catalog-viewer', 'receipt-submitter', 'inventory-manager', 'finance', 'finance-or-board', 'expense-approver', 'expense-signer',
-        'certifier', 'program-lead-mentor', 'program-roster-staff', 'program-core-volunteer', 'household-lead', 'household-member',
+        'certifier', 'program-lead-mentor', 'program-roster-staff', 'program-reservation-staff', 'program-core-volunteer', 'household-lead', 'household-member',
         { anyRole: ['isSysadmin', 'isBoardMember', 'isInventoryManager', 'isFinance'] },
     ])('%j denies it, and admits the same caller with an id', async (authorize) => {
         for (const params of PARAMS) {

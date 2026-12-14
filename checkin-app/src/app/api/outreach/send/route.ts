@@ -30,8 +30,6 @@ class ConcurrentSendError extends Error {}
  * 409 a plain check-then-insert would only approximate.
  */
 export const POST = withAuth({ roles: ROLES }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
-
     let body: { emailType?: string };
     try {
         body = await req.json();

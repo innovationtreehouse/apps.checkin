@@ -36,6 +36,8 @@ const PROGRAMS_ONLY: CtxNeeds = {
     ledHouseholdMembers: false,
     householdMembers: false,
     enrolledPrograms: false,
+    administeredPrograms: false,
+    administeredHouseholds: false,
 };
 
 const ENROLLED_PERSON_IDS = { where: ENROLLED_PARTICIPANT, select: { personId: true } };

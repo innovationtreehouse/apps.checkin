@@ -34,6 +34,13 @@ describe('outreachAudienceWhere', () => {
         expect(where).toContain('"status":"ACTIVE"');
     });
 
+    it('the opening is exactly the leads of live ACTIVE households without a note for the year', () => {
+        expect(outreachAudienceWhere('opening', BOUNDARY, IN_WINDOW)).toStrictEqual({
+            isHouseholdLead: true,
+            household: { archivedAt: null, orgMembership: { status: 'ACTIVE', ...skipNoted(2026) } },
+        });
+    });
+
     it.each(['opening', 'reminder'] as const)('the %s skips a note for the year it is about, inside the window', (type) => {
         expect(json(outreachAudienceWhere(type, BOUNDARY, IN_WINDOW))).toContain(json(skipNoted(2026)).slice(1, -1));
     });

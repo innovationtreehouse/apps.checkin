@@ -15,6 +15,7 @@ import prisma from "@/lib/prisma";
 import { snapshotBoardSettings } from "@/test-helpers/boardSettings";
 import { runReconcile } from "@/lib/finance/reconcile";
 import { signCheckout } from "@/lib/programs/checkoutSignature";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 jest.mock("@/lib/email", () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -82,8 +83,8 @@ async function mirrorOrder(opts: {
 /** A household lead with an OrgMembership and one process at `status`. */
 async function applicant(email: string, status: "PENDING_PAYMENT" | "ACTIVE", shopifyOrderId?: string) {
     const hh = await prisma.household.create({ data: { name: `HH ${TAG} ${email}` } });
-    await prisma.person.create({ data: { email, name: `Lead ${email}`, isHouseholdLead: true, householdId: hh.id } });
-    const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: status === "ACTIVE" ? "ACTIVE" : "NONE" } });
+    await fixtureClient.person.create({ data: { email, name: `Lead ${email}`, isHouseholdLead: true, householdId: hh.id } });
+    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: status === "ACTIVE" ? "ACTIVE" : "NONE" } });
     const proc = await prisma.orgMembershipProcess.create({
         data: {
             orgMembershipId: m.id,
@@ -101,12 +102,12 @@ async function applicant(email: string, status: "PENDING_PAYMENT" | "ACTIVE", sh
 /** A household lead enrolled PENDING in a program sold as `variant-<email>`. */
 async function enrollment(email: string) {
     const hh = await prisma.household.create({ data: { name: `HH ${TAG} ${email}` } });
-    const person = await prisma.person.create({ data: { email, name: `Lead ${email}`, isHouseholdLead: true, householdId: hh.id } });
+    const person = await fixtureClient.person.create({ data: { email, name: `Lead ${email}`, isHouseholdLead: true, householdId: hh.id } });
     const variantId = `variant-${email}`;
     const program = await prisma.program.create({
         data: { appliesToYear: 2026, name: `Program ${TAG} ${email}`, startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
     });
-    await prisma.programParticipant.create({ data: { programId: program.id, personId: person.id, status: "PENDING" } });
+    await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: person.id, status: "PENDING" } });
     return { programId: program.id, personId: person.id, variantId, checkoutSig: signCheckout(program.id, [person.id], hh.id) };
 }
 
@@ -126,7 +127,7 @@ beforeAll(async () => {
     process.env.SHOPIFY_READ_DATABASE_URL = urlFor(MIRROR_DB);
 
     restoreBoardSettings = await snapshotBoardSettings();
-    const settings = { standardMembershipFeeCents: 5000, volunteerMembershipFeeCents: 2000, orgMembershipYearBoundary: null, shopifyReconcileCursorAt: null };
+    const settings = { standardMembershipFeeCents: 5000, volunteerMembershipFeeCents: 2000, orgMembershipYearBoundary: null, shopifyReconcileCursorAt: null, shopifyReconcileCursorGid: null };
     await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...settings }, update: settings });
     await prisma.membershipYearVariant.create({ data: { membershipYear: MEMBERSHIP_YEAR, shopifyVariantId: MEMBERSHIP_VARIANT } });
 }, 60_000);
@@ -143,7 +144,7 @@ afterAll(async () => {
     await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
     await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
-    await prisma.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
     await prisma.program.deleteMany({ where: { id: { in: programIds } } });
     await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });

@@ -5,14 +5,12 @@ import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
+import { isSafetyGuideUrl, SAFETY_GUIDE_URL_ERROR } from "@/lib/safetyGuide";
+import { isToolName, isToolNameTaken, TOOL_NAME_REQUIRED, TOOL_SELECT, toolNameFields, toolNameTakenResponse } from "@/lib/shop/toolName";
 
-export const GET = withAuth({}, async (_req, auth) => {
-    // withAuth funnels the denied-household check (auth.ts) and rejects kiosk —
-    // a raw getServerSession would let a board-denied member keep reading shop data.
-    if (auth.type !== 'session') {
-        return apiError("Unauthorized", 401);
-    }
-
+// withAuth funnels the denied-household check (auth.ts) and rejects kiosk —
+// a raw getServerSession would let a board-denied member keep reading shop data.
+export const GET = withAuth({}, async () => {
     try {
         const tools = await prisma.tool.findMany({
             orderBy: { name: 'asc' },
@@ -33,9 +31,6 @@ export const GET = withAuth({}, async (_req, auth) => {
 });
 
 export const POST = withAuth({}, async (req, auth) => {
-    if (auth.type !== 'session') {
-        return apiError("Unauthorized", 401);
-    }
     const session = { user: auth.user };
 
     const isAuthorized = session.user?.isSysadmin || session.user?.isBoardMember;
@@ -44,20 +39,26 @@ export const POST = withAuth({}, async (req, auth) => {
         return apiError("Forbidden: Only admins and board members can create tools", 403);
     }
 
+    let name = "";
     try {
         const body = await req.json();
-        const { name, safetyGuide } = body;
+        const { safetyGuide } = body;
 
-        if (!name) {
-            return apiError("Tool name is required", 400);
+        if (!isToolName(body.name)) {
+            return apiError(TOOL_NAME_REQUIRED, 400);
+        }
+        name = body.name;
+        if (safetyGuide && !isSafetyGuideUrl(safetyGuide)) {
+            return apiError(SAFETY_GUIDE_URL_ERROR, 400);
         }
 
         const newTool = await prisma.$transaction(async (tx) => {
             const tool = await tx.tool.create({
                 data: {
-                    name,
+                    ...toolNameFields(name),
                     safetyGuide: safetyGuide || null
-                }
+                },
+                select: TOOL_SELECT,
             });
             await recordAudit(tx, personActor(session.user.id), {
                 action: 'CREATE',
@@ -71,6 +72,7 @@ export const POST = withAuth({}, async (req, auth) => {
         invalidateKioskCertificationsCache();
         return NextResponse.json({ success: true, tool: newTool });
     } catch (error: unknown) {
+        if (isToolNameTaken(error)) return toolNameTakenResponse(prisma, name);
         await logBackendError(error, "POST /api/shop/tools");
         return apiError("Failed to create tool", 500);
     }

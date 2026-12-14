@@ -19,6 +19,7 @@ const { ConcurrentRunError } = vi.hoisted(() => ({
 vi.mock("@checkin/s-ingest-core", () => ({
   prisma: { __fake: true },
   loadDbConfig: vi.fn(() => ({ storeId: "configured-store" })),
+  loadFiscalYearEndMonth: vi.fn(() => 9),
   loadShopifyConfig: vi.fn(() => ({ endpoint: "https://x/graphql.json", adminToken: "t", cutoverDate: "2026-01-01" })),
   reapStaleRuns: vi.fn(),
   runRetention: vi.fn(),
@@ -71,7 +72,7 @@ it("routes mode=backfill to runBackfill", async () => {
   expect(runRetention).not.toHaveBeenCalled();
 });
 
-it("runs retention on the live store after the incremental sync", async () => {
+it("runs retention on the live store after the incremental sync, with the configured fiscal year end", async () => {
   vi.mocked(runIncremental).mockImplementation(async () => {
     order.push("incremental");
     return { orders: 0, payouts: 0, balanceTransactions: 0 };
@@ -82,7 +83,7 @@ it("runs retention on the live store after the incremental sync", async () => {
   });
   await handler({});
   expect(order).toEqual(["reap", "ensureStore", "incremental", "retention"]);
-  expect(vi.mocked(runRetention).mock.calls[0]).toEqual([prisma, "live-store"]);
+  expect(vi.mocked(runRetention).mock.calls[0]).toEqual([prisma, "live-store", 9]);
 });
 
 it("keeps the sync's result when retention loses the run lock", async () => {
@@ -126,6 +127,23 @@ it("swallows ConcurrentRunError into a benign skip result", async () => {
 it("rethrows any other error", async () => {
   vi.mocked(runIncremental).mockRejectedValue(new Error("boom"));
   await expect(handler({})).rejects.toThrow("boom");
+});
+
+it("stops before any run when the store is unreachable", async () => {
+  vi.mocked(ensureStore).mockRejectedValue(new Error("store unreachable"));
+  await expect(handler({})).rejects.toThrow("store unreachable");
+  expect(runIncremental).not.toHaveBeenCalled();
+  expect(runBackfill).not.toHaveBeenCalled();
+  expect(runRetention).not.toHaveBeenCalled();
+});
+
+it("stops before resolving the store or starting a run when the reaper fails", async () => {
+  vi.mocked(reapStaleRuns).mockRejectedValue(new Error("database unreachable"));
+  await expect(handler({})).rejects.toThrow("database unreachable");
+  expect(ensureStore).not.toHaveBeenCalled();
+  expect(runIncremental).not.toHaveBeenCalled();
+  expect(runBackfill).not.toHaveBeenCalled();
+  expect(runRetention).not.toHaveBeenCalled();
 });
 
 it("rejects an unknown mode at the Zod boundary", async () => {

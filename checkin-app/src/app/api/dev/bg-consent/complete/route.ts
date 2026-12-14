@@ -19,7 +19,6 @@ export const dynamic = "force-dynamic";
  */
 export const POST = withAuth({}, async (_req, auth) => {
     if (!config.bgMockActive()) return apiError("Not available", 404);
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
     const userId = auth.user.id;
 
     try {

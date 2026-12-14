@@ -18,11 +18,11 @@
  * a live authz hole.
  */
 import { PATCH as ADMIN_HH_PATCH } from '@/app/api/membership-ops/households/[id]/route';
-import { POST as PARTICIPANTS_POST } from '@/app/api/membership-ops/participants/route';
-import { PUT as PARTICIPANT_PUT } from '@/app/api/membership-ops/participants/[id]/route';
-import { POST as PARTICIPANT_HH_POST } from '@/app/api/membership-ops/participants/[id]/household/route';
-import { POST as MERGE_POST } from '@/app/api/membership-ops/participants/merge/route';
-import { GET as MERGE_ANALYZE_GET } from '@/app/api/membership-ops/participants/merge/analyze/route';
+import { POST as PARTICIPANTS_POST } from '@/app/api/membership-ops/people/route';
+import { PUT as PARTICIPANT_PUT } from '@/app/api/membership-ops/people/[id]/route';
+import { POST as PARTICIPANT_HH_POST } from '@/app/api/membership-ops/people/[id]/household/route';
+import { POST as MERGE_POST } from '@/app/api/membership-ops/people/merge/route';
+import { GET as MERGE_ANALYZE_GET } from '@/app/api/membership-ops/people/merge/analyze/route';
 import { GET as SYSTEM_HEALTH_GET } from '@/app/api/system-status/health/route';
 import { GET as TRENDS_GET } from '@/app/api/facility/trends/route';
 import { GET as ADMIN_TA_GET } from '@/app/api/safety/trusted-adults/route';
@@ -68,6 +68,7 @@ import { GET as SS_LINKS_GET } from '@/app/api/system-status/links/route';
 import { PATCH as SS_LINK_PATCH } from '@/app/api/system-status/links/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -123,7 +124,7 @@ describe('Protected-route role rejection', () => {
     beforeAll(async () => {
         await wipe();
         plainHh = (await prisma.household.create({ data: { name: `Plain HH ${TAG}` } })).id;
-        plainId = (await prisma.person.create({ data: { name: `Plain ${TAG}`, householdId: plainHh } })).id;
+        plainId = (await fixtureClient.person.create({ data: { name: `Plain ${TAG}`, householdId: plainHh } })).id;
         // A real event so events/[id] GET reaches its in-handler staff gate.
         const prog = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Prog ${TAG}` } });
         programId = prog.id;
@@ -135,13 +136,13 @@ describe('Protected-route role rejection', () => {
         // plus foreignLead who leads a SEPARATE program (privileged elsewhere, but
         // not staff of ownedEvent — the cross-program attacker).
         const ownerHh = (await prisma.household.create({ data: { name: `Owner HH ${TAG}` } })).id;
-        ownerLeadId = (await prisma.person.create({ data: { name: `OwnerLead ${TAG}`, householdId: ownerHh } })).id;
+        ownerLeadId = (await fixtureClient.person.create({ data: { name: `OwnerLead ${TAG}`, householdId: ownerHh } })).id;
         const ownedProgram = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Owned Prog ${TAG}`, leadMentorId: ownerLeadId } });
         ownedEventId = (await prisma.event.create({
             data: { programId: ownedProgram.id, name: `Owned Evt ${TAG}`, startAt: new Date('2030-02-01T10:00:00Z'), endAt: new Date('2030-02-01T12:00:00Z') },
         })).id;
         const foreignHh = (await prisma.household.create({ data: { name: `Foreign HH ${TAG}` } })).id;
-        foreignLeadId = (await prisma.person.create({ data: { name: `ForeignLead ${TAG}`, householdId: foreignHh } })).id;
+        foreignLeadId = (await fixtureClient.person.create({ data: { name: `ForeignLead ${TAG}`, householdId: foreignHh } })).id;
         await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Foreign Prog ${TAG}`, leadMentorId: foreignLeadId } });
     });
 
@@ -155,11 +156,11 @@ describe('Protected-route role rejection', () => {
     // ---- ROLE-GATED: 401 unauthenticated + 403 plain user ---------------------
     const roleGated: Case[] = [
         { name: 'PATCH /api/membership-ops/households/[id]', invoke: () => ADMIN_HH_PATCH(nreq('http://localhost/api/membership-ops/households/1', 'PATCH', {}), idCtx(1)) },
-        { name: 'POST /api/membership-ops/participants', invoke: () => PARTICIPANTS_POST(nreq('http://localhost/api/membership-ops/participants', 'POST', {})) },
-        { name: 'PUT /api/membership-ops/participants/[id]', invoke: () => PARTICIPANT_PUT(nreq('http://localhost/api/membership-ops/participants/1', 'PUT', {}), idCtx(1)) },
-        { name: 'POST /api/membership-ops/participants/[id]/household', invoke: () => PARTICIPANT_HH_POST(nreq('http://localhost/api/membership-ops/participants/1/household', 'POST', {}), idCtx(1)) },
-        { name: 'POST /api/membership-ops/participants/merge', invoke: () => MERGE_POST(nreq('http://localhost/api/membership-ops/participants/merge', 'POST', {})) },
-        { name: 'GET /api/membership-ops/participants/merge/analyze', invoke: () => MERGE_ANALYZE_GET(nreq('http://localhost/api/membership-ops/participants/merge/analyze')) },
+        { name: 'POST /api/membership-ops/people', invoke: () => PARTICIPANTS_POST(nreq('http://localhost/api/membership-ops/people', 'POST', {})) },
+        { name: 'PUT /api/membership-ops/people/[id]', invoke: () => PARTICIPANT_PUT(nreq('http://localhost/api/membership-ops/people/1', 'PUT', {}), idCtx(1)) },
+        { name: 'POST /api/membership-ops/people/[id]/household', invoke: () => PARTICIPANT_HH_POST(nreq('http://localhost/api/membership-ops/people/1/household', 'POST', {}), idCtx(1)) },
+        { name: 'POST /api/membership-ops/people/merge', invoke: () => MERGE_POST(nreq('http://localhost/api/membership-ops/people/merge', 'POST', {})) },
+        { name: 'GET /api/membership-ops/people/merge/analyze', invoke: () => MERGE_ANALYZE_GET(nreq('http://localhost/api/membership-ops/people/merge/analyze')) },
         { name: 'GET /api/system-status/health', invoke: () => SYSTEM_HEALTH_GET(nreq('http://localhost/api/system-status/health')) },
         { name: 'GET /api/facility/trends', invoke: () => TRENDS_GET(nreq('http://localhost/api/facility/trends')) },
         { name: 'GET /api/safety/trusted-adults', invoke: () => ADMIN_TA_GET(nreq('http://localhost/api/safety/trusted-adults')) },
@@ -274,7 +275,7 @@ describe('Protected-route role rejection', () => {
     // board/sysadmin-only. isOperations must still 403 here (contrast with
     // membership-ops/contacts, the one endpoint operations DOES clear — see its
     // own integration suite).
-    const participantsEditRoutes = roleGated.filter((c) => c.name.includes('/membership-ops/participants'));
+    const participantsEditRoutes = roleGated.filter((c) => c.name.includes('/membership-ops/people'));
     describe.each(participantsEditRoutes)('$name — operations-only is denied', ({ invoke }) => {
         it('403s an operations-only actor', async () => {
             as(plainId, { householdId: plainHh, isOperations: true });

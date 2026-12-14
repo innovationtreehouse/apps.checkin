@@ -71,9 +71,15 @@ model PayoutReconciliation {
   /// The first post attempt's claim time; never moved once set.
   /// @sensitivity:internal
   qbCreateAttemptedAt DateTime? @map("qb_create_attempted_at")
+  /// Timeouts, network errors and 5xx answers since the last post that did not fail; one is retried on the next run.
+  /// @sensitivity:internal
+  qbTransientFailures Int       @default(0) @map("qb_transient_failures")
   /// The app's note to finance about its own QuickBooks entry; keeps the payout in the queue until finance acts or clears it.
   /// @sensitivity:internal
   qbNote              String?   @map("qb_note")
+  /// The fault's own words from QuickBooks' refusal of the latest failed post, beside `reason`'s codes; finance's alone.
+  /// @sensitivity:finance
+  qbFaultText         String?   @map("qb_fault_text")
   /// The deposit another lane expects (bank role, lines, memo); null on Shopify rows, built from the mirror.
   /// @sensitivity:internal
   expected            Json?     @map("expected")

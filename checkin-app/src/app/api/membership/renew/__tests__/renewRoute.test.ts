@@ -8,26 +8,29 @@
  * route's auth + error translation contract.
  */
 import { POST } from '../route';
+import { openRenewalForUser } from '@/lib/membership/leadRenewal';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 jest.mock('@/lib/membership/renewal', () => {
     class RenewalError extends Error {
-        constructor(public readonly code: 'not_found' | 'wrong_phase', message: string) {
+        constructor(public readonly code: 'not_found' | 'wrong_phase' | 'not_lead', message: string) {
             super(message);
             this.name = 'RenewalError';
         }
     }
     return { beginRenewalForUser: jest.fn(), RenewalError };
 });
+jest.mock('@/lib/membership/leadRenewal', () => ({ openRenewalForUser: jest.fn() }));
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const mockSession = require('next-auth/next').getServerSession;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const renewal = require('@/lib/membership/renewal');
 
-function renewReq() {
-    return new Request('http://localhost/api/membership/renew', { method: 'POST' }) as unknown as import('next/server').NextRequest;
+function renewReq(body?: unknown) {
+    const init = body === undefined ? { method: 'POST' } : { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } };
+    return new Request('http://localhost/api/membership/renew', init) as unknown as import('next/server').NextRequest;
 }
 
 describe('POST /api/membership/renew', () => {
@@ -71,5 +74,30 @@ describe('POST /api/membership/renew', () => {
         renewal.beginRenewalForUser.mockRejectedValue(new Error('db down'));
         const res = await POST(renewReq());
         expect(res.status).toBe(500);
+    });
+    it('opens the renewal when asked to open, and does not confirm one', async () => {
+        mockSession.mockResolvedValue({ user: { id: 7 } });
+        jest.mocked(openRenewalForUser).mockResolvedValue({ id: 50, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } as Awaited<ReturnType<typeof openRenewalForUser>>);
+        const res = await POST(renewReq({ open: true }));
+        expect(res.status).toBe(200);
+        expect((await res.json()).process).toEqual({ id: 50, kind: 'RENEWAL', status: 'PENDING_RENEWAL' });
+        expect(openRenewalForUser).toHaveBeenCalledWith(7);
+        expect(renewal.beginRenewalForUser).not.toHaveBeenCalled();
+    });
+
+    it('confirms, not opens, without the open flag', async () => {
+        mockSession.mockResolvedValue({ user: { id: 7 } });
+        renewal.beginRenewalForUser.mockResolvedValue({ id: 99, kind: 'RENEWAL', status: 'PENDING_EXTERNAL_ACTION' });
+        await POST(renewReq({ open: 'yes' }));
+        expect(renewal.beginRenewalForUser).toHaveBeenCalledWith(7);
+        expect(openRenewalForUser).not.toHaveBeenCalled();
+    });
+
+    it('403 when a non-lead asks to open (RenewalError not_lead)', async () => {
+        mockSession.mockResolvedValue({ user: { id: 7 } });
+        jest.mocked(openRenewalForUser).mockRejectedValue(new renewal.RenewalError('not_lead', 'Only a household lead can renew the membership.'));
+        const res = await POST(renewReq({ open: true }));
+        expect(res.status).toBe(403);
+        expect((await res.json()).code).toBe('not_lead');
     });
 });

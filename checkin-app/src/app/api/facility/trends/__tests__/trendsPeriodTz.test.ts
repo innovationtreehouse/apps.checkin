@@ -1,5 +1,5 @@
 /**
- * @jest-environment node
+ * @jest-environment ./test/tzNodeEnvironment.mjs
  *
  * Facility-trends period boundaries and labels follow the org timezone, as every
  * other server-side date path does. Local calendar fields
@@ -12,6 +12,7 @@
  * fail against the local-field implementation.
  */
 
+import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { pinTimezone } from "@/test-helpers/tz";
@@ -58,7 +59,7 @@ function seedVisit(arrivedAtIso: string) {
 
 async function bucketFor(arrivedAtIso: string, period: string): Promise<TrendBucket> {
     seedVisit(arrivedAtIso);
-    const res = await GET(new Request(`http://localhost/api/facility/trends?period=${period}`));
+    const res = await GET(new Request(`http://localhost/api/facility/trends?period=${period}`) as unknown as NextRequest);
     const body = await res.json();
     expect(body.buckets).toHaveLength(1);
     return body.buckets[0];

@@ -16,7 +16,7 @@ describeDb("one step per signer across an expense's lines", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2], 101: [3] }, finance: [3, 4, 9], households: [[3, 4]] }) });
     const id = await seedExpense({ state: "owner_approval" });
     const [a, b] = [await seedLineItem(id), await seedLineItem(id)];
-    return { id, a, b, approvalA: await seedApproval(id, a, { ownerId: 100 }), approvalB: await seedApproval(id, b, { ownerId: 101 }) };
+    return { id, a, b, approvalA: await seedApproval(id, a, { budgetOwnerId: 100 }), approvalB: await seedApproval(id, b, { budgetOwnerId: 101 }) };
   }
 
   it("on a card charge, whoever approved another line, and their household, does not sign the Treasurer seat", async () => {
@@ -43,7 +43,7 @@ describeDb("one step per signer across an expense's lines", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2], 101: [7] }, finance: [3], board: [5, 6, 7], households: [[3, 6]], nonMembers: [1] }) });
     const id = await seedExpense({ state: "owner_approval", needsReimbursement: true, reimburseePersonId: 1 });
     const [a, b] = [await seedLineItem(id), await seedLineItem(id)];
-    const [approvalA, approvalB] = [await seedApproval(id, a, { ownerId: 100 }), await seedApproval(id, b, { ownerId: 101 })];
+    const [approvalA, approvalB] = [await seedApproval(id, a, { budgetOwnerId: 100 }), await seedApproval(id, b, { budgetOwnerId: 101 })];
     for (const li of [a, b]) await seedSubmitterSeat(li, 1);
     await approveLine(principal(2), id, approvalA);
     await approveLine(principal(7, { isBoard: true }), id, approvalB);
@@ -59,7 +59,7 @@ describeDb("one step per signer across an expense's lines", () => {
     bindPorts({ signoff: directory({ orgLevel: [7], finance: [3, 4], board: [5, 6] }) });
     const id = await seedExpense({ state: "owner_approval", receiptTotalCents: 60_000 });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await approveLine(principal(6, { isBoard: true }), id, await seedApproval(id, li, { ownerId: 7 }));
+    await approveLine(principal(6, { isBoard: true }), id, await seedApproval(id, li, { budgetOwnerId: 7 }));
     await signLine(principal(3, { isFinance: true }), li, "TREASURER");
 
     await expect(recordBoardAuthorization(principal(3, { isFinance: true }), id, "Board minutes, item 4")).rejects.toMatchObject(refused(/earlier step/));
@@ -72,7 +72,7 @@ describeDb("one step per signer across an expense's lines", () => {
     bindPorts({ signoff: directory({ orgLevel: [7], approvers: { 7: [2, 3] }, finance: [3, 4, 9], board: [5], households: [[3, 4]] }) });
     const id = await seedExpense({ state: "owner_approval", receiptTotalCents: 60_000 });
     const [a, b] = [await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" }), await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" })];
-    const [approvalA, approvalB] = [await seedApproval(id, a, { ownerId: 7 }), await seedApproval(id, b, { ownerId: 7 })];
+    const [approvalA, approvalB] = [await seedApproval(id, a, { budgetOwnerId: 7 }), await seedApproval(id, b, { budgetOwnerId: 7 })];
     await recordBoardAuthorization(principal(3, { isFinance: true }), id, "Board minutes, item 5");
 
     await expect(approveLine(principal(3, { isFinance: true }), id, approvalB)).rejects.toMatchObject(refused(/later step/));
@@ -88,7 +88,7 @@ describeDb("one step per signer across an expense's lines", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2], 101: [7] }, finance: [3, 9], board: [5, 6], households: [[3, 6]], nonMembers: [1] }) });
     const id = await seedExpense({ state: "owner_approval", needsReimbursement: true, reimburseePersonId: 1 });
     const li = await seedLineItem(id);
-    const approvalId = await seedApproval(id, li, { ownerId: 100, status: "exception_raised" });
+    const approvalId = await seedApproval(id, li, { budgetOwnerId: 100, status: "exception_raised" });
     await financeAssign(principal(3, { isFinance: true }), id, approvalId, 101);
     await seedSubmitterSeat(li, 1);
 
@@ -101,7 +101,7 @@ describeDb("one step per signer across an expense's lines", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2], 101: [3] }, finance: [3, 9] }) });
     const id = await seedExpense({ state: "owner_approval" });
     const li = await seedLineItem(id);
-    const approvalId = await seedApproval(id, li, { ownerId: 100, status: "exception_raised" });
+    const approvalId = await seedApproval(id, li, { budgetOwnerId: 100, status: "exception_raised" });
 
     await financeAssign(principal(3, { isFinance: true }), id, approvalId, 101, true, "budget line 4");
     await approveLine(principal(3, { isFinance: true }), id, approvalId);
@@ -114,7 +114,7 @@ describeDb("no exception is raised while the reimbursee is unknown", () => {
   it("refuses an approver and FINANCE until the reimbursee is named; then the conflict check sees them", async () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3, 4] }) });
     const id = await seedExpense({ state: "owner_approval", needsReimbursement: true });
-    const approvalId = await seedApproval(id, await seedLineItem(id), { ownerId: 100 });
+    const approvalId = await seedApproval(id, await seedLineItem(id), { budgetOwnerId: 100 });
     const unknown = { status: 409, message: expect.stringMatching(/reimbursee is unknown/) };
 
     await expect(raiseException(principal(2), id, approvalId, "not ours")).rejects.toMatchObject(unknown);

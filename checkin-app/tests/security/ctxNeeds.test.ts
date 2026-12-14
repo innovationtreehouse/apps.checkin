@@ -39,6 +39,7 @@ import {
 import { stripValue } from '@/security/stripper';
 import { SCOPE_BINDINGS } from '@/security/scopeBindings';
 import type { AuthResult, AuthenticatedUser } from '@/types/auth';
+import prisma from '@/lib/prisma';
 // Side-effect import: registers every route via defineRoute() so allRoutes()
 // yields the real policy surface.
 import '@/security/registry';
@@ -47,6 +48,18 @@ import '@/security/registry';
 // CallerContext, so masked ≡ full still holds; this stub keeps the "no real DB"
 // invariant (jest.setup rejects the real client).
 jest.mock('@/lib/finance/bucketApprovers', () => ({ bucketsApprovedBy: jest.fn(async () => []) }));
+
+// The household-lead-only gate reads leadership and an application's household from the
+// database, independent of CallerContext, so masked ≡ full still holds. Persona 6 leads
+// household 2, which owns application 100.
+Object.assign(prisma.person, {
+    findUnique: jest.fn(async ({ where }: { where: { id: number } }) =>
+        where.id === 6 ? { householdId: 2, isHouseholdLead: true } : null),
+});
+Object.assign(prisma.orgMembershipProcess, {
+    findUnique: jest.fn(async ({ where }: { where: { id: number } }) =>
+        where.id === 100 ? { orgMembership: { householdId: 2 } } : null),
+});
 
 // ─── Personas: fully-populated contexts + matching AuthResults ────────────────
 
@@ -68,6 +81,11 @@ function ctx(opts: Partial<CallerContext> = {}): CallerContext {
         // Every persona reads as enrolled in programs 100 and 101, so masking it away must
         // change a role walk only where a view lists programEnrolledHousehold.
         programsEnrolledIn: new Set([100, 101]),
+        // Every persona reads as administering program 101, so masking these away must
+        // change output only where the policy names an administrator role, scope or gate.
+        programsAdministered: new Set([101]),
+        participantIdsInAdministeredPrograms: new Set([9]),
+        householdIdsInAdministeredPrograms: new Set([2]),
         ...opts,
     };
 }
@@ -194,6 +212,13 @@ function maskToNeeds(full: CallerContext, needs: CtxNeeds): CallerContext {
             : new Set(),
         householdMemberIds: needs.householdMembers ? full.householdMemberIds : undefined,
         programsEnrolledIn: needs.enrolledPrograms ? full.programsEnrolledIn : undefined,
+        programsAdministered: needs.administeredPrograms ? full.programsAdministered : undefined,
+        participantIdsInAdministeredPrograms: needs.administeredPrograms
+            ? full.participantIdsInAdministeredPrograms
+            : undefined,
+        householdIdsInAdministeredPrograms: needs.administeredHouseholds
+            ? full.householdIdsInAdministeredPrograms
+            : undefined,
     };
 }
 
@@ -308,6 +333,8 @@ describe('deriveCtxNeeds — spot checks against the live registry', () => {
             ledHouseholdMembers: false,
             householdMembers: false,
             enrolledPrograms: false,
+            administeredPrograms: false,
+            administeredHouseholds: false,
         });
     });
 
@@ -320,6 +347,8 @@ describe('deriveCtxNeeds — spot checks against the live registry', () => {
             ledHouseholdMembers: true,
             householdMembers: false,
             enrolledPrograms: false,
+            administeredPrograms: false,
+            administeredHouseholds: false,
         });
     });
 
@@ -332,6 +361,8 @@ describe('deriveCtxNeeds — spot checks against the live registry', () => {
             ledHouseholdMembers: false,
             householdMembers: false,
             enrolledPrograms: false,
+            administeredPrograms: false,
+            administeredHouseholds: false,
         });
     });
 
@@ -344,7 +375,18 @@ describe('deriveCtxNeeds — spot checks against the live registry', () => {
             ledHouseholdMembers: false,
             householdMembers: true,
             enrolledPrograms: true,
+            administeredPrograms: true,
+            administeredHouseholds: true,
         });
+    });
+
+    it('the reservation staff routes need only the administered programs', () => {
+        for (const endpoint of ['POST /api/programs/[id]/reservations', 'GET /api/programs/[id]/carry-over']) {
+            const needs = byEndpoint.get(endpoint)?.ctxNeeds;
+            expect(needs?.administeredPrograms).toBe(true);
+            expect(needs?.administeredHouseholds).toBe(false);
+        }
+        expect(byEndpoint.get('GET /api/programs/[id]/administrators')?.ctxNeeds.administeredPrograms).toBe(false);
     });
 
     it('a route that can send household-owned finance rows fetches the household members', () => {

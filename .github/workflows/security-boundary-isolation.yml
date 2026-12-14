@@ -134,6 +134,13 @@ jobs:
             echo "::error::Could not resolve the merge ref's first parent (base tip). Failing rather than passing this PR unaudited."
             exit 1
           fi
+          # HEAD^1 is the base this event describes only while the merge ref's
+          # second parent is the event's head; GitHub rebuilds the merge ref
+          # asynchronously, so a stale one is refused rather than audited.
+          if ! MERGE_HEAD_SHA=$(git rev-parse --verify HEAD^2) || [ "$MERGE_HEAD_SHA" != "$HEAD_SHA" ]; then
+            echo "::error::The checked-out merge ref's second parent (${MERGE_HEAD_SHA:-unresolved}) is not the PR head $HEAD_SHA — the merge ref lags this event. A re-run reuses this event's merge commit, so push a new commit or close and reopen the PR."
+            exit 1
+          fi
 
           # --no-renames: with rename detection on, `git diff --name-only`
           # reports ONLY the destination, so renaming a boundary file never puts

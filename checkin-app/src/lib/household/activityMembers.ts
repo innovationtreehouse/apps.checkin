@@ -24,8 +24,8 @@ export async function activityMembers(session: Session): Promise<ActivityMember[
     });
 }
 
-/** True if the session may act for `participantId` (self, or household lead over them). */
-export async function canActFor(session: Session, participantId: number): Promise<boolean> {
-    if (session.user.id === participantId) return true;
-    return (await activityMembers(session)).some(m => m.id === participantId);
+/** True if the session may act for `personId` (self, or household lead over them). */
+export async function canActFor(session: Session, personId: number): Promise<boolean> {
+    if (session.user.id === personId) return true;
+    return (await activityMembers(session)).some(m => m.id === personId);
 }

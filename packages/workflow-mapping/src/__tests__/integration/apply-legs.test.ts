@@ -1,7 +1,7 @@
 /** Per-leg applied state: a retry never re-sends an applied leg, and an apply_failed receipt's lines stay locked. */
 import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
-import { lineItemService } from "../../services/lineItemService";
+import { lineItemService, type ProposeBody } from "../../services/lineItemService";
 import { receiptService } from "../../services/receiptService";
 import { orgEventConsumer } from "../../services/orgEventConsumer";
 import { describeDb } from "../helpers/db";
@@ -59,7 +59,7 @@ describeDb("per-leg applied state", () => {
   });
 
   const LOCKED = { status: 409, message: `Cannot edit lines of a receipt in state "apply_failed"` };
-  const PROPOSAL = { proposedName: "W", proposedCategoryId: 1, proposedSubcategoryId: 1, proposedUsageBehavior: "Durable" };
+  const PROPOSAL: ProposeBody = { proposedName: "W", proposedCategoryId: 1, proposedSubcategoryId: 1, proposedUsageBehavior: "Durable" };
 
   async function expectLocked(receiptId: number, lineId: number) {
     const before = await db.receivedReceiptLineStatus.findUniqueOrThrow({ where: { id: lineId } });

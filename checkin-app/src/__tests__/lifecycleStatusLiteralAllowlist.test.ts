@@ -52,7 +52,7 @@ import { join, relative, sep } from 'node:path';
 
 const SRC = join(__dirname, '..');
 
-const PP_LITERALS = ['PENDING', 'ACTIVE', 'WITHDRAWN'] as const;
+const PP_LITERALS = ['PENDING', 'ACTIVE', 'WITHDRAWN', 'RESERVED'] as const;
 const OMP_LITERALS = [
     'INTAKE',
     'PENDING_EXTERNAL_ACTION',
@@ -110,13 +110,12 @@ function isDefinitionModule(rel: string): boolean {
  */
 const ALLOWLIST: Record<string, string> = {
     // ── CAS transition guards source their from-state status from the definition ──
-    // The enrollment guards (activateEnrollment, request-payment-plan, payment-plans
-    // approve/refuse/manual-hold) and the membership advanceExternal/beginRenewal/unarchive/
-    // membership-payment-plans guards spread `...fromWhere(<from>)` instead of a raw `status:`
-    // literal, so they carry NO bare status literal and are not listed — the guard↔table
-    // parity test (guardFromStateParity.test.ts) keeps them honest. (renewal's
-    // beginRenewalForUser read is a LONE single-status literal, which the scanner does not
-    // flag, so it isn't listed either.)
+    // The enrollment guards are the ENROLLMENT machine's steps, in its definition module.
+    // The membership advanceExternal/beginRenewal/unarchive/membership-payment-plans guards
+    // spread `...fromWhere(<from>)` instead of a raw `status:` literal, so they carry NO bare
+    // status literal and are not listed — the guard↔table parity test
+    // (guardFromStateParity.test.ts) keeps them honest. (renewal's beginRenewalForUser read
+    // is a LONE single-status literal, which the scanner does not flag, so it isn't listed either.)
 
     // ── invariant-driven reconciler ──
     'lib/lifecycleDrift.ts':
@@ -125,10 +124,8 @@ const ALLOWLIST: Record<string, string> = {
     // ── multi-status read / query filters (not on a StateSet.where) ──
     'lib/nav/todoCounts.ts':
         'Dashboard counts: status+flag probes — {PENDING,isPaymentPlanRequested,inventoryHeldAt,paymentPlanDeniedAt} and {PENDING_PAYMENT,isPaymentPlanRequested}; the incomplete-applications count excludes {INTAKE,PENDING_RENEWAL,BLOCKED}.',
-    'lib/finance/reconcile/reversals.ts':
-        'Reconciler paid-order set: where status in {ACTIVE,PENDING_BG_CLEARANCE} on OrgMembershipProcess.',
     'lib/finance/matchAudit.ts':
-        'Audit read queries: activation sweep (ACTIVE/PENDING_BG_CLEARANCE + ACTIVE participants) and the claim lookup excluding ARCHIVED/BLOCKED — report-only, mirrors the reconcile/reversals.ts entry.',
+        'Audit read queries: activation sweep (ACTIVE/PENDING_BG_CLEARANCE + ACTIVE participants) and the claim lookup excluding ARCHIVED/BLOCKED — report-only.',
 };
 
 // ── scanner ──────────────────────────────────────────────────────────────────

@@ -22,9 +22,9 @@ function call(route: ExpenseRouteHandler, path: string) {
 }
 
 const HIDDEN: [string, ExpensePrincipal, string[]][] = [
-  ["a bucket approver", APPROVER, ["assign_ownership", "resolve_ownership", "owner_exception", "capital_review", "set_depreciation_cycle", "qb_pending"]],
+  ["a bucket approver", APPROVER, ["assign_ownership", "owner_exception", "capital_review", "set_depreciation_cycle", "qb_pending"]],
   ["FINANCE", FINANCE, ["awaiting_me"]],
-  ["the Board", BOARD, ["assign_ownership", "resolve_ownership", "owner_exception", "capital_review", "set_depreciation_cycle"]],
+  ["the Board", BOARD, ["assign_ownership", "owner_exception", "capital_review", "set_depreciation_cycle"]],
 ];
 
 describeDb("expense list views by role", () => {

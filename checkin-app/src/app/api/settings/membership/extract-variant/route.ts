@@ -17,8 +17,7 @@ export const dynamic = "force-dynamic";
  * can show the product for the Board to confirm, or let it pick one of several
  * variants. Nothing is persisted; the normal settings save does that.
  */
-export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (req, auth) => {
-    if (auth.type !== "session") return apiError("Unauthorized", 401);
+export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (req) => {
     let body: { productUrl?: string };
     try {
         body = await req.json();

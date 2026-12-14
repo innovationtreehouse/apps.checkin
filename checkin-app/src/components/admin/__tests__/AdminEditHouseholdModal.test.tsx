@@ -228,7 +228,7 @@ describe("AdminEditHouseholdModal", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/household/lead",
-        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ participantId: 1 }) }),
+        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ personId: 1 }) }),
       ),
     );
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Lead removed." })));
@@ -275,10 +275,32 @@ describe("AdminEditHouseholdModal", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/household/lead",
-        expect.objectContaining({ method: "POST", body: JSON.stringify({ participantId: 2 }) }),
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ personId: 2 }) }),
       ),
     );
     await waitFor(() => expect(screen.queryByRole("button", { name: "Make lead" })).not.toBeInTheDocument());
+  });
+
+  it("offers Make lead to a declared adult but not to a member with no age on file", async () => {
+    mockFetchJson({
+      "/api/membership-ops/households?id=55": {
+        household: {
+          ...household,
+          householdLeads: [{ personId: 1 }],
+          householdMembers: [
+            { id: 1, name: "Lead Adult", email: "lead@example.com", dateOfBirth: "1985-01-01" },
+            { id: 2, name: "Declared Adult", email: null, dateOfBirth: null, isDeclaredAdult: true },
+            { id: 3, name: "Unknown Age", email: null, dateOfBirth: null, isDeclaredAdult: false },
+          ],
+        },
+      },
+    });
+    renderWithProviders(<AdminEditHouseholdModal householdId={55} opened={true} onClose={jest.fn()} />);
+    await screen.findByDisplayValue("Smith Family");
+
+    expect(screen.getAllByRole("button", { name: "Make lead" })).toHaveLength(1);
+    expect(screen.getByText("Declared Adult")).toBeInTheDocument();
+    expect(screen.queryByText("Unknown Age")).not.toBeInTheDocument();
   });
 
   it("shows a failure notification, and a network-error notification, when removing a lead", async () => {

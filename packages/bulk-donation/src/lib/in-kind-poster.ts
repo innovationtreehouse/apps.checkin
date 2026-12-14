@@ -14,15 +14,18 @@ import {
   qbGate,
   qbKey,
   readCloseDate,
+  retryNextRun,
   runDrain,
   shiftDate,
   type BooksMapRole,
   type CloseRead,
+  type FaultText,
   type FindOrCreateResult,
   type InKindJournalLine,
   type PostingTurn,
   type QboAccount,
   type QboDeposit,
+  type WaitingToPost,
   type QboJournalEntry,
   type QboPurchase,
   type QuickBooksClient,
@@ -54,8 +57,9 @@ export function inKindAccountsReady(accounts: Accounts): boolean {
   return IN_KIND_ROLES.every((r) => !!accounts[r]) && LANE_ACCOUNT_ROLES.every((r) => accounts[r] !== clearing);
 }
 
-export function inKindKey(orgId: string, source: string, giftId: number): string {
-  return qbKey(KEY_LANE, `${orgId}:${source}:${giftId}`);
+/** The gift's idempotency key: gift ids are unique per source table, so source and id alone identify it. */
+export function inKindKey(source: string, giftId: number): string {
+  return qbKey(KEY_LANE, `${source}:${giftId}`);
 }
 
 export async function inKindPostingOnAt(orgId: string): Promise<Date | null> {
@@ -97,10 +101,14 @@ export interface Settlement {
   failure?: FailureKind;
   /** QuickBooks' fault codes on a refused create. */
   codes?: readonly string[];
+  /** The refusal's own words, for the posting's finance-only column. */
+  faultText?: FaultText;
   /** Held for finance without calling QuickBooks, so it says nothing about whether QuickBooks is up. */
   noCall?: boolean;
   /** QuickBooks throttled the post: settle only releases the claim, back to the state before it. */
   throttled?: true;
+  /** A transient failure with a retry left: settle released the claim, back to the state before it, for the next run. */
+  retrying?: true;
 }
 
 /** Everything one run reads once. */
@@ -155,6 +163,10 @@ function mayClaim(run: Run, posting: Claimable | null): boolean {
   if (!posting) return !run.retry;
   if (run.book) return IN_KIND_HELD_STATES.includes(posting.matchState);
   if (run.retry) return posting.qbFirstFailedAt !== null && IN_KIND_HELD_STATES.includes(posting.matchState);
+  return drainMayClaim(posting);
+}
+
+function drainMayClaim(posting: Claimable): boolean {
   return posting.qbFirstFailedAt === null && POSTABLE.includes(posting.matchState);
 }
 
@@ -200,7 +212,7 @@ export async function lookupOwnJournal(run: Pick<Run, "orgId" | "client">, gift:
     return { ...needsFinance(`The app may already have booked this gift: the QuickBooks read failed (${message(err).slice(0, 200)})`), failure: readKind(kindOf(err)) };
   }
   if (read.full) return needsFinance("The app may already have booked this gift: the read of JournalEntries created since its first attempt filled a page");
-  const key = inKindKey(run.orgId, gift.source, gift.id);
+  const key = inKindKey(gift.source, gift.id);
   const keyed = read.entries.filter((j) => j.TotalAmt !== 0 && appKeyOf(j)?.split(" ").includes(key));
   if (keyed.length === 0) return null;
   if (keyed.length > 1 || appKeyOf(keyed[0]) !== key) return needsFinance(`The app may already have booked this gift: JournalEntries ${keyed.map((j) => j.Id).join(", ")} carry its key`);
@@ -288,8 +300,8 @@ async function journalLines(run: Run, gift: GiftToBook): Promise<InKindJournalLi
 }
 
 /** A failed post: the gift is stuck for finance with the error; a refusal says QuickBooks refused it. */
-function failedPost(failure: FailureKind, error: string, codes?: readonly string[]): Settlement {
-  return { ...needsFinance((failure === "data" ? `QuickBooks refused this gift: ${error}` : error).slice(0, 500)), failure, codes };
+function failedPost(failure: FailureKind, error: string, codes?: readonly string[], faultText?: FaultText): Settlement {
+  return { ...needsFinance((failure === "data" ? `QuickBooks refused this gift: ${error}` : error).slice(0, 500)), failure, codes, ...(faultText && { faultText }) };
 }
 
 function fromJournal(r: FindOrCreateResult, gift: GiftToBook, txnDate: string): Settlement {
@@ -307,7 +319,7 @@ function fromJournal(r: FindOrCreateResult, gift: GiftToBook, txnDate: string): 
       return { state: QB_MATCH_STATE.UNBOOKED, note: null, entries: [] };
     case "failed":
       if (r.throttled) return THROTTLED;
-      return failedPost(r.onCreate ? r.failure : readKind(r.failure), r.error, r.codes);
+      return failedPost(r.onCreate ? r.failure : readKind(r.failure), r.error, r.codes, r.faultText);
   }
 }
 
@@ -330,7 +342,7 @@ async function call(run: Run, gift: GiftToBook, txnDate: string, gate: { closedT
       txnDate,
       lines,
       memo: `In-kind gift ${gift.source} ${gift.id}`,
-      key: inKindKey(run.orgId, gift.source, gift.id),
+      key: inKindKey(gift.source, gift.id),
       window: windowOf(txnDate, run.settings.qbMatchWindowDays),
       claimedIds: await heldIds(run.orgId, "JournalEntry"),
       closedThrough: gate.closedThrough,
@@ -344,13 +356,14 @@ async function call(run: Run, gift: GiftToBook, txnDate: string, gate: { closedT
     return fromJournal(result, gift, txnDate);
   } catch (err) {
     if (isThrottled(err)) return THROTTLED;
-    return failedPost(readKind(kindOf(err)), message(err));
+    return failedPost(readKind(kindOf(err)), message(err), undefined, postFailure(err).faultText);
   }
 }
 
 /**
  * Saves the outcome only while the claim is still this post's, and returns what it saved; a lost claim after a create the gift does not hold leaves finance a note.
- * A throttled post puts the gift back in `prior`, its state before the claim, with nothing else changed.
+ * A throttled post puts the gift back in `prior`, its state before the claim, with nothing else changed;
+ * so does a drain's timeout, network error or 5xx with a retry left, counting it, and the next run posts the gift again.
  */
 async function settle(run: Run, gift: GiftToBook, claimedAt: Date, s: Settlement, prior: string): Promise<Settlement | null> {
   return db.$transaction(async (tx) => {
@@ -366,6 +379,11 @@ async function settle(run: Run, gift: GiftToBook, claimedAt: Date, s: Settlement
     if (s.throttled) {
       await tx.inKindPosting.update({ where: { id: posting.id }, data: { matchState: prior, claimedAt: null } });
       return s;
+    }
+    if (s.failure && !run.book && !run.retry && retryNextRun(s.failure, posting.qbTransientFailures)) {
+      console.warn(`[bulk-donation] in-kind post for ${giftDetail(gift.source, gift.id)} failed transiently; the next run retries it`);
+      await tx.inKindPosting.update({ where: { id: posting.id }, data: { matchState: prior, claimedAt: null, qbTransientFailures: posting.qbTransientFailures + 1 } });
+      return { state: prior, note: null, entries: [], retrying: true };
     }
     await writeSettlement(tx, run.orgId, gift, posting, s, run.actor, { from: QB_MATCH_STATE.POSTING });
     return s;
@@ -391,8 +409,8 @@ export async function writeSettlement(
     await tx.inKindBooking.create({ data: { orgId, source: gift.source, giftId: gift.id, side: e.side, matchState: s.state, qbEntity: e.entity, qbTxnId: e.id, bookedTxnDate: e.txnDate } });
   }
   const stuck = s.failure
-    ? { qbFirstFailedAt: posting.qbFirstFailedAt ?? new Date(), qbLastError: s.note }
-    : s.state === QB_MATCH_STATE.POST_FAILED ? {} : { qbFirstFailedAt: null, qbLastError: null };
+    ? { qbFirstFailedAt: posting.qbFirstFailedAt ?? new Date(), qbLastError: s.note, qbFaultText: s.faultText?.reveal() ?? null }
+    : s.state === QB_MATCH_STATE.POST_FAILED ? {} : { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 };
   await tx.inKindPosting.update({
     where: { id: posting.id },
     data: { matchState: s.state, claimedAt: null, qbNote: s.note, bookedTotalCents: s.booked?.totalCents ?? null, bookedTxnDate: s.booked?.txnDate ?? null, ...stuck },
@@ -421,7 +439,7 @@ export async function postGift(run: Run, source: GiftToBook["source"], id: numbe
     // The failing transaction rolled back, so the failure is recorded in a fresh one. The attempt stamp stays, so a retry looks for the entry by key first.
     console.warn(`[bulk-donation] in-kind post threw for ${giftDetail(source, id)}`, err);
     const f = postFailure(err);
-    saved = await settle(run, claimed.gift, now, f.throttled ? THROTTLED : failedPost(f.failure, f.error, f.codes), claimed.prior);
+    saved = await settle(run, claimed.gift, now, f.throttled ? THROTTLED : failedPost(f.failure, f.error, f.codes, f.faultText), claimed.prior);
   }
   if (!saved) return "waiting";
   if (saved.failure) {
@@ -446,6 +464,7 @@ async function callAndSettle(run: Run, claimed: Claimed, now: Date): Promise<Set
 
 function outcomeOf(saved: Settlement): InKindPostOutcome {
   if (saved.throttled) return "throttled";
+  if (saved.retrying) return "waiting";
   if (saved.noCall) return "held";
   if (saved.failure) return "failed";
   switch (saved.state) {
@@ -532,7 +551,7 @@ export async function sweepInKindQbStrays(
     }
   }
   const attempted = await db.inKindPosting.findMany({ where: { orgId, qbCreateAttemptedAt: { not: null } }, select: { source: true, giftId: true } });
-  const byKey = new Map(attempted.map((p) => [inKindKey(orgId, p.source, p.giftId), p]));
+  const byKey = new Map(attempted.map((p) => [inKindKey(p.source, p.giftId), p]));
   let flagged = 0;
   for (const entry of read.entries) {
     // A voided entry keeps its memo at a zero total.
@@ -583,11 +602,37 @@ export interface InKindUnconfigured {
   waiting: number;
 }
 
+/** Oldest gift date first, the order the books close reaches them, then the gift held longest; a gift with no date goes last. */
+export function oldestFirst(gifts: readonly GiftToBook[]): GiftToBook[] {
+  const day = (g: GiftToBook) => g.txnDate ?? "9999-12-31";
+  return [...gifts].sort((a, b) => day(a).localeCompare(day(b)) || a.createdAt.getTime() - b.createdAt.getTime());
+}
+
+/**
+ * Each dated gift the drain will still take: held after switch-on, waiting on nothing but booking,
+ * and not held for finance or stuck. It became ready when the app first held it. None while the lane is off.
+ */
+export async function inKindWaitingToPost(orgId: string): Promise<WaitingToPost[]> {
+  const onAt = await inKindPostingOnAt(orgId);
+  if (!onAt) return [];
+  const { ready } = await inKindReadiness.giftsToBook(orgId, await inKindReadiness.readReadiness());
+  const postings = await db.inKindPosting.findMany({ where: { orgId }, select: { source: true, giftId: true, matchState: true, qbFirstFailedAt: true } });
+  const postingOf = new Map(postings.map((p) => [`${p.source}:${p.giftId}`, p]));
+  const drainTakes = (key: string) => {
+    const p = postingOf.get(key);
+    return !p || p.matchState === QB_MATCH_STATE.POSTING || drainMayClaim(p);
+  };
+  return ready
+    .filter((g) => g.txnDate && g.createdAt > onAt)
+    .map((g) => ({ id: `${g.source}:${g.id}`, readyAt: g.createdAt }))
+    .filter((r) => drainTakes(r.id));
+}
+
 /**
  * The in-kind drain, run from the daily cron. It first registers each capital gift line whose period
  * is set, so the gift can book; that needs no QuickBooks. It posts only with QuickBooks bound and every in-kind
  * role in the books map, then switches the lane on (once, for good) and reads the books closing
- * date once for the run. Each gift waiting on nothing but booking posts, oldest first, until the
+ * date once for the run. Each gift waiting on nothing but booking posts, oldest gift date first, until the
  * per-run create limit. A gift whose post fails is stuck and the run goes on; the drain never takes
  * a stuck gift. The orphan sweep and the drift check run last.
  */
@@ -613,7 +658,7 @@ export async function runInKindQbPosting(orgId: string, now = new Date(), turn?:
     posted: 0, matched: 0, unbooked: 0, needs_finance: 0, held: 0, failed: 0, throttled: 0, waiting: 0,
     capped: false, closeDateRead: close.ok, sweep: { entries: 0, flagged: 0, full: false }, drift: { checked: 0, drifted: 0 }, capital,
   };
-  const stop = await runDrain<GiftToBook, InKindPostOutcome>([...ready].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()), {
+  const stop = await runDrain<GiftToBook, InKindPostOutcome>(oldestFirst(ready), {
     counts,
     maxCreatesPerRun: settings.qbMaxCreatesPerRun,
     throttled: "throttled",

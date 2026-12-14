@@ -15,7 +15,7 @@ const APPROVER = "keyholder1@example.com";
 type Receipt = { id: string; state: string };
 type Received = { id: number; receiptId: string; state: string };
 type Detail = { ReceivedReceipt: Received; ReceivedReceiptLineStatus: Array<{ id: number }> };
-type Approval = { id: number; lineItemId: number; ownerId: number | null; status: string };
+type Approval = { id: number; lineItemId: number; budgetOwnerId: number | null; status: string };
 type ExpenseState = { Expense: { id: string; state: string } };
 type SeedResult = { created: number; skipped: number; errors: number };
 
@@ -72,7 +72,7 @@ async function bookExpense(label: string, quantity: number, unitPrice: number): 
   expect((await post(submitter, `/api/workflow-mapping/receipts/${row.id}/lines/${line.id}/non-inventory`)).status).toBe(200);
 
   const [approval] = await approvals(uploaded.json.id);
-  expect(approval).toMatchObject({ ownerId: null, status: "pending" });
+  expect(approval).toMatchObject({ budgetOwnerId: null, status: "pending" });
   return { expenseId: uploaded.json.id, approval };
 }
 
@@ -97,12 +97,12 @@ async function refusedToOthers(expenseId: string, approval: Approval, verb: stri
   for (const s of [approver, board, submitter]) {
     expect([verb, denied((await post(s, action(expenseId, approval.id, verb), body)).status)]).toEqual([verb, true]);
   }
-  expect(await approvals(expenseId)).toEqual([expect.objectContaining({ id: approval.id, ownerId: approval.ownerId, status: approval.status })]);
+  expect(await approvals(expenseId)).toEqual([expect.objectContaining({ id: approval.id, budgetOwnerId: approval.budgetOwnerId, status: approval.status })]);
 }
 
 /** Puts the line in `bucketId` as FINANCE; the expense moves on to its bucket's approval. */
 async function assign(expenseId: string, approval: Approval, bucketId: number): Promise<Approval> {
-  expect((await post(finance, action(expenseId, approval.id, "assign-owner"), { ownerId: bucketId })).status).toBe(200);
+  expect((await post(finance, action(expenseId, approval.id, "assign-owner"), { budgetOwnerId: bucketId })).status).toBe(200);
   return lineOf(expenseId);
 }
 
@@ -143,9 +143,9 @@ describe("expense line actions", () => {
   it("assign-owner: FINANCE puts an unassigned line in a bucket; no one else can", async () => {
     const { expenseId, approval } = await bookExpense("Assign", 1, 11);
     expect(await stateOf(expenseId)).toBe("assign_ownership");
-    await refusedToOthers(expenseId, approval, "assign-owner", { ownerId: bucket });
+    await refusedToOthers(expenseId, approval, "assign-owner", { budgetOwnerId: bucket });
 
-    expect(await assign(expenseId, approval, bucket)).toMatchObject({ ownerId: bucket, status: "pending" });
+    expect(await assign(expenseId, approval, bucket)).toMatchObject({ budgetOwnerId: bucket, status: "pending" });
     expect(await stateOf(expenseId)).toBe("owner_approval");
   });
 
@@ -162,25 +162,13 @@ describe("expense line actions", () => {
   it("finance-assign: FINANCE moves a raised exception to another bucket, where it waits; no one else can", async () => {
     const { expenseId, approval } = await bookExpense("Move", 1, 13);
     const raised = await raise(expenseId, await assign(expenseId, approval, bucket));
-    await refusedToOthers(expenseId, raised, "finance-assign", { ownerId: otherBucket });
+    await refusedToOthers(expenseId, raised, "finance-assign", { budgetOwnerId: otherBucket });
 
-    expect((await post(finance, action(expenseId, raised.id, "finance-assign"), { ownerId: otherBucket })).status).toBe(200);
-    expect(await lineOf(expenseId)).toMatchObject({ ownerId: otherBucket, status: "finance_assigned" });
+    expect((await post(finance, action(expenseId, raised.id, "finance-assign"), { budgetOwnerId: otherBucket })).status).toBe(200);
+    expect(await lineOf(expenseId)).toMatchObject({ budgetOwnerId: otherBucket, status: "finance_assigned" });
     expect(await stateOf(expenseId)).toBe("owner_approval");
     // The first bucket's approver no longer sees it.
     expect((await post(approver, action(expenseId, raised.id, "approve"))).status).toBe(404);
-  });
-
-  it("resolve-unknown: refused to everyone but FINANCE, and to FINANCE on a line whose bucket is known", async () => {
-    // No route or job sets a line's bucket to unknown, so FINANCE's resolution itself is not reachable here.
-    const { expenseId, approval } = await bookExpense("Unknown", 1, 14);
-    const assigned = await assign(expenseId, approval, bucket);
-    await refusedToOthers(expenseId, assigned, "resolve-unknown", { ownerId: otherBucket });
-
-    const resolved = await post(finance, action(expenseId, assigned.id, "resolve-unknown"), { ownerId: otherBucket });
-    expect(resolved.status).toBe(400);
-    expect(JSON.stringify(resolved.json)).toMatch(/not in unknown status/);
-    expect(await approvals(expenseId)).toEqual([expect.objectContaining({ id: assigned.id, ownerId: bucket, status: "pending" })]);
   });
 });
 
@@ -213,7 +201,7 @@ describe("expense capital review", () => {
 
     const E = `/api/expense/expenses/${big.expenseId}`;
     const lineItemId = big.approval.lineItemId;
-    expect((await post(finance, `${E}/capital-review/submit`, { lineItems: [{ lineItemId, isCapital: true, capitalOwnerId: bucket }] })).status).toBe(200);
+    expect((await post(finance, `${E}/capital-review/submit`, { lineItems: [{ lineItemId, isCapital: true, capitalBudgetOwnerId: bucket }] })).status).toBe(200);
     expect(await stateOf(big.expenseId)).toBe("set_depreciation_cycle");
 
     // No route lists the register, so the mint is read through the seed route: a number it
@@ -222,7 +210,7 @@ describe("expense capital review", () => {
     const seed = (n: number) => post<SeedResult>(finance, "/api/expense/capital-assets/seed", [{ assetNumber: `ITFA${n}`, description: `Probe ${stamp}` }]);
     expect((await seed(base)).json).toMatchObject({ created: 1 });
 
-    expect((await post(finance, `${E}/set-depreciation-cycle/submit`, { items: [{ lineItemId, depreciationYears: 5, ownerId: bucket }] })).status).toBe(200);
+    expect((await post(finance, `${E}/set-depreciation-cycle/submit`, { items: [{ lineItemId, depreciationYears: 5, budgetOwnerId: bucket }] })).status).toBe(200);
     expect(await stateOf(big.expenseId)).toBe("qb_pending");
 
     expect((await seed(base + 1)).json).toMatchObject({ created: 0, skipped: 0, errors: 1 });
@@ -230,6 +218,6 @@ describe("expense capital review", () => {
     expect((await seed(base + 3)).json).toMatchObject({ created: 1, skipped: 0 });
 
     // A second submit mints nothing more: the expense has left the depreciation step.
-    expect((await post(finance, `${E}/set-depreciation-cycle/submit`, { items: [{ lineItemId, depreciationYears: 5, ownerId: bucket }] })).status).toBe(400);
+    expect((await post(finance, `${E}/set-depreciation-cycle/submit`, { items: [{ lineItemId, depreciationYears: 5, budgetOwnerId: bucket }] })).status).toBe(400);
   });
 });

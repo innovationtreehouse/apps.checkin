@@ -218,9 +218,11 @@ it('does not resolve a designation through a non-lead person', async () => {
 
     const [row] = await rowsFor();
     expect(row).toMatchObject({ key: 'des:7', householdId: null, status: 'DESIGNATED' });
-    expect(prisma.person.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: expect.objectContaining({ isHouseholdLead: true }) }),
-    );
+    expect(jest.mocked(prisma.person.findMany).mock.calls[0][0]?.where).toStrictEqual({
+        email: { not: null },
+        isHouseholdLead: true,
+        household: { archivedAt: null },
+    });
 });
 
 it('skips the person lookup when there are no designations', async () => {

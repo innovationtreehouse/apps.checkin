@@ -26,7 +26,8 @@ const sameNumber = (column: NumberColumn) =>
 /**
  * Every receipt matching one of `ids` on any tier, in either direction, minus pairs a person
  * decided are different purchases. A mailed body discarded as a copy of its own message's
- * attachment matches nothing. Retailers compare case- and whitespace-folded on both sides, and
+ * attachment matches nothing, and one still waiting on its message (`settleMessage`) is not met
+ * from that message's other files. Retailers compare case- and whitespace-folded on both sides, and
  * order and receipt numbers as `foldedNumber`; an empty retailer, or a number empty once folded,
  * matches nothing.
  */
@@ -51,6 +52,14 @@ async function matchesOf(client: Client, orgId: string, ids: string[]): Promise<
         )
       )
       AND NOT EXISTS (SELECT 1 FROM receipt_audit_log a WHERE a.receipt_id IN (d.id, o.id) AND a.action = ${BODY_COPY_DISCARDED})
+      AND NOT (
+        o.state = 'uploaded' AND ro.mime_type = 'text/plain'
+        AND EXISTS (
+          SELECT 1 FROM receipt_mail_items mo
+          JOIN receipt_mail_items md ON md.org_id = mo.org_id AND md.gmail_message_id = mo.gmail_message_id
+          WHERE mo.receipt_id = o.id AND md.receipt_id = d.id
+        )
+      )
       AND NOT EXISTS (
         SELECT 1 FROM receipt_pair_decisions p
         WHERE p.kind = 'different' AND p.receipt_id = LEAST(d.id, o.id) AND p.other_receipt_id = GREATEST(d.id, o.id)

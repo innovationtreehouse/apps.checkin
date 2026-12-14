@@ -7,13 +7,13 @@ import { handler } from "@/security/handler";
 import { apiError } from "@/lib/api-response";
 import { isActiveOrgMember } from "@/lib/orgMembership";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { ENROLLMENT_WRITES, STATES } from "@/lib/programs/enrollmentState";
-import type { Prisma } from "@/generated/prisma/client";
+import { STATES } from "@/lib/programs/enrollmentState";
+import { approvePaymentPlan } from "@/lib/programs/enrollmentCommands";
 
-// Two DISJOINT board queues over PENDING + isPaymentPlanRequested rows, split on
+// Two DISJOINT queues over PENDING + isPaymentPlanRequested rows, split on
 // whether a Shopify seat is actually held (inventoryHeldAt):
 //   default            → the scholarship queue: genuine held-and-awaiting requests
-//                        (inventoryHeldAt set, paymentPlanDeniedAt null). Approve/deny act here.
+//                        (inventoryHeldAt set, paymentPlanDeniedAt null). Finance approves/denies here.
 //   ?queue=holds       → the Shopify reconciliation queue: PENDING_HOLD_FAILED rows
 //                        (inventoryHeldAt null) — the apply-time -1 failed, so no seat
 //                        was ever removed. The board resolves these via manual-hold.
@@ -81,26 +81,24 @@ export const GET = handler('GET /api/finance-ops/payment-plans', async ({ req })
     return { ProgramParticipant: requests, BoardSettings: boardSettings };
 });
 
+// Finance decides a family's request; the route still refuses the decider's own household.
 export const POST = withAuth(
-    { roles: ['isBoardMember'] },
+    { roles: ['isFinance'] },
     async (req, auth) => {
         try {
             const body = await req.json();
             const programId = parseInt(body.programId, 10);
-            const participantId = parseInt(body.participantId, 10);
+            const personId = parseInt(body.personId, 10);
 
-            if (Number.isNaN(programId) || Number.isNaN(participantId)) {
-                return apiError("programId and participantId are required", 400);
+            if (Number.isNaN(programId) || Number.isNaN(personId)) {
+                return apiError("programId and personId are required", 400);
             }
 
-            if (auth.type !== 'session') {
-                return apiError("Unauthorized", 401);
-            }
 
             // Conflict of interest: no actor may approve their OWN household's program
             // payment plan (activate an enrollment without payment for their own
             // family). No role bypasses this.
-            const target = await prisma.person.findUnique({ where: { id: participantId }, select: { householdId: true } });
+            const target = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } });
             if (await hasHouseholdConflict(prisma, auth.user.id, target?.householdId)) {
                 return apiError("You cannot approve your own household's payment plan — someone outside your household must.", 403);
             }
@@ -108,44 +106,12 @@ export const POST = withAuth(
             // Point-in-time snapshot: membership status changes over time, so this
             // must be stamped now, at approval — not derived later from the live
             // OrgMembership row. Reuses the canonical org-member check (lib/orgMembership.ts).
-            const wasOrgMemberAtApproval = await isActiveOrgMember(participantId);
-
-            const approval = { pendingSince: null, wasOrgMemberAtApproval };
+            const wasOrgMemberAtApproval = await isActiveOrgMember(personId);
 
             // Scope to the pending request so approving a non-pending/nonexistent
             // request is a no-op error, mirroring the GET queue's filter.
-            const participant = { programId, personId: participantId };
-            // A held seat carries over as seatTakenWithoutSaleAt, so withdrawal can
-            // return it. A request whose hold failed took no seat and records none.
-            const approved = await prisma.$transaction(async (tx) => {
-                const seatTakenWithoutSaleAt = new Date();
-                const held = await tx.programParticipant.updateMany({
-                    where: { ...participant, ...ENROLLMENT_WRITES.approveHeld.where },
-                    data: { ...ENROLLMENT_WRITES.approveHeld.data(), ...approval, seatTakenWithoutSaleAt },
-                });
-
-                let auditData: Prisma.InputJsonObject = { ...ENROLLMENT_WRITES.approveHeld.data(), ...approval, seatTakenWithoutSaleAt };
-                if (held.count === 0) {
-                    const unheld = await tx.programParticipant.updateMany({
-                        where: { ...participant, ...ENROLLMENT_WRITES.approveUnheld.where },
-                        data: { ...ENROLLMENT_WRITES.approveUnheld.data(), ...approval },
-                    });
-                    if (unheld.count === 0) return false;
-                    auditData = { ...ENROLLMENT_WRITES.approveUnheld.data(), ...approval, reason: "payment_plan_approved_no_hold" };
-                }
-
-                await tx.auditLog.create({
-                    data: {
-                        actorId: auth.user.id,
-                        action: "EDIT",
-                        tableName: "ProgramParticipant",
-                        affectedEntityId: participantId,
-                        secondaryAffectedEntity: programId,
-                        newData: auditData,
-                    },
-                });
-                return true;
-            });
+            const approved = await prisma.$transaction((tx) =>
+                approvePaymentPlan(tx, { programId, personId }, auth.user.id, wasOrgMemberAtApproval));
 
             if (!approved) {
                 return apiError("No pending payment-plan request", 409);

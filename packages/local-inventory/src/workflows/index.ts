@@ -12,9 +12,3 @@ export {
 } from "./merge-conflict.machine";
 export type { MergeConflictEvent, MergeConflictEventType } from "./merge-conflict.events";
 
-export {
-  receivedOrgEventMachine,
-  assertReceivedOrgEventTransition,
-} from "./received-org-event.machine";
-export type { ReceivedOrgEventEvent, ReceivedOrgEventEventType } from "./received-org-event.events";
-

@@ -15,6 +15,7 @@ import { checkEmailStuckItems } from '@/lib/membership/positionCheck';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -38,7 +39,7 @@ const setCore = (body: Record<string, unknown>) => call(PATCH, 'PATCH', body);
 
 async function person(fields: { lastBackgroundCheck?: Date | null; dateOfBirth?: Date | null } = {}) {
     seq += 1;
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: {
             email: `p${seq}-${TAG}@example.com`,
             name: `Volunteer ${seq}`,
@@ -96,14 +97,14 @@ describe('adding a volunteer without a current check', () => {
     it('needs the acknowledgement, then adds, audits and emails once naming the program', async () => {
         const v = await person();
 
-        const first = await add({ participantId: v.id });
+        const first = await add({ personId: v.id });
         expect(first.status).toBe(409);
         expect((await first.json()).code).toBe(CHECK_ACKNOWLEDGEMENT_CODE);
         expect(await row(v.id)).toBeNull();
         expect(await acks(v.id)).toHaveLength(0);
         expect(sendEmail).not.toHaveBeenCalled();
 
-        expect((await add({ participantId: v.id, acknowledgeCheck: true })).status).toBe(200);
+        expect((await add({ personId: v.id, acknowledgeCheck: true })).status).toBe(200);
         expect(await row(v.id)).toMatchObject({ isCore: false });
         const [ack, ...more] = await acks(v.id);
         expect(more).toHaveLength(0);
@@ -115,7 +116,7 @@ describe('adding a volunteer without a current check', () => {
 
     it('counts an unknown age as adult', async () => {
         const v = await person({ dateOfBirth: null });
-        expect((await add({ participantId: v.id })).status).toBe(409);
+        expect((await add({ personId: v.id })).status).toBe(409);
     });
 });
 
@@ -123,12 +124,12 @@ describe('making a volunteer core without a current check', () => {
     it('needs the acknowledgement, then makes them core, audits and emails once', async () => {
         const v = await volunteer();
 
-        const first = await setCore({ participantId: v.id, isCore: true });
+        const first = await setCore({ personId: v.id, isCore: true });
         expect(first.status).toBe(409);
         expect((await first.json()).code).toBe(CHECK_ACKNOWLEDGEMENT_CODE);
         expect(await row(v.id)).toMatchObject({ isCore: false });
 
-        expect((await setCore({ participantId: v.id, isCore: true, acknowledgeCheck: true })).status).toBe(200);
+        expect((await setCore({ personId: v.id, isCore: true, acknowledgeCheck: true })).status).toBe(200);
         expect(await row(v.id)).toMatchObject({ isCore: true });
         expect((await acks(v.id)).map((a) => a.newData)).toEqual([{ position: 'CORE_VOLUNTEER', programId }]);
         expect(sendEmail).toHaveBeenCalledTimes(1);
@@ -139,8 +140,8 @@ describe('making a volunteer core without a current check', () => {
         const v = await volunteer();
         await prisma.programVolunteer.update({ where: { programId_personId: { programId, personId: v.id } }, data: { isCore: true } });
 
-        expect((await setCore({ participantId: v.id, isCore: true })).status).toBe(200);
-        expect((await setCore({ participantId: v.id, isCore: false })).status).toBe(200);
+        expect((await setCore({ personId: v.id, isCore: true })).status).toBe(200);
+        expect((await setCore({ personId: v.id, isCore: false })).status).toBe(200);
         expect(await acks(v.id)).toHaveLength(0);
         expect(sendEmail).not.toHaveBeenCalled();
     });
@@ -148,21 +149,21 @@ describe('making a volunteer core without a current check', () => {
 
 it('asks nothing for a volunteer with a current check', async () => {
     const v = await person({ lastBackgroundCheck: new Date() });
-    expect((await add({ participantId: v.id })).status).toBe(200);
-    expect((await setCore({ participantId: v.id, isCore: true })).status).toBe(200);
+    expect((await add({ personId: v.id })).status).toBe(200);
+    expect((await setCore({ personId: v.id, isCore: true })).status).toBe(200);
     expect(await acks(v.id)).toHaveLength(0);
     expect(sendEmail).not.toHaveBeenCalled();
 });
 
 it('asks nothing for an under-18 volunteer', async () => {
     const v = await person({ dateOfBirth: new Date(Date.now() - 12 * 365 * DAY) });
-    expect((await add({ participantId: v.id })).status).toBe(200);
+    expect((await add({ personId: v.id })).status).toBe(200);
     expect(sendEmail).not.toHaveBeenCalled();
 });
 
 it('asks nothing to remove a volunteer', async () => {
     const v = await volunteer();
-    expect((await call(DELETE, 'DELETE', { participantId: v.id })).status).toBe(200);
+    expect((await call(DELETE, 'DELETE', { personId: v.id })).status).toBe(200);
     expect(await acks(v.id)).toHaveLength(0);
     expect(sendEmail).not.toHaveBeenCalled();
 });
@@ -171,7 +172,7 @@ describe('a failed email', () => {
     it('is stuck on the Problems list, linked to the program, until Retry sends it', async () => {
         jest.mocked(sendEmail).mockResolvedValue(false);
         const v = await person();
-        expect((await add({ participantId: v.id, acknowledgeCheck: true })).status).toBe(200);
+        expect((await add({ personId: v.id, acknowledgeCheck: true })).status).toBe(200);
         expect(await row(v.id)).not.toBeNull();
         const [ack] = await acks(v.id);
         const item = { library: 'background check', step: 'check email', id: String(ack.id) };

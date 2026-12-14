@@ -304,6 +304,27 @@ describe('record names', () => {
         ]);
     });
 
+    describe('an id on one nested object', () => {
+        const decl = [{ key: 'DisbursementHold' as const, id: 'transaction.id', model: 'Transaction' }];
+
+        it('names the nested record with the marked fields inside it', () => {
+            expect(rowRecords('DisbursementHold', { id: 3, transaction: { id: 'T-1', companyName: 'Acme' } }, decl, {})).toEqual([
+                { ref: 'Transaction:T-1', fields: ['transaction.companyName'] },
+            ]);
+        });
+
+        it('names no record when the object is null or absent', () => {
+            expect(rowRecords('DisbursementHold', { id: 3, transaction: null }, decl, {})).toEqual([]);
+            expect(rowRecords('DisbursementHold', { id: 3 }, decl, {})).toEqual([]);
+        });
+
+        it('keeps the marked fields under unnamed:<key> when the object has no id', () => {
+            expect(rowRecords('DisbursementHold', { id: 3, transaction: { companyName: 'Acme' } }, decl, {})).toEqual([
+                { ref: 'unnamed:DisbursementHold', fields: ['transaction.companyName'] },
+            ]);
+        });
+    });
+
     it('keeps marked fields no record could take under unnamed:<key>', () => {
         expect(
             rowRecords('FinanceQueueRow', { expenseId: null, amountCents: 900 }, [
@@ -454,6 +475,27 @@ describe('start-up checks on declarations', () => {
         expect(financeViewErrors(spec)).toContain(
             "ReceiptView: role 'authenticated' can see a marked field on ReceiptView but not ReceiptView.copyOfId",
         );
+    });
+
+    it('accepts an id on one nested object', () => {
+        expect(financeViewErrors({
+            ...base,
+            returns: ['DisbursementHold', 'Transaction'],
+            financeView: { records: [{ key: 'DisbursementHold', id: 'transaction.id', model: 'Transaction' }] },
+        })).toEqual([]);
+    });
+
+    it('refuses an object path through a list or a non-relation', () => {
+        expect(financeViewErrors({
+            ...base,
+            returns: ['Transaction'],
+            financeView: { records: [{ key: 'Transaction', id: 'disbursementHolds.id', model: 'DisbursementHold' }] },
+        })).toContain("Transaction: 'disbursementHolds' is a list on Transaction; name its ids as disbursementHolds[]");
+        expect(financeViewErrors({
+            ...base,
+            returns: ['DisbursementHold'],
+            financeView: { records: [{ key: 'DisbursementHold', id: 'nope.id', model: 'Transaction' }] },
+        })).toContain("DisbursementHold: 'nope' is not a relation of DisbursementHold");
     });
 
     it('refuses a param the endpoint does not have', () => {

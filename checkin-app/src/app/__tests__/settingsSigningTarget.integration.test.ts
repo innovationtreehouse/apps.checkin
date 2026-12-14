@@ -10,6 +10,7 @@
 import { PUT } from '@/app/api/settings/membership/route';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -27,7 +28,7 @@ describe('PUT /api/settings/membership — devSigningTarget', () => {
     let restoreBoardSettings: () => Promise<void> = async () => {};
 
     beforeAll(async () => {
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { name: 'Signing Board', email: `board-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
         });
         boardId = board.id;

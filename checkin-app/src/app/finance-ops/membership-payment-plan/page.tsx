@@ -50,7 +50,7 @@ const VIEWS = ['pending', 'past'] as const;
 const yearText = (year: number | null) => (year == null ? '—' : membershipYearLabel(year));
 
 export default function MembershipPaymentPlansPage() {
-  const { formatDateTime } = useOrgTime();
+  const { formatDateTime, today } = useOrgTime();
   const { user: me, ready, loading: authLoading } = useRequireRole(PAYMENT_PLAN_ROLES);
 
   const ownHousehold = (req: MembershipPaymentPlanRequest) =>
@@ -134,9 +134,10 @@ export default function MembershipPaymentPlansPage() {
 
   const requests = data?.OrgMembershipProcess;
   const boundary = data?.BoardSettings?.orgMembershipYearBoundary;
+  const orgDay = today();
   // The server refuses approval for an ended year with 409; this only greys the button out first.
   const yearEnded = (req: MembershipPaymentPlanRequest) =>
-    endedPaymentPlanYearRefusal(req.paymentPlanYear, boundary ? new Date(boundary) : null, new Date());
+    endedPaymentPlanYearRefusal(req.paymentPlanYear, boundary ? new Date(boundary) : null, orgDay);
 
   if (authLoading) {
     return <PageLoader />;
@@ -188,7 +189,7 @@ export default function MembershipPaymentPlansPage() {
       sortBy: (req) => req.stageEnteredAt ?? '', // ISO string sorts chronologically
       render: (req) => <Text size="sm" c="dimmed">{req.stageEnteredAt ? formatDateTime(req.stageEnteredAt) : '—'}</Text>,
     },
-    ...(!me?.isBoardMember ? [] : [{
+    ...(!me?.isFinance ? [] : [{
       header: 'Actions',
       align: 'right' as const,
       render: (req: MembershipPaymentPlanRequest) => (

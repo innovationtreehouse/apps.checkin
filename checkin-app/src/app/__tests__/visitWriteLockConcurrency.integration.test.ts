@@ -27,6 +27,7 @@ import { POST as CONFLICT_RESOLVE } from '@/app/api/my-programs/conflicts/resolv
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { Client } from 'pg';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -97,11 +98,11 @@ describe('visit-write advisory locks', () => {
         await prisma.person.deleteMany({ where: { id: { in: leakedIds } } });
         await prisma.household.deleteMany({ where: { id: { in: leaked.map(p => p.householdId) } } });
 
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { name: 'Lock Admin', email: `admin-${TAG}@example.com`, isSysadmin: true, household: { create: { name: 'Test HH' } } },
         });
         adminId = admin.id;
-        const subject = await prisma.person.create({
+        const subject = await fixtureClient.person.create({
             data: { name: 'Lock Subject', email: `subject-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
         });
         subjectId = subject.id;
@@ -134,7 +135,7 @@ describe('visit-write advisory locks', () => {
 
         const markPresent = (eventId: number) => eventPatch(eventId, {
             action: 'manualEditAttendance',
-            participantId: subjectId,
+            personId: subjectId,
             status: 'Present',
             arrivedAt: new Date(Date.now() - 90 * 60 * 1000).toISOString(),
             departedAt: new Date(Date.now() - 60 * 1000).toISOString(),

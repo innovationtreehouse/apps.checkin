@@ -30,9 +30,9 @@ sold the coming year.
 - The year a payment bought stays recorded separately, as it is now, so the two
   can be compared.
 - The checkout sells the application's year.
-- Rows that already exist get the year the old rule gave them, with the few that
-  sit on a year boundary listed for the owner. Existing agreements get a year
-  from a fixed cutoff the owner set.
+- Rows that already exist get a year the owner set: a paid application the
+  year it bought, an unpaid one 2026-2027, and an agreement a year from a fixed
+  cutoff.
 
 ## Executive summary
 
@@ -51,7 +51,7 @@ sold the coming year.
 - **Cost.** Two releases. The first adds the column, fills it, and moves every
   writer and reader. The second, after the first is in production, re-runs the
   fill and adds a database check that the column is set on every joining
-  application, renewal and adult's agreement.
+  application, renewal, adult's agreement and household re-sign.
 - **What does not change.** Membership pricing, discount codes, the renewal
   sweep's timing, and every "settled for this year" query. Those already read
   `appliesToYear`, which keeps its meaning.
@@ -94,8 +94,9 @@ against the year it paid for.
 ```prisma
 /// The membership year this joining application or renewal is for, as the year
 /// its boundary opens in (2026 for 2026-2027). Set when the row is created and
-/// never changed. Also set on an adult child's PERSON_AGREEMENT (§2a). Null on
-/// PERSON_BG and KEY_VOLUNTEER_AGREEMENT.
+/// never changed. Also set on an adult child's PERSON_AGREEMENT (§2a) and on a
+/// MEMBERSHIP_RESIGN, the year it re-signs. Null on PERSON_BG and
+/// KEY_VOLUNTEER_AGREEMENT.
 /// @sensitivity:public
 membershipYear        Int?
 ```
@@ -122,10 +123,17 @@ Every `orgMembershipProcess.create` site, and the one raw SQL insert:
 | `renewal.ts` `createRenewalProcess`, from `grant.ts` `openRenewal` (the grant action opens a renewal) | RENEWAL | The live year, which `openRenewal` already computes to refuse a household that has paid for it. Out of season that is the year in progress, for a lapsed household |
 | `personBgTriggers.ts` `openPersonBg` | PERSON_BG | None |
 | `checkStarted.ts` | PERSON_BG | None |
-| `settleHouseholdBg.ts` `openRequestedReview` | PERSON_BG | None |
 | `personAgreementTriggers.ts` `openPersonAgreement` | PERSON_AGREEMENT | Yes, from its trigger: see [§2a](#q6) |
 | `keyVolunteerProcess.ts` `createKva` | KEY_VOLUNTEER_AGREEMENT | None |
 | migration `20261115130000_key_volunteer_grandfather` | KEY_VOLUNTEER_AGREEMENT | None; already applied |
+| The household re-sign's creator, not yet written | MEMBERSHIP_RESIGN | Yes: the live membership year it re-signs ([decided](#resign-year)) |
+
+<a id="resign-year"></a>
+**The household re-sign (decided).** `MEMBERSHIP_RESIGN`, the re-sign that
+`AGREEMENT_DOCUMENT_VERSIONS.md` adds, carries the membership year it re-signs.
+Its creator stamps the live year on the org's calendar day in the same `create`,
+as every household writer does, and release 2's database check covers it.
+Nothing creates these rows before release 1, so there is nothing to backfill.
 
 `createRenewalProcess` takes the year as a parameter, so both callers state it.
 The sweep passes the `comingYear` it already holds; `openRenewal` passes its
@@ -570,7 +578,7 @@ year. None calls the boundary math on a row instant afterwards.
 | `checkStanding.ts` `checkValidForApplication` | `appliesToYear`, else the live year at `createdAt` | `appliesToYear`, else `membershipYear`. Takes `{ appliesToYear, membershipYear }`. Its callers `settleHouseholdBg`, `checkStarted` and `openPersonBgForNewMember` select `membershipYear` in place of `createdAt`. `checkStarted`'s fallback, when the household has no open application, passes the live year on the org's day |
 | `notRenewing.ts` `isNotRenewingRenewal` | live year at the RENEWAL's `createdAt` | the RENEWAL's `membershipYear`. Callers: the applications route and the renewal-status route |
 | `programYear.ts` `reopenYearRefusal` | live year at `createdAt` | the row's `membershipYear`. Callers: `archive.ts` reopen, and the applications page, which needs `membershipYear` in the applications route's rows |
-| `archive.ts` reopen year fill | paid row with no `appliesToYear` gets the live year at `paidAt` | Removed. The order fill (§5) fills every such row first, from its store order or a Board pick |
+| `archive.ts` reopen year fill | paid row with no `appliesToYear` gets the live year at `paidAt` | Removed. The Board sets every such row's year first, on the order fill's page (§5) |
 | `renewal-status` route due date | next boundary on or after `createdAt` | the boundary that opens the renewal's `membershipYear` |
 
 <a id="q7"></a>
@@ -638,20 +646,15 @@ Migration, in one transaction:
 4. Fill `membershipYear` on household rows:
    - paid rows (`paidAt` set) from `appliesToYear`, which is what the family
      bought;
-   - unpaid rows from the live year at `createdAt`, the rule every reader
-     applies today.
+   - unpaid rows get 2026 (2026-2027), a fixed value ([decided](#unpaid-rows)).
 
-With no boundary configured, step 4 writes nothing.
+Step 4 needs no boundary, so it gives every household row a year, whether or
+not a boundary is configured.
 
 What the rules and the owner say about the backfill:
 
-- **Unpaid rows (settled).** Before payment, an application is for the
-  membership year live when it was created, so a join made in renewal season is
-  for the coming year. Step 4 follows that rule. The rule names no list for the
-  owner to check, so the boundary-rows list below is this design's proposal. An
-  older
-  fee-help request follows the same precedent: it is for the year its
-  application reached the payment step.
+- **Unpaid rows (decided).** Every unpaid joining application and renewal is
+  for 2026-2027 ([below](#unpaid-rows)).
 - **Paid rows (settled).** The year is the year paid for, the cart item's
   year. The rules don't name `appliesToYear`, but Shopify settlement writes it
   from the variant's year, so step 4 reads the year paid for.
@@ -663,50 +666,34 @@ What the rules and the owner say about the backfill:
 <a id="paid-rows-with-no-year"></a>
 #### The order fill: paid rows with no year
 
-A migration can't read the store, so a one-off script,
-`checkin-app/scripts/membership-year-order-fill.ts`, fills these rows before
-release 1 ships. Everything it needs lives in the script itself, so it adds no
-helper to the app. Release 2 deletes it ([cleanup](#release-2-cleanup)). It is read-only against Shopify and writes only
-`appliesToYear` on paid INITIAL and RENEWAL rows where it is null.
+A migration can't read the store, and no script can reach the production
+database, so the Board sets these years on a temporary page before release 1
+ships. The page, **Applications with no year**, sits under Membership Ops and
+is Board only. It reads nothing from Shopify and writes only `appliesToYear` on
+paid INITIAL and RENEWAL rows where it is null. Release 2 deletes it
+([cleanup](#release-2-cleanup)).
 
-1. For each such row with a `shopifyOrderId`, the script reads the order through
-   the Shopify Admin API. It looks for line items whose variant is in
-   `MembershipYearVariant`, since each year has its own variant. Exactly one
-   match: it writes that variant's year, with a system audit row naming the
-   order and variant.
-2. Any other row goes on a list for the Board: no `shopifyOrderId` (a payment
-   the Board mapped by hand), an order Shopify can't find, or zero or several
-   membership-year variants on the order. The list shows the household, the
-   application's kind, `paidAt`, the order if any, and the reason it is listed.
-   It shows no suggested year.
-3. The Board picks each listed row's year. The script writes each pick from an
-   input file of process id, year and the picking Board member's person id. The
-   audit row names that Board member as the actor.
+- **The list.** Every paid joining application and renewal with no
+  `appliesToYear`. Each row shows the household, the kind (join or renewal),
+  `paidAt`, and the `shopifyOrderId` if there is one. It suggests no year. A
+  Board member opens the order in Shopify to see which year's variant it holds.
+- **The years offered.** Every ended membership year that has a
+  `MembershipYearVariant` row, plus the years the membership settings screen
+  offers: the year in progress and the next, each where its variant is set. The
+  server refuses any other year with a 400 that names the years it accepts.
+- **Set.** Each row has a year dropdown and a Set button. Set writes
+  `appliesToYear` only while the row is still paid with none. If the row has
+  gained a year, or is no longer a paid joining application or renewal, the
+  server refuses with a 409 and nothing is written. The page shows the refusal
+  as a red error chip that does not close on its own. A successful set writes
+  an audit row naming the Board member, and the row drops off the list.
 
 Example: a renewal paid on July 30, 2025 has no `appliesToYear`. Its order holds
-the 2024-2025 variant, bought from a checkout opened in June. The script writes
-2024. The live year at `paidAt` would have said 2025.
+the 2024-2025 variant, bought from a checkout opened in June. The Board member
+sees the order, picks 2024-2025 and presses Set. The live year at `paidAt` would
+have said 2025.
 
-The script runs against production once the owner gives the go. Release 1's
-step 2 refuses to migrate until no paid row is left without a year.
-
-The live year at an instant, in SQL, matching `membershipYearCycle`: the
-renewal window of year `y` opens at the boundary's month and day in `y`, moved
-back two calendar months with the same day rollover JavaScript uses. The live
-year is `y` from that day until the next year's window opens.
-
-```sql
--- ws(y): the day year y's renewal window opens
-(make_date(y, bm, 1) - interval '2 months')::date + (bd - 1)
--- live year at day d
-CASE WHEN d >= ws(extract(year FROM d)::int + 1) THEN extract(year FROM d)::int + 1
-     WHEN d >= ws(extract(year FROM d)::int)     THEN extract(year FROM d)::int
-     ELSE extract(year FROM d)::int - 1 END
-```
-
-`d` is the org's calendar day of the instant:
-`(("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE tz)::date`, with `tz` from
-`AppSettings.timezone`. The columns are `timestamp(3)` holding UTC.
+Release 1's step 2 refuses to migrate until the page lists no rows.
 
 The code in this release:
 
@@ -731,7 +718,8 @@ Only after release 1 is in production. Until then this PR stays in draft.
 Migration, in one transaction:
 
 1. Re-run step 4 of release 1 for rows still null: those the previous release
-   created during release 1's drain.
+   created during release 1's drain. Unpaid ones get the fixed 2026, as in
+   release 1.
    Agreements the previous release created then get a fixed 2026 (decided):
 
    ```sql
@@ -743,22 +731,14 @@ Migration, in one transaction:
    release 1 deploys before September 1, 2027, so that every such agreement is
    opened during 2026-2027. If release 1 deploys on or after that day, this value
    must be revisited before release 2 ships.
-2. `ALTER TABLE "OrgMembershipProcess" ADD CONSTRAINT "process_has_year" CHECK (kind NOT IN ('INITIAL', 'RENEWAL', 'PERSON_AGREEMENT') OR "membershipYear" IS NOT NULL);`
+2. `ALTER TABLE "OrgMembershipProcess" ADD CONSTRAINT "process_has_year" CHECK (kind NOT IN ('INITIAL', 'RENEWAL', 'PERSON_AGREEMENT', 'MEMBERSHIP_RESIGN') OR "membershipYear" IS NOT NULL);`
 
 This is safe against old code: the code serving during release 2's drain is
-release 1, which stamps every household row and every agreement. The
-migration fails, and wedges the deploy, if any household row is
-still null, which happens only with no boundary configured. The owner runs the
-query below before release 2 ships. It counts rows with no year that step 1
-cannot fill, and it must return zero.
-
-```sql
-BEGIN READ ONLY;
-SELECT count(*) FROM "OrgMembershipProcess"
-WHERE kind IN ('INITIAL', 'RENEWAL') AND "membershipYear" IS NULL
-  AND NOT EXISTS (SELECT 1 FROM "BoardSettings" WHERE id = 1 AND "orgMembershipYearBoundary" IS NOT NULL);
-ROLLBACK;
-```
+release 1, which stamps every household row and every agreement, and refuses to
+open a household application with no boundary configured. Step 1 needs no
+boundary either: a paid row takes its `appliesToYear`, which release 1's guard
+requires, and an unpaid row takes the fixed 2026. So step 1 fills every row the
+constraint covers, and no one checks the data by hand before release 2 ships.
 
 Release 2 also updates the integration-test fixtures. About 80 test files
 create joining applications or renewals directly. Those that run against a real
@@ -771,7 +751,7 @@ Release 2 deletes every transitional and one-time piece release 1 adds:
 
 | Piece | Added in | Deleted in release 2 |
 |---|---|---|
-| The order-fill script, `scripts/membership-year-order-fill.ts`, and its Board-pick input format | Before release 1 | The script, its input-file format, and any test or doc line naming them. If the script registers a system audit actor string in `auditActor.ts`, that entry goes too |
+| The order fill's page, Applications with no year: `membership-ops/applications-with-no-year`, its `GET` and `POST /api/membership-ops/applications-with-no-year` routes, `lib/membership/applicationsWithNoYear.ts`, its nav and page-directory entries, and its tests | Before release 1 | The page, both routes and their registry entries (in their own boundary PR), the library, the nav and page-directory entries, and every test naming them. Its audit rows name the Board member, so it registers no system audit actor and `auditActor.ts` has no entry to delete |
 | The reader fallbacks: each §4 read falls back to today's derivation when `membershipYear` is null | Release 1 | Each read takes `membershipYear` only. The narrowing helper's type becomes `number` with no null branch, and the tests of the fallback go |
 | The checkout's null-year derivation: a null row is sold the year today's derivation gives it | Release 1 | The checkout reads `membershipYear` only |
 | The archive fill: reopen writes the live year at `paidAt` on a paid row with no `appliesToYear` | Before this design; kept through release 1 | `archive.ts`'s fill and its tests |
@@ -780,118 +760,26 @@ Release 2 deletes every transitional and one-time piece release 1 adds:
 Nothing one-time stays in the app after release 2. Two kinds of record stay,
 because they are history rather than app code:
 
-- **Applied migrations.** Release 1's guards and fills, the live-year SQL inside
-  them, and release 2's fixed-2026 refill stay in `prisma/migrations/`. Prisma's
-  migration history needs them, and no app code calls them. The live-year SQL
-  exists only there.
-- **Audit rows** written by the backfill and the order-fill script stay in
+- **Applied migrations.** Release 1's guards and fills and release 2's
+  fixed-2026 refill stay in `prisma/migrations/`. Prisma's migration history
+  needs them, and no app code calls them.
+- **Audit rows** written by the backfill and the order fill's page stay in
   the audit log.
 
-### Rows on a boundary
+<a id="unpaid-rows"></a>
+### Unpaid rows (decided)
 
-The old rule judged the year at UTC midnight. The org-day rule judges it at the
-organisation's midnight. For a Chicago organisation, an application created on
-June 30 at 8 PM local time is 01:00 UTC on July 1: the old rule says 2026, the
-org's day says 2025. The same gap exists on the boundary day itself for the
-renewal due date.
+Every unpaid joining application and renewal gets `membershipYear` 2026
+(2026-2027), whenever it was created. In the owner's words: "everything that is
+unpaid is 26-27". Paid rows take `appliesToYear`, the year bought. No year is
+worked out from `createdAt`, so the org-day boundary change cannot move it, and
+nothing is checked against production first.
 
-The backfill uses the org's day, because that is the rule from now on and the
-owner's decision is about the day the family applied. The rows where the two
-rules disagree are listed by this read-only query, for the owner to run against
-production before release 1 ships:
-
-```sql
-BEGIN READ ONLY;
-WITH cfg AS (
-  SELECT extract(month FROM b."orgMembershipYearBoundary")::int AS bm,
-         extract(day   FROM b."orgMembershipYearBoundary")::int AS bd,
-         a.timezone AS tz
-  FROM "BoardSettings" b CROSS JOIN "AppSettings" a
-  WHERE b.id = 1 AND a.id = 1 AND b."orgMembershipYearBoundary" IS NOT NULL
-),
-p AS (
-  SELECT o.id, o.kind, o."appliesToYear", o."paidAt" IS NOT NULL AS paid,
-         o."createdAt"::date AS utc_day,
-         ((o."createdAt" AT TIME ZONE 'UTC') AT TIME ZONE cfg.tz)::date AS org_day,
-         cfg.bm, cfg.bd
-  FROM "OrgMembershipProcess" o CROSS JOIN cfg
-  WHERE o.kind IN ('INITIAL', 'RENEWAL')
-),
-y AS (
-  SELECT p.*, d.which, d.day, extract(year FROM d.day)::int AS cy
-  FROM p CROSS JOIN LATERAL (VALUES ('utc', p.utc_day), ('org', p.org_day)) AS d(which, day)
-),
-live AS (
-  SELECT id, which,
-    CASE WHEN day >= (make_date(cy + 1, bm, 1) - interval '2 months')::date + (bd - 1) THEN cy + 1
-         WHEN day >= (make_date(cy,     bm, 1) - interval '2 months')::date + (bd - 1) THEN cy
-         ELSE cy - 1 END AS year
-  FROM y
-)
-SELECT p.id, p.kind, p.paid, p."appliesToYear",
-       u.year AS year_utc_rule, o.year AS year_org_day,
-       p.utc_day <> p.org_day
-         AND p.kind = 'RENEWAL'
-         AND (p.utc_day = make_date(extract(year FROM p.utc_day)::int, p.bm, p.bd)
-           OR p.org_day = make_date(extract(year FROM p.org_day)::int, p.bm, p.bd)) AS on_boundary_day
-FROM p
-JOIN live u ON u.id = p.id AND u.which = 'utc'
-JOIN live o ON o.id = p.id AND o.which = 'org'
-WHERE u.year <> o.year
-   OR (p.utc_day <> p.org_day AND p.kind = 'RENEWAL'
-       AND (p.utc_day = make_date(extract(year FROM p.utc_day)::int, p.bm, p.bd)
-         OR p.org_day = make_date(extract(year FROM p.org_day)::int, p.bm, p.bd)))
-ORDER BY p.id;
-ROLLBACK;
-```
-
-It returns each joining application or renewal whose year differs between the
-two rules, and each renewal created in the gap on a boundary day, whose due date
-changes. How each kind of row is settled:
-
-- **Paid rows** take `appliesToYear`, so the boundary rule does not touch them.
-  The query lists them so the owner can see where the bought year differs from
-  the applied-for year.
-- **Unpaid rows** take the org's-day year. If the query lists any, the owner
-  confirms each, or names a different year, before release 1 ships. The
-  migration then sets those rows by id.
-- **Renewals on a boundary day** need nothing: the due date comes from the
-  stored year (§4), and the year itself is unaffected, because the year turns
-  at the window, not at the boundary.
-
-A second read-only query, for context: how many paid applications bought a
-different year than the one they were applied for. These are the rows option A
-would have hidden.
-
-```sql
-BEGIN READ ONLY;
-WITH cfg AS (
-  SELECT extract(month FROM b."orgMembershipYearBoundary")::int AS bm,
-         extract(day   FROM b."orgMembershipYearBoundary")::int AS bd,
-         a.timezone AS tz
-  FROM "BoardSettings" b CROSS JOIN "AppSettings" a
-  WHERE b.id = 1 AND a.id = 1 AND b."orgMembershipYearBoundary" IS NOT NULL
-),
-p AS (
-  SELECT o."appliesToYear", cfg.bm, cfg.bd,
-         ((o."createdAt" AT TIME ZONE 'UTC') AT TIME ZONE cfg.tz)::date AS day
-  FROM "OrgMembershipProcess" o CROSS JOIN cfg
-  WHERE o.kind IN ('INITIAL', 'RENEWAL') AND o."paidAt" IS NOT NULL AND o."appliesToYear" IS NOT NULL
-),
-live AS (
-  SELECT "appliesToYear",
-    CASE WHEN day >= (make_date(extract(year FROM day)::int + 1, bm, 1) - interval '2 months')::date + (bd - 1)
-           THEN extract(year FROM day)::int + 1
-         WHEN day >= (make_date(extract(year FROM day)::int, bm, 1) - interval '2 months')::date + (bd - 1)
-           THEN extract(year FROM day)::int
-         ELSE extract(year FROM day)::int - 1 END AS applied_for
-  FROM p
-)
-SELECT count(*) FILTER (WHERE "appliesToYear" <> applied_for) AS bought_other_year,
-       count(*) AS paid
-FROM live;
-ROLLBACK;
-```
+The value is a constant, not derived from any date. It is right only if release
+1 deploys during 2026-2027, before September 1, 2027, so that every unpaid
+application it fills is one opened for that year. This is the same caveat the
+fixed agreement years carry. If release 1 deploys on or after that day, this
+value must be revisited before it ships.
 
 ### Checklist
 
@@ -912,8 +800,8 @@ ROLLBACK;
 | Release | Contents | Gate |
 |---|---|---|
 | 0 | The org-day boundary change | Separate design |
-| 1 | Column, backfill, writers, readers with fallbacks, checkout by stamped year, and the payment answers from §3 | Release 0 merged. The owner has run the boundary query and settled any unpaid rows it lists. The order fill has run and the Board has picked a year for every row it listed |
-| 2 | Re-fill, check constraint, test fixtures, and the [cleanup](#release-2-cleanup): order-fill script, reader fallbacks, checkout null-year derivation and archive fill deleted | Release 1 in production; the null-count query returns zero |
+| 1 | Column, backfill, writers, readers with fallbacks, checkout by stamped year, and the payment answers from §3 | Release 0 merged. The order fill's page, Applications with no year, lists no rows |
+| 2 | Re-fill, check constraint, test fixtures, and the [cleanup](#release-2-cleanup): order fill's page, reader fallbacks, checkout null-year derivation and archive fill deleted | Release 1 in production |
 
 ---
 

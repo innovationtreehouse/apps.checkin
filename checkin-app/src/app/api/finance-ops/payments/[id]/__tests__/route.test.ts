@@ -52,10 +52,11 @@ beforeEach(() => {
 });
 
 function call(action = 'resolve') {
-    const req = new Request('http://localhost/api/finance-ops/payments/5', {
-        method: 'PATCH',
-        body: JSON.stringify({ action, note: 'done' }),
-    });
+    return callWithBody(JSON.stringify({ action, note: 'done' }));
+}
+
+function callWithBody(body: string) {
+    const req = new Request('http://localhost/api/finance-ops/payments/5', { method: 'PATCH', body });
     const auth = { type: 'session', user: { id: ACTOR_ID, isBoardMember: true } };
     // The passthrough mock above takes (req, auth, ctx); the real wrapper's type takes (req, ctx).
     const handler = PATCH as unknown as (r: Request, a: unknown, c: unknown) => Promise<Response>;
@@ -160,5 +161,92 @@ describe('PATCH /api/finance-ops/payments/[id] — own-household guard', () => {
         delete householdById[ACTOR_ID];
         exception.personId = 20;
         expect((await call()).status).toBe(403);
+    });
+});
+
+describe('PATCH /api/finance-ops/payments/[id] — request body', () => {
+    it.each([
+        ['malformed JSON', '{"action": "resolve"', 'Request body must be a JSON object'],
+        ['a JSON null', 'null', 'Request body must be a JSON object'],
+        ['a JSON array', '["resolve"]', 'Request body must be a JSON object'],
+        ['an unknown action', JSON.stringify({ action: 'delete' }), "action must be 'acknowledge' or 'resolve'"],
+        ['a non-string note', JSON.stringify({ action: 'resolve', note: 42 }), 'note must be a string'],
+    ])('refuses %s with a 400 and writes nothing', async (_label, body, message) => {
+        const res = await callWithBody(body);
+        expect(res.status).toBe(400);
+        expect(await res.json()).toMatchObject({ error: message });
+        expect(prisma.paymentException.updateMany).not.toHaveBeenCalled();
+        expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it('takes an explicit null note as no note', async () => {
+        exception.personId = 20;
+        const res = await callWithBody(JSON.stringify({ action: 'resolve', note: null }));
+        expect(res.status).toBe(200);
+        expect((prisma.paymentException.updateMany as jest.Mock).mock.calls[0][0].data).toMatchObject({ resolutionNote: null });
+    });
+});
+
+describe('PATCH /api/finance-ops/payments/[id] — status change and audit commit together', () => {
+    type Write = { model: string; args: unknown };
+    let committed: Write[];
+    let auditCreate: jest.Mock;
+    const client = prisma as unknown as { $transaction: unknown };
+    const rootTransaction = client.$transaction;
+
+    afterEach(() => {
+        client.$transaction = rootTransaction;
+    });
+
+    beforeEach(() => {
+        exception.personId = 20;
+        committed = [];
+        auditCreate = jest.fn().mockResolvedValue({});
+        // Writes made on the tx are staged and land only if the callback returns.
+        client.$transaction = async (fn: (tx: unknown) => unknown) => {
+            const staged: Write[] = [];
+            const tx = {
+                paymentException: {
+                    updateMany: async (args: unknown) => {
+                        staged.push({ model: 'paymentException', args });
+                        return { count: 1 };
+                    },
+                },
+                auditLog: {
+                    create: async (args: unknown) => {
+                        await auditCreate(args);
+                        staged.push({ model: 'auditLog', args });
+                        return {};
+                    },
+                },
+            };
+            const result = await fn(tx);
+            committed.push(...staged);
+            return result;
+        };
+    });
+
+    it('commits the status change with its audit row', async () => {
+        const res = await call('resolve');
+        expect(res.status).toBe(200);
+        expect(committed.map((w) => w.model)).toEqual(['paymentException', 'auditLog']);
+        expect(committed[0].args).toMatchObject({
+            where: { id: 5, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
+            data: { status: 'RESOLVED', resolvedById: ACTOR_ID, resolutionNote: 'done' },
+        });
+        expect(committed[1].args).toMatchObject({
+            data: { actorId: ACTOR_ID, action: 'EDIT', tableName: 'PaymentException', affectedEntityId: 5 },
+        });
+        expect(prisma.paymentException.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('leaves no status change when the audit write fails', async () => {
+        auditCreate.mockRejectedValue(new Error('audit insert failed'));
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const res = await call('acknowledge');
+        errorSpy.mockRestore();
+        expect(res.status).toBe(500);
+        expect(committed).toEqual([]);
+        expect(prisma.paymentException.updateMany).not.toHaveBeenCalled();
     });
 });

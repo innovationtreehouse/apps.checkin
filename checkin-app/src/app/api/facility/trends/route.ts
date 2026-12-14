@@ -1,9 +1,7 @@
-import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { withAuth } from "@/lib/auth";
 import { getAppSettings } from "@/lib/appSettings";
-import { apiError } from "@/lib/api-response";
+import { handler, ApiResponseError, badRequest } from "@/security/handler";
 import { toZonedTime } from "date-fns-tz";
 import { getPeriodStart, type PeriodType } from "@/lib/timePeriods";
 
@@ -40,21 +38,21 @@ function getLookbackMonths(period: PeriodType): number {
 export interface TrendBucket {
     label: string;
     periodStart: string;
-    uniqueVolunteers: number;
+    uniqueNotEnrolled: number;
     uniqueParticipants: number;
-    totalVolunteerHours: number;
+    totalNotEnrolledHours: number;
     totalParticipantHours: number;
     structuredHours: number;
     unstructuredHours: number;
     // Hours only, keyed by arrivedVia (or "UNSPECIFIED"). One person can carry
     // both a scan and a roster mark in the same bucket, so this is NOT a
-    // decomposition of uniqueVolunteers/uniqueParticipants — those stay whole.
+    // decomposition of uniqueNotEnrolled/uniqueParticipants — those stay whole.
     bySource: Record<string, number>;
 }
 
-export const GET = withAuth(
-    { roles: ['isSysadmin', 'isBoardMember', 'isOperations'] },
-    async (req) => {
+export const GET = handler(
+    'GET /api/facility/trends',
+    async ({ req }) => {
         try {
             const url = new URL(req.url);
             const period = (url.searchParams.get("period") || "month") as PeriodType;
@@ -62,7 +60,7 @@ export const GET = withAuth(
             const programId = programIdParam ? parseInt(programIdParam, 10) : null;
 
             if (!["week", "month", "quarter", "year"].includes(period)) {
-                return apiError("Invalid period. Use week, month, quarter, or year.", 400);
+                throw badRequest("Invalid period. Use week, month, quarter, or year.");
             }
 
             const { locale, timezone } = await getAppSettings();
@@ -102,9 +100,9 @@ export const GET = withAuth(
             const bucketMap = new Map<string, {
                 label: string;
                 periodStart: Date;
-                volunteerIds: Set<number>;
+                notEnrolledIds: Set<number>;
                 participantIds: Set<number>;
-                volunteerHours: number;
+                notEnrolledHours: number;
                 participantHours: number;
                 structuredHours: number;
                 unstructuredHours: number;
@@ -119,9 +117,9 @@ export const GET = withAuth(
                     bucketMap.set(key, {
                         label: formatPeriodLabel(periodStart, period, locale, timezone),
                         periodStart,
-                        volunteerIds: new Set(),
+                        notEnrolledIds: new Set(),
                         participantIds: new Set(),
-                        volunteerHours: 0,
+                        notEnrolledHours: 0,
                         participantHours: 0,
                         structuredHours: 0,
                         unstructuredHours: 0,
@@ -137,8 +135,8 @@ export const GET = withAuth(
                     bucket.participantIds.add(visit.personId);
                     bucket.participantHours += hours;
                 } else {
-                    bucket.volunteerIds.add(visit.personId);
-                    bucket.volunteerHours += hours;
+                    bucket.notEnrolledIds.add(visit.personId);
+                    bucket.notEnrolledHours += hours;
                 }
 
                 if (visit.associatedEventId != null) {
@@ -158,9 +156,9 @@ export const GET = withAuth(
                 .map(b => ({
                     label: b.label,
                     periodStart: b.periodStart.toISOString(),
-                    uniqueVolunteers: b.volunteerIds.size,
+                    uniqueNotEnrolled: b.notEnrolledIds.size,
                     uniqueParticipants: b.participantIds.size,
-                    totalVolunteerHours: Math.round(b.volunteerHours * 10) / 10,
+                    totalNotEnrolledHours: Math.round(b.notEnrolledHours * 10) / 10,
                     totalParticipantHours: Math.round(b.participantHours * 10) / 10,
                     structuredHours: Math.round(b.structuredHours * 10) / 10,
                     unstructuredHours: Math.round(b.unstructuredHours * 10) / 10,
@@ -183,19 +181,20 @@ export const GET = withAuth(
             const totals: TrendBucket = {
                 label: "Total",
                 periodStart: "",
-                uniqueVolunteers: new Set(visits.filter(v => !enrolledParticipantIds.has(v.personId)).map(v => v.personId)).size,
+                uniqueNotEnrolled: new Set(visits.filter(v => !enrolledParticipantIds.has(v.personId)).map(v => v.personId)).size,
                 uniqueParticipants: new Set(visits.filter(v => enrolledParticipantIds.has(v.personId)).map(v => v.personId)).size,
-                totalVolunteerHours: Math.round(buckets.reduce((s, b) => s + b.totalVolunteerHours, 0) * 10) / 10,
+                totalNotEnrolledHours: Math.round(buckets.reduce((s, b) => s + b.totalNotEnrolledHours, 0) * 10) / 10,
                 totalParticipantHours: Math.round(buckets.reduce((s, b) => s + b.totalParticipantHours, 0) * 10) / 10,
                 structuredHours: Math.round(buckets.reduce((s, b) => s + b.structuredHours, 0) * 10) / 10,
                 unstructuredHours: Math.round(buckets.reduce((s, b) => s + b.unstructuredHours, 0) * 10) / 10,
                 bySource: bySourceTotals,
             };
 
-            return NextResponse.json({ buckets, totals, period });
+            return { FacilityTrends: { buckets, totals, period } };
         } catch (error) {
+            if (error instanceof ApiResponseError) throw error;
             logger.error("Trends API error:", error);
-            return apiError("Internal Server Error", 500);
+            throw new ApiResponseError(500, "Internal Server Error");
         }
     }
 );

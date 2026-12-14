@@ -41,8 +41,10 @@
  * its queue state and what it waits on, each booking side's state, when its QuickBooks
  * post first failed and the last error (both null until it fails), and, for a gift
  * without a receipt, its inventory source key, when its goods loaded, and why
- * the last load failed, and whether it met a capital threshold at accept (null
- * until then). All but the three donor fields are `internal`.
+ * the last load failed, whether it met a capital threshold at accept (null
+ * until then), and why its capital asset registration last failed
+ * (`capitalLastError`, null unless stuck). The donor fields are `pii`;
+ * `capitalLastError` keeps its column's `personal` tier; the rest are `internal`.
  *
  * InKindGiftDetailLineView — one line of that gift: item and its description,
  * quantity, the value finance set, the value ops suggested, the QuickBooks
@@ -166,10 +168,12 @@ export const classifications = {
     expenseBooking: "internal",
     qbFirstFailedAt: "internal",
     qbLastError: "internal",
+    qbFaultText: "finance",
     inventorySourceKey: "internal",
     inventoryLoadedAt: "internal",
     inventoryLoadFailureReason: "internal",
     capitalReviewNeeded: "internal",
+    capitalLastError: "personal",
   },
   InKindGiftDetailLineView: {
     id: "internal",

@@ -17,6 +17,7 @@ import { authenticateRequest } from "@/lib/auth";
 import { PresenceClass } from "@/lib/presence/events";
 import { uniqueViolationFields } from "@/lib/prismaUniqueViolation";
 import type { Person } from "@/generated/prisma/client";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 jest.mock("@/lib/auth", () => ({ authenticateRequest: jest.fn() }));
 jest.mock("@/lib/notifications", () => ({
@@ -59,11 +60,11 @@ describe("Scan racing another check-in for the same person (real DB)", () => {
 
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: "kiosk" });
-        keyholder = await prisma.person.create({
+        keyholder = await fixtureClient.person.create({
             data: { name: "Race Key", email: `key-${TAG}@example.com`, isKeyholder: true, household: { create: { name: "Test HH" } } },
         });
         householdIds.push(keyholder.householdId);
-        member = await prisma.person.create({
+        member = await fixtureClient.person.create({
             data: { name: "Race Member", email: `member-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         householdIds.push(member.householdId);
@@ -113,7 +114,7 @@ describe("uniqueViolationFields against the driver adapter's P2002 shape", () =>
     let person: Person;
 
     beforeAll(async () => {
-        person = await prisma.person.create({
+        person = await fixtureClient.person.create({
             data: { name: "P2002 Shape", email: `shape-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
     });

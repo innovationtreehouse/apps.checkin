@@ -1,19 +1,27 @@
 /**
  * What a household's denial does beyond its status, inside the deny's transaction:
  *   - trusted-adult access is revoked at once, both directions;
+ *   - waiting check reviews of its people, or unnamed ones requested for it, that no
+ *     reviewer has rejected close unjudged; a review with a rejection stays, since a
+ *     check result follows the person;
  *   - program ties go to the board's payment-problems queue for removal by hand.
  *     Nothing in that group is removed here.
  *
- * Called only by `setHouseholdStatus`, the one writer of a DENIED status.
+ * Called only as the household machine's on-enter hook for DENIED, so it runs in the move's transaction.
  */
 import type { TrustedAdultReviewStatus } from "@/generated/prisma/client";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import type { AuditActor } from "@/lib/auditActor";
 import { recordPaymentException, type PaymentExceptionKind } from "@/lib/finance/reconcile/exceptions";
-import { notifyBoardPaymentException } from "@/lib/membership/boardAlerts";
+import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
+import { lockProcessRows } from "@/lib/lockOrder";
+import { reviewHoldsRejection } from "@/lib/membership/checkStanding";
+import { fromWhere } from "@/lib/membership/lifecycle";
 
 export const DENIAL_REVOKE_REASON = "household denied";
+
+export const DENIAL_REVIEW_CLOSE_REASON = "closed unjudged: household denied";
 
 /** The queue kind every denied-household item uses; a program tie names its program. */
 const DENIED_HOUSEHOLD_KIND: PaymentExceptionKind = "DENIED_HOUSEHOLD_ACTIVITY";
@@ -23,6 +31,7 @@ const SETTLED_REVIEW: TrustedAdultReviewStatus[] = ["REVOKED", "DENIED"];
 
 export interface DenialOutcome {
     revokedReviewIds: number[];
+    closedCheckReviewIds: number[];
     /** The board's queue rows this denial opened or reopened. */
     boardItemIds: number[];
 }
@@ -32,8 +41,54 @@ export async function applyHouseholdDenial(tx: TxClient, householdId: number, ac
     const members = await tx.person.findMany({ where: { householdId }, select: { id: true } });
     const memberIds = members.map((m) => m.id);
     const revokedReviewIds = await revokeTrustedAdults(tx, householdId, memberIds, actor);
+    const closedCheckReviewIds = await closeUnjudgedCheckReviews(tx, householdId, memberIds, actor);
     const boardItemIds = await openBoardItems(tx, memberIds);
-    return { revokedReviewIds, boardItemIds };
+    return { revokedReviewIds, closedCheckReviewIds, boardItemIds };
+}
+
+/**
+ * Closes each waiting check review about a member, or requested for the household
+ * and naming nobody yet, that carries no rejection, one audit row each. A named
+ * review whose person lives elsewhere stays: that person's household still needs it. The deny already holds the
+ * household's membership and household rows, which every path to these reviews
+ * locks first, so the review rows lock here last.
+ */
+async function closeUnjudgedCheckReviews(tx: TxClient, householdId: number, memberIds: number[], actor: AuditActor): Promise<number[]> {
+    const reviews = await tx.orgMembershipProcess.findMany({
+        where: {
+            kind: "PERSON_BG",
+            status: "PENDING_BG_REVIEW",
+            attestations: { none: { result: "REJECT" } },
+            OR: [
+                { requestedForHouseholdId: householdId, subjectPersonId: null },
+                ...(memberIds.length ? [{ subjectPersonId: { in: memberIds } }] : []),
+            ],
+        },
+        select: { id: true },
+        orderBy: { id: "asc" },
+    });
+    await lockProcessRows(tx, reviews.map((r) => r.id));
+    const closed: number[] = [];
+    for (const { id } of reviews) {
+        if (await reviewHoldsRejection(tx, id)) continue;
+        const { count } = await tx.orgMembershipProcess.updateMany({
+            where: { id, ...fromWhere("PENDING_BG_REVIEW"), attestations: { none: { result: "REJECT" } } },
+            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_BG_REVIEW", stageEnteredAt: new Date() },
+        });
+        if (count !== 1) continue;
+        await tx.auditLog.create({
+            data: {
+                ...actor,
+                action: "EDIT",
+                tableName: "OrgMembershipProcess",
+                affectedEntityId: id,
+                oldData: { status: "PENDING_BG_REVIEW" },
+                newData: { status: "ARCHIVED", reason: DENIAL_REVIEW_CLOSE_REASON, deniedHouseholdId: householdId },
+            },
+        });
+        closed.push(id);
+    }
+    return closed;
 }
 
 /**
@@ -110,22 +165,25 @@ async function openBoardItems(tx: TxClient, memberIds: number[]): Promise<number
 
     const opened: number[] = [];
     for (const { personId, programId } of ties.values()) {
-        const notice = await recordPaymentException(tx, DENIED_HOUSEHOLD_KIND, { personId, programId, severity: "CRITICAL" });
+        const notice = await recordPaymentException(tx, DENIED_HOUSEHOLD_KIND, { personId, programId, severity: "CRITICAL", reason: DENIED_PROGRAM_TIE });
         if (notice) opened.push(notice.exceptionId);
     }
     return opened;
 }
 
+const DENIED_PROGRAM_TIE = "The household was denied while this person still holds a place in, volunteers on or leads this program.";
+
 /**
- * One board email per denial that left the board program ties to remove. Call
- * after the deny commits; the queue rows are already written by then.
+ * Writes one board email per denial that left the board program ties to remove. Call
+ * in the deny's transaction, after the move to DENIED has written the queue rows;
+ * returns the outbox ids to send after commit.
  */
-export async function notifyBoardOfDenial(db: DbClient, householdId: number): Promise<void> {
+export async function notifyBoardOfDenial(db: DbClient, householdId: number): Promise<number[]> {
     const members = await db.person.findMany({ where: { householdId }, select: { id: true } });
     const row = await db.paymentException.findFirst({
         where: { kind: DENIED_HOUSEHOLD_KIND, programId: { not: null }, status: { not: "RESOLVED" }, personId: { in: members.map((m) => m.id) } },
         orderBy: { id: "desc" },
         select: { id: true },
     });
-    if (row) await notifyBoardPaymentException(DENIED_HOUSEHOLD_KIND, "CRITICAL", row.id);
+    return row ? enqueueBoardPaymentException(db, DENIED_HOUSEHOLD_KIND, "CRITICAL", row.id) : [];
 }

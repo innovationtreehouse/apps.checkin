@@ -1,15 +1,17 @@
 import { withAuth } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import type { Prisma, Visit } from "@/generated/prisma/client";
+import type { Visit } from "@/generated/prisma/client";
+import type { TxClient } from "@/lib/db-client";
 import { findAssociatedEventAt } from "@/lib/attendanceTransitions";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
-import { withinMaxDuration } from "@/lib/visitTimes";
+import { visitSpanError } from "@/lib/visitTimes";
 import { visitSubject } from "@/lib/visit/scope";
 import { appendPresenceEvent, PresenceClass } from "@/lib/presence/events";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
+import { createSignificance } from "@/lib/visit/significance";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
 
@@ -26,7 +28,6 @@ import { ServiceError } from "@checkin/component-kit";
 // — it is not a security or integrity boundary. Recurring-audit note: this is
 // not an IDOR and not a fabrication vuln; do not re-flag the arbitrary backdate.
 export const POST = withAuth({}, async (req, auth) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
     try {
         const userId = auth.user.id;
         const body = await req.json();
@@ -74,19 +75,14 @@ export const POST = withAuth({}, async (req, auth) => {
             departureTime.setTime(now.getTime());
         }
 
-        if (departureTime <= arrivalTime) {
-            return apiError("Departure time must be after arrival time", 400);
-        }
-
-        if (!withinMaxDuration(arrivalTime, departureTime)) {
-            return apiError("A visit cannot be longer than 24 hours.", 400);
-        }
+        const spanError = visitSpanError(arrivalTime, departureTime);
+        if (spanError) return apiError(spanError, 400);
 
         const eventId = await findAssociatedEventAt(subjectId, arrivalTime);
 
         // Same per-person advisory xact lock as every other visit write, keyed on
         // the SUBJECT.
-        const result = await prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<{ openSince: Date } | { visit: Visit }> => {
+        const result = await prisma.$transaction(async (tx: TxClient): Promise<{ openSince: Date } | { visit: Visit }> => {
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(${Number(subjectId)})`;
             await lockLiveHouseholdsOf(tx, [subjectId]);
 
@@ -128,7 +124,7 @@ export const POST = withAuth({}, async (req, auth) => {
                     tableName: "Visit",
                     affectedEntityId: created.id,
                     secondaryAffectedEntity: Number(subjectId),
-                    newData: { arrivedAt, departedAt, type: "manual_entry", ...overlapFlag(overlaps.closedIds) }
+                    newData: { arrivedAt, departedAt, type: "manual_entry", ...overlapFlag(overlaps.closedIds, createSignificance()) }
                 }
             });
             return { visit: created };

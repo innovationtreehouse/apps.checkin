@@ -1,5 +1,5 @@
 /**
- * @jest-environment node
+ * @jest-environment ./test/tzNodeEnvironment.mjs
  *
  * The ±7-day visit-filter window is built from a date-only string
  * that parses to UTC midnight, so the arithmetic must be UTC too. `getDate` /

@@ -12,13 +12,6 @@ import type { CatalogPrincipal, OrgEventRecord, OrgIdentity } from "@checkin/glo
 import type { Session } from "next-auth";
 import { isAcceptedSession } from "@/lib/session/acceptedSession";
 
-/**
- * checkin is inherently single-org. The org identity is a row in
- * checkin's own `Org` registry table, seeded with this stable well-known id.
- * The library never reaches cross-DB into this table — checkin reads it and
- * injects the identity.
- */
-const TREEHOUSE_ORG_ID = "treehouse";
 let cachedOrg: OrgIdentity | undefined;
 
 /**
@@ -47,18 +40,22 @@ export async function getPrincipal(): Promise<CatalogPrincipal | null> {
 
 /**
  * Resolved on first use inside a request, never at boot (boot stays DB-free).
- * Only a found row is cached; a DB error or missing row throws, so the request
- * fails rather than running as a guessed org. Every checkin-hosted library
- * receives this same accessor, so all stamp the same org id.
+ * A deployment serves exactly one org: the Org registry must hold the one row
+ * `config.orgId()` names and nothing else, or every call throws rather than
+ * running as a guessed org. Only a verified row is cached. Every checkin-hosted
+ * library receives this same accessor, so all stamp the same org id.
  */
 export async function getOrg(): Promise<OrgIdentity> {
   if (cachedOrg) return cachedOrg;
-  const { default: prisma } = await import("@/lib/prisma");
-  const row = await prisma.org.findUnique({
-    where: { id: TREEHOUSE_ORG_ID },
-    select: { id: true, name: true },
-  });
-  if (!row) throw new Error(`Org row "${TREEHOUSE_ORG_ID}" not found — seed the Org registry`);
+  const [{ default: prisma }, { config }] = await Promise.all([import("@/lib/prisma"), import("@/lib/config")]);
+  const orgId = config.orgId();
+  const rows = await prisma.org.findMany({ select: { id: true, name: true }, orderBy: { id: "asc" }, take: 2 });
+  if (rows.length === 0) throw new Error(`Org registry is empty; seed the configured org "${orgId}"`);
+  if (rows.length > 1) {
+    throw new Error(`Org registry holds more than one row; this deployment serves only the configured org "${orgId}"`);
+  }
+  const [row] = rows;
+  if (row.id !== orgId) throw new Error(`Org registry holds "${row.id}", not the configured org "${orgId}"`);
   cachedOrg = row;
   return row;
 }

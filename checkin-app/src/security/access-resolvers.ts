@@ -19,7 +19,7 @@ import { constantTimeEqual } from '@/lib/signatureCompare';
 import { householdLeadship } from '@/lib/household/leads';
 import { isAcceptedSession } from '@/lib/session/acceptedSession';
 import type { AuthResult } from '@/types/auth';
-import { CRON_SECRET_ENV, type Authorize, type CronSecretName, type CtxNeeds, type Role } from './core';
+import { CRON_SECRET_ENV, deriveCtxNeeds, type Authorize, type CronSecretName, type CtxNeeds, type Role } from './core';
 import { ENROLLED_PARTICIPANT } from '@/lib/person/filters';
 import { LIVE_VISIT } from '@/lib/visit/filters';
 import { canSeeCatalog, isTreehouseVolunteer } from '@/lib/volunteer';
@@ -45,9 +45,9 @@ export interface CallerContext {
     /** Person IDs with an un-departed Visit. Only populated for keyholders. */
     activeVisitorIds: Set<number>;
     /** Members of the caller's household, INCLUDING the caller. Populated
-     *  only when the caller may manage their household (householdLeadship →
-     *  canManage: a lead OR a sysadmin) — the empty set for everyone else is
-     *  what makes 'led_households' narrower than 'their_households'.
+     *  only when the caller leads their household (householdLeadship → isLead);
+     *  a sysadmin who is not a lead gets none. The empty set for everyone else
+     *  is what makes 'led_households' narrower than 'their_households'.
      *  Visit has no householdId column; it reaches a household only via
      *  personId ∈ this set. Drives 'led_households'. */
     ledHouseholdMemberIds: Set<number>;
@@ -57,6 +57,13 @@ export interface CallerContext {
     /** Programs in which the caller, or a member of the caller's household, is an enrolled
      *  participant. Fetched only for a route whose view lists programEnrolledHousehold. */
     programsEnrolledIn?: Set<number>;
+    /** Programs the caller administers (ProgramAdministrator rows). Fetched only for a
+     *  route whose policy names an administrator role, scope or admission. */
+    programsAdministered?: Set<number>;
+    /** Enrolled participants of programsAdministered. Drives 'their_administered_participants'. */
+    participantIdsInAdministeredPrograms?: Set<number>;
+    /** Households of those participants. Drives 'their_administered_households'. */
+    householdIdsInAdministeredPrograms?: Set<number>;
 }
 
 /**
@@ -90,7 +97,7 @@ export async function buildCallerContext(auth: AuthResult, needs: CtxNeeds): Pro
     ctx.householdId = auth.user.householdId;
     ctx.isKeyholder = auth.user.isKeyholder;
 
-    const [ledPrograms, coreVols, visits, ledHouseholdMembers, householdMembers, enrolled] = await Promise.all([
+    const [ledPrograms, coreVols, visits, ledHouseholdMembers, householdMembers, enrolled, administered] = await Promise.all([
         needs.programs
             ? prisma.program.findMany({
                   where: { leadMentorId: auth.user.id },
@@ -114,15 +121,12 @@ export async function buildCallerContext(auth: AuthResult, needs: CtxNeeds): Pro
                   select: { personId: true },
               })
             : [],
-        // Resolve leadership from the DB via householdLeadship — the SAME
-        // predicate the authz gate uses (visitSubject → canManage), so the view
-        // roster cannot be narrower than the write it accompanies. canManage
-        // folds in the sysadmin override; a non-lead member gets canManage=false
-        // and the empty set, which is what keeps led_households strictly
-        // narrower than their_households.
+        // Leadership comes from the DB, not the session claim, so a promotion
+        // applies at once. Only an actual lead gets the roster; a non-lead
+        // member, sysadmin or not, gets the empty set.
         needs.ledHouseholdMembers
             ? householdLeadship(auth.user.id).then(lead =>
-                  lead?.canManage
+                  lead?.isLead
                       ? prisma.person.findMany({
                             where: { householdId: lead.householdId },
                             select: { id: true },
@@ -140,6 +144,15 @@ export async function buildCallerContext(auth: AuthResult, needs: CtxNeeds): Pro
                   select: { programId: true },
               })
             : [],
+        needs.administeredPrograms
+            ? prisma.programAdministrator.findMany({
+                  where: { personId: auth.user.id },
+                  select: {
+                      programId: true,
+                      program: { select: { participants: { where: ENROLLED_PARTICIPANT, select: { personId: true } } } },
+                  },
+              })
+            : [],
     ]);
 
     for (const p of ledPrograms) {
@@ -154,6 +167,13 @@ export async function buildCallerContext(auth: AuthResult, needs: CtxNeeds): Pro
     for (const m of ledHouseholdMembers) ctx.ledHouseholdMemberIds.add(m.id);
     if (needs.householdMembers) ctx.householdMemberIds = new Set(householdMembers.map(m => m.id));
     if (needs.enrolledPrograms) ctx.programsEnrolledIn = new Set(enrolled.map(e => e.programId));
+    if (needs.administeredPrograms) {
+        ctx.programsAdministered = new Set(administered.map(a => a.programId));
+        ctx.participantIdsInAdministeredPrograms = new Set(
+            administered.flatMap(a => a.program.participants.map(pp => pp.personId)),
+        );
+    }
+    const administeredParticipants = ctx.participantIdsInAdministeredPrograms ?? new Set<number>();
 
     const scopePrograms = [...ctx.programsLed, ...ctx.programsCoreVolIn];
     await Promise.all([
@@ -181,6 +201,16 @@ export async function buildCallerContext(auth: AuthResult, needs: CtxNeeds): Pro
                   })
                   .then(events => {
                       for (const e of events) ctx.eventIdsInScopePrograms.add(e.id);
+                  })
+            : undefined,
+        needs.administeredHouseholds
+            ? prisma.person
+                  .findMany({
+                      where: { id: { in: [...administeredParticipants] } },
+                      select: { householdId: true },
+                  })
+                  .then(members => {
+                      ctx.householdIdsInAdministeredPrograms = new Set(members.map(m => m.householdId));
                   })
             : undefined,
     ]);
@@ -266,6 +296,10 @@ export function callerHoldsRole(
             const id = parseInt(params.id ?? '', 10);
             return auth.type === 'session' && !isNaN(id) && ctx.programsEnrolledIn?.has(id) === true;
         }
+        case 'programAdministrator': {
+            const id = parseInt(params.id ?? '', 10);
+            return auth.type === 'session' && !isNaN(id) && ctx.programsAdministered?.has(id) === true;
+        }
     }
 }
 
@@ -277,6 +311,75 @@ export interface ResolverContext {
     authorization?: string | null;
     /** The route's own `allowJoinPending`. */
     allowJoinPending?: boolean;
+    /** The parsed JSON request body; only a gate naming a body field reads it. */
+    body?: unknown;
+}
+
+/**
+ * A positive integer id from a JSON body field: a JSON number, or a string of
+ * digits. Anything else is null, so a value two parsers could read as
+ * different ids never reaches a gate.
+ */
+export function bodyIdField(body: unknown, field: string): number | null {
+    if (typeof body !== 'object' || body === null) return null;
+    const raw: unknown = (body as Record<string, unknown>)[field];
+    const id = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : NaN;
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/** The household the caller leads, from the database, or null when they lead none. */
+async function ledHouseholdId(personId: number): Promise<number | null> {
+    const person = await prisma.person.findUnique({
+        where: { id: personId },
+        select: { householdId: true, isHouseholdLead: true },
+    });
+    return person?.isHouseholdLead && person.householdId ? person.householdId : null;
+}
+
+/** Whether the caller leads the household of membership application `processId`. */
+async function leadsApplicationHousehold(personId: number, processId: number): Promise<boolean> {
+    const [led, process] = await Promise.all([
+        ledHouseholdId(personId),
+        prisma.orgMembershipProcess.findUnique({
+            where: { id: processId },
+            select: { orgMembership: { select: { householdId: true } } },
+        }),
+    ]);
+    return led !== null && led === process?.orgMembership?.householdId;
+}
+
+/**
+ * Whether the caller may act for person `personId` on their own place: the person
+ * themself when an adult, or a lead of that person's household.
+ */
+async function actsForPerson(caller: { id: number; ageBand?: string }, personId: number): Promise<boolean> {
+    if (personId === caller.id) return caller.ageBand === 'adult';
+    const [led, person] = await Promise.all([
+        ledHouseholdId(caller.id),
+        prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } }),
+    ]);
+    return led !== null && led === person?.householdId;
+}
+
+/**
+ * The runs the caller may reserve on: every run for the Board and sysadmins,
+ * else the runs they lead or administer. The reservation staff gates admit by
+ * this, and GET /api/programs/reservation-staffed lists it.
+ */
+export function reservationStaffRuns(auth: AuthResult, callerContext: CallerContext): 'every' | ReadonlySet<number> {
+    if (reservesOnEveryRun(auth)) return 'every';
+    return new Set([...callerContext.programsLed, ...(callerContext.programsAdministered ?? [])]);
+}
+
+function reservesOnEveryRun(auth: AuthResult): boolean {
+    return auth.type === 'session' && (auth.user.isSysadmin || auth.user.isBoardMember);
+}
+
+/** reservationStaffRuns over a context fetched with the reservation staff gate's needs; no fetch for the Board and sysadmins. */
+export async function runsReservableBy(auth: AuthResult): Promise<'every' | ReadonlySet<number>> {
+    if (reservesOnEveryRun(auth)) return 'every';
+    const needs = deriveCtxNeeds({ authorize: 'program-reservation-staff', orderedView: [] });
+    return reservationStaffRuns(auth, await buildCallerContext(auth, needs));
 }
 
 /**
@@ -329,6 +432,10 @@ export async function resolveAccess(
     if (isRefusedSession(auth, { allowJoinPending: ctx.allowJoinPending })) return { allowed: authorize === 'public' };
 
     const isAdmin = auth.type === 'session' && (auth.user.isSysadmin || auth.user.isBoardMember);
+    const reservesOn = (id: number) => {
+        const runs = reservationStaffRuns(auth, callerContext);
+        return runs === 'every' || runs.has(id);
+    };
 
     if (typeof authorize === 'string') {
         switch (authorize) {
@@ -364,8 +471,7 @@ export async function resolveAccess(
                 // sysadmin grants themselves the role; no admin auto-admit here).
                 return { allowed: auth.type === 'session' && auth.user.isInventoryManager === true };
             case 'finance':
-                // FINANCE only; sysadmins are not auto-admitted
-                // (revenue.md: Finance Ops excludes sysadmins).
+                // FINANCE only: finance work excludes sysadmins, so they are not auto-admitted.
                 return { allowed: auth.type === 'session' && auth.user.isFinance === true };
             case 'finance-or-board':
                 // FINANCE or BOARD; still no sysadmin.
@@ -399,7 +505,19 @@ export async function resolveAccess(
                 const id = parseInt(params.id ?? '', 10);
                 if (isNaN(id)) return { allowed: false };
                 const isFinance = auth.type === 'session' && auth.user.isFinance === true;
-                return { allowed: callerContext.programsLed.has(id) || isAdmin || isFinance };
+                const administers = callerContext.programsAdministered?.has(id) === true;
+                return { allowed: callerContext.programsLed.has(id) || administers || isAdmin || isFinance };
+            }
+            case 'program-reservation-staff': {
+                const id = parseInt(params.id ?? '', 10);
+                if (isNaN(id)) return { allowed: false };
+                return { allowed: reservesOn(id) };
+            }
+            case 'person-or-household-lead': {
+                if (auth.type !== 'session') return { allowed: false };
+                const personId = Number(params.personId);
+                if (!Number.isSafeInteger(personId) || personId <= 0) return { allowed: false };
+                return { allowed: await actsForPerson(auth.user, personId) };
             }
             case 'program-core-volunteer': {
                 const id = parseInt(params.id ?? '', 10);
@@ -408,16 +526,30 @@ export async function resolveAccess(
             }
             case 'household-lead': {
                 if (auth.type !== 'session') return { allowed: false };
-                return { allowed: !!auth.user.householdLead || isAdmin };
+                return { allowed: !!auth.user.householdLead };
             }
             case 'household-member': {
                 if (auth.type !== 'session') return { allowed: false };
                 return { allowed: auth.user.householdId !== undefined || isAdmin };
             }
+            case 'household-lead-only': {
+                if (auth.type !== 'session') return { allowed: false };
+                return { allowed: (await ledHouseholdId(auth.user.id)) !== null };
+            }
         }
     } else if ('anyRole' in authorize) {
         if (auth.type !== 'session') return { allowed: false };
         return { allowed: authorize.anyRole.some(r => auth.user[r] === true) };
+    } else if ('programReservationStaff' in authorize) {
+        const id = parseInt(params.id ?? '', 10);
+        const otherId = bodyIdField(ctx.body, authorize.programReservationStaff.andProgram.body);
+        if (isNaN(id) || otherId === null) return { allowed: false };
+        return { allowed: reservesOn(id) && reservesOn(otherId) };
+    } else if ('householdLeadOnly' in authorize) {
+        if (auth.type !== 'session') return { allowed: false };
+        const processId = bodyIdField(ctx.body, authorize.householdLeadOnly.application.body);
+        if (processId === null) return { allowed: false };
+        return { allowed: await leadsApplicationHousehold(auth.user.id, processId) };
     }
     return { allowed: false };
 }

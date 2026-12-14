@@ -12,7 +12,7 @@ const LIST = "/api/finance-ops/membership-payment-plans";
 
 beforeEach(() => {
   resetRtl();
-  setSession({ id: 1, isBoardMember: true });
+  setSession({ id: 1, isFinance: true });
 });
 afterEach(() => jest.useRealTimers());
 

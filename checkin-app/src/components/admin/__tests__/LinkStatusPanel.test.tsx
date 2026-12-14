@@ -72,6 +72,55 @@ describe("LinkStatusPanel", () => {
     expect(screen.getByRole("button", { name: "Mark resolved" })).toBeInTheDocument();
   });
 
+  it("treats a PATCH answered with the record under data as a success", async () => {
+    const list = mockFetchJson({ "/api/system-status/links": { errors } });
+    const fetchFn = jest.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "PATCH"
+        ? Promise.resolve(
+            new Response(JSON.stringify({ data: { ...errors[0], resolvedAt: "2026-06-02T12:00:00Z" } }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          )
+        : list(input, init),
+    );
+    global.fetch = fetchFn as unknown as typeof fetch;
+    renderWithProviders(<LinkStatusPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Mark resolved" }));
+
+    await waitFor(() => {
+      const gets = fetchFn.mock.calls.filter((c) => !c[1]?.method);
+      expect(gets).toHaveLength(2);
+    });
+    expect(notificationsStore.getState().notifications).toEqual([]);
+  });
+
+  it("shows a failed PATCH's own text as a red chip that stays open", async () => {
+    const list = mockFetchJson({ "/api/system-status/links": { errors } });
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "PATCH"
+        ? Promise.resolve(
+            new Response(JSON.stringify({ error: "Couldn't update the integration error. Try again." }), {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            }),
+          )
+        : list(input, init),
+    ) as unknown as typeof fetch;
+    renderWithProviders(<LinkStatusPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Mark resolved" }));
+
+    await waitFor(() =>
+      expect(notificationsStore.getState().notifications).toEqual([
+        expect.objectContaining({
+          color: "red",
+          message: "Couldn't update the integration error. Try again.",
+          autoClose: false,
+        }),
+      ]),
+    );
+  });
+
   it("shows fixed text, not the exception's, when the PATCH never answers", async () => {
     const list = mockFetchJson({ "/api/system-status/links": { errors } });
     global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) =>

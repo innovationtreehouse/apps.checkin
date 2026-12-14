@@ -30,10 +30,10 @@ const getQuickBooks = jest.fn();
 jest.mock("@/lib/quickbooks/client", () => ({ getQuickBooks }));
 const booksMapAccounts = jest.fn();
 jest.mock("@/lib/finance/booksMap", () => ({ booksMap: { accounts: booksMapAccounts } }));
-const emailAlert = jest.fn().mockResolvedValue(true);
-jest.mock("@/lib/emailRecipients", () => ({ emailAlert }));
-const sendPurchaseOutcome = jest.fn();
-jest.mock("@/lib/purchaseOutcomeMail", () => ({ sendPurchaseOutcome }));
+const postToList = jest.fn().mockResolvedValue(undefined);
+jest.mock("@/lib/emailOutbox", () => ({ postToList }));
+const postPurchaseOutcome = jest.fn();
+jest.mock("@/lib/purchaseOutcomeMail", () => ({ postPurchaseOutcome }));
 
 const NOT_DENIED = { household: { archivedAt: null }, NOT: { household: { orgMembership: { status: "DENIED" } } } };
 
@@ -55,16 +55,16 @@ it("binds the library's outbound port to checkin's gateway", async () => {
   expect(configureExpense.mock.calls.at(-1)![0].outbound).toBe(gateway);
 });
 
-it("hands each outcome email copy to the host's purchase outcome mail and passes on whether it is done", async () => {
+it("hands each outcome email copy, with its key, to the host's purchase outcome mail and passes on a failed hand-over", async () => {
   await jest.isolateModulesAsync(async () => {
     (await import("../configure")).configureRuntime();
   });
   const mail = configureExpense.mock.calls.at(-1)![0].outcomeMail;
   const notice = { receiptId: "r-1", outcome: "reimbursement_complete" as const, uploaderPersonId: 7, reimburseePersonId: 8, retailer: "Acme", receiptDate: "2026-10-02" };
-  sendPurchaseOutcome.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-  expect(await mail.send(notice, "uploader")).toBe(true);
-  expect(await mail.send(notice, "reimbursee")).toBe(false);
-  expect(sendPurchaseOutcome.mock.calls).toEqual([[notice, "uploader"], [notice, "reimbursee"]]);
+  postPurchaseOutcome.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("db down"));
+  await expect(mail.post(notice, "uploader", "k-u")).resolves.toBeUndefined();
+  await expect(mail.post(notice, "reimbursee", "k-r")).rejects.toThrow("db down");
+  expect(postPurchaseOutcome.mock.calls).toEqual([[notice, "uploader", "k-u"], [notice, "reimbursee", "k-r"]]);
 });
 
 describe("expense signer directory excludes people in a DENIED household", () => {
@@ -297,7 +297,19 @@ describe("expense posting binding", () => {
     const { posting } = await ports();
     await expect(posting()).resolves.toBeNull();
     await expect(posting()).resolves.toBeNull();
-    expect(emailAlert).toHaveBeenCalledTimes(1);
+    expect(postToList).toHaveBeenCalledTimes(1);
+    expect(postToList.mock.calls[0].slice(0, 2)).toEqual(["finance", "finance.expensePaymentAccount"]);
+  });
+
+  it("writes the refused-account alert again after a write that failed", async () => {
+    getQuickBooks.mockResolvedValue(clientWith("sandbox", "Expense"));
+    const { posting } = await ports();
+    postToList.mockRejectedValueOnce(new Error("db down"));
+    const quiet = jest.spyOn(console, "error").mockImplementation(() => {});
+    await expect(posting()).resolves.toBeNull();
+    await expect(posting()).resolves.toBeNull();
+    expect(postToList).toHaveBeenCalledTimes(2);
+    quiet.mockRestore();
   });
 
   it("names what posting lacks for the status page, without emailing finance", async () => {
@@ -310,22 +322,23 @@ describe("expense posting binding", () => {
     await expect(expensePostingMissing()).resolves.toEqual(["a QuickBooks connection"]);
     booksMapAccounts.mockResolvedValue({});
     await expect(expensePostingMissing()).resolves.toEqual(["no account picked for: Organisation card"]);
-    expect(emailAlert).not.toHaveBeenCalled();
+    expect(postToList).not.toHaveBeenCalled();
   });
 
   it("emails finance when the daily sweep reads a full page", async () => {
     getQuickBooks.mockResolvedValue(clientWith("sandbox", "Bank"));
     const bound = await (await ports()).posting();
     await bound!.sweepIncomplete({ orgId: "org", since: new Date("2026-10-01T08:00:00Z") });
-    expect(emailAlert).toHaveBeenCalledTimes(1);
-    expect(emailAlert.mock.calls[0][1].since).toBe("2026-10-01");
+    expect(postToList).toHaveBeenCalledTimes(1);
+    expect(postToList.mock.calls[0].slice(0, 2)).toEqual(["finance", "finance.expenseSweepIncomplete"]);
+    expect(postToList.mock.calls[0][2].since).toBe("2026-10-01");
   });
 
-  it("throws when the sweep alert is not sent, so the sweep logs it", async () => {
+  it("throws when the sweep alert could not be written, so the sweep logs it", async () => {
     getQuickBooks.mockResolvedValue(clientWith("sandbox", "Bank"));
     const bound = await (await ports()).posting();
-    emailAlert.mockResolvedValueOnce(false);
-    await expect(bound!.sweepIncomplete({ orgId: "org", since: new Date("2026-10-01T08:00:00Z") })).rejects.toThrow("Expense sweep alert was not sent");
+    postToList.mockRejectedValueOnce(new Error("db down"));
+    await expect(bound!.sweepIncomplete({ orgId: "org", since: new Date("2026-10-01T08:00:00Z") })).rejects.toThrow("db down");
   });
 
   it("matches Purchases against the same books-map account", async () => {

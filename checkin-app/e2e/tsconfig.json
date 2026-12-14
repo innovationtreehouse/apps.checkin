@@ -4,7 +4,8 @@
     "types": ["node"],
     "paths": {
       "@/*": ["../src/*"],
-      "@checkin/*/nav": ["../../packages/*/src/nav.ts"]
+      "@checkin/*/nav": ["../../packages/*/src/nav.ts"],
+      "@checkin/utils/recordRetention": ["../../packages/utils/src/recordRetention.ts"]
     }
   },
   "include": ["**/*.ts", "../src/types/next-auth.d.ts", "../test-support/**/*.ts", "../flow-tests/helpers.ts"]

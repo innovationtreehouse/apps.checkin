@@ -1,4 +1,5 @@
-import { editSignificance, deleteSignificance } from "../significance";
+import { editSignificance, deleteSignificance, createSignificance } from "../significance";
+import { overlapFlag } from "../overlap";
 
 const at = (h: number, m = 0) => new Date(Date.UTC(2026, 6, 1, h, m));
 
@@ -172,5 +173,17 @@ describe("acting for a household member (byProxy)", () => {
             { byProxy: true },
         );
         expect(r).toEqual({ score: 0, flagged: false });
+    });
+});
+
+describe("createSignificance", () => {
+    it("scores a hand-added visit 0, not flagged, when it overlaps nothing closed", () => {
+        expect(overlapFlag([], createSignificance())).toEqual({ significance: { score: 0, flagged: false } });
+    });
+
+    it("still flags a hand-added visit that overlaps a closed visit", () => {
+        expect(overlapFlag([13], createSignificance())).toEqual({
+            significance: { score: 0, flagged: true }, overlapsVisitIds: [13],
+        });
     });
 });

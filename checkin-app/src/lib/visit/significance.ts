@@ -18,7 +18,7 @@ const WEIGHTS: Record<VisitSource, number> = {
     TYPED: 1,       // a clock typed into a form (how). Who is byProxy, not this.
     WEB: 1,         // retired; only the previous release writes it, during a rolling deploy's drain window
     // A machine close is a placeholder the member is *meant* to fix, so
-    // correcting one never flags — suppressed by SOURCE, not magnitude: the cron stamps at its own run time, making the correction largest
+    // correcting one never flags — suppressed by SOURCE, not magnitude: the cron stamps the scheduled close, not the real leave, making the correction largest
     // exactly where the overwritten value deserves the least trust.
     FACILITY_CLOSE: 0,
     AUTO_CLOSE: 0,
@@ -68,6 +68,11 @@ export function editSignificance(
         minutesBetween(oldVisit.departedAt, newTimes.departedAt) * weightOf(oldVisit.departedVia)
     ) * (opts.byProxy ? PROXY_MULTIPLIER : 1);
     return { score: Math.round(score), flagged: score >= FLAG_THRESHOLD };
+}
+
+/** A hand-added or restored visit overwrites nothing, so it scores 0; an overlap with a closed visit flags it separately. */
+export function createSignificance(): Significance {
+    return { score: 0, flagged: false };
 }
 
 /**

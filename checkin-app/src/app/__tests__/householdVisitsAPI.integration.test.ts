@@ -9,6 +9,7 @@
 import { GET } from '@/app/api/household/visits/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -56,14 +57,14 @@ describe('Household Visits API Integration Tests', () => {
             data: { name: 'Visits Test Household' }
         });
 
-        const leadUser = await prisma.person.create({
+        const leadUser = await fixtureClient.person.create({
             data: { email: 'lead-house-visits-api-test@example.com', name: 'Lead User', householdId: household.id }
         });
         testUserId = leadUser.id;
 
         await prisma.person.update({ where: { id: leadUser.id }, data: { isHouseholdLead: true } });
 
-        const memberUser = await prisma.person.create({
+        const memberUser = await fixtureClient.person.create({
             data: { email: 'child-house-visits-api-test@example.com', name: 'Child User', householdId: household.id }
         });
         testMemberId = memberUser.id;
@@ -72,13 +73,13 @@ describe('Household Visits API Integration Tests', () => {
             data: { name: 'Other Visits Test Household' }
         });
 
-        const otherUser = await prisma.person.create({
+        const otherUser = await fixtureClient.person.create({
             data: { email: 'other-house-visits-api-test@example.com', name: 'Other User', householdId: otherHousehold.id }
         });
         testOtherHouseUserId = otherUser.id;
 
         // Every participant belongs to a household; this user's own household simply has no visits.
-        const noHouseUser = await prisma.person.create({
+        const noHouseUser = await fixtureClient.person.create({
             data: { email: 'nohouse-visits-api-test@example.com', name: 'No House User', household: { create: { name: "Test HH" } } }
         });
         testNoHouseId = noHouseUser.id;
@@ -196,6 +197,40 @@ describe('Household Visits API Integration Tests', () => {
             expect(data.visits.length).toBe(1);
             expect(data.visits[0].personId).toBe(testUserId);
             // Verify it was the 10-days-ago visit (can't easily verify the exact MS but logically it is the third visit record)
+        });
+
+        type WireVisit = { personId: number; arrivedAt?: string; departedAt?: string | null; person?: { name: string } };
+        async function visitsFor(userId: number): Promise<WireVisit[]> {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });
+            const req = new Request('http://localhost:4000/api/household/visits', { method: 'GET' });
+            const res = await GET(req as unknown as import("next/server").NextRequest);
+            expect(res.status).toBe(200);
+            return (await res.json()).visits;
+        }
+
+        it("gives a lead every member's arrival and departure times", async () => {
+            const visits = await visitsFor(testUserId);
+            const member = visits.find(v => v.personId === testMemberId);
+            expect(member?.arrivedAt).toEqual(expect.any(String));
+            expect(member?.departedAt).toEqual(expect.any(String));
+            expect(member?.person?.name).toBe('Child User');
+        });
+
+        it("gives a member who is not a lead their own times and a sibling's visit without times", async () => {
+            const visits = await visitsFor(testMemberId);
+            expect(visits.map(v => v.personId)).toEqual([testUserId, testMemberId]);
+
+            const [sibling, own] = visits;
+            expect(own.arrivedAt).toEqual(expect.any(String));
+            expect(own.departedAt).toEqual(expect.any(String));
+            expect(sibling).not.toHaveProperty('arrivedAt');
+            expect(sibling).not.toHaveProperty('departedAt');
+            expect(sibling.person?.name).toBe('Lead User');
+        });
+
+        it('gives a person from another household none of this household\'s visits', async () => {
+            const visits = await visitsFor(testOtherHouseUserId);
+            expect(visits.map(v => v.personId)).toEqual([testOtherHouseUserId]);
         });
     });
 });

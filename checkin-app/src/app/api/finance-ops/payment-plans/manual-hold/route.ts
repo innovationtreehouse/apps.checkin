@@ -3,7 +3,7 @@ import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
-import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
+import { confirmManualHold } from "@/lib/programs/enrollmentCommands";
 
 // Board manual-hold confirmation for a PENDING_HOLD_FAILED row (the apply-time
 // Shopify -1 failed, so { status: PENDING, inventoryHeldAt: null,
@@ -26,15 +26,12 @@ export const POST = withAuth(
         try {
             const body = await req.json();
             const programId = parseInt(body.programId, 10);
-            const participantId = parseInt(body.participantId, 10);
+            const personId = parseInt(body.personId, 10);
 
-            if (Number.isNaN(programId) || Number.isNaN(participantId)) {
-                return apiError("programId and participantId are required", 400);
+            if (Number.isNaN(programId) || Number.isNaN(personId)) {
+                return apiError("programId and personId are required", 400);
             }
 
-            if (auth.type !== 'session') {
-                return apiError("Unauthorized", 401);
-            }
 
             const heldAt = new Date();
 
@@ -42,25 +39,7 @@ export const POST = withAuth(
             // that is still PENDING, still requested, and still unheld flips. A
             // concurrent approve/deny/manual-hold that already moved it 409s
             // instead of double-stamping.
-            const confirmed = await prisma.$transaction(async (tx) => {
-                const { count } = await tx.programParticipant.updateMany({
-                    where: { programId, personId: participantId, ...ENROLLMENT_WRITES.manualHold.where },
-                    data: ENROLLMENT_WRITES.manualHold.data(heldAt),
-                });
-                if (count === 0) return false;
-
-                await tx.auditLog.create({
-                    data: {
-                        actorId: auth.user.id,
-                        action: "EDIT",
-                        tableName: "ProgramParticipant",
-                        affectedEntityId: participantId,
-                        secondaryAffectedEntity: programId,
-                        newData: ENROLLMENT_WRITES.manualHold.data(heldAt),
-                    },
-                });
-                return true;
-            });
+            const confirmed = await prisma.$transaction((tx) => confirmManualHold(tx, { programId, personId }, auth.user.id, heldAt));
 
             if (!confirmed) {
                 return apiError("No hold-failed request to reconcile", 409);

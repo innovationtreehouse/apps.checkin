@@ -10,13 +10,18 @@ import { DELETE, PATCH } from "@/app/api/household/emergency-contacts/[contactId
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth/next";
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 
 const TAG = "ec-api-test";
 
+// The session carries the household claims the jwt callback re-reads from the person on each request.
 function asUser(id: number) {
-    (getServerSession as jest.Mock).mockResolvedValue({ user: { id, isSysadmin: false } });
+    (getServerSession as jest.Mock).mockImplementation(async () => {
+        const person = await prisma.person.findUnique({ where: { id }, select: { householdId: true, isHouseholdLead: true } });
+        return { user: { id, isSysadmin: false, householdId: person?.householdId ?? undefined, householdLead: person?.isHouseholdLead ?? false } };
+    });
 }
 function postReq(body: unknown) {
     return new Request("http://localhost:4000/api/household/emergency-contacts", {
@@ -48,7 +53,7 @@ describe("Emergency Contacts API — removal prohibition", () => {
 
     beforeAll(async () => {
         await wipe();
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${TAG}@example.com`, name: "Lead Person", household: { create: { name: `HH ${TAG}` } } },
         });
         leadId = lead.id;
@@ -92,10 +97,10 @@ describe("Emergency Contacts API — removal prohibition", () => {
         asUser(leadId);
         // Fresh household to isolate state.
         const hh = await prisma.household.create({ data: { name: `HH2 ${TAG}` } });
-        const p = await prisma.person.create({ data: { email: `lead2-${TAG}@example.com`, name: "Lead Two", householdId: hh.id } });
+        const p = await fixtureClient.person.create({ data: { email: `lead2-${TAG}@example.com`, name: "Lead Two", householdId: hh.id } });
         await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
         // A contact that is flagged invalid (simulate a direction-B conflict).
-        const member = await prisma.person.create({ data: { name: "Clashy", householdId: hh.id } });
+        const member = await fixtureClient.person.create({ data: { name: "Clashy", householdId: hh.id } });
         const invalid = await prisma.emergencyContact.create({
             data: { householdId: hh.id, name: "Clashy", phone: "555-9000", phoneDigits: "5559000", conflictParticipantId: member.id, conflictedAt: new Date() },
         });
@@ -106,7 +111,7 @@ describe("Emergency Contacts API — removal prohibition", () => {
 
     async function makeHouseholdWithLead(label: string) {
         const hh = await prisma.household.create({ data: { name: `HH ${label} ${TAG}` } });
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${label}-${TAG}@example.com`, name: `Lead ${label}`, householdId: hh.id },
         });
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });

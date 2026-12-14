@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
-import type { Prisma } from "@/generated/prisma/client";
+import { orgToday } from "@/lib/appSettings";
+import type { TxClient } from "@/lib/db-client";
 import { badRequest, forbidden, notFound, ApiResponseError } from "@/security/handler";
 import { personActor } from "@/lib/auditActor";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
@@ -11,6 +12,7 @@ import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
 import { emailAfterAssignment, gatePositionCheck, type Position } from "@/lib/membership/positionCheck";
 import { QUICKBOOKS_LIST_STALE, UPDATE_NOW_HINT } from "@checkin/quickbooks";
+import { DEV_SEED_CLASSES } from "@/lib/dev/linkNames";
 
 // Budget-owner buckets and their approvers. FINANCE manages buckets;
 // the BOARD sets each bucket's owner and treasurers.
@@ -34,14 +36,11 @@ export async function listBudgetOwners(includeArchived: boolean) {
     });
 }
 
-// Stand-in Classes for CHECKIN_ENV=local; ids are digits, as the bucket form requires.
+// Stand-in Classes for CHECKIN_ENV=local: the dev seed's names, with digit ids as the bucket form
+// requires, and one inactive Class so the inactive path can be tried locally.
 export const LOCAL_QUICKBOOKS_CLASSES = [
-    { id: "9001", name: "Facility", active: true },
-    { id: "9002", name: "Operations", active: true },
-    { id: "9003", name: "Programs:Robotics", active: true },
-    { id: "9004", name: "Programs:Woodshop", active: true },
-    { id: "9005", name: "Retired", active: false },
-    { id: "9006", name: "Woodworking 101", active: true },
+    ...DEV_SEED_CLASSES.map((name, i) => ({ id: String(9001 + i), name, active: true })),
+    { id: "9900", name: "Retired", active: false },
 ];
 
 /** Every Class in the app's QuickBooks list by its full name, inactive ones flagged, for the bucket form's picker. */
@@ -201,13 +200,13 @@ export async function archiveBudgetOwner(actorId: number, id: number) {
 const ORG_LEVEL_HAS_NO_APPROVERS = "An org-level bucket has no owner or treasurers.";
 
 /** Locks the bucket row, so a change to its org-level flag and a change to its approvers run one at a time. */
-async function lockBucket(tx: Prisma.TransactionClient, budgetOwnerId: number): Promise<{ isOrgLevel: boolean } | undefined> {
+async function lockBucket(tx: TxClient, budgetOwnerId: number): Promise<{ isOrgLevel: boolean } | undefined> {
     const [bucket] = await tx.$queryRaw<{ isOrgLevel: boolean }[]>`SELECT "isOrgLevel" FROM "BudgetOwner" WHERE id = ${budgetOwnerId} FOR UPDATE`;
     return bucket;
 }
 
 /** Locks the bucket and refuses once it is org-level, which it may have become since the caller checked. */
-async function lockProgramBucket(tx: Prisma.TransactionClient, budgetOwnerId: number): Promise<void> {
+async function lockProgramBucket(tx: TxClient, budgetOwnerId: number): Promise<void> {
     if ((await lockBucket(tx, budgetOwnerId))?.isOrgLevel) throw new ApiResponseError(409, ORG_LEVEL_HAS_NO_APPROVERS);
 }
 
@@ -249,7 +248,7 @@ async function assertMayName(actorId: number, budgetOwnerId: number, personId: n
 }
 
 /** Nobody in an archived household is named an approver. */
-async function lockLiveOrRefuse(tx: Prisma.TransactionClient, personId: number) {
+async function lockLiveOrRefuse(tx: TxClient, personId: number) {
     try {
         await lockLiveHouseholdsOf(tx, [personId]);
     } catch (e) {
@@ -259,9 +258,9 @@ async function lockLiveOrRefuse(tx: Prisma.TransactionClient, personId: number) 
 }
 
 /** Runs the background-check gate for naming `personId`, answering its 409 with the code the picker acknowledges. */
-async function gateCheck(tx: Prisma.TransactionClient, personId: number, position: Position, actorId: number, acknowledged: boolean) {
+async function gateCheck(tx: TxClient, personId: number, position: Position, actorId: number, acknowledged: boolean, today: Date) {
     try {
-        return await gatePositionCheck(tx, { personId, position, actorId, acknowledged });
+        return await gatePositionCheck(tx, { personId, position, actorId, acknowledged, today });
     } catch (e) {
         if (e instanceof ServiceError) throw new ApiResponseError(e.status, e.message, e.code);
         throw e;
@@ -280,10 +279,11 @@ export async function setBucketOwner(actorId: number, budgetOwnerId: number, per
         if (subject !== null) await assertMayName(actorId, budgetOwnerId, subject);
     }
     if (before.ownerId !== personId) {
+        const today = await orgToday();
         const ackId = await prisma.$transaction(async (tx) => {
             await lockProgramBucket(tx, budgetOwnerId);
             if (personId !== null) await lockLiveOrRefuse(tx, personId);
-            const gated = personId === null ? null : await gateCheck(tx, personId, "BUDGET_OWNER", actorId, acknowledgeCheck);
+            const gated = personId === null ? null : await gateCheck(tx, personId, "BUDGET_OWNER", actorId, acknowledgeCheck, today);
             await tx.budgetOwner.update({ where: { id: budgetOwnerId }, data: { ownerId: personId } });
             await tx.auditLog.create({
                 data: {
@@ -310,12 +310,13 @@ export async function setBucketOwner(actorId: number, budgetOwnerId: number, per
 export async function setBucketTreasurer(actorId: number, budgetOwnerId: number, personId: number, on: boolean, acknowledgeCheck = false) {
     await assertMayName(actorId, budgetOwnerId, personId);
     const key = { budgetOwnerId_personId: { budgetOwnerId, personId } };
+    const today = await orgToday();
     const ackId = await prisma.$transaction(async (tx) => {
         await lockProgramBucket(tx, budgetOwnerId);
         const isTreasurer = (await tx.budgetOwnerTreasurer.findUnique({ where: key, select: { personId: true } })) !== null;
         if (isTreasurer === on) return null;
         if (on) await lockLiveOrRefuse(tx, personId);
-        const gated = on ? await gateCheck(tx, personId, "BUDGET_TREASURER", actorId, acknowledgeCheck) : null;
+        const gated = on ? await gateCheck(tx, personId, "BUDGET_TREASURER", actorId, acknowledgeCheck, today) : null;
         if (on) await tx.budgetOwnerTreasurer.create({ data: { budgetOwnerId, personId } });
         else await tx.budgetOwnerTreasurer.delete({ where: key });
         await tx.auditLog.create({

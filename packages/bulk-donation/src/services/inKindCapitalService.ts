@@ -44,19 +44,19 @@ async function writeLine(tx: DbOrTx, source: InKindSource, giftId: number, lineI
 function giftLineStore(tx: DbOrTx, orgId: string, gift: Gift, actor: Actor): CapitalLineStore {
   return {
     async lines() {
-      return gift.lines.map((l) => ({ id: l.id, isCapital: l.isCapital, ownerId: l.capitalBucketId, depreciationYears: l.depreciationYears }));
+      return gift.lines.map((l) => ({ id: l.id, isCapital: l.isCapital, budgetOwnerId: l.capitalBucketId, depreciationYears: l.depreciationYears }));
     },
     async save(step, line) {
       const data = step === "designated"
-        ? { isCapital: line.isCapital, capitalBucketId: line.ownerId, depreciationYears: null, capitalDecidedByUserId: actor.actorUserId, capitalDecidedAt: new Date() }
-        : { capitalBucketId: line.ownerId, depreciationYears: line.depreciationYears };
+        ? { isCapital: line.isCapital, capitalBucketId: line.budgetOwnerId, depreciationYears: null, capitalDecidedByUserId: actor.actorUserId, capitalDecidedAt: new Date() }
+        : { capitalBucketId: line.budgetOwnerId, depreciationYears: line.depreciationYears };
       await writeLine(tx, gift.source, gift.id, line.id, data);
       await recordEvent(tx, {
         orgId,
         ...entityOf(gift),
         eventType: step === "designated" ? "IN_KIND_CAPITAL_DESIGNATED" : "IN_KIND_CAPITAL_PERIOD_SET",
         ...actor,
-        payload: { lineId: line.id, isCapital: line.isCapital, ownerId: line.ownerId, depreciationYears: line.depreciationYears },
+        payload: { lineId: line.id, isCapital: line.isCapital, budgetOwnerId: line.budgetOwnerId, depreciationYears: line.depreciationYears },
       });
     },
     async afterStep() {},

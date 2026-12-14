@@ -7,6 +7,7 @@
  */
 import prisma from '@/lib/prisma';
 import { householdIds, householdOf, householdsOf } from '../ports';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const TAG = 'ports-household-of';
 
@@ -19,7 +20,7 @@ describe('householdOf', () => {
     }
 
     const person = async (name: string, householdId: number) =>
-        (await prisma.person.create({ data: { name, email: `${name}-${TAG}@example.com`, householdId } })).id;
+        (await fixtureClient.person.create({ data: { name, email: `${name}-${TAG}@example.com`, householdId } })).id;
 
     beforeAll(async () => {
         await wipe();

@@ -1,9 +1,10 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { kindOf } from "@checkin/component-kit";
+import { KindedError, kindOf } from "@checkin/component-kit";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QboRequestError, QboThrottledError, QuickBooksClient, WRITABLE_ENTITIES, appKeyOf, assertAppKey, isThrottled, qbKey, type TxnWrite, type WriteRequest } from "../client";
-import { createVendor, findOrCreate, findOrCreateInKindJournal, postFailure, postFailureError, type FindOrCreateRequest, type InKindJournalRequest } from "../write";
+import { FaultText } from "../faultText";
+import { TRANSIENT_RETRIES, createVendor, faultTextColumn, findOrCreate, findOrCreateInKindJournal, postFailure, postFailureError, retryNextRun, type FindOrCreateRequest, type InKindJournalRequest } from "../write";
 import type { AccessTokenSource, QboDeposit } from "../types";
 import { CREATE } from "../internal";
 import * as pkg from "../index";
@@ -399,11 +400,33 @@ describe("findOrCreate", () => {
     }
   });
 
+  it("retryNextRun leaves a timeout, network error or 5xx for the next run once, and nothing else", () => {
+    const kind = (e: unknown) => postFailure(e).failure;
+    const timeout = new KindedError("system", "QBO create Purchase failed: The operation was aborted due to timeout");
+    expect(TRANSIENT_RETRIES).toBe(1);
+    expect(retryNextRun(kind(timeout), 0)).toBe(true);
+    expect(retryNextRun(kind(new QboRequestError("QBO create failed 503", 503, null, [])), 0)).toBe(true);
+    expect(retryNextRun(kind(timeout), 1)).toBe(false);
+    expect(retryNextRun(kind(new QboRequestError("QBO create failed 400", 400, null, ["2500"])), 0)).toBe(false);
+    expect(retryNextRun(kind(new QboRequestError("QBO create failed 401", 401, null, [])), 0)).toBe(false);
+    expect(retryNextRun(kind(new Error("boom")), 0)).toBe(false);
+  });
+
   it("postFailure carries a refusal's fault codes and request id, and only a refusal's", () => {
     expect(postFailure(new QboRequestError("QBO create failed 400 (intuit_tid=t1)", 400, "t1", ["2500"]))).toEqual({
       error: "QBO create failed 400 (intuit_tid=t1): codes 2500", failure: "data", codes: ["2500"], requestId: "t1",
     });
     expect(postFailure(new Error("boom"))).toEqual({ error: "boom", failure: "bug" });
+  });
+
+  it("postFailure carries a refusal's fault text for the finance-only column, and postFailureError drops it", () => {
+    const text = new FaultText("Invalid Reference Id: Account 99");
+    const f = postFailure(new QboRequestError("QBO create failed 400 (intuit_tid=t1)", 400, "t1", ["2500"], text));
+    expect(faultTextColumn(f)).toBe("Invalid Reference Id: Account 99");
+    expect(f.error).not.toContain("Account 99");
+    expect(JSON.stringify(f)).not.toContain("Account 99");
+    expect(postFailureError(f)).not.toHaveProperty("faultText");
+    expect(faultTextColumn(postFailure(new Error("boom")))).toBeNull();
   });
 
   it("postFailureError keeps a failure's kind, fault codes and request id", () => {
@@ -549,7 +572,7 @@ describe("createVendor", () => {
 });
 
 describe("findOrCreateInKindJournal", () => {
-  const IN_KIND_KEY = qbKey("in-kind", "org-1:receipt:42");
+  const IN_KIND_KEY = qbKey("in-kind", "receipt:42");
   const accounts = { INKIND_INCOME: "400", INKIND_CLEARING: "290", SHOPIFY_BANK: "35" };
   const jreq = (over: Partial<InKindJournalRequest> = {}): InKindJournalRequest => ({
     txnDate: "2025-03-05",

@@ -4,9 +4,9 @@ import { REGISTRY, type TemplateKey } from "./registry";
 import { findUnknownTokens } from "./tokens";
 
 /**
- * The settings/outreach and settings/email pages edit template copy as
- * BoardSettings-named fields. These map each field onto the `EmailTemplate`
- * rows it reads from (the first target) and writes to (every target).
+ * The settings/outreach and settings/email pages edit template copy as named
+ * fields. These map each field onto the `EmailTemplate` rows it reads from
+ * (the first target) and writes to (every target).
  */
 export type FieldTargets<F extends string> = Record<F, { key: TemplateKey; part: "subject" | "body" }[]>;
 

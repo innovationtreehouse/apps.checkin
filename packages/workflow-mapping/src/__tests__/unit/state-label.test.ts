@@ -6,8 +6,8 @@ describe("a received receipt's state label", () => {
     expect(stateLabel("resolved", 2)).toBe("Received, 2 on backorder");
   });
 
-  it("reads Resolved once nothing is on backorder", () => {
-    expect(stateLabel("resolved", 0)).toBe("Resolved");
+  it("reads Received once nothing is on backorder", () => {
+    expect(stateLabel("resolved", 0)).toBe("Received");
   });
 
   it("ignores the count before the receipt is resolved, and shows an unknown state as is", () => {

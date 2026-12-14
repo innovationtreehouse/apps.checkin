@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { expenseViewsFor, type ExpenseViewer } from "../../nav";
 
 const NONE: ExpenseViewer = { approver: false, isFinance: false, isBoard: false };
-const FINANCE_VIEWS = ["assign_ownership", "resolve_ownership", "owner_exception", "capital_review", "set_depreciation_cycle"];
+const FINANCE_VIEWS = ["assign_ownership", "owner_exception", "capital_review", "set_depreciation_cycle"];
 
 describe("expenseViewsFor", () => {
   it("gives a bucket approver who holds no role only All, Waiting on you and Owner approval", () => {
@@ -11,7 +11,7 @@ describe("expenseViewsFor", () => {
   });
 
   it("gives FINANCE the bucket and bookkeeping views, Owner approval for exceptions, and QB pending, but not Waiting on you", () => {
-    expect(expenseViewsFor({ ...NONE, isFinance: true })).toEqual(["all", "assign_ownership", "resolve_ownership", "owner_approval", "owner_exception", "capital_review", "set_depreciation_cycle", "qb_pending"]);
+    expect(expenseViewsFor({ ...NONE, isFinance: true })).toEqual(["all", "assign_ownership", "owner_approval", "owner_exception", "capital_review", "set_depreciation_cycle", "qb_pending"]);
   });
 
   it("gives the Board approval views and QB pending, and no FINANCE view", () => {
@@ -21,7 +21,7 @@ describe("expenseViewsFor", () => {
   });
 
   it("gives a FINANCE holder who approves a bucket every view", () => {
-    expect(expenseViewsFor({ ...NONE, approver: true, isFinance: true })).toHaveLength(9);
+    expect(expenseViewsFor({ ...NONE, approver: true, isFinance: true })).toHaveLength(8);
   });
 
   it("gives someone with no role only All", () => {

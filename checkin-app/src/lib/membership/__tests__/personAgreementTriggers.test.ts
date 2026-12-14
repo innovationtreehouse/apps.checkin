@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import type { TxClient } from "@/lib/db-client";
-import { closePersonAgreementOnLead, membershipYearAt, openPersonAgreement, openPersonAgreementOnEngage, previousMembershipYear, runPersonAgreementSweep } from "@/lib/membership/personAgreementTriggers";
+import { agreementHandledForYearWhere, closePersonAgreementOnLead, membershipYearAt, openPersonAgreement, openPersonAgreementOnEngage, previousMembershipYear, runPersonAgreementSweep } from "@/lib/membership/personAgreementTriggers";
 
 let mockOrgZone = "America/Chicago";
 jest.mock("@/lib/appSettings", () => ({
@@ -9,7 +9,12 @@ jest.mock("@/lib/appSettings", () => ({
 
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
-    default: { $transaction: jest.fn(), boardSettings: { findUnique: jest.fn() }, person: { findMany: jest.fn() } },
+    default: {
+        $transaction: jest.fn(),
+        boardSettings: { findUnique: jest.fn() },
+        person: { findMany: jest.fn(), findUnique: jest.fn() },
+        orgMembershipProcess: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue({ appliesToYear: 2026 }) },
+    },
 }));
 
 /**
@@ -44,7 +49,7 @@ describe("openPersonAgreement — the per-person transaction", () => {
         const transaction = jest.mocked(prisma.$transaction);
         transaction.mockResolvedValue(null as never);
 
-        await openPersonAgreement(1, TODAY, NOW);
+        await openPersonAgreement(1, TODAY, 2026);
 
         expect(transaction.mock.calls[0]?.[1]).toEqual({ maxWait: 5_000, timeout: 15_000 });
     });
@@ -53,7 +58,7 @@ describe("openPersonAgreement — the per-person transaction", () => {
 describe("runPersonAgreementSweep — the yearly pass, one person's failure", () => {
     it("counts it and still opens the rest", async () => {
         jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue({ orgMembershipYearBoundary: BOUNDARY } as never);
-        jest.mocked(prisma.person.findMany).mockResolvedValue([{ id: 1 }, { id: 2 }] as never);
+        jest.mocked(prisma.person.findMany).mockResolvedValue([{ id: 1, householdId: 5 }, { id: 2, householdId: 5 }] as never);
         jest.mocked(prisma.$transaction).mockRejectedValueOnce(new Error("lock timeout")).mockResolvedValueOnce({ id: 9 } as never);
 
         const errors = jest.spyOn(console, "error").mockImplementation(() => {});
@@ -69,6 +74,7 @@ describe("runPersonAgreementSweep — the yearly pass, one person's failure", ()
 describe("openPersonAgreementOnEngage — taking part never fails on it", () => {
     it("logs a failure and returns null instead of throwing", async () => {
         jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue({ orgMembershipYearBoundary: BOUNDARY } as never);
+        jest.mocked(prisma.person.findUnique).mockResolvedValue({ householdId: 5 } as never);
         jest.mocked(prisma.$transaction).mockRejectedValueOnce(new Error("lock timeout"));
         const errors = jest.spyOn(console, "error").mockImplementation(() => {});
 
@@ -76,6 +82,37 @@ describe("openPersonAgreementOnEngage — taking part never fails on it", () => 
 
         expect(errors).toHaveBeenCalledWith(expect.stringContaining("person 7"), expect.any(Error));
         errors.mockRestore();
+    });
+});
+
+describe("agreementHandledForYearWhere — what the guard counts as handled for a year", () => {
+    it("counts an open agreement, and any settled for the year, before a membership version is adopted", () => {
+        expect(agreementHandledForYearWhere(5, 2027)).toEqual({
+            kind: "PERSON_AGREEMENT",
+            subjectPersonId: 5,
+            OR: [
+                { status: "PENDING_EXTERNAL_ACTION" },
+                { status: { in: ["ACTIVE", "ARCHIVED"] }, membershipYear: 2027 },
+            ],
+        });
+    });
+
+    it("with a re-sign-now floor, counts a signature only at or above it, and any archive", () => {
+        expect(agreementHandledForYearWhere(5, 2027, 8)).toEqual({
+            kind: "PERSON_AGREEMENT",
+            subjectPersonId: 5,
+            OR: [
+                { status: "PENDING_EXTERNAL_ACTION" },
+                { status: "ACTIVE", agreementVersion: { gte: 8 }, membershipYear: 2027 },
+                { status: "ARCHIVED", membershipYear: 2027 },
+            ],
+        });
+    });
+
+    it("counts an agreement stored without a year as 2026", () => {
+        expect(agreementHandledForYearWhere(5, 2026).OR).toContainEqual(
+            { status: { in: ["ACTIVE", "ARCHIVED"] }, OR: [{ membershipYear: 2026 }, { membershipYear: null }] },
+        );
     });
 });
 

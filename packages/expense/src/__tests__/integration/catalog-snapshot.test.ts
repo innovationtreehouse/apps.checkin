@@ -1,6 +1,6 @@
 /**
  * A line's catalog inputs to its QuickBooks account are fixed at sign-off for the first post: a later
- * catalog edit does not move a signed line's account, clearing a step clears the snapshot, and a line
+ * catalog edit does not move a signed line's account, a fully signed line keeps its snapshot, and a line
  * whose snapshot failed at sign-off takes it at its first successful posting lookup. A person's Retry or
  * Resubmit before the expense is in QuickBooks reads the live catalog and audits each account it moves.
  */
@@ -50,7 +50,7 @@ async function seedLine(mapped: Array<"Hardware" | "Tools"> = ["Hardware", "Tool
   const id = await seedExpense({ state: "owner_approval" });
   const li = await seedLineItem(id, { partNumber: "PN-1" });
   // A card charge approved by its bucket owner, so the Treasurer seat is next.
-  await seedApproval(id, li, { ownerId: 100, status: "approved" });
+  await seedApproval(id, li, { budgetOwnerId: 100, status: "approved" });
   if (mapped.includes("Hardware")) await seedAccountMapping({ category: "Hardware", qbAccount: "4000" });
   if (mapped.includes("Tools")) await seedAccountMapping({ category: "Tools", qbAccount: "5000" });
   return { id, li };
@@ -116,13 +116,15 @@ describeDb("a signed line's account is fixed at sign-off", () => {
     expect((await snapshot(li)).signedCategory).toBe("Hardware");
   });
 
-  it("clearing the line's approval clears its snapshot", async () => {
+  it("a fully signed line is frozen: clearing its approval keeps its seat and its snapshot", async () => {
     const { id, li } = await seedLine();
     catalogFiles(li, "Hardware");
     await signLine(FINANCE, li, "TREASURER");
 
     await db.$transaction((tx) => clearFrom(tx, { userId: 3 }, id, [li], "APPROVAL", "test"));
-    expect(await snapshot(li)).toEqual({ signedGtin13: null, signedCategory: null, signedSubcategory: null });
+    expect(await snapshot(li)).toEqual({ signedGtin13: GTIN, signedCategory: "Hardware", signedSubcategory: "Cables" });
+    expect(await db.expenseLineSignoff.count({ where: { lineItemId: li } })).toBe(1);
+    expect(await db.expenseAuditLog.findFirst({ where: { expenseId: id, action: "signoff_kept_frozen" } })).toMatchObject({ lineItemId: li, valueBefore: "TREASURER" });
   });
 });
 
@@ -191,7 +193,7 @@ describeDb("a Retry or Resubmit before QuickBooks reads the live catalog", () =>
   it("a Resubmit audits only the line that moved, not a resolved line beside a held one", async () => {
     const { id, li } = await seedLine(["Hardware"]);
     const other = await seedLineItem(id, { partNumber: "PN-2" });
-    await seedApproval(id, other, { ownerId: 100, status: "approved" });
+    await seedApproval(id, other, { budgetOwnerId: 100, status: "approved" });
     const OTHER_GTIN = "0000000000024";
     // `li` sits under Tools (unmapped, so held) until fixed; `other` stays in Hardware throughout.
     const files = (liUnder: "Hardware" | "Tools") => {

@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Client } from "pg";
-import { lineVariantStats, minRealOrderLegacyId } from "@/lib/shopifyRead/client";
+import { disconnectMirror, lineVariantStats, minRealOrderLegacyId } from "@/lib/shopifyRead/client";
 
 const TAG = "mirror-client-sql-test";
 const MIRROR_DB = `${new URL(process.env.DATABASE_URL!).pathname.slice(1)}_mirror_client_sql`;
@@ -73,6 +73,7 @@ afterEach(async () => {
 
 afterAll(async () => {
     await mirror?.end();
+    await disconnectMirror();
     if (PRIOR_MIRROR_URL === undefined) delete process.env.SHOPIFY_READ_DATABASE_URL;
     else process.env.SHOPIFY_READ_DATABASE_URL = PRIOR_MIRROR_URL;
     await withAdmin(`DROP DATABASE IF EXISTS "${MIRROR_DB}" WITH (FORCE)`);

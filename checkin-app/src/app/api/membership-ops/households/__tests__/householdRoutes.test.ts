@@ -11,10 +11,11 @@ import prisma from "@/lib/prisma";
 import { GET } from "@/app/api/membership-ops/households/route";
 import { PATCH as settingsPATCH } from "@/app/api/household/settings/route";
 import { PATCH as householdPATCH } from "@/app/api/membership-ops/households/[id]/route";
-import { PUT as participantPUT } from "@/app/api/membership-ops/participants/[id]/route";
-import { POST as reassignPOST } from "@/app/api/membership-ops/participants/[id]/household/route";
+import { PUT as participantPUT } from "@/app/api/membership-ops/people/[id]/route";
+import { POST as reassignPOST } from "@/app/api/membership-ops/people/[id]/household/route";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { householdCheckStandings } from "@/lib/membership/checkStanding";
+import { yearVariantId } from "@/lib/membership/payment";
 
 // The archived-household guard has its own tests; here every household is live.
 jest.mock("@/lib/household/archiveGuard", () => ({
@@ -41,12 +42,17 @@ jest.mock("@/lib/membership/checkStanding", () => ({
     ...jest.requireActual("@/lib/membership/checkStanding"),
     householdCheckStandings: jest.fn().mockResolvedValue({ members: [], awaitingNaming: false }),
 }));
+jest.mock("@/lib/membership/payment", () => ({
+    ...jest.requireActual("@/lib/membership/payment"),
+    yearVariantId: jest.fn(),
+}));
 jest.mock("@/lib/prisma", () => {
     const household = { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() };
     const tx = {
         household,
-        person: { update: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), count: jest.fn() },
+        person: { update: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), findMany: jest.fn().mockResolvedValue([]), count: jest.fn() },
         auditLog: { create: jest.fn() },
+        emergencyContact: { findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
         account: { deleteMany: jest.fn() },
         $executeRaw: jest.fn(),
         $queryRaw: jest.fn(),
@@ -56,6 +62,7 @@ jest.mock("@/lib/prisma", () => {
         default: {
             household,
             boardSettings: { findUnique: jest.fn().mockResolvedValue(null) },
+            orgMembershipProcess: { findMany: jest.fn().mockResolvedValue([]), groupBy: jest.fn().mockResolvedValue([]) },
             person: { findUnique: jest.fn() },
             auditLog: { create: jest.fn(), findMany: jest.fn() },
             $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
@@ -71,6 +78,7 @@ const db = prisma as unknown as {
     household: { findUnique: jest.Mock; findMany: jest.Mock; update: jest.Mock };
     person: { findUnique: jest.Mock };
     boardSettings: { findUnique: jest.Mock };
+    orgMembershipProcess: { findMany: jest.Mock; groupBy: jest.Mock };
     auditLog: { findMany: jest.Mock };
     tx: { person: { update: jest.Mock; updateMany: jest.Mock; findUnique: jest.Mock; findUniqueOrThrow: jest.Mock; count: jest.Mock } };
 };
@@ -124,9 +132,45 @@ describe("GET /api/membership-ops/households", () => {
         expect(Object.keys(args.select).sort()).toEqual(["householdMembers", "id", "name", "orgMembership"]);
         expect(Object.keys(args.select.orgMembership.select).sort()).toEqual(["id", "memberSince", "notRenewingYear", "processes", "status"]);
         const [row] = (await res.json()).households;
-        expect(Object.keys(row).sort()).toEqual(["awaitingPayment", "bgValidUntil", "householdMembers", "id", "name", "notRenewing", "orgMembership", "settledForComingYear", "validUntil"]);
+        expect(Object.keys(row).sort()).toEqual(["applicationStep", "awaitingPayment", "awaitingPaymentYear", "bgValidUntil", "householdMembers", "id", "name", "notRenewing", "orgMembership", "settledForComingYear", "validUntil"]);
         expect(row.orgMembership).toEqual({ status: "ACTIVE", memberSince: null });
         expect(row.notRenewing).toBeNull();
+    });
+
+    it("names the step of a household's newest application when it is before payment", async () => {
+        signIn({ isBoardMember: true });
+        db.household.findMany.mockResolvedValue([
+            { id: 10, name: "Intake", householdMembers: [], orgMembership: { id: 1, status: "NONE", memberSince: null, notRenewingYear: null, processes: [] } },
+            { id: 11, name: "Payable", householdMembers: [], orgMembership: { id: 2, status: "ACTIVE", memberSince: null, notRenewingYear: null, processes: [{ id: 21, status: "PENDING_PAYMENT" }] } },
+            { id: 12, name: "Nothing open", householdMembers: [], orgMembership: { id: 3, status: "ACTIVE", memberSince: null, notRenewingYear: null, processes: [] } },
+        ]);
+        db.orgMembershipProcess.findMany.mockResolvedValue([
+            { orgMembershipId: 2, status: "PENDING_PAYMENT" },
+            { orgMembershipId: 1, status: "INTAKE" },
+            { orgMembershipId: 2, status: "PENDING_EXTERNAL_ACTION" },
+        ]);
+        const body = await (await GET(request("http://localhost/api/membership-ops/households"))).json();
+        expect(body.households.map((h: { name: string; applicationStep: string | null }) => [h.name, h.applicationStep])).toEqual([
+            ["Intake", "INTAKE"], ["Payable", null], ["Nothing open", null],
+        ]);
+        expect(db.orgMembershipProcess.findMany.mock.calls[0][0]).toMatchObject({ where: { orgMembershipId: { in: [1, 2, 3] } }, orderBy: { id: "desc" } });
+    });
+
+    it.each([
+        ["no store product", null, "2026-2027"],
+        ["a store product", "gid://variant/2026", null],
+    ])("with %s for the live year, says which year can't be renewed into", async (_case, variant, missing) => {
+        signIn({ isBoardMember: true });
+        jest.useFakeTimers({ now: new Date(Date.UTC(2026, 9, 1)), doNotFake: ["nextTick", "setImmediate"] });
+        try {
+            db.boardSettings.findUnique.mockResolvedValueOnce({ orgMembershipYearBoundary: new Date(Date.UTC(2020, 8, 1)), bgRecheckMonths: 0 });
+            (yearVariantId as jest.Mock).mockResolvedValueOnce(variant);
+            db.household.findMany.mockResolvedValue([]);
+            const body = await (await GET(request("http://localhost/api/membership-ops/households"))).json();
+            expect(body.renewalProductMissing).toBe(missing);
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     it("labels a household that said it won't renew into the noted year, with the date it said so", async () => {
@@ -154,6 +198,48 @@ describe("GET /api/membership-ops/households", () => {
             jest.useRealTimers();
         }
     });
+
+    it("shows a lapsed household valid until the end of the last year it paid for, and a paid-up one through the live year", async () => {
+        signIn({ isBoardMember: true });
+        jest.useFakeTimers({ now: new Date(Date.UTC(2026, 10, 30)), doNotFake: ["nextTick", "setImmediate"] });
+        try {
+            db.boardSettings.findUnique.mockResolvedValueOnce({ orgMembershipYearBoundary: new Date(Date.UTC(2020, 8, 1)), bgRecheckMonths: 0 });
+            db.household.findMany.mockResolvedValue([
+                { id: 10, name: "Lapsed two years", householdMembers: [], orgMembership: { id: 1, status: "ACTIVE", memberSince: null, notRenewingYear: null, processes: [] } },
+                { id: 11, name: "Lapsed this year", householdMembers: [], orgMembership: { id: 2, status: "ACTIVE", memberSince: null, notRenewingYear: null, processes: [] } },
+                { id: 12, name: "Paid up", householdMembers: [], orgMembership: { id: 3, status: "ACTIVE", memberSince: null, notRenewingYear: null, processes: [{ id: 31, status: "ACTIVE" }] } },
+            ]);
+            db.orgMembershipProcess.groupBy.mockResolvedValueOnce([
+                { orgMembershipId: 1, _max: { appliesToYear: 2024 } },
+                { orgMembershipId: 2, _max: { appliesToYear: 2025 } },
+            ]);
+            const body = await (await GET(request("http://localhost/api/membership-ops/households"))).json();
+            expect(body.households.map((h: { name: string; validUntil: string }) => [h.name, h.validUntil])).toEqual([
+                ["Lapsed two years", "2025-09-01T00:00:00.000Z"],
+                ["Lapsed this year", "2026-09-01T00:00:00.000Z"],
+                ["Paid up", "2027-09-01T00:00:00.000Z"],
+            ]);
+            expect(db.orgMembershipProcess.groupBy.mock.calls[0][0].where.orgMembershipId).toEqual({ in: [1, 2] });
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+});
+
+describe("GET /api/membership-ops/households gate", () => {
+    it("refuses an anonymous caller with 401", async () => {
+        mockSession.mockResolvedValue(null);
+        const res = await GET(request("http://localhost/api/membership-ops/households"));
+        expect(res.status).toBe(401);
+        expect(db.household.findMany).not.toHaveBeenCalled();
+    });
+
+    it("refuses a caller who is neither sysadmin nor board with 403", async () => {
+        signIn({ isKeyholder: true, isOperations: true });
+        const res = await GET(request("http://localhost/api/membership-ops/households?id=10"));
+        expect(res.status).toBe(403);
+        expect(db.household.findUnique).not.toHaveBeenCalled();
+    });
 });
 
 describe("admin routes returning a Household row", () => {
@@ -176,39 +262,52 @@ describe("admin routes returning a Household row", () => {
         expect(db.household.update).not.toHaveBeenCalled();
     });
 
-    it("PUT /api/membership-ops/participants/[id]", async () => {
+    it("PUT /api/membership-ops/people/[id]", async () => {
         signIn(SYSADMIN_ONLY);
         db.person.findUnique.mockResolvedValue({ name: "Old", nickname: null, email: null, phone: null, dateOfBirth: null, isDeclaredAdult: true, lastBackgroundCheck: null, householdId: 10, isHouseholdLead: true });
         db.tx.person.update.mockResolvedValue({ id: 5, name: "New", household: HOUSEHOLD });
-        const res = await participantPUT(request("http://localhost/api/membership-ops/participants/5", "PUT", { name: "New" }), { params: Promise.resolve({ id: "5" }) });
+        const res = await participantPUT(request("http://localhost/api/membership-ops/people/5", "PUT", { name: "New" }), { params: Promise.resolve({ id: "5" }) });
         expect(res.status).toBe(200);
         const { participant } = await res.json();
         expect(participant.household.id).toBe(10);
     });
 
-    it("POST /api/membership-ops/participants/[id]/household", async () => {
+    it("POST /api/membership-ops/people/[id]/household", async () => {
         signIn(SYSADMIN_ONLY);
         db.person.findUnique.mockResolvedValue({ id: 5, name: "Mover", householdId: 20 });
         db.household.findUnique.mockResolvedValue(HOUSEHOLD);
         db.tx.person.findUnique.mockResolvedValue({ householdId: 20, isHouseholdLead: false });
+        db.tx.person.count.mockResolvedValue(1);
         db.tx.person.updateMany.mockResolvedValue({ count: 1 });
         db.tx.person.findUniqueOrThrow.mockResolvedValue({ id: 5, name: "Mover", householdId: 10, isHouseholdLead: false, household: HOUSEHOLD });
-        const res = await reassignPOST(request("http://localhost/api/membership-ops/participants/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
+        const res = await reassignPOST(request("http://localhost/api/membership-ops/people/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
         expect(res.status).toBe(200);
         const { participant } = await res.json();
         expect(participant.household.id).toBe(10);
     });
 
-    it("POST /api/membership-ops/participants/[id]/household refuses moving the household's only lead", async () => {
+    it("POST /api/membership-ops/people/[id]/household refuses moving the household's only lead", async () => {
         signIn(SYSADMIN_ONLY);
         db.person.findUnique.mockResolvedValue({ id: 5, name: "Mover", householdId: 20 });
         db.household.findUnique.mockResolvedValue(HOUSEHOLD);
         db.tx.person.findUnique.mockResolvedValue({ householdId: 20, isHouseholdLead: true });
         db.tx.person.count.mockResolvedValue(1);
-        const res = await reassignPOST(request("http://localhost/api/membership-ops/participants/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
+        const res = await reassignPOST(request("http://localhost/api/membership-ops/people/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
         expect(res.status).toBe(409);
         expect(db.tx.person.updateMany).not.toHaveBeenCalled();
         expect(db.tx.person.update).not.toHaveBeenCalled();
+    });
+
+    it("POST /api/membership-ops/people/[id]/household refuses a move into a household with no lead", async () => {
+        signIn(SYSADMIN_ONLY);
+        db.person.findUnique.mockResolvedValue({ id: 5, name: "Mover", householdId: 20 });
+        db.household.findUnique.mockResolvedValue(HOUSEHOLD);
+        db.tx.person.count.mockResolvedValue(0);
+        const res = await reassignPOST(request("http://localhost/api/membership-ops/people/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toMatch(/no lead.*new household of their own/);
+        expect(db.tx.person.count).toHaveBeenCalledWith({ where: { householdId: 10, isHouseholdLead: true } });
+        expect(db.tx.person.updateMany).not.toHaveBeenCalled();
     });
 });
 
@@ -223,19 +322,19 @@ describe("an archived household refuses the change", () => {
         expect(db.household.update).not.toHaveBeenCalled();
     });
 
-    it("PUT /api/membership-ops/participants/[id]", async () => {
+    it("PUT /api/membership-ops/people/[id]", async () => {
         signIn(SYSADMIN_ONLY);
         db.person.findUnique.mockResolvedValue({ name: "Old", nickname: null, email: null, phone: null, dateOfBirth: null, isDeclaredAdult: true, lastBackgroundCheck: null, householdId: 10, isHouseholdLead: true });
-        const res = await participantPUT(request("http://localhost/api/membership-ops/participants/5", "PUT", { name: "New" }), { params: Promise.resolve({ id: "5" }) });
+        const res = await participantPUT(request("http://localhost/api/membership-ops/people/5", "PUT", { name: "New" }), { params: Promise.resolve({ id: "5" }) });
         expect(res.status).toBe(409);
         expect(db.tx.person.update).not.toHaveBeenCalled();
     });
 
-    it("POST /api/membership-ops/participants/[id]/household, into or out of it", async () => {
+    it("POST /api/membership-ops/people/[id]/household, into or out of it", async () => {
         signIn(SYSADMIN_ONLY);
         db.person.findUnique.mockResolvedValue({ id: 5, name: "Mover", householdId: 20 });
         db.household.findUnique.mockResolvedValue(HOUSEHOLD);
-        const res = await reassignPOST(request("http://localhost/api/membership-ops/participants/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
+        const res = await reassignPOST(request("http://localhost/api/membership-ops/people/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
         expect(res.status).toBe(409);
         expect(lockLiveHouseholds).toHaveBeenCalledWith(expect.anything(), [20, 10]);
         expect(db.tx.person.updateMany).not.toHaveBeenCalled();

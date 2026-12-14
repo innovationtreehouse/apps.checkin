@@ -4,7 +4,7 @@
 /**
  * Boundary coverage for the Key Volunteer Agreement synthetic views. The
  * caller's own status and sign URL reach them through their_own; anyone else's
- * row keeps only its public personId. The Board's version bump is internal.
+ * row keeps only its public personId.
  */
 import { stripValue } from '@/security/stripper';
 import type { CallerContext } from '@/security/access-resolvers';
@@ -28,7 +28,6 @@ const ctx: CallerContext = {
 };
 
 const SELF_VIEW: readonly Token[] = ['their_own:internal', 'public'];
-const BOARD_VIEW: readonly Token[] = ['everyones:internal', 'public'];
 
 const strip = (model: string, row: object, tokens: readonly Token[]) =>
     stripValue(model, row, tokens, ctx) as Record<string, unknown>;
@@ -57,26 +56,20 @@ describe('key volunteer synthetic views', () => {
     });
 
     it("the caller's own status and sign URL reach them whole", () => {
-        const status = { personId: 1, owesSignature: true, agreementVersion: 2, requestStarted: false, documentConfigured: true };
+        const status = { personId: 1, owesSignature: true, agreementVersion: 3, minimumVersion: 3, signedVersion: 2, requestStarted: false, documentConfigured: true };
         expect(strip('KeyVolunteerSelfStatus', status, SELF_VIEW)).toEqual(status);
         const signing = { personId: 1, signUrl: 'https://sign.example/abc' };
         expect(strip('KeyVolunteerSigning', signing, SELF_VIEW)).toEqual(signing);
     });
 
     it("another person's status or sign URL keeps only its personId", () => {
-        const status = { personId: 2, owesSignature: true, agreementVersion: 2, requestStarted: true, documentConfigured: true };
+        const status = { personId: 2, owesSignature: true, agreementVersion: 3, minimumVersion: 3, signedVersion: 2, requestStarted: true, documentConfigured: true };
         expect(strip('KeyVolunteerSelfStatus', status, SELF_VIEW)).toEqual({ personId: 2 });
         expect(strip('KeyVolunteerSigning', { personId: 2, signUrl: 'https://sign.example/abc' }, SELF_VIEW)).toEqual({ personId: 2 });
     });
 
     it('a row without personId fails closed to nothing', () => {
         expect(strip('KeyVolunteerSigning', { signUrl: 'https://sign.example/abc' }, SELF_VIEW)).toEqual({});
-    });
-
-    it('the version bump reaches the Board whole, and nobody on a public view', () => {
-        const bump = { agreementVersion: 3, agreementsOpened: 12 };
-        expect(strip('KeyVolunteerVersionBump', bump, BOARD_VIEW)).toEqual(bump);
-        expect(strip('KeyVolunteerVersionBump', bump, ['public'])).toEqual({});
     });
 
     it('registers the self routes for any signed-in caller with their_own grants only', () => {
@@ -88,12 +81,5 @@ describe('key volunteer synthetic views', () => {
         expect(getRoute('GET /api/membership/key-volunteer')?.returns).toEqual(['KeyVolunteerSelfStatus']);
         expect(getRoute('POST /api/membership/key-volunteer/sign')?.returns).toEqual(['KeyVolunteerSigning']);
         expect(getRoute('POST /api/membership/key-volunteer/sync')?.returns).toEqual(['KeyVolunteerSelfStatus']);
-    });
-
-    it('registers the version bump for the Board alone', () => {
-        const route = getRoute('POST /api/settings/membership/key-volunteer-version');
-        expect(route?.authorize).toEqual({ anyRole: ['isBoardMember'] });
-        expect(route?.returns).toEqual(['KeyVolunteerVersionBump']);
-        expect(route?.orderedView).toEqual([['isBoardMember', BOARD_VIEW]]);
     });
 });

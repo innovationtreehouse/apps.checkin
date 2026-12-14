@@ -84,7 +84,7 @@ async function frozenWithinLimits(db: Db, expense: SignoffExpense, unitPricesCen
 /** A line's bucket approval, as the sign-off rules and the line's acts read it. */
 export interface LineApproval {
   lineItemId: number;
-  ownerId: number | null;
+  budgetOwnerId: number | null;
   status: string;
   decidedByUserId: number | null;
   bucketFinal: boolean;
@@ -123,7 +123,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
     db.expenseLineItem.findMany({ where: { expenseId: { in: ids } }, orderBy: { id: "asc" }, select: { id: true, expenseId: true, unitPriceCents: true } }),
     db.lineItemOwnerApproval.findMany({
       where: { expenseId: { in: ids } },
-      select: { expenseId: true, lineItemId: true, ownerId: true, status: true, decidedByUserId: true, bucketFinal: true },
+      select: { expenseId: true, lineItemId: true, budgetOwnerId: true, status: true, decidedByUserId: true, bucketFinal: true },
     }),
     db.expenseLineSignoff.findMany({ where: { expenseId: { in: ids } }, select: { expenseId: true, lineItemId: true, seat: true, signerUserId: true } }),
     db.expense.findMany({ where: { id: { in: ids } }, select: { id: true, boardAuthorizedByUserId: true } }),
@@ -152,7 +152,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
   const unresolved = new Set(expenses.filter((e) => partiesOf(e).some((id) => live.get(id) == null)).map((e) => e.id));
   const reimbursees = unique(liveExpenses.flatMap((e) => (lineKind(e) === "reimbursement" && e.reimburseePersonId !== null ? [e.reimburseePersonId] : [])));
   const isMember = new Map(await Promise.all(reimbursees.map(async (id) => [id, await dir.isOrgMember(id)] as const)));
-  const bucketIds = unique(approvals.flatMap((a) => (a.ownerId === null ? [] : [a.ownerId])));
+  const bucketIds = unique(approvals.flatMap((a) => (a.budgetOwnerId === null ? [] : [a.budgetOwnerId])));
   const buckets = new Map(await Promise.all(bucketIds.map(async (id) => [id, await dir.bucketApprovers(id)] as const)));
 
   const signersOf = new Map<string, StepSigner[]>(ids.map((id) => [id, []]));
@@ -196,7 +196,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
     const byLine = new Map(
       expenseLines.map((l) => {
         const approval = approvalOf.get(l.id);
-        const bucket = approval?.ownerId ?? null;
+        const bucket = approval?.budgetOwnerId ?? null;
         const b = bucket === null ? undefined : buckets.get(bucket);
         const approved = approval?.status === "approved";
         const facts: SignoffFacts = {
@@ -304,7 +304,7 @@ export interface OutboxHold {
  * Each expense's outbox holds: tax waiting on finance, or, outside a backfill, an unknown
  * reimbursee or a line with an unfilled sign-off. Each clears when the missing step is done.
  */
-export async function outboxHolds(db: Db, expenses: OutboxExpense[]): Promise<Map<string, OutboxHold>> {
+export async function outboxHolds(db: Db, expenses: OutboxExpense[], { readOnly = false } = {}): Promise<Map<string, OutboxHold>> {
   if (expenses.length === 0) return new Map();
   const taxes = await db.expense.findMany({
     where: { id: { in: expenses.map((e) => e.id) } },
@@ -317,12 +317,12 @@ export async function outboxHolds(db: Db, expenses: OutboxExpense[]): Promise<Ma
   });
   const taxWaits = new Set(taxes.filter((t) => taxWaitsOnFinance(t.taxCents, t.receiptReview, t.taxApproval?.taxCents ?? null)).map((t) => t.id));
   const signed = expenses.filter((e) => !e.backfill);
-  const unsigned = await unsignedLinesForExpenses(db, signed);
+  const unsigned = await unsignedLinesForExpenses(db, signed, { readOnly });
   return new Map(
     expenses.map((e) => [
       e.id,
       {
-        reimburseeUnknown: !e.backfill && reimburseeUnknown(e),
+        reimburseeUnknown: reimburseeUnknown(e),
         taxWaits: taxWaits.has(e.id),
         lines: [...(unsigned.get(e.id)?.values() ?? [])].flat(),
       },
@@ -330,10 +330,15 @@ export async function outboxHolds(db: Db, expenses: OutboxExpense[]): Promise<Ma
   );
 }
 
+/** Whether the hold keeps its expense out of the QB outbox. */
+export function holdsOutbox(h: OutboxHold): boolean {
+  return h.reimburseeUnknown || h.taxWaits || h.lines.length > 0;
+}
+
 /** The expenses the QB outbox holds back, by `outboxHolds`. */
 export async function outboxHeldIds(db: Db, expenses: OutboxExpense[]): Promise<Set<string>> {
   const holds = await outboxHolds(db, expenses);
-  return new Set([...holds].filter(([, h]) => h.reimburseeUnknown || h.taxWaits || h.lines.length > 0).map(([id]) => id));
+  return new Set([...holds].filter(([, h]) => holdsOutbox(h)).map(([id]) => id));
 }
 
 /**
@@ -423,7 +428,7 @@ async function clearStepsAfterOwnerApproval(tx: Prisma.TransactionClient, actor:
     await writeAudit(tx, actor, { expenseId, action: "qb_outbox_cleared", fieldChanged: "qbMatchState", valueBefore: expense.qbMatchState, valueAfter: qbMatchState, notes: reason });
   }
   // Going back leaves any QuickBooks step it failed, with or without an outbox row.
-  await tx.expense.update({ where: { id: expenseId }, data: { qbFirstFailedAt: null, qbLastError: null } });
+  await tx.expense.update({ where: { id: expenseId }, data: { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 } });
 }
 
 /**
@@ -432,7 +437,8 @@ async function clearStepsAfterOwnerApproval(tx: Prisma.TransactionClient, actor:
  * snapshots, so each step is given again in order. Each cleared seat is audited as
  * `signoff_voided` and each reopened approval as `approval_cleared`, naming `reason`. An expense
  * past owner approval whose approval reopens returns to owner approval, and every step after it
- * is cleared too.
+ * is cleared too. A fully signed line is frozen: it keeps its approval and seats, audited as
+ * `signoff_kept_frozen` naming the seats kept, unless the line's latest such row names the same seats.
  */
 export async function clearFrom(
   tx: Prisma.TransactionClient,
@@ -442,7 +448,18 @@ export async function clearFrom(
   from: ClearedStep,
   reason: string,
 ): Promise<void> {
-  const lines = lineItemIds ? { lineItemId: { in: lineItemIds } } : {};
+  const expense = (await tx.expense.findUnique({ where: { id: expenseId } }))!;
+  const facts = await signoffFactsByLine(tx, expense, { readOnly: true });
+  const filled = await filledSeatsByLine(tx, expenseId);
+  const targets = lineItemIds ?? [...facts.keys()];
+  const frozen = targets.filter((id) => facts.has(id) && missingSeats(facts.get(id)!, filled.get(id) ?? []).length === 0);
+  const logged = await tx.expenseAuditLog.findMany({ where: { expenseId, action: "signoff_kept_frozen", lineItemId: { in: frozen } }, orderBy: { id: "desc" }, select: { lineItemId: true, valueBefore: true } });
+  for (const lineItemId of frozen) {
+    const kept = (filled.get(lineItemId) ?? []).map((f) => f.seat).sort().join(",");
+    if (logged.find((r) => r.lineItemId === lineItemId)?.valueBefore === kept) continue;
+    await writeAudit(tx, actor, { expenseId, action: "signoff_kept_frozen", lineItemId, fieldChanged: "seat", valueBefore: kept, valueAfter: kept, notes: `the line is fully signed; not cleared: ${reason}` });
+  }
+  const lines = { lineItemId: { in: targets.filter((id) => !frozen.includes(id)) } };
   const seats: Seat[] = from === "SUBMITTER" ? ["SUBMITTER", "TREASURER", "BOARD"] : ["TREASURER", "BOARD"];
   const voided = await tx.expenseLineSignoff.findMany({ where: { expenseId, seat: { in: seats }, ...lines }, orderBy: { id: "asc" } });
   const reopened = from === "TREASURER" ? [] : await tx.lineItemOwnerApproval.findMany({ where: { expenseId, status: "approved", ...lines }, orderBy: { id: "asc" } });
@@ -479,7 +496,7 @@ export async function clearFrom(
     });
   }
 
-  const { state } = (await tx.expense.findUnique({ where: { id: expenseId }, select: { state: true } }))!;
+  const { state } = expense;
   if (reopened.length > 0 && PAST_OWNER_APPROVAL.has(state)) {
     await clearStepsAfterOwnerApproval(tx, actor, expenseId, state, reason);
     await advanceWorkflowInTx(tx, { expenseId, currentState: state, event: { type: "APPROVAL_REOPENED" }, actor, action: "state_transition", auditNotes: reason });

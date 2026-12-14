@@ -1,9 +1,9 @@
 /** The org-items search finds items by catalog name and provisional name, and the count matches the rows. Real Postgres; describeDb skips without one. */
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildProvisionalGtin13 } from "@checkin/gtin";
 import { describeDb } from "../helpers/db";
 import { db } from "../../lib/db/index";
-import { count, list } from "../../routes/orgItems";
+import { CATALOG_NAME_MATCHES, count, list } from "../../routes/orgItems";
 import { configureLocalInventory } from "../../runtime";
 import type { CatalogItemReader } from "../../contract";
 import { setupIntegrationDb } from "../helpers/setup";
@@ -76,5 +76,31 @@ describeDb("org-items search by name", () => {
     expect(await search("0044444")).toEqual({ gtins: [HAMMER], total: 1 });
     expect(error).toHaveBeenCalledWith("[local-inventory] catalog name search failed", expect.any(Error));
     error.mockRestore();
+  });
+
+  describe("at the catalog name cap", () => {
+    const bolts = (n: number) => Array.from({ length: n }, (_, i) => String(i).padStart(13, "9"));
+
+    /** A catalog with `n` name matches for "bolt"; the org stocks the last of them. */
+    async function boltSearch(n: number) {
+      const gtins = bolts(n);
+      const take = vi.fn(async (_query: string, limit: number) => gtins.slice(0, limit).map((gtin13) => ({ gtin13 })));
+      configure({ ...catalog, searchItems: take });
+      await db.orgItem.create({ data: { orgId: TEST_ORG_ID, gtin13: gtins[n - 1] } });
+      const url = "http://test/api/inventory/org-items?q=bolt";
+      const res = await count({ req: new Request(url), params: {} });
+      return { count: res.InventoryCount as { total: number; truncated: boolean }, take };
+    }
+
+    it("asks for one past the cap and flags the count truncated when the catalog has more", async () => {
+      const { count: res, take } = await boltSearch(CATALOG_NAME_MATCHES + 1);
+      expect(take).toHaveBeenCalledWith("bolt", CATALOG_NAME_MATCHES + 1);
+      expect(res).toEqual({ total: 0, truncated: true });
+    });
+
+    it("leaves the count untruncated at exactly the cap", async () => {
+      const { count: res } = await boltSearch(CATALOG_NAME_MATCHES);
+      expect(res).toEqual({ total: 1, truncated: false });
+    });
   });
 });

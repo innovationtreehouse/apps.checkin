@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { USAGE_BEHAVIORS } from "./usage-behaviors";
 
 /**
  * S4 — workflow-mapping → global-catalog submission contract. The catalog
@@ -42,7 +43,7 @@ export const catalogItemReferenceProposalSchema = z.object({
 export const catalogProvisionalItemProposalSchema = z.object({
   provisionalGtin13: z.string().min(1),
   proposedName: z.string().min(1),
-  proposedUsageBehavior: z.string().min(1),
+  proposedUsageBehavior: z.enum(USAGE_BEHAVIORS),
   localUserId: z.number().int(),
   proposedCategoryId: z.number().int().optional(),
   proposedSubcategoryId: z.number().int().optional(),

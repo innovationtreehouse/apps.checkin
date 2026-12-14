@@ -17,7 +17,7 @@ jest.mock('@/lib/shopify/stock', () => ({
     syncProgramPrice: jest.fn().mockResolvedValue(true),
 }));
 jest.mock('@/lib/program/capacity', () => ({ countStockTakenSeats: jest.fn().mockResolvedValue(0) }));
-jest.mock('@/lib/emailRecipients', () => ({ emailBoardMembers: jest.fn() }));
+jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/household/archiveGuard', () => ({ lockLiveHouseholdsOf: jest.fn().mockResolvedValue(undefined) }));
 
@@ -81,7 +81,7 @@ describe('a cap edit after a concurrent cap edit', () => {
 describe('a price save after a concurrent price edit', () => {
     it('pushes the price when it differs from the locked row', async () => {
         rowAtWrite = { ...program, nonOrgMemberPriceCents: 6000 } as Program;
-        await updateProgram(program, { nonMemberPrice: '50.00' }, actor);
+        await updateProgram(program, { nonOrgMemberPrice: '50.00' }, actor);
         expect(stock.syncProgramPrice).toHaveBeenCalledWith(expect.anything(), 5000);
     });
 });

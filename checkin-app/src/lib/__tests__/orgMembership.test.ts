@@ -3,10 +3,11 @@
  */
 /**
  * Unit tests for the membership-duration guard added to lib/orgMembership.ts:
- *   - membershipValidThrough: a household's covered-through boundary — the
+ *   - membershipCoveredThrough: a household's covered-through boundary — the
  *     boundary closing the live membership year once the household settled for
- *     it, else the boundary that opened it (same probe as the households-ops
- *     list's settledForComingYear / validUntil).
+ *     it, else the boundary that opened it.
+ *   - membershipValidThrough: the date a household is shown — the same while it is
+ *     settled for the live year, else the boundary closing the last year it paid for.
  *   - isActiveOrgMemberThrough: does a person's membership cover a program
  *     running through a given date.
  *   - programCoverageDate: the date a program's member pricing must be valid
@@ -16,6 +17,7 @@
  */
 import {
     membershipValidThrough,
+    membershipCoveredThrough,
     isActiveOrgMemberThrough,
     isMembershipFeeSettled,
     isMembershipFeeSettledThrough,
@@ -30,7 +32,7 @@ jest.mock('@/lib/prisma', () => ({
     default: {
         household: { findUnique: jest.fn() },
         boardSettings: { findUnique: jest.fn() },
-        orgMembershipProcess: { findFirst: jest.fn() },
+        orgMembershipProcess: { findFirst: jest.fn(), groupBy: jest.fn().mockResolvedValue([]) },
         person: { findFirst: jest.fn(), findUnique: jest.fn() },
     },
 }));
@@ -44,6 +46,26 @@ const OLD_MEMBER_SINCE = new Date(Date.UTC(2020, 0, 1));
 const ACTIVE_HH = { orgMembership: { id: 7, status: 'ACTIVE', memberSince: OLD_MEMBER_SINCE } };
 
 beforeEach(() => jest.clearAllMocks());
+
+describe('membershipCoveredThrough', () => {
+    it('in season, unpaid for the year in progress → the upcoming boundary, without reading the last year paid for', async () => {
+        prisma.household.findUnique.mockResolvedValue(ACTIVE_HH);
+        prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: BOUNDARY });
+        prisma.orgMembershipProcess.findFirst.mockResolvedValue(null);
+
+        const now = new Date(Date.UTC(2026, 10, 1));
+        expect(await membershipCoveredThrough(1, now)).toEqual(nextBoundary(BOUNDARY, now));
+        expect(prisma.orgMembershipProcess.groupBy).not.toHaveBeenCalled();
+    });
+
+    it('settled for the live year → the boundary closing it', async () => {
+        prisma.household.findUnique.mockResolvedValue(ACTIVE_HH);
+        prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: BOUNDARY });
+        prisma.orgMembershipProcess.findFirst.mockResolvedValue({ id: 99 });
+
+        expect(await membershipCoveredThrough(1, new Date(Date.UTC(2027, 0, 10)))).toEqual(new Date(Date.UTC(2027, 11, 25)));
+    });
+});
 
 describe('membershipValidThrough', () => {
     it('in season, not settled → the upcoming boundary (the live year has not started)', async () => {
@@ -106,6 +128,36 @@ describe('membershipValidThrough', () => {
         expect(where).not.toHaveProperty('kind');
         // ACTIVE or paid-awaiting-clearance; ARCHIVED never paid — must not extend.
         expect(where.OR).toEqual([{ status: 'ACTIVE' }, { status: { in: ['PENDING_BG_CLEARANCE'] }, paidAt: { not: null } }]);
+    });
+
+    it('lapsed two years → the boundary closing the last year it paid for', async () => {
+        prisma.household.findUnique.mockResolvedValue(ACTIVE_HH);
+        prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: BOUNDARY });
+        prisma.orgMembershipProcess.findFirst.mockResolvedValue(null);
+        prisma.orgMembershipProcess.groupBy.mockResolvedValueOnce([{ orgMembershipId: 7, _max: { appliesToYear: 2024 } }]);
+
+        // Jan 10 2027: the live year is 2026; the household last paid for 2024.
+        expect(await membershipValidThrough(1, new Date(Date.UTC(2027, 0, 10)))).toEqual(new Date(Date.UTC(2025, 11, 25)));
+        expect(prisma.orgMembershipProcess.groupBy.mock.calls[0][0].where).toMatchObject({ orgMembershipId: { in: [7] }, appliesToYear: { not: null } });
+    });
+
+    it('lapsed this year → the boundary closing last year, the one that opened the live year', async () => {
+        prisma.household.findUnique.mockResolvedValue(ACTIVE_HH);
+        prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: BOUNDARY });
+        prisma.orgMembershipProcess.findFirst.mockResolvedValue(null);
+        prisma.orgMembershipProcess.groupBy.mockResolvedValueOnce([{ orgMembershipId: 7, _max: { appliesToYear: 2025 } }]);
+
+        expect(await membershipValidThrough(1, new Date(Date.UTC(2027, 0, 10)))).toEqual(new Date(Date.UTC(2026, 11, 25)));
+    });
+
+    it('in season, unpaid for the year in progress → the end of the last year it paid for, already past', async () => {
+        prisma.household.findUnique.mockResolvedValue(ACTIVE_HH);
+        prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: BOUNDARY });
+        prisma.orgMembershipProcess.findFirst.mockResolvedValue(null);
+        prisma.orgMembershipProcess.groupBy.mockResolvedValueOnce([{ orgMembershipId: 7, _max: { appliesToYear: 2024 } }]);
+
+        // Nov 1 2026: the live year is the coming 2026; 2025 is in progress and unpaid.
+        expect(await membershipValidThrough(1, new Date(Date.UTC(2026, 10, 1)))).toEqual(new Date(Date.UTC(2025, 11, 25)));
     });
 
     it('not ACTIVE → null', async () => {

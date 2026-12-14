@@ -5,13 +5,13 @@
 // __tests__/enroll.test.ts exercise them directly.
 
 export type EnrollOutcome = {
-    participantId: number;
+    personId: number;
     ok: boolean;
     status: number;
     error?: string;
 };
 
-export type EnrollRefusal = { participantId: number; error: string };
+export type EnrollRefusal = { personId: number; error: string };
 
 /**
  * Fold per-participant POST outcomes into the aggregate the UI acts on.
@@ -29,10 +29,10 @@ export function aggregateEnrollOutcomes(outcomes: EnrollOutcome[]): {
 
     for (const o of outcomes) {
         if (o.ok || o.status === 409) {
-            enrolledIds.push(o.participantId);
+            enrolledIds.push(o.personId);
             continue;
         }
-        refused.push({ participantId: o.participantId, error: o.error || "Failed to enroll in program." });
+        refused.push({ personId: o.personId, error: o.error || "Failed to enroll in program." });
     }
 
     return { enrolledIds, refused };

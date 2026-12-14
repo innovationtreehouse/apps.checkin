@@ -24,6 +24,7 @@ import {
   logger,
 } from "@checkin/s-ingest-core";
 import type { ShopifyClient } from "../shopify/client.js";
+import { assertRequiredScopes } from "../shopify/scopes.js";
 import { syncPayouts, syncBalanceTransactions } from "./streams.js";
 import { startOrdersBackfill, getBulkOperation, downloadBulkJsonl } from "../shopify/bulk.js";
 
@@ -57,6 +58,7 @@ export async function runBackfill(
     SyncKind.BACKFILL,
     "orders(bulk)+payouts+balance_txns",
     async (runId) => {
+      await assertRequiredScopes(client);
       const ordersBulk = await stepOrdersBulk(prisma, client, storeId, cfg, runId);
       const payouts = await syncPayouts(prisma, client, storeId, cfg, EventSource.BACKFILL, runId);
       const balance = await syncBalanceTransactions(prisma, client, storeId, cfg, EventSource.BACKFILL, runId);
@@ -107,7 +109,10 @@ async function stepOrdersBulk(
       });
       ingested = res.ingested;
       badLines = res.badLineCount;
-      await advanceWatermark(prisma, storeId, ObjectType.ORDER, res.maxOccurredAt);
+      // The export reads while orders keep changing, so the watermark stays behind its start.
+      if (op.createdAt) {
+        await advanceWatermark(prisma, storeId, ObjectType.ORDER, res.maxOccurredAt, new Date(op.createdAt));
+      }
       logger.info("orders backfill captured + ingested", {
         exportId: res.exportId.toString(),
         records: res.recordCount,

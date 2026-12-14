@@ -17,7 +17,7 @@ describeDb("lines awaiting a Board seat in an org-level bucket", () => {
   async function charge(opts: Parameters<typeof seedExpense>[0] = {}, bucket = 7) {
     const id = await seedExpense({ state: "owner_approval", receiptTotalCents: NOT_EVERYDAY, ...opts });
     const lineItemId = await seedLineItem(id);
-    return { id, lineItemId, approvalId: await seedApproval(id, lineItemId, { ownerId: bucket }) };
+    return { id, lineItemId, approvalId: await seedApproval(id, lineItemId, { budgetOwnerId: bucket }) };
   }
 
   it("counts a non-Everyday card charge before its approval", async () => {

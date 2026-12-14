@@ -37,7 +37,7 @@ export function assertLiveTestStore(env: NodeJS.ProcessEnv = process.env): strin
     if (!domain || !env.SHOPIFY_CLIENT_ID || !env.SHOPIFY_CLIENT_SECRET) {
         throw new Error(
             "shopify-live: missing SHOPIFY_STORE_DOMAIN / SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET — " +
-            "these tests only run where dev-store credentials are provisioned (see .github/workflows/shopify-live.yml).",
+            "these tests only run where dev-store credentials are provisioned (see .github/workflows/vendor-live.yml).",
         );
     }
     if (domain === PROD_STORE_DOMAIN) {

@@ -13,10 +13,12 @@ import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { useSession } from "next-auth/react";
 import { LibraryReleaseCard } from "@/components/admin/LibraryReleaseCard";
-import { KeyVolunteerAgreementCard } from "@/components/admin/KeyVolunteerAgreementCard";
+import { AgreementVersionCards } from "@/components/admin/AgreementVersionCards";
 import { ProgramStoreCard } from "@/components/admin/ProgramStoreCard";
-import { liveMembershipYear, membershipYearLabel, variantSlotYears } from "@/lib/programYear";
+import { liveMembershipYear, membershipYearLabel, upcomingBoundary, variantSlotYears } from "@/lib/programYear";
+import { useOrgTime } from "@/components/TimezoneProvider";
 import { VariantPicker } from "./VariantPicker";
+import { MembershipProductChips } from "@/components/membership/MembershipProductChips";
 
 interface Settings {
   standardMembershipFeeCents: number;
@@ -26,7 +28,6 @@ interface Settings {
   bgRecheckMonths: number;
   devSigningTarget: string | null;
   releasedLibraries: string[];
-  keyVolunteerAgreementVersion: number;
   programStoreClosedAt: string | null;
 }
 
@@ -46,16 +47,9 @@ interface YearSlot {
 // A task on the previous release returns the settings row directly.
 type SettingsBody = { BoardSettings: Settings; MembershipYearVariant: YearVariant[] } | Settings;
 
-// Next occurrence (>= now) of the stored boundary's month/day, as a label.
-// ponytail: mirrors nextBoundary() in lib/membership/renewal.ts — can't import, it pulls in prisma.
-const currentBoundaryLabel = (iso: string) => {
-  const [, m, d] = iso.split("-").map(Number);
-  if (!m || !d) return null;
-  const now = new Date();
-  let b = Date.UTC(now.getUTCFullYear(), m - 1, d);
-  if (b < now.getTime()) b = Date.UTC(now.getUTCFullYear() + 1, m - 1, d);
-  return new Date(b).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
-};
+/** The stored boundary's next occurrence after `today`, an org calendar day, as a label. */
+const upcomingBoundaryLabel = (iso: string, today: Date) =>
+  upcomingBoundary(new Date(iso), today).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
 
 // Plain digits with an optional decimal point; Number() would also take "0x10" and "1e3".
 const PLAIN_DOLLARS = /^\s*\d*(\.\d*)?\s*$/;
@@ -92,19 +86,20 @@ export default function MembershipSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<{ standardFee?: string; volunteerFee?: string }>({});
   const isBoardMember = !!useSession().data?.user?.isBoardMember;
+  const { today: orgToday } = useOrgTime();
+  const today = orgToday();
 
   const { data, error, reload } = useLoad<{ settings: SettingsBody }>("/api/settings/membership");
   const body = data?.settings;
   const settingsRow = body && "BoardSettings" in body ? body.BoardSettings : body;
   const releasedLibraries = settingsRow?.releasedLibraries ?? [];
-  const kvaVersion = settingsRow?.keyVolunteerAgreementVersion ?? 1;
 
   const current = { standardFee, volunteerFee, bgRecheckMonths, boundary, discountCode, signingTarget, slots: JSON.stringify(slots) };
 
   // Confirm-checkbox gate only matters when a boundary already exists — changing
   // it shifts every household's cycle. First-time set has nothing to shift.
   const boundaryWasSet = !!initial?.boundary;
-  const liveYear = liveMembershipYear(initial?.boundary ? new Date(initial.boundary) : null, new Date());
+  const liveYear = liveMembershipYear(initial?.boundary ? new Date(initial.boundary) : null, today);
 
   const saveSettings = async () => {
     setFieldErrors({});
@@ -178,7 +173,7 @@ export default function MembershipSettingsPage() {
     const settings = "BoardSettings" in answer ? answer.BoardSettings : answer;
     const rows = "BoardSettings" in answer ? answer.MembershipYearVariant : [];
     const loadedSlots: YearSlot[] = settings.orgMembershipYearBoundary
-      ? variantSlotYears(new Date(settings.orgMembershipYearBoundary), new Date()).map((year) => {
+      ? variantSlotYears(new Date(settings.orgMembershipYearBoundary), today).map((year) => {
           const row = rows.find((r) => r.membershipYear === year);
           return { year, variantId: row?.shopifyVariantId ?? "", productUrl: row?.productUrl ?? "" };
         })
@@ -205,6 +200,7 @@ export default function MembershipSettingsPage() {
 
   return (
     <Stack>
+      <MembershipProductChips />
       {error && <LoadError what="the membership settings" message={error} onRetry={reload} />}
 
       {!data ? (
@@ -256,7 +252,7 @@ export default function MembershipSettingsPage() {
 
             <Alert color="yellow" variant="light" mt="md">
               ⚠️ These amounts only set what applicants <strong>see</strong> in the membership
-              process. What members are actually charged is the price of the Shopify product below
+              process. What Treehouse Members are actually charged is the price of the Shopify product below
               (less the volunteer discount code, for volunteer households).
             </Alert>
 
@@ -309,7 +305,7 @@ export default function MembershipSettingsPage() {
               )}
               <Text size="sm" mb="sm">
                 Current boundary:{" "}
-                <strong>{initial?.boundary ? (currentBoundaryLabel(initial.boundary) ?? "—") : "not set"}</strong>
+                <strong>{initial?.boundary ? upcomingBoundaryLabel(initial.boundary, today) : "not set"}</strong>
               </Text>
               {boundaryWasSet && (
                 <Checkbox
@@ -358,19 +354,19 @@ export default function MembershipSettingsPage() {
 
           {isBoardMember && <LibraryReleaseCard key={releasedLibraries.join()} initial={releasedLibraries} />}
 
-          {isBoardMember && <KeyVolunteerAgreementCard key={kvaVersion} initialVersion={kvaVersion} />}
+          <AgreementVersionCards canAdopt={isBoardMember} />
 
           {isBoardMember && settingsRow && <ProgramStoreCard initialClosedAt={settingsRow.programStoreClosedAt ?? null} />}
 
           <Card withBorder radius="md" padding="lg" style={{ borderColor: "var(--mantine-color-yellow-5)" }}>
             <Title order={3} mb="xs">Go-live: open renewals</Title>
             <Text c="yellow.7" size="sm">
-              ⚠️ One-time go-live action. Opens a renewal cycle for <strong>every active member</strong> so
-              they renew for the upcoming year. Press this once, after your existing members are
+              ⚠️ One-time go-live action. Opens a renewal cycle for <strong>every active Treehouse Member</strong> so
+              they renew for the upcoming year. Press this once, after your existing Treehouse Members are
               imported (board or isSysadmin).
             </Text>
             <Button color="yellow" disabled={saving} loading={saving} onClick={openConfirmOpenRenewals}>
-              Open renewals for all active members
+              Open renewals for all active Treehouse Members
             </Button>
           </Card>
         </>
@@ -379,11 +375,11 @@ export default function MembershipSettingsPage() {
       <Modal
         opened={confirmOpenRenewalsOpened}
         onClose={closeConfirmOpenRenewals}
-        title={<Text span fw={700} fz="lg">Open Renewals For All Active Members</Text>}
+        title={<Text span fw={700} fz="lg">Open Renewals For All Active Treehouse Members</Text>}
         centered
       >
         <Text mb="lg">
-          Open a renewal cycle for ALL active members now? This is a one-time go-live action.
+          Open a renewal cycle for ALL active Treehouse Members now? This is a one-time go-live action.
         </Text>
         <Group justify="flex-end">
           <Button variant="default" onClick={closeConfirmOpenRenewals}>Cancel</Button>

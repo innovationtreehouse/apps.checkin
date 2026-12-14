@@ -126,8 +126,6 @@ export const GET = handler<{ id: string }>('GET /api/events/[id]', async ({ auth
 });
 
 export const PATCH = withAuth({}, async (req: Request, auth, { params }: { params: Promise<{ id: string }> }) => {
-    if (auth.type !== 'session') return apiError("Unauthorized", 401);
-
     const resolvedParams = await params;
     const eventId = parseInt(resolvedParams.id, 10);
     if (isNaN(eventId)) return apiError("Invalid event ID", 400);

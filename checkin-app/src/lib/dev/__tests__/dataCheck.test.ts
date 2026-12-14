@@ -131,6 +131,87 @@ describe("runDevDataCheck", () => {
     });
 });
 
+describe("runDevDataCheck linked-record traversal", () => {
+    const original = process.env.CHECKIN_ENV;
+    afterEach(() => {
+        process.env.CHECKIN_ENV = original;
+    });
+
+    // Rows per table: each column holds the id it points at, null for none.
+    const TABLES: Record<string, Record<string, number | null>[]> = {
+        '"RSVP"': [
+            { personId: 4, eventId: 100 },
+            { personId: 4, eventId: 101 },
+            { personId: 1, eventId: 102 },
+        ],
+        '"Visit"': [
+            { personId: 4, associatedEventId: 100 },
+            { personId: 4, associatedEventId: null },
+        ],
+        '"EmergencyContact"': [{ householdId: 12 }],
+        '"HouseholdMember"': [{ householdId: 12, personId: 4 }],
+        '"Note"': [{ personId: 1 }],
+    };
+    const FOREIGN_KEYS = [
+        { tbl: '"RSVP"', col: "personId", ref: '"Person"' },
+        { tbl: '"RSVP"', col: "eventId", ref: '"Event"' },
+        { tbl: '"Visit"', col: "personId", ref: '"Person"' },
+        { tbl: '"Visit"', col: "associatedEventId", ref: '"Event"' },
+        { tbl: '"EmergencyContact"', col: "householdId", ref: '"Household"' },
+        { tbl: '"HouseholdMember"', col: "householdId", ref: '"Household"' },
+        { tbl: '"HouseholdMember"', col: "personId", ref: '"Person"' },
+        { tbl: '"Note"', col: "personId", ref: '"Person"' },
+    ];
+
+    function graphDb() {
+        const tx = {
+            $executeRawUnsafe: jest.fn(async () => 0),
+            $queryRawUnsafe: jest.fn(async (sql: string, ids?: number[]) => {
+                if (sql.includes("current_database()")) return [{ name: "checkin_dev" }];
+                if (sql.includes("pg_constraint")) return FOREIGN_KEYS;
+                if (sql.includes('FROM "Person"')) {
+                    return [
+                        { id: 1, email: SEEDED, householdId: 10 },
+                        { id: 4, email: OTHER, householdId: 12 },
+                    ];
+                }
+                if (sql.includes('FROM "Household"')) return [{ id: 10 }, { id: 12 }];
+                const table = /FROM ("\w+")/.exec(sql)![1];
+                const where = /"(\w+)" = ANY/.exec(sql)![1];
+                const rows = TABLES[table].filter((r) => ids!.includes(r[where] as number));
+                if (sql.includes("count(*)")) return [{ n: rows.length }];
+                const column = /DISTINCT "(\w+)"/.exec(sql)![1];
+                const notNull = new RegExp(`"${column}" IS NOT NULL`).test(sql);
+                const reached = rows.map((r) => r[column]).filter((v) => !notNull || v !== null);
+                return [...new Set(reached)].map((id) => ({ id: String(id) }));
+            }),
+        };
+        const db: DataCheckDb = { $transaction: jest.fn(async (fn) => fn(tx)) };
+        return db;
+    }
+
+    it("counts the rows on every foreign key to a flagged person or household", async () => {
+        process.env.CHECKIN_ENV = "dev";
+        const report = await runDevDataCheck(graphDb(), REMOTE_URL);
+
+        expect(report.linkedRows).toEqual([
+            { table: "RSVP", column: "personId", rows: 2 },
+            { table: "Visit", column: "personId", rows: 2 },
+            { table: "EmergencyContact", column: "householdId", rows: 1 },
+            { table: "HouseholdMember", column: "householdId", rows: 1 },
+            { table: "HouseholdMember", column: "personId", rows: 1 },
+        ]);
+    });
+
+    it("counts each record reached through the linking rows once, skipping nulls and the person and household tables", async () => {
+        process.env.CHECKIN_ENV = "dev";
+        const report = await runDevDataCheck(graphDb(), REMOTE_URL);
+
+        // Event 100 is reached through both RSVP and Visit; 102 belongs to the seeded person.
+        expect(report.linkedRecords).toEqual({ Event: 2 });
+    });
+});
+
 describe("isAllowedDatabase", () => {
     it.each([
         ["postgresql://u:p@localhost:5432/x", true],

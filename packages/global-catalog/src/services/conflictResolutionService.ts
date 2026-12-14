@@ -11,9 +11,10 @@ import { formatGtinDisplay } from "../lib/gtin";
 import { reviewTransitionError } from "./categoryService";
 import { assertConflictResolutionTransition } from "../workflows/conflict-resolution.machine";
 import { recordTransition } from "./orgEventService";
-import { assertNoReferenceConflict } from "./referenceMatchingService";
+import { assertNoReferenceConflict, isItemArchived } from "./referenceMatchingService";
 
 export interface ReportConflictParams {
+  orgId: string;
   itemReferenceId: number;
   existingGtin13: string;
   proposedGtin13: string;
@@ -34,6 +35,7 @@ export async function reportConflict(params: ReportConflictParams): Promise<{ id
   }
 
   const row = await itemRefRepo.createReferenceConflict({
+    orgId: params.orgId,
     itemReferenceId: params.itemReferenceId,
     existingGtin13: params.existingGtin13,
     proposedGtin13: params.proposedGtin13,
@@ -88,6 +90,9 @@ export async function resolveConflict(
     }
 
     if (nextState === "use_proposed" && ref.gtin13 !== conflict.proposedGtin13) {
+      if (await isItemArchived(tx, conflict.proposedGtin13)) {
+        throw new ServiceError(409, "The proposed item is archived, so the part can't move to it");
+      }
       if (!ref.archivedAt) {
         await assertNoReferenceConflict(
           tx,
@@ -102,6 +107,6 @@ export async function resolveConflict(
       });
     }
 
-    await recordTransition(tx, "reference_conflict", conflictId, currentState, nextState, userId, auditNote(conflict.existingGtin13, ref.gtin13, conflict.proposedGtin13));
+    await recordTransition(tx, "reference_conflict", conflictId, conflict.orgId, currentState, nextState, userId, auditNote(conflict.existingGtin13, ref.gtin13, conflict.proposedGtin13));
   });
 }

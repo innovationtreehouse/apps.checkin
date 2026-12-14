@@ -4,12 +4,13 @@
  * Pagination meta (total/pages) is not carried in the model bag; the list UI
  * reads the total from `count` below.
  */
-import { httpError, mapServiceErrors, parseBody, query } from "@checkin/component-kit";
+import { httpError, mapServiceErrors, pageParams, parseBody, query } from "@checkin/component-kit";
 import { z } from "zod";
 import type { Prisma } from "../generated/prisma/client";
 import { createCatalogRepository, itemSearch } from "../repositories/catalog";
 import { usageBehaviorEnum } from "../db/schema";
-import { createItem } from "../services/itemService";
+import { ITEM_NAME_TAKEN, createItem } from "../services/itemService";
+import { conflictOnUniqueRace } from "../db";
 import { getDb, getPrincipal } from "../runtime";
 import type { CatalogRouteHandler } from "../contract";
 
@@ -40,8 +41,7 @@ function itemWhere(sp: URLSearchParams): Prisma.ItemWhereInput {
 
 export const list: CatalogRouteHandler = async ({ req }) => {
   const sp = query(req);
-  const page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
-  const limit = Math.min(200, Math.max(1, Number.parseInt(sp.get("limit") ?? "50", 10) || 50));
+  const { page, limit } = pageParams(sp);
   const sortByParam = sp.get("sortBy");
   const sortBy = sortByParam === "id" || sortByParam === "category" ? sortByParam : "name";
   const sortDir: Prisma.SortOrder = sp.get("sortDir") === "desc" ? "desc" : "asc";
@@ -87,19 +87,21 @@ export const update: CatalogRouteHandler = async ({ req, params }) => {
   const r = repo();
   if (!(await r.findItemByGtin13(gtin13))) throw httpError(404, "Item not found");
   const { name, usageBehavior } = await parseBody(req, updateSchema);
-  if (await r.findItemByNameExcluding(name.trim(), gtin13)) {
-    throw httpError(409, "An item with that name already exists");
-  }
   const principal = await getPrincipal();
-  await r.updateItem(gtin13, {
-    name: name.trim(),
-    ...(usageBehavior ? { usageBehavior } : {}),
-    updatedAt: new Date(),
-    updatedByUserId: principal.id,
-    updatedByUsername: principal.name,
-  });
+  await conflictOnUniqueRace(async () => {
+    if (await r.findItemByNameExcluding(name, gtin13)) throw httpError(409, ITEM_NAME_TAKEN);
+    await r.updateItem(gtin13, {
+      name,
+      ...(usageBehavior ? { usageBehavior } : {}),
+      updatedAt: new Date(),
+      updatedByUserId: principal.id,
+      updatedByUsername: principal.name,
+    });
+  }, ITEM_NAME_TAKEN);
   return { Item: await r.findItemByGtin13WithIncludes(gtin13) };
 };
+
+const UNARCHIVE_NAME_TAKEN = "Cannot unarchive: an active item already has this name. Rename this item first.";
 
 async function setArchived(gtin13: string, archivedAt: Date | null, wantArchived: boolean) {
   const r = repo();
@@ -108,12 +110,18 @@ async function setArchived(gtin13: string, archivedAt: Date | null, wantArchived
   if (wantArchived && existing.archivedAt) throw httpError(409, "Item is already archived");
   if (!wantArchived && !existing.archivedAt) throw httpError(409, "Item is not archived");
   const principal = await getPrincipal();
-  await r.updateItem(gtin13, {
-    archivedAt,
-    updatedAt: new Date(),
-    updatedByUserId: principal.id,
-    updatedByUsername: principal.name,
-  });
+  await conflictOnUniqueRace(async () => {
+    // An archived item may share a name; it must be renamed before it can rejoin the active catalog.
+    if (!wantArchived && (await r.findItemByNameExcluding(existing.name, gtin13))) {
+      throw httpError(409, UNARCHIVE_NAME_TAKEN);
+    }
+    await r.updateItem(gtin13, {
+      archivedAt,
+      updatedAt: new Date(),
+      updatedByUserId: principal.id,
+      updatedByUsername: principal.name,
+    });
+  }, UNARCHIVE_NAME_TAKEN);
   return { Item: await r.findItemByGtin13WithIncludes(gtin13) };
 }
 

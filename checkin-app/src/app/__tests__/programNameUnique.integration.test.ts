@@ -12,12 +12,13 @@ import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { createClaimantProduct, createShopifySingleVariantProgram } from '@/lib/shopify/products';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/shopify/products', () => ({
     programProductHandle: jest.requireActual('@/lib/shopify/products').programProductHandle,
     createShopifySingleVariantProgram: jest.fn(),
@@ -40,7 +41,7 @@ describe('program name is unique per membership year', () => {
     const create = (name: string, startAt = '2026-10-01', endAt = '2026-12-15') => POST(new Request('http://localhost/api/programs', {
         method: 'POST',
         headers: { cookie: 'session=test' },
-        body: JSON.stringify({ name, leadMentorId: leadId, startAt, endAt, maxParticipants: 10, nonMemberPrice: '50' }),
+        body: JSON.stringify({ name, leadMentorId: leadId, startAt, endAt, maxParticipants: 10, nonOrgMemberPrice: '50' }),
     }) as unknown as NextRequest);
 
     const rename = (id: number, name: string) => PATCH(
@@ -50,10 +51,10 @@ describe('program name is unique per membership year', () => {
 
     beforeAll(async () => {
         restoreBoundary = await setMembershipYearBoundary();
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isDeclaredAdult: true, household: { create: { name: TAG } } },
         });
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, household: { create: { name: TAG } } },
         });
         boardId = board.id;

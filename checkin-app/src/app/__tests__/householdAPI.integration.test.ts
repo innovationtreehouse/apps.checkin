@@ -9,6 +9,7 @@
 import { GET, PATCH } from '@/app/api/household/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -54,14 +55,14 @@ describe('Household API Integration Tests', () => {
         });
         householdId = household.id;
 
-        const leadUser = await prisma.person.create({
+        const leadUser = await fixtureClient.person.create({
             data: { email: 'lead-user-household-api-test@example.com', name: 'Lead User', householdId: household.id }
         });
         testUserId = leadUser.id;
 
         await prisma.person.update({ where: { id: leadUser.id }, data: { isHouseholdLead: true } });
 
-        const memberUser = await prisma.person.create({
+        const memberUser = await fixtureClient.person.create({
             data: { email: 'member-user-household-api-test@example.com', name: 'Member User', householdId: household.id }
         });
         testMemberId = memberUser.id;
@@ -71,7 +72,7 @@ describe('Household API Integration Tests', () => {
         });
         otherHouseholdId = otherHousehold.id;
 
-        const otherUser = await prisma.person.create({
+        const otherUser = await fixtureClient.person.create({
             data: { email: 'other-household-api-test@example.com', name: 'Other User', householdId: otherHousehold.id }
         });
         testOtherHouseUserId = otherUser.id;
@@ -167,7 +168,7 @@ describe('Household API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest);
             expect(res.status).toBe(403);
             const data = await res.json();
-            expect(data.error).toBe('Only household leads can add members');
+            expect(data.error).toBe('Only household leads can add household members');
         });
 
         it('must NOT reparent an existing account in another household — generic error, untouched', async () => {

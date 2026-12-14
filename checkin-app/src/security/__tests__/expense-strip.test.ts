@@ -42,10 +42,11 @@ const strip = (model: string, row: object, tokens: readonly Token[]) =>
     stripValue(model, row, tokens, ctx) as Record<string, unknown>;
 
 describe('expense tiering', () => {
-    it('has no secret and no public field anywhere', () => {
+    it('has no secret and no public field anywhere, and only the fault text is finance', () => {
         for (const [model, fields] of Object.entries(expenseMaps)) {
             for (const [field, tier] of Object.entries(fields)) {
-                expect(`${model}.${field}:${tier}`).toMatch(/:(internal|personal|pii)$/);
+                const pattern = `${model}.${field}` === 'Expense.qbFaultText' ? /:finance$/ : /:(internal|personal|pii)$/;
+                expect(`${model}.${field}:${tier}`).toMatch(pattern);
             }
         }
     });
@@ -55,7 +56,6 @@ describe('expense tiering', () => {
             .flatMap(([model, fields]) => Object.entries(fields).filter(([, t]) => t === 'pii').map(([f]) => `${model}.${f}`))
             .sort();
         expect(pii).toEqual([
-            'DonatedCapitalLineView.reviewedByUserId',
             'Expense.boardAuthorizedByUserId',
             'Expense.boardAuthorizedByUsername',
             'Expense.reimburseePersonId',
@@ -65,7 +65,7 @@ describe('expense tiering', () => {
             'ExpenseAuditLog.username',
             'ExpenseFlag.checkedOffByUserId',
             'ExpenseFlag.checkedOffByUsername',
-            'ExpenseLineItem.capitalOwnerId',
+            'ExpenseLineItem.capitalBudgetOwnerId',
             'ExpenseLineSignoff.signerUserId',
             'ExpenseLineSignoff.signerUsername',
             'ExpenseOrgAuditLog.actorUserId',
@@ -146,6 +146,24 @@ describe('expense stripper', () => {
         });
     });
 
+    describe("why the expense's outcome email is stuck, on its detail read", () => {
+        const view = (role: string) =>
+            getRoute('GET /api/expense/expenses/[id]')?.orderedView.find(([r]) => r === role)?.[1] ?? [];
+        const notice = { failureReason: 'Not handed to the email outbox: connection refused' };
+
+        it('is returned by the detail route', () => {
+            expect(getRoute('GET /api/expense/expenses/[id]')?.returns).toContain('ExpenseOutcomeNoticeView');
+        });
+
+        it.each(['isFinance', 'isBoardMember'])('reaches the %s view', (role) => {
+            expect(strip('ExpenseOutcomeNoticeView', notice, view(role))).toEqual(notice);
+        });
+
+        it('is stripped from a bucket approver', () => {
+            expect(strip('ExpenseOutcomeNoticeView', notice, view('authenticated'))).toEqual({});
+        });
+    });
+
     it('an internal-only view strips who signed, through the line relation too', () => {
         const signoff = { id: 1, expenseId: 'e-1', lineItemId: 3, seat: 'TREASURER', signerUserId: 9, signerUsername: 'jordan' };
         expect(strip('ExpenseLineSignoff', signoff, INTERNAL_ONLY)).toEqual({ id: 1, expenseId: 'e-1', lineItemId: 3, seat: 'TREASURER' });
@@ -160,8 +178,8 @@ describe('expense stripper', () => {
     });
 
     it('an internal-only view strips the approver and notes on an approval', () => {
-        const approval = { id: 2, lineItemId: 3, ownerId: 5, status: 'approved', decidedByUserId: 9, notes: 'ok by me' };
-        expect(strip('LineItemOwnerApproval', approval, INTERNAL_ONLY)).toEqual({ id: 2, lineItemId: 3, ownerId: 5, status: 'approved' });
+        const approval = { id: 2, lineItemId: 3, budgetOwnerId: 5, status: 'approved', decidedByUserId: 9, notes: 'ok by me' };
+        expect(strip('LineItemOwnerApproval', approval, INTERNAL_ONLY)).toEqual({ id: 2, lineItemId: 3, budgetOwnerId: 5, status: 'approved' });
     });
 
     it('an internal-only view strips the stored intake payload', () => {
@@ -192,17 +210,6 @@ describe('expense stripper', () => {
         const reimbursee = { personId: 8, name: 'Pat Doe' };
         expect(strip('ExpenseReimburseeView', reimbursee, INTERNAL_ONLY)).toEqual({});
         expect(strip('ExpenseReimburseeView', reimbursee, FINANCE_VIEW)).toEqual(reimbursee);
-    });
-
-    it('a donated capital line reaches FINANCE whole, hides its reviewer from internal-only views and drops any donor field', () => {
-        const line = {
-            id: 1, orgId: 'treehouse', giftSource: 'IN_KIND', giftId: 3, giftLineId: 4, description: 'Table saw',
-            quantity: 1, costCents: 250000, acquisitionDate: '2026-10-01', budgetOwnerId: 5, isCapital: true,
-            depreciationYears: 7, reviewedByUserId: 9, reviewedAt: '2026-10-18',
-        };
-        expect(strip('DonatedCapitalLineView', { ...line, donorName: 'Pat Doe', donorEmail: 'pat@example.com' }, FINANCE_VIEW)).toEqual(line);
-        expect(strip('DonatedCapitalLineView', line, INTERNAL_ONLY)).not.toHaveProperty('reviewedByUserId');
-        expect(strip('DonatedCapitalLineView', line, ['public'])).toEqual({});
     });
 
     it("an internal-only view keeps a line's status and the caller's own acts, and drops any signer", () => {

@@ -18,7 +18,6 @@ export const classifications = {
   // GET /api/counts: one count per queue view.
   ExpenseCounts: {
     assign_ownership: "internal",
-    resolve_ownership: "internal",
     owner_approval: "internal",
     owner_exception: "internal",
     capital_review: "internal",
@@ -88,24 +87,6 @@ export const classifications = {
     personId: "pii",
     name: "pii",
   },
-  // A donated gift line in capital review: the gift's value and finance's
-  // decision. The reviewer's id is `pii`; there is no donor field.
-  DonatedCapitalLineView: {
-    id: "internal",
-    orgId: "internal",
-    giftSource: "internal",
-    giftId: "internal",
-    giftLineId: "internal",
-    description: "internal",
-    quantity: "internal",
-    costCents: "internal",
-    acquisitionDate: "internal",
-    budgetOwnerId: "internal",
-    isCapital: "internal",
-    depreciationYears: "internal",
-    reviewedByUserId: "pii",
-    reviewedAt: "internal",
-  },
   // GET /api/expense/finance-queue?tab=…: one record waiting on finance or the Board.
   // The row's reasons hold codes, fixed text and links. A failed intake's row also
   // carries the stored error text, `personal` like the ReceivedExpensePayload
@@ -140,6 +121,12 @@ export const classifications = {
     count: "internal",
     detail: "personal",
   },
+  // GET /api/expense/expenses/[id]: why the expense's outcome email was not handed to the
+  // email outbox. Raw error text, so `personal`: finance and the Board see it, a bucket
+  // approver (`everyones:internal` only) does not.
+  ExpenseOutcomeNoticeView: {
+    failureReason: "personal",
+  },
   // Expense list, queue and detail: the server's label for what an expense with an open hold waits on.
   ExpenseWaitingOn: {
     expenseId: "internal",
@@ -159,7 +146,6 @@ export const relations = {
 // Finance marks: the fields whose presence in a response makes it a logged finance view.
 export const marks = {
   ExpenseQbCandidateView: ["totalCents"],
-  DonatedCapitalLineView: ["costCents"],
   FinanceQueueRow: ["vendorName", "amountCents"],
   ExpenseQueueReason: ["amountCents"],
 } as const;

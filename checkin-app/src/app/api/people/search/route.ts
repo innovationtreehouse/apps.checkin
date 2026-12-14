@@ -1,31 +1,28 @@
-import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
-import { withAuth } from "@/lib/auth";
 import { ACTIVE_ORG_MEMBER_PERSON_WHERE, personRecordIsActiveOrgMember } from "@/lib/orgMembership";
-import { apiError } from "@/lib/api-response";
 import { rolesToFlags } from "@/lib/roles";
 import { searchId } from "@/lib/searchId";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { leaderAgeCutoff } from "@/lib/programAge";
 import { leaderIneligibilities } from "@/lib/programs/leaderEligibility";
 import { liveMembershipYear, membershipYearCycle, membershipYearCycleForLabel } from "@/lib/membership/renewal";
+import { handler, ApiResponseError } from "@/security/handler";
 
 export const dynamic = 'force-dynamic';
 
-export const GET = withAuth(
-    { roles: ['isSysadmin', 'isBoardMember', 'isOperations'] },
-    async (req, auth) => {
+export const GET = handler(
+    'GET /api/people/search',
+    async ({ req, role }) => {
         try {
             const url = new URL(req.url);
+            const today = await orgToday();
 
             // Roster mode: every ACTIVE member org-wide, ignoring `q`.
             // Badge display names have to disambiguate against the whole membership, not
-            // against whichever rows the search box happened to return. A mode on this
-            // route, not a route of its own: `GET /api/people/search` is on the
-            // legacy-authz baseline, so it needs no method key or registry entry, and the
-            // shape here is a strict subset of what the search below already returns.
+            // against whichever rows the search box happened to return. Its rows are
+            // PeopleSearchPerson rows, a strict subset of what the search below returns.
             // ponytail: unbounded — ACTIVE members only (hundreds). Paginate if that changes.
             // Roster years: the distinct membership years that have at least one
             // settled process. Drives the badge page's year picklist.
@@ -35,9 +32,9 @@ export const GET = withAuth(
                     select: { orgMembershipYearBoundary: true },
                 });
                 if (!settings?.orgMembershipYearBoundary) {
-                    return NextResponse.json({ years: [], current: null });
+                    return { PeopleRosterYears: { years: [], current: null } };
                 }
-                const current = membershipYearCycle(settings.orgMembershipYearBoundary, new Date());
+                const current = membershipYearCycle(settings.orgMembershipYearBoundary, today);
                 // Look back 5 years from the current cycle.
                 const currentEndYear = parseInt(current.label.split('-')[1], 10);
                 const years: string[] = [];
@@ -51,7 +48,7 @@ export const GET = withAuth(
                 // Always include the current label even with 0 settled, so
                 // the picklist has a sensible default for fresh orgs.
                 if (!years.includes(current.label)) years.unshift(current.label);
-                return NextResponse.json({ years, current: current.label });
+                return { PeopleRosterYears: { years, current: current.label } };
             }
 
             if (url.searchParams.get('roster') === 'active') {
@@ -66,7 +63,7 @@ export const GET = withAuth(
                 const cycle = settings?.orgMembershipYearBoundary
                     ? (requestedYear
                         ? membershipYearCycleForLabel(settings.orgMembershipYearBoundary, requestedYear)
-                        : membershipYearCycle(settings.orgMembershipYearBoundary, new Date()))
+                        : membershipYearCycle(settings.orgMembershipYearBoundary, today))
                     : null;
                 // A household earns `year` by buying that year, not by being ACTIVE —
                 // nothing revokes a membership at the boundary, so ACTIVE outlives the
@@ -106,14 +103,14 @@ export const GET = withAuth(
                 // households renewed. It derives from OrgMembershipProcess.status
                 // (@sensitivity:internal) and appliesToYear but exposes only the printed
                 // year string — no process row, no dates, no payment detail.
-                return NextResponse.json({
+                return { PeopleSearchPage: {
                     people: members.map(m => ({
                         id: m.id,
                         name: m.name ?? '',
                         nickname: m.nickname,
                         year: cycle && m.household?.orgMembership?.processes.length ? cycle.label : null,
                     })),
-                });
+                } };
             }
 
             const q = url.searchParams.get('q') || '';
@@ -122,7 +119,7 @@ export const GET = withAuth(
 
             // The only callers are the lead-mentor pickers, so "adults" means
             // leader-eligible: 23+ by DOB, or isDeclaredAdult (marked 25+).
-            const ageCutoff = leaderAgeCutoff(await orgToday());
+            const ageCutoff = leaderAgeCutoff(today);
 
             // The Participants directory prints the id column, so a bare number is
             // also an id lookup — OR'd with the text match, since "42" can equally
@@ -168,11 +165,6 @@ export const GET = withAuth(
                         select: {
                             id: true,
                             name: true,
-                            // Explicit select, not `true` — a plain include returns full
-                            // Person rows one level down (lastBackgroundCheck, googleId,
-                            // emailVerified, emailUndeliverableAt, ...), leaking every
-                            // household member's sensitive fields regardless of the
-                            // opsOnly strip below, which only touches the top-level person.
                             // id/name/email/isHouseholdLead is exactly what every consumer of
                             // this endpoint's household.householdMembers reads: the
                             // Assign-household picker and its household-member list, and the
@@ -189,32 +181,19 @@ export const GET = withAuth(
                 }
             });
 
-            // Operations holds the Participants directory (contacts) view only:
-            // names, contact info (email/phone), and role pills (isBoardMember etc.
-            // are @sensitivity:public org structure, not PII — not stripped). It is
-            // denied background-check compliance dates (lastBackgroundCheck),
-            // date of birth, and every non-contact field on a household's OTHER
-            // members (see the explicit householdMembers select above). Household
-            // orgMembership.status (and isMember, derived from it) IS shown to ops:
-            // it is @sensitivity:public standing, not finance detail. The household
-            // select leaves out its home address (line1/line2/city/state/postalCode),
-            // so it reaches nobody through this route — no consumer reads it off it.
-            // Board/sysadmin keep the full shape.
+            // Operations holds the Participants directory (contacts) view: the registry
+            // entry grants it names, contact details, role pills and household standing,
+            // and strips date of birth, the age declaration and the background-check date.
             // See membership-ops/layout.tsx's Participants-only nav gate for ops.
-            const opsOnly = auth.type === 'session' && auth.user.isOperations
-                && !auth.user.isSysadmin && !auth.user.isBoardMember;
-
             const formatted = people.map(p => ({
                 id: p.id,
                 name: p.name,
                 nickname: p.nickname,
                 email: p.email,
                 phone: p.phone,
-                // `undefined` drops the key on JSON serialization — a stripped
-                // response, not a null/zeroed one.
-                dateOfBirth: opsOnly ? undefined : p.dateOfBirth,
-                isDeclaredAdult: opsOnly ? undefined : p.isDeclaredAdult,
-                lastBackgroundCheck: opsOnly ? undefined : p.lastBackgroundCheck,
+                dateOfBirth: p.dateOfBirth,
+                isDeclaredAdult: p.isDeclaredAdult,
+                lastBackgroundCheck: p.lastBackgroundCheck,
                 isMember: personRecordIsActiveOrgMember(p),
                 ...rolesToFlags(p.roles),
                 household: p.household ? {
@@ -227,20 +206,20 @@ export const GET = withAuth(
             }));
 
             // The leader pickers show why someone can't be named, through the server's own rule.
-            // Ops is denied check standing, so it never sees the reason.
-            if (adultsOnly && !opsOnly) {
+            // The Operations view strips the reason, so it is not computed for ops.
+            if (adultsOnly && role !== 'isOperations') {
                 // Measured for the program's membership year when the picker names one, else the live year.
                 const statedYear = Number(url.searchParams.get('year'));
                 const year = Number.isInteger(statedYear) && statedYear > 0
                     ? statedYear
-                    : liveMembershipYear((await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } }))?.orgMembershipYearBoundary, new Date());
-                const reasons = await leaderIneligibilities(prisma, formatted.map((p) => ({ id: p.id, isMember: p.isMember, lastBackgroundCheck: p.lastBackgroundCheck ?? null })), year);
-                return NextResponse.json({ people: formatted.map((p) => ({ ...p, leaderIneligibility: reasons.get(p.id) ?? null })) });
+                    : liveMembershipYear((await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } }))?.orgMembershipYearBoundary, today);
+                const reasons = await leaderIneligibilities(prisma, formatted.map((p) => ({ id: p.id, isMember: p.isMember, lastBackgroundCheck: p.lastBackgroundCheck })), year);
+                return { PeopleSearchPage: { people: formatted.map((p) => ({ ...p, leaderIneligibility: reasons.get(p.id) ?? null })) } };
             }
-            return NextResponse.json({ people: formatted });
+            return { PeopleSearchPage: { people: formatted } };
         } catch (error) {
             logger.error("Failed to fetch people:", error);
-            return apiError("Failed to fetch people", 500);
+            throw new ApiResponseError(500, "Failed to fetch people");
         }
     }
 );

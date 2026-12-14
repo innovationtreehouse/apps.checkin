@@ -6,11 +6,12 @@ import { reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { isOrgAccount } from "@/lib/orgAccount";
+import { TREEHOUSE_SIGN_IN_REFUSAL, TreehouseHouseholdError, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { HOUSEHOLD_PEER_SELECT, HOUSEHOLD_PEER_WITH_EMAIL_LOCK_SELECT } from "@/lib/household/participantProjection";
-import { householdLeadship, setsHouseholdAges } from "@/lib/household/leads";
+import { householdLeadship } from "@/lib/household/leads";
 import { isEmailLocked } from "@/lib/person/emailLock";
 import { EMAIL_IN_USE_REFUSAL } from "@/lib/household/emailInUse";
-import { AGE_LEAD_ONLY_REFUSAL, normalizeAdultDob } from "@/lib/person/adultDob";
+import { normalizeAdultDob } from "@/lib/person/adultDob";
 import { mintPersonId } from "@/lib/person/mintId";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { getEmailSenderIdentity } from "@/lib/emailIdentity";
@@ -48,22 +49,25 @@ export const GET = handler('GET /api/household', async ({ auth }) => {
 
     if (!user) throw notFound("User not found");
 
-    const now = new Date();
-    const today = await orgToday(now);
+    const today = await orgToday();
     const settings = user.household
         ? await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true, bgRecheckMonths: true } })
         : null;
     const bgTracked = !!settings?.orgMembershipYearBoundary && isRecheckPolicySet(settings.bgRecheckMonths);
     const membership = user.household?.orgMembership;
     // A note for a year that has passed means nothing, so the page never sees it.
-    if (membership?.notRenewingYear != null && !noteStands(membership.notRenewingYear, settings?.orgMembershipYearBoundary, now)) {
+    if (membership?.notRenewingYear != null && !noteStands(membership.notRenewingYear, settings?.orgMembershipYearBoundary, today)) {
         membership.notRenewingYear = null;
     }
 
+    const callerId = auth.user.id;
+    const callerIsLead = user.household?.householdMembers.some((m) => m.id === callerId && m.isHouseholdLead) ?? false;
     const household = user.household && {
         ...user.household,
         // Only the lock's boolean leaves; its inputs are internal-tier.
         householdMembers: user.household.householdMembers.map((m) => {
+            // A member who is not a lead sees only the others' names, never their details.
+            if (!callerIsLead && m.id !== callerId) return peerNameOnly(m);
             const {
                 _count, budgetOwnersOwned, budgetOwnerTreasurerships, instancesLed,
                 household: _household, lastBackgroundCheck, canAccessStaging, ...peer
@@ -72,7 +76,7 @@ export const GET = handler('GET /api/household', async ({ auth }) => {
             // Every adult carries bgStatus while the policy is set, so its presence says nothing about a check
             // on file. Only the computed status leaves, never the date; the stripper keeps it for the person and their lead.
             if (!settings || !bgTracked || !isAdult) return { ...peer, emailLocked: isEmailLocked(m) };
-            const status = bgStatus(lastBackgroundCheck, settings, now, today);
+            const status = bgStatus(lastBackgroundCheck, settings, today);
             return { ...peer, emailLocked: isEmailLocked(m), bgStatus: { personId: m.id, ...(status && { status }) } };
         }),
     };
@@ -87,15 +91,17 @@ export const GET = handler('GET /api/household', async ({ auth }) => {
     return { HouseholdPage: { household, boardReplyTo: replyTo?.[0] ?? null, validUntil } };
 });
 
+function peerNameOnly(m: { id: number; householdId: number | null; name: string | null; nickname: string | null; isHouseholdLead: boolean }) {
+    return { id: m.id, householdId: m.householdId, name: m.name, nickname: m.nickname, isHouseholdLead: m.isHouseholdLead };
+}
+
 export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
     if (auth.type !== 'session') throw unauthorized();
     const userId = auth.user.id;
 
-    // Internal staff (@innovationtreehouse.org) accounts are not real member families,
-    // so they may not build out a household with extra members via self-service. The
-    // admin participant-add flow (isSysadmin/isBoardMember) is separate and stays open.
+    // A Treehouse account is not a member family, so its household holds only that account.
     if (isOrgAccount(auth.user)) {
-        throw forbidden("Staff accounts cannot add household members. Use the membership-ops participant tools instead.");
+        throw forbidden("Staff accounts cannot add household members.");
     }
 
     const body = (await req.json().catch(() => null)) ?? {};
@@ -105,9 +111,11 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
 
     if (!hh) throw badRequest("You must create a household first");
 
-    if (!hh.canManage) throw forbidden("Only household leads can add members");
+    if (!hh.isLead) throw forbidden("Only household leads can add household members");
 
     if (memberEmail && !isValidEmail(memberEmail)) throw badRequest("Invalid email format");
+
+    if (joinsWithTreehouseSignIn(memberEmail)) throw new ApiResponseError(409, TREEHOUSE_SIGN_IN_REFUSAL);
 
     if (memberEmail && await isDesignatedEmail(prisma, memberEmail)) {
         throw badRequest(await designatedEmailRefusalForBoard());
@@ -124,13 +132,12 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
     }
 
     const householdId = hh.householdId;
-    // Every new member carries an age, so adding one is an age write.
-    if (!(await setsHouseholdAges(prisma, userId, householdId))) throw forbidden(AGE_LEAD_ONLY_REFUSAL);
     const today = await orgToday();
 
     try {
         const { member, warning } = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholds(tx, [householdId]);
+            if (await isTreehouseHousehold(tx, householdId)) throw new TreehouseHouseholdError();
             if (memberEmail) await removeAliasesForSignInEmail(tx, memberEmail, personActor(userId), "household_add_member");
             // Always create a fresh member — never reparent an existing account by
             // email. Real account linking happens at Google sign-in via
@@ -174,7 +181,7 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
         // error framed around login-time linking — do NOT attach the existing
         // account, and do NOT confirm it exists.
         if (isPrismaError(error, 'P2002')) throw badRequest(EMAIL_IN_USE_REFUSAL);
-        if (error instanceof ArchivedHouseholdError) throw new ApiResponseError(error.status, error.message);
+        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseHouseholdError) throw new ApiResponseError(error.status, error.message);
         throw error;
     }
 });

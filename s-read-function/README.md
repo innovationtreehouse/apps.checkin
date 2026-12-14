@@ -43,6 +43,11 @@ EventBridge (cron)  ─▶  handler  ─┬─ incremental sync (orders + payout
   balance-transaction pull filters on `processed_at` — documented (2026-04) as the same
   instant as the node's `transactionDate`, which is the field the watermark advances on, so
   the filter axis matches the watermark axis (no skips, no full re-pull).
+- Every forward pull stops the watermark at least `WATERMARK_SAFETY_LAG_MS` (5 minutes,
+  `packages/s-ingest-core/src/sync/cursor.ts`) before the moment the read started; for the
+  orders backfill, before the bulk export's `createdAt`. Shopify pages without a snapshot, so
+  a node changed mid-read can sort behind the cursor and be skipped; the next read overlaps
+  and picks it up. A re-read of an unchanged node appends nothing.
 - Payouts are pulled by `issued_at` and balance transactions by `processed_at`, and a later
   payout status change or payout assignment moves neither. So after the forward pull every
   incremental run also re-reads the last 30 days of both (`REREAD_WINDOW_DAYS` in
@@ -72,6 +77,7 @@ Copy `.env.example` to `.env` (git-ignored) and fill it in:
 **Required Admin API scopes:**
 - `read_orders` — orders, line items, money, refunds.
 - `read_customers` — buyer email/name on orders.
+- `read_products` — each order line's `variant`, which ties a line to a membership year or a program. Without it Shopify refuses the whole orders query.
 - `read_shopify_payments_accounts` — access the `shopifyPaymentsAccount` object.
 - `read_shopify_payments_payouts` — the `payouts` + `balanceTransactions` connections.
 
@@ -79,6 +85,11 @@ Copy `.env.example` to `.env` (git-ignored) and fill it in:
 `read_shopify_payments_*` scopes above — you need both.) Add these to the app,
 **release a new version**, and **install/update** it on the store for the scopes to
 take effect.
+
+Each sync run first checks that the app holds every scope above
+(`REQUIRED_SCOPES` in `src/shopify/scopes.ts`, the source of this list) and fails
+naming any that are missing. checkin shows that failure on the system status
+Problems list and in the Shopify Mirror diagnostics.
 
 **Getting the token (new Dev Dashboard apps).** Shopify has removed the legacy
 "Develop apps → reveal Admin API access token" flow for many stores. Apps created in
@@ -141,7 +152,7 @@ All run locally with no AWS dependency (they read `.env`):
 npm run sync:incremental     # delta pull (orders + payouts) since the last watermark
 npm run sync:backfill        # Bulk Operation backfill from CUTOVER_DATE forward
 INJECT_ALLOW=1 npm run inject -- <fixture.json> --reason "<why>" [--test]   # load a hand-authored/fixture node (dev/staging only)
-INJECT_ALLOW=1 npm run inject -- <exports.json> --reason "<why>" --historic   # one-time pre-cutover bulk load (prod allowed)
+INJECT_ALLOW=1 npm run inject -- <exports.json> --reason "<why>" --historic   # pre-cutover bulk load (dev/staging only)
 ```
 
 `inject` validates the node with the same Zod schema the API path uses, appends it
@@ -161,11 +172,15 @@ Single loads (no flag, or `--test`) are a dev and staging tool only. Inject refu
 them against the production store's copy, when `STORE_ID` names the production store
 or when the database's `store` registry holds it, and writes nothing.
 
-The one production exception is `--historic`, the one-time bulk load of exports from
-before the API cutover. It needs `CUTOVER_DATE`, tags rows `HAND_LOADED`, records the
-operator and reason on the `ADMIN` `sync_run` like any inject, and refuses the whole
-file, writing nothing, if any record is undated or dated on or after `CUTOVER_DATE`.
-It cannot be combined with `--test`. These checks live in `@checkin/s-ingest-core`'s
+`--historic` loads exports from before the API cutover. It needs `CUTOVER_DATE`, tags
+rows `HAND_LOADED`, records the operator and reason on the `ADMIN` `sync_run` like any
+inject, and refuses the whole file, writing nothing, if any record is undated or dated on
+or after `CUTOVER_DATE`. It cannot be combined with `--test`.
+
+The one production exception is the `historic-load` command (`SYNC_MODE=historic-load`),
+the one-time bulk load of those exports from S3. It runs the same historic checks inside
+an `ADMIN` `sync_run` scoped `historic-load`, and the production copy accepts hand-made
+content from no other run, so `inject --historic` is refused there whatever its dates. These checks live in `@checkin/s-ingest-core`'s
 inject library, so every caller gets them, not just this CLI. A fixture file looks like:
 
 ```json

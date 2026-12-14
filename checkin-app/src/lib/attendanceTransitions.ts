@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { Prisma } from "@/generated/prisma/client";
 import { type DbClient, type TxClient, withTx } from "@/lib/db-client";
 import { MAX_VISIT_MS } from "@/lib/visitTimes";
 import { LIVE_VISIT } from "@/lib/visit/filters";
@@ -156,7 +157,8 @@ export async function processVisitCheckout(
     // We have at least one event. We need to chunk the visit by deleting the
     // original open visit and recreating the chunks atomically.
     const chunk = async (tx: TxClient) => {
-        // First, delete the original open visit
+        // Lock the events before the visit, the order a session cancel takes, so the two never deadlock.
+        await tx.$queryRaw`SELECT id FROM "Event" WHERE id IN (${Prisma.join(eventsDuringStay.map(e => e.id))}) ORDER BY id FOR KEY SHARE`;
         const { count } = await tx.visit.deleteMany({ where: { id: visitId, departedAt: null, ...LIVE_VISIT } });
         if (count === 0) return [];
         specTrace("VisitDepart", { p: participantId, visitId, via: source, t: departure.getTime(), closeId: facilityCloseId, chunked: true });

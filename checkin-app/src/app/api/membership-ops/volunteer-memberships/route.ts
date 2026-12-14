@@ -106,7 +106,7 @@ export const GET = handler("GET /api/membership-ops/volunteer-memberships", asyn
     const wanted = new Set(designations.map((d) => canonicalizeEmail(d.email)));
     const leads = wanted.size
         ? await prisma.person.findMany({
-              where: { email: { not: null }, isHouseholdLead: true, ...IN_LIVE_HOUSEHOLD },
+              where: { email: { not: null }, ...leadMembersWhere(), ...IN_LIVE_HOUSEHOLD },
               select: {
                   email: true,
                   household: {

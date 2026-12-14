@@ -1,5 +1,5 @@
 /** In-kind gifts: the finance queue and its accept step, gifts recorded without a receipt, and the approvers' view. */
-import { mapServiceErrors, parseId } from "@checkin/component-kit";
+import { mapServiceErrors, pageArgs, parseId, query } from "@checkin/component-kit";
 import { z } from "zod";
 import { InKindQbResolveInputSchema, resolveInKindQb } from "../lib/in-kind-resolve";
 import { inKindService } from "../services/inKindService";
@@ -8,7 +8,7 @@ import { inKindCapitalService } from "../services/inKindCapitalService";
 import { manualInKindService, ManualInKindInputSchema } from "../services/manualInKindService";
 import { getInKindCapital, getOrgId, getPrincipal } from "../runtime";
 import type { DonationRouteHandler, InKindDonor } from "../contract";
-import { auditContext, pageArgs, parseBodyCapped } from "./_shared";
+import { auditContext, parseBodyCapped } from "./_shared";
 
 export const listQueue: DonationRouteHandler = async () => ({
   InKindQueueItemView: await inKindAcceptService.listQueue(await getOrgId(), (await getPrincipal()).id),
@@ -85,7 +85,7 @@ export function listByBucket(seeAll: boolean): DonationRouteHandler {
 /** The host decides from the caller's view whether donor identity is read at all. */
 export function listManual(withDonor: boolean): DonationRouteHandler {
   return async ({ req }) => {
-    return { ManualInKindDonation: await manualInKindService.list(await getOrgId(), withDonor, pageArgs(req)) };
+    return { ManualInKindDonation: await manualInKindService.list(await getOrgId(), withDonor, pageArgs(query(req))) };
   };
 }
 

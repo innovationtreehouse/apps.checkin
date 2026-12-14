@@ -18,6 +18,9 @@ How to apply these words in code is in
 qualified by the relationship's target: **Org** or **Household**. A screen or
 identifier that just says "member" is a bug against this dictionary.
 
+The same goes for a bare **"blocked"**: name what holds it. See
+[Household and application states](#household-and-application-states).
+
 ## The relationships
 
 | Concept | Relationship | UI word | Code identifier | Model / table | Path |
@@ -60,7 +63,7 @@ Rules (the no-bare-member rule above applies throughout):
 | **Treehouse Volunteer** | umbrella: a BG-checked, board-approved adult who volunteers — **program-optional** (a bookkeeper is one, with no program) | — | "volunteer" |
 | **Volunteer Family** | a Member Family with **no youth/student enrolled**, whose adults volunteer → **reduced membership fee** | `OrgMembership.isVolunteerFamily` (rate) + `VolunteerDesignation` (email pre-auth) — **one concept** | "Volunteer-only family"; ops nav and roster: "Volunteer Families" |
 | **Program Volunteer** | a Treehouse Volunteer assigned to a **specific program** | `ProgramVolunteer` (`isCore` → **Core Volunteer**) | "Volunteer" / "Core Volunteer" |
-| **Key Volunteer** | a role the Board grants to a Treehouse Volunteer; a role they hold, not a fourth kind of volunteer. A standing role, not a program role: it confers no access by itself. Board Member, background-check reviewer and Finance are granted only to a holder who has also signed the current Key Volunteer Agreement, and the role cannot be removed while one of them is held. Granting it opens the agreement; a new agreement version re-opens it for every holder. The Board grants and removes it (a sysadmin may while no Board Member exists). **Not Keyholder** — Keyholder is not gated on it | `PersonRole` kind `KEY_VOLUNTEER` (`isKeyVolunteer` in `lib/roles.ts` and the session); agreement: `KEY_VOLUNTEER_AGREEMENT` process, `BoardSettings.keyVolunteerAgreementVersion` | "Key Volunteer" |
+| **Key Volunteer** | a role the Board grants to a Treehouse Volunteer; a role they hold, not a fourth kind of volunteer. A standing role, not a program role: it confers no access by itself. Board Member, background-check reviewer and Finance are granted only to a holder who has also signed the current Key Volunteer Agreement, and the role cannot be removed while one of them is held. Granting it opens the agreement; a new agreement version re-opens it for every holder. The Board grants and removes it (a sysadmin may while no Board Member exists). **Not Keyholder** — Keyholder is not gated on it | `PersonRole` kind `KEY_VOLUNTEER` (`isKeyVolunteer` in `lib/roles.ts` and the session); agreement: `KEY_VOLUNTEER_AGREEMENT` process; versions: `AgreementDocumentVersion` (`KEY_VOLUNTEER`) | "Key Volunteer" |
 | **(attendance) volunteer bucket** | courtesy label for present adults — **not a role**; deliberately loose, UI-safe | derived in attendance, by age, not enrollment | "Volunteers/Adults" |
 
 Program roles (all Treehouse Volunteers):
@@ -77,7 +80,7 @@ Program roles (all Treehouse Volunteers):
 
 - **Keyholder** (`isKeyholder`) — a **board-anointed policy role**: a Member who can open a Treehouse Facility; carries facility-rules/emergency responsibility. A standing role, not a presence status (attendance code merely reads it).
 - **Board Member** (`isBoardMember`) — a governance role; **distinct from the OrgMembership "Treehouse Member"** (a Board Member need not be a Treehouse Member). Not the bare-`member` this dictionary bans.
-- **Treehouse Account** — an internal org-domain (`@innovationtreehouse.org`) account; not a real Member Family. `isTreehouseAccount` *(rename pending from `isStaffAccount`; also `STAFF_ENTERED`)*.
+- **Treehouse Account** — an internal org-domain (`@innovationtreehouse.org`) account; not a real Member Family. `isTreehouseAccount` *(rename pending from `isStaffAccount`)*. `TrustedAdultOrigin.STAFF_ENTERED` is a kept known name with no writer: old rows may carry it, and nothing sets it.
 - **Admin** — ⚠️ **UNRESOLVED / do not rely on.** "admin" is a loose derived label (no `isAdmin` column) that means `isSysadmin` in some files and `isSysadmin || isBoardMember` in others. Security-sensitive; deferred to its own discussion (issue #1551).
 - **Review / Reviewer** — the BG-reviewer role, the membership review queue, and `BackgroundCheckAttestation.reviewer` are **one concept**, defined under [Background check](#background-check). Trusted-adult review keeps its own **review** + **decider** (`TrustedAdultReview.decidedBy`) — one board member's decision with recorded reasoning, not a two-of-N attestation. **Scholarship Review Team** (see Money) is a third, unrelated.
 
@@ -112,9 +115,9 @@ Rules:
   "this household asked for help with a fee" and is set by a scholarship request too.
   Which ask it was lives in `scholarshipRequestKind` (`SCHOLARSHIP` / `PAYMENT_PLAN` /
   `UNSURE`, null on requests predating the column). Granted terms stay out of the app.
-- **Scholarship Review Team** — the board-designated recipients of scholarship / payment-plan
-  request notifications (`BoardSettings.scholarshipNotifyEmail`; falls back to all board members
-  when unset). The canonical UI/copy term — **retire "Finance Committee"** for this concept.
+- **Scholarship Review Team** — the recipients of scholarship / payment-plan request
+  notifications: the finance list (`BoardSettings.financeAlertEmailAddress`). Unset, nothing is
+  sent. The canonical UI/copy term — **retire "Finance Committee"** for this concept.
 
 **Bucket vs account** (two separate QuickBooks dimensions). Every booked line has an account; a line has a bucket only when it belongs to one. General income and organization-level gifts book with no bucket, so with no Class:
 - **Bucket** — a budget that spending, income or a gift is booked to; posts under its **QuickBooks Class** (`quickBooksClassId`, empty until finance sets it, and lines in a bucket without one wait). Answers *whose budget*. `BudgetOwner`. Buckets are created and mapped to a Class on **Budgets**; a line is assigned to one on the expense's **Assign bucket** step or by **Part Buckets** (expenses), on **Item Categories** (income), and on the donation **Unassigned** and **In-kind Queue** screens (gifts). Retire "budget owner" in UI copy.
@@ -159,6 +162,44 @@ Rules:
    clearance** — they differ by whether the membership fee is paid. A known misnomer; the enum
    stays, because renaming a status reaches the schema, a migration, and the
    applicant-facing wire.
+
+## Household and application states
+
+A household's standing is read from three places: its membership status
+(`OrgMembershipStatus`), its application's status (`OrgMembershipProcessStatus`)
+and `Household.archivedAt`. A person's background check adds a fourth, the
+check standing. The words for these are easy to misread: "revoked" is taken to
+mean refused, and "blocked" is taken to mean unpaid. Use the words below.
+
+Household:
+
+| State | Meaning | Code | Words |
+|---|---|---|---|
+| **Active** | a current Treehouse Member household | `OrgMembershipStatus` `ACTIVE` | "active" |
+| **Lapsed** | an active membership whose valid-through date has passed with no renewal paid. The status stays `ACTIVE` and the household still counts as a Treehouse Member; ending it is the Board's call | `ACTIVE` with `isMembershipLapsed()` true | "lapsed" |
+| **Revoked** | a former Treehouse Member household: the Board ended its membership. It keeps app access and loses facility privileges | `OrgMembershipStatus` `REVOKED` | "Revoked" on status badges; **"former member"** in prose |
+| **Denied** | the Board refused the household membership. Every person in it is locked out of sign-in. A household with a Board Member in it can't be denied | `OrgMembershipStatus` `DENIED` | "denied" |
+| **Archived** | the Board's way to hide an idle family from its lists. It sits beside the membership status and changes nothing about it, so a denied household stays locked out. While archived, the app refuses any change to it. A household member's own sign-in unarchives it, unless its membership is denied; the Board can unarchive it too | `Household.archivedAt` set | "archived" |
+
+Application and person:
+
+| State | Meaning | Code | Words |
+|---|---|---|---|
+| **Held by a rejected background check** | a reviewer rejected an adult's check, so the application stops where it is. The household can't start another; only a Board reset (which then needs two new approvals) or a Board override moves it on | `OrgMembershipProcessStatus` `BLOCKED` | "held by a rejected background check" |
+| **Disputed** | a person whose check carries a rejection that still counts: their review is held by it, or the rejection was reset by the Board or changed to approve and the check hasn't cleared since. It outweighs an older clearance, and the household's check doesn't clear while it stands | `CheckStanding` `DISPUTED` | "disputed" |
+
+Rules:
+1. **Never a bare "blocked".** A reader takes it for a payment block. Always name
+   the cause: "held by a rejected background check". The `BLOCKED` enum, and
+   names built on it such as `PAID_WHILE_BLOCKED`, stay as they are: like
+   `PENDING_BG_REVIEW`, a known name that a rename would carry through the
+   schema, a migration and the applicant-facing wire.
+2. **"Former member" in prose, not "revoked".** "Revoked" is read as "denied",
+   and the two differ: a former member can still sign in; a denied household
+   can't.
+3. **Archived is not left.** Archiving hides an idle family from the Board's
+   lists. It says nothing about whether the family left, and it ends neither the
+   membership nor sign-in.
 
 ## Attendance / check-in
 
@@ -209,6 +250,7 @@ Both are non-household people attached to a household, and **may be the same per
 ### Membership application
 
 **`OrgMembershipProcess` = the membership "application"** — technically an intake process, called an **"application"** because it includes a background check (vendor **Averity**) and **can be rejected**. One `OrgMembershipProcess` = one cycle (`INITIAL` or `RENEWAL`); `INTAKE` is its first stage. An application is **closed**, never archived; **archive** is reserved for archiving a household.
+An application's membership year (`membershipYear`) is set when it opens and never changes; `appliesToYear` is the year its payment bought.
 
 ### Corporation (aspirational)
 

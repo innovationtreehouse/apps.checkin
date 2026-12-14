@@ -82,7 +82,7 @@ const savingJohnRoutes = (initial: string | null = null) => {
   return {
     "/api/people/search?roster=active": () => ({ people: smith(johnRoster) }),
     "/api/people/search": () => ({ people: smith(johns) }),
-    "/api/membership-ops/participants/1": () => {
+    "/api/membership-ops/people/1": () => {
       nickname = nickname === "Johnny" ? null : "Johnny";
       return { participant: { id: 1, name: "John Smith", nickname } };
     },
@@ -362,7 +362,7 @@ describe("facility-ops/print-badges page", () => {
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/membership-ops/participants/1",
+        "/api/membership-ops/people/1",
         expect.objectContaining({ method: "PUT", body: JSON.stringify({ nickname: "Johnny" }) }),
       ),
     );
@@ -383,7 +383,7 @@ describe("facility-ops/print-badges page", () => {
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/membership-ops/participants/1",
+        "/api/membership-ops/people/1",
         expect.objectContaining({ body: JSON.stringify({ nickname: null }) }),
       ),
     );
@@ -399,7 +399,7 @@ describe("facility-ops/print-badges page", () => {
     const fetchMock = mockFetchJson({
       "/api/people/search?roster=active": { people: johnRoster },
       "/api/people/search": () => ({ people }),
-      "/api/membership-ops/participants/1": () => {
+      "/api/membership-ops/people/1": () => {
         people = [{ ...johns[0], nickname: "Johnny" }, johns[1]];
         return { participant: { id: 1, name: "John Smith", nickname: "Johnny" } };
       },
@@ -411,7 +411,7 @@ describe("facility-ops/print-badges page", () => {
     fireEvent.blur(nicknameBox("John Smith"), { target: { value: "Johnny" } });
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/membership-ops/participants/1",
+        "/api/membership-ops/people/1",
         expect.objectContaining({ method: "PUT" }),
       ),
     );
@@ -427,7 +427,7 @@ describe("facility-ops/print-badges page", () => {
     setSession({ id: 1, isSysadmin: true });
     const fetchMock = mockFetchJson({
       ...johnRoutes,
-      "/api/membership-ops/participants/1": { participant: { id: 1, name: "John Smith", nickname: "Johnny" } },
+      "/api/membership-ops/people/1": { participant: { id: 1, name: "John Smith", nickname: "Johnny" } },
     });
     renderWithProviders(<PrintBadgesPage />);
     await screen.findByText("John Smith");
@@ -439,7 +439,7 @@ describe("facility-ops/print-badges page", () => {
         jest.advanceTimersByTime(700);
       });
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/membership-ops/participants/1",
+        "/api/membership-ops/people/1",
         expect.objectContaining({ method: "PUT", body: JSON.stringify({ nickname: "Johnny" }) }),
       );
     } finally {
@@ -466,7 +466,7 @@ describe("facility-ops/print-badges page", () => {
         jest.advanceTimersByTime(700);
       });
       expect(fetchMock).not.toHaveBeenCalledWith(
-        "/api/membership-ops/participants/1",
+        "/api/membership-ops/people/1",
         expect.anything(),
       );
       // The matching draft is dropped too — the box reads the record again.
@@ -502,7 +502,7 @@ describe("facility-ops/print-badges page", () => {
     setSession({ id: 1, isSysadmin: true });
     const fetchMock = mockFetchJson({
       ...johnRoutes,
-      "/api/membership-ops/participants/1": { participant: { id: 1, name: "John Smith", nickname: "Johnny" } },
+      "/api/membership-ops/people/1": { participant: { id: 1, name: "John Smith", nickname: "Johnny" } },
     });
     const { unmount } = renderWithProviders(<PrintBadgesPage />);
     await screen.findByText("John Smith");
@@ -511,7 +511,7 @@ describe("facility-ops/print-badges page", () => {
     unmount();
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/membership-ops/participants/1",
+      "/api/membership-ops/people/1",
       expect.objectContaining({ method: "PUT", body: JSON.stringify({ nickname: "Johnny" }), keepalive: true }),
     );
   });
@@ -520,7 +520,7 @@ describe("facility-ops/print-badges page", () => {
     setSession({ id: 1, isSysadmin: true });
     const fetchMock = mockFetchJson({
       ...johnRoutes,
-      "/api/membership-ops/participants/1": { participant: { id: 1, name: "John Smith", nickname: "Johnny" } },
+      "/api/membership-ops/people/1": { participant: { id: 1, name: "John Smith", nickname: "Johnny" } },
     });
     renderWithProviders(<PrintBadgesPage />);
     await screen.findByText("John Smith");
@@ -531,7 +531,7 @@ describe("facility-ops/print-badges page", () => {
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/membership-ops/participants/1",
+      "/api/membership-ops/people/1",
       expect.objectContaining({ method: "PUT", body: JSON.stringify({ nickname: "Johnny" }), keepalive: true }),
     );
   });
@@ -542,7 +542,7 @@ describe("facility-ops/print-badges page", () => {
     setSession({ id: 1, isSysadmin: true });
     const fetchMock = mockFetchJson({
       ...johnRoutes,
-      "/api/membership-ops/participants/1": { participant: { id: 1, name: "John Smith", nickname: "Johnny" } },
+      "/api/membership-ops/people/1": { participant: { id: 1, name: "John Smith", nickname: "Johnny" } },
     });
     renderWithProviders(<PrintBadgesPage />);
     await screen.findByText("John Smith");
@@ -554,7 +554,7 @@ describe("facility-ops/print-badges page", () => {
 
     await waitFor(() => expect(global.URL.createObjectURL).toHaveBeenCalled());
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/membership-ops/participants/1",
+      "/api/membership-ops/people/1",
       expect.objectContaining({ method: "PUT", body: JSON.stringify({ nickname: "Johnny" }) }),
     );
     const doc = jest.mocked(pdf).mock.lastCall?.[0] as ReactElement<{ badges: { displayName: string }[] }>;
@@ -613,7 +613,7 @@ describe("facility-ops/print-badges page", () => {
       return { ok: true, status: 200, ...jsonBody({ people: isRoster ? johnRoster : johns }) } as Response;
     }) as unknown as typeof fetch;
     renderWithProviders(<PrintBadgesPage />);
-    expect(await screen.findByText("Couldn't load active member roster")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load active Treehouse Member roster")).toBeInTheDocument();
     expect(screen.queryByText("Couldn't load membership years")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
@@ -623,7 +623,7 @@ describe("facility-ops/print-badges page", () => {
     rosterFails = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Generate Badge (2)" })).toBeEnabled());
-    expect(screen.queryByText("Couldn't load active member roster")).not.toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load active Treehouse Member roster")).not.toBeInTheDocument();
   });
 });
 

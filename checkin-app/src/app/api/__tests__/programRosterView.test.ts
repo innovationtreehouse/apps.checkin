@@ -15,8 +15,9 @@ jest.mock("@/lib/prisma", () => ({
     default: {
         program: { findUnique: jest.fn(), findMany: jest.fn() },
         programVolunteer: { findMany: jest.fn() },
+        programAdministrator: { findMany: jest.fn().mockResolvedValue([]) },
         programParticipant: { findMany: jest.fn() },
-        person: { findMany: jest.fn(), findFirst: jest.fn() },
+        person: { findMany: jest.fn(), findFirst: jest.fn(), findUnique: jest.fn() },
         event: { findMany: jest.fn() },
     },
 }));
@@ -32,7 +33,7 @@ const db = prisma as unknown as {
     program: { findUnique: jest.Mock; findMany: jest.Mock };
     programVolunteer: { findMany: jest.Mock };
     programParticipant: { findMany: jest.Mock };
-    person: { findMany: jest.Mock; findFirst: jest.Mock };
+    person: { findMany: jest.Mock; findFirst: jest.Mock; findUnique: jest.Mock };
     event: { findMany: jest.Mock };
 };
 
@@ -73,6 +74,7 @@ beforeEach(() => {
     db.programParticipant.findMany.mockResolvedValue([]);
     db.person.findMany.mockResolvedValue([]);
     db.person.findFirst.mockResolvedValue(null);
+    db.person.findUnique.mockResolvedValue({ householdId: HOUSEHOLD_ID });
     db.event.findMany.mockResolvedValue([]);
 });
 
@@ -94,6 +96,22 @@ describe("GET /api/programs/[id] — roster fetch follows the resolved view", ()
 
         expect(body.participants.map((p: { personId: number }) => p.personId)).toEqual([1]);
         expect(selects().some(s => "participants" in s && "volunteers" in s)).toBe(true);
+    });
+
+    it("a household member who sees no payment status still sees a reservation, and nothing else", async () => {
+        signIn({ id: PARENT_ID, householdId: HOUSEHOLD_ID });
+        db.programParticipant.findMany.mockResolvedValue([{ programId: PROGRAM_ID }]);
+        const reserved = { ...ROW.participants[0], personId: 2, status: "RESERVED", person: { ...ROW.participants[0].person, id: 2 } };
+        const row = { ...ROW, participants: [ROW.participants[0], reserved] };
+        db.program.findUnique.mockImplementation(async ({ select }: { select: Record<string, unknown> }) =>
+            Object.fromEntries(Object.entries(row).filter(([k]) => k in select)));
+
+        const body = await get();
+
+        const statusOf = (id: number) => body.participants.find((p: { personId: number }) => p.personId === id);
+        expect(statusOf(1)).not.toHaveProperty("status");
+        expect(statusOf(2).status).toBe("RESERVED");
+        expect(statusOf(2)).not.toHaveProperty("pendingSince");
     });
 
     it("board receives the roster rows", async () => {

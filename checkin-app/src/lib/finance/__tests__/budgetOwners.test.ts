@@ -177,14 +177,14 @@ describe('the background-check gate', () => {
     test('gates a new owner in the transaction and emails after it commits', async () => {
         jest.mocked(gatePositionCheck).mockResolvedValue(41);
         await setBucketOwner(5, 9, 3, true);
-        expect(gatePositionCheck).toHaveBeenCalledWith(tx, { personId: 3, position: 'BUDGET_OWNER', actorId: 5, acknowledged: true });
+        expect(gatePositionCheck).toHaveBeenCalledWith(tx, { personId: 3, position: 'BUDGET_OWNER', actorId: 5, acknowledged: true, today: expect.any(Date) });
         expect(emailAfterAssignment).toHaveBeenCalledWith([41], 5);
     });
 
     test('gates a new treasurer in the transaction and emails after it commits', async () => {
         jest.mocked(gatePositionCheck).mockResolvedValue(42);
         await setBucketTreasurer(1, 7, 3, true, true);
-        expect(gatePositionCheck).toHaveBeenCalledWith(tx, { personId: 3, position: 'BUDGET_TREASURER', actorId: 1, acknowledged: true });
+        expect(gatePositionCheck).toHaveBeenCalledWith(tx, { personId: 3, position: 'BUDGET_TREASURER', actorId: 1, acknowledged: true, today: expect.any(Date) });
         expect(emailAfterAssignment).toHaveBeenCalledWith([42], 1);
     });
 
@@ -450,7 +450,7 @@ describe('createBudgetOwner', () => {
         const saved = process.env.CHECKIN_ENV;
         process.env.CHECKIN_ENV = 'local';
         try {
-            await expect(createBudgetOwner(1, { name: 'Old', quickBooksClassId: '9005' })).rejects.toMatchObject({ status: 400, code: STALE });
+            await expect(createBudgetOwner(1, { name: 'Old', quickBooksClassId: '9900' })).rejects.toMatchObject({ status: 400, code: STALE });
             tx.budgetOwner.create.mockResolvedValue({ id: 11 });
             await createBudgetOwner(1, { name: 'Wood', quickBooksClassId: '9004' });
             await createBudgetOwner(1, { name: 'Flow bucket', quickBooksClassId: '1794787200123' });
@@ -482,10 +482,10 @@ describe('findQuickBooksClass', () => {
     const saved = process.env.CHECKIN_ENV;
     afterEach(() => { process.env.CHECKIN_ENV = saved; });
 
-    test('local treats an id the stand-ins lack as active and 9005 as inactive', async () => {
+    test('local treats an id the stand-ins lack as active and 9900 as inactive', async () => {
         process.env.CHECKIN_ENV = 'local';
         await expect(findQuickBooksClass('1794787200123')).resolves.toMatchObject({ active: true });
-        await expect(findQuickBooksClass('9005')).resolves.toMatchObject({ name: 'Retired', active: false });
+        await expect(findQuickBooksClass('9900')).resolves.toMatchObject({ name: 'Retired', active: false });
         expect(savedList).not.toHaveBeenCalled();
     });
 

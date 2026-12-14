@@ -35,8 +35,16 @@ describe("lineFormBody", () => {
     ["no category", { categoryId: null }],
     ["no subcategory", { subcategoryId: null }],
     ["no usage behavior", { usage: null }],
+    ["a usage behavior the catalog doesn't have", { usage: "Disposable" }],
   ])("gives no propose body with %s", (_, missing) => {
     expect(lineFormBody("propose", { ...complete, ...missing })).toBeNull();
+  });
+});
+
+describe("ProposeBodySchema", () => {
+  it("refuses a usage behavior the catalog doesn't have, before any GTIN is allocated", () => {
+    const body = { proposedName: "Towels", proposedCategoryId: 3, proposedSubcategoryId: 12, proposedUsageBehavior: "Disposable" };
+    expect(ProposeBodySchema.safeParse(body).success).toBe(false);
   });
 });
 

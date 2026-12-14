@@ -1,10 +1,10 @@
 /** Disbursements: holds, resubmit and fees-only release, completed events. */
-import { httpError, mapServiceErrors } from "@checkin/component-kit";
+import { httpError, mapServiceErrors, pageArgs, query } from "@checkin/component-kit";
 import { z } from "zod";
 import { disbursementService } from "../services/disbursementService";
 import { getOrgId } from "../runtime";
 import type { DonationRouteHandler } from "../contract";
-import { auditContext, pageArgs, parseBodyCapped } from "./_shared";
+import { auditContext, parseBodyCapped } from "./_shared";
 
 function disbursementId(params: Record<string, string>): string {
   const id = params.disbursementId?.trim();
@@ -13,7 +13,7 @@ function disbursementId(params: Record<string, string>): string {
 }
 
 export const listHolds: DonationRouteHandler = async ({ req }) => ({
-  DisbursementHold: await disbursementService.listPendingHolds(await getOrgId(), pageArgs(req)),
+  DisbursementHold: await disbursementService.listPendingHolds(await getOrgId(), pageArgs(query(req))),
 });
 
 export const resubmitHold: DonationRouteHandler = async ({ req, params }) => {
@@ -36,5 +36,5 @@ export const releaseHold: DonationRouteHandler = async ({ req, params }) => {
 };
 
 export const listEvents: DonationRouteHandler = async ({ req }) => ({
-  DisbursementEvent: await disbursementService.listEvents(await getOrgId(), pageArgs(req)),
+  DisbursementEvent: await disbursementService.listEvents(await getOrgId(), pageArgs(query(req))),
 });

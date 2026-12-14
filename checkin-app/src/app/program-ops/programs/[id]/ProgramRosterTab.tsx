@@ -89,6 +89,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
   const sortedVolunteers = program.volunteers ? [...program.volunteers].sort((a, b) => (b.isCore ? 1 : 0) - (a.isCore ? 1 : 0)) : [];
   const activeParticipants = program.participants.filter(p => p.status === 'ACTIVE');
   const pendingParticipants = program.participants.filter(p => p.status === 'PENDING');
+  const reservedParticipants = program.participants.filter(p => p.status === 'RESERVED');
   // An active place on a priced program is paid: only the Board removes it, with a reason.
   // The roster carries no payment fields, so the Board gives a reason for every active
   // place; one paid before the price was zeroed is refused for others by the server.
@@ -145,30 +146,30 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
     if (!newVolId) return;
     setSaving(true);
     try {
-      await saveVolunteer('POST', { participantId: parseInt(newVolId) }, volLabel || 'This person', () => { setNewVolId(""); setVolLabel(""); });
+      await saveVolunteer('POST', { personId: parseInt(newVolId) }, volLabel || 'This person', () => { setNewVolId(""); setVolLabel(""); });
     } finally {
       setSaving(false);
     }
   };
 
-  const handleRemoveVolunteer = (participantId: number) => {
-    setPendingRemoveVolId(participantId);
+  const handleRemoveVolunteer = (personId: number) => {
+    setPendingRemoveVolId(personId);
     openConfirmRemoveVol();
   };
 
   const confirmRemoveVolunteer = async () => {
     if (pendingRemoveVolId === null) return;
     closeConfirmRemoveVol();
-    const participantId = pendingRemoveVolId;
+    const personId = pendingRemoveVolId;
     setPendingRemoveVolId(null);
-    const ok = await mutate(`/api/programs/${programId}/volunteers`, { method: 'DELETE', body: JSON.stringify({ participantId }) });
+    const ok = await mutate(`/api/programs/${programId}/volunteers`, { method: 'DELETE', body: JSON.stringify({ personId }) });
     if (ok) await fetchProgram();
   };
 
-  const handleToggleCore = async (participantId: number, isCore: boolean, name: string) => {
+  const handleToggleCore = async (personId: number, isCore: boolean, name: string) => {
     setSaving(true);
     try {
-      await saveVolunteer('PATCH', { participantId, isCore }, name);
+      await saveVolunteer('PATCH', { personId, isCore }, name);
     } finally {
       setSaving(false);
     }
@@ -205,7 +206,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
     try {
       const data = await api<ApiFeedback>(`/api/programs/${programId}/participants`, {
         method: 'POST',
-        body: JSON.stringify({ participantId: personId, ...fields }),
+        body: JSON.stringify({ personId, ...fields }),
       });
       if (data?.warning) showWarning(data.warning);
       setEnrollTarget(null);
@@ -231,10 +232,10 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
   const confirmRemoveParticipant = async (mode: 'remove' | 'withdraw') => {
     if (pendingRemovePart === null) return;
     closeConfirmRemovePart();
-    const participantId = pendingRemovePart.personId;
+    const personId = pendingRemovePart.personId;
     const reason = removeReason.trim();
     setPendingRemovePart(null);
-    const body = pendingRemoveNeedsReason ? { participantId, mode, reason } : { participantId, mode };
+    const body = pendingRemoveNeedsReason ? { personId, mode, reason } : { personId, mode };
     const result = await mutate(`/api/programs/${programId}/participants`, { method: 'DELETE', body: JSON.stringify(body) });
     if (result) {
       if (result.data?.notice) showWarning(result.data.notice);
@@ -378,6 +379,24 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
           </Stack>
         )}
       </Card>
+
+      {/* Reserved places: held for the family to confirm; nothing is owed yet. */}
+      {reservedParticipants.length > 0 && (
+        <Card withBorder radius="md" padding="lg">
+          <Title order={4} mb="md">Reserved Places ({reservedParticipants.length})</Title>
+          <Stack gap="xs">
+            {reservedParticipants.map(p => (
+              <Card key={p.personId} withBorder radius="sm" padding="sm">
+                <Group justify="space-between">
+                  <Text fw={700} c="dimmed">{p.person.name || 'Unnamed'}{p.age !== undefined && <Text component="span" c="dimmed" size="sm"> ({ageLabel(p.age)})</Text>}</Text>
+                  <Badge color="gray" variant="light">Reserved</Badge>
+                </Group>
+                <Text size="sm" c="dimmed" mt="xs"><strong>Email:</strong> {p.person.email}</Text>
+              </Card>
+            ))}
+          </Stack>
+        </Card>
+      )}
 
       <Modal opened={confirmRemoveVolOpened} onClose={closeConfirmRemoveVol} title={<Text span fw={700} fz="lg">Remove Volunteer</Text>} centered>
         <Text mb="lg">Remove this volunteer?</Text>

@@ -9,6 +9,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { reviewTransitionError } from "./categoryService";
 import { assertConversionChallengeTransition } from "../workflows/conversion-challenge.machine";
 import { emitOrgEvent, recordTransition, transactionWithEvents } from "./orgEventService";
+import { isItemArchived } from "./referenceMatchingService";
 
 const ALREADY_REVIEWED = "Challenge was already reviewed";
 
@@ -37,6 +38,7 @@ export async function submitChallenge(params: SubmitChallengeParams): Promise<Co
     const ref = await createItemReferenceRepository(tx).findByIdForUpdate(params.itemReferenceId);
     if (!ref) throw new ServiceError(404, "Item reference not found");
     if (ref.archivedAt) throw new ServiceError(409, "This reference is archived");
+    if (await isItemArchived(tx, ref.gtin13)) throw new ServiceError(409, "This reference's item is archived");
     if (params.proposedFactor === ref.conversionFactor) {
       throw new ServiceError(400, "proposedFactor must differ from the current factor");
     }
@@ -74,6 +76,7 @@ export async function acceptChallenge(challengeId: number, userId: number): Prom
     const ref = await createItemReferenceRepository(tx).findByIdForUpdate(challenge.itemReferenceId);
     if (!ref) throw new ServiceError(404, "Item reference not found");
     if (ref.archivedAt) throw new ServiceError(409, "This reference is archived");
+    if (await isItemArchived(tx, ref.gtin13)) throw new ServiceError(409, "This reference's item is archived");
 
     const { count } = await tx.conversionChallenge.updateMany({
       where: { id: challengeId, status: challenge.status },
@@ -92,7 +95,7 @@ export async function acceptChallenge(challengeId: number, userId: number): Prom
       select: { conversionVersion: true },
     });
 
-    await recordTransition(tx, "conversion_challenge", challengeId, challenge.status, acceptedStatus, userId);
+    await recordTransition(tx, "conversion_challenge", challengeId, challenge.orgId, challenge.status, acceptedStatus, userId);
     await emitOrgEvent(tx, challenge.orgId, {
       eventType: "conversion_challenge_accepted",
       version: 1,
@@ -122,7 +125,7 @@ export async function rejectChallenge(challengeId: number, userId: number): Prom
     });
     if (count === 0) throw new ServiceError(409, ALREADY_REVIEWED);
 
-    await recordTransition(tx, "conversion_challenge", challengeId, challenge.status, rejectedStatus, userId);
+    await recordTransition(tx, "conversion_challenge", challengeId, challenge.orgId, challenge.status, rejectedStatus, userId);
     await emitOrgEvent(tx, challenge.orgId, {
       eventType: "conversion_challenge_rejected",
       version: 1,

@@ -9,6 +9,7 @@ import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 import { configureRuntime } from "../configure";
 import { MAIL_ALIAS_REFUSAL_TABLE, addMailAlias, approveMailAlias, rememberMailAlias, removeMailAlias } from "../mailAliases";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 jest.mock("@aws-sdk/client-lambda", () => ({ LambdaClient: jest.fn(), InvokeCommand: jest.fn() }));
 jest.mock("@checkin/receipt", () => ({
@@ -97,7 +98,7 @@ describe("mail aliases", () => {
 
         it("refuses the actor and their household, under the self-grant refusal table", async () => {
             await expect(add("mine@example.com", actor.email ?? "")).rejects.toMatchObject({ status: 403 });
-            const spouse = await prisma.person.create({ data: { id: pat.id + 100_000, name: `${TAG} spouse`, email: `${TAG}.spouse@example.com`, householdId: actor.householdId } });
+            const spouse = await fixtureClient.person.create({ data: { id: pat.id + 100_000, name: `${TAG} spouse`, email: `${TAG}.spouse@example.com`, householdId: actor.householdId } });
             await expect(add("spouse-alias@example.com", spouse.email ?? "")).rejects.toMatchObject({ status: 403 });
             const spouseAlias = await add("spouse-other@example.com", spouse.email ?? "", pat.id);
             passingItem.mockResolvedValue({ id: 5 });

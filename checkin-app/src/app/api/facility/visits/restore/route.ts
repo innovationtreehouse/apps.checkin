@@ -1,9 +1,10 @@
 import prisma from "@/lib/prisma";
-import type { Prisma } from "@/generated/prisma/client";
+import type { TxClient } from "@/lib/db-client";
 import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
 import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
+import { createSignificance } from "@/lib/visit/significance";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
 
@@ -21,7 +22,7 @@ export const POST = handler('POST /api/facility/visits/restore', async ({ req, a
 
     // Same per-person advisory lock as every other visit write, with the
     // tombstone re-read inside it so a racing restore cannot audit twice.
-    const result = await prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<"missing" | "open" | { openSince: Date } | "restored"> => {
+    const result = await prisma.$transaction(async (tx: TxClient): Promise<"missing" | "open" | { openSince: Date } | "restored"> => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${existing.personId})`;
 
         const current = await tx.visit.findUnique({ where: { id: visitId } });
@@ -45,7 +46,7 @@ export const POST = handler('POST /api/facility/visits/restore', async ({ req, a
                 affectedEntityId: visitId,
                 secondaryAffectedEntity: current.personId,
                 oldData: JSON.parse(JSON.stringify(current)),
-                newData: JSON.parse(JSON.stringify({ ...restored, type: "staff_restore", ...overlapFlag(overlaps.closedIds) })),
+                newData: JSON.parse(JSON.stringify({ ...restored, type: "staff_restore", ...overlapFlag(overlaps.closedIds, createSignificance()) })),
             },
         });
         return "restored";

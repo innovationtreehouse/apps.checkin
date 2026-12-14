@@ -44,8 +44,8 @@ describeDb("catalog submissions contract", () => {
       itemReferenceId: refId, existingGtin13: EXISTING, proposedGtin13: PROPOSED,
       receiptId: "42", lineItemId: 3, retailer: "Hardware Co", partNumber: "HB-1",
     });
-    const { id } = await reportConflict(p);
-    expect(await prisma.referenceConflict.findUniqueOrThrow({ where: { id } })).toMatchObject({ receiptId: "42", lineItemId: 3 });
+    const { id } = await reportConflict({ ...p, orgId: ORG.orgId });
+    expect(await prisma.referenceConflict.findUniqueOrThrow({ where: { id } })).toMatchObject({ orgId: ORG.orgId, receiptId: "42", lineItemId: 3 });
   });
 
   it("accepts a provisional-item proposal on an allocated GTIN", async () => {

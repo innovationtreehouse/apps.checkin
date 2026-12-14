@@ -73,8 +73,8 @@ describe('GET/PUT /api/settings/outreach', () => {
 
         const opening = await prisma.emailTemplate.findUniqueOrThrow({ where: { key: 'outreach.opening' } });
         expect(opening).toEqual(expect.objectContaining({ subject: 'Time to renew', body: 'Hi {{name}}, {{actionLink}}', updatedBy: 2 }));
-        const columns = await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 }, select: { outreachReminderSubject: true } });
-        expect(columns.outreachReminderSubject).toBe('Reminder: renew by {{deadline}}');
+        const reminder = await prisma.emailTemplate.findUniqueOrThrow({ where: { key: 'outreach.reminder' } });
+        expect(reminder).toEqual(expect.objectContaining({ subject: 'Reminder: renew by {{deadline}}', body: 'Hi {{name}}, a friendly reminder.', updatedBy: 2 }));
     });
 
     it('rejects the retired {{actionWord}} token', async () => {

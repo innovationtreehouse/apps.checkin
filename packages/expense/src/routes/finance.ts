@@ -3,7 +3,7 @@
  * ledgers, settings, flags, the capital seed and QuickBooks matching. The registry gates each
  * route; every service that changes data checks FINANCE again.
  */
-import { catalogSettingsMessage, httpError, isNotWired, kindOf, mapServiceErrors, parseBody, parseId, query } from "@checkin/component-kit";
+import { catalogSettingsMessage, httpError, isNotWired, kindOf, mapServiceErrors, pageArgs, parseBody, parseId, query } from "@checkin/component-kit";
 import { formatGtinDisplay, isValidGtin13 } from "@checkin/gtin";
 import { isQuickBooksId } from "@checkin/quickbooks";
 import { z } from "zod";
@@ -25,7 +25,6 @@ import { financeQueueTab } from "../financeQueue";
 import { resubmitHeldExpense, setHeldLineAccount } from "../services/holdService";
 import { excludeQbTxn, matchExpenseToQb, qbCandidates, skipExpenseQb } from "../services/qbMatchService";
 import { getExpenseSettings, updateExpenseSettings } from "../services/settingsService";
-import { pageArgs } from "./_shared";
 
 /** The principal, refused unless FINANCE; the registry gate already admitted only FINANCE. */
 async function asFinance(principal: ExpensePrincipal) {
@@ -230,15 +229,16 @@ export const ownershipMap: ExpenseRouteHandler = async ({ req }) => {
 };
 
 /**
- * Why a new write may not name this part, or null for an active catalog item or one of this
- * org's provisional parts that is pending or catalog-rejected (a local-only part). An approved or
- * mapped provisional's GTIN is dead: its stock lives on the real part.
+ * Why a write may not name this part, or null. An approved or mapped provisional's GTIN is dead:
+ * its stock lives on the real part, so it is refused even when it already has an owner row. A part
+ * with no owner row must also be an active catalog item or one of this org's provisional parts that
+ * is pending or catalog-rejected (a local-only part).
  */
-async function partRefusal(orgId: string, gtin13: string): Promise<string | null> {
+async function partRefusal(orgId: string, gtin13: string, mapped: boolean): Promise<string | null> {
   const provisional = await db.provisionalItemMap.findFirst({ where: { orgId, provisionalGtin13: gtin13 }, select: { status: true, resolvedToGtin13: true } });
   const id = formatGtinDisplay(gtin13);
   if (provisional?.resolvedToGtin13) return `${id} is now ${formatGtinDisplay(provisional.resolvedToGtin13)}; pick that part instead`;
-  if (provisional) return null;
+  if (provisional || mapped) return null;
   const active = await getActiveItem(gtin13).catch((err: unknown) => {
     refuseCatalogSettings(err);
     console.error("[expense] catalog check failed", err);
@@ -248,23 +248,23 @@ async function partRefusal(orgId: string, gtin13: string): Promise<string | null
 }
 
 export const setOwnership: ExpenseRouteHandler = async ({ req, principal }) => {
-  const { gtin13, ownerId } = await parseBody(
+  const { gtin13, budgetOwnerId } = await parseBody(
     req,
     z.object({
       gtin13: z.string().refine(isValidGtin13, "gtin13 must be 13 digits with a valid check digit"),
-      ownerId: z.number().int().positive(),
+      budgetOwnerId: z.number().int().positive(),
     }),
   );
   const actor = actorOf(await asFinance(principal));
-  if (!(await buckets()).some((b) => b.id === ownerId && !b.archivedAt)) throw httpError(400, "Unknown or archived bucket");
+  if (!(await buckets()).some((b) => b.id === budgetOwnerId && !b.archivedAt)) throw httpError(400, "Unknown or archived bucket");
   const orgId = await getOrgId();
   const mapped = await db.partOwnerMap.findFirst({ where: { orgId, gtin13 }, select: { id: true } });
-  const refusal = mapped ? null : await partRefusal(orgId, gtin13);
+  const refusal = await partRefusal(orgId, gtin13, mapped !== null);
   if (refusal) throw httpError(400, refusal);
   await db.$transaction(async (tx) => {
-    const before = await tx.partOwnerMap.findFirst({ where: { orgId, gtin13 }, select: { ownerId: true } });
-    await createPartOwnerRepository(tx).updateItemOwner(orgId, gtin13, ownerId);
-    await writeOrgAudit(tx, orgId, actor, { entityType: "part_owner", entityId: gtin13, action: "owner_set", before, after: { ownerId } });
+    const before = await tx.partOwnerMap.findFirst({ where: { orgId, gtin13 }, select: { budgetOwnerId: true } });
+    await createPartOwnerRepository(tx).updateItemOwner(orgId, gtin13, budgetOwnerId);
+    await writeOrgAudit(tx, orgId, actor, { entityType: "part_owner", entityId: gtin13, action: "owner_set", before, after: { budgetOwnerId } });
   });
   return { PartOwnerMap: await db.partOwnerMap.findFirst({ where: { orgId, gtin13 } }) };
 };

@@ -9,12 +9,13 @@
  *     signed each cycle), then the household is settled on its people's checks
  *     and the external advance is re-run.
  */
-import { beginRenewal, grantableYears, RenewalError, bgValidUntilBoundary, membershipYearCycle, membershipYearCycleForLabel, coveredThrough, runRenewalSweep } from '@/lib/membership/renewal';
+import { beginRenewal, grantableYears, RenewalError, bgValidUntilBoundary, membershipYearCycle, membershipYearCycleForLabel, coveredThrough, validThroughShown, runRenewalSweep } from '@/lib/membership/renewal';
 import { IN_FLIGHT_RENEWAL, handledThisCycleWhere } from '@/lib/membership/lifecycle';
+import { logger } from '@/lib/logger';
 
 const mockTx = {
     $queryRaw: jest.fn(),
-    orgMembershipProcess: { findFirst: jest.fn(), updateMany: jest.fn() },
+    orgMembershipProcess: { findFirst: jest.fn(), findMany: jest.fn(), updateMany: jest.fn(), create: jest.fn() },
     orgMembership: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     auditLog: { create: jest.fn() },
 };
@@ -32,8 +33,8 @@ jest.mock('@/lib/prisma', () => ({
 jest.mock('@/lib/membership/external', () => ({ advanceExternalIfComplete: jest.fn() }));
 jest.mock('@/lib/membership/householdStatus', () => ({ raiseDeniedHouseholdActivity: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
-jest.mock('@/lib/membership/payment', () => ({ liveYearVariantId: jest.fn() }));
-jest.mock('@/lib/logger', () => ({ logger: { info: jest.fn(), error: jest.fn() }, logBackendError: jest.fn() }));
+jest.mock('@/lib/membership/payment', () => ({ yearVariantId: jest.fn() }));
+jest.mock('@/lib/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() }, logBackendError: jest.fn() }));
 
 jest.mock('@/lib/membership/review', () => ({
     notifyReviewers: jest.fn().mockResolvedValue(undefined),
@@ -51,14 +52,7 @@ const { raiseDeniedHouseholdActivity } = require('@/lib/membership/householdStat
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { settleAfterEvent } = require('@/lib/membership/settleHouseholdBg');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { liveYearVariantId } = require('@/lib/membership/payment');
-
-// Mirrors the module-private monthsBefore in renewal.ts.
-function monthsBefore(date: Date, months: number): Date {
-    const d = new Date(date);
-    d.setUTCMonth(d.getUTCMonth() - months);
-    return d;
-}
+const { yearVariantId } = require('@/lib/membership/payment');
 
 beforeEach(() => jest.clearAllMocks());
 
@@ -124,6 +118,14 @@ describe('membershipYearCycle', () => {
         const cycle = membershipYearCycle(boundary, new Date(Date.UTC(2026, 8, 15)));
         expect(coveredThrough(cycle, true)).toEqual(new Date(Date.UTC(2027, 8, 1)));
         expect(coveredThrough(cycle, false)).toEqual(new Date(Date.UTC(2026, 8, 1)));
+    });
+
+    it('validThroughShown: the end of the last settled year, the live year\'s end once settled for it', () => {
+        const cycle = membershipYearCycle(boundary, new Date(Date.UTC(2026, 8, 15))); // live year 2026
+        expect(validThroughShown(boundary, cycle, 2026)).toEqual(new Date(Date.UTC(2027, 8, 1)));
+        expect(validThroughShown(boundary, cycle, 2025)).toEqual(new Date(Date.UTC(2026, 8, 1)));
+        expect(validThroughShown(boundary, cycle, 2023)).toEqual(new Date(Date.UTC(2024, 8, 1)));
+        expect(validThroughShown(boundary, cycle, null)).toEqual(new Date(Date.UTC(2026, 8, 1)));
     });
 
     it('flips on the day the window opens, not the day before', () => {
@@ -289,31 +291,45 @@ describe('beginRenewal', () => {
 });
 
 describe('runRenewalSweep skip-probe shape', () => {
-    it('in-flight arm stays kind=RENEWAL; the settled arm is the kind-agnostic handled fragment', async () => {
+    it('in-flight arm stays kind=RENEWAL, opened since the window; the settled arm is the handled fragment on either application kind', async () => {
         // Pins the OR restructure: re-wrapping the whole probe in kind:"RENEWAL"
-        // would restore double-billing of families that joined inside the window.
+        // would restore double-billing of families that joined inside the window,
+        // and a household's archived re-sign must not count as an application handled.
         const boundary = new Date(Date.UTC(2000, 7, 1)); // Aug 1
         prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: boundary });
         prisma.orgMembership.findMany.mockResolvedValue([]);
-        liveYearVariantId.mockResolvedValue('111');
+        yearVariantId.mockResolvedValue('111');
 
         const now = new Date(Date.UTC(2026, 6, 15)); // Jul 15 — inside the 2-month window
         await runRenewalSweep(now);
 
         const arg = prisma.orgMembership.findMany.mock.calls[0][0];
-        const windowStart = monthsBefore(new Date(Date.UTC(2026, 7, 1)), 2);
+        // The window opened on Jun 1, at midnight in Chicago (CDT, UTC-5).
+        const windowStart = new Date('2026-06-01T05:00:00Z');
         expect(arg.select.processes.where).toEqual({
             OR: [
-                { kind: 'RENEWAL', status: { in: [...IN_FLIGHT_RENEWAL] } },
-                handledThisCycleWhere(2026, windowStart),
+                { kind: 'RENEWAL', status: { in: [...IN_FLIGHT_RENEWAL] }, createdAt: { gte: windowStart } },
+                { kind: { in: ['INITIAL', 'RENEWAL'] }, ...handledThisCycleWhere(2026, windowStart) },
             ],
         });
+    });
+
+    it('opens the window at the org\'s midnight, not UTC\'s', async () => {
+        const boundary = new Date(Date.UTC(2000, 7, 1)); // Aug 1: the window opens Jun 1
+        prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: boundary });
+        prisma.orgMembership.findMany.mockResolvedValue([]);
+        yearVariantId.mockResolvedValue('111');
+
+        // 8 PM on May 31 in Chicago, already Jun 1 in UTC.
+        const result = await runRenewalSweep(new Date('2026-06-01T01:00:00Z'));
+        expect(result).toEqual({ opened: 0, skipped: 0, reason: 'not yet within renewal window' });
+        expect(prisma.orgMembership.findMany).not.toHaveBeenCalled();
     });
 });
 
 describe('runRenewalSweep coming-year product', () => {
     const boundary = new Date(Date.UTC(2000, 7, 1)); // Aug 1
-    const now = new Date(Date.UTC(2026, 6, 15)); // Jul 15 — inside the window for 2026-2027
+    const now = new Date(Date.UTC(2026, 6, 15, 12)); // Jul 15 — inside the window for 2026-2027
 
     beforeEach(() => {
         prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: boundary });
@@ -321,17 +337,70 @@ describe('runRenewalSweep coming-year product', () => {
     });
 
     it('opens nothing and names the year when the coming year has no product', async () => {
-        liveYearVariantId.mockResolvedValue(null);
+        yearVariantId.mockResolvedValue(null);
         const result = await runRenewalSweep(now);
         expect(result).toEqual({ opened: 0, skipped: 0, reason: 'no membership product set for 2026-2027' });
-        expect(liveYearVariantId).toHaveBeenCalledWith(boundary, now);
+        expect(yearVariantId).toHaveBeenCalledWith(2026);
         expect(prisma.orgMembership.findMany).not.toHaveBeenCalled();
     });
 
     it('opens renewals when the coming year has a product', async () => {
-        liveYearVariantId.mockResolvedValue('111');
+        yearVariantId.mockResolvedValue('111');
         const result = await runRenewalSweep(now);
         expect(result).not.toHaveProperty('reason');
         expect(prisma.orgMembership.findMany).toHaveBeenCalled();
+    });
+});
+
+describe("runRenewalSweep and an earlier year's renewal", () => {
+    const boundary = new Date(Date.UTC(2000, 7, 1)); // Aug 1: the window opens Jun 1
+    const now = new Date(Date.UTC(2026, 6, 15, 12)); // Jul 15, inside the 2026-2027 window
+    const windowStart = new Date('2026-06-01T05:00:00Z'); // Jun 1, midnight in Chicago
+    const earlier = (rows: { id: number; status: string; paidAt: Date | null }[]) => {
+        mockTx.orgMembershipProcess.findMany.mockResolvedValueOnce(rows.map(({ id }) => ({ id }))).mockResolvedValueOnce(rows);
+    };
+
+    beforeEach(() => {
+        prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: boundary });
+        yearVariantId.mockResolvedValue('111');
+        prisma.orgMembership.findMany.mockResolvedValue([{ id: 3, processes: [] }]);
+        mockTx.$queryRaw.mockResolvedValue([{ status: 'ACTIVE' }]);
+        mockTx.orgMembershipProcess.findFirst.mockResolvedValue(null);
+        mockTx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+        mockTx.orgMembershipProcess.create.mockResolvedValue({ id: 50, kind: 'RENEWAL', status: 'PENDING_RENEWAL' });
+    });
+
+    it('closes one mid-signing as the system, then opens the coming year', async () => {
+        earlier([{ id: 21, status: 'PENDING_EXTERNAL_ACTION', paidAt: null }]);
+
+        await expect(runRenewalSweep(now)).resolves.toMatchObject({ opened: 1, skipped: 0 });
+        expect(mockTx.orgMembershipProcess.findMany.mock.calls[0][0].where).toEqual({ orgMembershipId: 3, kind: 'RENEWAL', status: { in: [...IN_FLIGHT_RENEWAL] }, createdAt: { lt: windowStart } });
+        expect(mockTx.orgMembershipProcess.updateMany).toHaveBeenCalledWith({
+            where: { id: 21, status: 'PENDING_EXTERNAL_ACTION', paidAt: null },
+            data: expect.objectContaining({ status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION' }),
+        });
+        expect(mockTx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            actorSystem: 'system:renewal-open',
+            affectedEntityId: 21,
+            newData: { status: 'ARCHIVED', reason: "next year's renewals opened" },
+        }) });
+        expect(mockTx.orgMembershipProcess.create).toHaveBeenCalledWith({ data: { orgMembershipId: 3, kind: 'RENEWAL', status: 'PENDING_RENEWAL', membershipYear: 2026 } });
+    });
+
+    it('never closes a renewal opened inside the window: the household is skipped', async () => {
+        prisma.orgMembership.findMany.mockResolvedValue([{ id: 3, processes: [{ id: 22 }] }]);
+
+        await expect(runRenewalSweep(now)).resolves.toMatchObject({ opened: 0, skipped: 1 });
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+        expect(mockTx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('leaves one with a payment recorded open, logs it at warn and skips the household', async () => {
+        earlier([{ id: 21, status: 'PENDING_BG_CLEARANCE', paidAt: new Date('2025-07-01T00:00:00Z') }]);
+
+        await expect(runRenewalSweep(now)).resolves.toMatchObject({ opened: 0, skipped: 1 });
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('payment recorded'), 3, 21);
+        expect(mockTx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+        expect(mockTx.orgMembershipProcess.create).not.toHaveBeenCalled();
     });
 });

@@ -49,11 +49,8 @@ handlers read the configured runtime, so the stubs stay pure re-exports and the
 component's import graph never reaches into checkin. `instrumentation.ts` only
 binds — it never touches a database at boot.
 
-**Constraint — the org accessor is synchronous (`getOrg(): OrgIdentity`), read
-once at boot and closed over.** Fine for single-org. The multi-org future
-(resolve the current org per request) cannot use this sync seam as-is: it needs
-an async accessor or a per-request cache. Multi-org is therefore a contract
-change, not just "add rows."
+**Rule — one org per deployment and per financial database; only the global
+catalog serves several orgs.**
 
 ## Database — own database per component
 
@@ -166,9 +163,10 @@ rather than new top-level entries.
 
 ## Org and user identity — one injected source
 
-checkin is inherently single-org (it *is* Treehouse) and had no org concept. Org
-identity is an **`Org` registry row**, not an env scalar: single-org is one row,
-multi-org is more rows — no config rewrite. The table lives in checkin's schema
+A deployment serves one org. Its id comes from deployment config
+(`CHECKIN_ORG_ID`, default `treehouse`, read by `config.orgId()`), and its
+identity is an **`Org` registry row** holding exactly that id: `getOrg()` fails
+if the registry holds anything other than that one row. The table lives in checkin's schema
 (the org concept is cross-cutting, not component-specific), is seeded on the
 initial migration with a **stable, well-known id** (deterministic across
 dev/prod so stamped `org_id`s match), and is injected — a component never reads

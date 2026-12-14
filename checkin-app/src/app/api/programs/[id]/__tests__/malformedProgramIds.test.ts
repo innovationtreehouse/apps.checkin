@@ -18,6 +18,7 @@ jest.mock("@/lib/prisma", () => ({
         program: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() },
         programParticipant: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
         programVolunteer: { findMany: jest.fn().mockResolvedValue([]) },
+        programAdministrator: { findMany: jest.fn().mockResolvedValue([]) },
         visit: { findMany: jest.fn().mockResolvedValue([]) },
         person: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     },
@@ -28,9 +29,9 @@ type Route = (req: NextRequest, ctx: { params: Promise<{ id: string }> }) => Pro
 const routes: [string, string, Route, Record<string, unknown> | undefined][] = [
     ["GET", "", GET as unknown as Route, undefined],
     ["PATCH", "", PATCH as unknown as Route, { name: "Robotics" }],
-    ["POST", "/discount-code", discountCode as unknown as Route, { participantIds: [3] }],
+    ["POST", "/discount-code", discountCode as unknown as Route, { personIds: [3] }],
     ["GET", "/eligible-participants", eligibleParticipants as unknown as Route, undefined],
-    ["POST", "/request-payment-plan", requestPaymentPlan as unknown as Route, { participantId: 3 }],
+    ["POST", "/request-payment-plan", requestPaymentPlan as unknown as Route, { personId: 3 }],
     ["POST", "/sync-shopify", syncShopify as unknown as Route, undefined],
 ];
 

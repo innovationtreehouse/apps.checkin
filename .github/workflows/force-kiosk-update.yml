@@ -64,6 +64,13 @@ jobs:
           fi
 
           digest_of() { docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'; }
+          # Moving tags are read from the registry API: public.ecr.aws's CDN can
+          # serve a tag's old digest.
+          tag_digest() {
+            aws ecr-public describe-images --region us-east-1 \
+              --repository-name "${KIOSK_IMAGE##*/}" --image-ids "imageTag=$1" \
+              --query 'imageDetails[0].imageDigest' --output text
+          }
 
           raw=$(docker buildx imagetools inspect "$ref" --raw) || {
             echo "::error::$ref does not exist"
@@ -76,8 +83,8 @@ jobs:
           fi
           source_digest=$(digest_of "$ref")
 
-          old_release=$(digest_of "$KIOSK_IMAGE:$KIOSK_RELEASE_TAG" 2>/dev/null || echo none)
-          old_urgent=$(digest_of "$KIOSK_IMAGE:$KIOSK_URGENT_TAG" 2>/dev/null || echo none)
+          old_release=$(tag_digest "$KIOSK_RELEASE_TAG" 2>/dev/null || echo none)
+          old_urgent=$(tag_digest "$KIOSK_URGENT_TAG" 2>/dev/null || echo none)
 
           # A kiosk swaps at once only when the urgent digest is new to it, so the
           # run id gives each run its own digest for the same image. A re-run of a
@@ -85,12 +92,12 @@ jobs:
           docker buildx imagetools create \
             --annotation "index:org.innovationtreehouse.kiosk.force-run=$GITHUB_RUN_ID" \
             --tag "$KIOSK_IMAGE:$KIOSK_RELEASE_TAG" "$KIOSK_IMAGE@$source_digest"
-          digest=$(digest_of "$KIOSK_IMAGE:$KIOSK_RELEASE_TAG")
+          digest=$(tag_digest "$KIOSK_RELEASE_TAG")
 
           # The release tag moved first, so a kiosk that sees the force cannot have
           # the nightly check undo it.
           docker buildx imagetools create --tag "$KIOSK_IMAGE:$KIOSK_URGENT_TAG" "$KIOSK_IMAGE@$digest"
-          moved=$(digest_of "$KIOSK_IMAGE:$KIOSK_URGENT_TAG")
+          moved=$(tag_digest "$KIOSK_URGENT_TAG")
           if [ "$moved" != "$digest" ]; then
             echo "::error::$KIOSK_URGENT_TAG is at $moved, expected $digest"
             exit 1

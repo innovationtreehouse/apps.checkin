@@ -110,12 +110,12 @@ describeDb("expense reasons", () => {
 
   it("choosing a line's bucket is actionable for any finance holder, a conflicted one included", async () => {
     bind();
-    const id = await seedExpense({ state: "owner_approval" });
-    await seedApproval(id, await seedLineItem(id), { ownerId: 100, status: "exception_raised" });
-    await seedApproval(id, await seedLineItem(id), { ownerId: null, status: "unknown" });
+    const id = await seedExpense({ state: "assign_ownership" });
+    await seedApproval(id, await seedLineItem(id), { budgetOwnerId: null });
+    await seedApproval(id, await seedLineItem(id), { budgetOwnerId: 100, status: "exception_raised" });
     const actionable = async (p: ReturnType<typeof principal>) => (await expenseReasons(p, id)).map((r) => [r.code, r.actionable]);
-    expect(await actionable(CONFLICTED_FINANCE)).toEqual([["BUCKET_UNKNOWN", true], ["OWNER_EXCEPTION", true]]);
-    expect(await actionable(BOARD)).toEqual([["BUCKET_UNKNOWN", false], ["OWNER_EXCEPTION", false]]);
+    expect(await actionable(CONFLICTED_FINANCE)).toEqual([["BUCKET_TO_ASSIGN", true], ["OWNER_EXCEPTION", true]]);
+    expect(await actionable(BOARD)).toEqual([["BUCKET_TO_ASSIGN", false], ["OWNER_EXCEPTION", false]]);
   });
 
   it("bookkeeping is actionable for any finance holder, a conflicted one included", async () => {
@@ -153,7 +153,7 @@ describeDb("expense reasons", () => {
     bind();
     const id = await seedExpense({ state: "owner_approval", receiptTotalCents: 500_000 });
     const li = await seedLineItem(id);
-    await seedApproval(id, li, { ownerId: 100 });
+    await seedApproval(id, li, { budgetOwnerId: 100 });
     const board = (p: ReturnType<typeof principal>) => expenseReasons(p, id).then((rs) => rs.find((r) => r.code === "BOARD_APPROVAL")?.actionable);
     expect(await board(FINANCE)).toBe(true);
     expect(await board(BOARD)).toBe(false);
