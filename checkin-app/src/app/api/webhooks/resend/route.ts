@@ -6,6 +6,7 @@ import { config } from "@/lib/config";
 import { withWebhook } from "@/lib/webhookAuth";
 import { canonicalizeEmail } from "@/lib/emailNormalize";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
+import { markListBounced } from "@/lib/emailRecipients";
 
 /**
  * Verify Resend's inbound webhook — signed via Svix (svix-id/svix-timestamp/
@@ -75,6 +76,8 @@ async function findPersonIdsByEmail(address: string): Promise<number[]> {
  *                                      the address until it is corrected or the flag is cleared from
  *                                      System Status (lib/emailUndeliverable.ts); a delivery report
  *                                      never clears it, since it can arrive for an earlier send.
+ *                                      A bounce for a role list's address on Settings → Email also marks
+ *                                      that list bounced (lib/emailRecipients.ts) until the address is saved again.
  *   email.delivery_delayed           → log only, no flag (a delay isn't a broken address).
  *   anything else                    → acknowledged and ignored, so Resend stops retrying.
  *
@@ -87,6 +90,7 @@ export const POST = withWebhook({ provider: "resend", verify: verifyResendSignat
         case "email.bounced":
         case "email.complained": {
             for (const address of addresses) {
+                if (event.type === "email.bounced") await markListBounced(address);
                 const ids = await findPersonIdsByEmail(address);
                 if (ids.length === 0) continue;
                 await prisma.person.updateMany({ where: { id: { in: ids } }, data: { emailUndeliverableAt: new Date() } });

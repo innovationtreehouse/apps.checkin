@@ -5,7 +5,7 @@ import type { DbClient, TxClient } from "@/lib/db-client";
 import { deliverEmail, type Delivery } from "@/lib/emailTransport";
 import { renderTemplated } from "@/lib/email-templates/send";
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
-import { householdLeadAddresses, isEmailList, listAddress, listLabel, type EmailList } from "@/lib/emailRecipients";
+import { householdLeadAddresses, isEmailList, listLabel, listTarget, type EmailList } from "@/lib/emailRecipients";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
@@ -174,16 +174,16 @@ async function writeRow<K extends TemplateKey>(
 }
 
 /**
- * Writes the email `key` to a role list through `db`. While the list is unset the row is written
- * failed, so it is a stuck item; its Retry reads the address again.
+ * Writes the email `key` to a role list through `db`. While the list is unset or bounced the row
+ * is written failed, so it is a stuck item; its Retry reads the address again.
  */
 export async function enqueueToList<K extends TemplateKey>(db: DbClient, list: EmailList, key: K, ctx: TemplateCtx<K>): Promise<number> {
-    const to = await listAddress(list, db);
+    const target = await listTarget(list, db);
     const about = `${label(key)} to the ${listLabel(list)}`;
-    if (to) return writeRow(db, key, ctx, { recipient: to, about, list });
+    if (target.to !== null) return writeRow(db, key, ctx, { recipient: target.to, about, list });
     return writeRow(db, key, ctx, {
         recipient: "", about, list,
-        status: "FAILED", firstFailedAt: new Date(), failureReason: `The ${listLabel(list)} is not set (Settings → Email)`,
+        status: "FAILED", firstFailedAt: new Date(), failureReason: target.reason,
     });
 }
 
@@ -243,7 +243,8 @@ async function record(id: number, row: Row, claim: Date, delivery: Delivery, arm
  * Claims the row where `where` still matches it, sends it, and records the answer; null when another
  * send holds it. `armRetry` lets a first send's network failure wait for the automatic retry. An
  * `autoRetry` whose provider key is near expiry when the request would go is released unsent, stuck
- * with no automatic retry, and null.
+ * with no automatic retry, and null. A role list's row goes to the list's address as it is now, and
+ * is stuck with the reason while the list is unset or marked bounced.
  */
 async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput, armRetry: boolean, autoRetry?: AutoRetry): Promise<Delivery["outcome"] | null> {
     const claim = new Date();
@@ -254,8 +255,9 @@ async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput, arm
     if (count === 0) return null;
     const row = await prisma.emailOutbox.findUniqueOrThrow({
         where: { id },
-        select: { recipient: true, subject: true, html: true, headers: true, idempotencyKey: true, firstFailedAt: true, attempts: true },
+        select: { recipient: true, list: true, subject: true, html: true, headers: true, idempotencyKey: true, firstFailedAt: true, attempts: true },
     });
+    const target = row.list && isEmailList(row.list) ? await listTarget(row.list) : { to: row.recipient };
     if (autoRetry && keyWindowClosed(autoRetry.autoRetryBy, new Date())) {
         await prisma.emailOutbox.updateMany({
             where: { id, claimedAt: claim },
@@ -263,12 +265,15 @@ async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput, arm
         });
         return null;
     }
-    const delivery = await deliverEmail(row.recipient, row.subject, row.html, {
-        headers: headersOf(row.headers),
-        idempotencyKey: providerKey(row.idempotencyKey, row.recipient),
-        logFailures: false,
-    });
-    await record(id, row, claim, delivery, armRetry);
+    if (target.to !== null && target.to !== row.recipient) await prisma.emailOutbox.update({ where: { id }, data: { recipient: target.to } });
+    const delivery: Delivery = target.to === null
+        ? { outcome: "undeliverable", reason: target.reason }
+        : await deliverEmail(target.to, row.subject, row.html, {
+            headers: headersOf(row.headers),
+            idempotencyKey: providerKey(row.idempotencyKey, target.to),
+            logFailures: false,
+        });
+    await record(id, { ...row, recipient: target.to ?? row.recipient }, claim, delivery, armRetry);
     return delivery.outcome;
 }
 
@@ -503,18 +508,20 @@ const isOutboxStep = (step: string): boolean => step === FAILED_STEP || step ===
 /**
  * Resends one stuck email once, the stored copy under its own idempotency key; past a day that may
  * deliver a second copy, which the Problems list warns of. 404 when it is not stuck, 409 when the
- * send fails again or is still unanswered, or its list is still unset.
+ * send fails again or is still unanswered, or its list is still unset or bounced. A role list's
+ * email goes to the list's address as it is now.
  */
 export async function retryOutboxEmail({ id, step }: { id: string; step: string }, now = new Date()): Promise<void> {
     if (!isOutboxStep(step)) throw new ServiceError(404, "No such email on the Problems list");
     const outboxId = rowId(id);
     const row = await prisma.emailOutbox.findFirst({ where: { AND: [{ id: outboxId }, stuckWhere(now)] }, select: { recipient: true, list: true } });
     if (!row) throw new ServiceError(404, "No such email on the Problems list");
-    if (!row.recipient) {
-        if (!row.list) throw new ServiceError(409, NO_ADDRESS);
-        const to = isEmailList(row.list) ? await listAddress(row.list) : null;
-        if (!to) throw new ServiceError(409, "The list this email is for is still not set");
-        await prisma.emailOutbox.update({ where: { id: outboxId }, data: { recipient: to } });
+    if (row.list) {
+        if (!isEmailList(row.list)) throw new ServiceError(409, "The list this email is for is not a list on Settings → Email");
+        const target = await listTarget(row.list);
+        if (target.to === null) throw new ServiceError(409, target.reason);
+    } else if (!row.recipient) {
+        throw new ServiceError(409, NO_ADDRESS);
     }
     const outcome = await claimAndSend(outboxId, stuckWhere(now), false);
     if (outcome === null) throw new ServiceError(404, "No such email on the Problems list");

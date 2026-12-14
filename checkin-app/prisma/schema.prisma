@@ -943,6 +943,16 @@ model BoardSettings {
   /// The background-check reviewers' group address: applications awaiting review.
   /// @sensitivity:internal
   bgReviewerEmailAddress     String?
+  /// When the mail provider reported each list address above as bounced; nothing is sent
+  /// to it while set. Saving the address on Settings → Email clears it.
+  /// @sensitivity:internal
+  financeAlertEmailBouncedAt DateTime?
+  /// @sensitivity:internal
+  boardEmailBouncedAt        DateTime?
+  /// @sensitivity:internal
+  sysadminEmailBouncedAt     DateTime?
+  /// @sensitivity:internal
+  bgReviewerEmailBouncedAt   DateTime?
   /// @sensitivity:internal
   shopifyOrgMembershipProductId String?
   /// @sensitivity:internal
