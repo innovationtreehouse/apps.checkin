@@ -1,9 +1,7 @@
 import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client";
 import { isRecordNotFoundError, isUniqueConstraintError, type Db } from "../db/index";
-import type { InventoryProvisionalItem, OrgItem } from "../db/schema";
 import type { InventoryRepository } from "../repositories/inventoryRepository";
-import type { ReceiveQueueRepository } from "../repositories/receiveQueueRepository";
 import { formatGtinDisplay, isProvisionalGtin13 } from "../gtin";
 import { applyQtyChangeIn } from "./inventoryService";
 import { receivingGtin13, reconcileRecorded, type ProvisionalItemService } from "./provisionalItemService";
@@ -142,12 +140,10 @@ function replayOf(
 export function createReceiptService({
   provisionalItemService,
   inventoryRepo,
-  receiveQueueRepo,
   db,
 }: {
   provisionalItemService: ProvisionalItemService;
   inventoryRepo: InventoryRepository;
-  receiveQueueRepo: ReceiveQueueRepository;
   db: Db;
 }) {
   async function earlierResult(orgId: string, key: string, deltaJson: string): Promise<ApplyResult | null> {
@@ -327,83 +323,6 @@ export function createReceiptService({
 
     async getOrgItem(gtin13: string, orgId: string) {
       return inventoryRepo.findOne(orgId, gtin13);
-    },
-
-    async createProvisional(
-      orgId: string,
-      data: {
-        provisionalGtin13: string;
-        name: string;
-        proposedCategoryId?: number;
-        proposedSubcategoryId?: number;
-        usageBehavior: string;
-        proposedByUserId: number;
-        receiptId: string;
-        conversionFactor?: number;
-      },
-    ): Promise<{ provisionalItem: InventoryProvisionalItem; orgItem: OrgItem }> {
-      assertProvisionalGtin(data.provisionalGtin13);
-      const now = new Date();
-
-      const result = await db.$transaction(async (tx) => {
-        const provisionalItem = await tx.inventoryProvisionalItem.create({
-          data: {
-            provisionalGtin13: data.provisionalGtin13,
-            name: data.name,
-            proposedCategoryId: data.proposedCategoryId ?? null,
-            proposedSubcategoryId: data.proposedSubcategoryId ?? null,
-            usageBehavior: data.usageBehavior,
-            proposedByUserId: data.proposedByUserId,
-            orgId,
-            proposedAt: now,
-            status: "pending",
-            conversionFactor: data.conversionFactor ?? 1,
-          },
-        });
-
-        const orgItem = await tx.orgItem.create({
-          data: { orgId, gtin13: data.provisionalGtin13, existingQuantity: 0, desiredQuantity: 0 },
-        });
-
-        await tx.inventoryLog.create({
-          data: {
-            orgId, userId: null, changedAt: now, changeType: "automatic",
-            gtin13: data.provisionalGtin13, fieldChanged: "status",
-            valueBefore: null, valueAfter: "pending", receiptId: data.receiptId,
-          },
-        });
-
-        return { provisionalItem, orgItem };
-      });
-
-      await reconcileAfterCommit(orgId, data.provisionalGtin13);
-
-      return result;
-    },
-
-    async enqueueItem(
-      orgId: string,
-      data: {
-        gtin13: string;
-        quantity: number;
-        retailer?: string;
-        receiptId: string;
-        lineItemId: number;
-        conversionFactor?: number;
-        conversionVersion?: number;
-      },
-    ) {
-      return receiveQueueRepo.create({
-        orgId,
-        gtin13: data.gtin13,
-        quantity: data.quantity,
-        conversionFactor: data.conversionFactor ?? 1,
-        conversionVersion: data.conversionVersion ?? 1,
-        retailer: data.retailer ?? "",
-        receiptId: data.receiptId,
-        lineItemId: data.lineItemId,
-        queuedAt: new Date(),
-      });
     },
   };
 }

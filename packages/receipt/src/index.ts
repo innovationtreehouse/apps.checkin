@@ -14,7 +14,7 @@ export { importReceipts, type ImportRowResult } from "./services/importService";
 export { orgSettingsService } from "./services/orgSettingsService";
 export { createGmailReader } from "./lib/gmail";
 export { createMemoryFileStore } from "./lib/fileStorage";
-export { readMailbox, takeInMailbox, type MailIntakeResult } from "./services/mailIntake";
+export { takeInMailbox, type MailIntakeResult } from "./services/mailIntake";
 export { sweepOutcomeNotices } from "./services/outcomeNotices";
 export { sweepInterruptedOcr, sweepStuckUploaded } from "./services/catchUp";
 export { countHeldMailDueForDiscard, discardUnclaimedHeldMail, sweepExpiredFiles } from "./services/retention";
