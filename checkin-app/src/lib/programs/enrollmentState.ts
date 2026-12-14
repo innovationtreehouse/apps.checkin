@@ -230,9 +230,9 @@ export const ENROLLMENT = defineStepMachine('ProgramParticipant')({
         reserve: { to: 'RESERVED', actor: 'leader/administrator/board', data: () => ({ status: 'RESERVED' }) },
     },
     steps: {
-        // A denied request is never re-flagged: the family follows up with finance instead.
+        // A denied request, held or not, is never re-flagged: the family follows up with finance instead.
         requestFlag: {
-            where: { status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null },
+            where: { status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, feeHelpRequest: { not: 'DENIED' } },
             data: () => ({ isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' }),
         },
         // A refused place, held or not, never takes a fresh hold.
@@ -241,7 +241,7 @@ export const ENROLLMENT = defineStepMachine('ProgramParticipant')({
             data: (now) => ({ isPaymentPlanRequested: true, inventoryHeldAt: now, paymentPlanDeniedAt: null, feeHelpRequest: 'OPEN' }),
         },
         requestWithoutHold: {
-            where: { status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: false },
+            where: { status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: false, feeHelpRequest: { not: 'DENIED' } },
             data: () => ({ isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' }),
         },
         retryWithoutHold: {
