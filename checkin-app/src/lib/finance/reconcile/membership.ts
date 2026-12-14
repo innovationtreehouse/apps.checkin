@@ -27,8 +27,11 @@ export async function raiseMembershipPaymentOutcome(
     if (outcome === "nothing_due") {
         const settledBy = await howYearWasSettled(ref.processId);
         if (settledBy) {
-            const wording = DUPLICATE_MEMBERSHIP_WORDING[settledBy];
-            await raisePaymentException("DUPLICATE_MEMBERSHIP_PAYMENT", { ...ref, evidence: wording, reason: wording });
+            await raisePaymentException("DUPLICATE_MEMBERSHIP_PAYMENT", {
+                ...ref,
+                evidence: DUPLICATE_MEMBERSHIP_EVIDENCE[settledBy],
+                reason: DUPLICATE_MEMBERSHIP_WORDING[settledBy],
+            });
             return;
         }
         // Payment after close, or before payment was due.
@@ -58,6 +61,17 @@ export type SettledBy = "store" | "certified" | "granted";
 export const DUPLICATE_MEMBERSHIP_WORDING: Record<SettledBy, string> = {
     store: "the household paid twice in the store for the same year: a refund may be needed",
     certified: "the household paid after its payment plan was approved: a refund may be needed",
+    granted: "the household paid after the Board granted the year: a refund may be needed",
+};
+
+/**
+ * The stored evidence of a duplicate membership payment, per way the year was settled.
+ * A resolved row reopens when its evidence changes, so these strings stay fixed while
+ * the wording the Board reads changes.
+ */
+export const DUPLICATE_MEMBERSHIP_EVIDENCE: Record<SettledBy, string> = {
+    store: "the household paid twice in the store for the same year: a refund may be needed",
+    certified: "the household paid after the Board certified a plan: a refund may be needed",
     granted: "the household paid after the Board granted the year: a refund may be needed",
 };
 
