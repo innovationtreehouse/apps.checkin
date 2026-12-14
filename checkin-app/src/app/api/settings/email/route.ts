@@ -7,7 +7,7 @@ import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { handler } from "@/security/handler";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { unknownTokenError, writeTemplateFields, type FieldTargets } from "@/lib/email-templates/settingsFields";
-import { clearedBounces } from "@/lib/emailRecipients";
+import { clearedBounces, isListAddressField } from "@/lib/emailRecipients";
 
 export const dynamic = "force-dynamic";
 
@@ -120,8 +120,8 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
     }
 
     const sendAgain = body.sendAgain ?? [];
-    if (!Array.isArray(sendAgain) || !sendAgain.every((f) => typeof f === "string" && (ADDRESS_FIELDS as readonly string[]).includes(f))) {
-        return apiError("sendAgain must be a list of address field names", 400);
+    if (!Array.isArray(sendAgain) || !sendAgain.every((f) => typeof f === "string" && isListAddressField(f))) {
+        return apiError("sendAgain must be a list of role list address field names", 400);
     }
 
     const tokenError = unknownTokenError(ACK_TARGETS, ack);

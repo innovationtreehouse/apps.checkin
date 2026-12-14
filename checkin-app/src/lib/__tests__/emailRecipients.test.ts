@@ -1,15 +1,15 @@
 import prisma from "@/lib/prisma";
 import { sendTemplated } from "@/lib/email-templates/send";
 import { logBackendError } from "@/lib/logger";
-import { clearedBounces, emailList, markListBounced, type EmailList } from "@/lib/emailRecipients";
+import { clearedBounces, emailList, isListAddressField, markListBounced, type EmailList } from "@/lib/emailRecipients";
 
-jest.mock("@/lib/prisma", () => ({ __esModule: true, default: { person: { findMany: jest.fn() }, boardSettings: { findUnique: jest.fn(), update: jest.fn() } } }));
+jest.mock("@/lib/prisma", () => ({ __esModule: true, default: { person: { findMany: jest.fn() }, boardSettings: { findUnique: jest.fn(), updateMany: jest.fn() } } }));
 jest.mock("@/lib/email-templates/send", () => ({ sendTemplated: jest.fn() }));
 jest.mock("@/lib/logger", () => ({ ...jest.requireActual("@/lib/logger"), logBackendError: jest.fn() }));
 
 const findPeople = prisma.person.findMany as jest.Mock;
 const findSettings = prisma.boardSettings.findUnique as jest.Mock;
-const updateSettings = prisma.boardSettings.update as jest.Mock;
+const updateSettings = prisma.boardSettings.updateMany as jest.Mock;
 const send = jest.mocked(sendTemplated);
 const CTX = { programName: "Robots", names: "A Kid", actionLink: "https://example.com/p/1" };
 const ALL_LISTS = {
@@ -95,23 +95,27 @@ describe("emailList", () => {
 describe("markListBounced", () => {
     const NOW = new Date("2026-12-14T12:00:00Z");
 
-    it("marks every list whose address is the bounced one, whatever its case or spacing", async () => {
-        findSettings.mockResolvedValue({ ...ALL_LISTS, sysadminEmailAddress: " Board@Example.com " });
-        await markListBounced("board@example.com", NOW);
-        expect(updateSettings).toHaveBeenCalledWith({ where: { id: 1 }, data: { boardEmailBouncedAt: NOW, sysadminEmailBouncedAt: NOW } });
+    it("marks each list in one write conditioned on its current address, matched without regard to case", async () => {
+        await markListBounced(" Board@Example.com ", NOW);
+        expect(updateSettings.mock.calls.map(([arg]) => arg)).toEqual([
+            { where: { id: 1, financeAlertEmailAddress: { equals: "board@example.com", mode: "insensitive" } }, data: { financeAlertEmailBouncedAt: NOW } },
+            { where: { id: 1, boardEmailAddress: { equals: "board@example.com", mode: "insensitive" } }, data: { boardEmailBouncedAt: NOW } },
+            { where: { id: 1, sysadminEmailAddress: { equals: "board@example.com", mode: "insensitive" } }, data: { sysadminEmailBouncedAt: NOW } },
+            { where: { id: 1, bgReviewerEmailAddress: { equals: "board@example.com", mode: "insensitive" } }, data: { bgReviewerEmailBouncedAt: NOW } },
+        ]);
+        expect(findSettings).not.toHaveBeenCalled();
     });
 
-    it("changes nothing for an address no list has", async () => {
-        findSettings.mockResolvedValue(ALL_LISTS);
-        await markListBounced("someone@example.com", NOW);
+    it("writes nothing for an empty address", async () => {
+        await markListBounced("  ", NOW);
         expect(updateSettings).not.toHaveBeenCalled();
     });
+});
 
-    it("changes nothing when there is no settings row, or no address", async () => {
-        findSettings.mockResolvedValue(null);
-        await markListBounced("board@example.com", NOW);
-        await markListBounced("", NOW);
-        expect(updateSettings).not.toHaveBeenCalled();
+describe("isListAddressField", () => {
+    it("is true for the four list address fields only", () => {
+        expect(["financeAlertEmailAddress", "boardEmailAddress", "sysadminEmailAddress", "bgReviewerEmailAddress"].every(isListAddressField)).toBe(true);
+        expect(["financeContactEmail", "emailFromAddress", "boardEmailBouncedAt"].some(isListAddressField)).toBe(false);
     });
 });
 

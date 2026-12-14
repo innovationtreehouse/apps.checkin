@@ -113,7 +113,7 @@ describe('PUT /api/settings/email — group and contact addresses', () => {
         expect(audit).toHaveBeenCalledWith({ data: expect.objectContaining({ newData: { boardEmailBouncedAt: null } }) });
     });
 
-    it.each([['boardEmailBouncedAt'], ['emailFromAddress'], [1]])('refuses sendAgain naming %p and writes nothing', async (field) => {
+    it.each([['boardEmailBouncedAt'], ['emailFromAddress'], ['financeContactEmail'], [1]])('refuses sendAgain naming %p and writes nothing', async (field) => {
         const res = await put({ sendAgain: [field] });
         expect(res.status).toBe(400);
         expect(upsert).not.toHaveBeenCalled();

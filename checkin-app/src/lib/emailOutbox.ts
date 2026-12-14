@@ -5,7 +5,7 @@ import type { DbClient, TxClient } from "@/lib/db-client";
 import { deliverEmail, type Delivery } from "@/lib/emailTransport";
 import { renderTemplated } from "@/lib/email-templates/send";
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
-import { householdLeadAddresses, isEmailList, listBounceReason, listLabel, listTarget, type EmailList } from "@/lib/emailRecipients";
+import { householdLeadAddresses, isEmailList, listLabel, listTarget, type EmailList } from "@/lib/emailRecipients";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
@@ -232,7 +232,8 @@ async function record(id: number, row: Row, claim: Date, delivery: Delivery, arm
 /**
  * Claims the row where `where` still matches it, sends it, and records the answer; null when another
  * send holds it. `armRetry` lets a first send's network failure wait for the automatic retry.
- * A role list's row is not sent while that list is marked bounced: it is stuck with that reason.
+ * A role list's row goes to the list's address as it is now, and is stuck with the reason while the
+ * list is unset or marked bounced.
  */
 async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput, armRetry: boolean): Promise<Delivery["outcome"] | null> {
     const claim = new Date();
@@ -245,12 +246,13 @@ async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput, arm
         where: { id },
         select: { recipient: true, list: true, subject: true, html: true, headers: true, idempotencyKey: true, firstFailedAt: true, attempts: true },
     });
-    const bounced = row.list && isEmailList(row.list) ? await listBounceReason(row.list) : null;
-    const delivery: Delivery = bounced
-        ? { outcome: "undeliverable", reason: bounced }
-        : await deliverEmail(row.recipient, row.subject, row.html, {
+    const target = row.list && isEmailList(row.list) ? await listTarget(row.list) : { to: row.recipient };
+    if (target.to !== null && target.to !== row.recipient) await prisma.emailOutbox.update({ where: { id }, data: { recipient: target.to } });
+    const delivery: Delivery = target.to === null
+        ? { outcome: "undeliverable", reason: target.reason }
+        : await deliverEmail(target.to, row.subject, row.html, {
             headers: headersOf(row.headers),
-            idempotencyKey: providerKey(row.idempotencyKey, row.recipient),
+            idempotencyKey: providerKey(row.idempotencyKey, target.to),
             logFailures: false,
         });
     await record(id, row, claim, delivery, armRetry);
@@ -492,13 +494,12 @@ const isOutboxStep = (step: string): boolean => step === FAILED_STEP || step ===
 export async function retryOutboxEmail({ id, step }: { id: string; step: string }, now = new Date()): Promise<void> {
     if (!isOutboxStep(step)) throw new ServiceError(404, "No such email on the Problems list");
     const outboxId = rowId(id);
-    const row = await prisma.emailOutbox.findFirst({ where: { AND: [{ id: outboxId }, stuckWhere(now)] }, select: { recipient: true, list: true } });
+    const row = await prisma.emailOutbox.findFirst({ where: { AND: [{ id: outboxId }, stuckWhere(now)] }, select: { list: true } });
     if (!row) throw new ServiceError(404, "No such email on the Problems list");
-    if (row.list || !row.recipient) {
-        if (!row.list || !isEmailList(row.list)) throw new ServiceError(409, "The list this email is for is still not set");
+    if (row.list) {
+        if (!isEmailList(row.list)) throw new ServiceError(409, "The list this email is for is not a list on Settings → Email");
         const target = await listTarget(row.list);
         if (target.to === null) throw new ServiceError(409, target.reason);
-        await prisma.emailOutbox.update({ where: { id: outboxId }, data: { recipient: target.to } });
     }
     const outcome = await claimAndSend(outboxId, stuckWhere(now), false);
     if (outcome === null) throw new ServiceError(404, "No such email on the Problems list");

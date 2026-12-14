@@ -489,6 +489,22 @@ describe("a list that bounces after its email is written", () => {
         expect(row(id)).toMatchObject({ status: "FAILED", failureReason: "The Board address bounced (Settings → Email)", autoRetryBy: null });
     });
 
+    it("sends a pending email, or its automatic retry, to the list's current address after the address changes", async () => {
+        const first = await alert();
+        boardAddress = "board-new@example.org";
+        mockDeliver.mockResolvedValueOnce({ outcome: "failed", reason: "Resend is down", transient: true });
+        await deliverOutbox([first]);
+        expect(mockDeliver.mock.calls[0][0]).toBe("board-new@example.org");
+        expect(row(first).recipient).toBe("board-new@example.org");
+
+        boardAddress = "board-newer@example.org";
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_5" });
+        await sweepEmailOutbox(new Date(Date.now() + 60 * MIN));
+        expect(mockDeliver.mock.calls[1][0]).toBe("board-newer@example.org");
+        expect(mockDeliver.mock.calls[1][3].idempotencyKey).toBe(providerKey(row(first).idempotencyKey, "board-newer@example.org"));
+        expect(row(first)).toMatchObject({ status: "SENT", recipient: "board-newer@example.org" });
+    });
+
     it("sends on Retry to the list's current address once it is changed", async () => {
         const id = await alert();
         boardBouncedAt = new Date();

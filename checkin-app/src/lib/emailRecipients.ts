@@ -110,24 +110,18 @@ export async function listTarget(list: EmailList, db: DbClient = prisma): Promis
     return { to };
 }
 
-/** Why nothing may be sent to the list while the mail provider reports its address bounced, or null. A database error rejects. */
-export async function listBounceReason(list: EmailList, db: DbClient = prisma): Promise<string | null> {
-    const { bounced, label } = LIST_FIELDS[list];
-    const settings = await db.boardSettings.findUnique({ where: { id: 1 }, select: { [bounced]: true } });
-    return settings?.[bounced] ? `The ${label} bounced (Settings → Email)` : null;
-}
-
-/** Marks bounced every list whose address is `address`. Nothing changes when no list has it. */
+/** Marks bounced every list whose address is `address`, each in one write on the address it has now. */
 export async function markListBounced(address: string, now = new Date()): Promise<void> {
     const target = normalizeEmail(address);
     if (!target) return;
-    const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: LIST_SELECT });
-    const data = Object.fromEntries(
-        Object.values(LIST_FIELDS)
-            .filter(({ field }) => normalizeEmail(settings?.[field] ?? "") === target)
-            .map(({ bounced }) => [bounced, now]),
-    );
-    if (Object.keys(data).length > 0) await prisma.boardSettings.update({ where: { id: 1 }, data });
+    for (const { field, bounced } of Object.values(LIST_FIELDS)) {
+        await prisma.boardSettings.updateMany({ where: { id: 1, [field]: { equals: target, mode: "insensitive" } }, data: { [bounced]: now } });
+    }
+}
+
+/** Whether `field` is a list's address field on Settings → Email. */
+export function isListAddressField(field: string): boolean {
+    return Object.values(LIST_FIELDS).some((f) => f.field === field);
 }
 
 /** The cleared bounced mark of each list whose address field is among `saved`. */

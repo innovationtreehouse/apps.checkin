@@ -161,7 +161,7 @@ export default function EmailSettingsPage() {
   const sendAgain = (field: string) => async () => {
     try {
       await api("/api/settings/email", { method: "PUT", body: JSON.stringify({ sendAgain: [field] }) });
-      showSuccess("Emails to this list will be sent again.");
+      showSuccess("New emails to this list will be sent. Emails already stuck stay on the Problems list until someone presses Retry there.");
       void reloadSettings();
     } catch (e) { showError(errorMessage(e)); }
   };
