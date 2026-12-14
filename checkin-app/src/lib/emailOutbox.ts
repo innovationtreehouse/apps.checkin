@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
-import type { Prisma } from "@/generated/prisma/client";
+import type { EmailOutboxStatus, Prisma } from "@/generated/prisma/client";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import { deliverEmail, type Delivery } from "@/lib/emailTransport";
 import { renderTemplated } from "@/lib/email-templates/send";
@@ -31,6 +31,8 @@ export const DECIDE_AFTER_MS = 24 * 60 * 60 * 1000;
 export const AUTO_RETRY_WITHIN_MS = DECIDE_AFTER_MS - 15 * 60 * 1000;
 /** The automatic retry waits at least this long after the failure. */
 export const AUTO_RETRY_PAUSE_MS = 60 * 1000;
+/** An automatic retry whose request would reach the provider this close to the end of its key window is not sent. */
+const KEY_WINDOW_MARGIN_MS = 30 * 1000;
 
 const NO_ANSWER = "No answer from the mail provider within 15 minutes; it may or may not have been delivered";
 const IN_FLIGHT = "The mail provider was still processing an earlier try";
@@ -122,6 +124,13 @@ const autoRetryByFor = (attempts: number, claimedAt: Date): Date | null =>
 
 /** When a send claimed at `claimedAt` became unconfirmed. */
 const unconfirmedAt = (claimedAt: Date): Date => new Date(claimedAt.getTime() + UNCONFIRMED_AFTER_MS);
+
+/** Whether the provider's key for a first send claimed at `autoRetryBy - AUTO_RETRY_WITHIN_MS` is too near expiry at `now` to retry under it. */
+const keyWindowClosed = (autoRetryBy: Date, now: Date): boolean =>
+    now.getTime() >= autoRetryBy.getTime() - AUTO_RETRY_WITHIN_MS + DECIDE_AFTER_MS - KEY_WINDOW_MARGIN_MS;
+
+/** An automatic retry's row as it stood before the claim. */
+type AutoRetry = { status: EmailOutboxStatus; autoRetryBy: Date };
 
 type Row = { recipient: string; subject: string; html: string; headers: Prisma.JsonValue; idempotencyKey: string; firstFailedAt: Date | null; attempts: number };
 
@@ -231,9 +240,11 @@ async function record(id: number, row: Row, claim: Date, delivery: Delivery, arm
 
 /**
  * Claims the row where `where` still matches it, sends it, and records the answer; null when another
- * send holds it. `armRetry` lets a first send's network failure wait for the automatic retry.
+ * send holds it. `armRetry` lets a first send's network failure wait for the automatic retry. An
+ * `autoRetry` whose provider key is near expiry when the request would go is released unsent, stuck
+ * with no automatic retry, and null.
  */
-async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput, armRetry: boolean): Promise<Delivery["outcome"] | null> {
+async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput, armRetry: boolean, autoRetry?: AutoRetry): Promise<Delivery["outcome"] | null> {
     const claim = new Date();
     const { count } = await prisma.emailOutbox.updateMany({
         where: { AND: [{ id }, where] },
@@ -244,6 +255,13 @@ async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput, arm
         where: { id },
         select: { recipient: true, subject: true, html: true, headers: true, idempotencyKey: true, firstFailedAt: true, attempts: true },
     });
+    if (autoRetry && keyWindowClosed(autoRetry.autoRetryBy, new Date())) {
+        await prisma.emailOutbox.updateMany({
+            where: { id, claimedAt: claim },
+            data: { status: autoRetry.status, claimedAt: null, attempts: { increment: -1 }, autoRetryBy: null },
+        });
+        return null;
+    }
     const delivery = await deliverEmail(row.recipient, row.subject, row.html, {
         headers: headersOf(row.headers),
         idempotencyKey: providerKey(row.idempotencyKey, row.recipient),
@@ -406,13 +424,15 @@ export async function sweepEmailOutbox(now = new Date()): Promise<{ unconfirmed:
 async function retryDue(now: Date): Promise<number> {
     const due = await prisma.emailOutbox.findMany({
         where: { AND: [awaitingRetry(now), { firstFailedAt: { lte: new Date(now.getTime() - AUTO_RETRY_PAUSE_MS) } }] },
-        select: { id: true },
+        select: { id: true, status: true, autoRetryBy: true },
         orderBy: { id: "asc" },
     });
     let retried = 0;
-    for (const { id } of due) {
+    for (const { id, status, autoRetryBy } of due) {
+        if (!autoRetryBy) continue;
         try {
-            if ((await claimAndSend(id, awaitingRetry(new Date()), false)) !== null) retried++;
+            const unchanged = { AND: [awaitingRetry(new Date()), { status, autoRetryBy }] };
+            if ((await claimAndSend(id, unchanged, false, { status, autoRetryBy })) !== null) retried++;
         } catch (err) {
             logger.error(`[email outbox] could not retry row ${id}:`, err);
         }
