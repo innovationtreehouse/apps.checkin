@@ -437,7 +437,8 @@ async function clearStepsAfterOwnerApproval(tx: Prisma.TransactionClient, actor:
  * snapshots, so each step is given again in order. Each cleared seat is audited as
  * `signoff_voided` and each reopened approval as `approval_cleared`, naming `reason`. An expense
  * past owner approval whose approval reopens returns to owner approval, and every step after it
- * is cleared too.
+ * is cleared too. A fully signed line is frozen: it keeps its approval and seats, audited as
+ * `signoff_kept_frozen` naming the seats kept.
  */
 export async function clearFrom(
   tx: Prisma.TransactionClient,
@@ -447,7 +448,16 @@ export async function clearFrom(
   from: ClearedStep,
   reason: string,
 ): Promise<void> {
-  const lines = lineItemIds ? { lineItemId: { in: lineItemIds } } : {};
+  const expense = (await tx.expense.findUnique({ where: { id: expenseId } }))!;
+  const facts = await signoffFactsByLine(tx, expense, { readOnly: true });
+  const filled = await filledSeatsByLine(tx, expenseId);
+  const targets = lineItemIds ?? [...facts.keys()];
+  const frozen = targets.filter((id) => facts.has(id) && missingSeats(facts.get(id)!, filled.get(id) ?? []).length === 0);
+  for (const lineItemId of frozen) {
+    const kept = (filled.get(lineItemId) ?? []).map((f) => f.seat).sort().join(",");
+    await writeAudit(tx, actor, { expenseId, action: "signoff_kept_frozen", lineItemId, fieldChanged: "seat", valueBefore: kept, valueAfter: kept, notes: `the line is fully signed; not cleared: ${reason}` });
+  }
+  const lines = { lineItemId: { in: targets.filter((id) => !frozen.includes(id)) } };
   const seats: Seat[] = from === "SUBMITTER" ? ["SUBMITTER", "TREASURER", "BOARD"] : ["TREASURER", "BOARD"];
   const voided = await tx.expenseLineSignoff.findMany({ where: { expenseId, seat: { in: seats }, ...lines }, orderBy: { id: "asc" } });
   const reopened = from === "TREASURER" ? [] : await tx.lineItemOwnerApproval.findMany({ where: { expenseId, status: "approved", ...lines }, orderBy: { id: "asc" } });
@@ -484,7 +494,7 @@ export async function clearFrom(
     });
   }
 
-  const { state } = (await tx.expense.findUnique({ where: { id: expenseId }, select: { state: true } }))!;
+  const { state } = expense;
   if (reopened.length > 0 && PAST_OWNER_APPROVAL.has(state)) {
     await clearStepsAfterOwnerApproval(tx, actor, expenseId, state, reason);
     await advanceWorkflowInTx(tx, { expenseId, currentState: state, event: { type: "APPROVAL_REOPENED" }, actor, action: "state_transition", auditNotes: reason });

@@ -1,6 +1,6 @@
 /**
  * A line's catalog inputs to its QuickBooks account are fixed at sign-off for the first post: a later
- * catalog edit does not move a signed line's account, clearing a step clears the snapshot, and a line
+ * catalog edit does not move a signed line's account, a fully signed line keeps its snapshot, and a line
  * whose snapshot failed at sign-off takes it at its first successful posting lookup. A person's Retry or
  * Resubmit before the expense is in QuickBooks reads the live catalog and audits each account it moves.
  */
@@ -116,13 +116,15 @@ describeDb("a signed line's account is fixed at sign-off", () => {
     expect((await snapshot(li)).signedCategory).toBe("Hardware");
   });
 
-  it("clearing the line's approval clears its snapshot", async () => {
+  it("a fully signed line is frozen: clearing its approval keeps its seat and its snapshot", async () => {
     const { id, li } = await seedLine();
     catalogFiles(li, "Hardware");
     await signLine(FINANCE, li, "TREASURER");
 
     await db.$transaction((tx) => clearFrom(tx, { userId: 3 }, id, [li], "APPROVAL", "test"));
-    expect(await snapshot(li)).toEqual({ signedGtin13: null, signedCategory: null, signedSubcategory: null });
+    expect(await snapshot(li)).toEqual({ signedGtin13: GTIN, signedCategory: "Hardware", signedSubcategory: "Cables" });
+    expect(await db.expenseLineSignoff.count({ where: { lineItemId: li } })).toBe(1);
+    expect(await db.expenseAuditLog.findFirst({ where: { expenseId: id, action: "signoff_kept_frozen" } })).toMatchObject({ lineItemId: li, valueBefore: "TREASURER" });
   });
 });
 
