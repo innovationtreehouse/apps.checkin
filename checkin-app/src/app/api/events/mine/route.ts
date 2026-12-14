@@ -76,7 +76,7 @@ export const GET = handler('GET /api/events/mine', async ({ auth }) => {
                     participant: householdMemberById.get(pid),
                     rsvp: ev.rsvps.find((r: typeof ev.rsvps[number]) => r.personId === pid)?.status ?? null,
                     isVolunteer: volunteerKeys.has(`${pid}:${ev.programId}`),
-                    isLead: leadKeys.has(`${pid}:${ev.programId}`)
+                    isProgramLeader: leadKeys.has(`${pid}:${ev.programId}`)
                 }));
         });
 

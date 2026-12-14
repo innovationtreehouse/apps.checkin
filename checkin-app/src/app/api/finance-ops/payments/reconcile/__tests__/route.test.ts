@@ -46,7 +46,7 @@ describe('POST /api/finance-ops/payments/reconcile', () => {
         expect(reconcile).not.toHaveBeenCalled();
     });
 
-    it('403 for a signed-in member without the board role, without running the check', async () => {
+    it('403 for a signed-in member without the finance or board role, without running the check', async () => {
         session.mockResolvedValue({ user: { id: 5, isSysadmin: true, isBoardMember: false } });
         expect((await POST(req())).status).toBe(403);
         expect(reconcile).not.toHaveBeenCalled();
@@ -70,6 +70,15 @@ describe('POST /api/finance-ops/payments/reconcile', () => {
         await recordStartOf();
         expect(auditCreateMock).toHaveBeenCalledWith({
             data: expect.objectContaining({ actorId: 5, actorSystem: null, tableName: 'SHOPIFY_RECONCILE' }),
+        });
+    });
+
+    it('runs the payment check for finance, audited as the finance holder', async () => {
+        session.mockResolvedValue({ user: { id: 8, isFinance: true, isBoardMember: false } });
+        expect((await POST(req())).status).toBe(200);
+        await recordStartOf();
+        expect(auditCreateMock).toHaveBeenCalledWith({
+            data: expect.objectContaining({ actorId: 8, actorSystem: null, tableName: 'SHOPIFY_RECONCILE' }),
         });
     });
 

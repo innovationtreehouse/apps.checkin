@@ -1,8 +1,7 @@
 import prisma from "@/lib/prisma";
 import { badRequest, ApiResponseError } from "@/security/handler";
 import { personActor } from "@/lib/auditActor";
-import { config } from "@/lib/config";
-import { savedQuickBooksAccounts } from "@/lib/finance/quickBooksLists";
+import { listQuickBooksAccounts } from "@/lib/finance/quickBooksLists";
 import { updateBudgetOwner } from "@/lib/finance/budgetOwners";
 import { BOOKS_MAP_ROLE_ACCOUNT_TYPES, BOOKS_MAP_ROLES, QUICKBOOKS_LIST_STALE, isBooksMapRole, staleListRefusal, isQuickBooksId, type BooksMap, type BooksMapRole, type QboAccount } from "@checkin/quickbooks";
 import { BOOKS_MAP_ROLE_LABELS } from "@/lib/finance/booksMapLabels";
@@ -78,27 +77,6 @@ export async function setBooksMapAccount(actorId: number, role: string, body: Re
         });
         return { role, quickBooksAccountId };
     });
-}
-
-// Stand-in accounts for CHECKIN_ENV=local; ids are digits, as the role form requires.
-export const LOCAL_QUICKBOOKS_ACCOUNTS = [
-    { id: "8001", name: "Checking", accountType: "Bank", active: true },
-    { id: "8002", name: "Sales:Shop sales", accountType: "Income", active: true },
-    { id: "8003", name: "Donations:Benevity", accountType: "Income", active: true },
-    { id: "8004", name: "Merchant fees", accountType: "Expense", active: true },
-    { id: "8005", name: "Old savings", accountType: "Bank", active: false },
-    { id: "8006", name: "Shop supplies", accountType: "Expense", active: true },
-    { id: "8007", name: "Equipment repairs", accountType: "Other Expense", active: true },
-    { id: "8008", name: "Kit materials", accountType: "Cost of Goods Sold", active: true },
-    { id: "8009", name: "Equipment", accountType: "Fixed Asset", active: true },
-    { id: "8010", name: "Donations:In-kind", accountType: "Income", active: true },
-    { id: "8011", name: "In-kind clearing", accountType: "Other Current Asset", active: true },
-];
-
-/** Every account in the app's QuickBooks list by its full name, inactive ones flagged, for the role picker and every account check. */
-export async function listQuickBooksAccounts() {
-    if (config.quickBooksMockActive()) return LOCAL_QUICKBOOKS_ACCOUNTS.map((a) => ({ ...a }));
-    return savedQuickBooksAccounts();
 }
 
 const either = new Intl.ListFormat("en", { type: "disjunction" });

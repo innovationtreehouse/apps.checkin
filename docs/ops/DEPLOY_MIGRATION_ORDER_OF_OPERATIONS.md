@@ -61,6 +61,9 @@ npx prisma migrate resolve --applied <migration_name>       # ONLY after manuall
 
 Run this via the same one-off ECS task pattern used for deploys (register a migrate task-def revision, `run-task` with a command override, since the DB is VPC-only and unreachable from outside it). This is exactly the unblock PR #791 needed after merging.
 
+- **Dev:** fix what made the migration fail, run the **Resolve a failed dev migration** workflow (`.github/workflows/db-resolve-rolled-back-dev.yml`) with the migration's name, then re-run the failed Deploy dev job. It only marks the migration rolled back, so use it only for a migration that rolled back whole (one wrapped in `BEGIN`/`COMMIT`).
+- **Staging:** Deploy staging's `resolve_rolled_back` input does the same before its migrate step.
+
 The same P3009 class shows up after a **squash**: PR #792 replaced 49 migration files with one baseline (`20260703130000_squashed_init`). Any database that had already applied the old chain has to have its ledger reconciled by hand before its next deploy —
 
 ```sql
@@ -162,6 +165,13 @@ Rollback: point web's `DATABASE_URL` back at the bootstrap user and `up -d web`.
 3. Record every migration as applied: `docker compose -f deploy/docker-compose.prod.yml --profile migrate run --rm migrate sh -c 'cd checkin-app && for m in prisma/migrations/*/; do n="$(basename "$m")"; out="$(npx --no-install prisma migrate resolve --applied "$n" 2>&1)" || case "$out" in *P3008*) echo "$n is already applied";; *) echo "$out"; exit 1;; esac; done'`. The loop is safe to re-run after a failure partway: a migration already recorded fails with `P3008` and is skipped, and any other error stops the loop.
 
 After that, `migrate` runs normally on every deploy. A fresh volume needs none of this.
+
+### 10. A migration that refuses bad rows ships with their fix
+A migration that counts rows in a bad state and aborts if it finds any (a `DO $$ ... RAISE EXCEPTION` check) ships with one of these:
+- **A backfill that runs before the check** and puts every such row in a good state: earlier in the same migration, or in an earlier migration of the same release.
+- **A page that lists those rows** and lets the owner fix each one, already in prod before the release that brings the check.
+
+"Run this SQL before the deploy" in the release notes is not a gate on its own. Agents cannot query prod, and nothing stops the deploy when nobody runs it. If the check fires, rule 6 applies: prod refuses every later deploy until the migration is marked rolled back, and only dev and staging have a workflow for that.
 
 ## How to verify
 

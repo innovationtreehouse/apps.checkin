@@ -10,8 +10,9 @@
 
 import { PATCH as HOUSEHOLD_PATCH } from '@/app/api/membership-ops/households/[id]/route';
 import { POST as DESIG_POST } from '@/app/api/settings/membership/volunteer-designations/route';
-import { PUT as PARTICIPANT_PUT } from '@/app/api/membership-ops/participants/[id]/route';
+import { PUT as PARTICIPANT_PUT } from '@/app/api/membership-ops/people/[id]/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 
@@ -47,17 +48,17 @@ describe('own-household grant guards', () => {
 
     beforeAll(async () => {
         await wipe();
-        const own = await prisma.household.create({
+        const own = await fixtureClient.household.create({
             data: { name: `Own ${TAG}`, orgMembership: { create: { status: 'ACTIVE', isVolunteerFamily: false } } },
         });
-        const other = await prisma.household.create({
+        const other = await fixtureClient.household.create({
             data: { name: `Other ${TAG}`, orgMembership: { create: { status: 'ACTIVE', isVolunteerFamily: false } } },
         });
         ownHouseholdId = own.id;
         otherHouseholdId = other.id;
-        actorId = (await prisma.person.create({ data: { email: `actor-${TAG}@gmail.com`, name: 'Actor', isBoardMember: true, isSysadmin: true, householdId: own.id } })).id;
-        spouseId = (await prisma.person.create({ data: { email: `spouse-${TAG}@gmail.com`, name: 'Spouse', householdId: own.id } })).id;
-        outsiderId = (await prisma.person.create({ data: { email: `outsider-${TAG}@example.com`, name: 'Outsider', householdId: other.id } })).id;
+        actorId = (await fixtureClient.person.create({ data: { email: `actor-${TAG}@gmail.com`, name: 'Actor', isBoardMember: true, isSysadmin: true, householdId: own.id } })).id;
+        spouseId = (await fixtureClient.person.create({ data: { email: `spouse-${TAG}@gmail.com`, name: 'Spouse', householdId: own.id } })).id;
+        outsiderId = (await fixtureClient.person.create({ data: { email: `outsider-${TAG}@example.com`, name: 'Outsider', householdId: other.id } })).id;
         await prisma.account.create({ data: { userId: outsiderId, type: 'oauth', provider: 'google', providerAccountId: `${TAG}-${outsiderId}` } });
     });
 
@@ -117,7 +118,7 @@ describe('own-household grant guards', () => {
         });
 
         it('refuses an actor whose household cannot be resolved (fail closed)', async () => {
-            const gone = await prisma.person.create({ data: { email: `gone-${TAG}@example.com`, name: 'Gone', householdId: otherHouseholdId } });
+            const gone = await fixtureClient.person.create({ data: { email: `gone-${TAG}@example.com`, name: 'Gone', householdId: otherHouseholdId } });
             await prisma.person.delete({ where: { id: gone.id } });
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: gone.id, isSysadmin: false, isBoardMember: true } });
             const res = await DESIG_POST(jsonReq('POST', { email: `stranger-${TAG}@example.com` }));
@@ -132,7 +133,7 @@ describe('own-household grant guards', () => {
     describe('participant PUT never writes the background-check date', () => {
         const DATE = new Date('2026-03-01T00:00:00.000Z');
         beforeAll(async () => {
-            await prisma.person.update({ where: { id: outsiderId }, data: { lastBackgroundCheck: DATE } });
+            await fixtureClient.person.update({ where: { id: outsiderId }, data: { lastBackgroundCheck: DATE } });
         });
         const dateOf = async (id: number) => (await prisma.person.findUnique({ where: { id } }))?.lastBackgroundCheck ?? null;
 

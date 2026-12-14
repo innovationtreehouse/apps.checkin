@@ -39,6 +39,17 @@ export function postFailure(e: unknown): PostFailure {
   return { ...base, codes: e.codes, requestId: e.requestId, ...(isThrottled(e) && { throttled: true as const }), ...(e.faultText && { faultText: e.faultText }) };
 }
 
+/** Automatic retries a transient failure gets, one per run, before the record goes to finance. */
+export const TRANSIENT_RETRIES = 1;
+
+/**
+ * Whether a failed post is left for the lane's next run instead of finance: a timeout, network
+ * error or 5xx (kind `system`) with a retry left. A second one points at settings or QuickBooks
+ * itself, so finance sees it. Callers handle a throttle before asking.
+ */
+export const retryNextRun = (failure: FailureKind, transientFailures: number): boolean =>
+  failure === "system" && transientFailures < TRANSIENT_RETRIES;
+
 /** The finance-only column's value for a failure: the fault's words, or null. */
 export const faultTextColumn = (f: PostFailure): string | null => f.faultText?.reveal() ?? null;
 

@@ -12,9 +12,11 @@ export interface BucketUse {
 /** What in the expense library still needs bucket `id`, one line per kind; empty when nothing does. */
 export async function unfinishedBucketUses(id: number): Promise<BucketUse[]> {
   const orgId = await getOrgId();
+  // A resolved provisional's GTIN is dead and finance can't move it; its owner already lives on the real part.
+  const resolved = await db.provisionalItemMap.findMany({ where: { orgId, resolvedToGtin13: { not: null } }, select: { provisionalGtin13: true } });
   const [lines, parts] = await Promise.all([
-    db.expenseLineItem.count({ where: { expense: { orgId, state: { notIn: [...CLOSED_STATES] } }, approvals: { some: { ownerId: id } } } }),
-    db.partOwnerMap.count({ where: { orgId, ownerId: id } }),
+    db.expenseLineItem.count({ where: { expense: { orgId, state: { notIn: [...CLOSED_STATES] } }, approvals: { some: { budgetOwnerId: id } } } }),
+    db.partOwnerMap.count({ where: { orgId, budgetOwnerId: id, gtin13: { notIn: resolved.map((r) => r.provisionalGtin13) } } }),
   ]);
   return [
     { what: "open expense lines", count: lines, where: "Finance › Expenses" },

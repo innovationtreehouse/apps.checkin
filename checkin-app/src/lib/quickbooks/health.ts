@@ -1,11 +1,11 @@
 /**
  * QuickBooks rows for the System Status page: the connection, the books closing date, the account
  * types of the books map and of every other stored pick, the age of the app's copy of QuickBooks' lists, the buckets' Classes, whether each posting lane is bound, and the posting slot: who holds it, the queue, each lane's last run, the throttle pause and today's request count. Reads live (token, closing date) only when the page
- * asks, cached briefly, each under a short timeout, so a QuickBooks outage cannot hang it.
+ * asks, and the token alone for the nightly sign-in check, cached briefly, each under a short timeout, so a QuickBooks outage cannot hang it.
  * Never names a realm id, token or secret. Not counted in the nav badge, which stays a
  * presence check with no network read.
  */
-import type { QboAccount } from "@checkin/quickbooks";
+import type { AccessTokenSource, QboAccount } from "@checkin/quickbooks";
 import { kindOf } from "@checkin/component-kit";
 import { message, withTimeout, type ConfigCheck } from "@/lib/configHealth";
 import { tryBuildQuickBooks } from "@/lib/quickbooks/client";
@@ -14,6 +14,7 @@ import { bucketClassesCheck } from "@/lib/finance/bucketClassCheck";
 import type { LastRun, PostingLane } from "@/lib/finance/postingRuns";
 import type { PostingSlotStatus } from "@/lib/finance/quickBooksPosting";
 import { formatDateTime } from "@/lib/time";
+import { clearSignInFailure, recordSignInFailure } from "@/lib/signInFailures";
 
 const CACHE_MS = 60_000;
 
@@ -31,21 +32,40 @@ function quickBooksExpectedHere(): boolean {
     return process.env.CHECKIN_ENV === "prod" || process.env.CHECKIN_ENV === "dev";
 }
 
+/** Asks the refresher for the current token and records the outcome on the Problems list; answers the failure's line, or null. */
+async function refreshSignIn(tokens: AccessTokenSource): Promise<string | null> {
+    try {
+        await withTimeout(tokens.current(), "The token refresher");
+    } catch (err) {
+        await recordSignInFailure("quickbooks", err);
+        const kind = kindOf(err);
+        return kind === "connection" || kind === "settings" ? message(err) : `Off: the token refresher failed (${message(err)}).`;
+    }
+    await clearSignInFailure("quickbooks");
+    return null;
+}
+
+/** The nightly run's check of the QuickBooks sign-in for the Problems list; a QuickBooks that is off has no sign-in to fail. */
+export async function checkQuickBooksSignIn(): Promise<void> {
+    const built = quickBooksExpectedHere() ? tryBuildQuickBooks() : null;
+    if (built?.ok) await refreshSignIn(built.tokens);
+    else await clearSignInFailure("quickbooks");
+}
+
 async function connectionChecks(): Promise<ConfigCheck[]> {
     const id = "quickbooks-connection";
     const label = "QuickBooks connection";
     if (!quickBooksExpectedHere()) {
+        await clearSignInFailure("quickbooks");
         return [{ id, label, ok: true, detail: "Off on this instance by design (QuickBooks runs only on prod and dev)." }, ...notRead(true)];
     }
     const built = tryBuildQuickBooks();
-    if (!built.ok) return [{ id, label, ok: false, detail: `Off: ${built.reason}.` }, ...notRead(false)];
-    try {
-        await withTimeout(built.tokens.current(), "The token refresher");
-    } catch (err) {
-        const kind = kindOf(err);
-        const detail = kind === "connection" || kind === "settings" ? message(err) : `Off: the token refresher failed (${message(err)}).`;
-        return [{ id, label, ok: false, detail }, ...notRead(false)];
+    if (!built.ok) {
+        await clearSignInFailure("quickbooks");
+        return [{ id, label, ok: false, detail: `Off: ${built.reason}.` }, ...notRead(false)];
     }
+    const failure = await refreshSignIn(built.tokens);
+    if (failure) return [{ id, label, ok: false, detail: failure }, ...notRead(false)];
     const company = built.env === "production" ? "production" : "sandbox";
     const [closing, types] = await Promise.all([
         closingDateCheck(() => built.client.bookCloseDate()),

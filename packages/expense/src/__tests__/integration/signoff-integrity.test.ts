@@ -24,7 +24,7 @@ describeDb("seats follow the line's approval", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3], board: [5] }) });
     const id = await seedExpense({ state: "assign_ownership" });
     const li = await seedLineItem(id);
-    await seedApproval(id, li, { ownerId: null });
+    await seedApproval(id, li, { budgetOwnerId: null });
 
     await expect(signLine(FINANCE, li, "TREASURER")).rejects.toMatchObject({ status: 403, message: expect.stringMatching(/not approved yet/) });
     await expect(signLine(BOARD, li, "TREASURER")).rejects.toMatchObject({ status: 403 });
@@ -35,7 +35,7 @@ describeDb("seats follow the line's approval", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2], 101: [4] }, finance: [3], board: [5] }) });
     const id = await seedExpense({ state: "owner_approval", needsReimbursement: true, reimburseePersonId: 1 });
     const li = await seedLineItem(id);
-    const approvalId = await seedApproval(id, li, { ownerId: 100 });
+    const approvalId = await seedApproval(id, li, { budgetOwnerId: 100 });
     await seedSubmitterSeat(li, 1);
 
     await raiseException(principal(2), id, approvalId, "not ours");
@@ -54,15 +54,15 @@ describeDb("a line is assigned only to a live bucket", () => {
   it("FINANCE cannot assign an unknown or archived bucket", async () => {
     const id = await seedExpense({ state: "assign_ownership" });
     const li = await seedLineItem(id);
-    const approvalId = await seedApproval(id, li, { ownerId: null });
+    const approvalId = await seedApproval(id, li, { budgetOwnerId: null });
     await expect(assignOwner(FINANCE, id, approvalId, 555)).rejects.toMatchObject({ status: 400 });
     await expect(assignOwner(FINANCE, id, approvalId, 999)).rejects.toMatchObject({ status: 400 });
 
     const flow = await seedExpense({ state: "owner_approval" });
-    const exception = await seedApproval(flow, await seedLineItem(flow), { ownerId: 100, status: "exception_raised" });
+    const exception = await seedApproval(flow, await seedLineItem(flow), { budgetOwnerId: 100, status: "exception_raised" });
     await expect(financeAssign(FINANCE, flow, exception, 999)).rejects.toMatchObject({ status: 400 });
 
-    expect((await db.lineItemOwnerApproval.findFirst({ where: { id: approvalId } }))!.ownerId).toBeNull();
+    expect((await db.lineItemOwnerApproval.findFirst({ where: { id: approvalId } }))!.budgetOwnerId).toBeNull();
   });
 });
 
@@ -71,7 +71,7 @@ describeDb("seats follow the payee", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3, 4], board: [5] }) });
     const id = await seedExpense({ state: "owner_approval", needsReimbursement: true, reimburseePersonId: 7 });
     const li = await seedLineItem(id);
-    await seedApproval(id, li, { ownerId: 100, status: "approved", decidedByUserId: 2 });
+    await seedApproval(id, li, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
     await seedSubmitterSeat(li, 7);
     await signLine(FINANCE, li, "TREASURER");
 
@@ -98,7 +98,7 @@ describeDb("seats follow the payee", () => {
     const id = await seedExpense({ state: "qb_pending", needsReimbursement: true });
     await db.expense.update({ where: { id }, data: { reimbursementFor: "Pat" } });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, li, { ownerId: 100, status: "approved" });
+    await seedApproval(id, li, { budgetOwnerId: 100, status: "approved" });
 
     await setReimbursee(ORG, id, { personId: 1 }, FINANCE);
     expect((await db.expense.findFirst({ where: { id } }))!.reimbursementFor).toBe("Pat");
@@ -113,7 +113,7 @@ describeDb("seats follow the payee", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [1, 3], board: [5] }) });
     const id = await seedExpense({ state: "qb_pending", needsReimbursement: true, reimburseePersonId: 7 });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, li, { ownerId: 100, status: "approved" });
+    await seedApproval(id, li, { budgetOwnerId: 100, status: "approved" });
 
     const expense = await db.expense.findUniqueOrThrow({ where: { id } });
     expect((await signoffFactsByLine(db, expense)).get(li)!.reimburseeSetter).toBe(1);
@@ -125,7 +125,7 @@ describeDb("seats follow the payee", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3], board: [3, 5] }) });
     const id = await seedExpense({ state: "owner_approval", needsReimbursement: true });
     const li = await seedLineItem(id);
-    await seedApproval(id, li, { ownerId: 100, status: "approved", decidedByUserId: 2 });
+    await seedApproval(id, li, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
 
     await setReimbursee(ORG, id, { personId: 1 }, FINANCE);
 
@@ -136,7 +136,7 @@ describeDb("seats follow the payee", () => {
   it("the outbox commits with the reimbursee the seats were signed for", async () => {
     const id = await seedExpense({ state: "qb_pending", needsReimbursement: true, reimburseePersonId: 9 });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, li, { ownerId: 100, status: "approved" });
+    await seedApproval(id, li, { budgetOwnerId: 100, status: "approved" });
     await signAllLines(id);
 
     await checkAndProcessExpense(ORG, id);

@@ -35,12 +35,12 @@ async function isOutboxed(expenseId: string): Promise<boolean> {
  * The bucket that stops an outboxed, postable expense for a missing QuickBooks Class, or undefined
  * when none does; its name is null for a line with no bucket.
  */
-async function missingClass(expense: { id: string; backfill: boolean; qbTxnId: string | null; qbMatchState: string }, ownerIds: (number | null)[]) {
+async function missingClass(expense: { id: string; backfill: boolean; qbTxnId: string | null; qbMatchState: string }, budgetOwnerIds: (number | null)[]) {
   if (expense.backfill || expense.qbTxnId || !POSTABLE_QB_STATES.includes(expense.qbMatchState)) return undefined;
   if (!(await isOutboxed(expense.id))) return undefined;
-  if (ownerIds.includes(null)) return { bucketName: null };
+  if (budgetOwnerIds.includes(null)) return { bucketName: null };
   const buckets = new Map((await getExpenseRuntime().budgetOwners.list()).map((b) => [b.id, b]));
-  const unclassed = ownerIds.find((id) => id !== null && !buckets.get(id)?.quickBooksClassId);
+  const unclassed = budgetOwnerIds.find((id) => id !== null && !buckets.get(id)?.quickBooksClassId);
   return unclassed == null ? undefined : { bucketName: buckets.get(unclassed)?.name ?? null };
 }
 
@@ -54,7 +54,7 @@ export async function expenseReasons(principal: ExpensePrincipal, expenseId: str
     include: {
       receiptReview: { select: { taxReviewRequired: true, reasons: true, approvedTaxCents: true } },
       taxApproval: { select: { taxCents: true } },
-      approvals: { select: { status: true, ownerId: true } },
+      approvals: { select: { status: true, budgetOwnerId: true } },
       holds: { where: { status: "PENDING" }, select: { lineItemId: true } },
       flags: { where: OPEN_REVIEWS_WHERE, select: { kind: true, detail: true } },
     },
@@ -83,7 +83,7 @@ export async function expenseReasons(principal: ExpensePrincipal, expenseId: str
     signerHeld,
     lastPostError: lastFailure,
     reimburseeVendorLinked: vendorLinked,
-    missingClass: await missingClass(expense, expense.approvals.map((a) => a.ownerId)),
+    missingClass: await missingClass(expense, expense.approvals.map((a) => a.budgetOwnerId)),
     openReviews: expense.flags.flatMap((flag) => {
       const kind = reviewKindOf(flag);
       return kind ? [{ kind, detail: flag.detail }] : [];

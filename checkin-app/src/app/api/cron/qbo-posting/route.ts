@@ -28,13 +28,13 @@ async function inSlot<L extends PostingLane>(lane: L) {
 
 /**
  * Daily QuickBooks posting: first the refresh of the app's copy of QuickBooks' account and Class lists, then expense's step (stranded recovery, the outbox drain, the drift check, the
- * retry of outcome emails still owed),
+ * hand-over of outcome emails still owed to the email outbox),
  * then donation handing completed disbursements to income, then the in-kind drain, then income's drain (reconcile, then the outbox), then income's orphan sweep, then any lane still queued for the posting slot, then the lanes' posting warnings (a lane throttled three runs in a row, or a run that lapsed holding the slot), each a failure of the run.
  * The expense, in-kind and income steps each take the posting slot, so a finance catch-up queued meanwhile runs between them. Answers only to QBO_POSTING_CRON_SECRET (registry `cronSecret`).
  *
  * Each step is isolated, so one failing never stops the other; a failed step is recorded on the
- * run as its error. So is a duplicate check that could not read QuickBooks, and an in-kind lane
- * missing a books-map role while gifts wait. The run ends in finishRun, which records it
+ * run as its error. So is a duplicate check or in-kind drift check that could not read QuickBooks, a
+ * disbursement whose deposit income would not take, and an in-kind lane missing a books-map role while gifts wait. The run ends in finishRun, which records it
  * with the lanes' failures by kind. Counts go to the log only; the
  * response body is `{}`.
  */
@@ -63,7 +63,9 @@ async function postAll(): Promise<string[]> {
         failed.push("expense");
     }
     try {
-        logger.info(`[qbo-posting] donation hand-over ${JSON.stringify(await runDonationDepositHandOver((await getOrg()).id))}`);
+        const handOver = await runDonationDepositHandOver((await getOrg()).id);
+        logger.info(`[qbo-posting] donation hand-over ${JSON.stringify(handOver)}`);
+        if (typeof handOver === "object" && handOver.failed > 0) failed.push("donation hand-over");
     } catch (err) {
         logger.error("[qbo-posting] donation hand-over to income failed:", err);
         stepCrashed(JOB, "donation", err);
@@ -75,7 +77,10 @@ async function postAll(): Promise<string[]> {
         if (inKind && typeof inKind === "object") {
             if ("unconfigured" in inKind) {
                 if (inKind.waiting > 0) failed.push("in-kind unconfigured");
-            } else failed.push(...drainProblems("in-kind", inKind));
+            } else {
+                failed.push(...drainProblems("in-kind", inKind));
+                if ("failed" in inKind.drift) failed.push("in-kind drift check");
+            }
         }
     } catch (err) {
         logger.error("[qbo-posting] in-kind QuickBooks posting failed:", err);
@@ -106,6 +111,8 @@ async function postAll(): Promise<string[]> {
     }
     try {
         for (const { lane, cause, text } of await currentPostingWarnings()) {
+            // A lane that crashed in this run is already recorded by its own step.
+            if (cause === "crashed" && failed.includes(lane)) continue;
             reportTo("quickbooks")({ lane: "posting-slot", kind: cause === "throttled" ? "connection" : "system", faultCodes: [`qb_${cause}`], detail: `${lane}: ${text}` });
             failed.push(`${lane} posting warning`);
         }

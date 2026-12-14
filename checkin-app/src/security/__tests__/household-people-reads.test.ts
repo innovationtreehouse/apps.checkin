@@ -101,7 +101,6 @@ describe(CONTACTS, () => {
 
     it.each([
         ['a household lead', { householdId: HH, householdLead: true }],
-        ['a sysadmin in the household', { householdId: HH, isSysadmin: true }],
     ] as const)('lets %s read the household contacts in their current shape', async (_who, claims) => {
         const { res } = await call(CONTACTS, claims, { LeadEmergencyContact: [contact] });
         expect(res.status).toBe(200);
@@ -110,6 +109,7 @@ describe(CONTACTS, () => {
 
     it.each([
         ['a household member who is not a lead', { householdId: HH, householdLead: false }],
+        ['a sysadmin in the household, not a lead', { householdId: HH, isSysadmin: true }],
         ['BOARD in the household, not a lead', { householdId: HH, isBoardMember: true }],
         ['a keyholder in the household, not a lead', { householdId: HH, isKeyholder: true }],
         ['a person with no household', {}],

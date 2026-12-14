@@ -16,6 +16,7 @@ import { advanceExternalIfComplete } from '@/lib/membership/external';
 import { notifyReviewers } from '@/lib/membership/review';
 import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
 import { checkValidForApplication } from '@/lib/membership/checkStanding';
+import { deliverOutbox } from '@/lib/emailOutbox';
 
 function mockMakeDb() {
     return {
@@ -32,6 +33,7 @@ jest.mock('@/lib/membership/external', () => {
     return { ExternalError: actual.ExternalError, advanceExternalIfComplete: jest.fn() };
 });
 jest.mock('@/lib/membership/review', () => ({ notifyReviewers: jest.fn() }));
+jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
 jest.mock('@/lib/membership/checkStanding', () => ({ checkValidForApplication: jest.fn() }));
@@ -55,6 +57,7 @@ function given(a: { id: number }, s: { id: number }) {
 beforeEach(() => {
     jest.resetAllMocks();
     prisma.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(prisma));
+    jest.mocked(notifyReviewers).mockResolvedValue([60]);
     process_.findMany.mockResolvedValue([]);
     process_.create.mockResolvedValue({ id: 70 });
     process_.updateMany.mockResolvedValue({ count: 1 });
@@ -126,8 +129,20 @@ describe('markCheckStarted — the review', () => {
         expect(auditCreate).toHaveBeenCalledTimes(1);
         expect(auditCreate.mock.calls[0][0].data).toMatchObject({ actorId: 2, action: 'CREATE', affectedEntityId: 70, newData: expect.objectContaining({ checkStarted: true }) });
         expect(notifyReviewers).toHaveBeenCalledTimes(1);
+        expect(deliverOutbox).toHaveBeenCalledWith([60]);
         expect(settleAfterEvent).toHaveBeenCalledWith(10, expect.any(String), {}, expect.anything());
         expect(advanceExternalIfComplete).toHaveBeenCalledWith(40);
+    });
+
+    it('writes the reviewer ping in the stamp\'s transaction, and sends nothing when it rolls back', async () => {
+        const tx = Object.create(prisma);
+        prisma.$transaction.mockImplementationOnce(async (fn: (t: unknown) => unknown) => {
+            await fn(tx);
+            throw new Error('commit failed');
+        });
+        await expect(markCheckStarted(2, 2)).rejects.toThrow('commit failed');
+        expect(notifyReviewers).toHaveBeenCalledWith(tx);
+        expect(deliverOutbox).not.toHaveBeenCalled();
     });
 
 

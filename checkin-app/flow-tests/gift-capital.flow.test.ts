@@ -128,7 +128,7 @@ describe("gift capital review", () => {
 
     const designated = await post(finance, `${giftPath(id)}/capital-review`, {
       lineItems: [
-        { lineItemId: lathe.id, isCapital: true, capitalOwnerId: bucket },
+        { lineItemId: lathe.id, isCapital: true, capitalBudgetOwnerId: bucket },
         { lineItemId: small.id, isCapital: false },
       ],
     });
@@ -143,7 +143,7 @@ describe("gift capital review", () => {
     const seed = (n: number) => post<SeedResult>(finance, "/api/expense/capital-assets/seed", [{ assetNumber: `ITFA${n}`, description: `Probe ${stamp}` }]);
     expect((await seed(base)).json).toMatchObject({ created: 1 });
 
-    const period = await post(finance, `${giftPath(id)}/set-depreciation-cycle`, { items: [{ lineItemId: lathe.id, depreciationYears: 5, ownerId: bucket }] });
+    const period = await post(finance, `${giftPath(id)}/set-depreciation-cycle`, { items: [{ lineItemId: lathe.id, depreciationYears: 5, budgetOwnerId: bucket }] });
     expect(period.status).toBe(200);
 
     // The period is set but nothing is registered yet: the gift waits on registration, not booking alone.
@@ -167,7 +167,7 @@ describe("gift capital review", () => {
     expect((await seed(base + 3)).json).toMatchObject({ created: 0, skipped: 0, errors: 1 });
 
     // The step is taken once.
-    expect((await post(finance, `${giftPath(id)}/set-depreciation-cycle`, { items: [{ lineItemId: lathe.id, depreciationYears: 5, ownerId: bucket }] })).status).toBe(409);
+    expect((await post(finance, `${giftPath(id)}/set-depreciation-cycle`, { items: [{ lineItemId: lathe.id, depreciationYears: 5, budgetOwnerId: bucket }] })).status).toBe(409);
   });
 
   it("skips capital review for a gift under both thresholds", async () => {
@@ -178,6 +178,6 @@ describe("gift capital review", () => {
     expect(gift.waitingOn).not.toContain("capital");
     expect(gift.waitingOn).not.toContain("register");
     expect(gift.lines[0].isCapital).toBeNull();
-    expect((await post(finance, `${giftPath(id)}/capital-review`, { lineItems: [{ lineItemId: gift.lines[0].id, isCapital: true, capitalOwnerId: bucket }] })).status).toBe(409);
+    expect((await post(finance, `${giftPath(id)}/capital-review`, { lineItems: [{ lineItemId: gift.lines[0].id, isCapital: true, capitalBudgetOwnerId: bucket }] })).status).toBe(409);
   });
 });

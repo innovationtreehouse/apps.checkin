@@ -42,7 +42,7 @@ let mockLandsIn = "financial_review";
 
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
-  useLoad: (path: string | null) => ({ data: path === "/r1" ? mockReceipt : path === "/r1/audit-logs" ? mockAudit : null, error: null, reload: mockReload }),
+  useLoad: (path: string | null) => ({ data: path === "/r1" ? { ReceiptView: mockReceipt } : path === "/r1/audit-logs" ? mockAudit : null, error: null, reload: mockReload }),
   useRoles: () => ({ isFinance: mockIsFinance, isBoard: false }),
   send: (...args: unknown[]) => mockSend(...args),
   api: (...args: unknown[]) => mockApi(...args),
@@ -375,7 +375,7 @@ describe("typing the details of a receipt OCR could not read", () => {
     wrap();
     fireEvent.click(screen.getByRole("button", { name: "Read it again" }));
     const asked = await screen.findByRole("dialog");
-    expect(within(asked).getByText(/A good reading replaces the details and lines typed on this receipt/)).toBeInTheDocument();
+    expect(within(asked).getByText(/A good reading keeps the details and lines saved by hand on this receipt, and fills in the rest/)).toBeInTheDocument();
     fireEvent.click(within(asked).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(mockSend).not.toHaveBeenCalled();

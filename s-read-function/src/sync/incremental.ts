@@ -17,6 +17,7 @@ import {
   withSyncRun,
 } from "@checkin/s-ingest-core";
 import type { ShopifyClient } from "../shopify/client.js";
+import { assertRequiredScopes } from "../shopify/scopes.js";
 import { syncDeadlineMinutes } from "../deadline.js";
 import {
   syncOrders,
@@ -52,6 +53,7 @@ export async function runIncremental(
     SyncKind.INCREMENTAL,
     "orders+payouts+balance_txns",
     async (runId) => {
+      await assertRequiredScopes(client);
       const orders = await syncOrders(prisma, client, storeId, cfg, EventSource.INCREMENTAL, runId);
       const payouts = await syncPayouts(prisma, client, storeId, cfg, EventSource.INCREMENTAL, runId);
       const balance = await syncBalanceTransactions(prisma, client, storeId, cfg, EventSource.INCREMENTAL, runId);

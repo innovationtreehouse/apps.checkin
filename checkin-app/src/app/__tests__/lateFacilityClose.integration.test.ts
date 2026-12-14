@@ -14,6 +14,7 @@ import { authenticateRequest } from '@/lib/auth';
 import { LATE_CLOSE_SKEW_MS } from '@/lib/visitTimes';
 import { SCAN_PROTOCOL_VERSION, TRUSTED_REPLAY_PROTOCOL_VERSION } from '@/lib/scanProtocol';
 import type { Person } from '@/generated/prisma/client';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/auth', () => ({ authenticateRequest: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({
@@ -45,7 +46,7 @@ describe('Late facility close (real DB)', () => {
 
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
-        const mk = (name: string, isKeyholder: boolean) => prisma.person.create({
+        const mk = (name: string, isKeyholder: boolean) => fixtureClient.person.create({
             data: { name, email: `${name.toLowerCase()}-${TAG}@example.com`, isKeyholder, household: { create: { name: 'Test HH' } } },
         });
         keyholder = await mk('Key', true);

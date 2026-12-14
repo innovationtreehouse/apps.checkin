@@ -10,6 +10,7 @@ const base: ProcessRow = {
   bgConsentAt: null,
   bgClearedAt: null,
   paidAt: null,
+  membershipYear: null,
   attestations: [],
   requestedForHouseholdId: null,
   requestedForHousehold: null,
@@ -127,10 +128,10 @@ describe("reviewsFor and applicationsFor", () => {
     expect(applicationsFor(review, rows)).toEqual([]);
   });
 
-  it("finds no review for an application carrying only the legacy flag", () => {
+  it("finds no review, and no check started, for an application carrying only its own bgConsentAt", () => {
     const app = application(1, 1, { bgConsentAt: "2026-01-02T00:00:00.000Z" });
     expect(reviewsFor(app, [app])).toEqual([]);
-    expect(householdCheckStarted(app, [app])).toBe(true);
+    expect(householdCheckStarted(app, [app])).toBe(false);
   });
 });
 

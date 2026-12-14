@@ -30,7 +30,7 @@ export async function unfinishedBucketUses(id: number): Promise<BucketUse[]> {
   const orgId = await getOrgId();
   const capitalLines = { capitalBucketId: id, isCapital: true, registeredAt: null, donation: { orgId, decisionOutcome: "ACCEPTED" } };
   const [gifts, goods, receiptCapital, manualCapital] = await Promise.all([
-    db.transaction.findMany({ where: { orgId, ownerId: id, feeReleasedAt: null }, select: { disbursementId: true } }),
+    db.transaction.findMany({ where: { orgId, budgetOwnerId: id, feeReleasedAt: null }, select: { disbursementId: true } }),
     unbookedGiftsIn(id),
     db.inKindDonationLine.count({ where: capitalLines }),
     db.manualInKindDonationLine.count({ where: capitalLines }),

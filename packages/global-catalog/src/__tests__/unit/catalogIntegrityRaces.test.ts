@@ -1,6 +1,5 @@
-import { backendPid, waitersBehind } from "@checkin/pg-test-harness";
 import { beforeAll, beforeEach, expect, it } from "vitest";
-import { describeDb, resetDb } from "../helpers/db";
+import { describeDb, racing, resetDb } from "../helpers/db";
 import { initDb, prisma } from "../../db";
 import type { Prisma } from "../../generated/prisma/client";
 import { configureCatalog } from "../../runtime";
@@ -41,31 +40,6 @@ beforeEach(async () => {
 
 const activeRefs = () => prisma.itemReference.findMany({ where: { ...PART_ROW, archivedAt: null } });
 const post = (body: object) => ({ req: new Request("http://test/refs", { method: "POST", body: JSON.stringify(body) }), params: {} });
-
-/** Runs `action` while another transaction holds `hold` uncommitted, committing once `action` waits on its locks. */
-async function racing<T>(hold: (tx: Prisma.TransactionClient) => Promise<unknown>, action: () => Promise<T>): Promise<PromiseSettledResult<T>> {
-  let release!: () => void;
-  const released = new Promise<void>((r) => (release = r));
-  let held!: (pid: number) => void;
-  const isHeld = new Promise<number>((r) => (held = r));
-  const holder = prisma.$transaction(
-    async (tx) => {
-      await hold(tx);
-      held(await backendPid(tx));
-      await released;
-    },
-    { timeout: 20_000 },
-  );
-  const holderPid = await isHeld;
-  const result = Promise.allSettled([action()]).then(([r]) => r);
-  try {
-    await waitersBehind(prisma, holderPid);
-  } finally {
-    release();
-    await holder;
-  }
-  return result;
-}
 
 /** Another writer that took the key's lock and is about to commit a reference to G1. */
 const competingReferenceOnG1 = async (tx: Prisma.TransactionClient) => {
@@ -112,7 +86,7 @@ describeDb("one lookup key points at one item", () => {
     const moved = await prisma.itemReference.create({ data: { gtin13: G1, ...PART_ROW, retailer: "Shop A" } });
     await prisma.itemReference.create({ data: { gtin13: G1, ...PART_ROW, retailer: "Shop B" } });
     const conflict = await prisma.referenceConflict.create({
-      data: { itemReferenceId: moved.id, existingGtin13: G1, proposedGtin13: G2, receiptId: "r-1", lineItemId: 1 },
+      data: { orgId: ORG.orgId, itemReferenceId: moved.id, existingGtin13: G1, proposedGtin13: G2, receiptId: "r-1", lineItemId: 1 },
     });
 
     await expect(resolveConflict(conflict.id, 1, "use_proposed", G1)).rejects.toMatchObject({ status: 409 });
@@ -124,7 +98,7 @@ describeDb("one lookup key points at one item", () => {
   it("moving the only reference with its key onto a new item is allowed", async () => {
     const moved = await prisma.itemReference.create({ data: { gtin13: G1, ...PART_ROW } });
     const conflict = await prisma.referenceConflict.create({
-      data: { itemReferenceId: moved.id, existingGtin13: G1, proposedGtin13: G2, receiptId: "r-1", lineItemId: 1 },
+      data: { orgId: ORG.orgId, itemReferenceId: moved.id, existingGtin13: G1, proposedGtin13: G2, receiptId: "r-1", lineItemId: 1 },
     });
 
     await resolveConflict(conflict.id, 1, "use_proposed", G1);
@@ -170,7 +144,7 @@ describeDb("a reference that changes while a write is on its way", () => {
     await prisma.itemReference.create({ data: { gtin13: G1, ...PART_ROW, retailer: "Shop A" } });
     const ref = await prisma.itemReference.create({ data: own });
     const conflict = await prisma.referenceConflict.create({
-      data: { itemReferenceId: ref.id, existingGtin13: G1, proposedGtin13: G2, receiptId: "r-1", lineItemId: 1 },
+      data: { orgId: ORG.orgId, itemReferenceId: ref.id, existingGtin13: G1, proposedGtin13: G2, receiptId: "r-1", lineItemId: 1 },
     });
     return { ref, conflict };
   }
@@ -255,6 +229,14 @@ describeDb("conversion challenges", () => {
     expect((await prisma.itemReference.findUniqueOrThrow({ where: { id: ref.id } })).conversionFactor).toBe(1);
     expect((await prisma.conversionChallenge.findUnique({ where: { id: pending.id } }))?.status).toBe("pending");
     expect(await prisma.orgEvent.count({ where: { eventType: "conversion_challenge_accepted" } })).toBe(0);
+  });
+
+  it("submitting a challenge on an archived reference is a 409 and creates nothing", async () => {
+    const ref = await prisma.itemReference.create({ data: { gtin13: G1, ...PART_ROW, conversionFactor: 1, archivedAt: new Date() } });
+
+    await expect(challenge(ref.id, 2)).rejects.toMatchObject({ status: 409, message: "This reference is archived" });
+
+    expect(await prisma.conversionChallenge.count({ where: { itemReferenceId: ref.id } })).toBe(0);
   });
 
   it("an accept racing an archive of its reference gets a 409", async () => {

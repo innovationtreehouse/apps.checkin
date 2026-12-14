@@ -12,6 +12,7 @@ import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { isComponentHttpError, parseId } from "@checkin/component-kit";
 import { orgToday } from "@/lib/appSettings";
+import { REMINDERS_FIRST } from "@/lib/programs/reservationRules";
 
 /** A sync claim this old belongs to a run that died; the next run may take it over. Well past the creation calls' 20s-per-request deadlines. */
 const SYNC_CLAIM_STALE_MS = 10 * 60_000;
@@ -52,6 +53,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
 
     try {
         const program = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
+        if (program.reservationsEnabled && !program.confirmationRemindersSetAt) return apiError(REMINDERS_FIRST, 409);
 
         // The store sells at the full price; the member price is never sent to it.
         const basePriceCents = program.nonOrgMemberPriceCents;
@@ -61,7 +63,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
             return apiError("Program checkout is already configured (or the program is free).", 400);
         }
         if (!basePriceCents || basePriceCents <= 0) {
-            return apiError("Set a full (non-member) price before syncing to Shopify; the member price is never sent to the store.", 400);
+            return apiError("Set a full price before syncing to Shopify; the Treehouse Member price is never sent to the store.", 400);
         }
 
         // An ended sale or program never goes back on sale: its public item is created hidden, with no stock.

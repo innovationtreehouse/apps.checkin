@@ -67,7 +67,7 @@ export default function HouseholdCheckins() {
     }, "Visit updated.");
 
   const remove = (v: Visit) => {
-    if (!window.confirm(`Delete this visit for ${v.person?.name || "this member"}? It will no longer count toward their hours.`)) return;
+    if (!window.confirm(`Delete this visit for ${v.person?.name || "this household member"}? It will no longer count toward their hours.`)) return;
     void submit(v.id, { method: "DELETE" }, "Visit deleted.");
   };
 

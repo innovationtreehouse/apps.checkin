@@ -17,11 +17,13 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { notifyNewProgramAnnounced } from '@/lib/notifications';
 import { maybeAnnounceOnOpen } from '@/lib/programAnnounce';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
 jest.mock('@/lib/notifications', () => ({
+    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     // route.ts's fire-without-await edge does `notifyNewProgramAnnounced(...).catch(...)`
     // — the mock must resolve so `.catch` is defined.
     notifyNewProgramAnnounced: jest.fn().mockResolvedValue(undefined),
@@ -35,7 +37,7 @@ const patch = (id: number, body: Record<string, unknown>) =>
         new Request(`http://localhost:4000/api/programs/${id}`, {
             method: 'PATCH',
             body: JSON.stringify(body),
-        }) as unknown as Request,
+        }) as unknown as import("next/server").NextRequest,
         { params: Promise.resolve({ id: String(id) }) },
     );
 
@@ -53,11 +55,11 @@ describe('New-program announce notification trigger', () => {
         await prisma.auditLog.deleteMany({ where: { actorId: { in: existingUserIds } } });
         await prisma.person.deleteMany({ where: { id: { in: existingUserIds } } });
 
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-announce-notify-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: 'lead-announce-notify-test@example.com', name: 'Lead', household: { create: { name: "Test HH" } } },
         });
         leadId = lead.id;

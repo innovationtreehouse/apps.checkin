@@ -11,12 +11,12 @@ import type { Session } from 'next-auth';
 export type SessionUser = NonNullable<Session['user']>;
 
 /**
- * Business role field names from the Person model.
- * Used by withAuth() to check roles directly via user[role] === true.
+ * Business role field names from the Person model, always stamped as booleans on
+ * an authenticated user.
  */
 export type BusinessRole = 'isSysadmin' | 'isBoardMember' | 'isKeyholder' | 'isBackgroundCheckReviewer' | 'isOperations';
 
-/** Session role flags a client nav or page gate may check: the business roles plus FINANCE. */
+/** Session role flags a nav, page gate or withAuth() roles list may check: the business roles plus FINANCE. */
 export type NavRole = BusinessRole | 'isFinance';
 
 /**

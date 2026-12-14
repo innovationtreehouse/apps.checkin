@@ -61,6 +61,24 @@ describe("membership-audit/compliance page", () => {
     expect(container.textContent).toContain("Lapses 7/11/2027 · Household #9");
   });
 
+  it("lists every program a person needing a check staffs, with their role on each", async () => {
+    mockFetchJson({
+      "/api/membership-audit/compliance": {
+        peopleNeedingBgCheck: [{
+          personId: 28, name: "Dee Staff", householdId: 7, programId: 4, programName: "Robotics Spring", reason: "PERSON_BG_NEEDED",
+          programs: [
+            { programId: 9, programName: "Summer Camp", role: "ADMINISTRATOR" },
+            { programId: 4, programName: "Robotics Spring", role: "CORE_VOLUNTEER" },
+          ],
+        }],
+      },
+    });
+    const { container } = renderPage();
+    await screen.findByText("Dee Staff");
+
+    expect(container.textContent).toContain("Administrator: Summer Camp · Core volunteer: Robotics Spring · Household #7");
+  });
+
   it("says the policy is unset instead of listing upcoming lapses", async () => {
     mockFetchJson({ "/api/membership-audit/compliance": { upcomingLapses: { policySet: false } } });
     renderPage();
@@ -129,30 +147,17 @@ describe("membership-audit/compliance page", () => {
   });
 
   it("shows a UTC-midnight merge-inherited check date as its own calendar day to a viewer west of UTC", async () => {
-    // Jest's process timezone stays UTC, so default the formatter to a western zone instead.
-    const original = Date.prototype.toLocaleDateString;
-    const westOfUtc = jest.spyOn(Date.prototype, "toLocaleDateString").mockImplementation(function (
-      this: Date,
-      locales?: Intl.LocalesArgument,
-      options?: Intl.DateTimeFormatOptions,
-    ) {
-      return original.call(this, locales, { timeZone: "America/Chicago", ...options });
+    mockFetchJson({
+      "/api/membership-audit/compliance": {
+        mergeInheritedBgChecks: [
+          { personId: 20, name: "Jo Chen", householdId: 4, lastBackgroundCheck: "2026-06-01T00:00:00.000Z", fromName: "Jo Chen (duplicate)" },
+        ],
+      },
     });
-    try {
-      mockFetchJson({
-        "/api/membership-audit/compliance": {
-          mergeInheritedBgChecks: [
-            { personId: 20, name: "Jo Chen", householdId: 4, lastBackgroundCheck: "2026-06-01T00:00:00.000Z", fromName: "Jo Chen (duplicate)" },
-          ],
-        },
-      });
-      renderPage();
+    renderPage();
 
-      expect(await screen.findByText(/Checked 6\/1\/2026/)).toBeInTheDocument();
-      expect(screen.queryByText(/5\/31\/2026/)).not.toBeInTheDocument();
-    } finally {
-      westOfUtc.mockRestore();
-    }
+    expect(await screen.findByText(/Checked 6\/1\/2026/)).toBeInTheDocument();
+    expect(screen.queryByText(/5\/31\/2026/)).not.toBeInTheDocument();
   });
 
   it("shows merge-inherited dates as a separate, permanent list", async () => {

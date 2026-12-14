@@ -145,7 +145,7 @@ describe(OUTREACH, () => {
         senderId: 2,
         startedAt: '2026-11-01T10:00:00.000Z',
         completedAt,
-        counts: { queued: 0, sent: 10, failed: 1, skipped_denied: 0, skipped_not_member: 2, skipped_not_audience: 0, sending: 0, total: 13 },
+        counts: { queued: 0, sent: 10, failed: 1, skipped_denied: 0, skipped_not_member: 2, skipped_not_audience: 0, sending: 0, stuck: 1, dismissed: 1, total: 15 },
     });
     const status = { inFlight: null, lastCompleted: send(4, '2026-11-01T11:00:00.000Z') };
 
@@ -193,8 +193,11 @@ describe(OUTREACH, () => {
         for (const field of ['id', 'emailType', 'audience', 'senderId', 'startedAt', 'completedAt']) {
             expect([field, tierOf('OutreachSend', field)]).toEqual([field, tierOf('BulkSend', field)]);
         }
-        for (const field of ['queued', 'sent', 'failed', 'skipped_denied', 'skipped_not_member', 'skipped_not_audience', 'sending', 'total']) {
+        for (const field of ['queued', 'sent', 'failed', 'skipped_denied', 'skipped_not_member', 'skipped_not_audience', 'sending', 'stuck', 'dismissed', 'total']) {
             expect([field, tierOf('OutreachSendCounts', field)]).toEqual([field, tierOf('BulkSendItem', 'status')]);
+        }
+        for (const field of ['stuck', 'dismissed']) {
+            expect([field, tierOf('OutreachSendCounts', field)]).toEqual([field, tierOf('EmailOutbox', 'status')]);
         }
     });
 });

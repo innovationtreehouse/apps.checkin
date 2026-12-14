@@ -6,6 +6,7 @@ import { Alert, Anchor, Badge, Button, Code, CloseButton, Group, Pagination, Seg
 import { formatGtinDisplay } from "../lib/gtin";
 import { errorMessage, lastPage, PAGE_SIZE, useCanSeeReceiving, useLoad } from "../components/api";
 import { LoadError, showError, useSetUrlFilters, useUrlPage } from "@checkin/component-ui";
+import { FailedStepNote } from "../components/FailedStepNote";
 
 interface LogRow {
   id: number;
@@ -48,6 +49,12 @@ const FIELD_LABELS: Record<string, string> = {
   desiredQuantity: "Desired Quantity",
   locationId: "Location",
   backstockLocationId: "Backstock Location",
+};
+
+/** side_effect: a change the system made to keep an item consistent while carrying out a user's action. */
+const CHANGE_TYPE_BADGES: Record<string, { label: string; color: string }> = {
+  manual: { label: "manual", color: "gray" },
+  side_effect: { label: "side effect", color: "orange" },
 };
 
 type View = "parts" | "applies";
@@ -162,7 +169,7 @@ function PartsView({ receiptId, onReceipt }: { receiptId: string; onReceipt: (id
                     {rows.data.map((entry) => (
                       <Table.Tr key={entry.id}>
                         <Table.Td>{new Date(entry.changedAt).toLocaleString()}</Table.Td>
-                        <Table.Td><Badge color={entry.changeType === "manual" ? "gray" : "blue"} variant="light">{entry.changeType}</Badge></Table.Td>
+                        <Table.Td><Badge color={CHANGE_TYPE_BADGES[entry.changeType]?.color ?? "blue"} variant="light">{CHANGE_TYPE_BADGES[entry.changeType]?.label ?? entry.changeType}</Badge></Table.Td>
                         <Table.Td ff="monospace">{formatGtinDisplay(entry.gtin13)}</Table.Td>
                         <Table.Td>{FIELD_LABELS[entry.fieldChanged] ?? entry.fieldChanged}</Table.Td>
                         <Table.Td>{entry.valueBefore ?? "—"}</Table.Td>
@@ -230,6 +237,7 @@ function AppliesView({ status, onStatus, onReceipt, receivedReceiptIds }: {
           : rows.data.length === 0 ? <Text c="dimmed">{status === "failed" ? "No failed applies." : "No receipts or donations applied yet."}</Text>
             : (
               <>
+                {rows.data.some((r) => r.status === "failed") && <FailedStepNote />}
                 <Table striped highlightOnHover withTableBorder>
                   <Table.Thead>
                     <Table.Tr>

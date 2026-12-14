@@ -12,7 +12,7 @@ import type { MirrorOrder } from "@/lib/shopifyRead/client";
 
 jest.mock("@/lib/prisma", () => ({ __esModule: true, default: {} }));
 jest.mock("@/lib/membership/payment", () => ({ activateByProcessId: jest.fn() }));
-jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardPaymentException: jest.fn() }));
+jest.mock("@/lib/membership/boardAlerts", () => ({ enqueueBoardPaymentException: jest.fn() }));
 jest.mock("@/lib/shopifyRead/client", () => ({}));
 
 import { usesVolunteerCodeUnentitled } from "../reconcile/membership";

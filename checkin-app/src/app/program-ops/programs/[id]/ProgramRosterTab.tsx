@@ -146,30 +146,30 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
     if (!newVolId) return;
     setSaving(true);
     try {
-      await saveVolunteer('POST', { participantId: parseInt(newVolId) }, volLabel || 'This person', () => { setNewVolId(""); setVolLabel(""); });
+      await saveVolunteer('POST', { personId: parseInt(newVolId) }, volLabel || 'This person', () => { setNewVolId(""); setVolLabel(""); });
     } finally {
       setSaving(false);
     }
   };
 
-  const handleRemoveVolunteer = (participantId: number) => {
-    setPendingRemoveVolId(participantId);
+  const handleRemoveVolunteer = (personId: number) => {
+    setPendingRemoveVolId(personId);
     openConfirmRemoveVol();
   };
 
   const confirmRemoveVolunteer = async () => {
     if (pendingRemoveVolId === null) return;
     closeConfirmRemoveVol();
-    const participantId = pendingRemoveVolId;
+    const personId = pendingRemoveVolId;
     setPendingRemoveVolId(null);
-    const ok = await mutate(`/api/programs/${programId}/volunteers`, { method: 'DELETE', body: JSON.stringify({ participantId }) });
+    const ok = await mutate(`/api/programs/${programId}/volunteers`, { method: 'DELETE', body: JSON.stringify({ personId }) });
     if (ok) await fetchProgram();
   };
 
-  const handleToggleCore = async (participantId: number, isCore: boolean, name: string) => {
+  const handleToggleCore = async (personId: number, isCore: boolean, name: string) => {
     setSaving(true);
     try {
-      await saveVolunteer('PATCH', { participantId, isCore }, name);
+      await saveVolunteer('PATCH', { personId, isCore }, name);
     } finally {
       setSaving(false);
     }
@@ -206,7 +206,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
     try {
       const data = await api<ApiFeedback>(`/api/programs/${programId}/participants`, {
         method: 'POST',
-        body: JSON.stringify({ participantId: personId, ...fields }),
+        body: JSON.stringify({ personId, ...fields }),
       });
       if (data?.warning) showWarning(data.warning);
       setEnrollTarget(null);
@@ -232,10 +232,10 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
   const confirmRemoveParticipant = async (mode: 'remove' | 'withdraw') => {
     if (pendingRemovePart === null) return;
     closeConfirmRemovePart();
-    const participantId = pendingRemovePart.personId;
+    const personId = pendingRemovePart.personId;
     const reason = removeReason.trim();
     setPendingRemovePart(null);
-    const body = pendingRemoveNeedsReason ? { participantId, mode, reason } : { participantId, mode };
+    const body = pendingRemoveNeedsReason ? { personId, mode, reason } : { personId, mode };
     const result = await mutate(`/api/programs/${programId}/participants`, { method: 'DELETE', body: JSON.stringify(body) });
     if (result) {
       if (result.data?.notice) showWarning(result.data.notice);

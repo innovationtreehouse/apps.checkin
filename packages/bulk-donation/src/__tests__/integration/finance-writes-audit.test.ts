@@ -34,14 +34,14 @@ async function onlyEvent() {
 describeDb("FINANCE writes are audited", () => {
   it("deleting a comment rule records COMMENT_RULE_DELETED without the donor comment", async () => {
     const rule = await db.transactionCommentRule.create({
-      data: { orgId, comment: "for the robotics team", ownerId: 9, createdByUserId: 1 },
+      data: { orgId, comment: "for the robotics team", budgetOwnerId: 9, createdByUserId: 1 },
     });
 
     await rules.deleteCommentRule({ req: req("DELETE"), params: { id: String(rule.id) } });
 
     const event = await onlyEvent();
     expect(event).toMatchObject({ entityType: "comment_rule", entityId: String(rule.id), eventType: "COMMENT_RULE_DELETED" });
-    expect(event.payload).not.toContain("robotics");
+    expect(JSON.parse(event.payload ?? "{}")).toEqual({ budgetOwnerId: 9 });
     expect(await db.transactionCommentRule.count()).toBe(0);
   });
 

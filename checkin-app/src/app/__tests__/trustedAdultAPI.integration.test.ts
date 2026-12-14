@@ -15,6 +15,7 @@ import { GET as OPERATIONAL } from '@/app/api/trusted-adults/operational/route';
 import { POST as DECISION } from '@/app/api/safety/trusted-adults/decision/route';
 import { POST as OVERRIDE } from '@/app/api/safety/trusted-adults/override/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { runExpirySweep } from '@/lib/trusted-adult/service';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
@@ -24,6 +25,7 @@ jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
 }));
+jest.mock('@/lib/emailTransport', () => ({ deliverEmail: jest.fn().mockResolvedValue({ outcome: 'sent', messageId: null }) }));
 
 const TAG = 'trustedadult-api-test';
 const SHARED = 'Grandma may pick up the kids.';
@@ -56,7 +58,7 @@ describe('Trusted Adults API', () => {
             await prisma.trustedAdult.deleteMany({ where: { householdId: { in: ids } } });
             const parts = await prisma.person.findMany({ where: { householdId: { in: ids } }, select: { id: true } });
             const pids = parts.map((p) => p.id);
-            await prisma.programParticipant.deleteMany({ where: { personId: { in: pids } } });
+            await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: pids } } });
             await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         }
@@ -67,23 +69,23 @@ describe('Trusted Adults API', () => {
         await wipe();
         const fhh = await prisma.household.create({ data: { name: `Family HH ${TAG}` } });
         familyHh = fhh.id;
-        leadId = (await prisma.person.create({ data: { name: 'Lead', householdId: familyHh } })).id;
+        leadId = (await fixtureClient.person.create({ data: { name: 'Lead', householdId: familyHh } })).id;
         await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
-        childId = (await prisma.person.create({ data: { name: 'Child', householdId: familyHh } })).id;
+        childId = (await fixtureClient.person.create({ data: { name: 'Child', householdId: familyHh } })).id;
 
         boardHh = (await prisma.household.create({ data: { name: `Board HH ${TAG}` } })).id;
-        boardId = (await prisma.person.create({ data: { name: 'Board', isBoardMember: true, householdId: boardHh } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'Board', isBoardMember: true, householdId: boardHh } })).id;
         keyholderHh = (await prisma.household.create({ data: { name: `Key HH ${TAG}` } })).id;
-        keyholderId = (await prisma.person.create({ data: { name: 'Key', isKeyholder: true, householdId: keyholderHh } })).id;
+        keyholderId = (await fixtureClient.person.create({ data: { name: 'Key', isKeyholder: true, householdId: keyholderHh } })).id;
         programLeadHh = (await prisma.household.create({ data: { name: `PL HH ${TAG}` } })).id;
-        programLeadId = (await prisma.person.create({ data: { name: 'PL', householdId: programLeadHh } })).id;
+        programLeadId = (await fixtureClient.person.create({ data: { name: 'PL', householdId: programLeadHh } })).id;
         outsiderHh = (await prisma.household.create({ data: { name: `Out HH ${TAG}` } })).id;
-        outsiderId = (await prisma.person.create({ data: { name: 'Out', householdId: outsiderHh } })).id;
+        outsiderId = (await fixtureClient.person.create({ data: { name: 'Out', householdId: outsiderHh } })).id;
 
         // Program led by programLeadId with the family's child enrolled.
         const prog = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Prog ${TAG}`, leadMentorId: programLeadId } });
         programId = prog.id;
-        await prisma.programParticipant.create({ data: { programId, personId: childId, status: 'ACTIVE' } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: childId, status: 'ACTIVE' } });
     });
 
     afterAll(async () => {

@@ -10,7 +10,7 @@ import type { MirrorOrder } from "@/lib/shopifyRead/client";
 
 jest.mock("@/lib/prisma", () => ({ __esModule: true, default: {} }));
 jest.mock("@/lib/membership/payment", () => ({ activateByProcessId: jest.fn() }));
-jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardPaymentException: jest.fn() }));
+jest.mock("@/lib/membership/boardAlerts", () => ({ enqueueBoardPaymentException: jest.fn().mockResolvedValue([]) }));
 jest.mock("@/lib/shopify/stock", () => ({ adjustProgramInventory: jest.fn() }));
 jest.mock("@/lib/programs/memberDiscountCode", () => ({ unentitledMemberCodeUse: jest.fn().mockResolvedValue(false) }));
 jest.mock("@/lib/programs/activateEnrollment", () => ({ activateProgramEnrollment: jest.fn().mockResolvedValue({ activatedCount: 1 }) }));
@@ -48,7 +48,7 @@ function order(sig: string | null): MirrorOrder {
         ...(sig ? [{ key: "CheckMeIn_Checkout_Sig", value: sig }] : []),
     ];
     return {
-        orderGid: "gid://shopify/Order/900", legacyId: "900", customerEmail: null, financialStatus: "PAID",
+        orderGid: "gid://shopify/Order/900", legacyId: "900", name: null, customerEmail: null, financialStatus: "PAID",
         totalCents: 5000, subtotalCents: 5000, totalRefundedCents: 0, discountCents: 0, discountCodes: [],
         processedAt: null, cancelledAt: null, updatedAt: new Date("2026-10-16T09:00:00Z"),
         lastSyncedAt: new Date("2026-10-16T09:00:00Z"), noteAttributes,
@@ -64,6 +64,7 @@ afterAll(() => {
 beforeEach(() => {
     jest.clearAllMocks();
     Object.assign(prisma, {
+        $transaction: (fn: (tx: typeof prisma) => unknown) => fn(prisma),
         boardSettings: { findUnique: jest.fn().mockResolvedValue(null), update: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
         orgMembershipProcess: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
         programParticipant: { findFirst: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(1), findMany: jest.fn().mockResolvedValue([]) },
@@ -82,6 +83,7 @@ async function reconcile(o: MirrorOrder, householdOfChild: number) {
 }
 
 const raisedKinds = () => exceptionCreate.mock.calls.map((c) => c[0].data.kind);
+const raisedReasons = () => exceptionCreate.mock.calls.map((c) => c[0].data.reason);
 
 describe("runReconcile — program checkout ownership", () => {
     it("activates a child named by their own household's signed checkout", async () => {
@@ -94,12 +96,28 @@ describe("runReconcile — program checkout ownership", () => {
         await reconcile(order(signCheckout(PROGRAM, [CHILD], OWN_HOUSEHOLD)), OTHER_HOUSEHOLD);
         expect(activate).not.toHaveBeenCalled();
         expect(raisedKinds()).toEqual(["UNMATCHED_ORDER"]);
+        expect(raisedReasons()).toEqual(["The order's checkout signature was made for a different household or set of children than the order names."]);
+    });
+
+    it("says no household holds the people when none of them is found", async () => {
+        childHouseholds.mockResolvedValue([]);
+        (mirror.ordersSyncedAfter as jest.Mock).mockResolvedValue([order(signCheckout(PROGRAM, [CHILD], OWN_HOUSEHOLD))]);
+        await runReconcile();
+        expect(raisedReasons()).toEqual([`None of the people the order names (#${CHILD}) belongs to a household.`]);
+    });
+
+    it("says the attributes cannot be read when Program_ID is not a number", async () => {
+        const unreadable = { ...order(null), noteAttributes: [{ key: "CheckMeIn_Account_ID", value: String(CHILD) }, { key: "Program_ID", value: "abc" }] };
+        await reconcile(unreadable, OWN_HOUSEHOLD);
+        expect(raisedKinds()).toEqual(["UNMATCHED_ORDER"]);
+        expect(raisedReasons()[0]).toMatch(/Program_ID or CheckMeIn_Account_ID attribute cannot be read/);
     });
 
     it("raises and activates nobody when the order carries no signature", async () => {
         await reconcile(order(null), OWN_HOUSEHOLD);
         expect(activate).not.toHaveBeenCalled();
         expect(raisedKinds()).toEqual(["UNMATCHED_ORDER"]);
+        expect(raisedReasons()[0]).toMatch(/no checkout signature: it was bought straight from the store/);
     });
 
     it("names every child an unmatched order names", async () => {
@@ -115,7 +133,10 @@ describe("runReconcile — program checkout ownership", () => {
     it("says which child an unmatched order pays for is unknown when it could be any of several", async () => {
         const twoChildren = { ...order(null), noteAttributes: [{ key: "CheckMeIn_Account_ID", value: `${CHILD},42` }, { key: "Program_ID", value: String(PROGRAM) }] };
         await reconcile(twoChildren, OWN_HOUSEHOLD);
-        for (const [call] of exceptionCreate.mock.calls) expect(call.data.evidence).toMatch(/which one it pays for is unknown/);
+        for (const [call] of exceptionCreate.mock.calls) {
+            expect(call.data.evidence).toMatch(/which one it pays for is unknown/);
+            expect(call.data.reason).toMatch(/^The order has no checkout signature.*which one it pays for is unknown\.$/);
+        }
     });
 
     it("adds no such note when the order names one child", async () => {

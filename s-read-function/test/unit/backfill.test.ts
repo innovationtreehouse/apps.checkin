@@ -37,7 +37,10 @@ vi.mock("../../src/sync/streams.js", () => ({
   syncBalanceTransactions: vi.fn().mockResolvedValue({ count: 5, inserted: 5, maxOccurredAt: null }),
 }));
 
+vi.mock("../../src/shopify/scopes.js", () => ({ assertRequiredScopes: vi.fn() }));
+
 import { runBackfill } from "../../src/sync/backfill.js";
+import { assertRequiredScopes } from "../../src/shopify/scopes.js";
 import { getBulkState, setBulkState, ingestBulkOrders, advanceWatermark, ObjectType } from "@checkin/s-ingest-core";
 import { startOrdersBackfill, getBulkOperation, downloadBulkJsonl } from "../../src/shopify/bulk.js";
 import { fakeClient } from "../helpers/fakeClient.js";
@@ -51,6 +54,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(setBulkState).mockResolvedValue(undefined);
   vi.mocked(advanceWatermark).mockResolvedValue(undefined);
+});
+
+it("reads nothing when the app is missing a scope, so the run fails on that alone", async () => {
+  vi.mocked(assertRequiredScopes).mockRejectedValueOnce(new Error("Shopify app is missing access scope: read_products."));
+
+  await expect(run()).rejects.toThrow("read_products");
+  expect(getBulkState).not.toHaveBeenCalled();
 });
 
 it("starts a bulk op when none is tracked and returns STARTED", async () => {
@@ -86,7 +96,7 @@ it("polls a tracked op still running and returns RUNNING with objectCount", asyn
 it("downloads + ingests a COMPLETED op, advances the watermark, clears state, returns INGESTED", async () => {
   const maxOccurredAt = new Date("2026-03-15T00:00:00Z");
   vi.mocked(getBulkState).mockResolvedValue({ bulkOperationId: "gid://op/1", bulkStatus: "RUNNING" });
-  vi.mocked(getBulkOperation).mockResolvedValue({ id: "gid://op/1", status: "COMPLETED", url: "https://storage.googleapis.com/shopify-bulk/result.jsonl" });
+  vi.mocked(getBulkOperation).mockResolvedValue({ id: "gid://op/1", status: "COMPLETED", createdAt: "2026-03-20T00:00:00Z", url: "https://storage.googleapis.com/shopify-bulk/result.jsonl" });
   vi.mocked(downloadBulkJsonl).mockResolvedValue('{"id":"gid://shopify/Order/1"}\n');
   vi.mocked(ingestBulkOrders).mockResolvedValue({ exportId: 7n, recordCount: 1, ingested: 1, badLineCount: 0, maxOccurredAt });
 
@@ -99,7 +109,7 @@ it("downloads + ingests a COMPLETED op, advances the watermark, clears state, re
     bulkOperationId: "gid://op/1",
     syncRunId: 99n,
   });
-  expect(advanceWatermark).toHaveBeenCalledWith(prismaSentinel, "store-1", ObjectType.ORDER, maxOccurredAt);
+  expect(advanceWatermark).toHaveBeenCalledWith(prismaSentinel, "store-1", ObjectType.ORDER, maxOccurredAt, new Date("2026-03-20T00:00:00Z"));
   expect(setBulkState).toHaveBeenCalledWith(prismaSentinel, "store-1", ObjectType.ORDER, {
     bulkOperationId: null,
     bulkStatus: "COMPLETED",

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useSession } from "next-auth/react";
-import { Card, Checkbox, Container, Stack, Text, Textarea, Title } from "@mantine/core";
+import { Card, Checkbox, Container, Stack, Text, Title } from "@mantine/core";
 import { errorMessage, FAILURE_TEXT, HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { modals } from "@mantine/modals";
 import { type AlertTone } from "@/components/admin/AlertBanner";
@@ -12,6 +12,7 @@ import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { ApprovedList } from "./ApprovedList";
 import { QueueCard } from "./QueueCard";
+import { openReasonModal } from "./reasonModal";
 import { RejectedList } from "./RejectedList";
 import { applicantLabel, approvalsSoFar, personName, type QueueItem } from "./reviewQueue";
 
@@ -95,67 +96,44 @@ export default function MembershipReviewPage() {
   };
 
   const confirmReset = (item: QueueItem) => {
-    let reason = "";
     let wrongPerson = false;
-    const modalId = modals.openConfirmModal({
+    openReasonModal({
       title: "Start this background-check review over?",
-      children: (
-        <Stack gap="xs">
-          <Text size="sm">
-            This discards all {item._count.attestations} approval(s) recorded for{" "}
-            <strong>{applicantLabel(item)}</strong> — yours included — and asks the reviewers to start
-            again. The check has not cleared, so nothing else changes.
-          </Text>
-          <Textarea label="Reason" required autosize minRows={2} onChange={(e) => { reason = e.currentTarget.value; }} />
-          {item.requestedForHousehold && item.subjectPerson && (
-            <Checkbox
-              label="The review names the wrong person — the next reviewer names again"
-              onChange={(e) => { wrongPerson = e.currentTarget.checked; }}
-            />
-          )}
-        </Stack>
+      body: (
+        <>
+          This discards all {item._count.attestations} approval(s) recorded for{" "}
+          <strong>{applicantLabel(item)}</strong> — yours included — and asks the reviewers to start
+          again. The check has not cleared, so nothing else changes.
+        </>
       ),
-      labels: { confirm: "Start over", cancel: "Cancel" },
-      confirmProps: { color: "orange" },
-      closeOnConfirm: false,
-      onConfirm: () => {
-        if (!reason.trim()) {
-          showError("A reason is required to start a review over.");
-          return;
-        }
-        modals.close(modalId);
-        resetReview(item.id, reason.trim(), wrongPerson);
-      },
+      extra: item.requestedForHousehold && item.subjectPerson && (
+        <Checkbox
+          label="The review names the wrong person — the next reviewer names again"
+          onChange={(e) => { wrongPerson = e.currentTarget.checked; }}
+        />
+      ),
+      confirmLabel: "Start over",
+      color: "orange",
+      missingReason: "A reason is required to start a review over.",
+      onReason: (reason) => resetReview(item.id, reason, wrongPerson),
     });
   };
 
   // B27: the Board closes a review opened for the wrong person; its decisions stay on record and stop counting.
-  const confirmCloseWrongPerson = (item: QueueItem) => {
-    let reason = "";
-    const modalId = modals.openConfirmModal({
+  const confirmCloseWrongPerson = (item: QueueItem) =>
+    openReasonModal({
       title: "Close this check review as opened for the wrong person?",
-      children: (
-        <Stack gap="xs">
-          <Text size="sm">
-            This closes the review of <strong>{applicantLabel(item)}</strong>. Its decisions stay on record
-            against it but no longer count against anyone. The Board can reopen it.
-          </Text>
-          <Textarea label="Reason" required autosize minRows={2} onChange={(e) => { reason = e.currentTarget.value; }} />
-        </Stack>
+      body: (
+        <>
+          This closes the review of <strong>{applicantLabel(item)}</strong>. Its decisions stay on record
+          against it but no longer count against anyone. The Board can reopen it.
+        </>
       ),
-      labels: { confirm: "Close review", cancel: "Cancel" },
-      confirmProps: { color: "red" },
-      closeOnConfirm: false,
-      onConfirm: () => {
-        if (!reason.trim()) {
-          showError("A reason is required to close a review as opened for the wrong person.");
-          return;
-        }
-        modals.close(modalId);
-        resetReview(item.id, reason.trim(), false, true);
-      },
+      confirmLabel: "Close review",
+      color: "red",
+      missingReason: "A reason is required to close a review as opened for the wrong person.",
+      onReason: (reason) => resetReview(item.id, reason, false, true),
     });
-  };
 
   const undoApproval = async (processId: number, reason: string) => {
     setBusyId(processId);
@@ -171,32 +149,20 @@ export default function MembershipReviewPage() {
     }
   };
 
-  const confirmUndo = (item: QueueItem) => {
-    let reason = "";
-    const modalId = modals.openConfirmModal({
+  const confirmUndo = (item: QueueItem) =>
+    openReasonModal({
       title: "Undo your approval?",
-      children: (
-        <Stack gap="xs">
-          <Text size="sm">
-            This withdraws your approval of <strong>{applicantLabel(item)}</strong>. The review goes back
-            to waiting for two approvals. The person it names stays named.
-          </Text>
-          <Textarea label="Reason" required autosize minRows={2} onChange={(e) => { reason = e.currentTarget.value; }} />
-        </Stack>
+      body: (
+        <>
+          This withdraws your approval of <strong>{applicantLabel(item)}</strong>. The review goes back
+          to waiting for two approvals. The person it names stays named.
+        </>
       ),
-      labels: { confirm: "Undo my approval", cancel: "Cancel" },
-      confirmProps: { color: "orange" },
-      closeOnConfirm: false,
-      onConfirm: () => {
-        if (!reason.trim()) {
-          showError("A reason is required to undo an approval.");
-          return;
-        }
-        modals.close(modalId);
-        undoApproval(item.id, reason.trim());
-      },
+      confirmLabel: "Undo my approval",
+      color: "orange",
+      missingReason: "A reason is required to undo an approval.",
+      onReason: (reason) => undoApproval(item.id, reason),
     });
-  };
 
   const dismissReview = async (processId: number, reason: string) => {
     setBusyId(processId);
@@ -212,31 +178,19 @@ export default function MembershipReviewPage() {
     }
   };
 
-  const confirmDismiss = (item: QueueItem) => {
-    let reason = "";
-    const modalId = modals.openConfirmModal({
+  const confirmDismiss = (item: QueueItem) =>
+    openReasonModal({
       title: "Dismiss: opened by mistake",
-      children: (
-        <Stack gap="xs">
-          <Text size="sm">
-            This undoes the &quot;check started&quot; mark on <strong>{applicantLabel(item)}</strong>. It decides
-            nothing: no approval, no rejection. Check the background-check tool first.
-          </Text>
-          <Textarea label="Reason" required autosize minRows={2} onChange={(e) => { reason = e.currentTarget.value; }} />
-        </Stack>
+      body: (
+        <>
+          This undoes the &quot;check started&quot; mark on <strong>{applicantLabel(item)}</strong>. It decides
+          nothing: no approval, no rejection. Check the background-check tool first.
+        </>
       ),
-      labels: { confirm: "Dismiss", cancel: "Cancel" },
-      closeOnConfirm: false,
-      onConfirm: () => {
-        if (!reason.trim()) {
-          showError("A reason is required to dismiss a check review.");
-          return;
-        }
-        modals.close(modalId);
-        dismissReview(item.id, reason.trim());
-      },
+      confirmLabel: "Dismiss",
+      missingReason: "A reason is required to dismiss a check review.",
+      onReason: (reason) => dismissReview(item.id, reason),
     });
-  };
 
   const submit = async (processId: number, result: "APPROVE" | "REJECT") => {
     if (result === "REJECT" && !reviewNotes[processId]?.trim()) return;

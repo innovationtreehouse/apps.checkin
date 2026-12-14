@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import prisma from "@/lib/prisma";
-import type { OrgMembershipProcess } from "@/generated/prisma/client";
+import type { AgreementDocument, AgreementSignatureSource, OrgMembershipProcess } from "@/generated/prisma/client";
 import { ServiceError } from "@checkin/component-kit";
 import { EXTERNAL_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { config } from "@/lib/config";
@@ -10,11 +11,13 @@ import { householdCheckStarted } from "@/lib/membership/checkStanding";
 import { zohoSign } from "@/lib/membership/contract/zohoProvider";
 import { signingMockActive } from "@/lib/membership/contract/signingTarget";
 import { SIGN_FIELDS, type SignFieldSpec } from "@/lib/membership/contract/signFields";
-import { loadAgreementPdf, stampWatermark, AGREEMENT_FILENAME, AgreementUnavailableError, type LoadedAgreement } from "@/lib/membership/contract/agreementDocument";
+import { loadCurrentAgreementVersion, stampWatermark, AGREEMENT_FILENAME, AgreementUnavailableError, type LoadedAgreement } from "@/lib/membership/contract/agreementDocument";
 import { latestPendingExternal } from "@/lib/membership/phases";
 import { findOpenPersonAgreement } from "@/lib/membership/personAgreementTriggers";
-import { asHouseholdProcess, fromWhere, openProcess, zohoWebhookMatchable } from "@/lib/membership/lifecycle";
-import { systemActor, personActor, personOrSystemActor, recordAudit } from "@/lib/auditActor";
+import { agreementBaselineVersion, agreementMinimum, currentAgreementVersion } from "@/lib/membership/agreementVersions";
+import { asHouseholdProcess, fromWhere, openProcess, SETTLES_ON_SIGNATURE, zohoWebhookMatchable } from "@/lib/membership/lifecycle";
+import { systemActor, personActor, personOrSystemActor, recordAudit, type AuditActor } from "@/lib/auditActor";
+import { membershipYearLabel } from "@/lib/programYear";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import type { TxClient } from "@/lib/db-client";
 
@@ -92,10 +95,10 @@ export async function getExternalStatus(process: {
 }
 
 /** `householdCheckStarted` for the household a household application belongs to. */
-async function applicationCheckStarted(process: { orgMembershipId: number | null; bgConsentAt: Date | null }): Promise<boolean> {
+async function applicationCheckStarted(process: { orgMembershipId: number | null }): Promise<boolean> {
     if (process.orgMembershipId === null) return false;
     const membership = await prisma.orgMembership.findUnique({ where: { id: process.orgMembershipId }, select: { householdId: true } });
-    return !!membership && householdCheckStarted(prisma, membership.householdId, process);
+    return !!membership && householdCheckStarted(prisma, membership.householdId);
 }
 
 /**
@@ -182,13 +185,16 @@ async function advanceExternal(processId: number, retryOnLoss: boolean): Promise
 /**
  * Record that the membership contract was signed (idempotent), then maybe advance.
  *
- * A per-person agreement (PERSON_AGREEMENT, KEY_VOLUNTEER_AGREEMENT) completes on the
- * signature alone — it has no membership, no payment and no BG gate — so it flips
- * straight to the terminal ACTIVE in the same conditional write and skips
- * advanceExternalIfComplete entirely (which would deref a null orgMembershipId).
+ * A kind that settles on the signature (SETTLES_ON_SIGNATURE: the per-person agreements
+ * and a household's re-sign) has no payment and no BG gate, so it flips straight to the
+ * terminal ACTIVE in the same conditional write and skips advanceExternalIfComplete.
+ *
+ * A household application's signature at or above the membership minimum closes the
+ * household's open re-sign, whose request is recalled once the write commits.
  *
  * A board-recorded signature clears the signer: the request's addressee may never
- * have signed, and the record must not name someone who didn't.
+ * have signed, and the record must not name someone who didn't. It is recorded at
+ * the version current when recorded, with no fingerprint, since the app sent nothing.
  *
  * On a DENIED household's application nothing is recorded: the board is refused,
  * and a signature from Zoho is raised for the board instead.
@@ -196,46 +202,101 @@ async function advanceExternal(processId: number, retryOnLoss: boolean): Promise
 export async function markContractSigned(processId: number, actorId?: number, recordedByBoard = false) {
     const process = await prisma.orgMembershipProcess.findUnique({ where: { id: processId } });
     if (!process) throw new ExternalError("not_found", "Application not found.");
-    const isPersonAgreement = process.kind === "PERSON_AGREEMENT" || process.kind === "KEY_VOLUNTEER_AGREEMENT";
-    const orgMembershipId = isPersonAgreement ? null : process.orgMembershipId;
+    const settlesOnSignature = SETTLES_ON_SIGNATURE.includes(process.kind);
+    const orgMembershipId = settlesOnSignature ? null : process.orgMembershipId;
+    const actor = personOrSystemActor(actorId, "webhook:zoho-contract");
+    const boardRecord = recordedByBoard ? await boardRecordedSignature(process.kind === "KEY_VOLUNTEER_AGREEMENT" ? "KEY_VOLUNTEER" : "MEMBERSHIP") : {};
     // Conditional on contractSignedAt: null — two concurrent Zoho webhook retries
     // both see null, but only the winner's updateMany flips it (count === 1), so the
-    // audit row is written once. A per-person agreement also requires its from-state, so
-    // an archived agreement can never flip to ACTIVE. Household processes may be
+    // audit row is written once. A kind that settles on the signature also requires its
+    // from-state, so an archived agreement can never flip to ACTIVE. Household processes may be
     // pre-marked signed before EXTERNAL (intake), so theirs has no status clause.
-    const deniedHouseholdId = await prisma.$transaction(async (tx) => {
+    const outcome = await prisma.$transaction(async (tx) => {
         // The membership row before the application: the order lib/lockOrder.ts states.
         const membership = orgMembershipId === null ? null : await lockMembership(tx, orgMembershipId);
-        if (membership?.status === "DENIED") return membership.householdId;
+        if (membership?.status === "DENIED") return { deniedHouseholdId: membership.householdId, recallRequestIds: [] };
         const signedAt = new Date();
-        const signed = { contractSignedAt: signedAt, ...(recordedByBoard ? { zohoSignerPersonId: null } : {}) };
+        const signed = { contractSignedAt: signedAt, ...boardRecord };
         const { count } = await tx.orgMembershipProcess.updateMany({
-            where: { id: processId, contractSignedAt: null, ...(isPersonAgreement ? fromWhere("PENDING_EXTERNAL_ACTION") : {}) },
-            data: isPersonAgreement ? { ...signed, status: "ACTIVE", stageEnteredAt: signedAt } : signed,
+            where: { id: processId, contractSignedAt: null, ...(settlesOnSignature ? fromWhere("PENDING_EXTERNAL_ACTION") : {}) },
+            data: settlesOnSignature ? { ...signed, status: "ACTIVE", stageEnteredAt: signedAt } : signed,
         });
-        if (count !== 1) return null;
+        if (count !== 1) return { deniedHouseholdId: null, recallRequestIds: [] };
         await tx.auditLog.create({
             data: {
-                ...personOrSystemActor(actorId, "webhook:zoho-contract"),
+                ...actor,
                 action: "EDIT",
                 tableName: "OrgMembershipProcess",
                 affectedEntityId: processId,
                 newData: {
                     contractSignedAt: true,
-                    ...(isPersonAgreement ? { status: "ACTIVE" } : {}),
-                    ...(recordedByBoard ? { zohoSignerPersonId: null } : {}),
+                    ...(settlesOnSignature ? { status: "ACTIVE" } : {}),
+                    ...boardRecord,
                 },
             },
         });
-        return null;
+        const recallRequestIds = orgMembershipId === null ? [] : await closeOpenResigns(tx, orgMembershipId, processId, actor);
+        return { deniedHouseholdId: null, recallRequestIds };
     });
-    if (deniedHouseholdId !== null) {
+    if (outcome.recallRequestIds.length > 0) {
+        // Lazy: keyVolunteer imports this module.
+        const { recallSigningRequests } = await import("@/lib/membership/keyVolunteer");
+        await recallSigningRequests(outcome.recallRequestIds);
+    }
+    if (outcome.deniedHouseholdId !== null) {
         if (recordedByBoard) throw new ExternalError("wrong_phase", "This household has been denied membership. Restore the household before recording its agreement.");
-        await raiseDeniedHouseholdActivity({ householdId: deniedHouseholdId, processId, what: "an agreement signature arrived" });
+        await raiseDeniedHouseholdActivity({ householdId: outcome.deniedHouseholdId, processId, what: "an agreement signature arrived" });
         return prisma.orgMembershipProcess.findUnique({ where: { id: processId } });
     }
-    if (isPersonAgreement) return prisma.orgMembershipProcess.findUnique({ where: { id: processId } });
+    if (settlesOnSignature) return prisma.orgMembershipProcess.findUnique({ where: { id: processId } });
     return advanceExternalIfComplete(processId);
+}
+
+/** The fields a board-recorded signature writes: no signer, no fingerprint, the current version if one is adopted. */
+async function boardRecordedSignature(document: AgreementDocument) {
+    const current = await currentAgreementVersion(prisma, document);
+    return {
+        zohoSignerPersonId: null,
+        signatureSource: "BOARD_RECORDED" as const,
+        agreementSha256: null,
+        ...(current ? { agreementVersion: current.version } : {}),
+    };
+}
+
+/**
+ * Archives the membership's open, unsigned re-signs, one audit row each, when the
+ * application's signature is at or above the membership minimum; a signature
+ * recording no version counts as the baseline. Returns their Zoho request ids.
+ */
+async function closeOpenResigns(tx: TxClient, orgMembershipId: number, signedProcessId: number, actor: AuditActor): Promise<string[]> {
+    const [signedProcess, minimum, baseline] = await Promise.all([
+        tx.orgMembershipProcess.findUnique({ where: { id: signedProcessId }, select: { agreementVersion: true } }),
+        agreementMinimum(tx, "MEMBERSHIP"),
+        agreementBaselineVersion(tx, "MEMBERSHIP"),
+    ]);
+    const signedVersion = signedProcess?.agreementVersion ?? baseline;
+    if (minimum !== null && (signedVersion === null || signedVersion < minimum)) return [];
+    const open = await tx.orgMembershipProcess.findMany({
+        where: { orgMembershipId, kind: "MEMBERSHIP_RESIGN", contractSignedAt: null, ...fromWhere("PENDING_EXTERNAL_ACTION") },
+        select: { id: true, zohoEnvelopeId: true },
+    });
+    const requestIds: string[] = [];
+    for (const resign of open) {
+        const { count } = await tx.orgMembershipProcess.updateMany({
+            where: { id: resign.id, contractSignedAt: null, ...fromWhere("PENDING_EXTERNAL_ACTION") },
+            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+        });
+        if (count !== 1) continue;
+        await recordAudit(tx, actor, {
+            action: "EDIT",
+            tableName: "OrgMembershipProcess",
+            affectedEntityId: resign.id,
+            oldData: { status: "PENDING_EXTERNAL_ACTION" },
+            newData: { status: "ARCHIVED", reason: `Household application ${signedProcessId} signed` },
+        });
+        if (resign.zohoEnvelopeId) requestIds.push(resign.zohoEnvelopeId);
+    }
+    return requestIds;
 }
 
 /**
@@ -275,6 +336,44 @@ export async function pickUpMissedSignature(process: Pick<OrgMembershipProcess, 
     } catch (e) {
         logger.warn(`Zoho signature check failed for membership process ${process.id}: ${e instanceof Error ? e.message : String(e)}`);
     }
+}
+
+/**
+ * Year-end close of an open, unsigned agreement whose year has ended. Zoho is asked
+ * about a stored request first: a signature found is recorded on the agreement instead,
+ * and a live request is recalled before the close, so none outlives it. A failed Zoho
+ * call throws and leaves the agreement open for the next night's pass.
+ */
+export async function closeEndedPersonAgreement(process: Pick<OrgMembershipProcess, "id" | "zohoEnvelopeId" | "membershipYear">): Promise<"signed" | "closed" | "unchanged"> {
+    const requestId = process.zohoEnvelopeId;
+    if (requestId && config.zohoAvailable() && !(await signingMockActive())) {
+        const token = await zohoSign.getAccessToken();
+        const state = await zohoSign.getRequestStatus(token, requestId);
+        if (state === "completed") {
+            await markContractSigned(process.id);
+            return "signed";
+        }
+        if (state !== "terminal") await zohoSign.recallRequest(token, requestId);
+    }
+    const year = process.membershipYear === null ? "its year" : membershipYearLabel(process.membershipYear);
+    return prisma.$transaction(async (tx) => {
+        const { count } = await tx.orgMembershipProcess.updateMany({
+            where: { id: process.id, kind: "PERSON_AGREEMENT", contractSignedAt: null, zohoEnvelopeId: requestId, ...fromWhere("PENDING_EXTERNAL_ACTION") },
+            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+        });
+        if (count !== 1) return "unchanged" as const;
+        await tx.auditLog.create({
+            data: {
+                ...systemActor("system:person-agreement-year-end"),
+                action: "EDIT",
+                tableName: "OrgMembershipProcess",
+                affectedEntityId: process.id,
+                oldData: { status: "PENDING_EXTERNAL_ACTION" },
+                newData: { status: "ARCHIVED", membershipYear: process.membershipYear, reason: `closed unsigned at the end of ${year}` },
+            },
+        });
+        return "closed" as const;
+    });
 }
 
 /**
@@ -434,8 +533,8 @@ const CONTRACT_EXPIRATION_DAYS = 15;
 
 /** The document a signing request carries and where Zoho returns the signer. */
 export interface SigningDocument {
-    /** Reads the PDF; throws AgreementUnavailableError when it is not in place. */
-    load: () => Promise<LoadedAgreement>;
+    /** Which agreement; its current adopted version is the file sent. */
+    agreement: AgreementDocument;
     filename: string;
     /** The request's name in Zoho, before the signer's name. */
     title: string;
@@ -447,7 +546,7 @@ export interface SigningDocument {
 }
 
 const MEMBERSHIP_AGREEMENT: SigningDocument = {
-    load: () => loadAgreementPdf(),
+    agreement: "MEMBERSHIP",
     filename: AGREEMENT_FILENAME,
     fieldSpecs: SIGN_FIELDS,
     title: "Membership Agreement",
@@ -504,7 +603,7 @@ export async function getOrCreateContractSigningUrl(userId: number): Promise<str
     // bypass is the point of the individual agreement.
     if (!isOwnAgreement) {
         if (!user.householdId) throw new ExternalError("no_household", "You must create a household first.");
-        if (!user.isHouseholdLead && !user.isSysadmin) {
+        if (!user.isHouseholdLead) {
             throw new ExternalError("not_lead", "Only a household lead can sign the membership agreement.");
         }
     }
@@ -637,7 +736,7 @@ async function claimAndCreateRequest(
         data: { zohoSignerPersonId: null },
     });
 
-    let created: Awaited<ReturnType<typeof zohoSign.createRequest>>;
+    let created: Awaited<ReturnType<typeof createSigningRequest>>;
     try {
         created = await createSigningRequest(token, document, recipient);
     } catch (e) {
@@ -652,14 +751,20 @@ async function claimAndCreateRequest(
         stored = await prisma.$transaction(async (tx) => {
             const { count } = await tx.orgMembershipProcess.updateMany({
                 where: ownClaim,
-                data: { zohoEnvelopeId: requestId, zohoActionId: actionId },
+                data: {
+                    zohoEnvelopeId: requestId,
+                    zohoActionId: actionId,
+                    agreementVersion: created.sent.agreementVersion,
+                    agreementSha256: created.sent.agreementSha256,
+                    signatureSource: created.sent.signatureSource,
+                },
             });
             if (count) {
                 await recordAudit(tx, personActor(userId), {
                     action: "EDIT",
                     tableName: "OrgMembershipProcess",
                     affectedEntityId: process.id,
-                    newData: { zohoEnvelopeId: requestId, zohoActionId: actionId, zohoSignerPersonId: userId },
+                    newData: { zohoEnvelopeId: requestId, zohoActionId: actionId, zohoSignerPersonId: userId, ...created.sent },
                 });
             }
             return count;
@@ -684,7 +789,7 @@ async function createSigningRequest(token: string, document: SigningDocument, re
     // provider calls below can't disagree if the dev signing-target radio
     // flips mid-flow (signingMockActive also honors BoardSettings.devSigningTarget).
     const signingMock = await signingMockActive();
-    const { agreement, pdf, requestName } = await buildAgreementPdf(document, signingMock, recipient.name);
+    const { agreement, pdf, requestName, sent } = await buildAgreementPdf(document, signingMock, recipient.name);
 
     // Return the embedded signer to checkin when they finish (Zoho navigates
     // the window to these).
@@ -717,20 +822,38 @@ async function createSigningRequest(token: string, document: SigningDocument, re
         fieldSpecs: document.fieldSpecs,
         prefill: { PrintedName: recipient.name },
     });
-    return created;
+    return { ...created, sent };
 }
 
-/** The PDF bytes and request name to send for `document`, marked as a test off prod. */
+/**
+ * What a signing request records about the document it carries, written beside
+ * the request id. The version is left out when there is none to record, so the
+ * row keeps the version it opened at.
+ */
+interface SentAgreement {
+    agreementVersion?: number;
+    agreementSha256: string | null;
+    signatureSource: AgreementSignatureSource;
+}
+
+/**
+ * The PDF bytes and request name to send for `document`, marked as a test off
+ * prod, and what the request records: the version loaded and the fingerprint of
+ * the bytes sent.
+ */
 async function buildAgreementPdf(document: SigningDocument, signingMock: boolean, recipientName: string) {
     // Mock mode never uploads the PDF (its createRequest ignores the bytes), so
     // skip the S3 load that also 503s in dev — an empty placeholder keeps the
     // create/submit calls type-identical. See docs/ops/contract-signing-mock.md.
+    // It records the current version, if one is adopted, and no fingerprint.
     let agreement: LoadedAgreement;
+    let version: number | null;
     if (signingMock) {
         agreement = { pdf: Buffer.alloc(0), lastPageNo: 0, pageWidth: 0, pageHeight: 0 };
+        version = (await currentAgreementVersion(prisma, document.agreement))?.version ?? null;
     } else {
         try {
-            agreement = await document.load();
+            ({ version, ...agreement } = await loadCurrentAgreementVersion(document.agreement));
         } catch (e) {
             if (e instanceof AgreementUnavailableError) {
                 throw new ExternalError("agreement_unavailable", document.unavailableMessage);
@@ -753,7 +876,12 @@ async function buildAgreementPdf(document: SigningDocument, signingMock: boolean
     const isProd = config.isProd() && !config.isStaging();
     const pdf = isProd || signingMock ? agreement.pdf : await stampWatermark(agreement.pdf, "DEV TEST — NOT A LEGAL AGREEMENT");
     const requestName = `${isProd ? "" : "[DEV TEST — NOT BINDING] "}${document.title} — ${recipientName}`;
-    return { agreement, pdf, requestName };
+    const sent: SentAgreement = {
+        ...(version === null ? {} : { agreementVersion: version }),
+        agreementSha256: signingMock ? null : createHash("sha256").update(pdf).digest("hex"),
+        signatureSource: signingMock ? "MOCK" : "ZOHO",
+    };
+    return { agreement, pdf, requestName, sent };
 }
 
 /**

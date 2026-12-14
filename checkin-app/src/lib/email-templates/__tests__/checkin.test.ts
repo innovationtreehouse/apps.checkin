@@ -32,7 +32,7 @@ beforeEach(() => {
     mockLead('Jane Lead');
 });
 
-describe('checkin.receipt', () => {
+describe('checkin.visit', () => {
     it('sends a check-in receipt with the right words and emoji', async () => {
         await sendCheckinNotifications(1, 'checkin', null, AT);
 

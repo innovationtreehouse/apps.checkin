@@ -6,6 +6,7 @@ import MailCatchUp from "../components/MailCatchUp";
 import ReceiptFile from "../components/ReceiptFile";
 import { api, BASE, errorMessage, send, useLoad } from "../components/api";
 import { releaseAll, releaseOne } from "../components/releaseAll";
+import { heldMailDiscardAt, heldMailDiscardLine, heldMailDueForDiscard } from "../lib/mailWarnings";
 
 interface MailItem {
   id: number;
@@ -17,6 +18,35 @@ interface MailItem {
   mimeType: string | null;
   /** Set on a message's refusal note, which names what was not accepted and keeps no file. */
   refusal: { file: string; reason: string }[] | null;
+  /** When a held item's hold began, from which its automatic discard is counted; null on a deferred item. */
+  heldAt: string | null;
+}
+
+const MAILBOX_KEEPS_ORIGINAL = "A discarded item's original email stays in the org mailbox, findable by its sender and date.";
+
+/** Held items the daily run discards within the warning window, soonest first, each with its sender, arrival and discard date. */
+function DiscardWarning({ items }: { items: MailItem[] }) {
+  const due = heldMailDueForDiscard(items);
+  if (due.length === 0) return null;
+  return (
+    <Alert color="red" mb="md" title={heldMailDiscardLine(due.length)}>
+      <Text size="sm" mb="xs">Assign or discard each before then. {MAILBOX_KEEPS_ORIGINAL}</Text>
+      <Table>
+        <Table.Thead>
+          <Table.Tr><Table.Th>Sender</Table.Th><Table.Th>Received</Table.Th><Table.Th>Discarded on</Table.Th></Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {due.map((i) => (
+            <Table.Tr key={i.id}>
+              <Table.Td>{i.senderAddress || "Unknown sender"}</Table.Td>
+              <Table.Td>{new Date(i.receivedAt).toLocaleDateString()}</Table.Td>
+              <Table.Td>{i.discardAt.toLocaleDateString()}</Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Alert>
+  );
 }
 
 const REFUSED_FILES: Record<string, string> = {
@@ -96,6 +126,9 @@ function MailItemCard({ item, onDone }: { item: MailItem; onDone: () => void }) 
           <Text c="dimmed">{new Date(item.receivedAt).toLocaleString()}</Text>
         </Group>
         {item.status === "held" && <Text size="sm">{HOLD_REASONS[item.holdReason ?? ""] ?? "Reason not recorded"}</Text>}
+        {item.status === "held" && item.heldAt && (
+          <Text size="sm" c="dimmed">Discarded automatically on {heldMailDiscardAt(item.heldAt).toLocaleDateString()} unless assigned or discarded first.</Text>
+        )}
         <Text size="sm">{DMARC_VERDICTS[item.dmarcVerdict ?? ""] ?? "Sender check: not recorded"}</Text>
         {item.refusal ? (
           <Stack gap={4}>
@@ -182,7 +215,11 @@ interface CapturedEmail {
   id: number;
   receivedAt: string;
   capturedAt: string;
+  /** Why its last processing failed; null when it has not failed. */
+  processError?: string | null;
   expired: boolean;
+  /** When its stored copy expires; after that it can't be processed again. */
+  expiresAt: string;
 }
 
 type ReplayOutcome = { status: "processed" } | { status: "waiting" } | { status: "expired"; message: string };
@@ -190,7 +227,7 @@ type ReplayOutcome = { status: "processed" } | { status: "waiting" } | { status:
 const REPLAY_FAILED = "Couldn't process this email again";
 const REPLAY_WAITING_TITLE = "Processed; a file waits for a later run";
 const REPLAY_WAITING = "Processed again, but a file in it waits for a later run: a sender's daily upload limit or the held-mail limit put it off";
-const REPLAY_CRASHED = "Processing it again failed. The reason is recorded on the email, not shown here; try again later";
+const REPLAY_CRASHED = "Processing it again failed. The reason is shown on the email; try again later";
 
 /** The words a refused replay shows: the server's own reason, or fixed text when a server failure brings none. */
 function replayRefusal(err: unknown): string {
@@ -218,19 +255,24 @@ function CapturedEmails({ emails, onDone }: { emails: CapturedEmail[]; onDone: (
   return (
     <Stack mb="xl">
       <Title order={4}>Captured emails not yet processed</Title>
-      <Text c="dimmed">These emails were saved from the mailbox but not yet turned into receipts or held mail.</Text>
+      <Text c="dimmed">
+        These emails were saved from the mailbox but not yet turned into receipts or held mail, oldest first. Each can be
+        processed again until its stored copy expires; the original email stays in the org mailbox after that.
+      </Text>
       <Table>
         <Table.Thead>
-          <Table.Tr><Table.Th>Received</Table.Th><Table.Th>Captured</Table.Th><Table.Th /></Table.Tr>
+          <Table.Tr><Table.Th>Received</Table.Th><Table.Th>Captured</Table.Th><Table.Th>Copy expires</Table.Th><Table.Th>Last failure</Table.Th><Table.Th /></Table.Tr>
         </Table.Thead>
         <Table.Tbody>
           {emails.map((e) => (
             <Table.Tr key={e.id}>
               <Table.Td>{new Date(e.receivedAt).toLocaleString()}</Table.Td>
               <Table.Td>{new Date(e.capturedAt).toLocaleString()}</Table.Td>
+              <Table.Td>{new Date(e.expiresAt).toLocaleDateString()}</Table.Td>
+              <Table.Td>{e.processError && <Text size="sm" c="red">{e.processError}</Text>}</Table.Td>
               <Table.Td>
                 {e.expired ? (
-                  <Text size="sm" c="dimmed">Expired, can&apos;t be replayed</Text>
+                  <Text size="sm" c="dimmed">Expired, can&apos;t be replayed. The original email is still in the org mailbox.</Text>
                 ) : (
                   <Button size="compact-sm" variant="light" loading={busy === e.id} disabled={busy !== null} onClick={() => void replay(e.id)}>
                     Process again
@@ -248,7 +290,8 @@ function CapturedEmails({ emails, onDone }: { emails: CapturedEmail[]; onDone: (
 /**
  * /receipts/mail — mailed receipts awaiting finance. Deferred items, from known senders over their
  * daily upload limit, can be released as their sender, one by one, by sender, or all at once.
- * Held items, from unknown senders, are assigned or discarded one by one. Discarding can also add
+ * Held items, from unknown senders, are assigned or discarded one by one; one nobody acts on is
+ * discarded automatically, and those due within the warning window are listed at the top. Discarding can also add
  * the file to the ignore list, listed below the queue. "Catch up now" reads the mailbox without
  * waiting for the daily run. Captured emails not yet processed are listed first, each with
  * "Process again" until its stored copy expires. FINANCE only.
@@ -277,6 +320,7 @@ export default function ReceiptMailQueuePage() {
       {items.error && <Alert color="red" mb="md">{items.error}</Alert>}
       {ignored.error && <Alert color="red" mb="md">{ignored.error}</Alert>}
       {captured.error && <Alert color="red" mb="md">{captured.error}</Alert>}
+      <DiscardWarning items={items.data ?? []} />
       <CapturedEmails emails={captured.data ?? []} onDone={reloadMail} />
       {items.data?.length === 0 && <Text c="dimmed">No held mail.</Text>}
       {deferred.length > 0 && (

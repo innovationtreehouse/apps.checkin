@@ -4,7 +4,7 @@
  * (DB only) never trips over missing Shopify credentials — both halves are covered here.
  */
 import { describe, it, expect } from "vitest";
-import { loadCutoverDate, loadDbConfig, loadShopifyConfig } from "../../src/config.js";
+import { loadCutoverDate, loadDbConfig, loadFiscalYearEndMonth, loadShopifyConfig } from "../../src/config.js";
 
 describe("loadDbConfig", () => {
   it("loads the database url and derives storeId from STORE_ID", () => {
@@ -93,5 +93,19 @@ describe("loadCutoverDate", () => {
   it("throws when CUTOVER_DATE is missing or not a date", () => {
     expect(() => loadCutoverDate({} as NodeJS.ProcessEnv)).toThrow();
     expect(() => loadCutoverDate({ CUTOVER_DATE: "soon" } as NodeJS.ProcessEnv)).toThrow(/must be a date/);
+  });
+});
+
+describe("loadFiscalYearEndMonth", () => {
+  it("defaults to June when FISCAL_YEAR_END_MONTH is unset", () => {
+    expect(loadFiscalYearEndMonth({} as NodeJS.ProcessEnv)).toBe(6);
+  });
+
+  it("reads a month from 1 to 12", () => {
+    expect(loadFiscalYearEndMonth({ FISCAL_YEAR_END_MONTH: "12" } as NodeJS.ProcessEnv)).toBe(12);
+  });
+
+  it("throws on a value that is not a month", () => {
+    expect(() => loadFiscalYearEndMonth({ FISCAL_YEAR_END_MONTH: "0" } as NodeJS.ProcessEnv)).toThrow(/FISCAL_YEAR_END_MONTH/);
   });
 });

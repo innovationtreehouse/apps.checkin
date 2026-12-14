@@ -27,12 +27,12 @@ async function runStep(step: ClearanceStep, target: StepTarget): Promise<void> {
     const { processId, householdId, shopifyOrderId, asOf } = target;
     if (step === "REFUNDED_ORDER_RAISE") {
         if (!shopifyOrderId) throw new Error(`application ${processId} has no order to raise`);
-        await raisePaymentException("REVERSED_BEFORE_ACTIVATION", { processId, shopifyOrderId, severity: "CRITICAL" });
+        await raisePaymentException("REVERSED_BEFORE_ACTIVATION", { processId, shopifyOrderId, severity: "CRITICAL", reason: "The order was refunded, cancelled or disputed before the background check cleared, so the membership did not activate." });
         return;
     }
     if (householdId === null) throw new Error(`application ${processId} has no household`);
     if (step === "PERSON_BG_TRIGGER") await openPersonBgForNewMember(householdId, asOf);
-    else await openPersonAgreementForNewMember(householdId, asOf);
+    else await openPersonAgreementForNewMember(householdId, processId, asOf);
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 1000);

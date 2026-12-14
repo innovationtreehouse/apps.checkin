@@ -11,6 +11,7 @@ import { attest } from '@/lib/membership/review';
 import { markContractSigned } from '@/lib/membership/external';
 import { markCheckStarted } from '@/lib/membership/checkStarted';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -30,9 +31,9 @@ describe('Membership renewal', () => {
     async function makeActiveMembership(label: string, parentBg: Date | null, leadEmail?: string) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
         // The guardian is a household lead (drives the 3-yr BG-freshness check).
-        const parent = await prisma.person.create({ data: { name: `${label} Parent`, householdId: hh.id, email: leadEmail, lastBackgroundCheck: parentBg ?? undefined } });
+        const parent = await fixtureClient.person.create({ data: { name: `${label} Parent`, householdId: hh.id, email: leadEmail, lastBackgroundCheck: parentBg ?? undefined } });
         await prisma.person.update({ where: { id: parent.id }, data: { isHouseholdLead: true } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
         return { householdId: hh.id, orgMembershipId: m.id, leadEmail, leadId: parent.id };
     }
 
@@ -72,9 +73,9 @@ describe('Membership renewal', () => {
             update: { shopifyVariantId: '990000000002655' },
         });
         await wipe();
-        const r1 = await prisma.person.create({ data: { email: `rev1-${TAG}@example.com`, name: 'Rev1', isBackgroundCheckReviewer: true, household: { create: { name: `Rev1 HH ${TAG}` } } } });
+        const r1 = await fixtureClient.person.create({ data: { email: `rev1-${TAG}@example.com`, name: 'Rev1', isBackgroundCheckReviewer: true, household: { create: { name: `Rev1 HH ${TAG}` } } } });
         rev1 = r1.id;
-        rev2 = (await prisma.person.create({ data: { email: `rev2-${TAG}@example.com`, name: 'Rev2', isBackgroundCheckReviewer: true, household: { create: { name: `Rev2 HH ${TAG}` } } } })).id;
+        rev2 = (await fixtureClient.person.create({ data: { email: `rev2-${TAG}@example.com`, name: 'Rev2', isBackgroundCheckReviewer: true, household: { create: { name: `Rev2 HH ${TAG}` } } } })).id;
     });
 
     afterAll(async () => {

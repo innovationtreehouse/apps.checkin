@@ -13,6 +13,7 @@ import { PATCH as memberEdit } from '@/app/api/attendance/manual/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -30,8 +31,8 @@ describe('reconciliation overlap check', () => {
 
     beforeAll(async () => {
         const [board, member] = await Promise.all([
-            prisma.person.create({ data: { name: 'Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: 'Test HH' } } } }),
-            prisma.person.create({ data: { name: 'Member', email: `member-${TAG}@example.com`, household: { create: { name: 'Test HH' } } } }),
+            fixtureClient.person.create({ data: { name: 'Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: 'Test HH' } } } }),
+            fixtureClient.person.create({ data: { name: 'Member', email: `member-${TAG}@example.com`, household: { create: { name: 'Test HH' } } } }),
         ]);
         boardId = board.id;
         memberId = member.id;

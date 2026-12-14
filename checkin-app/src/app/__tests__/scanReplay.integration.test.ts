@@ -13,6 +13,7 @@ import prisma from '@/lib/prisma';
 import { authenticateRequest } from '@/lib/auth';
 import { SCAN_PROTOCOL_VERSION } from '@/lib/scanProtocol';
 import type { Person } from '@/generated/prisma/client';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/auth', () => ({ authenticateRequest: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({
@@ -40,11 +41,11 @@ describe('Scan replay — clientEventId dedup and freshness window (real DB)', (
 
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
-        keyholder = await prisma.person.create({
+        keyholder = await fixtureClient.person.create({
             data: { name: 'Replay Key', email: `key-${TAG}@example.com`, isKeyholder: true, household: { create: { name: 'Test HH' } } },
         });
         householdIds.push(keyholder.householdId);
-        member = await prisma.person.create({
+        member = await fixtureClient.person.create({
             data: { name: 'Replay Member', email: `member-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
         });
         householdIds.push(member.householdId);
@@ -512,6 +513,42 @@ describe('Scan replay — clientEventId dedup and freshness window (real DB)', (
             expect(await prisma.visit.count({ where: { personId: member.id } })).toBe(1);
             expect((await prisma.visit.findUniqueOrThrow({ where: { id: v.id } })).departedAt).not.toBeNull();
             expect(await reasonOf('evt-t-ooo-in')).toBe('out_of_order');
+        });
+
+        describe('an OUT after a machine departure stamped before its close ran', () => {
+            const departedBy = async (departedVia: 'AUTO_CLOSE' | 'FACILITY_CLOSE', via: 'NIGHTLY_SWEEP' | 'KIOSK_OFFLINE') => {
+                const close = await prisma.facilityClose.create({ data: { closedAt: new Date(Date.now() - 60 * MIN), via } });
+                return prisma.visit.create({ data: {
+                    personId: member.id, arrivedAt: new Date(Date.now() - 300 * MIN), arrivedVia: 'SCANNER',
+                    departedAt: new Date(Date.now() - 120 * MIN), departedVia, facilityCloseId: close.id,
+                } });
+            };
+
+            it('moves a nightly departure to an OUT scanned before the run', async () => {
+                const v = await departedBy('AUTO_CLOSE', 'NIGHTLY_SWEEP');
+                const at = new Date(Date.now() - 90 * MIN);
+                expect((await (await replayOf('evt-late-run', at, 'OUT')).json()).type).not.toBe('parked');
+                const moved = await prisma.visit.findUniqueOrThrow({ where: { id: v.id } });
+                expect(moved.departedAt?.getTime()).toBe(at.getTime());
+                expect(moved.departedVia).toBe('SCANNER');
+                expect(moved.facilityCloseId).toBeNull();
+            });
+
+            it('leaves a nightly departure alone for an OUT scanned after the run', async () => {
+                const v = await departedBy('AUTO_CLOSE', 'NIGHTLY_SWEEP');
+                expect((await (await replayOf('evt-after-run', new Date(Date.now() - 30 * MIN), 'OUT')).json()).type).toBe('parked');
+                const kept = await prisma.visit.findUniqueOrThrow({ where: { id: v.id } });
+                expect(kept.departedAt?.getTime()).toBe(v.departedAt?.getTime());
+                expect(kept.departedVia).toBe('AUTO_CLOSE');
+            });
+
+            it('leaves a keyholder close\'s departure alone', async () => {
+                const v = await departedBy('FACILITY_CLOSE', 'KIOSK_OFFLINE');
+                expect((await (await replayOf('evt-facility', new Date(Date.now() - 90 * MIN), 'OUT')).json()).type).toBe('parked');
+                const kept = await prisma.visit.findUniqueOrThrow({ where: { id: v.id } });
+                expect(kept.departedAt?.getTime()).toBe(v.departedAt?.getTime());
+                expect(kept.departedVia).toBe('FACILITY_CLOSE');
+            });
         });
     });
 });

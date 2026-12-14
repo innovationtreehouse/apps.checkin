@@ -48,7 +48,7 @@ describeDb('guard: allOwnersReady', () => {
 
   it('proceeds to processing when allReady=true', async () => {
     const disbursementId = 'disb-ready';
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1 });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1 });
     await makeAccountMapRule(orgId);
 
     await sendDisbursementEvent(orgId, disbursementId, { type: 'OWNER_ASSIGNED', allReady: true });
@@ -65,8 +65,8 @@ describeDb('guard: allOwnersReady', () => {
 describeDb('account unresolved handling', () => {
   it('creates holds and an on_hold snapshot when no account map rule matches', async () => {
     const disbursementId = 'disb-no-match';
-    const tx1 = await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, companyName: 'Unknown A' });
-    const tx2 = await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, companyName: 'Unknown B' });
+    const tx1 = await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, companyName: 'Unknown A' });
+    const tx2 = await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, companyName: 'Unknown B' });
 
     await sendDisbursementEvent(orgId, disbursementId, { type: 'OWNER_ASSIGNED', allReady: true });
 
@@ -88,7 +88,7 @@ describeDb('account unresolved handling', () => {
 
   it('creates a MULTIPLE_MATCHES hold when two rules both match', async () => {
     const disbursementId = 'disb-multi-match';
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1 });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1 });
     await makeAccountMapRule(orgId, { companyName: '*', corporatePeerCampaign: '*', donationAccount: '4000' });
     await makeAccountMapRule(orgId, { companyName: 'Acme Corp', corporatePeerCampaign: '*', donationAccount: '4099' });
 
@@ -103,7 +103,7 @@ describeDb('account unresolved handling', () => {
 
   it('holds a gift whose one matching rule has no account for its amount, naming the rule', async () => {
     const disbursementId = 'disb-no-account';
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, donationAmountCents: 100, matchAmountCents: 100 });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, donationAmountCents: 100, matchAmountCents: 100 });
     const rule = await makeAccountMapRule(orgId, { matchAccountId: null });
 
     await sendDisbursementEvent(orgId, disbursementId, { type: 'OWNER_ASSIGNED', allReady: true });
@@ -116,8 +116,8 @@ describeDb('account unresolved handling', () => {
 
   it('does not create a disbursement event when any transaction conflicts', async () => {
     const disbursementId = 'disb-partial-conflict';
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, companyName: 'Acme Corp' });
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, companyName: 'No Match Corp' });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, companyName: 'Acme Corp' });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, companyName: 'No Match Corp' });
     await makeAccountMapRule(orgId, { companyName: 'Acme Corp' });
 
     await sendDisbursementEvent(orgId, disbursementId, { type: 'OWNER_ASSIGNED', allReady: true });
@@ -137,7 +137,7 @@ describeDb('successful processing', () => {
     const disbursementId = 'disb-success';
     await makeTransaction(orgId, fileId, {
       disbursementId,
-      ownerId: 1,
+      budgetOwnerId: 1,
       donationAmountCents: 100,
       matchAmountCents: 50,
       causeSupportFeeCents: 5,
@@ -173,7 +173,7 @@ describeDb('successful processing', () => {
   it('excludes zero-amount line items from the payload', async () => {
     const disbursementId = 'disb-zeros';
     await makeTransaction(orgId, fileId, {
-      disbursementId, ownerId: 1,
+      disbursementId, budgetOwnerId: 1,
       donationAmountCents: 100, matchAmountCents: 0,
       causeSupportFeeCents: 0, merchantFeeCents: 0, checkFeeCents: 0,
     });
@@ -192,7 +192,7 @@ describeDb('successful processing', () => {
 
   it('is idempotent — second send is a no-op', async () => {
     const disbursementId = 'disb-idempotent';
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1 });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1 });
     await makeAccountMapRule(orgId);
 
     await sendDisbursementEvent(orgId, disbursementId, { type: 'OWNER_ASSIGNED', allReady: true });
@@ -212,7 +212,7 @@ describeDb('successful processing', () => {
 describeDb('hold resubmit lifecycle', () => {
   it('resolves holds and completes when account determination succeeds on resubmit', async () => {
     const disbursementId = 'disb-resubmit';
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, companyName: 'Unknown Corp' });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, companyName: 'Unknown Corp' });
 
     await sendDisbursementEvent(orgId, disbursementId, { type: 'OWNER_ASSIGNED', allReady: true });
 
@@ -242,7 +242,7 @@ describeDb('hold resubmit lifecycle', () => {
 
   it('cycles hold→processing→hold and bumps snapshot version', async () => {
     const disbursementId = 'disb-cycle';
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, companyName: 'Unknown Corp' });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, companyName: 'Unknown Corp' });
 
     await sendDisbursementEvent(orgId, disbursementId, { type: 'OWNER_ASSIGNED', allReady: true });
     const snap1 = await db.disbursementSnapshot.findFirst({
@@ -267,7 +267,7 @@ describeDb('hold resubmit lifecycle', () => {
   it('nets the row\'s fees into its donation after resubmit', async () => {
     const disbursementId = 'disb-fees-resubmit';
     await makeTransaction(orgId, fileId, {
-      disbursementId, ownerId: 1, companyName: 'Unknown Corp',
+      disbursementId, budgetOwnerId: 1, companyName: 'Unknown Corp',
       causeSupportFeeCents: 3, merchantFeeCents: 2, checkFeeCents: 1,
     });
 
@@ -289,7 +289,7 @@ describeDb('hold resubmit lifecycle', () => {
 describeDb('illegal transition handling', () => {
   it('rejects HOLD_RESUBMITTED sent to awaiting_ownership (machine governs transitions)', async () => {
     const disbursementId = 'disb-illegal';
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: null });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: null });
 
     // The disbursement was never held, so HOLD_RESUBMITTED is illegal from
     // awaiting_ownership. The machine is authoritative: the event is rejected
@@ -311,7 +311,7 @@ describeDb('illegal transition handling', () => {
 
   it('is a no-op when disbursement already completed and OWNER_ASSIGNED sent again', async () => {
     const disbursementId = 'disb-complete-guard';
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, companyName: 'Acme Corp' });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, companyName: 'Acme Corp' });
     await makeAccountMapRule(orgId, { companyName: 'Acme Corp' });
 
     await sendDisbursementEvent(orgId, disbursementId, { type: 'OWNER_ASSIGNED', allReady: true });
@@ -334,8 +334,8 @@ describeDb('illegal transition handling', () => {
 
   it('creates one hold per conflicting transaction', async () => {
     const disbursementId = 'disb-multi-tx-hold';
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, companyName: 'NoRule Corp' });
-    await makeTransaction(orgId, fileId, { disbursementId, ownerId: 1, companyName: 'AlsoNoRule Corp' });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, companyName: 'NoRule Corp' });
+    await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId: 1, companyName: 'AlsoNoRule Corp' });
 
     await sendDisbursementEvent(orgId, disbursementId, { type: 'OWNER_ASSIGNED', allReady: true });
 

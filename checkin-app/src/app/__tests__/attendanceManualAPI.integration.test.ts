@@ -9,6 +9,7 @@
 import { POST } from '@/app/api/attendance/manual/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -40,7 +41,7 @@ describe('Manual Attendance API Integration Tests', () => {
         });
 
         // Setup mock database records
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: { email: 'user-manual-attendance-test@example.com', name: 'User Manual Attendance Test', household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
@@ -238,7 +239,7 @@ describe('Manual Attendance API closed entry into an empty building', () => {
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: leaked.map(p => p.householdId) } } });
 
-        const nk = await prisma.person.create({ data: { email: `nk-${TAG}@example.com`, name: 'Guard NK', household: { create: { name: "Test HH" } } } });
+        const nk = await fixtureClient.person.create({ data: { email: `nk-${TAG}@example.com`, name: 'Guard NK', household: { create: { name: "Test HH" } } } });
         nkId = nk.id;
         householdId = nk.householdId;
     });
@@ -290,15 +291,15 @@ describe('Manual Attendance API — household-lead insert for a member', () => {
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: leaked.map(p => p.householdId).filter((h): h is number => h != null) } } });
 
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'HH Lead', isHouseholdLead: true, household: { create: { name: 'Lead HH' } } },
         });
         leadId = lead.id;
-        const child = await prisma.person.create({
+        const child = await fixtureClient.person.create({
             data: { email: `child-${TAG}@example.com`, name: 'HH Child', householdId: lead.householdId },
         });
         childId = child.id;
-        const outsider = await prisma.person.create({
+        const outsider = await fixtureClient.person.create({
             data: { email: `outsider-${TAG}@example.com`, name: 'Other HH', household: { create: { name: 'Other HH' } } },
         });
         outsiderId = outsider.id;

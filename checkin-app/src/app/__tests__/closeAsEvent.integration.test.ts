@@ -10,9 +10,10 @@
 import { POST } from '@/app/api/scan/route';
 import prisma from '@/lib/prisma';
 import { authenticateRequest } from '@/lib/auth';
-import { executePendingCloses } from '@/lib/attendance/close';
+import { correctCloseTime, executePendingCloses } from '@/lib/attendance/close';
 import { getFullAttendance, invalidateAttendanceCache } from '@/lib/getFullAttendance';
 import type { Person, Visit } from '@/generated/prisma/client';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/auth', () => ({ authenticateRequest: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({
@@ -41,7 +42,7 @@ describe('close as one recorded event (real DB)', () => {
     let closeIdFloor: number;
 
     beforeAll(async () => {
-        const mk = (name: string, isKeyholder: boolean) => prisma.person.create({
+        const mk = (name: string, isKeyholder: boolean) => fixtureClient.person.create({
             data: { name, email: `${name.toLowerCase()}-${TAG}@example.com`, isKeyholder, household: { create: { name: 'Test HH' } } },
         });
         k = await mk('Key', true);
@@ -441,6 +442,22 @@ describe('close as one recorded event (real DB)', () => {
         });
 
         it.each([
+            ['an offline close keeps a replayed arrival 1 minute after it', 'KIOSK_OFFLINE', false, 60_000, null],
+            ['an offline close departs a live arrival 1 minute after it, recorded before the close', 'KIOSK_OFFLINE', true, 60_000, 'FACILITY_CLOSE'],
+            ['a live close departs a replayed arrival 1 minute after it', 'KIOSK', false, 60_000, 'FACILITY_CLOSE'],
+            ['an offline close departs a replayed arrival at its time', 'KIOSK_OFFLINE', false, 0, 'FACILITY_CLOSE'],
+            ['a live close departs a replayed arrival at its time', 'KIOSK', false, 0, 'FACILITY_CLOSE'],
+        ] as const)('a stalled close: %s', async (_, via, arrivedLive, afterClose, departedVia) => {
+            const closedAt = at(2 * 60_000);
+            await prisma.facilityClose.create({ data: { closedAt, closedById: k.id, via, executedAt: null } });
+            const mv = await open(m, new Date(closedAt.getTime() + afterClose), { arrivedLive });
+
+            await executePendingCloses();
+
+            expect((await reload(mv)).departedVia).toBe(departedVia);
+        });
+
+        it.each([
             ['replayed, despite a badge log just before: held', false, false],
             ['unset, a badge log just before: departs (fallback)', null, true],
         ] as const)('a queued OUT behind a later open visit reads its arrivedLive: %s', async (_, arrivedLive, departs) => {
@@ -462,6 +479,51 @@ describe('close as one recorded event (real DB)', () => {
             const res = await scan({ participantId: k.id, clientEventId: `${TAG}-own-back`, scannedAt: back.toISOString(), replay: true, intent: 'IN', ...v7 });
             expect(await res.json()).toMatchObject({ type: 'checkin' });
             expect((await prisma.visit.findFirstOrThrow({ where: { personId: k.id, arrivedAt: back } })).departedAt).toBeNull();
+        });
+    });
+
+    describe('correcting a close to an earlier time', () => {
+        const MIN = 60_000;
+        // Recorded an hour ago (23:05); corrected to 70 minutes before that (21:55).
+        const recordedClose = () => prisma.facilityClose.create({
+            data: { closedAt: at(HOUR), closedById: k.id, via: 'KIOSK', executedAt: new Date() },
+        });
+        const correct = (close: { id: number; closedAt: Date; closedById: number | null }, newTime: Date) =>
+            prisma.$transaction(tx => correctCloseTime(tx, close, k.id, newTime));
+
+        it('pulls back a nightly departure stamped between the new and old times', async () => {
+            const close = await recordedClose();
+            const newTime = at(HOUR + 70 * MIN);
+            const mv = await open(m, at(3 * HOUR), { departedAt: at(HOUR + 5 * MIN), departedVia: 'AUTO_CLOSE' });
+
+            await correct(close, newTime);
+
+            expect(await reload(mv)).toMatchObject({ departedAt: newTime, departedVia: 'FACILITY_CLOSE', facilityCloseId: close.id });
+            const log = await prisma.auditLog.findFirstOrThrow({
+                where: { tableName: 'FacilityClose', affectedEntityId: close.id, secondaryAffectedEntity: mv.id },
+            });
+            expect(log.newData).toMatchObject({ via: 'WEB_CORRECTION', moved: true, departedVia: 'FACILITY_CLOSE' });
+        });
+
+        it('leaves a typed departure, and a visit that began after the new time', async () => {
+            const close = await recordedClose();
+            const newTime = at(HOUR + 70 * MIN);
+            const typed = await open(m, at(3 * HOUR), { departedAt: at(HOUR + 5 * MIN), departedVia: 'TYPED' });
+            const late = await open(k2, at(HOUR + 30 * MIN), { departedAt: at(HOUR), departedVia: 'FACILITY_CLOSE', facilityCloseId: close.id });
+
+            await correct(close, newTime);
+
+            expect(await reload(typed)).toMatchObject({ departedAt: typed.departedAt, departedVia: 'TYPED' });
+            expect(await reload(late)).toMatchObject({ departedAt: late.departedAt, departedVia: 'FACILITY_CLOSE' });
+        });
+
+        it('moves nobody when corrected to a later time', async () => {
+            const close = await recordedClose();
+            const mv = await open(m, at(3 * HOUR), { departedAt: at(HOUR - 5 * MIN), departedVia: 'AUTO_CLOSE' });
+
+            await correct(close, at(HOUR - 10 * MIN));
+
+            expect(await reload(mv)).toMatchObject({ departedAt: mv.departedAt, departedVia: 'AUTO_CLOSE', facilityCloseId: null });
         });
     });
 });

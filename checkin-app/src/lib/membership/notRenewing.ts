@@ -4,11 +4,11 @@ import type { TxClient } from "@/lib/db-client";
 import { ServiceError } from "@checkin/component-kit";
 import { config } from "@/lib/config";
 import { personActor, type AuditActor } from "@/lib/auditActor";
-import { emailList } from "@/lib/emailRecipients";
+import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
 import { isYouth } from "@/lib/time";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { RENEWAL_UNDERWAY, settledThisCycleWhere } from "@/lib/membership/lifecycle";
-import { liveMembershipYear, membershipYearLabel, renewalWindow } from "@/lib/programYear";
+import { applicationYear, liveMembershipYear, membershipYearLabel, renewalWindow } from "@/lib/programYear";
 
 /**
  * A household lead tells the Board the household won't renew into the year the
@@ -38,11 +38,11 @@ export function noteStands(notRenewingYear: number | null, boundary: Date | null
 
 /** True when a RENEWAL application was opened for the year its household has said it won't renew into. */
 export function isNotRenewingRenewal(
-    row: { kind: string; createdAt: Date },
+    row: { kind: string; membershipYear: number | null; createdAt: Date },
     notRenewingYear: number | null,
     boundary: Date | null | undefined,
 ): boolean {
-    return row.kind === "RENEWAL" && notRenewingYear !== null && liveMembershipYear(boundary, row.createdAt) === notRenewingYear;
+    return row.kind === "RENEWAL" && notRenewingYear !== null && applicationYear(row, boundary) === notRenewingYear;
 }
 
 const LEAD_SELECT = { name: true, householdId: true, isHouseholdLead: true, dateOfBirth: true } as const;
@@ -74,13 +74,13 @@ async function boundaryNow() {
     return settings?.orgMembershipYearBoundary ?? null;
 }
 
-/** Sets the note for the caller's household; a repeat is a no-op. Emails the Board after commit. */
+/** Sets the note for the caller's household; a repeat is a no-op. The Board email is written with the note and sent after commit. */
 export async function markNotRenewing(personId: number, now = new Date()) {
     const lead = await leadOf(personId);
     const year = notRenewingTargetYear(await boundaryNow(), await orgToday(now));
     if (year === null) throw new NotRenewingError(409, "The membership year isn't set up yet. Please contact the Board.", "no_boundary");
 
-    const { membership, changed } = await prisma.$transaction(async (tx) => {
+    const { membership, emails } = await prisma.$transaction(async (tx) => {
         const [locked] = await tx.$queryRaw<{ id: number; status: string }[]>`SELECT id, status FROM "OrgMembership" WHERE "householdId" = ${lead.householdId} FOR UPDATE`;
         if (locked?.status !== "ACTIVE") {
             throw new NotRenewingError(409, "Only an active membership can say it won't renew.", "not_active");
@@ -104,23 +104,23 @@ export async function markNotRenewing(personId: number, now = new Date()) {
             where: { id: locked.id, OR: [{ notRenewingYear: null }, { notRenewingYear: { not: year } }] },
             data: { notRenewingYear: year },
         });
+        const emails: number[] = [];
         if (count === 1) {
             await tx.auditLog.create({
                 data: { ...personActor(personId), action: "EDIT", tableName: "OrgMembership", affectedEntityId: locked.id, newData: { notRenewingYear: year } },
             });
+            const household = await tx.household.findUnique({ where: { id: lead.householdId }, select: { name: true } });
+            emails.push(await enqueueToList(tx, "board", "board.notRenewing", {
+                householdName: household?.name ?? `#${lead.householdId}`,
+                personName: lead.name,
+                year: membershipYearLabel(year),
+                actionLink: `${config.baseUrl()}/membership-ops/households/${lead.householdId}`,
+            }));
         }
-        return { membership: await tx.orgMembership.findUniqueOrThrow({ where: { id: locked.id } }), changed: count === 1 };
+        return { membership: await tx.orgMembership.findUniqueOrThrow({ where: { id: locked.id } }), emails };
     });
 
-    if (changed) {
-        const household = await prisma.household.findUnique({ where: { id: lead.householdId }, select: { name: true } });
-        await emailList("board", "board.notRenewing", {
-            householdName: household?.name ?? `#${lead.householdId}`,
-            personName: lead.name,
-            year: membershipYearLabel(year),
-            actionLink: `${config.baseUrl()}/membership-ops/households/${lead.householdId}`,
-        });
-    }
+    await deliverOutbox(emails);
     return membership;
 }
 

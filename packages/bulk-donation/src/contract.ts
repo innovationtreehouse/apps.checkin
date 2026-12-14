@@ -138,7 +138,7 @@ export interface InKindDirectory {
 export interface CapitalLine {
   id: number;
   isCapital: boolean | null;
-  ownerId: number | null;
+  budgetOwnerId: number | null;
   depreciationYears: number | null;
 }
 
@@ -153,12 +153,12 @@ export interface CapitalLineStore {
 
 /** The purchase routes' inputs, taken unchanged. */
 export interface CapitalDesignation {
-  lineItems: { lineItemId: number; isCapital: boolean; capitalOwnerId?: number | null; depreciationYears?: number | null }[];
+  lineItems: { lineItemId: number; isCapital: boolean; capitalBudgetOwnerId?: number | null; depreciationYears?: number | null }[];
 }
 export interface CapitalPeriodItem {
   lineItemId: number;
   depreciationYears: number;
-  ownerId: number;
+  budgetOwnerId: number;
   seededAssetNumbers?: string[];
 }
 export interface CapitalPeriods {

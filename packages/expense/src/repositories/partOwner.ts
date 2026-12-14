@@ -7,20 +7,20 @@ export function createPartOwnerRepository(db: Db) {
 
     async resolveItemOwner(orgId: string, gtin13: string): Promise<number | null> {
       const row = await db.partOwnerMap.findFirst({ where: { orgId, gtin13 } });
-      return row?.ownerId ?? null;
+      return row?.budgetOwnerId ?? null;
     },
 
-    async updateItemOwner(orgId: string, gtin13: string, ownerId: number): Promise<void> {
+    async updateItemOwner(orgId: string, gtin13: string, budgetOwnerId: number): Promise<void> {
       await db.partOwnerMap.upsert({
         where: { part_owner_map_org_gtin_unique: { orgId, gtin13 } },
-        create: { orgId, gtin13, ownerId },
-        update: { ownerId },
+        create: { orgId, gtin13, budgetOwnerId },
+        update: { budgetOwnerId },
       });
     },
 
     /** Adds the mapping unless the GTIN already has one; safe inside a transaction. */
-    async addIfAbsent(orgId: string, gtin13: string, ownerId: number): Promise<void> {
-      await db.partOwnerMap.createMany({ data: [{ orgId, gtin13, ownerId }], skipDuplicates: true });
+    async addIfAbsent(orgId: string, gtin13: string, budgetOwnerId: number): Promise<void> {
+      await db.partOwnerMap.createMany({ data: [{ orgId, gtin13, budgetOwnerId }], skipDuplicates: true });
     },
   };
 }

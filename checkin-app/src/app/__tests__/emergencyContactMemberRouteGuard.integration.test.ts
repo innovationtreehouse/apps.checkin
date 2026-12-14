@@ -21,6 +21,7 @@ import { PATCH as PATCH_SETTINGS } from "@/app/api/household/settings/route";
 import { PATCH as PATCH_HOUSEHOLD } from "@/app/api/household/route";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth/next";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 
@@ -66,7 +67,7 @@ describe("PATCH /api/household/settings — Direction A: reject a member as prim
     let memberId: number;
 
     beforeAll(async () => {
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: {
                 email: `lead-A-${TAG}@example.com`,
                 name: "Lead A",
@@ -76,7 +77,7 @@ describe("PATCH /api/household/settings — Direction A: reject a member as prim
         leadId = lead.id;
         householdId = lead.householdId!;
         await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
-        const member = await prisma.person.create({
+        const member = await fixtureClient.person.create({
             data: {
                 email: `member-A-${TAG}@example.com`,
                 name: "Bobby Member",
@@ -134,7 +135,7 @@ describe("PATCH /api/household — Direction B: adding a member that collides wi
     let contactId: number;
 
     beforeAll(async () => {
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: {
                 email: `lead-B-${TAG}@example.com`,
                 name: "Lead B",

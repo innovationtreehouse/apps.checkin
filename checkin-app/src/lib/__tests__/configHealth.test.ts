@@ -50,8 +50,6 @@ describe("getConfigHealth — prod, nothing configured", () => {
         expect(c["zoho-esign"].detail).toContain("ZOHO_CLIENT_ID");
         expect(c["agreement-pdf-s3"].ok).toBe(false);
         expect(c["agreement-pdf-s3"].detail).toContain("AGREEMENT_PDF_S3_BUCKET");
-        expect(c["kva-pdf-s3"].ok).toBe(false);
-        expect(c["kva-pdf-s3"].detail).toContain("KVA_PDF_S3_KEY");
         expect(c["zoho-webhook-secret"].ok).toBe(false);
         expect(c["zoho-webhook-secret"].detail).toContain("ZOHO_WEBHOOK_SECRET");
         expect(c["resend-email"].ok).toBe(false);
@@ -66,7 +64,7 @@ describe("getConfigHealth — prod, nothing configured", () => {
         expect(c["receipt-mailbox"].detail).toContain("RECEIPT_MAILBOX_ADDRESS");
         expect(c["receipt-files-s3"].ok).toBe(false);
         expect(c["receipt-files-s3"].detail).toContain("RECEIPT_FILES_S3_BUCKET");
-        expect(openConfigIssues(checks)).toBe(10);
+        expect(openConfigIssues(checks)).toBe(9);
     });
 });
 
@@ -176,8 +174,19 @@ describe("emailAddressChecks", () => {
         return check;
     };
 
-    it("selects exactly the five addresses", () => {
-        expect(Object.keys(REQUIRED_EMAIL_SELECT).sort()).toEqual(FIELDS.map(([, field]) => field).sort());
+    const BOUNCED = ["financeAlertEmailBouncedAt", "boardEmailBouncedAt", "sysadminEmailBouncedAt", "bgReviewerEmailBouncedAt"];
+
+    it("selects exactly the five addresses and the four lists' bounced marks", () => {
+        expect(Object.keys(REQUIRED_EMAIL_SELECT).sort()).toEqual([...FIELDS.map(([, field]) => field), ...BOUNCED].sort());
+    });
+
+    it.each(FIELDS.slice(0, 4).map(([id, , label], i) => [id, BOUNCED[i], label] as const))("%s fails while %s is set, naming it bounced", (id, bounced, label) => {
+        const check = emailAddressChecks({ ...ALL_SET, [bounced]: new Date() }).find((c) => c.id === id);
+        expect(check?.ok).toBe(false);
+        expect(check?.detail).toContain("BOUNCED");
+        expect(check?.detail).toContain(label);
+        expect(check?.href).toBe("/settings/email");
+        expect(emailAddressChecks({ ...ALL_SET, [bounced]: new Date() }).filter((c) => !c.ok)).toHaveLength(1);
     });
 
     it.each(FIELDS)("%s fails when %s is unset, naming the field and linking to Settings → Email", (id, field, label) => {

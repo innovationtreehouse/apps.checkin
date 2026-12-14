@@ -11,6 +11,7 @@ import type {
   ReceiptPeople,
   ReceiptPersonNames,
   ReceiptProblemDismissals,
+  ReceiptOrgDates,
   ReceiptReplies,
   ReceiptReimbursees,
   ReceiptPrincipal,
@@ -96,6 +97,9 @@ export const inertAlerts: ReceiptAlerts = {
   mailHoldCeilingReached: async (event) => {
     console.warn("[receipt] mail hold ceiling reached; finance alerts are not bound:", event);
   },
+  mailSenderCapReached: async (event) => {
+    console.warn("[receipt] a mail sender reached their waiting cap; finance alerts are not bound:", { waiting: event.waiting, cap: event.cap });
+  },
   mailAgingOut: async (event) => {
     console.warn("[receipt] mail is leaving the window unread; finance alerts are not bound:", event);
   },
@@ -104,6 +108,11 @@ export const inertAlerts: ReceiptAlerts = {
 /** Knows no dismissals: every item stays listed. */
 export const inertProblemDismissals: ReceiptProblemDismissals = {
   withoutDismissed: async (_step, items) => items,
+};
+
+/** Knows no org time zone: writes the UTC day. */
+export const inertOrgDates: ReceiptOrgDates = {
+  day: async (at) => at.toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" }),
 };
 
 export const inertOcr: OcrProvider = {
@@ -133,7 +142,7 @@ export function limits(): ReceiptLimits {
   return { ...DEFAULT_LIMITS, ...requireRuntime().limits };
 }
 
-export function ports(): Required<Omit<ReceiptConfig, "auth" | "org" | "limits" | "rawMailRetentionDays" | "mailbox" | "replies" | "outcomeMail" | "fileStore">> {
+export function ports(): Required<Omit<ReceiptConfig, "auth" | "org" | "limits" | "rawMailRetentionDays" | "fiscalYearEndMonth" | "mailbox" | "replies" | "outcomeMail" | "fileStore">> {
   const r = requireRuntime();
   return {
     receiptSink: r.receiptSink ?? inertReceiptSink,
@@ -149,6 +158,7 @@ export function ports(): Required<Omit<ReceiptConfig, "auth" | "org" | "limits" 
     reimbursees: r.reimbursees ?? inertReimbursees,
     alerts: r.alerts ?? inertAlerts,
     problemDismissals: r.problemDismissals ?? inertProblemDismissals,
+    orgDates: r.orgDates ?? inertOrgDates,
   };
 }
 
@@ -164,6 +174,11 @@ export function mailbox(): MailboxReader | null {
 /** Days a captured message's raw copy is kept before the store expires it. */
 export function rawMailRetentionDays(): number {
   return requireRuntime().rawMailRetentionDays;
+}
+
+/** The month (1–12) whose last day ends the fiscal year. */
+export function fiscalYearEndMonth(): number {
+  return requireRuntime().fiscalYearEndMonth;
 }
 
 /** The host's mail out for acknowledgements, or null when unbound. */

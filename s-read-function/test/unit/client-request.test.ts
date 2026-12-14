@@ -183,6 +183,15 @@ describe("createShopifyClient.request — exhaustion and hard failures", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("gives a message Shopify repeats once, with its count", async () => {
+    const denied = { message: "Access denied for variant field." };
+    const fetchMock = vi.fn().mockResolvedValue(resp({ body: { errors: [denied, denied, { message: "Other" }, denied] } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const err = await createShopifyClient(cfg).request("q").catch((e: unknown) => e);
+    expect((err as Error).message).toBe("Shopify GraphQL error: Access denied for variant field. (×3); Other");
+  });
+
   it("throws when the response carries neither data nor errors", async () => {
     const fetchMock = vi.fn().mockResolvedValue(resp({ body: {} }));
     vi.stubGlobal("fetch", fetchMock);

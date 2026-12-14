@@ -48,7 +48,7 @@ export default function BoardContactInfoPage() {
             <Table.Tbody>
               {members.map((m) => (
                 <Table.Tr key={m.id}>
-                  <Table.Td>{m.name || `Member #${m.id}`}</Table.Td>
+                  <Table.Td>{m.name || `Person #${m.id}`}</Table.Td>
                   <Table.Td>{m.phone ? formatPhone(m.phone) : "Not Provided"}</Table.Td>
                   <Table.Td>{m.email || "Not Provided"}</Table.Td>
                 </Table.Tr>

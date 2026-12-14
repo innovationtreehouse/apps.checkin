@@ -3,7 +3,7 @@ import { Button, Table, Text, Title } from "@mantine/core";
 import { act, api, ownerName, paged, useCanWrite, useLoad, useOwners, when } from "../components/api";
 import { LoadError, Pager, useUrlPage } from "@checkin/component-ui";
 
-interface RuleRow { id: number; comment: string; ownerId: number; createdAt: string }
+interface RuleRow { id: number; comment: string; budgetOwnerId: number; createdAt: string }
 
 /** /donations/comment-rules — donor comments that assign an owner automatically. */
 export default function CommentRulesPage() {
@@ -25,7 +25,7 @@ export default function CommentRulesPage() {
           {(rules.data ?? []).map((r) => (
             <Table.Tr key={r.id}>
               <Table.Td>{r.comment}</Table.Td>
-              <Table.Td>{ownerName(owners.data, r.ownerId)}</Table.Td>
+              <Table.Td>{ownerName(owners.data, r.budgetOwnerId)}</Table.Td>
               <Table.Td>{when(r.createdAt)}</Table.Td>
               <Table.Td>
                 {canWrite && (

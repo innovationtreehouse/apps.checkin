@@ -49,7 +49,7 @@ describeDb("S2 intake — has-non-inventory fixture", () => {
     const lines = await db.expenseLineItem.findMany({ where: { expenseId: hasNonInventory.receiptId }, orderBy: { lineNumber: "asc" } });
     expect(lines.map((l) => l.nonInventory)).toEqual([false, true]);
     const approval = await db.lineItemOwnerApproval.findFirst({ where: { lineItemId: lines[1].id } });
-    expect(approval!.ownerId).toBeNull();
+    expect(approval!.budgetOwnerId).toBeNull();
     expect((await db.expense.findFirst({ where: { id: hasNonInventory.receiptId } }))!.state).toBe("assign_ownership");
   });
 

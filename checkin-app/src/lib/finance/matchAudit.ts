@@ -335,7 +335,7 @@ export async function runMatchAudit(): Promise<MatchAuditResult> {
         createByKey.set(key, { actorId: r.actorId, status });
     }
     // A payment-bearing (free programs already filtered) enrollment CREATED active = admin comp.
-    // ponytail: a household-merge (membership-ops/participants/merge) moves an enrollment to
+    // ponytail: a household-merge (membership-ops/people/merge) moves an enrollment to
     // the surviving personId but the CREATE audit row still names the OLD personId, so a merged
     // comp misses this lookup and falls to NO_PAYMENT_BASIS instead of ADMIN_COMPED. Safe
     // direction (surfaces, never hides) and rare; re-key by merge history if it gets noisy.

@@ -29,6 +29,10 @@ const NARROWING_FILTERS = {
   "reingest-bulk": ["since", "bulkOperationId"],
 } as const;
 
+// A UTC timestamp, with or without seconds: operators type these on the command line.
+const isoTimestamp = (field: string) =>
+  z.union([z.iso.datetime(), z.iso.datetime({ precision: -1 })], { error: `${field} must be an ISO-8601 timestamp` });
+
 /**
  * The admin invocation contract. Validated with Zod at the boundary because the Lambda
  * event is an external, operator-controlled input. `actor` and `reason` are REQUIRED: these
@@ -42,8 +46,8 @@ export const AdminEventSchema = z
     objectType: z.enum(["ORDER", "PAYOUT", "BALANCE_TXN", "REFUND"]).optional(),
     gid: z.string().min(1).optional(),
     // replay: occurredAt floor. reingest-bulk: export fetchedAt floor.
-    since: z.string().datetime({ message: "since must be an ISO-8601 timestamp" }).optional(),
-    to: z.string().datetime({ message: "to must be an ISO-8601 timestamp" }).nullish(), // reset-watermark only
+    since: isoTimestamp("since").optional(),
+    to: isoTimestamp("to").nullish(), // reset-watermark only
     bulkOperationId: z.string().min(1).optional(), // reingest-bulk only
     actor: z.string().min(1, "actor is required (who is running this admin op)"),
     reason: z.string().min(1, "reason is required (why this admin op is being run)"),

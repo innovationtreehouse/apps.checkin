@@ -6,7 +6,6 @@ import { db } from "../../lib/db/index";
 import { createInventoryRepository } from "../../lib/repositories/inventoryRepository";
 import { createProvisionalItemRepository } from "../../lib/repositories/provisionalItemRepository";
 import { createProvisionalResolutionRepository } from "../../lib/repositories/provisionalResolutionRepository";
-import { createReceiveQueueRepository } from "../../lib/repositories/receiveQueueRepository";
 import { createProvisionalItemService } from "../../lib/services/provisionalItemService";
 import { createReceiptService } from "../../lib/services/receiptService";
 import { setupIntegrationDb } from "../helpers/setup";
@@ -24,7 +23,6 @@ function makeReceiptService() {
       db,
     }),
     inventoryRepo,
-    receiveQueueRepo: createReceiveQueueRepository(db),
     db,
   });
 }
@@ -45,14 +43,5 @@ describeDb("provisional GTIN guard", () => {
     const gtin13 = buildProvisionalGtin13(1);
     await svc.applyReceipt(TEST_ORG_ID, "r-ok", undefined, [{ gtin13, quantityDelta: 1, isProvisional: true }]);
     expect(await db.inventoryProvisionalItem.count({ where: { provisionalGtin13: gtin13 } })).toBe(1);
-  });
-
-  it("refuses createProvisional for a non-provisional GTIN", async () => {
-    const svc = makeReceiptService();
-    await expect(
-      svc.createProvisional(TEST_ORG_ID, {
-        provisionalGtin13: REAL_GTIN, name: "x", usageBehavior: "Durable", proposedByUserId: 1, receiptId: "r-1",
-      }),
-    ).rejects.toMatchObject({ status: 400 });
   });
 });

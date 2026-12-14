@@ -13,10 +13,11 @@ module.exports = createJestConfig({
     setupFilesAfterEnv: [],
     testMatch: ['<rootDir>/flow-tests/**/*.flow.test.[jt]s'],
     testSequencer: '<rootDir>/flow-tests/sequencer.mjs',
-    // A library's nav module exports only an `import` condition, which jest's require cannot resolve.
+    // A library subpath exports only an `import` condition, which jest's require cannot resolve.
     moduleNameMapper: {
         '^@/(.*)$': '<rootDir>/src/$1',
         '^@checkin/([a-z-]+)/nav$': '<rootDir>/../packages/$1/src/nav.ts',
+        '^@checkin/utils/recordRetention$': '<rootDir>/../packages/utils/src/recordRetention.ts',
     },
     // The standalone build nests a package.json named "checkmein" under .next/,
     // which collides with the app's own in jest's haste map.

@@ -4,6 +4,7 @@ import { centsToDecimalString, dollarsToCentsOrNull } from "@checkin/money";
 import { config } from "@/lib/config";
 import { logIntegrationError } from "@/lib/logger";
 import { getAccessToken, reportShopifyFailure, shopifyFetch, SHOPIFY_API_VERSION } from "@/lib/shopify/client";
+import { programProductSlug } from "@/lib/shopify/productSlug";
 import { outboundCall } from "@/security/outbound";
 
 /** Thrown by lookupProductVariantsByUrl; status maps straight onto the API response. */
@@ -47,6 +48,38 @@ export async function getProductByHandle(storeDomain: string, accessToken: strin
     if (!res.ok) throw new ShopifyStatusError(res.status);
     const body: { products?: AdminProduct[] } = await res.json();
     return body.products?.[0] ?? null;
+}
+
+/** Whether a variant can still be sold: `missing` when Shopify has no such variant, `archived` when its product is archived. */
+export type VariantSaleState = "sellable" | "missing" | "archived";
+
+/**
+ * Reads a variant and its product's status through the Admin GraphQL API, to tell whether
+ * a checkout for it can be paid. Throws when Shopify can't be reached or answers with an
+ * error, so a failed lookup is never reported as a retired product.
+ */
+export async function variantSaleState(variantId: string): Promise<VariantSaleState> {
+    const storeDomain = config.shopifyStoreDomain();
+    const accessToken = await getAccessToken();
+    if (!storeDomain || !accessToken) throw new Error("Shopify is not configured or could not be signed in to");
+    const res = await shopifyFetch(
+        `https://${storeDomain}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`,
+        {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": accessToken },
+            body: JSON.stringify({
+                query: "query MembershipVariant($id: ID!) { productVariant(id: $id) { id product { status } } }",
+                variables: { id: `gid://shopify/ProductVariant/${variantId}` },
+            }),
+        },
+        "Shopify read membership variant",
+    );
+    if (!res.ok) throw new ShopifyStatusError(res.status);
+    const body: { data?: { productVariant?: { product?: { status?: string } | null } | null }; errors?: unknown } = await res.json();
+    if (body.errors) throw new Error(`Shopify productVariant GraphQL errors: ${JSON.stringify(body.errors)}`);
+    const found = body.data?.productVariant;
+    if (!found?.product) return "missing";
+    return found.product.status === "ARCHIVED" ? "archived" : "sellable";
 }
 
 /**
@@ -114,11 +147,6 @@ export async function lookupProductVariantsByUrl(productUrl: string): Promise<{ 
 /** Stable Shopify handle for a program's product, so a retried sync finds what an earlier run created. */
 export function programProductHandle(program: { id: number; name: string }, kind: "public" | "claimant"): string {
     return `checkin-program-${program.id}-${programProductSlug(program.name)}${kind === "claimant" ? "-reserved-seat" : ""}`;
-}
-
-/** A program name as a handle segment: lower-case letters, digits and hyphens, at most 60 characters. */
-export function programProductSlug(name: string): string {
-    return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 }
 
 /** The Program fields a product create sends, as outboundCall hands them back after stripping. */

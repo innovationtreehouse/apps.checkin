@@ -203,8 +203,8 @@ class BackendClient:
             payload["scannedAt"] = scanned_at
         if replay:
             # Only the outbox drain sets this. The live attempt carries the same
-            # clientEventId (D4 try-first) but is NOT a replay, so the server
-            # cannot infer replay-ness from the id.
+            # clientEventId (a scan tries the server before queueing) but is NOT
+            # a replay, so the server cannot infer replay-ness from the id.
             payload["replay"] = True
         if intent in ("IN", "OUT"):
             payload["intent"] = intent
@@ -616,6 +616,30 @@ class AttendanceState:
         with self.lock:
             self.presence_seq += 1
             self.present_ids.add(int(participant_id))
+        self.save_view_if_changed()
+
+    def presence_mark(self, participant_id):
+        """The view a scan is about to change, for undo_presence."""
+        pid = int(participant_id)
+        with self.lock:
+            return set(self.present_ids), pid, self.local_arrivals.get(pid), self.roster_generation
+
+    def undo_presence(self, mark, pending):
+        """Puts back the view from before a scan the server refused. A roster
+        seeded since then overlaid the refused row, so the view is rebuilt from
+        that roster and `pending`, read after the refused row was acked."""
+        present, pid, arrival, generation = mark
+        with self.lock:
+            self.presence_seq += 1
+            if generation != self.roster_generation:
+                roster = json.loads(self.last_roster_body) if self.last_roster_body else {}
+                present = {_visit_pid(v) for v in roster.get("attendance") or []} - {None}
+                _overlay_pending(present, pending)
+            self.present_ids = present
+            if arrival is None:
+                self.local_arrivals.pop(pid, None)
+            else:
+                self.local_arrivals[pid] = arrival
         self.save_view_if_changed()
 
     def seed_from_attendance(self, att_data, pending=(), since_seq=None):
@@ -1424,7 +1448,7 @@ FORCE_CLOSE_CONFIRM_SECONDS = 15
 REPEAT_READ_SECONDS = 2.0
 CLOSING_ALONE_COPY = "You are closing the building. The building should be empty."
 # Yellow, never red: the kiosk can't re-verify two-deep itself, so it warns
-# and trusts the keyholder to clear the room (attendance-checkin.md).
+# and trusts the keyholder to clear the room.
 TWO_DEEP_CLOSE_WARNING = "Two-deep supervision may not be met -- make sure everyone is out before you close."
 
 
@@ -1558,6 +1582,7 @@ def handle_scan(backend, state, outbox, participant_id, read_at=None):
             decision, others = state.close_decision(participant_id)
             if decision == "alone":
                 close = "alone"
+    before = state.presence_mark(participant_id)
     state.note_presence(participant_id, checking_in=(intent == "IN"))
     roster_as_of = state.roster_as_of if close else None
     if close:
@@ -1636,6 +1661,8 @@ def handle_scan(backend, state, outbox, participant_id, read_at=None):
     # Answered definitively (ack, or a rejection the screen shows now):
     # the row is settled either way and must not replay.
     outbox.ack(client_event_id)
+    if rejected:
+        state.undo_presence(before, outbox.pending_rows())
     if status == 400 and body.get("type") == "warning" and intent == "OUT":
         # The server kept the visit open; the confirming badge must go out as OUT.
         state.restore_presence(participant_id)

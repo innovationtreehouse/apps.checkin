@@ -3,7 +3,7 @@ export const STATE_LABEL: Record<string, string> = {
   pending_review: "Needs mapping",
   applying: "Applying",
   apply_failed: "Apply failed",
-  resolved: "Resolved",
+  resolved: "Received",
   closed_by_hand: "Closed by hand",
 };
 

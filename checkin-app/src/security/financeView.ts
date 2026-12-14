@@ -103,8 +103,9 @@ function isParamId(id: FinanceViewRecordSpec['id']): id is { readonly param: str
 
 /**
  * The records one top-level row names. Undeclared, a row is its own model and `id`.
- * A record named from a nested list takes the marked fields inside its element; any
- * other record takes the whole row's. Marked fields no record could take are kept
+ * A record named from a nested list or object takes the marked fields inside that
+ * element or object; any other record takes the whole row's. A nested object that is
+ * null or absent names no record. Marked fields no record could take are kept
  * under `unnamed:<key>`, so a view is never dropped for want of an id.
  */
 export function rowRecords(
@@ -138,7 +139,19 @@ export function rowRecords(
         }
         const parsed = (typeof id === 'string' ? [id] : id).map(parseIdPath);
         const list = parsed[0]?.list ?? null;
+        const object = parsed[0]?.object ?? null;
         const fields = parsed.map(p => p.field).filter((f): f is string => f !== null);
+        if (object !== null) {
+            const nested = row[object];
+            if (!isRow(nested)) continue;
+            const value = joinedId(nested, fields);
+            if (value === null) continue;
+            const rel = modelRelations(key)[object];
+            const nestedFields = new Set<string>();
+            if (rel) markedFields(rel.model, nested, `${object}.`, nestedFields);
+            add(refFor(model, nested, value), nestedFields);
+            continue;
+        }
         if (list === null) {
             const value = joinedId(row, fields);
             if (value !== null) add(refFor(model, row, value), all);

@@ -5,7 +5,7 @@ import { Button, Group, Radio, Stack, Textarea, Tooltip } from "@mantine/core";
 import type { NotePrompt, Review } from "./trustedAdults";
 
 export function ReviewDecisionControls({
-    latest, priorNote, choice, needsChoice, sharedVal, isSelf, hasLivePriorApproval, busyId,
+    latest, priorNote, choice, needsChoice, sharedVal, isSelf, unchecked, hasLivePriorApproval, busyId,
     setShared, setNoteChoice, decide, openPrompt,
 }: {
     latest: Review;
@@ -14,6 +14,7 @@ export function ReviewDecisionControls({
     needsChoice: boolean;
     sharedVal: string;
     isSelf: boolean;
+    unchecked: boolean;
     hasLivePriorApproval: boolean;
     busyId: number | null;
     setShared: Dispatch<SetStateAction<Record<number, string>>>;
@@ -61,27 +62,27 @@ export function ReviewDecisionControls({
                 <Group gap="xs">
                     <Tooltip
                         label={needsChoice && !choice ? "Choose re-use or write a new message first" : "Needs Shared Note to Approve"}
-                        disabled={isSelf || (!!sharedVal.trim() && !(needsChoice && !choice))}
+                        disabled={isSelf || unchecked || (!!sharedVal.trim() && !(needsChoice && !choice))}
                     >
                         <span>
                             <Button
                                 size="xs" fz={15}
                                 loading={busyId === latest.id}
-                                disabled={isSelf || !sharedVal.trim() || (needsChoice && !choice)}
+                                disabled={isSelf || unchecked || !sharedVal.trim() || (needsChoice && !choice)}
                                 onClick={() => decide(latest.id, "APPROVE", { sharedNote: sharedVal })}
                             >
                                 Approve
                             </Button>
                         </span>
                     </Tooltip>
-                    <Tooltip label="Reject this submission; the existing approval stays in effect." disabled={isSelf || !hasLivePriorApproval} multiline w={260}>
-                        <Button size="xs" fz={15} color="red" loading={busyId === latest.id} disabled={isSelf} onClick={() => decide(latest.id, "DENY")}>
+                    <Tooltip label="Reject this submission; the existing approval stays in effect." disabled={isSelf || unchecked || !hasLivePriorApproval} multiline w={260}>
+                        <Button size="xs" fz={15} color="red" loading={busyId === latest.id} disabled={isSelf || unchecked} onClick={() => decide(latest.id, "DENY")}>
                             Deny
                         </Button>
                     </Tooltip>
                     {hasLivePriorApproval && (
-                        <Tooltip label="Reject the changes AND revoke the existing approval — the adult is no longer authorized." multiline w={260} disabled={isSelf}>
-                            <Button size="xs" fz={15} color="red" variant="filled" loading={busyId === latest.id} disabled={isSelf} onClick={() => decide(latest.id, "DENY", { revokePriorApprovals: true })}>
+                        <Tooltip label="Reject the changes AND revoke the existing approval — the adult is no longer authorized." multiline w={260} disabled={isSelf || unchecked}>
+                            <Button size="xs" fz={15} color="red" variant="filled" loading={busyId === latest.id} disabled={isSelf || unchecked} onClick={() => decide(latest.id, "DENY", { revokePriorApprovals: true })}>
                                 Deny &amp; Revoke
                             </Button>
                         </Tooltip>
@@ -90,7 +91,7 @@ export function ReviewDecisionControls({
                         size="xs" fz={15}
                         variant="light"
                         loading={busyId === latest.id}
-                        disabled={isSelf}
+                        disabled={isSelf || unchecked}
                         onClick={() => openPrompt({
                             title: "What information do you need from the family?",
                             onSubmit: (note) => decide(latest.id, "REQUEST_INFO", { note }),

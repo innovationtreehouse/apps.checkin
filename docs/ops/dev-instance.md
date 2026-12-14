@@ -181,16 +181,26 @@ this consolidated.
 ### Reset
 
 Truncates every table in checkin, then in each library database listed in
-`checkin-app/libraries.json`, then in the Shopify-read mirror, and reseeds
-checkin's baseline. Each table list is read from the catalog at runtime, so a
+`checkin-app/libraries.json`, then in the Shopify-read mirror, and reseeds:
+checkin's baseline, the scenario (`seedScenario.ts`: households in each
+membership state, enrollments, attendance, trusted adults), the states it does
+not reach (`seedStates.ts`), then the catalog, local-inventory, income and
+bulk-donation seeds (`seedLibraries.ts`). Each table list is read from the catalog at runtime, so a
 new model is picked up automatically and nobody maintains a list. A library or
 mirror with no connection configured is skipped and named in the ledger row,
 and a reset that fails records its error there.
 
 Before anything is truncated, every connection must name the environment's own
 database (`<name>_dev` on dev; the local name on a local host), or the reset
-refuses. The library seeds do not run on dev yet, so the libraries are empty
-after a reset.
+refuses. The library seeds run only when all four of their databases are
+configured. Before writing any library, they refresh the saved QuickBooks lists
+off `local` and look up the donation accounts by name. A missing connection or
+account stops the reset before any library row, and the dashboard shows its
+message; checkin stays reseeded and the libraries stay empty.
+
+On `local` the CLI seed (`prisma/seed.ts`) also runs the library seeds after
+the baseline, without the scenario and without the WAITING payout, whose
+deposit exclusions would read QuickBooks.
 
 In each database `_prisma_migrations` survives, so the schema stays migrated and
 the reset takes seconds rather than minutes. In checkin `DevLedger` survives

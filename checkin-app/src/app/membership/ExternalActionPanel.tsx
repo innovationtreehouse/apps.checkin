@@ -26,9 +26,10 @@ function ExternalTask({ done, title, doneText, doneExtra, children }: { done: bo
 }
 
 /** The PENDING_EXTERNAL_ACTION step: sign the agreement and start a lead's background check. */
-export default function ExternalActionPanel({ external, isRenewal, saving, onSign, onRefresh }: {
+export default function ExternalActionPanel({ external, isRenewal, lapsed = false, saving, onSign, onRefresh }: {
   external: ExternalStatus | null;
   isRenewal: boolean;
+  lapsed?: boolean;
   saving: boolean;
   onSign: () => void;
   onRefresh: () => void;
@@ -41,7 +42,7 @@ export default function ExternalActionPanel({ external, isRenewal, saving, onSig
           <Title order={2}>Sign &amp; start your background check</Title>
           <Text c="dimmed">
             {isRenewal
-              ? "Renewing means signing a fresh membership agreement for the year, and a new background check if your previous one has expired. Once both are underway, we'll move you straight to payment — your membership stays active in the meantime."
+              ? `Renewing means signing a fresh membership agreement for the year, and a new background check if your previous one has expired. Once both are underway, we'll move you straight to payment — ${lapsed ? "paying restores your membership." : "your membership stays active in the meantime."}`
               : "Once your agreement is signed and your background check is underway, we'll move you straight to payment — you won't have to wait for the background check to come back."}
           </Text>
         </div>

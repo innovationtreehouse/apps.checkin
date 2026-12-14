@@ -5,6 +5,27 @@ import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { calendarDayIn } from "@/lib/time";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
+import { leadMembersWhere } from "@/lib/household/leads";
+
+const NO_EMAIL = { OR: [{ email: null }, { email: "" }] };
+
+/**
+ * Live ACTIVE member households whose leads all lack an email, and unfinished programs whose leader
+ * has none: temporary counts the Board reads while the lead-email rule settles in.
+ */
+async function leadEmailGaps() {
+    const [households, programs] = await Promise.all([
+        prisma.household.count({
+            where: {
+                archivedAt: null,
+                orgMembership: { status: "ACTIVE" },
+                householdMembers: { some: leadMembersWhere(), none: { ...leadMembersWhere(), NOT: NO_EMAIL } },
+            },
+        }),
+        prisma.program.count({ where: { phase: { not: "FINISHED" }, leadMentor: NO_EMAIL } }),
+    ]);
+    return { households, programs };
+}
 
 export const GET = withAuth(
     { roles: ['isSysadmin', 'isBoardMember', 'isKeyholder'] },
@@ -81,7 +102,8 @@ export const GET = withAuth(
                 .catch((err: unknown) => logger.error("Failed to delete old system metrics:", err));
 
             return NextResponse.json({
-                days: dailyStats
+                days: dailyStats,
+                leadEmail: await leadEmailGaps(),
             });
         } catch (error) {
             logger.error("Failed to fetch system health metrics:", error);

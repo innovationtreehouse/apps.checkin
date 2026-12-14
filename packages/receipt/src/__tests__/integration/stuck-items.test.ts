@@ -284,4 +284,10 @@ describeDb("problemNotices: receipts waiting to be read", () => {
     await db.receiptDetail.update({ where: { id: reading }, data: { ocrQueuedAt: hoursAgo(80) } });
     expect(await problemNotices(now)).toEqual(["1 receipt waiting to be read, the oldest for 1 day"]);
   });
+
+  it("shows no line while automatic reading is switched off", async () => {
+    await queued(hoursAgo(75));
+    await db.receiptOrgSettings.upsert({ where: { orgId: TEST_ORG_ID }, create: { orgId: TEST_ORG_ID, ocrEnabled: false }, update: { ocrEnabled: false } });
+    expect(await problemNotices(now)).toEqual([]);
+  });
 });

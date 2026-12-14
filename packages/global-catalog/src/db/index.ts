@@ -7,7 +7,8 @@
  */
 import { PrismaClient } from "../generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { createLazyPrisma, retryOnUniqueRace } from "@checkin/pg-kit";
+import { ServiceError } from "@checkin/component-kit";
+import { createLazyPrisma, isUniqueConstraintError, retryOnUniqueRace } from "@checkin/pg-kit";
 
 export const { getPrisma, prisma } = createLazyPrisma(
   "CATALOG_DATABASE_URL",
@@ -43,4 +44,17 @@ export async function initDb(): Promise<void> {
   );
 }
 
-export { isUniqueConstraintError, retryOnUniqueRace } from "@checkin/pg-kit";
+export { isUniqueConstraintError, retryOnUniqueRace };
+
+/**
+ * Runs a check-then-write once more when a concurrent writer wins its unique index, so the
+ * rerun's checks name the row that won; a 409 with `message` if the index refuses it again.
+ */
+export async function conflictOnUniqueRace<T>(op: () => Promise<T>, message: string): Promise<T> {
+  try {
+    return await retryOnUniqueRace(op);
+  } catch (err) {
+    if (isUniqueConstraintError(err)) throw new ServiceError(409, message);
+    throw err;
+  }
+}

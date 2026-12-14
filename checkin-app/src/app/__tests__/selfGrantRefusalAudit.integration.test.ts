@@ -11,6 +11,7 @@ import { attest, boardResetReview, clearBackgroundCheck, reviewTransaction, Self
 import { awaitingBgReview } from '@/lib/membership/lifecycle';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -36,9 +37,9 @@ async function wipe() {
 /** A household whose lead is also a reviewer, and the check review its consent opened, at `status`, naming `named` or nobody. */
 async function makeOwnHouseholdReview(status: 'PENDING_BG_REVIEW' | 'BLOCKED', named = false) {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
-    const lead = await prisma.person.create({ data: { name: `Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true, isBackgroundCheckReviewer: true } });
-    const other = await prisma.person.create({ data: { name: `Other lead ${TAG}`, householdId: hh.id, isHouseholdLead: true } });
-    await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    const lead = await fixtureClient.person.create({ data: { name: `Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true, isBackgroundCheckReviewer: true } });
+    const other = await fixtureClient.person.create({ data: { name: `Other lead ${TAG}`, householdId: hh.id, isHouseholdLead: true } });
+    await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const proc = await prisma.orgMembershipProcess.create({
         data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, subjectPersonId: named ? other.id : null, status, bgConsentAt: new Date() },
     });
@@ -91,11 +92,11 @@ describe('self-grant refusal audit rows', () => {
     it('refuses a board reset when the actor joins the household while it waits on the household lock', async () => {
         const { processId, householdId } = await makeOwnHouseholdReview('BLOCKED');
         const boardHh = await prisma.household.create({ data: { name: `Board ${TAG}` } });
-        const board = await prisma.person.create({ data: { name: `Board ${TAG}`, householdId: boardHh.id, isBoardMember: true } });
+        const board = await fixtureClient.person.create({ data: { name: `Board ${TAG}`, householdId: boardHh.id, isBoardMember: true } });
 
         // The holder is a move of the board member into the review's household: it holds
         // the household's membership row, as the move route does, until the reset queues on it.
-        const holder = prisma.$transaction(async (tx) => {
+        const holder = fixtureClient.$transaction(async (tx) => {
             await tx.$queryRaw`SELECT id FROM "OrgMembership" WHERE "householdId" = ${householdId} FOR UPDATE`;
             for (let i = 0; ; i++) {
                 if (i === 100) throw new Error('The action never queued on the OrgMembership lock.');

@@ -5,7 +5,7 @@ import { runReconcile, type ReconcileResult } from "@/lib/finance/reconcile";
 import { isConfigured } from "@/lib/shopifyRead/client";
 
 /**
- * POST /api/finance-ops/payments/reconcile — the board re-runs the Shopify payment
+ * POST /api/finance-ops/payments/reconcile — the board or finance re-runs the Shopify payment
  * check after "Sync now" refreshes the mirror, so the problem list matches the live
  * amounts beside it. The page's "Run the payment check" retries one the daily run's
  * lease blocked.

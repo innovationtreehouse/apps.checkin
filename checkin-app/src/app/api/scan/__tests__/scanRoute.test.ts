@@ -11,6 +11,8 @@ import { notifyScanOutcome } from '@/lib/attendance/scanNotify';
 import { KIOSK_DEBOUNCE_PROTOCOL_VERSION, SCAN_PROTOCOL_VERSION } from '@/lib/scanProtocol';
 import { recordKioskProtocolSeen } from '@/lib/kioskProtocolSeen';
 import { specTrace, startSpecTrace } from '@/lib/specTrace';
+import { processVisitCheckout } from '@/lib/attendanceTransitions';
+import { LATE_CLOSE_SKEW_MS } from '@/lib/visitTimes';
 import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,16 +35,23 @@ jest.mock('@/lib/prisma', () => {
         },
         facilityClose: {
             findFirst: jest.fn().mockResolvedValue(null),
+            count: jest.fn().mockResolvedValue(0),
+            create: jest.fn(),
         },
         rawBadgeLog: {
             create: jest.fn(),
             findFirst: jest.fn(),
             findUnique: jest.fn(),
+            updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         },
         visit: {
             findFirst: jest.fn(),
+            findMany: jest.fn().mockResolvedValue([]),
             aggregate: jest.fn(),
             count: jest.fn().mockResolvedValue(0),
+        },
+        auditLog: {
+            create: jest.fn().mockResolvedValue({}),
         },
         systemMetricLog: {
             create: jest.fn().mockResolvedValue({}),
@@ -50,6 +59,7 @@ jest.mock('@/lib/prisma', () => {
         presenceEvent: {
             create: jest.fn().mockResolvedValue({ id: 1 }),
             update: jest.fn().mockResolvedValue({}),
+            updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         },
         // The route runs steps 4–6 inside a $transaction under a per-participant
         // advisory lock; the callback receives a tx client. For unit tests the
@@ -85,6 +95,9 @@ jest.mock('@/lib/attendance/scan', () => ({
 jest.mock('@/lib/attendance/close', () => ({
     processCloseRequest: jest.fn(),
     executePendingCloses: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('@/lib/attendanceTransitions', () => ({
+    processVisitCheckout: jest.fn(),
 }));
 jest.mock('@/lib/attendance/scanNotify', () => ({
     notifyScanOutcome: jest.fn().mockResolvedValue(undefined),
@@ -1001,6 +1014,157 @@ describe('POST /api/scan', () => {
             it('refuses a non-boolean shownEmpty', async () => {
                 const res = await POST(kioskReq({ shownEmpty: 'yes' }));
                 expect(res.status).toBe(400);
+            });
+        });
+
+        // How the server decides one close request from the request and the stored
+        // rows: the route refuses or flags it, then the close records or holds it.
+        describe('outcome table', () => {
+            type Delivery = 'live' | 'replay' | 'dead';
+            type Row = {
+                delivery: Delivery;
+                keyholder: boolean;
+                kinds: ('alone' | 'confirmed')[];
+                /** The kiosk's roster predates a check-in the close would sweep. */
+                missed: boolean;
+                clock?: 'ahead' | 'suspect';
+                nearClose?: boolean;
+                outcome: 'recorded' | 'held' | 'refused';
+                flag: string | null;
+            };
+            const both: Row['kinds'] = ['alone', 'confirmed'];
+            const SCANNED_AGO_MS = 60_000;
+            const unseenVisit = { id: 31, personId: 7, arrivedAt: new Date(Date.now() - 2 * 60_000), person: { id: 7, name: 'Member', nickname: null, email: null } };
+
+            beforeEach(() => {
+                (processCloseRequest as jest.Mock).mockImplementation(jest.requireActual('@/lib/attendance/close').processCloseRequest);
+                (processVisitCheckout as jest.Mock).mockResolvedValue([{ id: 9 }]);
+                (processCheckout as jest.Mock).mockResolvedValue(checkedOut());
+                (prisma.rawBadgeLog.findFirst as jest.Mock).mockResolvedValue(null);
+                (prisma.visit.findFirst as jest.Mock).mockResolvedValue({ id: 9, arrivedAt: new Date(Date.now() - 2 * 3_600_000) });
+                (prisma.visit.count as jest.Mock).mockResolvedValue(0);
+                (prisma.facilityClose.create as jest.Mock).mockResolvedValue({ id: 50 });
+            });
+
+            const send = async (row: Row, kind: Row['kinds'][number], clientEventId: string) => {
+                (prisma.person.findUnique as jest.Mock).mockResolvedValue({ id: 1, isKeyholder: row.keyholder });
+                (prisma.visit.findMany as jest.Mock).mockResolvedValue(row.missed ? [unseenVisit] : []);
+                (prisma.facilityClose.count as jest.Mock).mockResolvedValue(row.nearClose ? 1 : 0);
+                const scannedAt = row.clock === 'ahead'
+                    ? new Date(Date.now() + 10 * 60_000)
+                    : new Date(Date.now() - SCANNED_AGO_MS);
+                const queued = row.delivery === 'replay' ? { replay: true, scannedAt: scannedAt.toISOString() }
+                    : row.delivery === 'dead' ? { dead: true, deadStatus: 404, scannedAt: scannedAt.toISOString() }
+                    : {};
+                const before = Date.now();
+                const res = await POST(kioskReq({
+                    intent: 'OUT', close: kind, clientEventId, protocolVersion: 7,
+                    rosterAsOf: new Date(Date.now() - 5 * 60_000).toISOString(),
+                    ...queued,
+                    ...(row.clock === 'suspect' ? { clockSuspect: true } : {}),
+                    ...(row.nearClose ? { scanTimeUncertaintyMs: 5_000 } : {}),
+                }));
+                // A queued close applies at its scan time; a live one, or one from a
+                // kiosk clock ahead of the server, at the server's now.
+                const atScanTime = row.delivery !== 'live' && row.clock !== 'ahead';
+                return { body: await res.json(), before, after: Date.now(), at: atScanTime ? scannedAt : null };
+            };
+
+            const flagOf = () => {
+                const created = (prisma.rawBadgeLog.create as jest.Mock).mock.calls.at(-1)?.[0].data.reviewReason ?? null;
+                const stale = (prisma.rawBadgeLog.updateMany as jest.Mock).mock.calls
+                    .some(([a]) => a.where.reviewReason === null && a.data.reviewReason === 'close_stale_roster');
+                // The stale-roster update writes only a row with no reason yet.
+                return created ?? (stale ? 'close_stale_roster' : null);
+            };
+            const staleAudits = () => (prisma.auditLog.create as jest.Mock).mock.calls
+                .filter(([a]) => a.data.newData?.type === 'close_stale_roster');
+
+            const expectOutcome = (row: Row, sent: Awaited<ReturnType<typeof send>>, clientEventId: string) => {
+                const inWindow = (t: Date) => {
+                    if (sent.at) expect(t).toEqual(sent.at);
+                    else {
+                        expect(t.getTime()).toBeGreaterThanOrEqual(sent.before);
+                        expect(t.getTime()).toBeLessThanOrEqual(sent.after);
+                    }
+                };
+                if (row.outcome === 'refused') {
+                    expect(processCloseRequest).not.toHaveBeenCalled();
+                    expect(processCheckout).toHaveBeenCalled();
+                    expect(prisma.facilityClose.create).not.toHaveBeenCalled();
+                    expect(sent.body).toMatchObject({ type: 'checkout', facilityClosed: false, closeRefused: true });
+                    expect(flagOf()).toBeNull();
+                    return;
+                }
+
+                // The closer's own open visit, begun by the close time plus the skew,
+                // departs via SCANNER at the close time, held or not.
+                const ownVisitQuery = (prisma.visit.findFirst as jest.Mock).mock.calls
+                    .map(([a]) => a.where).find(w => w.departedAt === null && w.personId === 1);
+                const [visitId, departedAt, , via] = (processVisitCheckout as jest.Mock).mock.calls[0];
+                expect(visitId).toBe(9);
+                expect(via).toBe('SCANNER');
+                inWindow(departedAt);
+                expect(ownVisitQuery.arrivedAt.lte.getTime()).toBe(departedAt.getTime() + LATE_CLOSE_SKEW_MS);
+
+                if (row.outcome === 'held') {
+                    expect(prisma.facilityClose.create).not.toHaveBeenCalled();
+                    const freed = { where: { clientEventId }, data: { clientEventId: `${clientEventId}:held` } };
+                    expect(prisma.rawBadgeLog.updateMany).toHaveBeenCalledWith(freed);
+                    expect(prisma.presenceEvent.updateMany).toHaveBeenCalledWith(freed);
+                    expect(sent.body).toMatchObject({ type: 'checkout', facilityClosed: false });
+                    expect(sent.body.closePrompt).toContain('Badge again to close');
+                } else {
+                    const { data } = (prisma.facilityClose.create as jest.Mock).mock.calls[0][0];
+                    expect(data).toMatchObject({ closedById: 1, via: row.delivery === 'live' ? 'KIOSK' : 'KIOSK_OFFLINE', clientEventId });
+                    inWindow(data.closedAt);
+                    expect(sent.body).toMatchObject({ type: 'checkout', facilityClosed: true });
+                }
+                expect(flagOf()).toBe(row.flag);
+            };
+
+            const rows: [number, Row][] = [
+                [1, { delivery: 'live', keyholder: true, kinds: ['confirmed'], missed: false, outcome: 'recorded', flag: null }],
+                [2, { delivery: 'live', keyholder: true, kinds: ['confirmed'], missed: true, outcome: 'recorded', flag: 'close_stale_roster' }],
+                [3, { delivery: 'live', keyholder: true, kinds: ['alone'], missed: false, outcome: 'recorded', flag: null }],
+                [4, { delivery: 'live', keyholder: true, kinds: ['alone'], missed: true, outcome: 'held', flag: null }],
+                [5, { delivery: 'live', keyholder: false, kinds: both, missed: false, outcome: 'refused', flag: null }],
+                [5, { delivery: 'live', keyholder: false, kinds: both, missed: true, outcome: 'refused', flag: null }],
+                [6, { delivery: 'replay', keyholder: false, kinds: both, missed: false, outcome: 'recorded', flag: 'close_not_keyholder' }],
+                [7, { delivery: 'replay', keyholder: true, kinds: ['alone'], missed: true, outcome: 'recorded', flag: 'close_stale_roster' }],
+                [8, { delivery: 'replay', keyholder: true, kinds: both, missed: false, clock: 'ahead', outcome: 'recorded', flag: 'clock_suspect' }],
+                [9, { delivery: 'live', keyholder: true, kinds: both, missed: false, clock: 'suspect', outcome: 'recorded', flag: 'clock_suspect' }],
+                [10, { delivery: 'replay', keyholder: true, kinds: both, missed: false, nearClose: true, outcome: 'recorded', flag: 'close_time_uncertain' }],
+                [11, { delivery: 'dead', keyholder: false, kinds: both, missed: false, outcome: 'recorded', flag: 'client_dead:404' }],
+            ];
+            const cases = rows.flatMap(([n, row]) => row.kinds.map(kind => [n, row.delivery, kind, row.missed ? 'missed' : 'current', row.outcome, row] as const));
+
+            it.each(cases)('row %i: %s %s close, roster %s, is %s', async (n, _d, kind, _m, _o, row) => {
+                const clientEventId = `evt-row-${n}`;
+                expectOutcome(row, await send(row, kind, clientEventId), clientEventId);
+                expect(staleAudits()).toHaveLength(row.outcome === 'recorded' && row.missed ? 1 : 0);
+            });
+
+            it('row 12: the resend of a held close is recorded as a late close, flagged, with the stale-roster audit', async () => {
+                const held = rows[3][1];
+                const clientEventId = 'evt-row-12';
+                expectOutcome(held, await send(held, 'alone', clientEventId), clientEventId);
+                jest.clearAllMocks();
+
+                const resend: Row = { ...held, delivery: 'replay', outcome: 'recorded', flag: 'close_stale_roster' };
+                expectOutcome(resend, await send(resend, 'alone', clientEventId), clientEventId);
+                expect(staleAudits()).toHaveLength(1);
+                expect(staleAudits()[0][0].data).toMatchObject({ tableName: 'FacilityClose', affectedEntityId: 50, newData: { unseen: [{ visitId: 31, personId: 7 }] } });
+            });
+
+            it.each([
+                ['a dead client over not keyholder and a suspect clock', { delivery: 'dead', keyholder: false, clock: 'suspect' }, 'client_dead:404'],
+                ['not keyholder over a suspect clock and a nearby close', { delivery: 'replay', keyholder: false, clock: 'suspect', nearClose: true }, 'close_not_keyholder'],
+                ['a suspect clock over a nearby close', { delivery: 'replay', keyholder: true, clock: 'suspect', nearClose: true }, 'clock_suspect'],
+            ] as const)('flag precedence: %s', async (_label, partial, flag) => {
+                const row: Row = { kinds: ['confirmed'], missed: false, outcome: 'recorded', flag, ...partial };
+                const clientEventId = 'evt-precedence';
+                expectOutcome(row, await send(row, 'confirmed', clientEventId), clientEventId);
             });
         });
     });

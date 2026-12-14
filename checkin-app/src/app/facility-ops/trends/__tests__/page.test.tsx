@@ -11,9 +11,9 @@ beforeEach(() => resetRtl());
 
 const trendsData = {
   buckets: [
-    { label: "Jan 2026", periodStart: "2026-01-01", uniqueVolunteers: 3, uniqueParticipants: 5, totalVolunteerHours: 12.5, totalParticipantHours: 0.5, structuredHours: 8, unstructuredHours: 4.5, bySource: { SCANNER: 9, WEB: 4 } },
+    { label: "Jan 2026", periodStart: "2026-01-01", uniqueNotEnrolled: 3, uniqueParticipants: 5, totalNotEnrolledHours: 12.5, totalParticipantHours: 0.5, structuredHours: 8, unstructuredHours: 4.5, bySource: { SCANNER: 9, WEB: 4 } },
   ],
-  totals: { label: "Total", periodStart: "", uniqueVolunteers: 3, uniqueParticipants: 5, totalVolunteerHours: 12.5, totalParticipantHours: 0.5, structuredHours: 8, unstructuredHours: 4.5, bySource: { SCANNER: 9, WEB: 4 } },
+  totals: { label: "Total", periodStart: "", uniqueNotEnrolled: 3, uniqueParticipants: 5, totalNotEnrolledHours: 12.5, totalParticipantHours: 0.5, structuredHours: 8, unstructuredHours: 4.5, bySource: { SCANNER: 9, WEB: 4 } },
 };
 
 function mockRoutes() {
@@ -30,8 +30,8 @@ describe("facility-ops/trends page", () => {
     renderWithProviders(<ParticipationTrendsPage />);
 
     expect(await screen.findByText("Jan 2026")).toBeInTheDocument();
-    expect(screen.getByText("Unique Volunteers")).toBeInTheDocument();
-    expect(screen.getAllByText("3").length).toBeGreaterThan(0); // uniqueVolunteers, in both the stat card and table
+    expect(screen.getAllByText("Not enrolled")).toHaveLength(2); // stat card and table header
+    expect(screen.getAllByText("3").length).toBeGreaterThan(0); // uniqueNotEnrolled, in both the stat card and table
     expect(screen.getAllByText("30m").length).toBeGreaterThan(0); // totalParticipantHours 0.5h -> "30m"
   });
 

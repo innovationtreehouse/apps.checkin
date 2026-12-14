@@ -10,6 +10,7 @@ import { POST, PATCH, DELETE } from '@/app/api/programs/[id]/volunteers/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -52,42 +53,42 @@ describe('Program Volunteers API Integration Tests', () => {
         });
 
         // Create Roles
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-volun-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         adminId = admin.id;
 
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: 'lead-volun-api-test@example.com', name: 'Lead', household: { create: { name: "Test HH" } } }
         });
         leadId = lead.id;
 
-        const leadSpouse = await prisma.person.create({
+        const leadSpouse = await fixtureClient.person.create({
             data: { email: 'spouse-volun-api-test@example.com', name: 'Lead Spouse', isDeclaredAdult: true, householdId: lead.householdId }
         });
         leadSpouseId = leadSpouse.id;
 
-        const commonUser = await prisma.person.create({
+        const commonUser = await fixtureClient.person.create({
             data: { email: 'common-volun-api-test@example.com', name: 'Common', household: { create: { name: "Test HH" } } }
         });
         commonId = commonUser.id;
 
-        const candidate = await prisma.person.create({
+        const candidate = await fixtureClient.person.create({
             data: { email: 'candidate-volun-api-test@example.com', name: 'Candidate', household: { create: { name: "Test HH" } } }
         });
         candidateId = candidate.id;
 
-        const existingVol = await prisma.person.create({
+        const existingVol = await fixtureClient.person.create({
             data: { email: 'existing-volun-api-test@example.com', name: 'Existing Volunteer', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
         });
         existingVolunteerId = existingVol.id;
 
-        const youthVol = await prisma.person.create({
+        const youthVol = await fixtureClient.person.create({
             data: { email: 'youth-volun-api-test@example.com', name: 'Youth Volunteer', dateOfBirth: new Date('2014-01-01'), household: { create: { name: "Test HH" } } }
         });
         youthVolunteerId = youthVol.id;
 
-        const treasurer = await prisma.person.create({
+        const treasurer = await fixtureClient.person.create({
             data: { email: 'treasurer-volun-api-test@example.com', name: 'Treasurer', household: { create: { name: "Test HH" } } }
         });
         treasurerId = treasurer.id;
@@ -149,7 +150,7 @@ describe('Program Volunteers API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: candidateId, acknowledgeCheck: true })
+                 body: JSON.stringify({ personId: candidateId, acknowledgeCheck: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(401);
@@ -160,7 +161,7 @@ describe('Program Volunteers API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: candidateId, acknowledgeCheck: true })
+                 body: JSON.stringify({ personId: candidateId, acknowledgeCheck: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(403);
@@ -174,7 +175,7 @@ describe('Program Volunteers API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: candidateId, acknowledgeCheck: true })
+                 body: JSON.stringify({ personId: candidateId, acknowledgeCheck: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -198,7 +199,7 @@ describe('Program Volunteers API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: candidateId, acknowledgeCheck: true })
+                 body: JSON.stringify({ personId: candidateId, acknowledgeCheck: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(409);
@@ -220,7 +221,7 @@ describe('Program Volunteers API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: 2147483647 }) // no such Participant row
+                 body: JSON.stringify({ personId: 2147483647 }) // no such Participant row
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(400);
@@ -236,7 +237,7 @@ describe('Program Volunteers API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                  method: 'POST',
-                 body: JSON.stringify({ participantId: subjectId() })
+                 body: JSON.stringify({ personId: subjectId() })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(403);
@@ -268,7 +269,7 @@ describe('Program Volunteers API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                  method: 'PATCH',
-                 body: JSON.stringify({ participantId: existingVolunteerId, isCore: true, acknowledgeCheck: true })
+                 body: JSON.stringify({ personId: existingVolunteerId, isCore: true, acknowledgeCheck: true })
              });
              const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(403);
@@ -279,19 +280,19 @@ describe('Program Volunteers API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                  method: 'PATCH',
-                 body: JSON.stringify({ participantId: existingVolunteerId }) // missing isCore
+                 body: JSON.stringify({ personId: existingVolunteerId }) // missing isCore
              });
              const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(400);
              
              const data = await res.json();
-             expect(data.error).toBe("participantId and isCore are required");
+             expect(data.error).toBe("personId and isCore are required");
         });
 
         const patch = (participantId: number, isCore: boolean) => PATCH(
             new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                 method: 'PATCH',
-                body: JSON.stringify({ participantId, isCore, acknowledgeCheck: true })
+                body: JSON.stringify({ personId: participantId, isCore, acknowledgeCheck: true })
             }) as unknown as import("next/server").NextRequest,
             createParams(targetProgramId) as unknown as never
         );
@@ -320,7 +321,7 @@ describe('Program Volunteers API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                  method: 'PATCH',
-                 body: JSON.stringify({ participantId: leadSpouseId, isCore: true, acknowledgeCheck: true })
+                 body: JSON.stringify({ personId: leadSpouseId, isCore: true, acknowledgeCheck: true })
              });
              const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(403);
@@ -340,7 +341,7 @@ describe('Program Volunteers API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                  method: 'PATCH',
-                 body: JSON.stringify({ participantId: leadSpouseId, isCore: false })
+                 body: JSON.stringify({ personId: leadSpouseId, isCore: false })
              });
              const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -351,7 +352,7 @@ describe('Program Volunteers API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                  method: 'PATCH',
-                 body: JSON.stringify({ participantId: existingVolunteerId, isCore: true, acknowledgeCheck: true })
+                 body: JSON.stringify({ personId: existingVolunteerId, isCore: true, acknowledgeCheck: true })
              });
              const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -362,7 +363,7 @@ describe('Program Volunteers API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                  method: 'PATCH',
-                 body: JSON.stringify({ participantId: existingVolunteerId, isCore: true, acknowledgeCheck: true })
+                 body: JSON.stringify({ personId: existingVolunteerId, isCore: true, acknowledgeCheck: true })
              });
              const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(200);
@@ -378,7 +379,7 @@ describe('Program Volunteers API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: existingVolunteerId })
+                 body: JSON.stringify({ personId: existingVolunteerId })
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(403);
@@ -389,7 +390,7 @@ describe('Program Volunteers API Integration Tests', () => {
 
              const req = new Request(`http://localhost:4000/api/programs/${targetProgramId}/volunteers`, {
                  method: 'DELETE',
-                 body: JSON.stringify({ participantId: existingVolunteerId })
+                 body: JSON.stringify({ personId: existingVolunteerId })
              });
              const res = await DELETE(req as unknown as import("next/server").NextRequest, createParams(targetProgramId) as unknown as never);
              expect(res.status).toBe(200);

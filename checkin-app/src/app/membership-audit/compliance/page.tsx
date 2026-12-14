@@ -7,10 +7,12 @@ import { errorMessage, LoadError, showError, showSuccess } from "@checkin/compon
 import { api, useLoad } from "@/lib/api";
 import { PageLoader } from "@/components/ui/PageLoader";
 import type { ComplianceAnswer, PersonRow } from "./compliance";
+import { AgreementResignSection } from "./AgreementResignSection";
 import { BlanketStampedSection } from "./BlanketStampedSection";
 import { HouseholdsSection } from "./HouseholdsSection";
 import { MergeInheritedSection } from "./MergeInheritedSection";
 import { PersonSection } from "./PersonSection";
+import { AgreementYearModal } from "@/components/membership/AgreementYearModal";
 import { PositionHoldersSection } from "./PositionHoldersSection";
 import { UpcomingLapsesSection } from "./UpcomingLapsesSection";
 
@@ -45,11 +47,12 @@ export default function CompliancePage() {
     }
   };
 
-  // Open an individual membership agreement for one adult non-lead.
-  const requestAgreement = async (personId: number) => {
+  // Open an individual membership agreement for one adult non-lead, for the year the Board picks.
+  const [agreementFor, setAgreementFor] = useState<number | null>(null);
+  const requestAgreement = async (personId: number, year: number) => {
     setBusyId(personId);
     try {
-      await api("/api/membership-audit/person-agreement", { method: "POST", body: JSON.stringify({ personId }) });
+      await api("/api/membership-audit/person-agreement", { method: "POST", body: JSON.stringify({ personId, year }) });
       setRequestedIds((s) => new Set(s).add(personId));
       showSuccess("Individual agreement requested.");
     } catch (e) {
@@ -77,13 +80,18 @@ export default function CompliancePage() {
     requestedIds.has(p.personId) ? (
       <Badge variant="light">Agreement requested</Badge>
     ) : (
-      <Button size="xs" variant="light" loading={busyId === p.personId} disabled={busyId === p.personId} onClick={() => requestAgreement(p.personId)}>
+      <Button size="xs" variant="light" loading={busyId === p.personId} disabled={busyId === p.personId} onClick={() => setAgreementFor(p.personId)}>
         Request individual agreement
       </Button>
     );
 
   return (
     <Stack>
+      <AgreementYearModal
+        opened={agreementFor !== null}
+        onClose={() => setAgreementFor(null)}
+        onConfirm={(year) => { const personId = agreementFor; setAgreementFor(null); if (personId !== null) void requestAgreement(personId, year); }}
+      />
       <Card withBorder radius="md" padding="lg">
         <Text c="dimmed">
           Households out of compliance that the system did not auto-terminate. This is
@@ -157,13 +165,15 @@ export default function CompliancePage() {
             The agreement lists below judge age <b>as of today</b>, because only someone who
             is already an adult can sign their own agreement — a minor cannot be bound by it.{" "}
             <Anchor component={Link} href="/membership-audit/turning-18">The 18+ roster</Anchor>{" "}
-            judges age <b>as of the start of the member year</b>, because that is the cohort the
+            judges age <b>as of the start of the Membership Year</b>, because that is the cohort the
             board plans the year around. Both are right for their own purpose, so the two lists
-            will not match: anyone with a birthday between today and the next member-year start
+            will not match: anyone with a birthday between today and the next Membership Year start
             appears here but not there.
           </Text>
         </Alert>
       )}
+
+      <AgreementResignSection />
 
       <PersonSection
         title="Individual agreement outstanding"
@@ -174,7 +184,7 @@ export default function CompliancePage() {
 
       <PersonSection
         title="Free-time check-in, no agreement"
-        description="Adults in member households who aren't a lead, checked in outside any program this membership year, and have no individual agreement signed this year or waiting for their signature. Nothing opens at the door and entry is never blocked; request an agreement here if one is owed."
+        description="Adults in Treehouse Member households who aren't a lead, checked in outside any program this membership year, and have no individual agreement signed for their household's latest paid year or waiting for their signature. Nothing opens at the door and entry is never blocked; request an agreement here if one is owed."
         color="orange"
         people={peopleFreeTime}
         renderAction={requestAction}

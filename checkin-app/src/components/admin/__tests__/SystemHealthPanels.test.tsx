@@ -125,24 +125,15 @@ describe("CronRunsBox", () => {
     },
   });
 
-  it("counts a job that ran-but-failed toward the badge, not just the stale one", async () => {
+  it("lists each job's last run and error text without a red badge, leaving the flag to Problems", async () => {
     mockFetchJson(twoJobs(Date.now()));
     renderWithProviders(<CronRunsBox />);
 
-    // 2, not 1 — mirrors countUnhealthyCronJobs, which feeds the nav pill.
-    expect(await screen.findByTitle("2 job(s) need attention")).toBeInTheDocument();
-  });
-
-  it("shows the failing job as recently-run rather than as stopped", async () => {
-    mockFetchJson(twoJobs(Date.now()));
-    renderWithProviders(<CronRunsBox />);
-
-    // The error is named, so the row is actionable...
-    expect(await screen.findByText(/3 item\(s\) failed/)).toBeInTheDocument();
-    // ...but its timestamp is fresh, which is the whole point of the split: this job
-    // did run last night, and must not read as "not running".
-    expect(screen.getByText(/2 hours ago/)).toBeInTheDocument();
-    expect(screen.getByText(/3 days ago/)).toBeInTheDocument();
+    expect(await screen.findByText(/Last run: 3 item\(s\) failed/)).toBeInTheDocument();
+    expect(screen.getByText("2 hours ago")).toBeInTheDocument();
+    expect(screen.getByText("3 days ago")).toBeInTheDocument();
+    expect(screen.queryByTitle(/need attention/)).not.toBeInTheDocument();
+    expect(screen.getByText(/is listed under Problems/)).toBeInTheDocument();
   });
 });
 
@@ -419,6 +410,39 @@ describe("ProblemsBox", () => {
     expect(fetchFn.mock.calls.filter(([url]) => String(url).includes("config-health"))).toHaveLength(2);
   });
 
+  it("Retry on an email no longer owed says it was dismissed, not sent, and why, without an error", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const outreach = { library: "email outbox", id: "12", step: "failed email", href: null, failedAt: "2026-11-04T12:00:00.000Z" };
+    const lists = [[stuck[2], outreach], [stuck[2]]];
+    mockFetchJson({
+      "/api/system-status/config-health": () => ({ problems: { items: lists.shift() ?? [stuck[2]], unread: [], notices: [] }, cronJobs: [] }),
+      "/api/system-status/problems/retry": { results: [{ step: "failed email", id: "12", ok: false, dismissed: "The household was denied" }] },
+    });
+    renderWithProviders(<ProblemsBox />);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Retry" }))[1]);
+
+    expect(await screen.findByText("Dismissed, not sent: The household was denied (email outbox, failed email: 12)")).toBeInTheDocument();
+    expect(screen.getByText("0 of 1 retried; 1 dismissed, not sent; 0 still stuck.")).toBeInTheDocument();
+    expect(notificationsStore.getState().notifications).toEqual([]);
+  });
+
+  it("keeps the dismissed line when the list it leaves is empty", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const outreach = { library: "email outbox", id: "12", step: "failed email", href: null, failedAt: "2026-11-04T12:00:00.000Z" };
+    const lists = [[outreach], []];
+    mockFetchJson({
+      "/api/system-status/config-health": () => ({ problems: { items: lists.shift() ?? [], unread: [], notices: [] }, cronJobs: [] }),
+      "/api/system-status/problems/retry": { results: [{ step: "failed email", id: "12", ok: false, dismissed: "The recipient has left this send's audience" }] },
+    });
+    renderWithProviders(<ProblemsBox />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("Nothing is stuck.")).toBeInTheDocument();
+    expect(screen.getByText("Dismissed, not sent: The recipient has left this send's audience (email outbox, failed email: 12)")).toBeInTheDocument();
+  });
+
   const dismissBodies = (fetchFn: jest.Mock) =>
     fetchFn.mock.calls
       .filter(([url]) => String(url).includes("/problems/dismiss"))
@@ -434,11 +458,33 @@ describe("ProblemsBox", () => {
     renderWithProviders(<ProblemsBox />);
 
     fireEvent.click((await screen.findAllByRole("button", { name: "Dismiss" }))[2]);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
 
     await act(async () => {});
     expect(dismissBodies(fetchFn)).toEqual([{ library: "receipt", step: "flow", id: "r9" }]);
     expect(fetchFn.mock.calls.filter(([url]) => String(url).includes("config-health"))).toHaveLength(2);
     expect(notificationsStore.getState().notifications).toEqual([]);
+  });
+
+  it("sends the note written after pressing Dismiss, and Cancel dismisses nothing", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const fetchFn = mockFetchJson({
+      "/api/system-status/config-health": { problems: { items: [stuck[2]], unread: [], notices: [] }, cronJobs: [] },
+      "/api/system-status/problems/dismiss": { results: [{ step: "flow", id: "r9", ok: true }] },
+    });
+    renderWithProviders(<ProblemsBox />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("textbox", { name: "Dismiss note" })).not.toBeInTheDocument();
+    expect(dismissBodies(fetchFn)).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Dismiss note" }), { target: { value: "Known legacy row" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
+
+    await act(async () => {});
+    expect(dismissBodies(fetchFn)).toEqual([{ library: "receipt", step: "flow", id: "r9", note: "Known legacy row" }]);
   });
 
   it("shows Dismiss only where the viewer may retry", async () => {
@@ -468,12 +514,52 @@ describe("ProblemsBox", () => {
     expect(retryBodies(fetchFn)).toEqual([{ library: "receipt", step: "flow", id: "r9" }]);
   });
 
+  it("shows a mail intake alert's line in red, with Dismiss and no Retry, and leaves it out of Retry all", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const line = "Receipt mail: at least 120 emails are waiting to be taken in, up from 80 after the last run. Run a catch-up from the mail page, or check the daily run is finishing.";
+    const alert = { library: "receipt", id: "4", step: "mail backlog growing", href: "/receipts/mail", failedAt: "2026-11-03T12:00:00.000Z", alert: true, detail: line };
+    const fetchFn = mockFetchJson({
+      "/api/system-status/config-health": { problems: { items: [alert, stuck[2]], unread: [], notices: [] }, cronJobs: [] },
+      "/api/system-status/problems/retry": { results: [{ ok: true }] },
+    });
+    renderWithProviders(<ProblemsBox />);
+
+    const row = (await screen.findByText("4")).closest("li") as HTMLElement;
+    expect(row).toHaveTextContent(line);
+    expect(row).toHaveTextContent(/Raised/);
+    expect(row).not.toHaveTextContent("expired, can't be replayed");
+    expect(row.querySelectorAll("button")).toHaveLength(1);
+    expect(row).toContainElement(screen.getAllByRole("button", { name: "Dismiss" })[0]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry all" }));
+    expect(await screen.findByText("1 of 1 retried; 0 still stuck.")).toBeInTheDocument();
+    expect(retryBodies(fetchFn)).toEqual([{ library: "receipt", step: "flow", id: "r9" }]);
+  });
+
+  it("dismisses a mail intake alert through the Problems list's dismiss", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const alert = { library: "receipt", id: "4", step: "mail history expired", href: "/receipts/mail", failedAt: "2026-11-03T12:00:00.000Z", alert: true, detail: "line" };
+    const fetchFn = mockFetchJson({
+      "/api/system-status/config-health": { problems: { items: [alert], unread: [], notices: [] }, cronJobs: [] },
+      "/api/system-status/problems/dismiss": { results: [{ step: "mail history expired", id: "4", ok: true }] },
+    });
+    renderWithProviders(<ProblemsBox />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
+
+    await act(async () => {});
+    expect(dismissBodies(fetchFn)).toEqual([{ library: "receipt", step: "mail history expired", id: "4" }]);
+    expect(notificationsStore.getState().notifications).toEqual([]);
+  });
+
   it("shows a failed Dismiss as a red chip that stays, naming the item and why", async () => {
     setSession({ id: 1, isBoardMember: true });
     const fetchFn = mockFetchJson({ "/api/system-status/config-health": { problems: { items: [stuck[2]], unread: [], notices: [] }, cronJobs: [] } });
     renderWithProviders(<ProblemsBox />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
 
     await act(async () => {});
     expect(dismissBodies(fetchFn)).toHaveLength(1);

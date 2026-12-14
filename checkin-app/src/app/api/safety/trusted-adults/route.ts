@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import { leadMembersWhere } from "@/lib/household/leads";
+import { BOARD_QUEUE_WHERE } from "@/lib/trusted-adult/boardQueue";
 import { handler } from "@/security/handler";
 
 export const dynamic = "force-dynamic";
@@ -12,10 +13,7 @@ export const dynamic = "force-dynamic";
  */
 export const GET = handler("GET /api/safety/trusted-adults", async () => {
     const links = await prisma.trustedAdult.findMany({
-        where: {
-            household: { archivedAt: null },
-            reviews: { some: { status: { in: ["PENDING_BOARD_REVIEW", "PENDING_SUBJECT_ACTION", "EXPIRED"] } } },
-        },
+        where: BOARD_QUEUE_WHERE,
         orderBy: { createdAt: "desc" },
         select: {
             id: true,
@@ -25,7 +23,6 @@ export const GET = handler("GET /api/safety/trusted-adults", async () => {
             trustedAdultPhone: true,
             trustedAdultEmail: true,
             familyContext: true,
-            origin: true,
             createdAt: true,
             household: { select: { id: true, name: true, householdMembers: { where: leadMembersWhere(), select: { id: true, name: true, email: true } } } },
             trustedAdultPerson: { select: { id: true, name: true, email: true, householdId: true } },

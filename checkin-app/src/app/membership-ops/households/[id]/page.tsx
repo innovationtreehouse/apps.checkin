@@ -12,6 +12,7 @@ import { formatDateOnly } from "@/lib/time";
 import { isMembershipLapsed } from "@/lib/membership/lapsed";
 import { useOrgTime } from "@/components/TimezoneProvider";
 import { SigningStatusCard, type Signing } from "@/components/membership/SigningStatusCard";
+import { householdLabel } from "@/lib/household/label";
 
 type Enrollment = {
   status: "RESERVED" | "PENDING" | "ACTIVE";
@@ -142,22 +143,22 @@ export default function HouseholdDetailPage({ params }: { params: Promise<{ id: 
       </Button>
 
       <Group justify="space-between" align="center">
-        <Title order={3}>{household.name || `Household #${household.id}`}</Title>
+        <Title order={3}>{householdLabel(household)}</Title>
         {household.archivedAt ? (
           <Badge color="gray" variant="outline">Archived {fmtDate(household.archivedAt)}</Badge>
         ) : status === "DENIED" ? (
           <Badge color="red">Denied</Badge>
         ) : status === "ACTIVE" && isMembershipLapsed(validUntil, today) ? (
-          <Badge color="orange">Member (lapsed)</Badge>
+          <Badge color="orange">Treehouse Member (lapsed)</Badge>
         ) : status === "ACTIVE" ? (
-          <Badge>Member</Badge>
+          <Badge>Treehouse Member</Badge>
         ) : (
-          <Badge color="gray">Not a member</Badge>
+          <Badge color="gray">Not a Treehouse Member</Badge>
         )}
       </Group>
 
       <Group gap="lg">
-        <Text size="sm" c="dimmed">Member since: {fmtDate(household.orgMembership?.memberSince)}</Text>
+        <Text size="sm" c="dimmed">Treehouse Member since: {fmtDate(household.orgMembership?.memberSince)}</Text>
         <Text size="sm" c="dimmed">Valid until: {fmtDate(validUntil)}</Text>
         <Text size="sm" c="dimmed">BG valid until: {fmtDate(household.bgValidUntil)}</Text>
       </Group>

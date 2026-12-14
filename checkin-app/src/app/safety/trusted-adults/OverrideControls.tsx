@@ -3,11 +3,12 @@
 import { Button, Group, Text } from "@mantine/core";
 import type { NotePrompt, Review } from "./trustedAdults";
 
-export function OverrideControls({ latest, status, resettable, isSelf, hasLivePriorApproval, busyId, override, openPrompt }: {
+export function OverrideControls({ latest, status, resettable, isSelf, unchecked, hasLivePriorApproval, busyId, override, openPrompt }: {
     latest: Review;
     status: string;
     resettable: boolean;
     isSelf: boolean;
+    unchecked: boolean;
     hasLivePriorApproval: boolean;
     busyId: number | null;
     override: (reviewId: number, action: string, extra?: Record<string, unknown>) => Promise<void>;
@@ -20,7 +21,7 @@ export function OverrideControls({ latest, status, resettable, isSelf, hasLivePr
             <Button
                 size="xs" fz={15}
                 variant="subtle"
-                disabled={isSelf}
+                disabled={isSelf || unchecked}
                 loading={busyId === latest.id}
                 onClick={() => openPrompt({
                     title: "Reason for the reset (the review goes back to the board)",
@@ -30,7 +31,7 @@ export function OverrideControls({ latest, status, resettable, isSelf, hasLivePr
                 Reset
             </Button>
             )}
-            <Button size="xs" fz={15} variant="subtle" color="gray" disabled={isSelf} loading={busyId === latest.id} onClick={() => override(latest.id, "revoke")}>
+            <Button size="xs" fz={15} variant="subtle" color="gray" disabled={isSelf || unchecked} loading={busyId === latest.id} onClick={() => override(latest.id, "revoke")}>
                 {status === "DENIED" && hasLivePriorApproval ? "Revoke approval" : "Revoke"}
             </Button>
         </Group>

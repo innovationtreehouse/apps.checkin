@@ -19,7 +19,7 @@ jest.mock('@/lib/programs/activateEnrollment', () => ({
 jest.mock('@/lib/programs/memberDiscountCode', () => ({
     unentitledMemberCodeUse: jest.fn().mockResolvedValue(false),
 }));
-jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaymentException: jest.fn() }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ enqueueBoardPaymentException: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/shopify/stock', () => ({ adjustProgramInventory: jest.fn() }));
 jest.mock('@/lib/logger', () => ({
     logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
@@ -88,6 +88,7 @@ beforeEach(() => {
     activate.mockResolvedValue({ activatedCount: 1 });
     exceptionCreate.mockResolvedValue({ id: 1 });
     Object.assign(prisma, {
+        $transaction: (fn: (tx: typeof prisma) => unknown) => fn(prisma),
         auditLog: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]) },
         programParticipant: { count: jest.fn().mockResolvedValue(1), findMany: jest.fn().mockResolvedValue([]) },
         person: { findMany: childHouseholds },

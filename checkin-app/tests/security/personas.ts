@@ -1,6 +1,7 @@
 import prisma from '@/lib/prisma';
 import type { Role } from '@/security/core';
 import type { AuthenticatedUser } from '@/types/auth';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 export interface Persona {
     role: Role;
@@ -23,7 +24,7 @@ async function ensure(
     const email = `policy-persona-${emailSuffix}@example.test`;
     let p = await prisma.person.findUnique({ where: { email } });
     if (!p) {
-        p = await prisma.person.create({
+        p = await fixtureClient.person.create({
             data: {
                 email,
                 name: mutate.name ?? emailSuffix,

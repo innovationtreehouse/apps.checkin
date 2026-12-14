@@ -313,7 +313,7 @@ export function approvalRefusal(facts: SignoffFacts, filled: FilledSeat[], userI
 export function approvableByCallerWhere(me: number, household: number[], buckets: number[]): Prisma.ExpenseWhereInput {
   const mine = [...new Set([me, ...household])];
   const mates = mine.filter((id) => id !== me);
-  const waiting: Prisma.LineItemOwnerApprovalWhereInput = { status: { in: [...APPROVABLE_STATUSES] }, ownerId: { in: buckets } };
+  const waiting: Prisma.LineItemOwnerApprovalWhereInput = { status: { in: [...APPROVABLE_STATUSES] }, budgetOwnerId: { in: buckets } };
   return {
     backfill: false,
     state: "owner_approval",

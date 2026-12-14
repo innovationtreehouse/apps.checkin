@@ -3,10 +3,10 @@ import { config, ORG_DOMAIN, isStagingAccessAllowed, DEV_MOCK_SHOPIFY_WEBHOOK_SE
 const ENV_KEYS = [
     "DATABASE_URL", "NEXTAUTH_URL", "NEXTAUTH_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET",
     "KIOSK_PUBLIC_KEY", "ANTHROPIC_API_KEY", "RESEND_API_KEY", "EMAIL_FROM", "AVERITY_CONSENT_URL", "ZOHO_WEBHOOK_SECRET",
-    "AWS_REGION", "AGREEMENT_PDF_S3_BUCKET", "AGREEMENT_PDF_S3_KEY", "ZOHO_CLIENT_ID", "ZOHO_CLIENT_SECRET",
+    "AWS_REGION", "AGREEMENT_PDF_S3_BUCKET", "ZOHO_CLIENT_ID", "ZOHO_CLIENT_SECRET",
     "ZOHO_REFRESH_TOKEN", "ZOHO_ACCOUNTS_URL", "ZOHO_SIGN_API", "CHECKIN_ENV", "VERCEL_URL", "NODE_ENV",
     "SHOPIFY_STORE_DOMAIN", "SHOPIFY_CLIENT_ID", "SHOPIFY_CLIENT_SECRET", "SHOPIFY_WEBHOOK_SECRET",
-    "SHOPIFY_READ_DATABASE_URL", "SHOPIFY_READ_DB",
+    "SHOPIFY_READ_DATABASE_URL", "SHOPIFY_READ_DB", "FISCAL_YEAR_END_MONTH",
 ];
 
 let saved: Record<string, string | undefined>;
@@ -405,13 +405,11 @@ describe("simple optional getters (env-set vs default)", () => {
         process.env.AWS_REGION = "us-west-1";
         expect(config.awsRegion()).toBe("us-west-1");
     });
-    it("agreementPdfBucket / agreementPdfKey", () => {
+    it("agreementPdfBucket", () => {
         delete process.env.AGREEMENT_PDF_S3_BUCKET;
         expect(config.agreementPdfBucket()).toBeNull();
-        delete process.env.AGREEMENT_PDF_S3_KEY;
-        expect(config.agreementPdfKey()).toBe("membership-agreement.pdf");
-        process.env.AGREEMENT_PDF_S3_KEY = "custom.pdf";
-        expect(config.agreementPdfKey()).toBe("custom.pdf");
+        process.env.AGREEMENT_PDF_S3_BUCKET = "agreements";
+        expect(config.agreementPdfBucket()).toBe("agreements");
     });
     it("zohoAccountsUrl / zohoSignApi defaults", () => {
         delete process.env.ZOHO_ACCOUNTS_URL;
@@ -480,5 +478,20 @@ describe("shopifyReadDatabaseUrl", () => {
         expect(config.shopifyReadDatabaseUrl()).toBeNull();
         process.env.DATABASE_URL = "not a url";
         expect(config.shopifyReadDatabaseUrl()).toBeNull();
+    });
+});
+
+describe("fiscalYearEndMonth", () => {
+    it("is June when FISCAL_YEAR_END_MONTH is unset", () => {
+        delete process.env.FISCAL_YEAR_END_MONTH;
+        expect(config.fiscalYearEndMonth()).toBe(6);
+    });
+    it("reads a month from 1 to 12", () => {
+        process.env.FISCAL_YEAR_END_MONTH = "9";
+        expect(config.fiscalYearEndMonth()).toBe(9);
+    });
+    it("throws on a value that is not a month", () => {
+        process.env.FISCAL_YEAR_END_MONTH = "13";
+        expect(() => config.fiscalYearEndMonth()).toThrow(/FISCAL_YEAR_END_MONTH must be a whole number from 1 to 12/);
     });
 });

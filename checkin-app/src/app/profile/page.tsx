@@ -107,7 +107,7 @@ export default function ProfilePage() {
         <Title order={1}>My Profile</Title>
           <Text c="dimmed" mb="lg">
             {readOnly
-              ? "View your personal information. Ask a parent or staff member to make changes."
+              ? "View your personal information. Ask a parent or a Treehouse Volunteer to make changes."
               : "Manage your personal information and contact details."}
           </Text>
 

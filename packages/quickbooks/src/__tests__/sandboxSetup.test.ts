@@ -1,0 +1,142 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { QuickBooksClient } from "../client";
+import { CREATE_SANDBOX_LIST } from "../internal";
+import { assertSandboxSetupTarget, ensureSandboxLists, type SandboxSetupClient } from "../sandboxSetup";
+import type { QboAccount, QboClass } from "../types";
+
+function fakeClient(classes: QboClass[], accounts: QboAccount[]) {
+  let next = 500;
+  const create = vi.fn<(entity: "Class" | "Account", body: Record<string, unknown>) => Promise<{ Id: string }>>(async () => ({ Id: String(next++) }));
+  const client = {
+    classes: vi.fn(async () => classes),
+    query: vi.fn(async () => accounts),
+    [CREATE_SANDBOX_LIST]: create,
+  } as unknown as SandboxSetupClient;
+  return { client, create };
+}
+
+const lists = {
+  classes: ["Sponsored Programs:Woodworking", "Sponsored Programs", "Shop"],
+  accounts: [
+    { name: "Office expenses:Merchant account fees", accountType: "Expense" },
+    { name: "Office expenses", accountType: "Expense" },
+    { name: "Checking", accountType: "Bank" },
+  ],
+};
+
+describe("ensureSandboxLists", () => {
+  it("creates every missing Class and account, parents first with a ParentRef", async () => {
+    const { client, create } = fakeClient([], []);
+    const report = await ensureSandboxLists(client, lists);
+
+    expect(create.mock.calls).toEqual([
+      ["Class", { Name: "Sponsored Programs" }],
+      ["Class", { Name: "Shop" }],
+      ["Class", { Name: "Woodworking", SubClass: true, ParentRef: { value: "500" } }],
+      ["Account", { Name: "Office expenses", AccountType: "Expense" }],
+      ["Account", { Name: "Checking", AccountType: "Bank" }],
+      ["Account", { Name: "Merchant account fees", AccountType: "Expense", SubAccount: true, ParentRef: { value: "503" } }],
+    ]);
+    expect(report.created).toHaveLength(6);
+    expect(report.problems).toEqual([]);
+  });
+
+  it("creates nothing when everything is already there", async () => {
+    const { client, create } = fakeClient(
+      [
+        { Id: "1", Name: "Shop", FullyQualifiedName: "Shop", Active: true },
+        { Id: "2", Name: "Sponsored Programs", FullyQualifiedName: "Sponsored Programs", Active: true },
+        { Id: "3", Name: "Woodworking", FullyQualifiedName: "Sponsored Programs:Woodworking", Active: true },
+      ],
+      [
+        { Id: "7", Name: "Office expenses", FullyQualifiedName: "Office expenses", AccountType: "Expense", Active: true },
+        { Id: "8", Name: "Merchant account fees", FullyQualifiedName: "Office expenses:Merchant account fees", AccountType: "Expense", Active: true },
+        { Id: "9", Name: "Checking", FullyQualifiedName: "Checking", AccountType: "Bank", Active: true },
+      ],
+    );
+    const report = await ensureSandboxLists(client, lists);
+
+    expect(create).not.toHaveBeenCalled();
+    expect(report.created).toEqual([]);
+    expect(report.problems).toEqual([]);
+    expect(report.present).toHaveLength(6);
+  });
+
+  it("reports, and never changes, an inactive record or an account of the wrong type", async () => {
+    const { client, create } = fakeClient(
+      [{ Id: "1", Name: "Shop", FullyQualifiedName: "Shop", Active: false }],
+      [
+        { Id: "9", Name: "Checking", FullyQualifiedName: "Checking", AccountType: "Credit Card", Active: true },
+        { Id: "7", Name: "Office expenses", FullyQualifiedName: "Office expenses", AccountType: "Expense", Active: false },
+      ],
+    );
+    const report = await ensureSandboxLists(client, { classes: ["Shop"], accounts: lists.accounts.slice(1) });
+
+    expect(create).not.toHaveBeenCalled();
+    expect(report.problems).toEqual([
+      'Class "Shop" is inactive; make it active in QuickBooks',
+      'Account "Office expenses" is inactive; make it active in QuickBooks',
+      'Account "Checking" is Credit Card, not Bank',
+    ]);
+  });
+
+  it("reports a child whose parent is neither listed nor in the sandbox", async () => {
+    const { client, create } = fakeClient([], []);
+    const report = await ensureSandboxLists(client, { classes: ["Missing:Child"], accounts: [{ name: "Gone:Leaf", accountType: "Expense" }] });
+
+    expect(create).not.toHaveBeenCalled();
+    expect(report.problems).toEqual(['Class "Missing:Child" needs its parent "Missing"', 'Account "Gone:Leaf" needs its parent "Gone"']);
+  });
+});
+
+describe("assertSandboxSetupTarget", () => {
+  const realm = { env: "sandbox" as const, realmId: "4620816365" };
+  const env = { QBO_SANDBOX_REALM_ALLOWED: "4620816365", QBO_CLIENT_ID: "dev-id", QBO_DEV_CLIENT_ID: "dev-id" };
+
+  it("allows the allowlisted sandbox realm with the development keys", () => {
+    expect(() => assertSandboxSetupTarget(realm, env)).not.toThrow();
+  });
+  it("refuses the production API", () => {
+    expect(() => assertSandboxSetupTarget({ ...realm, env: "production" }, env)).toThrow(/production QuickBooks API/);
+  });
+  it("refuses a realm that is not the allowlisted one, or no allowlist", () => {
+    expect(() => assertSandboxSetupTarget({ ...realm, realmId: "999" }, env)).toThrow(/allowlisted sandbox realm/);
+    expect(() => assertSandboxSetupTarget(realm, { ...env, QBO_SANDBOX_REALM_ALLOWED: undefined })).toThrow(/QBO_SANDBOX_REALM_ALLOWED/);
+  });
+  it("refuses keys that are not the development keys", () => {
+    expect(() => assertSandboxSetupTarget(realm, { ...env, QBO_CLIENT_ID: "prod-id" })).toThrow(/development keys/);
+  });
+  it("refuses CHECKIN_ENV=prod", () => {
+    expect(() => assertSandboxSetupTarget(realm, { ...env, CHECKIN_ENV: "prod" })).toThrow(/CHECKIN_ENV=prod/);
+  });
+});
+
+describe("QuickBooksClient sandbox list create", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+  const tokens = { current: async () => "tok" };
+
+  it("posts a Class to the sandbox and returns its Id", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ Class: { Id: "42" } })));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new QuickBooksClient(tokens, { env: "sandbox", realmId: "123" });
+
+    await expect(client[CREATE_SANDBOX_LIST]("Class", { Name: "Shop" })).resolves.toEqual({ Id: "42" });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/^https:\/\/sandbox-quickbooks\.api\.intuit\.com\/v3\/company\/123\/class\?/);
+    expect(JSON.parse(init.body as string)).toEqual({ Name: "Shop" });
+  });
+
+  it("refuses the production company and a body naming the org", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubEnv("CHECKIN_ENV", "prod");
+    const prod = new QuickBooksClient(tokens, { env: "production", realmId: "9" });
+    await expect(prod[CREATE_SANDBOX_LIST]("Account", { Name: "X", AccountType: "Bank" })).rejects.toThrow(/only in the sandbox/);
+    const sandbox = new QuickBooksClient(tokens, { env: "sandbox", realmId: "123" });
+    await expect(sandbox[CREATE_SANDBOX_LIST]("Class", { Name: "Treehouse Shop" })).rejects.toThrow(/names the org/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

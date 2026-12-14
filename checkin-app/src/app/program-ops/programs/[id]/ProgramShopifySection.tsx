@@ -96,7 +96,7 @@ export function ProgramShopifySection({ programId, program, storeClosed, isSysAd
           <Text fw={500} mb={4}>Shopify Checkout Identifiers</Text>
           <Text size="xs" c="dimmed" mb="sm">
             Admin/Board only. A priced program needs its variant ID or paid enrollment can&apos;t check out.
-            One variant covers both tiers — member pricing is a discount code applied at checkout.
+            One variant covers both tiers — the Treehouse Member price is a discount code applied at checkout.
             Set these manually here (e.g. local/testing where there is no live Shopify), or use “Sync to Shopify” above to create them.
           </Text>
           <SimpleGrid cols={{ base: 1, sm: 2 }}>

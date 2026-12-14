@@ -157,7 +157,7 @@ export default function DevShopifyClient({
                                             onClick={() =>
                                                 fire(
                                                     key,
-                                                    { programId: e.programId, participantIds: [e.personId] },
+                                                    { programId: e.programId, personIds: [e.personId] },
                                                     (d) => {
                                                         const parts = (d.participants as { personId: number; status: string }[] | undefined) ?? [];
                                                         const me = parts.find((p) => p.personId === e.personId);

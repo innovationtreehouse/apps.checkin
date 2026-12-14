@@ -65,7 +65,7 @@ jest.mock('@checkin/income', () => ({ drainIncomeOutbox: jest.fn() }));
 const expense = jest.mocked(runExpenseQbPosting);
 const inKind = jest.mocked(runInKindQbPosting);
 const income = jest.mocked(drainIncomeOutbox);
-const EXPENSE_RESULT = { stranded: { checked: 0, failed: 0 }, qbPost: 'unbound' as const, qbDrift: 'unbound' as const, outcomeNotices: { sent: 0, failed: 0 }, failedParts: [] };
+const EXPENSE_RESULT = { stranded: { checked: 0, failed: 0 }, qbPost: 'unbound' as const, qbDrift: 'unbound' as const, outcomeNotices: { handedOver: 0, failed: 0 }, failedParts: [] };
 
 /** Lets background chains run to their end. */
 const settle = async () => {
@@ -151,6 +151,7 @@ it("a crashed run frees the slot; a stranded queue restarts with finance's catch
     if (crashed.status === 'started') await expect(crashed.done).rejects.toThrow('db down');
     await settle();
     expect(slots.get('org-1')?.lastRuns).toMatchObject({ expense: { ended: 'crashed' } });
+    expect((await postingSlotStatus()).warnings).toEqual([expect.objectContaining({ lane: 'expense', cause: 'crashed' })]);
 
     // A run that died without releasing: the slot has lapsed and a lane waits.
     slots.set('org-1', { orgId: 'org-1', holder: 'in-kind', runId: 'dead', until: new Date(Date.now() - 1), lastRuns: null });

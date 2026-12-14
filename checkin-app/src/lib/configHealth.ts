@@ -33,25 +33,15 @@ export function getConfigHealth(): ConfigCheck[] {
         },
         {
             id: "agreement-pdf-s3",
-            label: "Agreement PDF (S3)",
+            label: "Agreement PDFs (S3)",
             // The Zoho mock skips the S3 PDF load, so the bucket isn't required when it's active.
+            // Presence only: each adopted version's file is checked by its agreement's versions row.
             ok: !!config.agreementPdfBucket() || mock,
             detail: config.agreementPdfBucket()
-                ? "Bucket configured."
+                ? "Bucket configured. Each agreement is read from its adopted version's key (agreements/<agreement>/<n>.pdf)."
                 : mock
                   ? "Not required — Zoho mock skips the S3 PDF load."
-                  : "NOT configured — set AGREEMENT_PDF_S3_BUCKET (sign endpoint 503s without it).",
-        },
-        {
-            id: "kva-pdf-s3",
-            label: "Key Volunteer Agreement PDF (S3)",
-            // Presence only: whether the object itself is uploaded shows on the membership settings page.
-            ok: !!config.agreementPdfBucket() || mock,
-            detail: config.agreementPdfBucket()
-                ? `Read from ${config.kvaPdfKey()} in the agreement bucket (KVA_PDF_S3_KEY).`
-                : mock
-                  ? "Not required — Zoho mock skips the S3 PDF load."
-                  : "NOT configured — set AGREEMENT_PDF_S3_BUCKET; the Key Volunteer Agreement is read from KVA_PDF_S3_KEY in it.",
+                  : "NOT configured — set AGREEMENT_PDF_S3_BUCKET (signing either agreement 503s without it).",
         },
         {
             id: "receipt-files-s3",
@@ -164,31 +154,39 @@ export function message(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
 }
 
-/** The Settings → Email addresses that must be set, in display order. */
+/** The Settings → Email addresses that must be set, in display order, with a list's bounced mark. */
 export const REQUIRED_EMAIL_ADDRESSES = [
-    { id: "finance-alert-address", field: "financeAlertEmailAddress", label: "Finance alert address" },
-    { id: "board-address", field: "boardEmailAddress", label: "Board address" },
-    { id: "sysadmin-address", field: "sysadminEmailAddress", label: "Sysadmin list" },
-    { id: "bg-reviewer-address", field: "bgReviewerEmailAddress", label: "Background-check reviewer list" },
-    { id: "finance-contact-address", field: "financeContactEmail", label: "Finance contact address" },
+    { id: "finance-alert-address", field: "financeAlertEmailAddress", bounced: "financeAlertEmailBouncedAt", label: "Finance alert address" },
+    { id: "board-address", field: "boardEmailAddress", bounced: "boardEmailBouncedAt", label: "Board address" },
+    { id: "sysadmin-address", field: "sysadminEmailAddress", bounced: "sysadminEmailBouncedAt", label: "Sysadmin list" },
+    { id: "bg-reviewer-address", field: "bgReviewerEmailAddress", bounced: "bgReviewerEmailBouncedAt", label: "Background-check reviewer list" },
+    { id: "finance-contact-address", field: "financeContactEmail", bounced: null, label: "Finance contact address" },
 ] as const;
 
 export type RequiredEmailField = (typeof REQUIRED_EMAIL_ADDRESSES)[number]["field"];
+type BouncedEmailField = NonNullable<(typeof REQUIRED_EMAIL_ADDRESSES)[number]["bounced"]>;
 
-/** Selects the required addresses from BoardSettings. */
+/** Selects the required addresses and the lists' bounced marks from BoardSettings. */
 export const REQUIRED_EMAIL_SELECT = Object.fromEntries(
-    REQUIRED_EMAIL_ADDRESSES.map(({ field }) => [field, true]),
-) as Record<RequiredEmailField, true>;
+    REQUIRED_EMAIL_ADDRESSES.flatMap(({ field, bounced }): [string, true][] => (bounced ? [[field, true], [bounced, true]] : [[field, true]])),
+) as Record<RequiredEmailField | BouncedEmailField, true>;
 
-/** One row per required address: a gap until a person enters it on Settings → Email. */
-export function emailAddressChecks(settings: Partial<Record<RequiredEmailField, string | null>> | null | undefined): ConfigCheck[] {
-    return REQUIRED_EMAIL_ADDRESSES.map(({ id, field, label }) => {
-        const ok = !!settings?.[field];
+type EmailSettings = Partial<Record<RequiredEmailField, string | null> & Record<BouncedEmailField, Date | null>>;
+
+/** One row per required address: a gap until a person enters it on Settings → Email, or saves a bounced list's address again. */
+export function emailAddressChecks(settings: EmailSettings | null | undefined): ConfigCheck[] {
+    return REQUIRED_EMAIL_ADDRESSES.map(({ id, field, bounced, label }) => {
+        const set = !!settings?.[field];
+        const didBounce = set && !!bounced && !!settings?.[bounced];
         return {
             id,
             label,
-            ok,
-            detail: ok ? "Set." : `NOT set — set the ${label} on Settings → Email.`,
+            ok: set && !didBounce,
+            detail: !set
+                ? `NOT set — set the ${label} on Settings → Email.`
+                : didBounce
+                  ? `BOUNCED — nothing is sent to the ${label} until it is changed, or confirmed fixed, on Settings → Email.`
+                  : "Set.",
             href: "/settings/email",
         };
     });

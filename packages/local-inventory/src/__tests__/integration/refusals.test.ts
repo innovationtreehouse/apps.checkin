@@ -7,7 +7,6 @@ import { db } from "../../lib/db/index";
 import { createInventoryRepository } from "../../lib/repositories/inventoryRepository";
 import { createProvisionalItemRepository } from "../../lib/repositories/provisionalItemRepository";
 import { createProvisionalResolutionRepository } from "../../lib/repositories/provisionalResolutionRepository";
-import { createReceiveQueueRepository } from "../../lib/repositories/receiveQueueRepository";
 import { createProvisionalItemService } from "../../lib/services/provisionalItemService";
 import { createReceiptService, type ApplyLineItem, type DonationLineItem } from "../../lib/services/receiptService";
 import { setupIntegrationDb } from "../helpers/setup";
@@ -47,7 +46,6 @@ function receiptService() {
       db,
     }),
     inventoryRepo,
-    receiveQueueRepo: createReceiveQueueRepository(db),
     db,
   });
 }

@@ -6,6 +6,8 @@
 import { expect, it } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../lib/db/index";
+import { inventoryChangeTypeEnum } from "../../lib/db/schema";
+import type { Prisma } from "../../generated/prisma/client";
 import { createLocationRepository } from "../../lib/repositories/locationRepository";
 import { createReceiveQueueRepository } from "../../lib/repositories/receiveQueueRepository";
 import { createInventoryRepository } from "../../lib/repositories/inventoryRepository";
@@ -111,6 +113,85 @@ describeDb("LocationService", () => {
       status: 404,
     });
   });
+
+  async function twoLocations() {
+    const source = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Source" } });
+    const target = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Target" } });
+    const other = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Other" } });
+    return { S: source.id, T: target.id, X: other.id };
+  }
+
+  function moveLog() {
+    return db.inventoryLog.findMany({
+      where: { orgId: TEST_ORG_ID },
+      select: { gtin13: true, fieldChanged: true, valueBefore: true, valueAfter: true, changeType: true, userId: true, username: true },
+      orderBy: [{ gtin13: "asc" }, { fieldChanged: "asc" }],
+    });
+  }
+
+  it("logs one entry per field a move changes, and none for items it leaves alone", async () => {
+    const { S, T, X } = await twoLocations();
+    await db.orgItem.createMany({
+      data: [
+        { orgId: TEST_ORG_ID, gtin13: "2000000000001", locationId: S, backstockLocationId: X },
+        { orgId: TEST_ORG_ID, gtin13: "2000000000002", locationId: X, backstockLocationId: S },
+        { orgId: TEST_ORG_ID, gtin13: "2000000000003", locationId: X, backstockLocationId: T },
+        { orgId: TEST_ORG_ID_2, gtin13: "2000000000004", locationId: S },
+      ],
+    });
+
+    await makeLocationService().reassignLocation(S, T, TEST_ORG_ID, 7, "manager");
+
+    expect(await moveLog()).toEqual([
+      { gtin13: "2000000000001", fieldChanged: "locationId", valueBefore: String(S), valueAfter: String(T), changeType: "manual", userId: 7, username: "manager" },
+      { gtin13: "2000000000002", fieldChanged: "backstockLocationId", valueBefore: String(S), valueAfter: String(T), changeType: "manual", userId: 7, username: "manager" },
+    ]);
+    expect(await db.orgItem.findMany({ where: { orgId: TEST_ORG_ID }, orderBy: { gtin13: "asc" }, select: { locationId: true, backstockLocationId: true } }))
+      .toEqual([
+        { locationId: T, backstockLocationId: X },
+        { locationId: X, backstockLocationId: T },
+        { locationId: X, backstockLocationId: T },
+      ]);
+  });
+
+  it("logs each backstock clear the move causes as a side effect, under the user who moved", async () => {
+    const { S, T } = await twoLocations();
+    await db.orgItem.createMany({
+      data: [
+        { orgId: TEST_ORG_ID, gtin13: "2000000000011", locationId: S, backstockLocationId: T },
+        { orgId: TEST_ORG_ID, gtin13: "2000000000012", locationId: T, backstockLocationId: S },
+      ],
+    });
+
+    await makeLocationService().reassignLocation(S, T, TEST_ORG_ID, 7, "manager");
+
+    expect(await moveLog()).toEqual([
+      { gtin13: "2000000000011", fieldChanged: "backstockLocationId", valueBefore: String(T), valueAfter: null, changeType: "side_effect", userId: 7, username: "manager" },
+      { gtin13: "2000000000011", fieldChanged: "locationId", valueBefore: String(S), valueAfter: String(T), changeType: "manual", userId: 7, username: "manager" },
+      { gtin13: "2000000000012", fieldChanged: "backstockLocationId", valueBefore: String(S), valueAfter: null, changeType: "side_effect", userId: 7, username: "manager" },
+    ]);
+    expect(inventoryChangeTypeEnum).toEqual(expect.arrayContaining((await moveLog()).map((row) => row.changeType)));
+    expect(await db.orgItem.findMany({ where: { orgId: TEST_ORG_ID }, select: { locationId: true, backstockLocationId: true } }))
+      .toEqual([{ locationId: T, backstockLocationId: null }, { locationId: T, backstockLocationId: null }]);
+  });
+
+  it("moves and logs an item placed at the source just before the move's transaction", async () => {
+    const { S, T } = await twoLocations();
+    const racing = new Proxy(db, {
+      get(target, key, receiver) {
+        if (key !== "$transaction") return Reflect.get(target, key, receiver);
+        return async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+          await db.orgItem.create({ data: { orgId: TEST_ORG_ID, gtin13: "2000000000021", locationId: S } });
+          return db.$transaction(fn);
+        };
+      },
+    });
+
+    await createLocationService({ locationRepo: createLocationRepository(db), db: racing }).reassignLocation(S, T, TEST_ORG_ID, 7);
+
+    expect(await db.orgItem.findUnique({ where: { orgGtin: { orgId: TEST_ORG_ID, gtin13: "2000000000021" } } })).toMatchObject({ locationId: T });
+    expect(await moveLog()).toMatchObject([{ gtin13: "2000000000021", fieldChanged: "locationId", valueBefore: String(S), valueAfter: String(T) }]);
+  });
 });
 
 // ── InventoryService ──────────────────────────────────────────────────────────
@@ -203,6 +284,103 @@ describeDb("InventoryService", () => {
     await svc.createItem(TEST_ORG_ID, { gtin13: "1000000000012" }, 1);
     await expect(svc.updateItem(TEST_ORG_ID, "1000000000012", { desiredQuantity: 3 }, 1)).rejects.toMatchObject({ status: 400 });
     await expect(svc.updateItem(TEST_ORG_ID, "1000000000012", { locationId: null }, 1)).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("refuses another org's location on create, for both fields, and saves nothing", async () => {
+    const svc = makeInventoryService();
+    const foreign = await db.location.create({ data: { orgId: TEST_ORG_ID_2, name: "Other org bin" } });
+    const refused = { status: 404, message: "Location not found" };
+    await expect(svc.createItem(TEST_ORG_ID, { gtin13: "1000000000013", locationId: foreign.id }, 1)).rejects.toMatchObject(refused);
+    await expect(svc.createItem(TEST_ORG_ID, { gtin13: "1000000000013", backstockLocationId: foreign.id }, 1)).rejects.toMatchObject(refused);
+    expect(await db.orgItem.findFirst({ where: { orgId: TEST_ORG_ID, gtin13: "1000000000013" } })).toBeNull();
+    expect(await db.inventoryLog.count({ where: { orgId: TEST_ORG_ID, gtin13: "1000000000013" } })).toBe(0);
+  });
+
+  it("refuses another org's location on update, for both fields, and leaves the item unchanged", async () => {
+    const svc = makeInventoryService();
+    const own = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Own bin" } });
+    const foreign = await db.location.create({ data: { orgId: TEST_ORG_ID_2, name: "Other org bin" } });
+    await svc.createItem(TEST_ORG_ID, { gtin13: "1000000000014", desiredQuantity: 2, locationId: own.id }, 1);
+    const before = await db.orgItem.findFirst({ where: { orgId: TEST_ORG_ID, gtin13: "1000000000014" } });
+    const logsBefore = await db.inventoryLog.count({ where: { orgId: TEST_ORG_ID, gtin13: "1000000000014" } });
+    const refused = { status: 404, message: "Location not found" };
+
+    await expect(svc.updateItem(TEST_ORG_ID, "1000000000014",
+      { desiredQuantity: 5, expectedDesiredQuantity: 2, locationId: foreign.id, expectedLocationId: own.id }, 1)).rejects.toMatchObject(refused);
+    await expect(svc.updateItem(TEST_ORG_ID, "1000000000014",
+      { backstockLocationId: foreign.id, expectedBackstockLocationId: null }, 1)).rejects.toMatchObject(refused);
+
+    expect(await db.orgItem.findFirst({ where: { orgId: TEST_ORG_ID, gtin13: "1000000000014" } })).toEqual(before);
+    expect(await db.inventoryLog.count({ where: { orgId: TEST_ORG_ID, gtin13: "1000000000014" } })).toBe(logsBefore);
+  });
+
+  it("saves the org's own locations on create and update", async () => {
+    const svc = makeInventoryService();
+    const shelf = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Shelf" } });
+    const backroom = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Backroom" } });
+    const created = await svc.createItem(TEST_ORG_ID, { gtin13: "1000000000015", locationId: shelf.id, backstockLocationId: backroom.id }, 1);
+    expect(created).toMatchObject({ locationId: shelf.id, backstockLocationId: backroom.id });
+    const updated = await svc.updateItem(TEST_ORG_ID, "1000000000015",
+      { locationId: backroom.id, expectedLocationId: shelf.id, backstockLocationId: null, expectedBackstockLocationId: backroom.id }, 1);
+    expect(updated).toMatchObject({ locationId: backroom.id, backstockLocationId: null });
+  });
+
+  it("refuses a new item whose backstock is its location, and saves nothing", async () => {
+    const svc = makeInventoryService();
+    const location = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Create bin" } });
+    await expect(svc.createItem(TEST_ORG_ID, { gtin13: "1000000000018", locationId: location.id, backstockLocationId: location.id }, 1))
+      .rejects.toMatchObject({ status: 400, message: "Backstock location can't be the same as the location." });
+    expect(await svc.getItem(TEST_ORG_ID, "1000000000018")).toBeNull();
+    expect(await db.inventoryLog.count({ where: { gtin13: "1000000000018" } })).toBe(0);
+  });
+
+  it("refuses an update that makes backstock the location, sent together or against the stored other, and leaves the item", async () => {
+    const svc = makeInventoryService();
+    const shelf = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Shelf" } });
+    const back = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Back room" } });
+    await svc.createItem(TEST_ORG_ID, { gtin13: "1000000000019", locationId: shelf.id, backstockLocationId: back.id }, 1);
+    const logsBefore = await db.inventoryLog.count({ where: { gtin13: "1000000000019" } });
+
+    await expect(svc.updateItem(TEST_ORG_ID, "1000000000019", {
+      locationId: back.id, expectedLocationId: shelf.id, backstockLocationId: back.id, expectedBackstockLocationId: back.id,
+    }, 1)).rejects.toMatchObject({ status: 400 });
+    await expect(svc.updateItem(TEST_ORG_ID, "1000000000019", { backstockLocationId: shelf.id, expectedBackstockLocationId: back.id }, 1))
+      .rejects.toMatchObject({ status: 400 });
+    await expect(svc.updateItem(TEST_ORG_ID, "1000000000019", { locationId: back.id, expectedLocationId: shelf.id }, 1))
+      .rejects.toMatchObject({ status: 400 });
+
+    expect(await svc.getItem(TEST_ORG_ID, "1000000000019")).toMatchObject({ locationId: shelf.id, backstockLocationId: back.id });
+    expect(await db.inventoryLog.count({ where: { gtin13: "1000000000019" } })).toBe(logsBefore);
+  });
+
+  it("saves a quantities-only update to an item that already holds one location in both fields", async () => {
+    const svc = makeInventoryService();
+    const location = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Shared bin" } });
+    await db.orgItem.create({ data: { orgId: TEST_ORG_ID, gtin13: "1000000000020", existingQuantity: 2, desiredQuantity: 4, locationId: location.id, backstockLocationId: location.id } });
+
+    const updated = await svc.updateItem(TEST_ORG_ID, "1000000000020", { existingQuantity: 3, expectedQuantity: 2, desiredQuantity: 5, expectedDesiredQuantity: 4 }, 1);
+
+    expect(updated).toMatchObject({ existingQuantity: 3, desiredQuantity: 5, locationId: location.id, backstockLocationId: location.id });
+  });
+
+  it("logs a new item's location and backstock location with its actor", async () => {
+    const svc = makeInventoryService();
+    const shelf = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "New shelf" } });
+    const back = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "New back room" } });
+    await svc.createItem(TEST_ORG_ID, { gtin13: "1000000000021", locationId: shelf.id, backstockLocationId: back.id }, 7, "manager");
+
+    const logs = await db.inventoryLog.findMany({ where: { gtin13: "1000000000021", fieldChanged: { in: ["locationId", "backstockLocationId"] } } });
+    expect(logs).toHaveLength(2);
+    expect(logs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ fieldChanged: "locationId", valueBefore: null, valueAfter: String(shelf.id), userId: 7, username: "manager", changeType: "manual" }),
+      expect.objectContaining({ fieldChanged: "backstockLocationId", valueBefore: null, valueAfter: String(back.id), userId: 7, username: "manager", changeType: "manual" }),
+    ]));
+  });
+
+  it("logs no location for a new item without one", async () => {
+    const svc = makeInventoryService();
+    await svc.createItem(TEST_ORG_ID, { gtin13: "1000000000022" }, 1);
+    expect(await db.inventoryLog.count({ where: { gtin13: "1000000000022", fieldChanged: { in: ["locationId", "backstockLocationId"] } } })).toBe(0);
   });
 
   it("throws 404 updating a non-existent item", async () => {

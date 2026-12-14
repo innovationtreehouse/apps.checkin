@@ -27,10 +27,11 @@
  *   where QBO_REALM_ID is set.
  * - savedClasses: the active Classes in the app's copy of QuickBooks' list,
  *   read when finance assigns an item to a bucket.
- * - alerts: each goes to the alert address (emailAlert). A drain that stops at
- *   a cap alerts, so the payouts it left waiting reach a person. A bucket that
- *   becomes unusable alerts once, and again each run until the alert is sent,
- *   so the payouts it holds reach a person. An
+ * - alerts: each goes to the finance alert address through the email outbox, where
+ *   a failed send is a stuck item. A drain that stops at a cap alerts, so the
+ *   payouts it left waiting reach a person. A bucket that becomes unusable alerts
+ *   once, and again each run until the alert is written, so the payouts it holds
+ *   reach a person. An
  *   orphan sweep that cannot read every new deposit alerts.
  */
 import {
@@ -99,8 +100,8 @@ const payoutMirror: PayoutMirror = {
 
 const alerts: IncomeAlerts = {
   async postCapReached({ cap, created, remaining }) {
-    const { emailAlert } = await import("@/lib/emailRecipients");
-    await emailAlert("finance.incomePostCap", {
+    const { emailListDecision } = await import("@/lib/emailOutbox");
+    await emailListDecision("finance", "finance.incomePostCap", {
       created: String(created),
       limit: cap === "count" ? "number of deposits" : "dollar total",
       remaining: String(remaining),
@@ -108,17 +109,18 @@ const alerts: IncomeAlerts = {
     });
   },
   async bucketUnusable({ budgetOwnerId, bucketName, issue, itemCount }) {
-    const { emailAlert } = await import("@/lib/emailRecipients");
-    return emailAlert("finance.incomeBucketUnusable", {
+    const { postToList } = await import("@/lib/emailOutbox");
+    await postToList("finance", "finance.incomeBucketUnusable", {
       bucketName: bucketName ?? `#${budgetOwnerId}`,
       issue,
       itemCount: String(itemCount),
       actionLink: `${config.baseUrl()}/income/items`,
     });
+    return true;
   },
   async sweepIncomplete({ since }) {
-    const { emailAlert } = await import("@/lib/emailRecipients");
-    await emailAlert("finance.incomeSweepIncomplete", {
+    const { emailListDecision } = await import("@/lib/emailOutbox");
+    await emailListDecision("finance", "finance.incomeSweepIncomplete", {
       since: since.toISOString().slice(0, 10),
       actionLink: `${config.baseUrl()}/income/reconciliation`,
     });
