@@ -31,6 +31,9 @@ jest.mock("@checkin/expense", () => ({ qbPostingOnAt: expenseOnAt }));
 const postingSlotStatus = jest.fn();
 jest.mock("@/lib/finance/quickBooksPosting", () => ({ postingSlotStatus }));
 jest.mock("@/lib/appSettings", () => ({ resolveDisplayTimezone: async () => "UTC" }));
+const recordSignInFailure = jest.fn();
+const clearSignInFailure = jest.fn();
+jest.mock("@/lib/signInFailures", () => ({ recordSignInFailure, clearSignInFailure }));
 
 const FREE_SLOT = { heldBy: null, until: null, queued: [], pausedUntil: null, lastRuns: {}, waiting: [], warnings: [], requestsToday: 0 };
 
@@ -69,6 +72,42 @@ beforeEach(() => {
 afterEach(() => {
     process.env = { ...ENV };
     jest.useRealTimers();
+});
+
+describe("the QuickBooks sign-in on the Problems list", () => {
+    it("records a failed refresh from System Status", async () => {
+        const err = new Error("QBO token refresher fn failed");
+        tryBuildQuickBooks.mockReturnValue(connected(jest.fn(), jest.fn().mockRejectedValue(err)));
+        await rows();
+        expect(recordSignInFailure).toHaveBeenCalledWith("quickbooks", err);
+        expect(clearSignInFailure).not.toHaveBeenCalled();
+    });
+
+    it("clears it when System Status gets a token", async () => {
+        tryBuildQuickBooks.mockReturnValue(connected(jest.fn().mockResolvedValue(null)));
+        await rows();
+        expect(clearSignInFailure).toHaveBeenCalledWith("quickbooks");
+        expect(recordSignInFailure).not.toHaveBeenCalled();
+    });
+
+    it("is checked by the nightly run alone, asking only for the token", async () => {
+        const { checkQuickBooksSignIn } = await import("../health");
+        const reconnect = new KindedError("connection", "QuickBooks needs reconnecting");
+        const bookCloseDate = jest.fn();
+        tryBuildQuickBooks.mockReturnValue(connected(bookCloseDate, jest.fn().mockRejectedValue(reconnect)));
+        await checkQuickBooksSignIn();
+        expect(recordSignInFailure).toHaveBeenCalledWith("quickbooks", reconnect);
+        expect(bookCloseDate).not.toHaveBeenCalled();
+        expect(postingSlotStatus).not.toHaveBeenCalled();
+    });
+
+    it("clears it where QuickBooks is off, which has no sign-in to fail", async () => {
+        const { checkQuickBooksSignIn } = await import("../health");
+        process.env.CHECKIN_ENV = "local";
+        await checkQuickBooksSignIn();
+        expect(clearSignInFailure).toHaveBeenCalledWith("quickbooks");
+        expect(tryBuildQuickBooks).not.toHaveBeenCalled();
+    });
 });
 
 describe("QuickBooks connection row", () => {

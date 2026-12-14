@@ -37,6 +37,8 @@ jest.mock("@/lib/emailOutbox", () => ({ OUTBOX_LIBRARY: "email outbox", outboxSt
 jest.mock("@/lib/outreach/outbox", () => ({ outreachNotOwed: jest.fn() }));
 jest.mock("@/lib/shopifyRead/client", () => ({ scheduledReadState: jest.fn(), unpaidPayoutsPastRereadWindow: jest.fn(), PAYOUT_REREAD_WINDOW_DAYS: 30 }));
 jest.mock("@/lib/appSettings", () => ({ resolveDisplayTimezone: jest.fn(), orgToday: jest.fn() }));
+jest.mock("@/lib/quickbooks/health", () => ({ checkQuickBooksSignIn: jest.fn() }));
+jest.mock("@/lib/receipt/mailboxHealth", () => ({ getReceiptMailboxHealth: jest.fn() }));
 
 const receipt = jest.requireMock<{ stuckItems: jest.Mock; problemNotices: jest.Mock; retryStuckItem: jest.Mock; dismissStuckItem: jest.Mock }>("@checkin/receipt");
 const expense = jest.requireMock<{ stuckItems: jest.Mock; retryStuckItem: jest.Mock }>("@checkin/expense");
@@ -50,6 +52,9 @@ const outbox = jest.requireMock<{ outboxStuckItems: jest.Mock; retryOutboxEmail:
 const { outreachNotOwed } = jest.requireMock<{ outreachNotOwed: jest.Mock }>("@/lib/outreach/outbox");
 const { scheduledReadState, unpaidPayoutsPastRereadWindow } = jest.requireMock<{ scheduledReadState: jest.Mock; unpaidPayoutsPastRereadWindow: jest.Mock }>("@/lib/shopifyRead/client");
 const { resolveDisplayTimezone, orgToday } = jest.requireMock<{ resolveDisplayTimezone: jest.Mock; orgToday: jest.Mock }>("@/lib/appSettings");
+const { checkQuickBooksSignIn } = jest.requireMock<{ checkQuickBooksSignIn: jest.Mock }>("@/lib/quickbooks/health");
+const { getReceiptMailboxHealth } = jest.requireMock<{ getReceiptMailboxHealth: jest.Mock }>("@/lib/receipt/mailboxHealth");
+const findSignInFailures = jest.fn();
 
 const NOW = new Date("2026-11-08T08:00:00Z");
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3600_000);
@@ -103,6 +108,10 @@ beforeEach(() => {
     prisma.orgMembershipProcess.findMany = jest.fn().mockResolvedValue([]);
     prisma.clearanceStepFailure.findMany = jest.fn().mockResolvedValue([]);
     prisma.lifecycleDriftReport.findMany = jest.fn().mockResolvedValue([]);
+    prisma.signInFailure.findMany = findSignInFailures;
+    findSignInFailures.mockResolvedValue([]);
+    checkQuickBooksSignIn.mockResolvedValue(undefined);
+    getReceiptMailboxHealth.mockResolvedValue([]);
     countEmailFailures.mockResolvedValue(0);
     prisma.person.findMany = findFlaggedPeople;
     findFlaggedPeople.mockResolvedValue([]);
@@ -300,6 +309,63 @@ describe("dismissProblem", () => {
 
         it("has nothing to retry", async () => {
             await expect(retryProblem({ library: "lifecycle", step: "intake-is-unpaid", id: "process 12" }, { userId: 5, username: null })).rejects.toMatchObject({ status: 409 });
+        });
+    });
+
+    describe("a sign-in that can't be refreshed", () => {
+        const QB = { signIn: "quickbooks", reason: null, failingSince: hoursAgo(15 * 24) };
+        const MAILBOX = { signIn: "receipt-mailbox", reason: "Gmail token refresher gmail-fn failed", failingSince: hoursAgo(2) };
+
+        it("lists nothing while both sign-ins refresh", async () => {
+            const { items, unread } = await getProblems(NOW);
+            expect(items).toEqual([]);
+            expect(unread).toEqual([]);
+        });
+
+        it("lists QuickBooks and the receipts mailbox as alerts linking to System Status, without calling a refresher", async () => {
+            findSignInFailures.mockResolvedValue([QB, MAILBOX]);
+            const { items } = await getProblems(NOW);
+
+            expect(items).toEqual([
+                expect.objectContaining({ library: "sign-in", step: "sign-in refresh", id: "quickbooks", failedAt: QB.failingSince, alert: true, href: "/system-status/health" }),
+                expect.objectContaining({ library: "sign-in", step: "sign-in refresh", id: "receipt-mailbox", failedAt: MAILBOX.failingSince, alert: true, href: "/system-status/health" }),
+            ]);
+            expect(items[0].detail).toMatch(/nothing is posted to QuickBooks.*reconnects it/);
+            expect(items[1].detail).toMatch(/mailed receipts are not read.*reconnects it/);
+            expect(checkQuickBooksSignIn).not.toHaveBeenCalled();
+            expect(getReceiptMailboxHealth).not.toHaveBeenCalled();
+        });
+
+        it("checks both sign-ins before the daily email reads the list, and emails the line", async () => {
+            const checkedFirst: boolean[] = [];
+            findSignInFailures.mockImplementation(async () => {
+                checkedFirst.push(checkQuickBooksSignIn.mock.calls.length > 0 && getReceiptMailboxHealth.mock.calls.length > 0);
+                return [MAILBOX];
+            });
+            await sendProblemsDigest(NOW);
+
+            expect(checkedFirst).toEqual([true]);
+            expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
+            expect(digestCtx().items).toMatch(/^Receipts mailbox sign-in can't be refreshed, so mailed receipts are not read/);
+        });
+
+        it("copies the Board once a sign-in has failed two weeks", async () => {
+            findSignInFailures.mockResolvedValue([QB]);
+            await sendProblemsDigest(NOW);
+            expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
+        });
+
+        it("still sends when the sign-ins can't be checked", async () => {
+            jest.spyOn(console, "error").mockImplementation(() => {});
+            checkQuickBooksSignIn.mockRejectedValue(new Error("boom"));
+            findSignInFailures.mockResolvedValue([QB]);
+            await sendProblemsDigest(NOW);
+            expect(digestCtx().items).toMatch(/^QuickBooks sign-in can't be refreshed/);
+        });
+
+        it("has nothing to retry", async () => {
+            findSignInFailures.mockResolvedValue([QB]);
+            await expect(retryProblem({ library: "sign-in", step: "sign-in refresh", id: "quickbooks" }, { userId: 5, username: null })).rejects.toMatchObject({ status: 409 });
         });
     });
 

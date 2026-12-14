@@ -13,6 +13,7 @@ import { RetryDismissed } from "@/lib/problemRetryDismissed";
 import { currentPostingWarnings } from "@/lib/finance/postingRuns";
 import { checkEmailStuckItems, retryCheckEmail } from "@/lib/membership/positionCheck";
 import { DRIFT_LIBRARY, driftProblemItems, retryDrift } from "@/lib/lifecycleDrift";
+import { retrySignIn, SIGN_IN_LIBRARY, signInFailureItems } from "@/lib/signInFailures";
 import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
 import { outreachNotOwed } from "@/lib/outreach/outbox";
 import { inLapseWarningWindow, nextYearStart, upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
@@ -134,6 +135,11 @@ const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem &
         library: DRIFT_LIBRARY,
         read: driftProblemItems,
         retry: retryDrift,
+    },
+    {
+        library: SIGN_IN_LIBRARY,
+        read: signInFailureItems,
+        retry: retrySignIn,
     },
 ];
 
@@ -394,7 +400,7 @@ let cachedCount: { at: number; count: Promise<number> } | null = null;
 
 /**
  * The listed items stuck more than a day, alerts included once a day old, for the nav's System Status pill. Dismissed
- * items are already off the list; count lines are not items, so the live Shopify, QuickBooks and mailbox rows never count.
+ * items are already off the list; count lines are not items, so they never count.
  * Shared across viewers for `PROBLEMS_COUNT_TTL_MS`; a failed read is not kept.
  */
 export function countProblems(now = new Date()): Promise<number> {
@@ -441,6 +447,16 @@ async function quickBooksPostingLines(): Promise<string[]> {
     }
 }
 
+/** Checks the QuickBooks and receipt-mailbox sign-ins, each check recording its outcome on the list. Never throws. */
+async function checkSignIns(): Promise<void> {
+    try {
+        const [{ checkQuickBooksSignIn }, { getReceiptMailboxHealth }] = await Promise.all([import("@/lib/quickbooks/health"), import("@/lib/receipt/mailboxHealth")]);
+        await Promise.all([checkQuickBooksSignIn(), getReceiptMailboxHealth()]);
+    } catch (err) {
+        logger.error("[problems] could not check the QuickBooks and receipt mailbox sign-ins:", err);
+    }
+}
+
 /** A line of the calling run's own for the daily email; `board` sends the Board copy that night. */
 export type TonightLine = { text: string; board?: boolean };
 
@@ -450,12 +466,14 @@ export type TonightLine = { text: string; board?: boolean };
  * or alerted more than two weeks, or a job late that long. Ids, steps, dates and the alerts' count lines only. An unset list sends nothing. Never throws.
  * `tonight` is the calling run's own failures, which its run record does not hold yet; a `board` line copies the Board
  * that night. `runStartedAt` is when
- * the calling run started, where the failed-email count ends.
+ * the calling run started, where the failed-email count ends. The sign-ins are checked here first, and never when the list is
+ * read, so the nav's count calls no token refresher.
  *
  * ponytail: it sends on every nightly run, so a same-night rerun of the nightly job sends it twice.
  */
 export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[] = [], runStartedAt = now): Promise<void> {
     try {
+        await checkSignIns();
         const emailWindow = await sinceLastDigest(runStartedAt).catch((err: unknown) => {
             logger.error("[problems] could not read the previous nightly run; counting failed emails over the last day:", err);
             return lastDay(runStartedAt);
