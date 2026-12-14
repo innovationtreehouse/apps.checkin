@@ -43,6 +43,11 @@ EventBridge (cron)  ─▶  handler  ─┬─ incremental sync (orders + payout
   balance-transaction pull filters on `processed_at` — documented (2026-04) as the same
   instant as the node's `transactionDate`, which is the field the watermark advances on, so
   the filter axis matches the watermark axis (no skips, no full re-pull).
+- Every forward pull stops the watermark at least `WATERMARK_SAFETY_LAG_MS` (5 minutes,
+  `packages/s-ingest-core/src/sync/cursor.ts`) before the moment the read started; for the
+  orders backfill, before the bulk export's `createdAt`. Shopify pages without a snapshot, so
+  a node changed mid-read can sort behind the cursor and be skipped; the next read overlaps
+  and picks it up. A re-read of an unchanged node appends nothing.
 - Payouts are pulled by `issued_at` and balance transactions by `processed_at`, and a later
   payout status change or payout assignment moves neither. So after the forward pull every
   incremental run also re-reads the last 30 days of both (`REREAD_WINDOW_DAYS` in

@@ -109,7 +109,10 @@ async function stepOrdersBulk(
       });
       ingested = res.ingested;
       badLines = res.badLineCount;
-      await advanceWatermark(prisma, storeId, ObjectType.ORDER, res.maxOccurredAt);
+      // The export reads while orders keep changing, so the watermark stays behind its start.
+      if (op.createdAt) {
+        await advanceWatermark(prisma, storeId, ObjectType.ORDER, res.maxOccurredAt, new Date(op.createdAt));
+      }
       logger.info("orders backfill captured + ingested", {
         exportId: res.exportId.toString(),
         records: res.recordCount,
