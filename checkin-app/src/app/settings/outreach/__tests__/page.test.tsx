@@ -173,7 +173,7 @@ describe("OutreachSettingsPage", () => {
       "/api/settings/outreach": { body: { settings: SETTINGS, nextDeadline: "2026-08-01" } },
       "/api/outreach/status": {
         body: {
-          inFlight: { id: 5, emailType: "opening", startedAt: new Date().toISOString(), completedAt: null, counts: { queued: 3, sent: 7, failed: 0, skipped_denied: 0, skipped_not_member: 0, skipped_not_audience: 0, sending: 0, total: 10 } },
+          inFlight: { id: 5, emailType: "opening", startedAt: new Date().toISOString(), completedAt: null, counts: { queued: 3, sent: 7, failed: 0, skipped_denied: 0, skipped_not_member: 0, skipped_not_audience: 0, sending: 0, stuck: 0, dismissed: 0, total: 10 } },
           lastCompleted: null,
         },
       },
@@ -190,13 +190,30 @@ describe("OutreachSettingsPage", () => {
       "/api/outreach/status": {
         body: {
           inFlight: null,
-          lastCompleted: { id: 9, emailType: "reminder", startedAt: new Date().toISOString(), completedAt: new Date().toISOString(), counts: { queued: 0, sent: 8, failed: 2, skipped_denied: 0, skipped_not_member: 0, skipped_not_audience: 0, sending: 0, total: 10 } },
+          lastCompleted: { id: 9, emailType: "reminder", startedAt: new Date().toISOString(), completedAt: new Date().toISOString(), counts: { queued: 0, sent: 8, failed: 2, skipped_denied: 0, skipped_not_member: 0, skipped_not_audience: 0, sending: 0, stuck: 0, dismissed: 0, total: 10 } },
         },
       },
     });
     renderWithProviders(<OutreachSettingsPage />);
 
     expect(await screen.findByRole("button", { name: /Retry 2 failed/ })).toBeInTheDocument();
+  });
+
+  it("shows stuck and dismissed messages and sends the stuck ones to the Problems list, not to Retry", async () => {
+    router({
+      "/api/settings/outreach": { body: { settings: SETTINGS, nextDeadline: "2026-08-01" } },
+      "/api/outreach/status": {
+        body: {
+          inFlight: null,
+          lastCompleted: { id: 9, emailType: "reminder", startedAt: new Date().toISOString(), completedAt: new Date().toISOString(), counts: { queued: 0, sent: 7, failed: 0, skipped_denied: 0, skipped_not_member: 0, skipped_not_audience: 0, sending: 0, stuck: 2, dismissed: 1, total: 10 } },
+        },
+      },
+    });
+    renderWithProviders(<OutreachSettingsPage />);
+
+    expect(await screen.findByText(/7 sent, 0 failed, 2 stuck, 1 dismissed,/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Problems list" })).toHaveAttribute("href", "/system-status/health");
+    expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeInTheDocument();
   });
 });
 

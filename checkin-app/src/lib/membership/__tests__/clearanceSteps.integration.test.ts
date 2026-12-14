@@ -6,6 +6,10 @@
  * timed by its first failure; Retry re-runs only that step, and a repeated run raises once.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { orgToday } from '@/lib/appSettings';
+import { programAttachedWhere } from '@/lib/person/filters';
+import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { raisePaymentException } from '@/lib/finance/reconcile/exceptions';
 import { retryClearanceStep, stuckClearanceSteps } from '@/lib/membership/clearanceSteps';
 import { openPersonAgreementForNewMember } from '@/lib/membership/personAgreementTriggers';
@@ -31,12 +35,16 @@ jest.mock('@/lib/membership/personAgreementTriggers', () => {
 const TAG = 'clearance-step-test';
 let seq = 0;
 
-async function family(fields: { status: 'ACTIVE' | 'PENDING_BG_CLEARANCE' | 'PENDING_PAYMENT'; shopifyOrderId?: string; bgClearedAt?: Date; contractSignedAt?: Date }) {
+async function family(
+    fields: { status: 'ACTIVE' | 'PENDING_BG_CLEARANCE' | 'PENDING_PAYMENT'; shopifyOrderId?: string; bgClearedAt?: Date; contractSignedAt?: Date },
+    kind: 'INITIAL' | 'RENEWAL' = 'INITIAL',
+) {
     const n = seq++;
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
-    await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: fields.status === 'ACTIVE' ? 'ACTIVE' : 'NONE' } });
-    const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', ...fields } });
+    await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
+    const isMember = fields.status === 'ACTIVE' || kind === 'RENEWAL';
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: isMember ? 'ACTIVE' : 'NONE' } });
+    const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind, ...fields } });
     return { householdId: household.id, appId: app.id };
 }
 
@@ -45,7 +53,10 @@ const stuckRows = (processId: number) => prisma.clearanceStepFailure.findMany({ 
 async function wipe() {
     const households = await prisma.household.findMany({ where: { name: { startsWith: TAG } }, select: { id: true } });
     const ids = households.map((h) => h.id);
-    const processIds = (await prisma.orgMembershipProcess.findMany({ where: { orgMembership: { householdId: { in: ids } } }, select: { id: true } })).map((p) => p.id);
+    const processIds = (await prisma.orgMembershipProcess.findMany({
+        where: { OR: [{ orgMembership: { householdId: { in: ids } } }, { subjectPerson: { householdId: { in: ids } } }] },
+        select: { id: true },
+    })).map((p) => p.id);
     const membershipIds = (await prisma.orgMembership.findMany({ where: { householdId: { in: ids } }, select: { id: true } })).map((m) => m.id);
     await prisma.auditLog.deleteMany({
         where: {
@@ -58,6 +69,8 @@ async function wipe() {
     await prisma.paymentException.deleteMany({ where: { processId: { in: processIds } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
     await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+    await prisma.programVolunteer.deleteMany({ where: { program: { name: { startsWith: TAG } } } });
+    await prisma.program.deleteMany({ where: { name: { startsWith: TAG } } });
     await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
 }
@@ -135,5 +148,34 @@ describe('a failed step after a clearance', () => {
 
         expect(await stuckRows(appId)).toEqual([]);
         expect(await prisma.paymentException.count({ where: { processId: appId, kind: 'REVERSED_BEFORE_ACTIVATION' } })).toBe(1);
+    });
+});
+
+describe('a paid renewal that activates', () => {
+    let restoreBoardSettings: () => Promise<void> = async () => {};
+    beforeAll(async () => {
+        restoreBoardSettings = await setBgRecheckPolicy();
+    });
+    afterAll(() => restoreBoardSettings());
+
+    it('opens no check or agreement of their own for an adult volunteering on a current program', async () => {
+        const { householdId, appId } = await family({ status: 'PENDING_PAYMENT', bgClearedAt: new Date(), contractSignedAt: new Date() }, 'RENEWAL');
+        const DAY = 24 * 60 * 60 * 1000;
+        const program = await prisma.program.create({
+            data: { name: `${TAG} program`, appliesToYear: new Date().getUTCFullYear(), startAt: new Date(Date.now() - 30 * DAY), endAt: new Date(Date.now() + 365 * DAY) },
+        });
+        const adult = await fixtureClient.person.create({ data: { name: 'Adult volunteer', email: `adult-${TAG}@example.com`, householdId, isDeclaredAdult: true } });
+        await prisma.programVolunteer.create({ data: { programId: program.id, personId: adult.id } });
+        expect(await prisma.person.count({ where: { id: adult.id, ...programAttachedWhere(await orgToday()) } })).toBe(1);
+        jest.mocked(openPersonBgForNewMember).mockClear();
+        jest.mocked(openPersonAgreementForNewMember).mockClear();
+
+        const activated = await activate(appId, { via: 'manual' });
+
+        expect(activated?.status).toBe('ACTIVE');
+        expect(openPersonBgForNewMember).not.toHaveBeenCalled();
+        expect(openPersonAgreementForNewMember).not.toHaveBeenCalled();
+        expect(await prisma.orgMembershipProcess.count({ where: { subjectPersonId: adult.id, kind: { in: ['PERSON_BG', 'PERSON_AGREEMENT'] } } })).toBe(0);
+        expect(await stuckRows(appId)).toEqual([]);
     });
 });

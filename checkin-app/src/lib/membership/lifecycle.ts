@@ -43,7 +43,8 @@ export type ProcessStatus =
     | "BLOCKED"
     | "PENDING_RENEWAL"
     | "RENEWAL_PENDING_BG"
-    | "ARCHIVED";
+    | "ARCHIVED"
+    | "PENDING_REFUND";
 
 export type ProcessKind = "INITIAL" | "RENEWAL" | "PERSON_BG" | "PERSON_AGREEMENT" | "KEY_VOLUNTEER_AGREEMENT" | "MEMBERSHIP_RESIGN";
 
@@ -74,6 +75,7 @@ export const ALL_STATUSES: readonly ProcessStatus[] = [
     "PENDING_RENEWAL",
     "RENEWAL_PENDING_BG",
     "ARCHIVED",
+    "PENDING_REFUND",
 ];
 
 // Compile-time parity: these fail to compile if the schema enum drifts from the
@@ -100,6 +102,9 @@ type Where = Prisma.OrgMembershipProcessWhereInput;
 // surviving rows are still read/guarded and it stays in the renewal
 // in-flight index. Kept explicit here instead of quietly appearing in six lists.
 export const LEGACY_STATUSES: readonly ProcessStatus[] = ["RENEWAL_PENDING_BG"];
+
+/** Statuses only the generated `derivedStatus` holds: no row stores one. */
+export const DERIVED_ONLY_STATUSES: readonly ProcessStatus[] = ["PENDING_REFUND"];
 
 // ── In-flight sets: ONE source per kind ───────────────────────────────
 // Feeds the conditional `updateMany`/`findFirst` guards AND the index-parity test
@@ -314,6 +319,9 @@ export function classify(row: ClassifyRow): ProcessStatus | null {
             return "RENEWAL_PENDING_BG";
         case "ARCHIVED":
             return "ARCHIVED";
+        case "PENDING_REFUND":
+            // Derived only; a stored one is off-diagram.
+            return null;
         default:
             return assertNever(row.status);
     }
@@ -327,6 +335,7 @@ export const INVARIANTS: readonly Invariant<ClassifyRow>[] = [
     // for the kinds that HAVE one. markContractSigned settles a per-person agreement outright
     // (the kind-tagged PENDING_EXTERNAL_ACTION→ACTIVE edge below), owing no clearance.
     { name: "active-is-bg-cleared", holds: (r) => r.status !== "ACTIVE" || SETTLES_ON_SIGNATURE.includes(r.kind) || r.bgClearedAt },
+    { name: "pending-refund-is-never-stored", holds: (r) => r.status !== "PENDING_REFUND" },
 ];
 
 export const validate = defineValidator(INVARIANTS);
@@ -374,7 +383,7 @@ export const DENY_CLOSE_REASON = "household denied";
  * except PENDING_BG_CLEARANCE, which only means "paid, check outstanding", so it
  * returns to PENDING_PAYMENT. BLOCKED stays BLOCKED: a refund never erases a rejection.
  * ACTIVE and ARCHIVED are absent: a membership's fee is not refunded here, and a
- * closed application is never paid.
+ * closed application is never paid. PENDING_REFUND is never stored.
  */
 export const REFUND_LANDS_IN: Readonly<Partial<Record<ProcessStatus, ProcessStatus>>> = {
     INTAKE: "INTAKE",
@@ -385,7 +394,7 @@ export const REFUND_LANDS_IN: Readonly<Partial<Record<ProcessStatus, ProcessStat
     BLOCKED: "BLOCKED",
     PENDING_RENEWAL: "PENDING_RENEWAL",
     RENEWAL_PENDING_BG: "RENEWAL_PENDING_BG",
-} satisfies Record<Exclude<ProcessStatus, "ACTIVE" | "ARCHIVED">, ProcessStatus>;
+} satisfies Record<Exclude<ProcessStatus, "ACTIVE" | "ARCHIVED" | "PENDING_REFUND">, ProcessStatus>;
 
 /** Where a recorded refund leaves an application at `status`, or null when no refund applies. */
 export function refundLandsIn(status: ProcessStatus): ProcessStatus | null {
@@ -431,7 +440,6 @@ export const TRANSITIONS: readonly Transition<TState, string, ProcessKind>[] = [
     { from: "∅", to: "PENDING_RENEWAL", event: "createRenewalProcess", actor: "board", guardSite: "renewal.ts createRenewalProcess: OrgMembership FOR UPDATE + membership_one_inflight_renewal + P2002", kind: "RENEWAL" },
     { from: "∅", to: "PENDING_BG_REVIEW", event: "personBgTriggers", actor: "system", guardSite: "personBgTriggers.ts openPersonBg: Person FOR UPDATE", kind: "PERSON_BG" },
     { from: "∅", to: "PENDING_BG_REVIEW", event: "markCheckStarted", actor: "person/lead/board", guardSite: "checkStarted.ts markCheckStarted: Person FOR UPDATE", kind: "PERSON_BG" },
-    { from: "∅", to: "PENDING_BG_REVIEW", event: "legacy household flag (no subject)", actor: "system", guardSite: "settleHouseholdBg.ts openRequestedReview: application FOR UPDATE", kind: "PERSON_BG", legacy: true },
     { from: "∅", to: "PENDING_EXTERNAL_ACTION", event: "personAgreementTriggers", actor: "system/board", guardSite: "personAgreementTriggers.ts openPersonAgreement: Person FOR UPDATE + handled-this-cycle guard", kind: "PERSON_AGREEMENT" },
     { from: "∅", to: "PENDING_EXTERNAL_ACTION", event: "adoptAgreementVersion / changeAgreementMinimum", actor: "board", guardSite: "agreementAdoption.ts openHouseholdResigns: OrgMembership FOR UPDATE (taken before any request is cancelled) + no open re-sign, in the raise transaction", kind: "MEMBERSHIP_RESIGN" },
     { from: "∅", to: "PENDING_EXTERNAL_ACTION", event: "openKvaIfNeeded", actor: "board", guardSite: "keyVolunteerProcess.ts openKvaIfNeeded (in setRoleFlag, under the BOARD role lock) / createKva (version bump)", kind: "KEY_VOLUNTEER_AGREEMENT" },
@@ -561,7 +569,7 @@ export const ALL_KINDS: readonly ProcessKind[] = ["INITIAL", "RENEWAL", "PERSON_
  * RENEWAL_PENDING_BG, which TRANSITIONS omits on purpose (lifecycle.test.ts pins it).
  */
 export const RESTORABLE_STATUSES: ReadonlySet<ProcessStatus> = new Set(
-    ALL_STATUSES.filter((s) => s !== "ACTIVE" && s !== "ARCHIVED"),
+    ALL_STATUSES.filter((s) => s !== "ACTIVE" && s !== "ARCHIVED" && !DERIVED_ONLY_STATUSES.includes(s)),
 );
 
 /**

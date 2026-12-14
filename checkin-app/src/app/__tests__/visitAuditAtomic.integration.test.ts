@@ -15,6 +15,7 @@ import { emailList } from '@/lib/emailRecipients';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/emailRecipients', () => ({
@@ -51,7 +52,7 @@ describe('visit writes roll back when their audit row is refused', () => {
     }
 
     beforeAll(async () => {
-        const actor = await prisma.person.create({
+        const actor = await fixtureClient.person.create({
             data: {
                 email: `actor-${TAG}@example.com`,
                 name: 'Audit Atomic Actor',

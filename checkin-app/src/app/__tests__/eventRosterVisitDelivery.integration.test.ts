@@ -18,6 +18,7 @@
  */
 import { GET as EVENT_GET } from '@/app/api/events/[id]/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -49,7 +50,7 @@ describe('GET /api/events/[id] — roster visit times reach program staff', () =
         await prisma.visit.deleteMany({ where: { person: { household: { name: { contains: TAG } } } } });
         await prisma.event.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.programVolunteer.deleteMany({ where: { program: { name: { contains: TAG } } } });
-        await prisma.programParticipant.deleteMany({ where: { program: { name: { contains: TAG } } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { program: { name: { contains: TAG } } } });
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.person.deleteMany({ where: { household: { name: { contains: TAG } } } });
         await prisma.household.deleteMany({ where: { name: { contains: TAG } } });
@@ -58,7 +59,7 @@ describe('GET /api/events/[id] — roster visit times reach program staff', () =
     beforeAll(async () => {
         await wipe();
         householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
-        const person = (name: string) => prisma.person.create({ data: { name: `${name} ${TAG}`, householdId } });
+        const person = (name: string) => fixtureClient.person.create({ data: { name: `${name} ${TAG}`, householdId } });
         leadId = (await person('Lead')).id;
         coreVolId = (await person('CoreVol')).id;
         participantId = (await person('Attendee')).id;

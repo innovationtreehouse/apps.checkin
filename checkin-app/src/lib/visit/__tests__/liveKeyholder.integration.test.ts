@@ -7,6 +7,7 @@
  * helper picks exactly the set the where clause returns.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { OrgMembershipStatus } from '@/generated/prisma/client';
 import { LIVE_KEYHOLDER, isLiveKeyholder } from '@/lib/visit/filters';
 
@@ -19,7 +20,7 @@ describe('LIVE_KEYHOLDER and isLiveKeyholder agree (integration)', () => {
 
     async function seed(isKeyholder: boolean, status: OrgMembershipStatus | null) {
         const key = `${isKeyholder ? 'kh' : 'nokh'}-${status ?? 'nomembership'}`;
-        const person = await prisma.person.create({
+        const person = await fixtureClient.person.create({
             data: {
                 name: key,
                 email: `${key}-${TAG}@example.com`,
@@ -27,7 +28,7 @@ describe('LIVE_KEYHOLDER and isLiveKeyholder agree (integration)', () => {
                 household: { create: { name: `${key} HH ${TAG}` } },
             },
         });
-        if (status) await prisma.orgMembership.create({ data: { householdId: person.householdId, status } });
+        if (status) await fixtureClient.orgMembership.create({ data: { householdId: person.householdId, status } });
         householdIds.push(person.householdId);
         personIds.push(person.id);
     }

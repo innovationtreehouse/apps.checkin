@@ -90,6 +90,9 @@ function classifyMirrorError(err: unknown, dbName: string): { detail: string; co
 
 const skipped = (id: string): DiagStep => ({ id, ok: null, detail: "Skipped — an earlier step already failed." });
 
+/** FAILED/ABANDONED is s-read's own reported outcome: a real answer, shown red so the operator reads s-read's error text. */
+const succeeded = (run: MirrorSyncRun): boolean => run.status !== "FAILED" && run.status !== "ABANDONED";
+
 /** "INCREMENTAL FAILED, started 3 min ago, finished 3 min ago — s-read error: …." */
 function describeRun(run: MirrorSyncRun): string {
     return (
@@ -153,17 +156,11 @@ export const GET = handler(
                 const daily = status?.scheduled ?? null;
                 steps.push(
                     daily
-                        ? {
-                              id: "latest-run",
-                              // FAILED/ABANDONED is s-read's own reported outcome — a real answer,
-                              // surfaced red so the operator reads s-read's error text.
-                              ok: daily.status !== "FAILED" && daily.status !== "ABANDONED",
-                              detail: describeRun(daily),
-                          }
-                        : { id: "latest-run", ok: false, detail: "No daily read has finished yet — only repair or backfill runs are recorded." },
+                        ? { id: "latest-run", ok: succeeded(daily), detail: describeRun(daily) }
+                        : { id: "latest-run", ok: false, detail: "No daily read has finished yet." },
                 );
                 if (status?.laterRepair) {
-                    steps.push({ id: "later-repair", ok: true, detail: describeRun(status.laterRepair) });
+                    steps.push({ id: "later-repair", ok: succeeded(status.laterRepair), detail: describeRun(status.laterRepair) });
                 }
                 // Non-null: runs > 0 was just observed, and this endpoint is a
                 // human-paced click — no concurrent writer deletes sync runs.

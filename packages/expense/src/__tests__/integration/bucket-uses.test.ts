@@ -1,10 +1,11 @@
 /**
  * What in expense still needs a bucket: lines on an open expense and parts mapped to it. A closed
- * expense doesn't count.
+ * expense and a provisional part the catalog resolved to a real part don't count.
  */
 import { it, expect } from "vitest";
 import { describeDb } from "../helpers/db";
-import { seedApproval, seedExpense, seedLineItem, seedPartOwner } from "../helpers/seed";
+import { ORG, seedApproval, seedExpense, seedLineItem, seedPartOwner } from "../helpers/seed";
+import { db } from "../../db";
 import { unfinishedBucketUses } from "../../services/bucketUses";
 
 const BUCKET = 7;
@@ -31,5 +32,11 @@ describeDb("expense unfinishedBucketUses", () => {
       { what: "open expense lines", count: 2, where: "Finance › Expenses" },
       { what: "parts mapped to it for future receipts", count: 1, where: "Finance › Part Buckets" },
     ]);
+  });
+
+  it("leaves out a part map on a provisional part the catalog resolved to a real part", async () => {
+    await db.provisionalItemMap.create({ data: { orgId: ORG, provisionalGtin13: "2000000001239", status: "approved", resolvedToGtin13: "4006381333931" } });
+    await seedPartOwner({ gtin13: "2000000001239", budgetOwnerId: BUCKET });
+    expect(await unfinishedBucketUses(BUCKET)).toEqual([]);
   });
 });

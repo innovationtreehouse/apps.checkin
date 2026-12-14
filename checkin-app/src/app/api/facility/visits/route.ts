@@ -9,6 +9,7 @@ import { editSignificance, deleteSignificance } from "@/lib/visit/significance";
 import { handler } from "@/security/handler";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { correctCloseTime } from "@/lib/attendance/close";
+import { lockFacility } from "@/lib/facilityLock";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
 
 // Registry-governed (GET /api/facility/visits): admission anyRole
@@ -124,6 +125,16 @@ export const PATCH = withAuth(
                 const overlaps = await findVisitOverlaps(tx, current.personId, { arrivedAt: nextArrived, departedAt: nextDeparted }, visitId);
                 if (overlaps.openSince) return { openSince: overlaps.openSince };
 
+                const close = editedDeparted && auth.type === 'session' && auth.user.isBoardMember
+                    ? await tx.facilityClose.findFirst({
+                        where: { closerVisitId: visitId },
+                        select: { id: true, closedAt: true, closedById: true },
+                    })
+                    : null;
+                // A close correction locks other visits under the facility lock, so it
+                // takes that lock before writing any visit row.
+                if (close) await lockFacility(tx);
+
                 const visit = await tx.visit.update({
                     where: { id: visitId },
                     data: {
@@ -138,13 +149,7 @@ export const PATCH = withAuth(
                     },
                 });
                 // The board correcting a closer's departure corrects the close they made.
-                if (editedDeparted && auth.type === 'session' && auth.user.isBoardMember) {
-                    const close = await tx.facilityClose.findFirst({
-                        where: { closerVisitId: visitId },
-                        select: { id: true, closedAt: true, closedById: true },
-                    });
-                    if (close) await correctCloseTime(tx, close, auth.user.id, nextDeparted);
-                }
+                if (close && auth.type === 'session') await correctCloseTime(tx, close, auth.user.id, nextDeparted);
                 // Log the manual edit in the audit trail. secondaryAffectedEntity =
                 // the visit's person, so a correction review can tell self from
                 // acting-for-another by comparison alone. oldData/

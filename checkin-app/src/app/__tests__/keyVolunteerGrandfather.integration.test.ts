@@ -4,6 +4,7 @@
 import fs from 'fs';
 import path from 'path';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 /**
  * The Key Volunteer grandfathering migration. Runs the migration's OWN statement
@@ -47,7 +48,7 @@ describe('Key Volunteer grandfathering migration', () => {
         const household = await prisma.household.create({ data: { name: `${TAG} household` } });
         householdId = household.id;
         const person = (name: string) =>
-            prisma.person.create({ data: { name, email: `${name}-${TAG}@example.com`, householdId } });
+            fixtureClient.person.create({ data: { name, email: `${name}-${TAG}@example.com`, householdId } });
 
         boardId = (await person('board')).id;
         alreadyKvId = (await person('already-kv')).id;

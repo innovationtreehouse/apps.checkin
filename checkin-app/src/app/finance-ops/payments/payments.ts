@@ -1,3 +1,4 @@
+import { shopifyReadErrorText } from '@/lib/problemsLines';
 import { relTime } from '@/lib/time';
 
 // Mirrors the flat shape returned by GET /api/finance-ops/payments.
@@ -107,7 +108,7 @@ export function describeSyncStatus({ scheduled, running, laterRepair }: SyncStat
   const lines = running ? [`Daily Shopify read running, started ${relTime(running.startedAt)}.`] : [];
   lines.push(`Last daily Shopify read: ${scheduled ? describeRun(scheduled) : 'never'}.`);
   if (scheduled?.error && (scheduled.status === 'FAILED' || scheduled.status === 'ABANDONED')) {
-    lines.push(`It stopped with: ${scheduled.error}`);
+    lines.push(`It stopped with: ${shopifyReadErrorText(scheduled.error)}`);
   }
   if (laterRepair) {
     const who = laterRepair.kind === 'BACKFILL' ? 'Backfilled' : 'Repaired by a sysadmin';

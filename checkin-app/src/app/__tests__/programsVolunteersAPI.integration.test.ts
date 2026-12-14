@@ -10,6 +10,7 @@ import { POST, PATCH, DELETE } from '@/app/api/programs/[id]/volunteers/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -52,42 +53,42 @@ describe('Program Volunteers API Integration Tests', () => {
         });
 
         // Create Roles
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-volun-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         adminId = admin.id;
 
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: 'lead-volun-api-test@example.com', name: 'Lead', household: { create: { name: "Test HH" } } }
         });
         leadId = lead.id;
 
-        const leadSpouse = await prisma.person.create({
+        const leadSpouse = await fixtureClient.person.create({
             data: { email: 'spouse-volun-api-test@example.com', name: 'Lead Spouse', isDeclaredAdult: true, householdId: lead.householdId }
         });
         leadSpouseId = leadSpouse.id;
 
-        const commonUser = await prisma.person.create({
+        const commonUser = await fixtureClient.person.create({
             data: { email: 'common-volun-api-test@example.com', name: 'Common', household: { create: { name: "Test HH" } } }
         });
         commonId = commonUser.id;
 
-        const candidate = await prisma.person.create({
+        const candidate = await fixtureClient.person.create({
             data: { email: 'candidate-volun-api-test@example.com', name: 'Candidate', household: { create: { name: "Test HH" } } }
         });
         candidateId = candidate.id;
 
-        const existingVol = await prisma.person.create({
+        const existingVol = await fixtureClient.person.create({
             data: { email: 'existing-volun-api-test@example.com', name: 'Existing Volunteer', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
         });
         existingVolunteerId = existingVol.id;
 
-        const youthVol = await prisma.person.create({
+        const youthVol = await fixtureClient.person.create({
             data: { email: 'youth-volun-api-test@example.com', name: 'Youth Volunteer', dateOfBirth: new Date('2014-01-01'), household: { create: { name: "Test HH" } } }
         });
         youthVolunteerId = youthVol.id;
 
-        const treasurer = await prisma.person.create({
+        const treasurer = await fixtureClient.person.create({
             data: { email: 'treasurer-volun-api-test@example.com', name: 'Treasurer', household: { create: { name: "Test HH" } } }
         });
         treasurerId = treasurer.id;

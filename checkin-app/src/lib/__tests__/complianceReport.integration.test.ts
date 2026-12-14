@@ -6,6 +6,7 @@
  * fixed org day and no session.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { peopleAwaitingAgreement, peopleFreeTimeWithoutAgreement } from '@/lib/membership/compliance/agreements';
 import { complianceHouseholds, householdReasons, revokedOrDeniedHouseholds, staleCheckHouseholds, stuckAtClearanceHouseholds } from '@/lib/membership/compliance/households';
 import { peopleOwingCheck, peopleWithDisputedCheck } from '@/lib/membership/compliance/people';
@@ -23,12 +24,12 @@ const CLEARED_AT = new Date('2026-07-15T12:00:00.000Z');
 
 async function makeHousehold(slug: string, status?: 'ACTIVE' | 'REVOKED' | 'NONE') {
     const household = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
-    const membership = status ? await prisma.orgMembership.create({ data: { householdId: household.id, status } }) : null;
+    const membership = status ? await fixtureClient.orgMembership.create({ data: { householdId: household.id, status } }) : null;
     return { householdId: household.id, membershipId: membership?.id ?? null };
 }
 
 async function makePerson(slug: string, householdId: number, data: { lead?: boolean; dateOfBirth?: Date | null; lastBackgroundCheck?: Date | null } = {}) {
-    const person = await prisma.person.create({
+    const person = await fixtureClient.person.create({
         data: {
             email: `${slug}-${TAG}@example.com`,
             name: `${slug} person`,
@@ -52,7 +53,7 @@ async function cleanup() {
     await prisma.personMerge.deleteMany({ where: { toId: { in: personIds } } });
     await prisma.visit.deleteMany({ where: { personId: { in: personIds } } });
     const programs = { name: { contains: TAG } };
-    await prisma.programParticipant.deleteMany({ where: { program: programs } });
+    await fixtureClient.programParticipant.deleteMany({ where: { program: programs } });
     await prisma.program.deleteMany({ where: programs });
     await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
@@ -95,7 +96,7 @@ describe('compliance report library', () => {
         id.checked = await makePerson('checked', programHh.householdId, { lastBackgroundCheck: FRESH_CHECK });
         const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `${TAG} program` } });
         id.program = program.id;
-        for (const personId of [id.unchecked, id.noDob, id.checked]) await prisma.programParticipant.create({ data: { programId: program.id, personId } });
+        for (const personId of [id.unchecked, id.noDob, id.checked]) await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
 
         // A person whose own check review is blocked.
         const disputedHh = await makeHousehold('disputed');

@@ -48,6 +48,7 @@ export const classifications = {
     Tool: {
         id: 'public',
         name: 'public',
+        nameKey: 'internal',
         safetyGuide: 'public',
     },
     ToolStatus: {
@@ -122,6 +123,13 @@ export const classifications = {
         isPaymentPlanRequested: 'hardship',
         scholarshipRequestKind: 'hardship',
         paymentPlanYear: 'hardship',
+        submittedAt: 'internal',
+        refundOwedAt: 'internal',
+        checkGate: 'internal',
+        blockedAt: 'internal',
+        archivedAt: 'internal',
+        archivedReason: 'internal',
+        derivedStatus: 'internal',
     },
     ClearanceStepFailure: {
         id: 'public',
@@ -343,12 +351,19 @@ export const classifications = {
         wasOrgMemberAtApproval: 'hardship',
         inventoryHeldAt: 'hardship',
         paymentPlanDeniedAt: 'hardship',
+        feeHelpRequest: 'hardship',
         shopifyOrderId: 'internal',
         seatTakenWithoutSaleAt: 'hardship',
         enrollmentBasis: 'hardship',
         endedAt: 'personal',
         reservedById: 'personal',
         reservedAt: 'personal',
+    },
+    ProgramOrderSeat: {
+        shopifyOrderId: 'internal',
+        programId: 'public',
+        personId: 'public',
+        seatedAt: 'internal',
     },
     ProgramAdministrator: {
         programId: 'public',
@@ -540,6 +555,11 @@ export const classifications = {
         invariant: 'internal',
         firstReportedAt: 'internal',
     },
+    SignInFailure: {
+        signIn: 'internal',
+        reason: 'internal',
+        failingSince: 'internal',
+    },
     PersonMerge: {
         id: 'internal',
         fromId: 'internal',
@@ -673,6 +693,7 @@ export const classifications = {
         failedAt: 'internal',
         dismissedById: 'internal',
         dismissedAt: 'internal',
+        note: 'internal',
     },
     EmailOutbox: {
         id: 'internal',
@@ -692,6 +713,7 @@ export const classifications = {
         providerMessageId: 'internal',
         sentAt: 'internal',
         dismissedAt: 'internal',
+        autoRetryBy: 'internal',
         createdAt: 'internal',
     },
 } as const;
@@ -716,6 +738,7 @@ export const relations = {
         budgetOwnerTreasurerships: { model: 'BudgetOwnerTreasurer', isList: true },
         mailAliases: { model: 'PersonMailAlias', isList: true },
         programParticipants: { model: 'ProgramParticipant', isList: true },
+        programOrderSeats: { model: 'ProgramOrderSeat', isList: true },
         placesReserved: { model: 'ProgramParticipant', isList: true },
         programsAdministered: { model: 'ProgramAdministrator', isList: true },
         reservationNotices: { model: 'ReservationNotice', isList: true },
@@ -822,6 +845,7 @@ export const relations = {
         volunteers: { model: 'ProgramVolunteer', isList: true },
         administrators: { model: 'ProgramAdministrator', isList: true },
         participants: { model: 'ProgramParticipant', isList: true },
+        orderSeats: { model: 'ProgramOrderSeat', isList: true },
         reservationNotices: { model: 'ReservationNotice', isList: true },
         events: { model: 'Event', isList: true },
         instances: { model: 'ProgramInstance', isList: true },
@@ -839,6 +863,10 @@ export const relations = {
         program: { model: 'Program', isList: false },
         person: { model: 'Person', isList: false },
         reservedBy: { model: 'Person', isList: false },
+    },
+    ProgramOrderSeat: {
+        program: { model: 'Program', isList: false },
+        person: { model: 'Person', isList: false },
     },
     ProgramAdministrator: {
         program: { model: 'Program', isList: false },
@@ -900,6 +928,8 @@ export const relations = {
     },
     LifecycleDriftReport: {
     },
+    SignInFailure: {
+    },
     PersonMerge: {
         to: { model: 'Person', isList: false },
     },
@@ -955,7 +985,7 @@ export const relations = {
 
 export const marks = {
     OrgMembershipProcess: ['isPaymentPlanRequested', 'scholarshipRequestKind', 'paymentPlanYear'],
-    ProgramParticipant: ['isPaymentPlanRequested', 'scholarshipRequestKind', 'inventoryHeldAt', 'paymentPlanDeniedAt', 'seatTakenWithoutSaleAt', 'enrollmentBasis'],
+    ProgramParticipant: ['isPaymentPlanRequested', 'scholarshipRequestKind', 'inventoryHeldAt', 'paymentPlanDeniedAt', 'feeHelpRequest', 'seatTakenWithoutSaleAt', 'enrollmentBasis'],
 } as const;
 
 export type Models = keyof typeof classifications;

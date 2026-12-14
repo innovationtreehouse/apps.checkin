@@ -60,6 +60,14 @@ export function newClassId(): string {
     return `${Date.now()}${Math.floor(Math.random() * 1e6)}`;
 }
 
+/** The id of an active account of `accountType` in the server's QuickBooks account list. */
+export async function accountOfType(finance: Session, accountType: string): Promise<string> {
+    const accounts = await api<{ id: string; accountType: string; active: boolean }[]>(finance, "/api/books-map/quickbooks-accounts");
+    const found = accounts.json.find((a) => a.accountType === accountType && a.active);
+    if (!found) throw new Error(`No active ${accountType} account in the QuickBooks list`);
+    return found.id;
+}
+
 /** Fetch JSON from the running server, attaching a session's cookies when given. */
 export async function api<T = unknown>(
     session: Session | null,
@@ -78,6 +86,12 @@ export async function api<T = unknown>(
 
 const READING_STATES = ["ocr_queued", "auto_upload"];
 
+/** One receipt's read: on a 200 its receipt, unwrapped from beside its outcome notice; otherwise the answer as it is. */
+export async function readReceipt<T>(s: Session | null, id: string): Promise<{ status: number; json: T }> {
+    const res = await api<{ ReceiptView: T }>(s, `/api/receipts/${encodeURIComponent(id)}`);
+    return { status: res.status, json: res.status === 200 ? res.json.ReceiptView : (res.json as unknown as T) };
+}
+
 /**
  * A receipt upload's answer once its background reading has landed: the receipt re-read until it
  * leaves the reading states, for up to 60 seconds. Any other answer is returned as it is.
@@ -87,7 +101,7 @@ export async function untilRead<T extends { id: string; state: string }>(s: Sess
     const until = Date.now() + 60_000;
     for (;;) {
         await new Promise((r) => setTimeout(r, 250));
-        const read = await api<T>(s, `/api/receipts/${res.json.id}`);
+        const read = await readReceipt<T>(s, res.json.id);
         if (read.status !== 200 || !READING_STATES.includes(read.json.state)) return read;
         if (Date.now() > until) throw new Error(`receipt ${res.json.id} still ${read.json.state} after 60 s`);
     }

@@ -10,7 +10,7 @@
  * it under the artifact drift guard.
  */
 import type { MachineSpec } from './artifacts';
-import { TRANSITIONS as ENROLLMENT_TRANSITIONS } from '../programs/enrollmentState';
+import { ENROLLMENT as ENROLLMENT_MACHINE, TRANSITIONS as ENROLLMENT_TRANSITIONS } from '../programs/enrollmentState';
 import {
     TRANSITIONS as MEMBERSHIP_TRANSITIONS,
     ALL_STATUSES as MEMBERSHIP_ALL_STATUSES,
@@ -24,27 +24,17 @@ import {
 import { TRANSITIONS as SALE_TRANSITIONS } from '../programs/saleState';
 
 /**
- * ProgramParticipant enrollment. `UNENROLLED`
- * is the ∅/no-row state — both an entry and the withdrawal target — so it renders
- * as mermaid `[*]`. `ACTIVE` is the one non-∅ resting state.
+ * ProgramParticipant enrollment. `∅` is the no-row state, both where a place starts and
+ * where a removal leaves it. `ACTIVE` is the one resting state.
  */
 const ENROLLMENT: MachineSpec = {
     name: 'enrollment',
     title: 'ProgramParticipant enrollment',
     transitions: ENROLLMENT_TRANSITIONS,
-    allStates: [
-        'UNENROLLED',
-        'PENDING_UNPAID',
-        'PENDING_HOLD_FAILED',
-        'PENDING_HELD',
-        'PENDING_HELD_DENIED',
-        'ACTIVE',
-        'WITHDRAWN',
-        'RESERVED',
-    ],
-    initials: ['UNENROLLED'],
+    allStates: ['∅', ...ENROLLMENT_MACHINE.states],
+    initials: ['∅'],
     accepting: ['ACTIVE'],
-    origins: ['UNENROLLED'],
+    origins: ['∅'],
 };
 
 /**

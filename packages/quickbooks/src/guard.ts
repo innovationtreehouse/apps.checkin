@@ -66,3 +66,9 @@ export function assertPayloadMarked(env: QboEnv, entity: string, body: Record<st
   if (!marked) throw new Error("QBO sandbox write is missing the test marker");
   if (ORG_NAME.test(JSON.stringify(body))) throw new Error("QBO sandbox write names the org");
 }
+
+/** A Class or Account carries no marker, so it may be created only in the sandbox, and must not name the org. */
+export function assertSandboxListWrite(env: QboEnv, body: Record<string, unknown>): void {
+  if (env !== "sandbox") throw new Error("QBO Classes and accounts are created only in the sandbox");
+  if (ORG_NAME.test(JSON.stringify(body))) throw new Error("QBO sandbox write names the org");
+}

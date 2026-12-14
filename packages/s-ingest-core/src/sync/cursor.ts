@@ -20,22 +20,35 @@ export async function readSinceIso(
   return last ? last.toISOString() : new Date(cutoverIso).toISOString();
 }
 
-/** Move the watermark forward to `candidate` if it is newer than the stored value. */
+/**
+ * How far behind the read's start the watermark may sit. Shopify pages without a snapshot,
+ * so a node that changes mid-read can sort behind the cursor and be skipped; the next read
+ * starts at or before this point and picks it up. Re-reads are idempotent.
+ */
+export const WATERMARK_SAFETY_LAG_MS = 5 * 60 * 1000;
+
+/**
+ * Move the watermark forward to `candidate` if it is newer than the stored value, but never
+ * past `readStartedAt` minus WATERMARK_SAFETY_LAG_MS, so the next read overlaps this one.
+ */
 export async function advanceWatermark(
   prisma: PrismaClient,
   storeId: string,
   objectType: ObjectType,
   candidate: Date | null,
+  readStartedAt: Date,
 ): Promise<void> {
   if (!candidate) return;
+  const ceiling = new Date(readStartedAt.getTime() - WATERMARK_SAFETY_LAG_MS);
+  const next = candidate > ceiling ? ceiling : candidate;
   const existing = await prisma.syncState.findUnique({
     where: { storeId_objectType: { storeId, objectType } },
   });
-  if (existing?.lastUpdatedAtProcessed && existing.lastUpdatedAtProcessed >= candidate) return;
+  if (existing?.lastUpdatedAtProcessed && existing.lastUpdatedAtProcessed >= next) return;
   await prisma.syncState.upsert({
     where: { storeId_objectType: { storeId, objectType } },
-    create: { storeId, objectType, lastUpdatedAtProcessed: candidate },
-    update: { lastUpdatedAtProcessed: candidate },
+    create: { storeId, objectType, lastUpdatedAtProcessed: next },
+    update: { lastUpdatedAtProcessed: next },
   });
 }
 

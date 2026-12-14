@@ -3,6 +3,7 @@ import { isServiceError } from "@checkin/component-kit";
 import { personActor } from "@/lib/auditActor";
 import prisma from "@/lib/prisma";
 import { retryProblem } from "@/lib/problems";
+import { RetryDismissed } from "@/lib/problemRetryDismissed";
 import { mayRetry } from "@/lib/problemsRetryRoles";
 import { badRequest, forbidden, handler, unauthorized } from "@/security/handler";
 
@@ -21,7 +22,8 @@ function parseItem(body: unknown): Item | null {
 
 /**
  * Retries one stuck item once and answers whether its step ran, with the library's status when it
- * refused (404, 409, 503). The library's message never leaves: it can carry personal data.
+ * refused (404, 409, 503). The library's message never leaves: it can carry personal data. An item
+ * Retry dismissed unsent answers 409 with `dismissed`, the fixed reason it is no longer owed.
  */
 export async function POST(req: NextRequest): Promise<Response> {
     let status = 200;
@@ -50,7 +52,8 @@ export async function POST(req: NextRequest): Promise<Response> {
             if (!isServiceError(failure)) throw new Error(`${item.library} retry of ${item.step} threw`);
             status = failure.status;
         }
-        return { ProblemRetryResult: [{ step: item.step, id: item.id, ok: failure === null }] };
+        const dismissed = failure instanceof RetryDismissed ? { dismissed: failure.reason } : {};
+        return { ProblemRetryResult: [{ step: item.step, id: item.id, ok: failure === null, ...dismissed }] };
     })(req);
     // DRIFT-GUARD ALLOWLIST: handler() admits and strips every call, and answers 200 for any bag;
     // a refused retry keeps its stripped body under the library's status.

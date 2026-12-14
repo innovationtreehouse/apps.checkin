@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { deliverEmail } from "@/lib/emailTransport";
-import { postKeyed } from "@/lib/emailOutbox";
+import { postKeyed, providerKey } from "@/lib/emailOutbox";
 
 jest.mock("@/lib/emailTransport", () => ({ deliverEmail: jest.fn() }));
 
@@ -33,6 +33,6 @@ describe("postKeyed against the real database", () => {
         expect(rows).toHaveLength(1);
         expect(rows[0]).toMatchObject({ status: "SENT", attempts: 1, providerMessageId: "re_1" });
         expect(deliverEmail).toHaveBeenCalledTimes(1);
-        expect(deliverEmail).toHaveBeenCalledWith(`${TAG}@example.com`, rows[0].subject, rows[0].html, expect.objectContaining({ idempotencyKey: KEY }));
+        expect(deliverEmail).toHaveBeenCalledWith(`${TAG}@example.com`, rows[0].subject, rows[0].html, expect.objectContaining({ idempotencyKey: providerKey(KEY, `${TAG}@example.com`) }));
     });
 });

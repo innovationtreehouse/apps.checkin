@@ -7,6 +7,7 @@ jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), u
 import { screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
 import { renderWithProviders, setSession, resetRtl } from "@/test-helpers/rtl";
+import { SHOPIFY_READ_ERROR_MAX_CHARS } from "@/lib/problemsLines";
 import PaymentProblemsPage from "../page";
 
 /**
@@ -129,6 +130,13 @@ describe("finance-ops/payments — last-sync line", () => {
         await loadWithStatus({ scheduled: failed, running: null, laterRepair: null });
 
         expect(screen.getByText("It stopped with: Shopify GraphQL error: Access denied for variant field.")).toBeInTheDocument();
+    });
+
+    it("cuts a long s-read error to the Problems line's limit", async () => {
+        const failed = { ...finished("INCREMENTAL", "FAILED", 5), error: "x".repeat(SHOPIFY_READ_ERROR_MAX_CHARS + 50) };
+        await loadWithStatus({ scheduled: failed, running: null, laterRepair: null });
+
+        expect(screen.getByText(`It stopped with: ${"x".repeat(SHOPIFY_READ_ERROR_MAX_CHARS)}…`)).toBeInTheDocument();
     });
 
     it("shows no error line under a completed daily read", async () => {

@@ -18,7 +18,7 @@ const WEIGHTS: Record<VisitSource, number> = {
     TYPED: 1,       // a clock typed into a form (how). Who is byProxy, not this.
     WEB: 1,         // retired; only the previous release writes it, during a rolling deploy's drain window
     // A machine close is a placeholder the member is *meant* to fix, so
-    // correcting one never flags — suppressed by SOURCE, not magnitude: the cron stamps at its own run time, making the correction largest
+    // correcting one never flags — suppressed by SOURCE, not magnitude: the cron stamps the scheduled close, not the real leave, making the correction largest
     // exactly where the overwritten value deserves the least trust.
     FACILITY_CLOSE: 0,
     AUTO_CLOSE: 0,

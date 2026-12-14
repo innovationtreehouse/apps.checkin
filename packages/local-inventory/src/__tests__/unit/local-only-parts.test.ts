@@ -10,7 +10,6 @@ import { db } from "../../lib/db/index";
 import { createInventoryRepository } from "../../lib/repositories/inventoryRepository";
 import { createProvisionalItemRepository } from "../../lib/repositories/provisionalItemRepository";
 import { createProvisionalResolutionRepository } from "../../lib/repositories/provisionalResolutionRepository";
-import { createReceiveQueueRepository } from "../../lib/repositories/receiveQueueRepository";
 import { createProvisionalItemService } from "../../lib/services/provisionalItemService";
 import { createReceiptService } from "../../lib/services/receiptService";
 import { get, update } from "../../routes/orgItems";
@@ -30,7 +29,7 @@ function services() {
     inventoryRepo,
     db,
   });
-  const receiptService = createReceiptService({ provisionalItemService, inventoryRepo, receiveQueueRepo: createReceiveQueueRepository(db), db });
+  const receiptService = createReceiptService({ provisionalItemService, inventoryRepo, db });
   return { provisionalItemService, receiptService };
 }
 

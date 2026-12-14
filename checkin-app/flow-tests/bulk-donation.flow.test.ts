@@ -8,7 +8,7 @@
  * packages/bulk-donation/prisma/seed.ts).
  */
 import type { TodoCounts } from "@/lib/nav/todoCounts";
-import { BASE, loginAs, api, type Session } from "./helpers";
+import { BASE, loginAs, api, accountOfType, type Session } from "./helpers";
 
 const FINANCE = "finance@example.com";
 const BOARD = "boardmember@example.com";
@@ -214,11 +214,12 @@ describe("bulk donation — finance journey", () => {
     }
 
     // Add the rule, resubmit: the hold clears and a booking batch appears.
+    const income = await accountOfType(f, "Income");
     const rule = await send(f, "POST", "/api/donations/account-map", {
       companyName: company,
       corporatePeerCampaign: "*",
-      donationAccountId: "8003",
-      matchAccountId: "8003",
+      donationAccountId: income,
+      matchAccountId: income,
     });
     expect(rule.status).toBe(200);
     expect((await send(f, "POST", `/api/donations/disbursement-holds/${disbursement}/resubmit`)).status).toBe(200);

@@ -37,14 +37,23 @@ const nodeEnvRules = [
 
 // The lifecycle modules are imported by client components, so a Prisma VALUE
 // reaching them drags the generated client into a page bundle. Types are erased
-// at build, so `import type` stays legal. The regex covers the `@/` alias and any
-// relative path to the same directory.
+// at build, so `import type` stays legal. The regex covers the `@/` alias, any
+// relative path to the same directory, and `@prisma/client` for the shared package.
 const noPrismaValueImport = [
   {
-    regex: "(^@/|/)generated/prisma(/|$)",
+    regex: "(^@/|/)generated/prisma(/|$)|^@prisma/client(/|$)",
     message:
-      "Client-safe module: use `import type` for @/generated/prisma — a value import pulls the Prisma client into the page bundle.",
+      "Client-safe module: use `import type` for Prisma — a value import pulls the Prisma client into the page bundle.",
     allowTypeImports: true,
+  },
+];
+
+// The fixture client writes columns only a state machine may write, so only tests
+// and the dev seed import it. The regex covers the `@/` alias and relative paths.
+const fixtureClientImport = [
+  {
+    regex: "(^|/)dev/fixtureClient$",
+    message: "Only tests and the dev seed write fixtures through lib/dev/fixtureClient; app code writes through @/lib/prisma.",
   },
 ];
 
@@ -177,11 +186,26 @@ const eslintConfig = defineConfig([
     rules: { "no-console": "warn" },
   },
   {
+    files: ["checkin-app/**/*.{ts,tsx}"],
+    ignores: [
+      "**/__tests__/**",
+      "**/*.test.{ts,tsx}",
+      "checkin-app/tests/**",
+      "checkin-app/src/lib/dev/**",
+      "checkin-app/prisma/seed.ts",
+    ],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": ["error", { patterns: fixtureClientImport }],
+    },
+  },
+  {
     // Lifecycle definitions are shared server/client, so they stay Prisma-free at
     // runtime. Tests are excluded: they are not the client bundle and may value-
-    // import the generated enum (see lifecycle/enumParity.ts).
+    // import the generated enum (see lifecycle/enumParity.ts). Flat config
+    // replaces a same-named rule, so this block re-spreads the fixture-client pattern.
     files: [
       "**/src/lib/lifecycle/**/*.ts",
+      "**/packages/lifecycle/src/**/*.ts",
       "**/src/lib/membership/lifecycle.ts",
       "**/src/lib/programs/enrollmentState.ts",
     ],
@@ -189,7 +213,7 @@ const eslintConfig = defineConfig([
     rules: {
       "@typescript-eslint/no-restricted-imports": [
         "error",
-        { patterns: noPrismaValueImport },
+        { patterns: [...noPrismaValueImport, ...fixtureClientImport] },
       ],
     },
   },

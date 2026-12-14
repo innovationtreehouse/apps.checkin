@@ -12,7 +12,7 @@ const SOURCE_META: Record<VisitSource, { Icon: typeof IconScan; label: string }>
   TYPED: { Icon: IconDeviceLaptop, label: 'Typed (form clock, not a badge)' },
   LEAD_MARKED: { Icon: IconUserCheck, label: 'Marked present by staff (event window, not measured)' },
   FACILITY_CLOSE: { Icon: IconLock, label: 'Building closed (stamped at the close moment)' },
-  AUTO_CLOSE: { Icon: IconRobot, label: 'Nightly sweep (stamped at cron-run time — likely late)' },
+  AUTO_CLOSE: { Icon: IconRobot, label: 'Nightly sweep (stamped at the scheduled close — likely late)' },
 };
 
 const SourceIcon = ({ via }: { via?: VisitSource | null }) => {

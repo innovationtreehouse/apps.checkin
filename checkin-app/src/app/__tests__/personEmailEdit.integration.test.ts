@@ -4,13 +4,15 @@
 /**
  * Both person edit paths, the board's PUT /api/membership-ops/people/[id] and
  * the household's PATCH /api/household/member, against real Postgres: the stored and
- * audited form of an address, the format check, and the refusal of a held address.
+ * audited form of an address, the format check, the refusal of a held address, and the bounce
+ * flag a corrected address clears.
  */
 import { PUT } from '@/app/api/membership-ops/people/[id]/route';
 import { PATCH } from '@/app/api/household/member/route';
 import { EMAIL_IN_USE_REFUSAL } from '@/lib/household/emailInUse';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -37,6 +39,10 @@ function patch(body: unknown) {
     return PATCH(req as unknown as Parameters<typeof PATCH>[0], { params: Promise.resolve({}) });
 }
 
+async function flaggedAt(id: number) {
+    return (await prisma.person.findUniqueOrThrow({ where: { id }, select: { emailUndeliverableAt: true } })).emailUndeliverableAt;
+}
+
 async function storedEmail(id: number) {
     return (await prisma.person.findUniqueOrThrow({ where: { id }, select: { email: true } })).email;
 }
@@ -49,23 +55,23 @@ describe('person email edits', () => {
 
     beforeAll(async () => {
         await wipe();
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board ${TAG}` } } },
         });
         boardId = board.id;
-        await prisma.person.create({
+        await fixtureClient.person.create({
             data: { email: HELD, name: 'Holder', household: { create: { name: `Holder ${TAG}` } } },
         });
         const household = await prisma.household.create({ data: { name: `Family ${TAG}` } });
         householdId = household.id;
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'Lead', householdId, isHouseholdLead: true },
         });
         leadId = lead.id;
     });
 
     beforeEach(async () => {
-        const target = await prisma.person.create({
+        const target = await fixtureClient.person.create({
             data: { email: `target-${TAG}@example.com`, name: 'Target', householdId },
         });
         targetId = target.id;
@@ -92,6 +98,15 @@ describe('person email edits', () => {
                 orderBy: { id: 'desc' },
             });
             expect((audit.newData as { email?: string }).email).toBe(FRESH);
+        });
+
+        it('clears a bounce flag when the address is corrected, and keeps it when the address stays', async () => {
+            await prisma.person.update({ where: { id: targetId }, data: { emailUndeliverableAt: new Date() } });
+            expect((await put(targetId, { name: 'Renamed', email: `target-${TAG}@example.com` })).status).toBe(200);
+            expect(await flaggedAt(targetId)).not.toBeNull();
+
+            expect((await put(targetId, { email: FRESH, emailChangeReason: REASON })).status).toBe(200);
+            expect(await flaggedAt(targetId)).toBeNull();
         });
 
         it('refuses a case variant of a held address, and keeps the linked sign-in', async () => {
@@ -122,7 +137,7 @@ describe('person email edits', () => {
         });
 
         it('stores a blank as null, so two people in turn can save one', async () => {
-            const other = await prisma.person.create({ data: { email: `other-${TAG}@example.com`, name: 'Other blank', householdId } });
+            const other = await fixtureClient.person.create({ data: { email: `other-${TAG}@example.com`, name: 'Other blank', householdId } });
             try {
                 expect((await put(targetId, { email: '', emailChangeReason: REASON })).status).toBe(200);
                 expect((await put(other.id, { email: '   ', emailChangeReason: REASON })).status).toBe(200);
@@ -143,6 +158,15 @@ describe('person email edits', () => {
             const res = await patch({ personId: targetId, email: ` ${FRESH.toUpperCase()} ` });
             expect(res.status).toBe(200);
             expect(await storedEmail(targetId)).toBe(FRESH);
+        });
+
+        it('clears a bounce flag when the address is corrected, and keeps it when the address stays', async () => {
+            await prisma.person.update({ where: { id: targetId }, data: { emailUndeliverableAt: new Date() } });
+            expect((await patch({ personId: targetId, name: 'Renamed', email: `TARGET-${TAG}@example.com` })).status).toBe(200);
+            expect(await flaggedAt(targetId)).not.toBeNull();
+
+            expect((await patch({ personId: targetId, email: FRESH })).status).toBe(200);
+            expect(await flaggedAt(targetId)).toBeNull();
         });
 
         it('refuses a case variant of a held address', async () => {

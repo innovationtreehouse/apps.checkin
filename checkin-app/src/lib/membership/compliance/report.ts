@@ -39,6 +39,7 @@ export async function complianceReport(db: DbClient, input: { today: Date; bgCle
     const awaiting = await peopleAwaitingAgreement(db);
     const freeTime = await peopleFreeTimeWithoutAgreement(db, policy);
     const upcomingLapses = await upcomingCheckLapses(
+        db,
         policy.bgRecheckMonths === null ? null : { orgMembershipYearBoundary: policy.boundary, bgRecheckMonths: policy.bgRecheckMonths },
         input.today,
     );

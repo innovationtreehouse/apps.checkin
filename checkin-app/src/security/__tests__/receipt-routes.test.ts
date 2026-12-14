@@ -514,6 +514,45 @@ describe('the submitter view', () => {
     });
 });
 
+describe("why a receipt's outcome email is stuck, on its single-receipt read", () => {
+    const DETAIL = 'GET /api/receipts/[id]';
+    const views = new Map(getRoute(DETAIL)!.orderedView);
+    const notice = { failureReason: 'Not handed to the email outbox: connection refused' };
+
+    it('is returned by the detail route', () => {
+        expect(getRoute(DETAIL)?.returns).toContain('ReceiptOutcomeNoticeView');
+    });
+
+    it.each(['isFinance', 'isBoardMember'] as const)('reaches the %s view', role => {
+        expect(stripValue('ReceiptOutcomeNoticeView', notice, views.get(role)!, { selfId: 7 } as CallerContext)).toEqual(notice);
+    });
+
+    it('is stripped from the uploader: the notice binds no their_own', () => {
+        expect(scopesHeld('ReceiptOutcomeNoticeView', { uploadedByUserId: 7 }, { selfId: 7 } as CallerContext).has('their_own')).toBe(false);
+        expect(stripValue('ReceiptOutcomeNoticeView', { ...notice, uploadedByUserId: 7 }, views.get('authenticated')!, { selfId: 7 } as CallerContext)).toEqual({});
+    });
+
+    const read = async (flags: Flags) => {
+        signIn(7, flags);
+        const res = await handler(DETAIL, async () => ({ ReceiptView: { id: '1', uploadedByUserId: 7, state: 'rejected' }, ReceiptOutcomeNoticeView: notice }))(request(DETAIL), params);
+        expect(res.status).toBe(200);
+        return res.json();
+    };
+
+    it.each([
+        ['FINANCE', { isFinance: true }],
+        ['the Board', { isBoardMember: true }],
+    ] as [string, Flags][])('reaches %s on the wire beside the receipt', async (_who, flags) => {
+        expect(await read(flags)).toMatchObject({ ReceiptView: { id: '1', state: 'rejected' }, ReceiptOutcomeNoticeView: notice });
+    });
+
+    it('never reaches the uploader, even when the route hands the notice over', async () => {
+        const body = await read({ ageBand: 'adult', isActiveOrgMember: true });
+        expect(body).toMatchObject({ ReceiptView: { id: '1', state: 'rejected' } });
+        expect(body.ReceiptOutcomeNoticeView).not.toHaveProperty('failureReason');
+    });
+});
+
 describe('receipt file routes', () => {
     const BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
     const RECEIPT_FILE = 'GET /api/receipts/[id]/file';

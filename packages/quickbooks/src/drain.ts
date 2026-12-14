@@ -10,6 +10,15 @@ export const MAX_CREATES_PER_RUN = 25;
 /** The most entries one run of any lane may create, whatever its setting says; a stored setting above it reads as it. */
 export const MAX_CREATES_PER_RUN_CEILING = 100;
 export const MAX_CREATES_PER_DAY = 50;
+/** The default days a record may wait to post before finance is warned; the expense settings hold the org's value. */
+export const WAIT_WARNING_DAYS = 7;
+
+/** A record a lane will create that is still waiting to post, and when it became ready to. */
+export interface WaitingToPost {
+  id: string;
+  readyAt: Date;
+}
+
 /** A claim older than this belongs to a post that died between claim and settle; it may be taken over. */
 export const STALE_CLAIM_MS = 10 * 60_000;
 /** How far back the daily sweep looks for create attempts. */

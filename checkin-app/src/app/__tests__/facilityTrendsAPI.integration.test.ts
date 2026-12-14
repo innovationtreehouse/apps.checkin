@@ -24,6 +24,7 @@ import { PATCH, DELETE as VISITS_DELETE } from '@/app/api/facility/visits/route'
 import { PATCH as MANUAL_PATCH } from '@/app/api/attendance/manual/[id]/route';
 import { POST as INSERT_POST } from '@/app/api/facility/visits/insert/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { getAppSettings } from '@/lib/appSettings';
 import { fromZonedTime, toZonedTime } from 'date-fns-tz';
@@ -73,21 +74,21 @@ describe('Facility trends API', () => {
         ANCHOR = new Date(Math.max(NOW.getTime(), monthStart(NOW).getTime() + 60 * 60 * 1000));
         BUCKET_START = monthStart(ANCHOR);
 
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: `admin-${TAG}@example.com`, name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
         householdId = admin.householdId;
 
-        const volunteer = await prisma.person.create({
+        const volunteer = await fixtureClient.person.create({
             data: { email: `volunteer-${TAG}@example.com`, name: 'Volunteer', dateOfBirth: new Date('1980-01-01'), householdId },
         });
         volunteerId = volunteer.id;
-        const enrolledAdult = await prisma.person.create({
+        const enrolledAdult = await fixtureClient.person.create({
             data: { email: `enrolled-${TAG}@example.com`, name: 'Enrolled Adult', dateOfBirth: new Date('1985-01-01'), householdId },
         });
         enrolledAdultId = enrolledAdult.id;
-        const youth = await prisma.person.create({
+        const youth = await fixtureClient.person.create({
             data: { email: `youth-${TAG}@example.com`, name: 'Youth', dateOfBirth: new Date('2015-01-01'), householdId },
         });
         youthId = youth.id;
@@ -102,7 +103,7 @@ describe('Facility trends API', () => {
         eventId = event.id;
 
         // Enroll the adult in `programId` (ACTIVE) — this, not their age, makes them a participant.
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId, personId: enrolledAdultId, status: 'ACTIVE' },
         });
 
@@ -167,7 +168,7 @@ describe('Facility trends API', () => {
 
     afterAll(async () => {
         await prisma.visit.deleteMany({ where: { id: { in: visitIds } } });
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.programVolunteer.deleteMany({ where: { personId: { in: [adminId, volunteerId, enrolledAdultId, youthId] } } });
         await prisma.event.deleteMany({ where: { id: { in: [eventId, untaggedEventId] } } });
         await prisma.program.deleteMany({ where: { id: { in: [programId, otherProgramId, untaggedProgramId] } } });

@@ -1,8 +1,7 @@
 /**
  * @jest-environment node
  */
-import prisma from "@/lib/prisma";
-import type { TxClient } from "@/lib/db-client";
+import { fixtureClient, type FixtureTx } from "@/lib/dev/fixtureClient";
 import {
     AdoptionRefused,
     FIRST_VERSIONS,
@@ -26,9 +25,9 @@ const FILES: AdoptedFile[] = FIRST_VERSIONS.map((f) => ({
 
 class RolledBack extends Error {}
 
-async function inRolledBackTransaction(fn: (tx: TxClient) => Promise<void>): Promise<void> {
+async function inRolledBackTransaction(fn: (tx: FixtureTx) => Promise<void>): Promise<void> {
     await expect(
-        prisma.$transaction(async (tx) => {
+        fixtureClient.$transaction(async (tx) => {
             await fn(tx);
             throw new RolledBack();
         }, { timeout: 60_000 }),
@@ -39,7 +38,6 @@ describe("adoptAgreementVersions (integration)", () => {
     it("adopts both versions, renumbers KVA rows and records every signature's source", async () => {
         await inRolledBackTransaction(async (tx) => {
             // Rows earlier suites left at later KVA versions would make the run refuse.
-            await tx.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, keyVolunteerAgreementVersion: 1 }, update: { keyVolunteerAgreementVersion: 1 } });
             await tx.orgMembershipProcess.updateMany({ where: { kind: "KEY_VOLUNTEER_AGREEMENT", agreementVersion: { gt: 2 } }, data: { agreementVersion: 1 } });
 
             const household = await tx.household.create({ data: { name: `${TAG} household` } });
@@ -98,8 +96,6 @@ describe("adoptAgreementVersions (integration)", () => {
                 ["MEMBERSHIP", 7, 7, "agreements/membership/7.pdf", "7".repeat(64), board.id],
                 ["KEY_VOLUNTEER", 2, 2, "agreements/key-volunteer/2.pdf", "2".repeat(64), board.id],
             ]);
-            const settings = await tx.boardSettings.findUniqueOrThrow({ where: { id: 1 } });
-            expect(settings.keyVolunteerAgreementVersion).toBe(2);
 
             const rows = await tx.orgMembershipProcess.findMany({
                 where: { id: { in: [grandfathered.id, boardRecorded.id, zoho.id, kvaOpen.id, personSigned.id, personOpen.id] } },

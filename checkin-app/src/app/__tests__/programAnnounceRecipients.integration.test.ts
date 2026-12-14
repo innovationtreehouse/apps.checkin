@@ -18,6 +18,7 @@ import { notifyNewProgramAnnounced } from '@/lib/notifications';
 import { membershipYearCycle, liveMembershipYear } from '@/lib/membership/renewal';
 import { sendEmail } from '@/lib/email';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const mockSendEmail = sendEmail as jest.Mock;
 const TAG = 'announce-recip-test';
@@ -56,7 +57,7 @@ describe('notifyNewProgramAnnounced recipient set (covered-member audience)', ()
         });
 
         // Covered: ACTIVE-membership household, default prefs -> included.
-        await prisma.person.create({
+        await fixtureClient.person.create({
             data: {
                 email: `covered-${TAG}@example.com`, name: 'Covered',
                 household: { create: { name: `Covered HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE', memberSince: new Date() } } } },
@@ -64,12 +65,12 @@ describe('notifyNewProgramAnnounced recipient set (covered-member audience)', ()
         });
 
         // Uncovered: no orgMembership at all -> fails ACTIVE_ORG_MEMBER_PERSON_WHERE.
-        await prisma.person.create({
+        await fixtureClient.person.create({
             data: { email: `uncovered-${TAG}@example.com`, name: 'Uncovered', household: { create: { name: `Uncovered HH ${TAG}` } } },
         });
 
         // Opted-out: covered household, but notifyNewPrograms:false.
-        await prisma.person.create({
+        await fixtureClient.person.create({
             data: {
                 email: `optedout-${TAG}@example.com`, name: 'OptedOut',
                 notificationSettings: { notifyNewPrograms: false },

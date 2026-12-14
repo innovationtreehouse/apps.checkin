@@ -280,6 +280,48 @@ describe("ProgramEnrollmentPage", () => {
         );
     });
 
+    it("keeps the setup panel open on its contact fields when the save flags the only emergency contact", async () => {
+        setSession({ id: 500, ageBand: 'unknown' });
+        const message = "Your emergency contact is now a household member, so your household has no valid emergency contact. Please add one.";
+        const intakeState = {
+            hasEmergencyContact: true,
+            household: { emergencyContactName: "Aunt May", emergencyContactPhone: "5125550000", emergencyContactEmail: null, line1: null },
+            primaryParent: { id: 500, name: "New Parent", email: null, dob: null, over25: true, allergies: null },
+            secondaryParent: null,
+            children: [] as unknown[],
+        };
+        global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = typeof input === "string" ? input : input.toString();
+            if (url.includes("/api/household/intake")) {
+                if (init?.method === "POST") {
+                    intakeState.children = [{ id: 501, name: "Aunt May", dob: "2015-01-01", allergies: null }];
+                    return res({
+                        state: intakeState, rejections: [],
+                        warning: { code: "EMERGENCY_CONTACT_CONFLICT", householdId: 3, conflictedContactIds: [31], hasValidContact: false, message },
+                    });
+                }
+                return res(intakeState);
+            }
+            if (url.includes("/api/household")) return res({ household: { householdMembers: [{ id: 500, name: "New Parent", dateOfBirth: null, isHouseholdLead: true }] } });
+            if (url.includes("/api/programs/10")) return res(baseProgram({ participants: [] }));
+            return res({}, 404);
+        });
+        renderPage();
+
+        await screen.findByText("Robotics Club");
+        fireEvent.click(screen.getByRole("button", { name: "Add your date of birth to continue" }));
+        await screen.findByText("Finish setting up your household");
+        fireEvent.click(screen.getByRole("button", { name: "+ Add household member" }));
+        fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Aunt May" } });
+        fireEvent.change(screen.getByLabelText("Date of birth"), { target: { value: "2015-01-01" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save & continue to enroll" }));
+
+        await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: `⚠️ ${message}` })));
+        expect(await screen.findAllByText("Add an emergency contact who isn't in your household.")).toHaveLength(2);
+        expect(screen.getByText("Finish setting up your household")).toBeInTheDocument();
+        expect(screen.queryByText("Which of your household wants to enroll?")).not.toBeInTheDocument();
+    });
+
     it("labels the entry button 'Continue enrollment' when a household member is payment-pending", async () => {
         setSession({ id: 101, ageBand: 'adult' });
         mockFetchJson({

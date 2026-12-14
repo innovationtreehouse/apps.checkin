@@ -9,7 +9,8 @@
  * audited update. The port drops rows whose role is unknown.
  */
 import { BOOKS_MAP_ROLES, QUICKBOOKS_LIST_STALE, UPDATE_NOW_HINT } from '@checkin/quickbooks';
-import { booksMap, listBooksMap, listQuickBooksAccounts, LOCAL_QUICKBOOKS_ACCOUNTS, misTypedRoleAccounts, setBooksMapAccount, setBooksMapClass } from '../booksMap';
+import { booksMap, listBooksMap, misTypedRoleAccounts, setBooksMapAccount, setBooksMapClass } from '../booksMap';
+import { listQuickBooksAccounts, LOCAL_QUICKBOOKS_ACCOUNTS } from '../quickBooksLists';
 import { updateBudgetOwner } from '../budgetOwners';
 import { getQuickBooks } from '@/lib/quickbooks/client';
 
@@ -186,6 +187,14 @@ describe('listQuickBooksAccounts', () => {
         process.env = { ...env, CHECKIN_ENV: 'local' };
         await expect(listQuickBooksAccounts()).resolves.toEqual(LOCAL_QUICKBOOKS_ACCOUNTS);
         expect(getQuickBooks).not.toHaveBeenCalled();
+    });
+
+    // packages/bulk-donation/prisma/seed.ts hard-codes this id for its account rule.
+    it('keeps 8031 as the Matching Funds Income account', () => {
+        expect(LOCAL_QUICKBOOKS_ACCOUNTS.find((a) => a.id === '8031')).toMatchObject({
+            name: expect.stringMatching(/Matching Funds$/),
+            accountType: 'Income',
+        });
     });
 });
 

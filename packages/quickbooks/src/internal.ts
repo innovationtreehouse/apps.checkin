@@ -4,3 +4,5 @@
 export const CREATE = Symbol.for("@checkin/quickbooks.create");
 // The in-kind journal-entry create, reachable only through findOrCreateInKindJournal.
 export const CREATE_JOURNAL = Symbol.for("@checkin/quickbooks.create-journal");
+// The sandbox-only Class and Account create, reachable only through ensureSandboxLists.
+export const CREATE_SANDBOX_LIST = Symbol.for("@checkin/quickbooks.create-sandbox-list");

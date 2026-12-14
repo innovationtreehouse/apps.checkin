@@ -379,6 +379,35 @@ defineRoute({
     orderedView: RESERVATION_STAFF_VIEW,
 });
 
+// Move: reserve person [personId] on run [id] and remove their reservation on the
+// run the body's fromProgramId names. The caller is reservation staff on both runs.
+// Bag: { ReservationBatch }, the place on run [id].
+defineRoute({
+    endpoint: 'POST /api/programs/[id]/reservations/[personId]/move',
+    authorize: { programReservationStaff: { andProgram: { body: 'fromProgramId' } } },
+    envelope: null,
+    returns: ['ReservationBatch'],
+    orderedView: RESERVATION_STAFF_VIEW,
+});
+
+// The runs the caller may reserve on, for the roster's "Move to…" picker: the
+// runs they lead or administer, or every run for the Board and sysadmins. Any
+// session is admitted; the handler narrows the rows with reservationStaffRuns
+// (access-resolvers), the predicate the reservation staff gates admit by.
+// Bag: { Program } rows of id, name, phase, reservationsEnabled and
+// confirmationDeadline, and { ProgramReservationSetup } rows of programId and
+// remindersSaved, all public; the picker lists a run only when reservationRefusal
+// admits it, which needs the reminder schedule saved.
+defineRoute({
+    endpoint: 'GET /api/programs/reservation-staffed',
+    authorize: 'authenticated',
+    envelope: 'programs',
+    returns: ['Program', 'ProgramReservationSetup'],
+    orderedView: [
+        ['authenticated', ['public']],
+    ],
+});
+
 // A program's administrators: the leader appoints and removes them, and the Board
 // and sysadmins may too. Bag: { ProgramAdministrator } with person (Person). The
 // leader sees names; the Board's view adds contact details.
@@ -493,24 +522,9 @@ defineRoute({
     ],
 });
 
-// Board runs the waiting-application settle sweep once: every household
-// application waiting on its background check is settled, as the bg-settle cron
-// does. Board-only, as refund here and review-override's withAuth gate: settling
-// moves membership state. The bag is { ApplicationSettleCounts }, three counts,
-// sent unwrapped.
-defineRoute({
-    endpoint: 'POST /api/membership-ops/applications/settle-waiting',
-    authorize: { anyRole: ['isBoardMember'] },
-    envelope: null,
-    returns: ['ApplicationSettleCounts'],
-    orderedView: [
-        ['isBoardMember', ['everyones:internal', 'public']],
-    ],
-});
-
 // Board's temporary list of paid joining applications and renewals with no
 // appliesToYear, and the years the Board may set on one. Board only, as refund
-// and settle-waiting here: the year a payment bought is a membership decision.
+// here: the year a payment bought is a membership decision.
 // The bag is { OrgMembershipProcess } with orgMembership (OrgMembership →
 // household Household), plus { MembershipYearVariant } for the years offered.
 // The grant stops at internal: paidAt and shopifyOrderId are internal, the
@@ -1265,16 +1279,6 @@ defineRoute({
 defineRoute({
     endpoint: 'GET /api/cron/qbo-posting',
     authorize: { cronSecret: 'qbo-posting' },
-    envelope: null,
-    orderedView: [],
-});
-
-// Daily household background-check catch-up (opens a check review where one is
-// due, settles applications waiting on their check). It writes membership state,
-// so it answers only to its own secret. Admission gate only: counts, no rows.
-defineRoute({
-    endpoint: 'GET /api/cron/bg-settle',
-    authorize: { cronSecret: 'bg-settle' },
     envelope: null,
     orderedView: [],
 });

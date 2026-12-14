@@ -222,6 +222,25 @@ describe("HouseholdPage", () => {
     expect(fetchMock).not.toHaveBeenCalledWith("/api/household/emergency-contacts");
   });
 
+  it.each([
+    ["no phone", undefined, true],
+    ["a phone", "5125551234", false],
+  ])("shows the lead viewer the phone badge on a lead card only when it has no phone (%s)", async (_label, phone, badge) => {
+    setSession({ id: 10, email: "sam@example.com" });
+    mockRoutes({
+      "/api/household": {
+        household: {
+          ...householdData,
+          householdMembers: [{ ...householdData.householdMembers[0], phone }, householdData.householdMembers[1]],
+        },
+      },
+    });
+    renderWithProviders(<HouseholdPage />);
+
+    const card = (await screen.findByText("Sam Smith")).closest(".mantine-Card-root") as HTMLElement;
+    expect(within(card).queryByText("Add a phone number") !== null).toBe(badge);
+  });
+
   it("shows a member who is not a lead the address, and no other member's email, phone, allergies or age", async () => {
     setSession({ id: 11, email: "" });
     mockRoutes({

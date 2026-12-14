@@ -4,7 +4,8 @@ import prisma from "@/lib/prisma";
 import { changeProgramStockWith, type StockWriteOptions } from "@/lib/shopify/stock";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { isSaleEnded } from "@/lib/programs/saleState";
-import { ENROLLMENT_WRITES, STATES as ENROLLMENT_STATES } from "@/lib/programs/enrollmentState";
+import { STATES as ENROLLMENT_STATES } from "@/lib/programs/enrollmentState";
+import { removeEnrollment, withdrawEnrollment, type EnrollmentAudit } from "@/lib/programs/enrollmentCommands";
 import { ServiceError } from "@checkin/component-kit";
 import { orgToday } from "@/lib/appSettings";
 
@@ -26,6 +27,18 @@ export class ProgramCapacityError extends Error {
     }
 }
 
+/** Refusal texts for a new claim while the program is off sale; a Board override may seat past either. */
+export const ENROLLMENT_CLOSED = "Program enrollment is currently closed.";
+export const SALE_ENDED = "Sales for this program have ended.";
+
+/** Thrown by {@link lockProgramForClaim} when the locked row shows enrollment closed or the sale ended. */
+export class ProgramOffSaleError extends Error {
+    constructor(message: typeof ENROLLMENT_CLOSED | typeof SALE_ENDED) {
+        super(message);
+        this.name = "ProgramOffSaleError";
+    }
+}
+
 /** Refusal text for a new claim on a program that has ended. */
 export const PROGRAM_ENDED_NO_CLAIMS = "This program has ended, so it takes no new enrollments.";
 
@@ -37,17 +50,29 @@ export const PROGRAM_ENDED_NO_CLAIMS = "This program has ended, so it takes no n
  * before the lock is honoured and one waiting on it counts this claim. A count
  * outside the lock is a TOCTOU race under Read Committed; the `FOR UPDATE`
  * serializes claims and cap edits for the program until commit.
+ *
+ * With `onSaleOn`, the claim must also find enrollment open and the sale not
+ * ended on that day ({@link ProgramOffSaleError}). Callers that seat on a run
+ * still closed to the public, such as leader reservations, leave it out.
  */
 export async function lockProgramForClaim(
     tx: TxClient,
     programId: number,
     seats: number,
     enforceCapacity: boolean,
+    onSaleOn?: Date,
 ): Promise<void> {
     await tx.$queryRaw`SELECT id FROM "Program" WHERE id = ${programId} FOR UPDATE`;
-    const program = await tx.program.findUnique({ where: { id: programId }, select: { phase: true, maxParticipants: true } });
+    const program = await tx.program.findUnique({
+        where: { id: programId },
+        select: { phase: true, maxParticipants: true, enrollmentStatus: true, startAt: true, offSaleAt: true, saleEndedAt: true },
+    });
     if (!program) throw new ServiceError(404, "Program not found");
     if (program.phase === "FINISHED") throw new ServiceError(409, PROGRAM_ENDED_NO_CLAIMS);
+    if (onSaleOn) {
+        if (program.enrollmentStatus === "CLOSED") throw new ProgramOffSaleError(ENROLLMENT_CLOSED);
+        if (isSaleEnded(program, onSaleOn)) throw new ProgramOffSaleError(SALE_ENDED);
+    }
     if (!enforceCapacity || program.maxParticipants === null) return;
 
     const count = await tx.programParticipant.count({ where: { programId, ...ENROLLED_PARTICIPANT } });
@@ -58,9 +83,13 @@ export async function lockProgramForClaim(
 
 type Only = ProgramParticipantStatus | Prisma.ProgramParticipantWhereInput;
 
-/** How an exit runs: `audit` writes the exit's audit row inside its transaction, so neither commits without the other. */
+/**
+ * How an exit runs: `audit` is the exit's audit row, written inside its transaction so
+ * neither commits without the other, and `alsoInTx` commits with them.
+ */
 export interface ExitOptions extends StockWriteOptions {
-    audit?: (tx: TxClient, enrollment: ProgramParticipant) => Promise<unknown>;
+    audit?: EnrollmentAudit;
+    alsoInTx?: (tx: TxClient) => Promise<void>;
 }
 
 function onlyWhere(only?: Only): Prisma.ProgramParticipantWhereInput {
@@ -72,19 +101,6 @@ async function seatReturnDelta(tx: TxClient, programId: number, released: boolea
     if (!released) return 0;
     const sale = await tx.program.findUnique({ where: { id: programId }, select: { startAt: true, offSaleAt: true, saleEndedAt: true } });
     return sale && isSaleEnded(sale, today) ? 0 : 1;
-}
-
-/**
- * Delete the RSVPs a departing participant holds for this program's events that
- * have not started. Started and past events keep theirs for attendance, and
- * someone who also volunteers on or leads the program keeps theirs.
- */
-export async function clearFutureRsvps(tx: TxClient, programId: number, personId: number): Promise<void> {
-    const staffs = await tx.program.count({
-        where: { id: programId, OR: [{ leadMentorId: personId }, { volunteers: { some: { personId } } }] },
-    });
-    if (staffs > 0) return;
-    await tx.rSVP.deleteMany({ where: { personId, event: { programId, startAt: { gt: new Date() } } } });
 }
 
 /**
@@ -108,15 +124,15 @@ export async function deleteAndReleaseHold(
     personId: number,
     program: { shopifyVariantId?: string | null },
     only?: Only,
-    { audit, ...stockOptions }: ExitOptions = {},
+    { audit, alsoInTx, ...stockOptions }: ExitOptions = {},
 ): Promise<{ enrollment: ProgramParticipant; released: boolean; shopifyOk: boolean }> {
     const today = await orgToday();
     const { result, landed } = await changeProgramStockWith({ id: programId, shopifyVariantId: program.shopifyVariantId }, "hold-release", async (tx) => {
-        const enrollment = await tx.programParticipant.delete({
-            where: { programId_personId: { programId, personId }, ...onlyWhere(only) },
-        });
-        await clearFutureRsvps(tx, programId, personId);
-        await audit?.(tx, enrollment);
+        const key = { programId, personId };
+        const current = await tx.programParticipant.findUnique({ where: { programId_personId: key }, select: { status: true } });
+        const removal = current?.status === "RESERVED" ? "dropReservation" : "remove";
+        const enrollment = await removeEnrollment(tx, key, removal, onlyWhere(only), audit);
+        await alsoInTx?.(tx);
         const unsoldPlace = enrollment.status === "ACTIVE" && enrollment.seatTakenWithoutSaleAt !== null;
         const released = !!enrollment.inventoryHeldAt || unsoldPlace;
         return { result: { enrollment, released }, delta: await seatReturnDelta(tx, programId, released, today) };
@@ -129,33 +145,23 @@ export async function deleteAndReleaseHold(
  * status WITHDRAWN with endedAt set. A seat taken out of Shopify without a sale
  * goes back on sale (+1) exactly as {@link deleteAndReleaseHold} returns it.
  *
- * The status flip is the atomicity boundary: exactly one concurrent caller
- * moves the row to WITHDRAWN, and the rest get null. Once WITHDRAWN, no
- * PENDING-gated hold guard can match the row, so the hold is frozen before the
- * second CAS clears it. Null also means no row matched `only` or none exists;
- * the caller tells those apart.
+ * One locked statement moves the row to WITHDRAWN and clears its hold: exactly
+ * one concurrent caller wins, and the rest get null. Null also means no row
+ * matched `only` or none exists; the caller tells those apart.
  */
 export async function withdrawParticipant(
     programId: number,
     personId: number,
     program: { shopifyVariantId?: string | null },
     only?: Only,
-    { audit, ...stockOptions }: ExitOptions = {},
+    { audit, alsoInTx, ...stockOptions }: ExitOptions = {},
 ): Promise<{ enrollment: ProgramParticipant; released: boolean; shopifyOk: boolean } | null> {
     const today = await orgToday();
     const { result, landed } = await changeProgramStockWith({ id: programId, shopifyVariantId: program.shopifyVariantId }, "hold-release", async (tx) => {
-        const { count: won } = await tx.programParticipant.updateMany({
-            where: { programId, personId, AND: [ENROLLMENT_WRITES.withdraw.where, onlyWhere(only)] },
-            data: { ...ENROLLMENT_WRITES.withdraw.data(), endedAt: new Date() },
-        });
-        if (won === 0) return { result: null, delta: 0 };
-        await clearFutureRsvps(tx, programId, personId);
-        const { count: heldReleased } = await tx.programParticipant.updateMany({
-            where: { programId, personId, ...ENROLLMENT_WRITES.releaseWithdrawnHold.where },
-            data: ENROLLMENT_WRITES.releaseWithdrawnHold.data(),
-        });
-        const enrollment = await tx.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId } } });
-        await audit?.(tx, enrollment);
+        const withdrawn = await withdrawEnrollment(tx, { programId, personId }, onlyWhere(only), new Date(), audit);
+        if (!withdrawn) return { result: null, delta: 0 };
+        const { row: enrollment, heldReleased } = withdrawn;
+        await alsoInTx?.(tx);
         const released = heldReleased === 1 || enrollment.seatTakenWithoutSaleAt !== null;
         return { result: { enrollment, released }, delta: await seatReturnDelta(tx, programId, released, today) };
     }, stockOptions);

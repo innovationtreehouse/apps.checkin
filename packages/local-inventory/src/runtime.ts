@@ -63,7 +63,7 @@ function buildServices() {
     inventoryService,
     locationService: createLocationService({ locationRepo: createLocationRepository(db), db }),
     provisionalItemService,
-    receiptService: createReceiptService({ provisionalItemService, inventoryRepo, receiveQueueRepo, db }),
+    receiptService: createReceiptService({ provisionalItemService, inventoryRepo, db }),
     receiveQueueService: createReceiveQueueService({ receiveQueueRepo, db }),
   };
 }

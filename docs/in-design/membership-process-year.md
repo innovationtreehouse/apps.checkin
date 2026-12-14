@@ -123,7 +123,6 @@ Every `orgMembershipProcess.create` site, and the one raw SQL insert:
 | `renewal.ts` `createRenewalProcess`, from `grant.ts` `openRenewal` (the grant action opens a renewal) | RENEWAL | The live year, which `openRenewal` already computes to refuse a household that has paid for it. Out of season that is the year in progress, for a lapsed household |
 | `personBgTriggers.ts` `openPersonBg` | PERSON_BG | None |
 | `checkStarted.ts` | PERSON_BG | None |
-| `settleHouseholdBg.ts` `openRequestedReview` | PERSON_BG | None |
 | `personAgreementTriggers.ts` `openPersonAgreement` | PERSON_AGREEMENT | Yes, from its trigger: see [§2a](#q6) |
 | `keyVolunteerProcess.ts` `createKva` | KEY_VOLUNTEER_AGREEMENT | None |
 | migration `20261115130000_key_volunteer_grandfather` | KEY_VOLUNTEER_AGREEMENT | None; already applied |

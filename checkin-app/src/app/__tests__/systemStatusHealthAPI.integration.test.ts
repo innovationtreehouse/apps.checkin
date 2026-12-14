@@ -16,6 +16,7 @@ import { GET } from '@/app/api/system-status/health/route';
 import prisma from '@/lib/prisma';
 import { resolveDisplayTimezone } from '@/lib/appSettings';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -30,7 +31,7 @@ describe('System status health API', () => {
     let staleMetricId: number;
 
     beforeAll(async () => {
-        const keyholder = await prisma.person.create({
+        const keyholder = await fixtureClient.person.create({
             data: { email: `keyholder-${TAG}@example.com`, name: 'Keyholder', isKeyholder: true, household: { create: { name: "Test HH" } } },
         });
         keyholderId = keyholder.id;
