@@ -95,7 +95,7 @@ const requestOf = (id: number) => prisma.signingRequest.findUniqueOrThrow({ wher
 describe('the agreement copy', () => {
     it('copies every agreement row under its own id, column for column', async () => {
         const h = await household();
-        const shapes: Prisma.OrgMembershipProcessUncheckedCreateInput[] = [
+        const shapes: Prisma.OrgMembershipProcessCreateManyInput[] = [
             // A Key Volunteer agreement opened at a version, not yet sent; today's code also names the household.
             { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: h.adultId, orgMembershipId: h.membershipId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 2 },
             // Sent and claimed through the signing service.
@@ -213,7 +213,7 @@ describe('the agreement copy', () => {
 });
 
 describe('the application requests', () => {
-    const application = (membershipId: number, data: Partial<Prisma.OrgMembershipProcessUncheckedCreateInput>) =>
+    const application = (membershipId: number, data: Partial<Prisma.OrgMembershipProcessCreateManyInput>) =>
         prisma.orgMembershipProcess.create({ data: { orgMembershipId: membershipId, kind: 'INITIAL', status: 'INTAKE', membershipYear: 2026, ...data } });
 
     it('opens a request of its own for every open household application, with an id no process row has', async () => {
