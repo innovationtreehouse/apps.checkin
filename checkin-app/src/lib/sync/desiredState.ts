@@ -2,6 +2,7 @@ import type { ListTargetKind } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
 import { canonicalizeEmail } from "@/lib/emailNormalize";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
+import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import { coveredThrough, membershipYearCycle } from "@/lib/membership/renewal";
 import { orgToday } from "@/lib/appSettings";
@@ -101,7 +102,7 @@ export async function computeDesiredState(db: DbClient, now: Date): Promise<Desi
             participantsGoogleGroupEmail: true, parentsGoogleGroupEmail: true, mentorsGoogleGroupEmail: true, externalGoogleGroupEmail: true,
             volunteers: { where: { isCore: true }, select: { personId: true } },
             administrators: { select: { personId: true } },
-            participants: { where: { status: { not: "WITHDRAWN" } }, select: { personId: true, status: true } },
+            participants: { where: ENROLLED_PARTICIPANT, select: { personId: true, status: true } },
             previousRun: { select: { participants: { select: { personId: true } } } },
             nextRun: { select: { startAt: true, participants: { select: { personId: true } } } },
             externalContacts: { where: { removedAt: null }, select: { email: true } },

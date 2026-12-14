@@ -104,7 +104,7 @@ describe("computeDesiredState", () => {
         });
         const summer = await mk("summer", {
             ...SUMMER, ongoing: true, leadMentorId: id.leader,
-            participantsGoogleGroupEmail: addr("summer"), mentorsGoogleGroupEmail: addr("summerMen"),
+            participantsGoogleGroupEmail: addr("summer"), mentorsGoogleGroupEmail: addr("summermen"),
             participants: { create: [{ personId: id.sumTeen, status: "ACTIVE" }] },
         });
         fallId = (await mk("fall", {
@@ -175,7 +175,7 @@ describe("computeDesiredState", () => {
     it("a list with no address is no target", async () => {
         const all = await computeDesiredState(prisma, NOW);
         expect(all.filter((t) => t.targetRef.includes(TAG)).map((t) => t.targetRef).sort()).toEqual(
-            ["done", "ext", "members", "men", "news", "par", "part", "shared", "summer", "summerMen"].map(addr).sort(),
+            ["done", "ext", "members", "men", "news", "par", "part", "shared", "summer", "summermen"].map(addr).sort(),
         );
         await prisma.boardSettings.update({ where: { id: 1 }, data: { newsletterGoogleGroupEmail: null } });
         expect(find(await computeDesiredState(prisma, NOW), "NEWSLETTER", addr("news"))).toBeUndefined();
@@ -191,10 +191,10 @@ describe("computeDesiredState", () => {
 
     it("an ended ongoing run keeps its people and staff until its next run starts with carry-over done", async () => {
         expect(has(await group(addr("summer")), "sumTeen")).toBe(true);
-        expect(has(await group(addr("summerMen")), "leader")).toBe(true);
+        expect(has(await group(addr("summermen")), "leader")).toBe(true);
         await prisma.program.update({ where: { id: fallId }, data: { startAt: ENDED } });
         expect(has(await group(addr("summer")), "sumTeen")).toBe(false);
-        expect(has(await group(addr("summerMen")), "leader")).toBe(false);
+        expect(has(await group(addr("summermen")), "leader")).toBe(false);
         await fixtureClient.programParticipant.deleteMany({ where: { programId: fallId } });
         expect(has(await group(addr("summer")), "sumTeen")).toBe(true);
     });
