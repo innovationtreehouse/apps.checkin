@@ -8,7 +8,7 @@ import { isComponentHttpError, parseId } from "@checkin/component-kit";
 import { isKnownAdult } from "@/lib/programAge";
 import { changeProgramStockWith, StockNotRecordedError } from "@/lib/shopify/stock";
 import { requestPaymentPlanWithHold, requestPaymentPlanWithoutHold, retryPaymentPlanWithoutHold } from "@/lib/programs/enrollmentCommands";
-import { ScholarshipRequestKind } from "@/generated/prisma/client";
+import { ScholarshipRequestKind, type FeeHelpRequest } from "@/generated/prisma/client";
 import { scholarshipRequestKindLabel } from "@/lib/scholarshipRequestKind";
 import { resolveScholarshipRecipients, enqueueReviewTeam, enqueueScholarshipAck, type ScholarshipRecipient } from "@/lib/scholarshipEmails";
 import { deliverOutbox } from "@/lib/emailOutbox";
@@ -108,7 +108,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // A denied request is not sent again: the family keeps the place and may still pay,
         // and follows up with finance. The requestFlag CAS also refuses a denied row, so a
         // denial that lands after this read is kept.
-        if (participant.paymentPlanDeniedAt) {
+        if (wasDenied(participant)) {
             return apiError(await deniedRequestMessage(), 409);
         }
 
@@ -192,9 +192,9 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         if (outcome.flipped === 0 && outcome.held === 0 && warning === undefined) {
             const current = await prisma.programParticipant.findUnique({
                 where: { programId_personId: { programId, personId } },
-                select: { paymentPlanDeniedAt: true },
+                select: { paymentPlanDeniedAt: true, feeHelpRequest: true },
             });
-            if (current?.paymentPlanDeniedAt) return apiError(await deniedRequestMessage(), 409);
+            if (current && wasDenied(current)) return apiError(await deniedRequestMessage(), 409);
         }
 
         // Written only by the flip that records the request: a fresh hold or a hold-failed request,
@@ -215,6 +215,11 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         return apiError("Failed to request payment plan", 500);
     }
 });
+
+/** A denial without a hold stamps no paymentPlanDeniedAt; only feeHelpRequest records it. */
+function wasDenied(row: { paymentPlanDeniedAt: Date | null; feeHelpRequest: FeeHelpRequest }): boolean {
+    return row.paymentPlanDeniedAt !== null || row.feeHelpRequest === 'DENIED';
+}
 
 /** The refusal for a denied request: where the family follows up, never an invented address. */
 async function deniedRequestMessage(): Promise<string> {
