@@ -13,7 +13,7 @@ export const MEMBERSHIP_OPS_ROLES: readonly RoleFlag[] = [...SYSADMIN_OR_BOARD, 
 export const MEMBERSHIP_OPS_ADMIN_ROLES = SYSADMIN_OR_BOARD;
 export const isMembershipOpsAdmin: NavGate = anyRole(MEMBERSHIP_OPS_ADMIN_ROLES);
 /** The Participants directory: the admin tools' audience plus operations. */
-export const MEMBERSHIP_PARTICIPANTS_ROLES: readonly RoleFlag[] = [...SYSADMIN_OR_BOARD, "isOperations"];
+export const MEMBERSHIP_PEOPLE_ROLES: readonly RoleFlag[] = [...SYSADMIN_OR_BOARD, "isOperations"];
 /** The Board alone: membership decisions a sysadmin off the Board does not make. */
 export const MEMBERSHIP_BOARD_ROLES: readonly RoleFlag[] = ["isBoardMember"];
 /** Background-check reviewers and board members (implicit reviewers). */
@@ -24,8 +24,8 @@ export const MEMBERSHIP_OPS: NavSection = {
   label: "Membership Ops",
   href: "/membership-ops",
   links: [
-    { name: "Participants", href: "/membership-ops/participants", icon: "👥", visible: anyRole(MEMBERSHIP_PARTICIPANTS_ROLES) },
-    { name: "Merge Participants", href: "/membership-ops/participants/merge", icon: "🔗", visible: isMembershipOpsAdmin },
+    { name: "People", href: "/membership-ops/people", icon: "👥", visible: anyRole(MEMBERSHIP_PEOPLE_ROLES) },
+    { name: "Merge people", href: "/membership-ops/people/merge", icon: "🔗", visible: isMembershipOpsAdmin },
     { name: "Households", href: "/membership-ops/households", icon: "🏠", visible: isMembershipOpsAdmin },
     { name: "Volunteer Families", href: "/membership-ops/volunteer-memberships", icon: "🙋", visible: isMembershipOpsAdmin },
     { name: "Applications", href: "/membership-ops/applications", icon: "📋", visible: isMembershipOpsAdmin },

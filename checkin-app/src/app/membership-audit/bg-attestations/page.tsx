@@ -7,6 +7,7 @@ import { useLoad } from "@/lib/api";
 import { formatDateOnly } from "@/lib/time";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { DataTable, type DataTableColumn } from "@/components/admin/DataTable";
+import { householdLabel } from "@/lib/household/label";
 
 type Attestation = {
   id: number;
@@ -38,12 +39,12 @@ function subjectLabel(a: Attestation): string | null {
   return subject.name || `Person #${subject.id}`;
 }
 
-function householdLabel(a: Attestation): string | null {
+function attestationHouseholdLabel(a: Attestation): string | null {
   const household = a.process.kind === "PERSON_BG"
     ? a.process.subjectPerson?.household ?? null
     : a.process.orgMembership?.household ?? null;
   if (!household) return null;
-  return household.name || `Household #${household.id}`;
+  return householdLabel(household);
 }
 
 type Status = "CLEARED" | "BLOCKED" | "PENDING";
@@ -71,7 +72,7 @@ const COLUMNS: DataTableColumn<Attestation>[] = [
   },
   { header: "Reviewer", render: reviewerLabel, sortBy: reviewerLabel },
   { header: "Subject", render: (a) => subjectLabel(a) || dimDash, sortBy: subjectLabel },
-  { header: "Household", render: (a) => householdLabel(a) || dimDash, sortBy: householdLabel },
+  { header: "Household", render: (a) => attestationHouseholdLabel(a) || dimDash, sortBy: attestationHouseholdLabel },
   { header: "Type", render: kindLabel, sortBy: kindLabel },
   {
     header: "Result",
@@ -108,7 +109,7 @@ export default function BgAttestationsPage() {
       if (results.length > 0 && !results.includes(a.result)) return false;
       if (statuses.length > 0 && !statuses.includes(statusOf(a))) return false;
       if (!q) return true;
-      return [reviewerLabel(a), subjectLabel(a), householdLabel(a)]
+      return [reviewerLabel(a), subjectLabel(a), attestationHouseholdLabel(a)]
         .some((v) => v?.toLowerCase().includes(q));
     });
   }, [attestations, search, kinds, results, statuses]);

@@ -7,6 +7,7 @@
 import type { RoleFlag } from "@/lib/roles";
 import { EXPENSE_TABS } from "@checkin/expense/nav";
 import type { NavSection } from "@/lib/nav/types";
+import { outreachUnfinishedBadge } from "@/components/navBadges";
 import { FINANCE_OR_BOARD, SYSADMIN_OR_BOARD, anyRole, firstVisibleHref } from "@/lib/nav/gates";
 
 export const SETTINGS_ADMIN_ROLES = SYSADMIN_OR_BOARD;
@@ -31,7 +32,7 @@ export const SETTINGS: NavSection = {
     { name: "Localization", href: "/settings/localization", visible: anyRole(LOCALIZATION_ROLES) },
     { name: "Email Settings", href: "/settings/email", visible: admin },
     { name: "Email Templates", href: "/settings/templates", visible: admin },
-    { name: "Outreach", href: "/settings/outreach", visible: anyRole(SETTINGS_ROLES) },
+    { name: "Outreach", href: "/settings/outreach", visible: anyRole(SETTINGS_ROLES), badge: outreachUnfinishedBadge },
     { name: "Shopify Webhook", href: "/settings/shopify-webhook", visible: admin },
     { ...EXPENSE_TABS.settings, library: "expense", visible: anyRole(FINANCE_SETTINGS_ROLES) },
     { name: "Receipt reading", href: RECEIPT_READING_HREF, library: "receipt", visible: anyRole(RECEIPT_READING_ROLES) },

@@ -29,6 +29,7 @@ jest.mock('next-auth/next', () => ({
 
 jest.mock('@/lib/notifications', () => ({
     sendNotification: jest.fn(),
+    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
 }));
 
 jest.mock('@/lib/shopify/stock', () => ({
@@ -66,7 +67,12 @@ jest.mock('@/lib/prisma', () => {
     program: {
       create: jest.fn(),
       findUnique: jest.fn(),
+      // The program edit's admission reads the caller's led and core-volunteer programs.
+      findMany: jest.fn().mockResolvedValue([]),
       update: jest.fn(),
+    },
+    programVolunteer: {
+      findMany: jest.fn().mockResolvedValue([]),
     },
     event: {
       create: jest.fn(),
@@ -86,6 +92,7 @@ jest.mock('@/lib/prisma', () => {
     programParticipant: {
       create: jest.fn(),
       findUnique: jest.fn(),
+      findFirst: jest.fn(),
       update: jest.fn(),
       updateMany: jest.fn(),
       deleteMany: jest.fn(),
@@ -93,6 +100,9 @@ jest.mock('@/lib/prisma', () => {
     },
     auditLog: {
       create: jest.fn(),
+    },
+    programOrderSeat: {
+      createMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     boardSettings: {
       findUnique: jest.fn().mockResolvedValue({ orgMembershipYearBoundary: new Date('2000-09-01T00:00:00Z') }),
@@ -106,6 +116,8 @@ jest.mock('@/lib/prisma', () => {
     // The household PATCH route also mints the new member's id through
     // mintPersonId(tx), which is one $queryRaw — hence the resolved row.
     $queryRaw: jest.fn().mockResolvedValue([{ value: 100000 }]),
+    // The engine locks the moving row with one raw SELECT ... FOR UPDATE.
+    $queryRawUnsafe: jest.fn().mockResolvedValue([]),
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (mock as any).$transaction = jest.fn((cb: (tx: typeof mock) => unknown) => cb(mock));
@@ -226,7 +238,7 @@ describe('Full Program Signup Integration Flow', () => {
 
         const enrollReq = new Request(`http://localhost/api/programs/${programId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: childParticipantId }),
+            body: JSON.stringify({ personId: childParticipantId }),
         });
         const enrollRes = await EnrollParticipant(enrollReq as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(programId) }) });
         expect(enrollRes.status).toBe(200);
@@ -243,6 +255,9 @@ describe('Full Program Signup Integration Flow', () => {
 
         // 8. Shopify Webhook call
         (prisma.programParticipant.findUnique as jest.Mock).mockResolvedValue({ programId, personId: childParticipantId, status: 'PENDING' });
+        (prisma.programParticipant.findFirst as jest.Mock).mockResolvedValue({
+            programId, personId: childParticipantId, status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: false, paymentPlanDeniedAt: null,
+        });
         // The app's checkout sells the claimant variant; a paid line on it counts as a seat.
         (prisma.program.findUnique as jest.Mock).mockResolvedValue({ id: programId, shopifyVariantId: 'mock-variant-id', claimantShopifyVariantId: 'mock-claimant-variant-id' });
         (prisma.programParticipant.count as jest.Mock).mockResolvedValue(1);
@@ -292,7 +307,7 @@ describe('Full Program Signup Integration Flow', () => {
 
         const enrollReq = new Request(`http://localhost/api/programs/${programId}/participants`, {
             method: 'POST',
-            body: JSON.stringify({ participantId: childParticipantId }),
+            body: JSON.stringify({ personId: childParticipantId }),
         });
         const enrollRes = await EnrollParticipant(enrollReq as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(programId) }) });
         expect(enrollRes.status).toBe(403);

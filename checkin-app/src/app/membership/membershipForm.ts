@@ -3,20 +3,21 @@ import { pickAddress, type StructuredAddress } from "@/lib/address";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { isValidPhone, PHONE_ERROR } from "@/lib/phone";
 
+/** A member as the intake read returns them; the lead-only fields are absent from a non-lead's view. */
 export interface PersonPrefill {
   id: number;
   name: string | null;
-  email: string | null;
-  dob: string | null;
-  over25: boolean;
-  allergies: string | null;
+  email?: string | null;
+  dob?: string | null;
+  over25?: boolean;
+  allergies?: string | null;
 }
 
 export interface HouseholdPrefill extends Partial<StructuredAddress> {
   name: string | null;
-  emergencyContactName: string | null;
-  emergencyContactPhone: string | null;
-  emergencyContactEmail: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
+  emergencyContactEmail?: string | null;
 }
 
 export interface IntakePrefill {
@@ -120,6 +121,13 @@ export function validateIntake(v: FormValues): Record<string, string> {
 // Map the server's field keys (from an `incomplete` submit) onto form inputs —
 // covers cases the client can't detect locally (e.g. an emergency contact that
 // is itself a household member).
+/** What an intake save answers beside its state. */
+export interface IntakeSaveAnswer {
+  rejections?: { message: string }[];
+  /** An emergency contact the save flagged because it matches a household member. */
+  warning?: { message: string; hasValidContact: boolean } | null;
+}
+
 export function mapServerFields(fields?: string[]): Record<string, string> {
   const errs: Record<string, string> = {};
   for (const f of fields ?? []) {

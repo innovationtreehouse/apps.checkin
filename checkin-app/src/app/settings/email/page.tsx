@@ -277,7 +277,7 @@ export default function EmailSettingsPage() {
             />
             <TextInput
               label={labelWithPill("Finance contact address", initial?.financeContact)}
-              description={`The address members see for finance questions. ${MUST_BE_SET}`}
+              description={`The address Treehouse Members see for finance questions. ${MUST_BE_SET}`}
               placeholder="finance@example.com"
               w={440}
               value={financeContact}

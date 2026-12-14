@@ -131,10 +131,10 @@ jobs:
 
           aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN"
 
-          EXIT_CODE=$(aws ecs describe-tasks \
+          read -r EXIT_CODE STOP_REASON < <(aws ecs describe-tasks \
             --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
-            --query 'tasks[0].containers[0].exitCode' --output text)
-          echo "Reconcile exit code: $EXIT_CODE"
+            --query 'tasks[0].[containers[0].exitCode, stoppedReason]' --output text)
+          echo "Reconcile exit code: $EXIT_CODE (stopped: $STOP_REASON)"
 
           # Surface the container's own output either way, same as deploy-dev.
           TASK_ID="${TASK_ARN##*/}"

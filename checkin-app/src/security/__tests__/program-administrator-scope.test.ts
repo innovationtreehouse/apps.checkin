@@ -110,6 +110,45 @@ describe("'program-reservation-staff'", () => {
     });
 });
 
+describe('move between runs (reservation staff on both)', () => {
+    const MOVE = 'POST /api/programs/[id]/reservations/[personId]/move';
+    const both: Authorize = { programReservationStaff: { andProgram: { body: 'fromProgramId' } } };
+    const params = { id: String(PROGRAM), personId: String(CHILD) };
+    const from = { fromProgramId: OTHER_PROGRAM };
+    const gate = (auth: AuthResult, body: unknown, callerContext = ctx(), p: Record<string, string> = params) =>
+        resolveAccess(both, { auth, params: p, callerContext, body }).then(r => r.allowed);
+
+    it('registers the move behind the two-run gate', () => {
+        expect(getRoute(MOVE)?.authorize).toEqual(both);
+        expect(getRoute(MOVE)?.ctxNeeds).toMatchObject({ programs: true, administeredPrograms: true });
+    });
+
+    it('admits staff of both runs, the Board and sysadmins', async () => {
+        expect(await gate(session(), from, ctx({ programsLed: new Set([PROGRAM, OTHER_PROGRAM]) }))).toBe(true);
+        expect(await gate(session(), from, ctx({ programsLed: new Set([PROGRAM]), programsAdministered: new Set([OTHER_PROGRAM]) }))).toBe(true);
+        expect(await gate(session(), { fromProgramId: String(OTHER_PROGRAM) }, ctx({ programsAdministered: new Set([PROGRAM, OTHER_PROGRAM]) }))).toBe(true);
+        expect(await gate(session({ isBoardMember: true }), from)).toBe(true);
+        expect(await gate(session({ isSysadmin: true }), from)).toBe(true);
+    });
+
+    it('refuses staff of only the target or only the source run', async () => {
+        expect(await gate(session(), from, ctx({ programsLed: new Set([PROGRAM]) }))).toBe(false);
+        expect(await gate(session(), from, administrator)).toBe(false);
+        expect(await gate(session(), from, ctx({ programsLed: new Set([OTHER_PROGRAM]) }))).toBe(false);
+    });
+
+    it('refuses a missing or unreadable source, a missing target, Finance and core volunteers', async () => {
+        const staffOfBoth = ctx({ programsLed: new Set([PROGRAM, OTHER_PROGRAM]) });
+        expect(await gate(session(), {}, staffOfBoth)).toBe(false);
+        expect(await gate(session(), undefined, staffOfBoth)).toBe(false);
+        expect(await gate(session(), { fromProgramId: '4e0' }, staffOfBoth)).toBe(false);
+        expect(await gate(session({ isBoardMember: true }), {})).toBe(false);
+        expect(await gate(session(), from, staffOfBoth, { personId: String(CHILD) })).toBe(false);
+        expect(await gate(session({ isFinance: true }), from)).toBe(false);
+        expect(await gate(session(), from, ctx({ programsCoreVolIn: new Set([PROGRAM, OTHER_PROGRAM]) }))).toBe(false);
+    });
+});
+
 describe("'program-roster-staff' (the people picker)", () => {
     it('admits the program administrators', async () => {
         expect(await admits('program-roster-staff', session(), { id: String(PROGRAM) }, administrator)).toBe(true);

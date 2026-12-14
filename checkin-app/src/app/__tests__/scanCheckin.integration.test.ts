@@ -13,6 +13,7 @@
 import { POST } from '@/app/api/scan/route';
 import prisma from '@/lib/prisma';
 import { authenticateRequest } from '@/lib/auth';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/auth', () => ({
     authenticateRequest: jest.fn(),
@@ -47,7 +48,7 @@ describe('POST /api/scan — real check-in/out logic', () => {
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
 
-        const isKeyholder = await prisma.person.create({
+        const isKeyholder = await fixtureClient.person.create({
             data: {
                 name: 'Keyholder Scan',
                 email: `isKeyholder-${TAG}@example.com`,
@@ -58,7 +59,7 @@ describe('POST /api/scan — real check-in/out logic', () => {
         keyholderId = isKeyholder.id;
         keyholderHouseholdId = isKeyholder.householdId;
 
-        const normal = await prisma.person.create({
+        const normal = await fixtureClient.person.create({
             data: {
                 name: 'Normal Scan',
                 email: `normal-${TAG}@example.com`,
@@ -165,5 +166,86 @@ describe('POST /api/scan — real check-in/out logic', () => {
         expect(res.status).toBe(404);
         const json = await res.json();
         expect(json.error).toMatch(/not found/i);
+    });
+});
+
+// A badge is never refused at the door: membership and emergency-contact gaps
+// are the Board's to chase, not the kiosk's.
+describe('POST /api/scan — household standing never refuses a badge', () => {
+    let lapsedId: number;
+    let contactlessId: number;
+    let householdIds: number[] = [];
+
+    async function memberHousehold(name: string, paidYear: number) {
+        const person = await fixtureClient.person.create({
+            data: {
+                name,
+                email: `${name.toLowerCase().replace(/\s+/g, '-')}-${TAG}@example.com`,
+                isHouseholdLead: true,
+                household: { create: { name: `${name} HH ${TAG}` } },
+            },
+        });
+        const membership = await fixtureClient.orgMembership.create({
+            data: { householdId: person.householdId, status: 'ACTIVE' },
+        });
+        await fixtureClient.orgMembershipProcess.create({
+            data: {
+                orgMembershipId: membership.id,
+                kind: 'RENEWAL',
+                status: 'ACTIVE',
+                membershipYear: paidYear,
+                appliesToYear: paidYear,
+                paidAt: new Date(Date.UTC(paidYear, 8, 1)),
+            },
+        });
+        householdIds.push(person.householdId);
+        return person;
+    }
+
+    beforeAll(async () => {
+        (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
+
+        lapsedId = (await memberHousehold('Lapsed Scan', 2020)).id;
+
+        const contactless = await memberHousehold('Contactless Scan', new Date().getUTCFullYear());
+        contactlessId = contactless.id;
+        // Its only contact collides with a household member, so it is invalid.
+        await prisma.emergencyContact.create({
+            data: {
+                householdId: contactless.householdId,
+                name: 'Contactless Scan',
+                phone: '555-0100',
+                phoneDigits: '5550100',
+                conflictParticipantId: contactless.id,
+                conflictedAt: new Date(),
+            },
+        });
+    });
+
+    afterAll(async () => {
+        const personIds = [lapsedId, contactlessId];
+        await prisma.visit.deleteMany({ where: { personId: { in: personIds } } });
+        await prisma.rawBadgeLog.deleteMany({ where: { personId: { in: personIds } } });
+        await fixtureClient.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: householdIds } } } });
+        await fixtureClient.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+        await prisma.emergencyContact.deleteMany({ where: { householdId: { in: householdIds } } });
+        await prisma.person.deleteMany({ where: { id: { in: personIds } } });
+        await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
+        householdIds = [];
+    });
+
+    async function expectCheckin(personId: number) {
+        const res = await POST(scanReq(personId));
+        expect(res.status).toBe(200);
+        expect((await res.json()).type).toBe('checkin');
+        expect(await prisma.visit.count({ where: { personId, departedAt: null } })).toBe(1);
+    }
+
+    it('opens a visit for a person whose household membership has lapsed', async () => {
+        await expectCheckin(lapsedId);
+    });
+
+    it('opens a visit for a member whose household has no valid emergency contact', async () => {
+        await expectCheckin(contactlessId);
     });
 });

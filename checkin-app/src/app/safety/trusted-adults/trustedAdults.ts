@@ -30,7 +30,6 @@ export interface TrustedAdult {
     trustedAdultPhone: string | null;
     trustedAdultEmail: string | null;
     familyContext: string;
-    origin: string;
     createdAt: string;
     household: HouseholdRef | null;
     trustedAdultPerson: (PersonRef & { householdId: number }) | null;

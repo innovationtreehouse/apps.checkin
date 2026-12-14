@@ -39,7 +39,13 @@ class FakeState:
     def displayed_intent(self, participant_id):
         return "IN"
 
+    def presence_mark(self, participant_id):
+        return None
+
     def note_presence(self, participant_id, checking_in, is_keyholder=None):
+        return
+
+    def undo_presence(self, mark, pending):
         return
 
     def seed_from_attendance(self, att_data, pending=()):
@@ -583,7 +589,7 @@ class TestEnqueueBeforeSend(unittest.TestCase):
 
 
 class TestClockStepFlagsQueuedScans(unittest.TestCase):
-    """Rule ATT-046: a scan queued across a wall-clock step goes out
+    """A scan queued across a wall-clock step goes out
     clockSuspect, whether the drain or a restart comes before the next badge."""
 
     def _drain_once(self, ob, clock_check_fn=lambda: False):

@@ -43,6 +43,7 @@ import {
     type ProcessKind,
     type ProcessStatus,
     asHouseholdProcess,
+    DERIVED_ONLY_STATUSES,
 } from '@/lib/membership/lifecycle';
 import { assertEnumParity, reachability } from '@/lib/lifecycle';
 
@@ -312,16 +313,19 @@ describe('isLegalTransition covers the declared edges', () => {
 });
 
 test('openProcess is every status but the finished and closed ones', () => {
-    expect([...openProcess.statuses].sort()).toEqual(ALL_STATUSES.filter((st) => st !== 'ACTIVE' && st !== 'ARCHIVED').sort());
+    expect([...openProcess.statuses].sort()).toEqual(
+        ALL_STATUSES.filter((st) => st !== 'ACTIVE' && st !== 'ARCHIVED' && !DERIVED_ONLY_STATUSES.includes(st)).sort(),
+    );
 });
 
 describe('reachability', () => {
-    test('flags the legacy RENEWAL_PENDING_BG as unreachable', () => {
+    test('flags the legacy RENEWAL_PENDING_BG and the derived-only statuses as unreachable', () => {
         const r = reachability(TRANSITIONS, ALL_STATUSES, INITIAL_STATES, ['ACTIVE', 'ARCHIVED']);
         expect(r.unreachable).toContain('RENEWAL_PENDING_BG');
+        for (const s of DERIVED_ONLY_STATUSES) expect(r.unreachable).toContain(s);
         // every other status is reachable from an entry state
         for (const s of ALL_STATUSES) {
-            if (s === 'RENEWAL_PENDING_BG') continue;
+            if (s === 'RENEWAL_PENDING_BG' || DERIVED_ONLY_STATUSES.includes(s)) continue;
             expect(r.reachable).toContain(s);
         }
     });

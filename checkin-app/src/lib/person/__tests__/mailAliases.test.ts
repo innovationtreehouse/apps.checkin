@@ -48,8 +48,8 @@ describe("sign-in email writers", () => {
         expect(writers.map((w) => w.rel).sort()).toEqual([
             "app/api/household/member/route.ts",
             "app/api/household/route.ts",
-            "app/api/membership-ops/participants/[id]/route.ts",
-            "app/api/membership-ops/participants/route.ts",
+            "app/api/membership-ops/people/[id]/route.ts",
+            "app/api/membership-ops/people/route.ts",
             "lib/auth-options.ts",
             "lib/household/joinQuestion.ts",
             "lib/membership/intake.ts",

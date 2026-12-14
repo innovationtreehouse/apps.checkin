@@ -20,7 +20,10 @@ import { POST as RefusePost } from '@/app/api/finance-ops/payment-plans/refuse/r
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
 import { deleteAndReleaseHold, withdrawParticipant } from '@/lib/program/capacity';
 import { POST as EnrollPost } from '@/app/api/programs/[id]/participants/route';
+import fs from 'fs';
+import path from 'path';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import * as shopify from '@/lib/shopify/stock';
 
 // Wrap only changeProgramStockWith (call-through) so one test can force a −1 that
@@ -29,7 +32,8 @@ jest.mock('@/lib/shopify/stock', () => {
     const actual = jest.requireActual('@/lib/shopify/stock');
     return { ...actual, changeProgramStockWith: jest.fn(actual.changeProgramStockWith) };
 });
-import { classify, validate, toRow, type EnrollmentStateName } from '@/lib/programs/enrollmentState';
+import { classify, validate, toRow, enumerateEnrollmentRows, type EnrollmentStateName } from '@/lib/programs/enrollmentState';
+import type { FeeHelpRequest } from '@/generated/prisma/client';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -39,13 +43,29 @@ const mockSession = require('next-auth/next').getServerSession;
 
 const TAG = 'enroll-oracle-test';
 
+const FEE_HELP_MIGRATION = path.join(__dirname, '../../../prisma/migrations/20261209120000_fee_help_request/migration.sql');
+
+/** The migration's backfill, scoped to one place by appending a WHERE. */
+function backfillForOnePlace(): string {
+    const block = fs.readFileSync(FEE_HELP_MIGRATION, 'utf8').split('-- >>> BACKFILL START')[1].split('-- >>> BACKFILL END')[0];
+    return `${block.trim().replace(/;$/, '')} WHERE "programId" = $1 AND "personId" = $2`;
+}
+
+/** What the backfill's CASE gives a row, read off the design. */
+function feeHelpFromFlags(row: { status: string; req: boolean; den: boolean }, current: FeeHelpRequest): FeeHelpRequest {
+    if (row.status !== 'PENDING') return 'NONE';
+    if (row.req) return 'OPEN';
+    if (current === 'DENIED' || row.den) return 'DENIED';
+    return 'NONE';
+}
+
 describe('enrollment state — validator oracle over real transitions', () => {
     let programId: number;
     let selfId: number;
     let boardId: number;
 
     beforeAll(async () => {
-        const self = await prisma.person.create({
+        const self = await fixtureClient.person.create({
             // Adult DOB: the oracle drives self-service transitions (request a
             // payment plan), which only a known adult may do.
             data: {
@@ -57,7 +77,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
             },
         });
         selfId = self.id;
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { name: 'Oracle Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: 'HH', ...WITH_EMERGENCY_CONTACT } } },
         });
         boardId = board.id;
@@ -69,7 +89,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
     });
 
     afterAll(async () => {
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         const ids = [selfId, boardId];
         const people = await prisma.person.findMany({ where: { id: { in: ids } }, select: { householdId: true } });
@@ -82,13 +102,14 @@ describe('enrollment state — validator oracle over real transitions', () => {
     // Seed the FROM row directly (setup, not a transition-under-test).
     async function seed(fields: { req: boolean; held: boolean; den: boolean; status?: 'PENDING' | 'ACTIVE'; pendingSince?: Date }) {
         const now = new Date();
-        await prisma.programParticipant.upsert({
+        await fixtureClient.programParticipant.upsert({
             where: { programId_personId: { programId, personId: selfId } },
             update: {
                 status: fields.status ?? 'PENDING',
                 isPaymentPlanRequested: fields.req,
                 inventoryHeldAt: fields.held ? now : null,
                 paymentPlanDeniedAt: fields.den ? now : null,
+                feeHelpRequest: feeHelpFromFlags({ status: fields.status ?? 'PENDING', req: fields.req, den: fields.den }, 'NONE'),
                 pendingSince: fields.pendingSince ?? now,
                 shopifyOrderId: null,
                 seatTakenWithoutSaleAt: null,
@@ -100,6 +121,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
                 isPaymentPlanRequested: fields.req,
                 inventoryHeldAt: fields.held ? now : null,
                 paymentPlanDeniedAt: fields.den ? now : null,
+                feeHelpRequest: feeHelpFromFlags({ status: fields.status ?? 'PENDING', req: fields.req, den: fields.den }, 'NONE'),
                 pendingSince: fields.pendingSince ?? now,
             },
         });
@@ -118,15 +140,15 @@ describe('enrollment state — validator oracle over real transitions', () => {
         const row = await prisma.programParticipant.findUnique({
             where: { programId_personId: { programId, personId: selfId } },
         });
-        expect(row).toBeNull(); // UNENROLLED
+        expect(row).toBeNull(); // ∅
     }
 
     const reqReq = (kind?: string) => new Request(`http://localhost/api/programs/${programId}/request-payment-plan`, {
-        method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ participantId: selfId, kind }),
+        method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ personId: selfId, kind }),
     }) as unknown as import('next/server').NextRequest;
     const params = () => ({ params: Promise.resolve({ id: String(programId) }) });
     const financeReq = (url: string) => new Request(url, {
-        method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ programId, participantId: selfId }),
+        method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ programId, personId: selfId }),
     }) as unknown as import('next/server').NextRequest;
 
     it('T3 apply (−1 ok): PENDING_UNPAID → PENDING_HELD', async () => {
@@ -185,7 +207,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T3m manual-hold: PENDING_HOLD_FAILED → PENDING_HELD', async () => {
         await seed({ req: true, held: false, den: false }); // PENDING_HOLD_FAILED
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         const res = await ManualHoldPost(financeReq('http://localhost/api/finance-ops/payment-plans/manual-hold'));
         expect(res.status).toBe(200);
         await assertState('PENDING_HELD');
@@ -213,7 +235,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T5 approve: PENDING_HELD → ACTIVE (hold consumed, not released)', async () => {
         await seed({ req: true, held: true, den: false }); // PENDING_HELD
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         const res = await PlansPost(financeReq('http://localhost/api/finance-ops/payment-plans'));
         expect(res.status).toBe(200);
         await assertState('ACTIVE');
@@ -221,7 +243,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T6 deny: PENDING_HELD → PENDING_HELD_DENIED', async () => {
         await seed({ req: true, held: true, den: false }); // PENDING_HELD
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         const res = await RefusePost(financeReq('http://localhost/api/finance-ops/payment-plans/refuse'));
         expect(res.status).toBe(200);
         await assertState('PENDING_HELD_DENIED');
@@ -229,7 +251,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T6f deny with no hold: PENDING_HOLD_FAILED → PENDING_UNPAID, once', async () => {
         await seed({ req: true, held: false, den: false }); // PENDING_HOLD_FAILED
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         const res = await RefusePost(financeReq('http://localhost/api/finance-ops/payment-plans/refuse'));
         expect(res.status).toBe(200);
         await assertState('PENDING_UNPAID');
@@ -240,7 +262,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
     });
 
     // T7/T9 all funnel through the one shared exit (deleteAndReleaseHold);
-    // their end-state is UNENROLLED (row deleted), with +1 iff the row still held.
+    // their end-state is ∅ (row deleted), with +1 iff the row still held.
     it('T7 remove(unpaid): PENDING_UNPAID → ∅ (no hold, no +1)', async () => {
         await seed({ req: false, held: false, den: false }); // PENDING_UNPAID
         const program = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
@@ -262,7 +284,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T5 then T11: an approved held seat is recorded, and withdrawal returns it (+1)', async () => {
         await seed({ req: true, held: true, den: false }); // PENDING_HELD
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         expect((await PlansPost(financeReq('http://localhost/api/finance-ops/payment-plans'))).status).toBe(200);
         expect(await stampOf()).not.toBeNull();
         const program = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
@@ -272,7 +294,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T11 after approving a request whose hold failed: nothing recorded, nothing returned', async () => {
         await seed({ req: true, held: false, den: false }); // PENDING_HOLD_FAILED
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         expect((await PlansPost(financeReq('http://localhost/api/finance-ops/payment-plans'))).status).toBe(200);
         await assertState('ACTIVE');
         expect(await stampOf()).toBeNull();
@@ -302,7 +324,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T12 on an approved held seat returns it (+1)', async () => {
         await seed({ req: true, held: true, den: false }); // PENDING_HELD
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         expect((await PlansPost(financeReq('http://localhost/api/finance-ops/payment-plans'))).status).toBe(200);
         const program = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
         expect((await withdrawParticipant(programId, selfId, program))?.released).toBe(true);
@@ -321,7 +343,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T14 re-enroll(paid): WITHDRAWN → PENDING_UNPAID reactivates the row and clears the last stint', async () => {
         await seed({ req: false, held: false, den: false, status: 'ACTIVE' });
-        await prisma.programParticipant.update({
+        await fixtureClient.programParticipant.update({
             where: { programId_personId: { programId, personId: selfId } },
             data: { shopifyOrderId: 'order-old-stint' },
         });
@@ -332,7 +354,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
         try {
             mockSession.mockResolvedValue({ user: { id: selfId } });
             const res = await EnrollPost(new Request(`http://localhost/api/programs/${programId}/participants`, {
-                method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ participantId: selfId }),
+                method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ personId: selfId }),
             }) as unknown as import('next/server').NextRequest, params());
             expect(res.status).toBe(200);
             await assertState('PENDING_UNPAID');
@@ -353,15 +375,15 @@ describe('enrollment state — validator oracle over real transitions', () => {
 
     it('T15 re-enroll(comp): WITHDRAWN → ACTIVE reactivates the row and clears the last stint', async () => {
         await seed({ req: false, held: false, den: false, status: 'ACTIVE' });
-        await prisma.programParticipant.update({
+        await fixtureClient.programParticipant.update({
             where: { programId_personId: { programId, personId: selfId } },
             data: { shopifyOrderId: 'order-old-stint', wasOrgMemberAtApproval: true },
         });
         const program = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
         await withdrawParticipant(programId, selfId, program);
-        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         const res = await EnrollPost(new Request(`http://localhost/api/programs/${programId}/participants`, {
-            method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ participantId: selfId, override: true }),
+            method: 'POST', headers: { cookie: 'session=test' }, body: JSON.stringify({ personId: selfId, override: true }),
         }) as unknown as import('next/server').NextRequest, params());
         expect(res.status).toBe(200);
         await assertState('ACTIVE');
@@ -374,7 +396,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
         // Reproduce ONLY activate's first updateMany (status→ACTIVE); crash before
         // the hold-release updateMany. The committed intermediate row holds a seat
         // while ACTIVE — the exact §7 two-step crash window.
-        await prisma.programParticipant.updateMany({
+        await fixtureClient.programParticipant.updateMany({
             where: { programId, personId: selfId, status: 'PENDING' },
             data: { status: 'ACTIVE', pendingSince: null, shopifyOrderId: 'order-crash' },
         });
@@ -384,5 +406,34 @@ describe('enrollment state — validator oracle over real transitions', () => {
         const r = toRow(dbRow);
         expect(classify(r)).toBeNull(); // off-diagram
         expect(validate(r)).toEqual({ invariant: 'I1' });
+    });
+
+    it('the feeHelpRequest backfill maps every old-flag shape as its CASE says, from any prior value', async () => {
+        await seed({ req: false, held: false, den: false });
+        const sql = backfillForOnePlace();
+        const got: string[] = [];
+        const want: string[] = [];
+        for (const shape of enumerateEnrollmentRows()) {
+            for (const prior of ['NONE', 'OPEN', 'DENIED'] as const) {
+                const now = new Date();
+                await fixtureClient.programParticipant.update({
+                    where: { programId_personId: { programId, personId: selfId } },
+                    data: {
+                        status: shape.status,
+                        isPaymentPlanRequested: shape.isPaymentPlanRequested,
+                        inventoryHeldAt: shape.inventoryHeldAt ? now : null,
+                        paymentPlanDeniedAt: shape.paymentPlanDeniedAt ? now : null,
+                        feeHelpRequest: prior,
+                    },
+                });
+                await prisma.$executeRawUnsafe(sql, programId, selfId);
+                const row = await prisma.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId: selfId } } });
+                const label = `${JSON.stringify(shape)} from ${prior}`;
+                got.push(`${label} → ${row.feeHelpRequest}`);
+                want.push(`${label} → ${feeHelpFromFlags({ status: shape.status, req: shape.isPaymentPlanRequested, den: shape.paymentPlanDeniedAt }, prior)}`);
+            }
+        }
+        expect(got).toHaveLength(96);
+        expect(got).toEqual(want);
     });
 });

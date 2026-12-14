@@ -10,7 +10,7 @@ import { useSeedForm } from '@/hooks/useSeedForm';
 import { api, useLoad } from '@/lib/api';
 import { toDatetimeLocal, fromDatetimeLocal } from '@/lib/time';
 import { useOrgTime } from '@/components/TimezoneProvider';
-import { MAX_VISIT_MS } from '@/lib/visitTimes';
+import { departureError } from '@/lib/visitTimes';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 import { AttendanceCard } from './AttendanceCard';
@@ -98,9 +98,7 @@ export default function EventAdminPage({ params }: { params: Promise<{ id: strin
     // Instant feedback only — server remains the trust boundary.
     const departedError = manualStatus !== 'Present' ? undefined
       : !manualDeparted ? "Departure time is required for Present status"
-      : manualArrived && Date.parse(manualDeparted) <= Date.parse(manualArrived) ? "Departure time must be after arrival time"
-      : manualArrived && Date.parse(manualDeparted) - Date.parse(manualArrived) > MAX_VISIT_MS ? "A visit cannot be longer than 24 hours."
-      : undefined;
+      : departureError(manualArrived, manualDeparted);
     setManualDepartedError(departedError);
     if (departedError) {
       manualDepartedRef.current?.focus();
@@ -112,7 +110,7 @@ export default function EventAdminPage({ params }: { params: Promise<{ id: strin
         method: 'PATCH',
         body: JSON.stringify({
           action: 'manualEditAttendance',
-          participantId: editingAttendance.personId,
+          personId: editingAttendance.personId,
           status: manualStatus,
           arrivedAt: manualStatus === 'Present' ? fromDatetimeLocal(manualArrived) : null,
           departedAt: manualStatus === 'Present' && manualDeparted ? fromDatetimeLocal(manualDeparted) : null

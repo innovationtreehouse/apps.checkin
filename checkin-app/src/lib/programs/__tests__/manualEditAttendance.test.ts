@@ -45,7 +45,7 @@ const ctx = {
     isCoreVolunteer: false,
 } as unknown as EventEditContext;
 
-const correct = () => manualEditAttendance(ctx, { participantId: 2, status: 'Absent' });
+const correct = () => manualEditAttendance(ctx, { personId: 2, status: 'Absent' });
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -128,7 +128,7 @@ it('scores the Present mark that links a covering badged visit', async () => {
     (prisma.$transaction as jest.Mock).mockImplementation(async (fn: (t: typeof tx) => unknown) => fn(tx));
 
     const present = await manualEditAttendance(ctx, {
-        participantId: 2, status: 'Present', arrivedAt: '2026-06-10T18:00:00Z', departedAt: '2026-06-10T20:00:00Z',
+        personId: 2, status: 'Present', arrivedAt: '2026-06-10T18:00:00Z', departedAt: '2026-06-10T20:00:00Z',
     });
     expect(present.ok).toBe(true);
     expect(tx.visit.update).toHaveBeenCalledWith({ where: { id: 9 }, data: { associatedEventId: 5 } });
@@ -156,7 +156,7 @@ describe('a Present mark that creates a visit', () => {
         };
         (prisma.$transaction as jest.Mock).mockImplementation(async (fn: (t: typeof tx) => unknown) => fn(tx));
         const result = await manualEditAttendance(ctx, {
-            participantId: 2, status: 'Present', arrivedAt: '2026-06-10T18:00:00Z', departedAt: '2026-06-10T20:00:00Z',
+            personId: 2, status: 'Present', arrivedAt: '2026-06-10T18:00:00Z', departedAt: '2026-06-10T20:00:00Z',
         });
         expect(result.ok).toBe(true);
         expect(tx.visit.create).toHaveBeenCalled();
@@ -176,6 +176,16 @@ describe('a Present mark that creates a visit', () => {
         ]);
         expect(audit.newData).toMatchObject({ significance: { score: 0, flagged: true }, overlapsVisitIds: [13] });
     });
+});
+
+it.each([
+    ['a departure before the arrival', '2026-06-10T17:00:00Z', 'Departure time must be after arrival time'],
+    ['a visit longer than 24 hours', '2026-06-11T18:00:01Z', 'A visit cannot be longer than 24 hours.'],
+])('refuses a Present mark with %s before taking the lock', async (_case, departedAt, message) => {
+    enrollment = { status: 'ACTIVE', endedAt: null };
+    const result = await manualEditAttendance(ctx, { personId: 2, status: 'Present', arrivedAt: '2026-06-10T18:00:00Z', departedAt });
+    expect(result).toMatchObject({ ok: false, refusal: 'invalid', message });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
 });
 
 it('refuses a correction for someone in an archived household', async () => {

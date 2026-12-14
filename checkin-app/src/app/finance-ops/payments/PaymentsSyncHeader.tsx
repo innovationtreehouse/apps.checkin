@@ -3,22 +3,30 @@
 import { Button, Group, Text } from '@mantine/core';
 import { describeSyncStatus, type SyncStatus } from './payments';
 
-export function PaymentsSyncHeader({ checkOwed, checking, syncing, syncStatus, onRunCheck, onSync }: {
+export function PaymentsSyncHeader({ checkOwed, checking, syncing, syncStatus, canResolve, onRunCheck, onSync }: {
   checkOwed: boolean;
   checking: boolean;
   syncing: boolean;
   syncStatus: SyncStatus | null;
+  canResolve: boolean;
   onRunCheck: () => void;
   onSync: () => void;
 }) {
   return (
     <>
       <Group justify="space-between" align="flex-start" wrap="nowrap">
-        <Text c="dimmed">
-          Reconciler-detected Shopify payment problems awaiting board review. Nothing here is changed
-          automatically — acknowledge to mark a problem as seen, or resolve once you&apos;ve handled it
-          (e.g. in Shopify or on the membership record).
-        </Text>
+        {canResolve ? (
+          <Text c="dimmed">
+            Reconciler-detected Shopify payment problems awaiting board review. Nothing here is changed
+            automatically — acknowledge to mark a problem as seen, or resolve once you&apos;ve handled it
+            (e.g. in Shopify or on the membership record).
+          </Text>
+        ) : (
+          <Text c="dimmed">
+            Reconciler-detected Shopify payment problems awaiting board review. Nothing here is changed
+            automatically; the Board acknowledges and resolves each problem.
+          </Text>
+        )}
         <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
           {checkOwed && (
             <Button variant="light" onClick={onRunCheck} loading={checking} disabled={syncing}>

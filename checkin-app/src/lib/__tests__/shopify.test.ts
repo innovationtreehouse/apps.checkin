@@ -2,11 +2,13 @@ import { resetTokenCache } from '../shopify/client';
 import { createShopifySingleVariantProgram, createClaimantProduct } from '../shopify/products';
 import { syncProgramPrice, setProgramProductOffSale } from '../shopify/stock';
 import { mintMemberDiscountCode } from '../shopify/discounts';
-import { sendEmail } from '../email';
+import { emailListDecision } from '../emailOutbox';
 
-jest.mock('../email', () => ({
-    sendEmail: jest.fn().mockResolvedValue(true)
-}));
+// The sysadmin alert goes through the email outbox; its text is the intro and the error detail.
+jest.mock('../emailOutbox', () => ({ emailListDecision: jest.fn().mockResolvedValue(undefined) }));
+const alerts = () => jest.mocked(emailListDecision).mock.calls
+    .filter(([list, key]) => list === 'sysadmin' && key === 'shopify.error')
+    .map(([, , ctx]) => { const c = ctx as { intro: string; errorDetail: string }; return `${c.intro}\n${c.errorDetail}`; });
 
 jest.mock('../prisma', () => ({
     __esModule: true,
@@ -57,7 +59,7 @@ describe('setProgramProductOffSale', () => {
         expect(result).toBe(false);
         expect(fetchMock).not.toHaveBeenCalled();
         expect(logIntegrationError).toHaveBeenCalledWith('shopify', expect.any(Error), expect.objectContaining({ operation: 'setProgramProductOffSale' }));
-        expect(sendEmail).toHaveBeenCalledWith('admin@test.com', 'Shopify Integration Error', expect.stringContaining('retried on the next daily run'));
+        expect(alerts()).toContainEqual(expect.stringContaining('retried on the next daily run'));
     });
 
     it('treats a product Shopify no longer has (404) as already off sale, with no alert', async () => {
@@ -71,7 +73,7 @@ describe('setProgramProductOffSale', () => {
 
         expect(result).toBe(true);
         expect(logIntegrationError).not.toHaveBeenCalled();
-        expect(sendEmail).not.toHaveBeenCalled();
+        expect(emailListDecision).not.toHaveBeenCalled();
     });
 });
 
@@ -112,11 +114,7 @@ describe('createShopifySingleVariantProgram', () => {
 
         expect(result).toBeNull();
         expect(fetchMock).not.toHaveBeenCalled();
-        expect(sendEmail).toHaveBeenCalledWith(
-            'admin@test.com',
-            'Shopify Integration Error',
-            expect.stringContaining('credentials are missing'),
-        );
+        expect(alerts()).toContainEqual(expect.stringContaining('credentials are missing'));
     });
 
     it('returns null and emails admins when the token request fails', async () => {
@@ -126,7 +124,7 @@ describe('createShopifySingleVariantProgram', () => {
 
         expect(result).toBeNull();
         expect(fetchMock).toHaveBeenCalledTimes(1); // only the token request
-        expect(sendEmail).toHaveBeenCalledWith('admin@test.com', 'Shopify Integration Error', expect.stringContaining('no access token'));
+        expect(alerts()).toContainEqual(expect.stringContaining('no access token'));
     });
 
     it('emails admins when the product fetch throws', async () => {
@@ -136,11 +134,7 @@ describe('createShopifySingleVariantProgram', () => {
         const result = await createShopifySingleVariantProgram('Test Network Error', 3500);
 
         expect(result).toBeNull();
-        expect(sendEmail).toHaveBeenCalledWith(
-            'admin@test.com',
-            'Shopify Integration Error',
-            expect.stringContaining('Network error'),
-        );
+        expect(alerts()).toContainEqual(expect.stringContaining('Network error'));
     });
 
     it('times out a hung product request and emails admins (does not hang)', async () => {
@@ -163,11 +157,7 @@ describe('createShopifySingleVariantProgram', () => {
         const result = await p;
 
         expect(result).toBeNull();
-        expect(sendEmail).toHaveBeenCalledWith(
-            'admin@test.com',
-            'Shopify Integration Error',
-            expect.stringContaining('timed out after 20000ms'),
-        );
+        expect(alerts()).toContainEqual(expect.stringContaining('timed out after 20000ms'));
         timeoutSpy.mockRestore();
     });
 
@@ -220,11 +210,7 @@ describe('createShopifySingleVariantProgram', () => {
         const result = await createShopifySingleVariantProgram('Broken Program', 3500);
 
         expect(result).toBeNull();
-        expect(sendEmail).toHaveBeenCalledWith(
-            'admin@test.com',
-            'Shopify Integration Error',
-            expect.stringContaining('Shopify API responded with status: 422'),
-        );
+        expect(alerts()).toContainEqual(expect.stringContaining('Shopify API responded with status: 422'));
     });
 
     it('returns null and emails admins when the created product comes back without a variant', async () => {
@@ -234,11 +220,7 @@ describe('createShopifySingleVariantProgram', () => {
         const result = await createShopifySingleVariantProgram('Variantless Program', 3500);
 
         expect(result).toBeNull();
-        expect(sendEmail).toHaveBeenCalledWith(
-            'admin@test.com',
-            'Shopify Integration Error',
-            expect.stringContaining('missing the created variant'),
-        );
+        expect(alerts()).toContainEqual(expect.stringContaining('missing the created variant'));
     });
 
     describe('with a handle', () => {
@@ -364,7 +346,7 @@ describe('mintMemberDiscountCode', () => {
         const result = await mintMemberDiscountCode({ id: 42, shopifyVariantId: '999888' }, 7, 1000);
 
         expect(result).toBeNull();
-        expect(sendEmail).not.toHaveBeenCalled();
+        expect(emailListDecision).not.toHaveBeenCalled();
     });
 
     it('returns null (quiet fallback) when the mutation reports userErrors', async () => {
@@ -377,7 +359,7 @@ describe('mintMemberDiscountCode', () => {
         const result = await mintMemberDiscountCode({ id: 42, shopifyVariantId: '999888' }, 7, 1000);
 
         expect(result).toBeNull();
-        expect(sendEmail).not.toHaveBeenCalled();
+        expect(emailListDecision).not.toHaveBeenCalled();
         expect(logIntegrationError).toHaveBeenCalled();
     });
 
@@ -574,7 +556,7 @@ describe('syncProgramPrice', () => {
         expect(result).toBe(false);
         expect(fetchMock).not.toHaveBeenCalled();
         expect(logIntegrationError).toHaveBeenCalledWith('shopify', expect.any(Error), expect.objectContaining({ operation: 'syncProgramPrice', programId: 7 }));
-        expect(sendEmail).toHaveBeenCalledWith('admin@test.com', 'Shopify Integration Error', expect.stringContaining('price for program'));
+        expect(alerts()).toContainEqual(expect.stringContaining('price for program'));
     });
 
     it('returns false and alerts admins when a variant update fails', async () => {
@@ -586,7 +568,7 @@ describe('syncProgramPrice', () => {
 
         expect(result).toBe(false);
         expect(logIntegrationError).toHaveBeenCalledWith('shopify', expect.objectContaining({ message: expect.stringContaining('222') }), expect.objectContaining({ operation: 'syncProgramPrice' }));
-        expect(sendEmail).toHaveBeenCalledWith('admin@test.com', 'Shopify Integration Error', expect.stringContaining('out of date'));
+        expect(alerts()).toContainEqual(expect.stringContaining('out of date'));
     });
 
     it('returns false and alerts admins without fetching when credentials are missing', async () => {

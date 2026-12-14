@@ -8,6 +8,7 @@ import type { Program } from '@/generated/prisma/client';
 import { updateProgram } from '@/lib/programs/update';
 import { LEADER_NEEDS_EMAIL, programLeaderIneligibility } from '@/lib/programs/leaderEligibility';
 import { isActiveOrgMember } from '@/lib/orgMembership';
+import { notifyLeaderChange } from '@/lib/notifications';
 import { checkValidFor, loadCheckReviews } from '@/lib/membership/checkStanding';
 
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn() } }));
@@ -17,6 +18,7 @@ jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/household/archiveGuard', () => ({ lockLiveHouseholdsOf: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/orgMembership', () => ({ isActiveOrgMember: jest.fn() }));
+jest.mock('@/lib/notifications', () => ({ notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/checkStanding', () => ({
     ...jest.requireActual('@/lib/membership/checkStanding'),
     checkValidFor: jest.fn(),
@@ -128,6 +130,24 @@ describe('assigning a leader on edit', () => {
     it('saves a new leader who meets every requirement', async () => {
         expect((await updateProgram(program, { leadMentorId: 9 }, board)).ok).toBe(true);
         expect(tx.program.update.mock.calls[0][0].data).toMatchObject({ leadMentorId: 9 });
+    });
+});
+
+describe('telling the leaders', () => {
+    it('tells the new leader and the replaced one once the change has saved', async () => {
+        expect((await updateProgram(program, { leadMentorId: 9 }, board)).ok).toBe(true);
+        expect(notifyLeaderChange).toHaveBeenCalledWith(expect.objectContaining({ id: 5, leadMentorId: 9 }), 7, 9);
+    });
+
+    it('names the same leader on both sides when the program keeps its leader', async () => {
+        expect((await updateProgram(program, { leadMentorId: 7, name: 'Robotics 2' }, board)).ok).toBe(true);
+        expect(notifyLeaderChange).toHaveBeenCalledWith(expect.anything(), 7, 7);
+    });
+
+    it('tells nobody when the save is refused', async () => {
+        (isActiveOrgMember as jest.Mock).mockResolvedValue(false);
+        expect((await updateProgram(program, { leadMentorId: 9 }, board)).ok).toBe(false);
+        expect(notifyLeaderChange).not.toHaveBeenCalled();
     });
 });
 

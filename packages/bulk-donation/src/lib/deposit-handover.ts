@@ -1,6 +1,6 @@
 // Income books and matches every deposit. Donation hands each completed
 // disbursement's deposit to income and re-sends any income does not know.
-import { DisbursementPayloadV1 } from "@checkin/donations";
+import { DisbursementPayloadV1 } from "./disbursement-payload";
 import { sumCents } from "@checkin/money";
 import { TEST_PREFIX } from "@checkin/quickbooks";
 import { db } from "../db";
@@ -61,15 +61,15 @@ export async function expectedDeposit(e: Pick<DisbursementEvent, "orgId" | "disb
     (
       await db.transaction.findMany({
         where: { orgId: e.orgId, disbursementId: e.disbursementId },
-        select: { transactionId: true, ownerId: true, isOrganizationalLevel: true },
+        select: { transactionId: true, budgetOwnerId: true, isOrganizationalLevel: true },
       })
     ).map((t) => [t.transactionId, t]),
   );
   const bucketOf = (transactionId: string) => {
     const gift = gifts.get(transactionId);
     if (!gift) throw new DepositNotBuildable(`gift ${transactionId} is not in the disbursement`);
-    if (!gift.isOrganizationalLevel && gift.ownerId === null) throw new DepositNotBuildable(`gift ${transactionId} has no owner`);
-    return gift.isOrganizationalLevel ? null : gift.ownerId;
+    if (!gift.isOrganizationalLevel && gift.budgetOwnerId === null) throw new DepositNotBuildable(`gift ${transactionId} has no owner`);
+    return gift.isOrganizationalLevel ? null : gift.budgetOwnerId;
   };
   const nonZero = depositLines(payload.items, bucketOf).filter((l) => l.amountCents !== 0);
   const netCents = sumCents(...nonZero.map((l) => l.amountCents));

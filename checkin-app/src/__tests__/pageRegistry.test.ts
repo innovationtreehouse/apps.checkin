@@ -94,7 +94,7 @@ describe('Membership Ops directory agrees with the section gates', () => {
   });
 
   it('lists Participants (only) to operations', () => {
-    expect(entryFor('/membership-ops/participants').visible(ops, null)).toBe(true);
+    expect(entryFor('/membership-ops/people').visible(ops, null)).toBe(true);
     expect(entryFor('/membership-ops/review').visible(ops, null)).toBe(false);
     expect(entryFor('/membership-ops/roles').visible(ops, null)).toBe(false);
   });
@@ -177,6 +177,9 @@ describe('Directory rows agree with the gates of the pages they open', () => {
     expect(grid.visible({ isKeyholder: true }, null)).toBe(true);
     expect(grid.visible({ isBoardMember: true }, null)).toBe(true);
     expect(grid.visible({ isSysadmin: true }, null)).toBe(true);
+    expect(grid.visible({ toolStatuses: [{ level: 'MAY_CERTIFY_OTHERS' }], isActiveOrgMember: true }, null)).toBe(true);
+    expect(grid.visible({ toolStatuses: [{ level: 'MAY_CERTIFY_OTHERS' }], isActiveOrgMember: false }, null)).toBe(false);
+    expect(grid.visible({ toolStatuses: [{ level: 'CERTIFIED' }] }, null)).toBe(false);
     expect(grid.visible({}, null)).toBe(false);
     expect(grid.visible({ isFinance: true, isInventoryManager: true }, null)).toBe(false);
   });

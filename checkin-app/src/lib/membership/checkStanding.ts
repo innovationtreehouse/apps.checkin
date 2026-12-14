@@ -3,7 +3,8 @@ import type { DbClient } from "@/lib/db-client";
 import prisma from "@/lib/prisma";
 import { householdLeadsWhere } from "@/lib/household/leads";
 import { personBgOpen, type ProcessStatus } from "@/lib/membership/lifecycle";
-import { bgThresholdForYear, liveMembershipYear } from "@/lib/membership/renewal";
+import { bgThresholdForYear } from "@/lib/membership/renewal";
+import { applicationYear } from "@/lib/programYear";
 
 /**
  * A person's background-check standing, derived from their own check reviews
@@ -111,13 +112,15 @@ export async function checkValidFor(year: number | null, db: DbClient = prisma):
 
 /**
  * checkValidFor the year a household application is for: the year it paid for, else
- * the live year when it was created (a renewal opens in its year's window; a join in
- * renewal season is for the coming year).
+ * the year it was opened for.
  */
-export async function checkValidForApplication(app: { appliesToYear: number | null; createdAt: Date }, db: DbClient = prisma): Promise<Date | null> {
+export async function checkValidForApplication(
+    app: { appliesToYear: number | null; membershipYear: number | null; createdAt: Date },
+    db: DbClient = prisma,
+): Promise<Date | null> {
     const settings = await bgPolicy(db);
     const boundary = settings?.orgMembershipYearBoundary ?? null;
-    const year = app.appliesToYear ?? liveMembershipYear(boundary, app.createdAt);
+    const year = app.appliesToYear ?? applicationYear(app, boundary);
     return bgThresholdForYear(boundary, settings?.bgRecheckMonths, year);
 }
 
@@ -185,11 +188,9 @@ export async function reviewHoldsRejection(db: DbClient, processId: number): Pro
  * Whether the household's background check is under way for the advance to payment
  * and the resume after a block: a lead's own review has the check started, or a
  * review the household asked for still waits to be named. A started check for any
- * other adult does not count. `app` is the household's open application, read by
- * the legacy clause.
+ * other adult does not count.
  */
-export async function householdCheckStarted(db: DbClient, householdId: number, app: { bgConsentAt: Date | null }): Promise<boolean> {
-    if (legacyHouseholdCheckStarted(app)) return true;
+export async function householdCheckStarted(db: DbClient, householdId: number): Promise<boolean> {
     const started = await db.orgMembershipProcess.count({
         where: {
             kind: "PERSON_BG",
@@ -201,12 +202,4 @@ export async function householdCheckStarted(db: DbClient, householdId: number, a
         },
     });
     return started > 0;
-}
-
-/**
- * An open household application stamped with the check started before the flag
- * moved to each person's own review (docs/in-design/BG_CHECK_STARTED-migration.md).
- */
-export function legacyHouseholdCheckStarted(app: { bgConsentAt: Date | null }): boolean {
-    return !!app.bgConsentAt;
 }

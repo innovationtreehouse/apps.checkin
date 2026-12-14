@@ -39,9 +39,6 @@ export function createCatalogRepository(db: PrismaClient) {
     findActiveCategoryByName: (name: string) =>
       db.category.findFirst({ where: { name, archivedAt: null } }),
 
-    findActiveCategoryByLetterExcluding: (letter: string, excludeId: number) =>
-      db.category.findFirst({ where: { letter, archivedAt: null, id: { not: excludeId } } }),
-
     findActiveCategoryByNameExcluding: (name: string, excludeId: number) =>
       db.category.findFirst({ where: { name, archivedAt: null, id: { not: excludeId } } }),
 

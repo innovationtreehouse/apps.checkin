@@ -48,17 +48,17 @@ function expenseLineStore(tx: Prisma.TransactionClient, actor: Actor, expenseId:
     async lines() {
       const found = await tx.expenseLineItem.findMany({ where: { expenseId } });
       rows = new Map(found.map((r) => [r.id, r]));
-      return found.map((r) => ({ id: r.id, isCapital: r.isCapital, ownerId: r.capitalOwnerId, depreciationYears: r.depreciationYears }));
+      return found.map((r) => ({ id: r.id, isCapital: r.isCapital, budgetOwnerId: r.capitalBudgetOwnerId, depreciationYears: r.depreciationYears }));
     },
     async save(step, line, before) {
       if (step === "designated" && before.isCapital !== line.isCapital) await dropHandSetAccount(tx, actor, expenseId, rows.get(line.id)!);
       await tx.expenseLineItem.update({
         where: { id: line.id, expenseId },
-        data: { isCapital: line.isCapital, capitalOwnerId: line.ownerId, depreciationYears: line.depreciationYears },
+        data: { isCapital: line.isCapital, capitalBudgetOwnerId: line.budgetOwnerId, depreciationYears: line.depreciationYears },
       });
       await writeAudit(tx, actor, step === "designated"
         ? { expenseId, action: "capital_designation_set", lineItemId: line.id, valueAfter: line.isCapital ? "capital" : "non_capital" }
-        : { expenseId, action: "depreciation_cycle_set", lineItemId: line.id, valueAfter: `${line.depreciationYears}y/owner:${line.ownerId}` });
+        : { expenseId, action: "depreciation_cycle_set", lineItemId: line.id, valueAfter: `${line.depreciationYears}y/owner:${line.budgetOwnerId}` });
     },
     // The only move out of capital_review and set_depreciation_cycle; it lands where the lines say.
     async afterStep(step) {

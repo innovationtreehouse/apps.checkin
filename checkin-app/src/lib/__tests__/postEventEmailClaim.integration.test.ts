@@ -2,6 +2,7 @@ import { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { sendEmail } from "@/lib/email";
 import { processPostEventEmails, POST_EVENT_EMAIL_MAX_ATTEMPTS } from "@/lib/postEventEmails";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 jest.mock("@/lib/email", () => ({
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -14,7 +15,7 @@ const leadEmail = `${TAG}@example.com`;
 const sendsToLead = () => (sendEmail as jest.Mock).mock.calls.filter(([to]) => to === leadEmail).length;
 
 async function createEndedEvent(data: { postEventEmailClaimedAt?: Date; postEventEmailAttempts?: number } = {}) {
-    const lead = await prisma.person.create({
+    const lead = await fixtureClient.person.create({
         data: { email: leadEmail, name: `${TAG} Lead`, household: { create: { name: `${TAG} HH` } } },
     });
     const program = await prisma.program.create({
@@ -66,25 +67,62 @@ describe("processPostEventEmails claims each event before sending", () => {
         expect(row.postEventEmailSent).toBe(true);
     });
 
-    it("leaves a fresh claim alone and retries a stale one", async () => {
+    it("leaves a claim newer than the stale window alone", async () => {
         (sendEmail as jest.Mock).mockResolvedValue(true);
-        const event = await createEndedEvent({ postEventEmailClaimedAt: new Date(Date.now() - 60_000), postEventEmailAttempts: 1 });
+        const freshClaim = new Date(Date.now() - 60_000);
+        const event = await createEndedEvent({ postEventEmailClaimedAt: freshClaim, postEventEmailAttempts: 1 });
 
         await processPostEventEmails({ forceImmediate: true });
+
         expect(sendsToLead()).toBe(0);
-
-        await prisma.event.update({ where: { id: event.id }, data: { postEventEmailClaimedAt: new Date(Date.now() - 60 * 60 * 1000) } });
-        await processPostEventEmails({ forceImmediate: true });
-
-        expect(sendsToLead()).toBe(1);
         const row = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
-        expect(row.postEventEmailSent).toBe(true);
-        expect(row.postEventEmailClaimedAt).toBeNull();
-        // The taken-over claim was a run that died mid-send, so it counts.
-        expect(row.postEventEmailAttempts).toBe(2);
+        expect(row.postEventEmailClaimedAt).toEqual(freshClaim);
+        expect(row.postEventEmailAttempts).toBe(1);
+        const notes = await prisma.integrationErrorLog.findMany({ where: { source: "post-event-email", message: { contains: TAG } } });
+        expect(notes).toHaveLength(0);
     });
 
-    it("stops taking over stale claims at the cap", async () => {
+    it("notes a stale claim below the cap once and never resends it", async () => {
+        (sendEmail as jest.Mock).mockResolvedValue(true);
+        const event = await createEndedEvent({ postEventEmailClaimedAt: new Date(Date.now() - 60 * 60 * 1000), postEventEmailAttempts: 2 });
+
+        await processPostEventEmails({ forceImmediate: true });
+        await processPostEventEmails({ forceImmediate: true });
+
+        expect(sendsToLead()).toBe(0);
+        const row = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+        expect(row.postEventEmailSent).toBe(false);
+        expect(row.postEventEmailClaimedAt).toBeNull();
+        expect(row.postEventEmailAttempts).toBe(POST_EVENT_EMAIL_MAX_ATTEMPTS);
+        const notes = await prisma.integrationErrorLog.findMany({ where: { source: "post-event-email", message: { contains: TAG } } });
+        expect(notes).toHaveLength(1);
+        expect(notes[0].message).toContain("did not finish and may have sent; no more attempts");
+    });
+
+    it("does not send once attendance is confirmed after the run's read", async () => {
+        (sendEmail as jest.Mock).mockResolvedValue(true);
+        const event = await createEndedEvent();
+        const realFindMany = prisma.event.findMany.bind(prisma.event);
+        const spy = jest.spyOn(prisma.event, "findMany").mockImplementation(((args: Prisma.EventFindManyArgs) =>
+            realFindMany(args).then(async (rows) => {
+                if (rows.some((r) => r.id === event.id)) {
+                    await prisma.event.update({ where: { id: event.id }, data: { attendanceConfirmedAt: new Date() } });
+                }
+                return rows;
+            })) as never);
+
+        try {
+            await processPostEventEmails({ forceImmediate: true });
+        } finally {
+            spy.mockRestore();
+        }
+
+        expect(sendsToLead()).toBe(0);
+        const row = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+        expect(row.postEventEmailClaimedAt).toBeNull();
+    });
+
+    it("does not claim an event already at the cap", async () => {
         (sendEmail as jest.Mock).mockResolvedValue(true);
         await createEndedEvent({
             postEventEmailClaimedAt: new Date(Date.now() - 60 * 60 * 1000),
@@ -110,18 +148,6 @@ describe("processPostEventEmails claims each event before sending", () => {
         expect(row.postEventEmailAttempts).toBe(POST_EVENT_EMAIL_MAX_ATTEMPTS);
         const notes = await prisma.integrationErrorLog.findMany({ where: { source: "post-event-email", message: { contains: TAG } } });
         expect(notes).toHaveLength(1);
-    });
-
-    it("counts a taken-over claim whose send then fails once", async () => {
-        (sendEmail as jest.Mock).mockResolvedValue(false);
-        const event = await createEndedEvent({ postEventEmailClaimedAt: new Date(Date.now() - 60 * 60 * 1000), postEventEmailAttempts: 1 });
-
-        await processPostEventEmails({ forceImmediate: true });
-
-        expect(sendsToLead()).toBe(1);
-        const row = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
-        expect(row.postEventEmailClaimedAt).toBeNull();
-        expect(row.postEventEmailAttempts).toBe(2);
     });
 
     it("keeps processing the run's other events when one is deleted mid-run", async () => {

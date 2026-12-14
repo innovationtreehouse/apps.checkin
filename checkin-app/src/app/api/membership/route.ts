@@ -1,18 +1,20 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { getIntakeState, startIntake } from "@/lib/membership/intake";
-import { intakeErrorResponse } from "@/lib/membership/intakeResponse";
+import { intakeApiError, intakeErrorResponse } from "@/lib/membership/intakeResponse";
+import { handler, unauthorized } from "@/security/handler";
 
 export const dynamic = "force-dynamic";
 
 const handleError = (error: unknown) => intakeErrorResponse(error, "Membership route error");
 
 // GET /api/membership — the caller's current application state, prefilled.
-export const GET = withAuth({}, async (_req, auth) => {
+export const GET = handler('GET /api/membership', async ({ auth }) => {
+    if (auth.type !== 'session') throw unauthorized();
     try {
-        return NextResponse.json(await getIntakeState(auth.user.id));
+        return { IntakeState: await getIntakeState(auth.user.id) };
     } catch (error) {
-        return handleError(error);
+        throw intakeApiError(error);
     }
 });
 

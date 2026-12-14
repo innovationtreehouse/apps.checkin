@@ -613,10 +613,23 @@ describeDb("IncomeItemCategory", () => {
 });
 
 describeDb("seedIncomeDev", () => {
-  it("seeds one OPEN NO_DEPOSIT row, idempotently", async () => {
+  const seeded = () => db.payoutReconciliation.findMany({ where: { orgId: ORG_A }, orderBy: { payoutGid: "asc" } });
+
+  it("seeds one payout per reconciliation state, idempotently, with WAITING only when asked", async () => {
     await seedIncomeDev(ORG_A);
-    await seedIncomeDev(ORG_A);
-    const rows = await db.payoutReconciliation.findMany({ where: { orgId: ORG_A } });
-    expect(rows).toMatchObject([{ status: "OPEN", kind: "NO_DEPOSIT" }]);
+    expect((await seeded()).map((r) => r.status)).toEqual(["OPEN", "OPEN", "MATCHED", "POSTED", "RESOLVED"]);
+
+    await seedIncomeDev(ORG_A, { includeWaiting: true });
+    await seedIncomeDev(ORG_A, { includeWaiting: true });
+    const rows = await seeded();
+    expect(rows.map((r) => [r.status, r.kind, r.depositId, r.depositTotalCents, r.origin, r.resolution])).toEqual([
+      ["OPEN", "NO_DEPOSIT", null, null, null, null],
+      ["WAITING", null, null, null, null, null],
+      ["OPEN", "TXN_SUM_MISMATCH", null, null, null, null],
+      ["MATCHED", null, "DEP-seed-4", 12000, "matched", "AUTO"],
+      ["POSTED", null, "DEP-seed-5", 8650, "created", "AUTO"],
+      ["RESOLVED", null, "DEP-seed-6", 27000, "matched", "MANUAL"],
+    ]);
+    expect(rows[5]).toMatchObject({ payoutNetCents: 27500, reason: expect.any(String), resolvedAt: expect.any(Date) });
   });
 });

@@ -17,7 +17,7 @@ import {
     KeyVolunteerRemovalOrderError,
     assertNotOwnHousehold,
 } from "@/lib/roles";
-import { currentKvaVersion, KVA_KIND } from "@/lib/membership/keyVolunteerProcess";
+import { kvaMinimumVersion, KVA_KIND } from "@/lib/membership/keyVolunteerProcess";
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
 import { emailAfterAssignment, gatePositionCheck } from "@/lib/membership/positionCheck";
 import { personActor } from "@/lib/auditActor";
@@ -38,11 +38,11 @@ const PERSON_SELECT = {
 
 /**
  * Each person's Key Volunteer Agreement standing, for the Roles screen: whether
- * they have signed the current version and when, and the id of an open, unsigned
+ * they hold a signature at or above the minimum version and when, and the id of an open, unsigned
  * agreement the Board can record as signed by hand.
  */
 async function kvaStandingByPerson(): Promise<Map<number, { kvaSignedCurrent: boolean; kvaSignedAt: Date | null; kvaOpenProcessId: number | null }>> {
-    const version = await currentKvaVersion(prisma);
+    const minimum = await kvaMinimumVersion(prisma);
     const processes = await prisma.orgMembershipProcess.findMany({
         where: { kind: KVA_KIND, subjectPersonId: { not: null } },
         select: { id: true, subjectPersonId: true, status: true, agreementVersion: true, contractSignedAt: true },
@@ -53,7 +53,7 @@ async function kvaStandingByPerson(): Promise<Map<number, { kvaSignedCurrent: bo
         const personId = p.subjectPersonId!;
         const row = standing.get(personId) ?? { kvaSignedCurrent: false, kvaSignedAt: null, kvaOpenProcessId: null };
         if (p.status === "ACTIVE") {
-            if ((p.agreementVersion ?? 0) >= version) row.kvaSignedCurrent = true;
+            if ((p.agreementVersion ?? 0) >= minimum) row.kvaSignedCurrent = true;
             row.kvaSignedAt = p.contractSignedAt;
         } else if (p.status === "PENDING_EXTERNAL_ACTION") {
             row.kvaOpenProcessId = p.id;

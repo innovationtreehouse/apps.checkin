@@ -34,19 +34,19 @@ describe("visitSubject", () => {
 
     it("resolves a member of the household the actor leads", async () => {
         personFindFirst.mockResolvedValue({ id: MEMBER, isKeyholder: false, householdId: 3 });
-        leadship.mockResolvedValue({ householdId: 3, canManage: true });
+        leadship.mockResolvedValue({ householdId: 3, isLead: true });
         expect(await visitSubject(ACTOR, MEMBER)).toMatchObject({ id: MEMBER });
     });
 
     it("refuses a member of a DIFFERENT household — the scope is the actor's own", async () => {
         personFindFirst.mockResolvedValue({ id: MEMBER, isKeyholder: false, householdId: 99 });
-        leadship.mockResolvedValue({ householdId: 3, canManage: true });
+        leadship.mockResolvedValue({ householdId: 3, isLead: true });
         expect(await visitSubject(ACTOR, MEMBER)).toBeNull();
     });
 
     it("refuses a non-lead acting for their own household peer", async () => {
         personFindFirst.mockResolvedValue({ id: MEMBER, isKeyholder: false, householdId: 3 });
-        leadship.mockResolvedValue({ householdId: 3, canManage: false });
+        leadship.mockResolvedValue({ householdId: 3, isLead: false });
         expect(await visitSubject(ACTOR, MEMBER)).toBeNull();
     });
 

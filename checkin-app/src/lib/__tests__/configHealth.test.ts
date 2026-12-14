@@ -50,8 +50,6 @@ describe("getConfigHealth — prod, nothing configured", () => {
         expect(c["zoho-esign"].detail).toContain("ZOHO_CLIENT_ID");
         expect(c["agreement-pdf-s3"].ok).toBe(false);
         expect(c["agreement-pdf-s3"].detail).toContain("AGREEMENT_PDF_S3_BUCKET");
-        expect(c["kva-pdf-s3"].ok).toBe(false);
-        expect(c["kva-pdf-s3"].detail).toContain("KVA_PDF_S3_KEY");
         expect(c["zoho-webhook-secret"].ok).toBe(false);
         expect(c["zoho-webhook-secret"].detail).toContain("ZOHO_WEBHOOK_SECRET");
         expect(c["resend-email"].ok).toBe(false);
@@ -66,7 +64,7 @@ describe("getConfigHealth — prod, nothing configured", () => {
         expect(c["receipt-mailbox"].detail).toContain("RECEIPT_MAILBOX_ADDRESS");
         expect(c["receipt-files-s3"].ok).toBe(false);
         expect(c["receipt-files-s3"].detail).toContain("RECEIPT_FILES_S3_BUCKET");
-        expect(openConfigIssues(checks)).toBe(10);
+        expect(openConfigIssues(checks)).toBe(9);
     });
 });
 

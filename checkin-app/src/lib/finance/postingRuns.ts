@@ -52,14 +52,14 @@ const LANE_NAME: Record<PostingLane, string> = { expense: "expense", "in-kind": 
 
 export interface PostingWarning {
     lane: PostingLane;
-    cause: "throttled" | "expired";
+    cause: "throttled" | "expired" | "crashed";
     text: string;
 }
 
 /**
  * The lanes whose last run needs a person: one that yielded to throttling THROTTLE_YIELDS_WARNING
- * runs in a row (QuickBooks degraded, or the monthly allowance used up), or one whose run lost the
- * slot without releasing it (a crash or a hang). Each clears on the lane's next clean end.
+ * runs in a row (QuickBooks degraded, or the monthly allowance used up), one whose run threw, or one
+ * whose run lost the slot without releasing it (a crash or a hang). Each clears on the lane's next clean end.
  */
 export function postingWarnings(lastRuns: LastRuns): PostingWarning[] {
     return POSTING_LANES.flatMap((lane): PostingWarning[] => {
@@ -67,6 +67,7 @@ export function postingWarnings(lastRuns: LastRuns): PostingWarning[] {
         if (!run) return [];
         const name = LANE_NAME[lane];
         if (run.ended === "expired") return [{ lane, cause: "expired", text: `The ${name} QuickBooks run held the posting slot until ${run.endedAt.slice(0, 16).replace("T", " ")} UTC without releasing it: it crashed or hung.` }];
+        if (run.ended === "crashed") return [{ lane, cause: "crashed", text: `The ${name} QuickBooks run failed with an error before it finished.` }];
         if (run.yieldsInRow >= THROTTLE_YIELDS_WARNING)
             return [{ lane, cause: "throttled", text: `QuickBooks throttled the ${name} run ${run.yieldsInRow} runs in a row: QuickBooks may be degraded, or the monthly allowance used up.` }];
         return [];

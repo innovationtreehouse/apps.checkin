@@ -9,6 +9,7 @@
 import { GET } from '@/app/api/facility/badges/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -32,12 +33,12 @@ describe('Admin Badges API Integration Tests', () => {
         });
 
         // Setup mock database records
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-badges-api-test@example.com', name: 'Admin Badges Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
 
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: { email: 'user-badges-api-test@example.com', name: 'User Badges Test', household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;

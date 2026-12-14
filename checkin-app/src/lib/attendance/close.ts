@@ -211,7 +211,7 @@ export async function logCloseDepartures(
  *  instant is converted AT TIME ZONE 'UTC' or the comparison is off by the
  *  server's offset. */
 const closeMoment = (id: number, closedAt: Date) => Prisma.sql`t AS (
-    SELECT (${closedAt.toISOString()}::timestamptz AT TIME ZONE 'UTC') AS close_at, fc."createdAt" AS recorded_at
+    SELECT (${closedAt.toISOString()}::timestamptz AT TIME ZONE 'UTC') AS close_at, fc."createdAt" AS recorded_at, fc.via
     FROM "FacilityClose" fc WHERE fc.id = ${id}
 )`;
 
@@ -229,6 +229,11 @@ const liveBadgeArrival = Prisma.sql`(v."arrivedVia" IS NOT DISTINCT FROM 'SCANNE
     WHERE r."personId" = v."personId" AND r."timestamp" < v."arrivedAt"
       AND r."timestamp" >= v."arrivedAt" - ${LIVE_ARRIVAL_WINDOW_MS}::double precision * interval '1 millisecond')))`;
 
+/** Visit `v` has a machine departure after the close at `t`: the nightly
+ *  cron's AUTO_CLOSE, or a close's FACILITY_CLOSE. A typed departure never is. */
+const machineDepartedAfterClose = Prisma.sql`(v."departedVia" IN ('AUTO_CLOSE'::"VisitSource", 'FACILITY_CLOSE'::"VisitSource")
+    AND v."departedAt" > t.close_at)`;
+
 /** The visits `v` a close at `t` departs: open, or machine-departed after it,
  *  and begun by then. Tombstoned visits are excluded: closing one would rewrite
  *  a record the member chose to erase.
@@ -236,15 +241,24 @@ const liveBadgeArrival = Prisma.sql`(v."arrivedVia" IS NOT DISTINCT FROM 'SCANNE
  *  An arrival up to {@link LATE_CLOSE_SKEW_MS} after the close is a kiosk clock
  *  disagreeing with the close's, so it departs too, unless the server stamped it
  *  (a live badge) after it recorded the close: that arrival came
- *  after the close. Further past the close is someone who came in after lock-up. */
+ *  after the close. Further past the close is someone who came in after lock-up.
+ *  A close and an arrival both replayed from the kiosk's queue get no allowance:
+ *  the facility's one kiosk stamped both with the same clock, as the
+ *  replayed-arrival fence also assumes. */
 const closeSweeps = Prisma.sql`v."deletedAt" IS NULL
     AND (v."arrivedAt" <= t.close_at
          OR (v."arrivedAt" <= t.close_at + ${LATE_CLOSE_SKEW_MS}::double precision * interval '1 millisecond'
+             AND NOT (t.via = 'KIOSK_OFFLINE'::"FacilityCloseVia" AND v."arrivedLive" IS FALSE)
              AND NOT (v."arrivedAt" > t.recorded_at
                       AND (v."arrivedVia" IS NOT DISTINCT FROM 'TYPED'::"VisitSource" OR ${liveBadgeArrival}))))
-    AND (v."departedAt" IS NULL
-         OR (v."departedVia" IN ('AUTO_CLOSE'::"VisitSource", 'FACILITY_CLOSE'::"VisitSource")
-             AND v."departedAt" > t.close_at))`;
+    AND (v."departedAt" IS NULL OR ${machineDepartedAfterClose})`;
+
+/** The stamp a close at `t` gives visit `v`: the close moment, never before the
+ *  arrival, and capped at `arrivedAt + MAX_VISIT_MS`. */
+const closeDepartureStamp = Prisma.sql`LEAST(
+    GREATEST(t.close_at, v."arrivedAt"),
+    v."arrivedAt" + ${MAX_VISIT_MS}::double precision * interval '1 millisecond'
+)`;
 
 /** Depart everyone who was in the building at the close's `closedAt` — the
  *  moment the keyholder closed. Live that is server now; a close replayed late
@@ -259,7 +273,8 @@ const closeSweeps = Prisma.sql`v."deletedAt" IS NULL
  *  A machine departure stamped after the close — the nightly cron's AUTO_CLOSE,
  *  or a later close's FACILITY_CLOSE — is pulled back to it: closes apply in
  *  close-time order, whatever order they reach the server. A departure a person
- *  typed is left alone.
+ *  typed is left alone. A correction to an earlier time pulls back by the same
+ *  rule ({@link correctCloseTime}).
  *
  *  FACILITY_CLOSE, not AUTO_CLOSE: the stamp is the moment the building
  *  actually closed, so it is bounded by building hours — plausible, unlike the
@@ -277,10 +292,7 @@ async function sweepForClose(db: DbClient, close: { id: number; closedAt: Date; 
             FOR UPDATE OF v
         )
         UPDATE "Visit" v
-        SET "departedAt" = LEAST(
-                GREATEST(t.close_at, v."arrivedAt"),
-                v."arrivedAt" + ${MAX_VISIT_MS}::double precision * interval '1 millisecond'
-            ),
+        SET "departedAt" = ${closeDepartureStamp},
             "departedVia" = 'FACILITY_CLOSE'::"VisitSource",
             "facilityCloseId" = ${close.id}
         FROM t, old
@@ -293,10 +305,12 @@ async function sweepForClose(db: DbClient, close: { id: number; closedAt: Date; 
 }
 
 /**
- * The closer, or the board, corrected the closer's departure, the close's time. Earlier: every
- * departure the close set moves with it, except a visit that began after the
- * new time, or one its owner has since corrected (no longer FACILITY_CLOSE).
- * Later: nobody else moves. Runs inside the correction's transaction.
+ * The closer, or the board, corrected the closer's departure, the close's time.
+ * Earlier: the close pulls back every machine departure after the new time, its
+ * own and others' ({@link machineDepartedAfterClose}), as a close recorded at
+ * that time would have. A visit that began after the new time, and a departure
+ * a person typed, stay. Later: nobody moves. Runs inside the correction's
+ * transaction.
  */
 export async function correctCloseTime(
     db: TxClient,
@@ -311,21 +325,22 @@ export async function correctCloseTime(
         WITH t AS (
             SELECT (${at}::timestamptz AT TIME ZONE 'UTC') AS close_at
         ), old AS (
-            SELECT v.id, v."departedAt", v."departedVia"
+            SELECT v.id, v."departedAt", v."departedVia", v."facilityCloseId"
             FROM "Visit" v, t
-            WHERE v."facilityCloseId" = ${close.id}
-              AND v."deletedAt" IS NULL
-              AND v."departedVia" = 'FACILITY_CLOSE'::"VisitSource"
+            WHERE v."deletedAt" IS NULL
               AND v."arrivedAt" < t.close_at
-              AND v."departedAt" > t.close_at
+              AND ${machineDepartedAfterClose}
             FOR UPDATE OF v
         )
         UPDATE "Visit" v
-        SET "departedAt" = t.close_at
+        SET "departedAt" = ${closeDepartureStamp},
+            "departedVia" = 'FACILITY_CLOSE'::"VisitSource",
+            "facilityCloseId" = ${close.id}
         FROM t, old
         WHERE v.id = old.id
         RETURNING v.id, v."personId", old."departedAt" AS "oldDepartedAt", old."departedVia"::text AS "oldDepartedVia",
-                  v."departedAt", v."departedVia"::text AS "departedVia"`;
+                  v."departedAt", v."departedVia"::text AS "departedVia",
+                  NULLIF(old."facilityCloseId", ${close.id}) AS "supersededCloseId"`;
     await db.facilityClose.update({ where: { id: close.id }, data: { closedAt: newTime } });
     await logCloseDepartures(db, close.id, personActor(actorId), changes, "WEB_CORRECTION",
         { moved: true, ...(actorId !== close.closedById ? { correctedForCloserId: close.closedById } : {}) });

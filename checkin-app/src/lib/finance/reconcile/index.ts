@@ -42,7 +42,8 @@ import { reconcileReversals } from "./reversals";
  * match, or an order with no membership item raises a problem for the board rather
  * than activating. One policy check rides on top of the variant gate: a
  * non-volunteer family redeeming the board's volunteer discount code raises
- * DISCOUNT_UNAUTHORIZED instead of activating (see usesVolunteerCodeUnentitled).
+ * DISCOUNT_UNAUTHORIZED and still activates, as the webhook does (see
+ * usesVolunteerCodeUnentitled).
  *
  * The program side carries the parallel check, judged AT THE MONEY EVENT: a minted
  * `PRG{programId}-H{householdId}-XXXXXXXX` member-discount code redeemed on another
@@ -196,11 +197,11 @@ async function reconcilePass(): Promise<{ result: ReconcileResult; advanceTo: mi
             failedOrders.add(orderId);
             if (failedOrders.size >= CHECK_FAILED_LIMIT) {
                 // Reopens a resolved row, so a check that is still stopped is never hidden.
-                await raisePaymentException("CHECK_STOPPED", { shopifyOrderId: orderId, evidence: errorSummary(e), reopen: true });
+                await raisePaymentException("CHECK_STOPPED", { shopifyOrderId: orderId, evidence: errorSummary(e), reopen: true, reason: `The check failed on ${CHECK_FAILED_LIMIT} orders within a week (here: ${errorSummary(e)}), so it stopped at this order until it is fixed.` });
                 stopped = true;
                 break;
             }
-            await raisePaymentException("CHECK_FAILED", { shopifyOrderId: orderId, evidence: errorSummary(e) });
+            await raisePaymentException("CHECK_FAILED", { shopifyOrderId: orderId, evidence: errorSummary(e), reason: `The check could not process this order (${errorSummary(e)}).` });
         }
         if (settledBy && order.lastSyncedAt <= settledBy) {
             advanceTo = { syncedAt: order.lastSyncedAt, orderGid: order.orderGid };

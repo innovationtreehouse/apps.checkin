@@ -7,7 +7,7 @@ import { config, isStagingAccessAllowed } from './config';
 import { apiError } from './api-response';
 import { logBackendError } from './logger';
 import { isAcceptedSession } from './session/acceptedSession';
-import type { AuthenticatedUser, BusinessRole, AuthResult } from '@/types/auth';
+import type { AuthenticatedUser, AuthResult, NavRole } from '@/types/auth';
 
 /**
  * Authenticate a request — tries kiosk signature first, then session. Resolves the
@@ -100,7 +100,7 @@ export async function authenticateRequest(
 
 /**
  * Read the OPTIONAL web session for routes that legitimately serve anonymous
- * callers (the public program catalog, kiosk-tolerant attendance reads) and so
+ * callers (kiosk-tolerant attendance reads) and so
  * cannot use withAuth — which 401s anonymous.
  *
  * Built on authenticateRequest so there is ONE denied gate, not a parallel
@@ -129,8 +129,8 @@ export async function getOptionalSessionUser(req: Request): Promise<Authenticate
 export type SessionAuth = Extract<AuthResult, { type: 'session' }>;
 type RouteHandler<A, Ctx> = (req: NextRequest, auth: A, ctx: Ctx) => Promise<NextResponse>;
 type WrappedRoute<Ctx> = (req: Request, ctx?: Ctx) => Promise<NextResponse>;
-type SessionOnlyOptions = { roles?: BusinessRole[]; allowKiosk?: false };
-type KioskReadOptions = { roles?: BusinessRole[]; allowKiosk: true };
+type SessionOnlyOptions = { roles?: NavRole[]; allowKiosk?: false };
+type KioskReadOptions = { roles?: NavRole[]; allowKiosk: true };
 type KioskReadArgs<Ctx> = [KioskReadOptions, RouteHandler<AuthResult, Ctx>];
 type WithAuthArgs<Ctx> = [SessionOnlyOptions, RouteHandler<SessionAuth, Ctx>] | KioskReadArgs<Ctx>;
 

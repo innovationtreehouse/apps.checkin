@@ -1,6 +1,9 @@
 import { GetObjectCommand, HeadObjectCommand, NoSuchKey, NotFound, S3Client } from "@aws-sdk/client-s3";
 import { PDFDocument, StandardFonts, rgb, degrees } from "pdf-lib";
+import type { AgreementDocument } from "@/generated/prisma/client";
 import { config } from "@/lib/config";
+import prisma from "@/lib/prisma";
+import { currentAgreementVersion } from "@/lib/membership/agreementVersions";
 
 /**
  * Loader for the static agreement PDFs that get uploaded to Zoho Sign: the
@@ -11,10 +14,12 @@ import { config } from "@/lib/config";
  *
  * The PDF is NOT committed to the repo: it lives in a private S3 bucket and is
  * fetched here at runtime with the ECS task role (region + credentials come from
- * the environment — no static creds in the image). One bucket/key serves every
- * env; non-prod signatures are watermarked at upload time (see stampWatermark).
+ * the environment — no static creds in the image). Each adopted version has its
+ * own key (AgreementDocumentVersion.s3Key); one bucket serves every env, and
+ * non-prod signatures are watermarked at upload time (see stampWatermark).
  *
- * When the bucket is unset or the object is missing, loadAgreementPdf() throws
+ * When the bucket is unset, no version is adopted, or the object is missing,
+ * loadCurrentAgreementVersion() throws
  * AgreementUnavailableError (the sign endpoint then reports a clean 503) rather
  * than uploading a placeholder.
  */
@@ -46,22 +51,38 @@ function s3Client(): S3Client {
     return s3;
 }
 
-/** Read the membership agreement PDF from S3 and the geometry needed to place the signature fields. */
-export function loadAgreementPdf(): Promise<LoadedAgreement> {
-    return loadPdf(config.agreementPdfKey(), "Membership agreement", "AGREEMENT_PDF_S3_KEY");
+/** A document's current version, read from its version key, with that version's number. */
+export interface LoadedAgreementVersion extends LoadedAgreement {
+    version: number;
 }
 
-/** Read the Key Volunteer Agreement PDF (`KVA_PDF_S3_KEY`) the same way. */
-export function loadKvaPdf(): Promise<LoadedAgreement> {
-    return loadPdf(config.kvaPdfKey(), "Key Volunteer Agreement", "KVA_PDF_S3_KEY");
+const LABEL: Record<AgreementDocument, string> = {
+    MEMBERSHIP: "Membership agreement",
+    KEY_VOLUNTEER: "Key Volunteer Agreement",
+};
+
+/**
+ * Reads the document's current adopted version from its key in the agreement
+ * bucket, with the geometry needed to place the signature fields. Throws
+ * AgreementUnavailableError when no version is adopted or its file is missing.
+ */
+export async function loadCurrentAgreementVersion(document: AgreementDocument): Promise<LoadedAgreementVersion> {
+    const current = await currentAgreementVersion(prisma, document);
+    if (!current) {
+        throw new AgreementUnavailableError(`${LABEL[document]} has no adopted version on this instance.`);
+    }
+    const loaded = await loadPdf(current.s3Key, LABEL[document], `Restore version ${current.version}'s file there.`);
+    return { ...loaded, version: current.version };
 }
 
-/** True when the Key Volunteer Agreement PDF is in the bucket. */
-export async function kvaDocumentInPlace(): Promise<boolean> {
+/** True when the document's current adopted version has a file in the bucket. */
+export async function currentAgreementFileInPlace(document: AgreementDocument): Promise<boolean> {
     const bucket = config.agreementPdfBucket();
     if (!bucket) return false;
+    const current = await currentAgreementVersion(prisma, document);
+    if (!current) return false;
     try {
-        await s3Client().send(new HeadObjectCommand({ Bucket: bucket, Key: config.kvaPdfKey() }));
+        await s3Client().send(new HeadObjectCommand({ Bucket: bucket, Key: current.s3Key }));
         return true;
     } catch (e) {
         if (e instanceof NotFound || (e as { name?: string })?.name === "NotFound") return false;
@@ -69,12 +90,8 @@ export async function kvaDocumentInPlace(): Promise<boolean> {
     }
 }
 
-async function loadPdf(key: string, label: string, keyEnv: string): Promise<LoadedAgreement> {
-    const pdf = await readAgreementObject(
-        key,
-        label,
-        `Upload it there, or point AGREEMENT_PDF_S3_BUCKET and ${keyEnv} at the existing object.`,
-    );
+async function loadPdf(key: string, label: string, missingHint: string): Promise<LoadedAgreement> {
+    const pdf = await readAgreementObject(key, label, missingHint);
     const doc = await PDFDocument.load(pdf);
     const lastPageNo = doc.getPageCount() - 1;
     const { width, height } = doc.getPage(lastPageNo).getSize();
@@ -109,7 +126,7 @@ export async function readAgreementObject(key: string, label: string, missingHin
  * test signature is unmistakably marked as such, both in the signing ceremony and
  * on the final signed PDF. Server-controlled (driven by CHECKIN_ENV), so the
  * applicant can't remove or edit it. Page geometry is unchanged, so signature
- * field placement still matches loadAgreementPdf()'s dimensions. Never applied in
+ * field placement still matches loadCurrentAgreementVersion()'s dimensions. Never applied in
  * prod, which must produce a clean, binding agreement.
  */
 export async function stampWatermark(pdf: Buffer, text: string): Promise<Buffer> {

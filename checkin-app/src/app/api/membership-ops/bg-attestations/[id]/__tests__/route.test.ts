@@ -10,9 +10,14 @@
  * route.integration.test.ts.
  */
 import { getServerSession } from "next-auth/next";
+import { logBackendError } from "@/lib/logger";
 import { DELETE } from "../route";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
+jest.mock("@/lib/logger", () => ({
+    ...jest.requireActual("@/lib/logger"),
+    logBackendError: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/verify-kiosk", () => ({
     getKioskPublicKeys: jest.fn().mockReturnValue([]),
@@ -69,4 +74,15 @@ it("maps a concurrent double-delete's P2025 to 404, and writes no audit row", as
 
     expect(res.status).toBe(404);
     expect(tx.auditLog.create).not.toHaveBeenCalled();
+});
+
+it("500s an unexpected fault with a single ErrorLog write", async () => {
+    tx.backgroundCheckAttestation.delete.mockRejectedValue(new Error("db down"));
+    const quiet = jest.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await DELETE(req({ reason: "dup identity" }), ctx);
+
+    expect(res.status).toBe(500);
+    expect(logBackendError).toHaveBeenCalledTimes(1);
+    quiet.mockRestore();
 });

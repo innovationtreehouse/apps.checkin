@@ -24,6 +24,6 @@ export async function visitSubject(actorId: number, subjectId: number): Promise<
     if (actorId === subjectId) return subject;
 
     const lead = await householdLeadship(actorId);
-    if (!lead?.canManage || lead.householdId !== subject.householdId) return null;
+    if (!lead?.isLead || lead.householdId !== subject.householdId) return null;
     return subject;
 }

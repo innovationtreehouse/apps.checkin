@@ -69,7 +69,7 @@ export default function TurningEighteenPage() {
       <Card withBorder radius="md" padding="lg">
         <Text c="dimmed">
           Household members (excluding household leads) who are 18 or older as of{" "}
-          <strong>{formatDateOnly(current)}</strong> — the current member year — or as of{" "}
+          <strong>{formatDateOnly(current)}</strong> — the current Membership Year — or as of{" "}
           <strong>{formatDateOnly(next)}</strong>, the next one. Someone 18 only in the
           &ldquo;next&rdquo; column ages in on that boundary. Read-only.
         </Text>
@@ -93,7 +93,7 @@ export default function TurningEighteenPage() {
 
       <Alert color="blue" variant="light" title="Why this differs from the agreement lists">
         <Text size="sm">
-          This roster judges age <b>as of the member-year start</b>, because that is the cohort
+          This roster judges age <b>as of the Membership Year start</b>, because that is the cohort
           the board plans the year around. The individual-agreement lists on{" "}
           <Anchor component={Link} href="/membership-audit/compliance">Compliance</Anchor> judge
           age <b>as of today</b>, because an agreement is opened the day someone turns 18 — a
@@ -114,7 +114,7 @@ export default function TurningEighteenPage() {
           <Text c="dimmed">
             {enrolledOnly && dated.length > 0
               ? "Nobody on this list is enrolled in a program."
-              : "Nobody with a birthdate on file turns 18 by the next member year."}
+              : "Nobody with a birthdate on file turns 18 by the next Membership Year."}
           </Text>
         </Card>
       ) : (

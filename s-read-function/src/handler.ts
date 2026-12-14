@@ -8,7 +8,7 @@
  *   { "mode": "backfill" }                — Bulk Operation backfill / poll step
  */
 import { z } from "zod";
-import { prisma, loadDbConfig, loadShopifyConfig, reapStaleRuns, runRetention, logger, ConcurrentRunError } from "@checkin/s-ingest-core";
+import { prisma, loadDbConfig, loadFiscalYearEndMonth, loadShopifyConfig, reapStaleRuns, runRetention, logger, ConcurrentRunError } from "@checkin/s-ingest-core";
 import { createShopifyClient } from "./shopify/client.js";
 import { ensureStore } from "./sync/store.js";
 import { runIncremental } from "./sync/incremental.js";
@@ -48,6 +48,7 @@ export async function handler(event: unknown = {}): Promise<Record<string, unkno
   const { mode } = SyncEventSchema.parse(event ?? {});
   const dbCfg = loadDbConfig();
   const shopifyCfg = loadShopifyConfig();
+  const fiscalYearEndMonth = loadFiscalYearEndMonth();
   const client = createShopifyClient(shopifyCfg);
 
   // Push run freshness to the monitoring DB so the watchdog reads it there, instead of
@@ -71,7 +72,7 @@ export async function handler(event: unknown = {}): Promise<Record<string, unkno
       return await runBackfill(prisma, client, storeId, shopifyCfg, heartbeat);
     }
     const synced = await runIncremental(prisma, client, storeId, shopifyCfg, heartbeat);
-    return { ...synced, retention: await retentionOrSkip(storeId) };
+    return { ...synced, retention: await retentionOrSkip(storeId, fiscalYearEndMonth) };
   } catch (err) {
     if (err instanceof ConcurrentRunError) {
       logger.warn("sync skipped: another run is already in progress for this store", { storeId, mode });
@@ -82,9 +83,9 @@ export async function handler(event: unknown = {}): Promise<Record<string, unkno
 }
 
 /** The daily retention pass, taken after the sync releases the store's run lock. */
-async function retentionOrSkip(storeId: string): Promise<Record<string, unknown>> {
+async function retentionOrSkip(storeId: string, fiscalYearEndMonth: number): Promise<Record<string, unknown>> {
   try {
-    return await runRetention(prisma, storeId);
+    return await runRetention(prisma, storeId, fiscalYearEndMonth);
   } catch (err) {
     if (!(err instanceof ConcurrentRunError)) throw err;
     logger.warn("retention skipped: another run is already in progress for this store", { storeId });

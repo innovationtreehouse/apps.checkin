@@ -207,7 +207,7 @@ describe(EVENTS, () => {
         participant: { id: personId, name: `Person ${personId}` },
         rsvp: 'YES',
         isVolunteer: false,
-        isLead: false,
+        isProgramLeader: false,
     });
 
     it("lets a member read their sessions in the current shape", async () => {
@@ -223,11 +223,9 @@ describe(EVENTS, () => {
         expect(await res.json()).toEqual([row(99)]);
     });
 
-    it('passes the Program Leader flag under its new name', async () => {
-        const { isLead, ...rest } = row(5);
-        const renamed = { ...rest, isProgramLeader: isLead };
-        const { res } = await call(EVENTS, {}, { MyEventRow: [renamed] });
-        expect(await res.json()).toEqual([renamed]);
+    it('drops the Program Leader flag under its old name', async () => {
+        const { res } = await call(EVENTS, {}, { MyEventRow: [{ ...row(5), isLead: true }] });
+        expect(await res.json()).toEqual([row(5)]);
     });
 
     it('grants nothing above public', () => {
@@ -240,7 +238,6 @@ describe(EVENTS, () => {
         }
         expect(tierOf('MyEventRow', 'rsvp')).toBe(tierOf('RSVP', 'status'));
         expect(tierOf('MyEventRow', 'isVolunteer')).toBe(tierOf('ProgramVolunteer', 'personId'));
-        expect(tierOf('MyEventRow', 'isLead')).toBe(tierOf('Program', 'leadMentorId'));
         expect(tierOf('MyEventRow', 'isProgramLeader')).toBe(tierOf('Program', 'leadMentorId'));
     });
 });

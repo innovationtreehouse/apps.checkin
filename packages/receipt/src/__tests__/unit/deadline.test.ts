@@ -58,9 +58,11 @@ describe("captureDeadlines", () => {
   it.each([MAIL_TIME_BUDGET_MS, MAIL_CATCH_UP_BUDGET_MS])("ends a %i ms run's capture calls with its budget, and its end-of-run calls before the lease's call deadlines", (budgetMs) => {
     const started = Date.now();
     const leaseUntil = mailLeaseUntil(started, budgetMs);
-    const { read, end } = captureDeadlines(started, budgetMs, leaseUntil);
+    const { read, capture, end } = captureDeadlines(started, budgetMs, leaseUntil);
     expect(read).toBe(started + budgetMs);
-    expect(end).toBeGreaterThan(read);
+    // A capture started inside the budget may finish after it, and before the end-of-run calls'.
+    expect(capture).toBeGreaterThan(read);
+    expect(end).toBeGreaterThan(capture);
     expect(end).toBeLessThan(callDeadlines(leaseUntil).read);
   });
 

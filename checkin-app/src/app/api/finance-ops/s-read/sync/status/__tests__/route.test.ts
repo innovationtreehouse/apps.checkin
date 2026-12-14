@@ -35,7 +35,7 @@ describe('GET /api/finance-ops/s-read/sync/status', () => {
         expect(syncStatusMock).not.toHaveBeenCalled();
     });
 
-    it('403 for a signed-in member without board or sysadmin role', async () => {
+    it('403 for a signed-in member without the finance or board role', async () => {
         mockSession.mockResolvedValue({ user: { id: 5, isSysadmin: false, isBoardMember: false } });
         const res = await GET(getReq());
         expect(res.status).toBe(403);
@@ -45,6 +45,15 @@ describe('GET /api/finance-ops/s-read/sync/status', () => {
     it('returns the daily read and the later repair for a board member', async () => {
         syncStatusMock.mockResolvedValue({ scheduled: daily, running: null, laterRepair: repair });
         mockSession.mockResolvedValue(board);
+
+        const res = await GET(getReq());
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ scheduled: daily, running: null, laterRepair: repair });
+    });
+
+    it('returns the last-sync line to finance', async () => {
+        syncStatusMock.mockResolvedValue({ scheduled: daily, running: null, laterRepair: repair });
+        mockSession.mockResolvedValue({ user: { id: 8, isFinance: true, isBoardMember: false } });
 
         const res = await GET(getReq());
         expect(res.status).toBe(200);

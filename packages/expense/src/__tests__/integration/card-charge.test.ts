@@ -19,7 +19,7 @@ describeDb("card charges", () => {
     bindPorts({ signoff: directory({ approvers: { 200: [2] }, orgLevel: [100], finance: [3, 4], board: [5], households: [[1, 8]] }) });
     const id = await seedExpense({ state: "qb_pending", receiptTotalCents: opts.receiptTotalCents ?? 100 });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000", unitPriceCents: opts.unitPriceCents ?? 100 });
-    await seedApproval(id, li, { ownerId: opts.bucket ?? 100, status: "approved" });
+    await seedApproval(id, li, { budgetOwnerId: opts.bucket ?? 100, status: "approved" });
     await signAllLines(id);
     await db.expense.update({ where: { id }, data: { boardAuthorization: null } });
     return id;
@@ -202,7 +202,7 @@ describeDb("card charges", () => {
     bindPorts({ signoff: directory({ approvers: { 200: [2] }, finance: [3], board: [5] }) });
     const id = await seedExpense({ state: "qb_pending", needsReimbursement: true, reimburseePersonId: 1, receiptTotalCents: 200_000 });
     const li = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000", unitPriceCents: 200_000 });
-    await seedApproval(id, li, { ownerId: 200, status: "approved" });
+    await seedApproval(id, li, { budgetOwnerId: 200, status: "approved" });
     await signAllLines(id);
     await db.expense.update({ where: { id }, data: { boardAuthorization: null } });
     expect(await holds(id)).toEqual(["BOARD_APPROVAL"]);

@@ -3,7 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import MembershipOpsLayout from "../layout";
 
 const push = jest.fn();
-let mockPathname = "/membership-ops/participants";
+let mockPathname = "/membership-ops/people";
 let mockSession: { data: unknown; status: string };
 let mockCounts: unknown = null;
 
@@ -61,7 +61,7 @@ beforeEach(() => {
 
 describe("MembershipOpsLayout role gate", () => {
   it("admits a sysadmin, showing admin tabs (not the reviewer-only Review tab restriction)", () => {
-    renderLayout("/membership-ops/participants", {
+    renderLayout("/membership-ops/people", {
       data: { user: { id: 1, isSysadmin: true } },
       status: "authenticated",
     });
@@ -82,7 +82,7 @@ describe("MembershipOpsLayout role gate", () => {
   });
 
   it("redirects an authenticated user with none of the allowed roles", () => {
-    renderLayout("/membership-ops/participants", {
+    renderLayout("/membership-ops/people", {
       data: { user: { id: 3 } },
       status: "authenticated",
     });
@@ -91,7 +91,7 @@ describe("MembershipOpsLayout role gate", () => {
   });
 
   it("redirects unauthenticated callers", () => {
-    renderLayout("/membership-ops/participants", { data: null, status: "unauthenticated" });
+    renderLayout("/membership-ops/people", { data: null, status: "unauthenticated" });
     expect(push).toHaveBeenCalledWith("/");
   });
 });

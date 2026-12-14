@@ -3,6 +3,7 @@ import { describeDb } from "../helpers/db";
 import { initDb, prisma } from "../../db";
 import { resetDb } from "../helpers/db";
 import { create as createCategoryRoute, update as updateCategoryRoute } from "../../routes/categories";
+import { update as updateSubcategoryRoute } from "../../routes/subcategories";
 import { resolveOrCreateCategory, resolveOrCreateSubcategory } from "../../services/categoryService";
 
 beforeAll(async () => {
@@ -193,5 +194,40 @@ describeDb("category routes keep an archived category's letter reserved", () => 
       updateCategoryRoute({ req: body("Other", "A"), params: { id: String(other.id) } }),
     ).rejects.toMatchObject({ status: 409 });
     expect(await prisma.category.count({ where: { letter: "A" } })).toBe(1);
+  });
+});
+
+describeDb("catalog edits that keep a code fixed", () => {
+  const put = (id: number, body: object) => ({
+    req: new Request("http://test/api/catalog", { method: "PUT", body: JSON.stringify(body) }),
+    params: { id: String(id) },
+  });
+
+  it("refuses to change the letter of a category that has items", async () => {
+    await resetDb();
+    const cat = await seedCategory("Tools", "T");
+    const sub = await seedSubcategory(cat.id);
+    await prisma.item.create({
+      data: { gtin13: "0011111111116", name: "Hammer", categoryId: cat.id, subcategoryId: sub.id, sequence: 1, usageBehavior: "Durable" },
+    });
+
+    await expect(updateCategoryRoute(put(cat.id, { name: "Tools", letter: "U" }))).rejects.toMatchObject({
+      status: 409,
+      message: "Cannot change letter: items exist in this category",
+    });
+
+    expect((await prisma.category.findUniqueOrThrow({ where: { id: cat.id } })).letter).toBe("T");
+  });
+
+  it("renames a subcategory and ignores a number in the body", async () => {
+    await resetDb();
+    const cat = await seedCategory();
+    const sub = await seedSubcategory(cat.id, "Old Name", 3);
+
+    await updateSubcategoryRoute(put(sub.id, { name: "New Name", number: 9 }));
+
+    const after = await prisma.subcategory.findUniqueOrThrow({ where: { id: sub.id } });
+    expect(after.name).toBe("New Name");
+    expect(after.number).toBe(3);
   });
 });

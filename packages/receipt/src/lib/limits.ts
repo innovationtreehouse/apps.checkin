@@ -1,4 +1,4 @@
-// Daily intake limits. Each window is the rolling 24 hours before the request.
+// Intake limits. Each daily window is the rolling 24 hours before the request.
 
 export interface ReceiptLimits {
   /** Uploads one person may make by hand, or be assigned by finance; counts all their receipts. */
@@ -13,6 +13,8 @@ export interface ReceiptLimits {
   uploadBytesPerDay: number;
   /** Model calls (auto upload and retry) one person may make. */
   ocrCallsPerPersonPerDay: number;
+  /** Mailed receipts one sender may have waiting on reading or on themselves (not on finance); past it their next mailed file is refused. Not a daily window. */
+  mailWaitingPerSender: number;
 }
 
 const MB = 1024 * 1024;
@@ -24,6 +26,7 @@ export const DEFAULT_LIMITS: ReceiptLimits = {
   uploadBytesPerPersonPerDay: 100 * MB,
   uploadBytesPerDay: 500 * MB,
   ocrCallsPerPersonPerDay: 50,
+  mailWaitingPerSender: 50,
 };
 
 export const DAY_MS = 24 * 60 * 60 * 1000;

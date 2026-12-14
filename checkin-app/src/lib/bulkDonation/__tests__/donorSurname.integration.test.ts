@@ -7,6 +7,7 @@
  */
 import prisma from '@/lib/prisma';
 import { householdMembersOf, householdsSharingSurname } from '../donorSurname';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const TAG = 'donor-surname-merge-test';
 const goneId = 2_000_000_000;
@@ -20,7 +21,7 @@ async function cleanup() {
 }
 
 async function person(label: string, name: string, householdId: number) {
-    return prisma.person.create({ data: { email: `${label}-${TAG}@example.com`, name, householdId } });
+    return fixtureClient.person.create({ data: { email: `${label}-${TAG}@example.com`, name, householdId } });
 }
 
 let survivor: number;

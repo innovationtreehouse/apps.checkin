@@ -58,7 +58,7 @@ async function viewIdsOrHidden(p: ExpensePrincipal): Promise<string[] | null> {
 /** A submission time after everything beforeEach seeds, `i` seconds apart, so the order never ties. */
 const later = (i: number) => new Date(Date.now() + 60_000 + i * 1000);
 
-async function seedLines(opts: Parameters<typeof seedExpense>[0], approvals: { ownerId: number | null; status?: string }[]): Promise<string> {
+async function seedLines(opts: Parameters<typeof seedExpense>[0], approvals: { budgetOwnerId: number | null; status?: string }[]): Promise<string> {
   const id = await seedExpense({ state: "owner_approval", submitterId: 1, ...opts });
   for (const a of approvals) await seedApproval(id, await seedLineItem(id), a);
   return id;
@@ -72,15 +72,15 @@ describeDb("lines waiting on the caller's approval", () => {
 
   beforeEach(async () => {
     bindPorts({ signoff: directory(DIRECTORY) });
-    both = await seedLines({}, [{ ownerId: 100 }, { ownerId: 200 }]);
-    mixed = await seedLines({}, [{ ownerId: 100 }, { ownerId: 100 }, { ownerId: 100, status: "approved" }]);
-    approversOwn = await seedLines({ submitterId: 2 }, [{ ownerId: 100 }]);
-    await seedLines({ state: "assign_ownership" }, [{ ownerId: 100 }]);
-    await seedLines({ state: "qb_pending" }, [{ ownerId: 100, status: "approved" }]);
-    await seedLines({}, [{ ownerId: 100, status: "exception_raised" }]);
-    await seedLines({ backfill: true }, [{ ownerId: 100 }]);
-    moved = await seedLines({}, [{ ownerId: 100, status: "finance_assigned" }]);
-    await seedLines({}, [{ ownerId: 7 }]);
+    both = await seedLines({}, [{ budgetOwnerId: 100 }, { budgetOwnerId: 200 }]);
+    mixed = await seedLines({}, [{ budgetOwnerId: 100 }, { budgetOwnerId: 100 }, { budgetOwnerId: 100, status: "approved" }]);
+    approversOwn = await seedLines({ submitterId: 2 }, [{ budgetOwnerId: 100 }]);
+    await seedLines({ state: "assign_ownership" }, [{ budgetOwnerId: 100 }]);
+    await seedLines({ state: "qb_pending" }, [{ budgetOwnerId: 100, status: "approved" }]);
+    await seedLines({}, [{ budgetOwnerId: 100, status: "exception_raised" }]);
+    await seedLines({ backfill: true }, [{ budgetOwnerId: 100 }]);
+    moved = await seedLines({}, [{ budgetOwnerId: 100, status: "finance_assigned" }]);
+    await seedLines({}, [{ budgetOwnerId: 7 }]);
   });
 
   describe.each(ROLES)("for %s", (_name, p) => {
@@ -105,7 +105,7 @@ describeDb("lines waiting on the caller's approval", () => {
   });
 
   it("counts nothing for a Board member who approves no bucket: their approvals count in Finance review", async () => {
-    await seedLines({ submitterId: 6 }, [{ ownerId: 200 }]);
+    await seedLines({ submitterId: 6 }, [{ budgetOwnerId: 200 }]);
     as(BOARD);
     expect(await viewIds(BOARD)).toEqual([]);
     expect(await signoffsAwaitingCount(BOARD)).toBe(0);
@@ -125,8 +125,8 @@ describeDb("lines waiting on the caller's approval", () => {
   });
 
   it("does not let newer expenses with nothing for the caller crowd older work out of the cap", async () => {
-    for (let i = 0; i < SIGNOFF_BADGE_EXPENSE_CAP; i++) await seedLines({}, [{ ownerId: 100 }]);
-    await seedLines({ needsReimbursement: true }, [{ ownerId: 100 }]);
+    for (let i = 0; i < SIGNOFF_BADGE_EXPENSE_CAP; i++) await seedLines({}, [{ budgetOwnerId: 100 }]);
+    await seedLines({ needsReimbursement: true }, [{ budgetOwnerId: 100 }]);
     as(CONFLICTED_APPROVER);
     expect(await viewIds(CONFLICTED_APPROVER)).toEqual([approversOwn]);
     expect(await signoffsAwaitingCount(CONFLICTED_APPROVER)).toBe(1);
@@ -134,7 +134,7 @@ describeDb("lines waiting on the caller's approval", () => {
   });
 
   it("caps the badges at the newest expenses that have work for the caller, and still lists the rest", async () => {
-    for (let i = 0; i < SIGNOFF_BADGE_EXPENSE_CAP; i++) await seedLines({ submittedAt: later(i) }, [{ ownerId: 200 }]);
+    for (let i = 0; i < SIGNOFF_BADGE_EXPENSE_CAP; i++) await seedLines({ submittedAt: later(i) }, [{ budgetOwnerId: 200 }]);
     as(OTHER_APPROVER);
     expect(await signoffsAwaitingCount(OTHER_APPROVER)).toBe(SIGNOFF_BADGE_EXPENSE_CAP);
     expect((await expenseActionCounts(OTHER_APPROVER)).owner_approval).toBe(SIGNOFF_BADGE_EXPENSE_CAP);

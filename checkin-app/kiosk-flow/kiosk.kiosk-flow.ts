@@ -34,6 +34,16 @@ describe("kiosk flow: the shipped image", () => {
         await kioskShowsOnly([keyholderId, otherId]);
     }
 
+    /** A saved view with both kinds of entry: the keyholder from the server's roster, the other only from a queued scan. */
+    async function keyholderInsideOtherQueued() {
+        badge(keyholderId);
+        await serverShowsOnly([keyholderId]);
+        await kioskShowsOnly([keyholderId]);
+        await linkDown();
+        badge(otherId);
+        await kioskShowsOnly([keyholderId, otherId]);
+    }
+
     beforeAll(async () => {
         board = await loginAs("boardmember@example.com");
         keyholderId = (await loginAs("keyholder2@example.com")).personaId;
@@ -82,14 +92,41 @@ describe("kiosk flow: the shipped image", () => {
         await serverShowsOnly([]);
     });
 
-    it("an older image runs against a file the new image wrote, and drains its queue", async () => {
+    it("the new image keeps, offline, the saved view and queue the old image wrote", async () => {
+        await startKiosk("old");
+        await keyholderInsideOtherQueued();
+        await stopKiosk();
+
         await startKiosk("new");
-        await linkDown();
+        await kioskShowsOnly([keyholderId, otherId]);
+        await linkUp();
+        await serverShowsOnly([keyholderId, otherId]);
+
+        // The keyholder leaves first, so no one closes the building.
+        await afterRepeatFilter();
+        badge(keyholderId);
+        await serverShowsOnly([otherId]);
+        await afterRepeatFilter();
         badge(otherId);
-        await kioskShowsOnly([otherId]);
+        await serverShowsOnly([]);
+    });
+
+    it("a rollback to the old image keeps the new image's saved view, and the new image keeps the old one's", async () => {
+        await startKiosk("new");
+        await keyholderInsideOtherQueued();
         await stopKiosk();
 
         await startKiosk("old");
+        await kioskShowsOnly([keyholderId, otherId]);
+        await linkUp();
+        await serverShowsOnly([keyholderId, otherId]);
+        await linkDown();
+        await afterRepeatFilter();
+        badge(keyholderId);
+        await kioskShowsOnly([otherId]);
+        await stopKiosk();
+
+        await startKiosk("new");
         await kioskShowsOnly([otherId]);
         await linkUp();
         await serverShowsOnly([otherId]);

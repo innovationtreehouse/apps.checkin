@@ -11,7 +11,8 @@ Kinds (top-level "type" field selects the loader):
   program        -> POST /api/programs, then POST /api/events per session
   event          -> POST /api/events (one-time)
   tools          -> POST /api/shop/tools per tool
-  certifications -> POST /api/shop/certifications per row
+  certifications -> POST /api/shop/certifications per row (levels below certifier
+                    are set signed in as a certifier on the tool)
   visits         -> POST /api/attendance/manual per visit (recorded for the persona)
 
 Usage:
@@ -184,8 +185,8 @@ def _resolve_tool_id(api, row, cache):
     return hits[0]["id"]
 
 
-def _participant_id_by_ref(api, ref):
-    """Resolve a participant by exact name OR exact email."""
+def _participant_by_ref(api, ref):
+    """Resolve a participant record by exact name OR exact email."""
     found = api.get("/api/people/search?q=" + urllib.parse.quote(ref))
     people = found.get("people", [])
     r = ref.lower()
@@ -197,35 +198,79 @@ def _participant_id_by_ref(api, ref):
     if len(exact) > 1:
         dupes = ", ".join(f'#{p["id"]} {p["email"]}' for p in exact)
         raise SystemExit(f"{ref!r} is ambiguous: {dupes}. Use the id instead.")
-    return exact[0]["id"]
+    return exact[0]
+
+
+def _participant_id_by_ref(api, ref):
+    return _participant_by_ref(api, ref)["id"]
 
 
 def _participant_id_by_name(api, name):
     return _participant_id_by_ref(api, name)
 
 
-def _resolve_participant_id(api, row):
+def _resolve_participant(api, row):
     if row.get("participantId"):
-        return row["participantId"]
+        found = api.get("/api/people/search?q=" + str(row["participantId"])).get("people", [])
+        hit = next((p for p in found if p["id"] == row["participantId"]), None)
+        if not hit:
+            raise SystemExit(f"No participant with id {row['participantId']}.")
+        return hit
     name = row.get("participantName")
     if not name:
         raise SystemExit("cert row needs participantId or participantName")
-    return _participant_id_by_name(api, name)
+    return _participant_by_ref(api, name)
+
+
+CERTIFIER_LEVEL = "MAY_CERTIFY_OTHERS"
+
+
+def _certifier_for(api, tool_id, target):
+    """A seeded persona holding the certifier level on the tool, outside the target's household."""
+    statuses = api.get(f"/api/shop/certifications?toolId={tool_id}").get("ToolStatus", [])
+    target_household = (target.get("household") or {}).get("id")
+    for s in statuses:
+        person = s.get("person") or {}
+        if s.get("level") != CERTIFIER_LEVEL or person.get("id") == target["id"]:
+            continue
+        personas = api.get("/api/auth/dev-personas?q="
+                           + urllib.parse.quote(person.get("name", ""))).get("personas", [])
+        persona = next((p for p in personas if p["id"] == person["id"]), None)
+        if persona and persona.get("householdId") != target_household:
+            return persona
+    raise SystemExit(f"No seeded certifier on tool {tool_id} outside {target['name']!r}'s household."
+                     " Add a MAY_CERTIFY_OTHERS row for one before this row.")
 
 
 def load_certifications(api, doc, actor):
+    # The actor (the Board by default) grants the certifier level; every level below
+    # it is set by a certifier on that tool, so those rows sign in as one.
     cache = {"tools": None}
+    rows = []
     for c in doc["certifications"]:
-        body = {
-            # Certifications take personId; enrollments take participantId.
-            "personId": _resolve_participant_id(api, c),
+        rows.append({
+            "target": _resolve_participant(api, c),
             "toolId": _resolve_tool_id(api, c, cache),
             "level": c["level"],
+        })
+    rows.sort(key=lambda r: r["level"] != CERTIFIER_LEVEL)
+
+    signed_in = actor
+    for row in rows:
+        if row["level"] != CERTIFIER_LEVEL:
+            certifier = _certifier_for(api, row["toolId"], row["target"])
+            if certifier["id"] != signed_in["id"]:
+                signed_in = api.login_as_persona(certifier["id"])
+        body = {
+            # Certifications take personId; enrollments take participantId.
+            "personId": row["target"]["id"],
+            "toolId": row["toolId"],
+            "level": row["level"],
         }
         r = api.post_json("/api/shop/certifications", body)
         cert = r.get("certification", {})
-        print(f"  cert person {cert.get('personId')} tool {cert.get('toolId')}"
-              f" -> {cert.get('level')}")
+        print(f"  {signed_in.get('email')}: cert person {cert.get('personId')}"
+              f" tool {cert.get('toolId')} -> {cert.get('level')}")
 
 
 def _post_visits(api, email, visits):
@@ -270,7 +315,7 @@ def load_enrollments(api, doc, actor):
         for ref in e["attendees"]:
             part_id = ref if isinstance(ref, int) else _participant_id_by_ref(api, ref)
             r = api.post_json(f"/api/programs/{pid}/participants",
-                              {"participantId": part_id, "override": True}, soft=True)
+                              {"personId": part_id, "override": True}, soft=True)
             if r.get("error") and "already enrolled" not in r["error"]:
                 print(f"    {ref}: {r['error']}")
             else:

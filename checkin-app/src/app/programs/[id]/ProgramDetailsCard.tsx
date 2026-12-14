@@ -67,7 +67,7 @@ export default function ProgramDetailsCard({ program, ageRange, enrolledCount, i
           <>
             <Divider />
             {program.orgMemberPriceCents !== null && <Text><strong>Treehouse Member Price:</strong> {formatCents(program.orgMemberPriceCents)}</Text>}
-            {nonOrgMemberPriceCents !== null && <Text><strong>Non-Member Price:</strong> {formatCents(nonOrgMemberPriceCents)}</Text>}
+            {nonOrgMemberPriceCents !== null && <Text><strong>Full Price:</strong> {formatCents(nonOrgMemberPriceCents)}</Text>}
             {(!program.orgMemberPriceCents && !nonOrgMemberPriceCents) && <Text><strong>Cost:</strong> Free</Text>}
           </>
         )}

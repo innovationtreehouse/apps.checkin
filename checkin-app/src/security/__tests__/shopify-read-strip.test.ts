@@ -6,8 +6,9 @@
  *
  *   1. Tiering: the raw payload and bulk JSONL are `secret`; buyer and refund-note
  *      columns are `personal`; every other mirror field is `internal`.
- *   2. Admission: every route admits BOARD only — sysadmin, finance, other roles,
- *      a kiosk-less plain session and no session are refused.
+ *   2. Admission: the payment queue, its last-sync reads, the sync trigger and the
+ *      reconcile admit FINANCE or BOARD; diagnose and the match audit admit BOARD
+ *      only. Every other role, a plain session and no session are refused.
  *   3. Stripping: the secret columns never leave under any view, for any role;
  *      the buyer columns leave only through the board's match-audit view.
  *
@@ -41,6 +42,14 @@ const ENDPOINTS = [
     'GET /api/finance-ops/s-read/match-audit',
     'POST /api/finance-ops/s-read/match-audit/track',
 ];
+const FINANCE_ENDPOINTS = [
+    'GET /api/finance-ops/payments',
+    'GET /api/finance-ops/s-read/sync',
+    'GET /api/finance-ops/s-read/sync/status',
+    'POST /api/finance-ops/s-read/sync',
+    'POST /api/finance-ops/payments/reconcile',
+];
+const BOARD_ONLY_ENDPOINTS = ENDPOINTS.filter(e => !FINANCE_ENDPOINTS.includes(e));
 const MATCH_AUDIT = 'GET /api/finance-ops/s-read/match-audit';
 const RECONCILE = 'POST /api/finance-ops/payments/reconcile';
 const SYNC_STATUS = 'GET /api/finance-ops/s-read/sync/status';
@@ -81,6 +90,7 @@ function leakyBag() {
         ShopRefund: { refundGid: 'gid://shopify/Refund/1', note: 'refund for A Buyer' },
         MatchAuditOrderRow: { bucket: 'UNCLAIMED_PAID', orderLegacyId: '1', customerEmail: 'buyer@example.com' },
         PaymentQueueRow: { id: 3, kind: 'UNMATCHED_ORDER', familyEmail: 'family@example.com' },
+        PaymentQueueOrder: { customerEmail: 'buyer@example.com', processedAt: '2026-11-30T10:00:00.000Z' },
     };
 }
 
@@ -113,9 +123,10 @@ describe('mirror tiering', () => {
         }
     });
 
-    it('synthetic contact fields carry the tier of their source column', () => {
+    it('synthetic contact fields carry the tier the route grants them under', () => {
         expect(synthetic.classifications.MatchAuditOrderRow.customerEmail).toBe('personal');
         expect(synthetic.classifications.PaymentQueueRow.familyEmail).toBe('pii');
+        expect(synthetic.classifications.PaymentQueueOrder.customerEmail).toBe('pii');
     });
 });
 
@@ -130,7 +141,21 @@ describe('mirror registry — admission', () => {
         expect((await call(endpoint)).status).toBe(401);
     });
 
-    it.each(ENDPOINTS)('%s refuses every non-board role with 403', async (endpoint) => {
+    it.each(FINANCE_ENDPOINTS)('%s refuses every role but finance and board with 403', async (endpoint) => {
+        for (const flag of FLAGS.filter(f => f !== 'isBoardMember' && f !== 'isFinance')) {
+            signIn([flag]);
+            expect([flag, (await call(endpoint)).status]).toEqual([flag, 403]);
+        }
+        signIn([]);
+        expect((await call(endpoint)).status).toBe(403);
+    });
+
+    it.each(FINANCE_ENDPOINTS)('%s admits finance', async (endpoint) => {
+        signIn(['isFinance']);
+        expect((await call(endpoint)).status).toBe(200);
+    });
+
+    it.each(BOARD_ONLY_ENDPOINTS)('%s refuses every non-board role with 403', async (endpoint) => {
         for (const flag of FLAGS.filter(f => f !== 'isBoardMember')) {
             signIn([flag]);
             expect([flag, (await call(endpoint)).status]).toEqual([flag, 403]);
@@ -170,6 +195,43 @@ describe('mirror registry — stripping', () => {
             const { body } = await call(endpoint);
             expect([endpoint, 'familyEmail' in body.PaymentQueueRow]).toEqual([endpoint, endpoint === 'GET /api/finance-ops/payments']);
         }
+    });
+
+    it('ships the queue order\'s buyer email only on the payment queue, to finance and the board', async () => {
+        for (const [flags, endpoints] of [[['isBoardMember'], ENDPOINTS], [['isFinance'], FINANCE_ENDPOINTS]] as [Flag[], string[]][]) {
+            signIn(flags);
+            for (const endpoint of endpoints) {
+                const { body } = await call(endpoint);
+                expect([flags, endpoint, 'customerEmail' in body.PaymentQueueOrder]).toEqual([flags, endpoint, endpoint === 'GET /api/finance-ops/payments']);
+            }
+        }
+    });
+
+    it('the payment queue keeps a row\'s order panel for finance and the board', () => {
+        const row = {
+            id: 3,
+            kind: 'UNMATCHED_ORDER',
+            orderName: '#1042',
+            reason: 'Bought straight from the store, not through a checkout link.',
+            reasonAsOfNow: false,
+            order: {
+                customerEmail: 'buyer@example.com',
+                processedAt: '2026-11-30T10:00:00.000Z',
+                attributes: [{ key: 'Program_ID', value: '12' }, { key: 'CheckMeIn_Checkout_Sig', value: null }],
+                lines: [{ title: 'Robotics', quantity: 1, currentQuantity: 1, variantId: '555', sellsAs: 'Robotics' }],
+                relatedOrders: [{ legacyId: '1038', name: '#1038', processedAt: null, financialStatus: 'PAID', totalCents: 5000, totalRefundedCents: 0, cancelledAt: null, sameEmail: true, sameVariant: true }],
+            },
+        };
+        for (const [, tokens] of getRoute('GET /api/finance-ops/payments')!.orderedView) {
+            expect(stripValue('PaymentQueueRow', { ...row, order: { ...row.order, rawPayload: 'x' } }, tokens, ctx())).toEqual(row);
+        }
+    });
+
+    it.each(FINANCE_ENDPOINTS)('%s ships finance what it ships the board', async (endpoint) => {
+        signIn(['isBoardMember']);
+        const board = (await call(endpoint)).body;
+        signIn(['isFinance']);
+        expect((await call(endpoint)).body).toEqual(board);
     });
 
     it('for every role and every registered view, secret columns are stripped and personal ones need a personal grant', () => {

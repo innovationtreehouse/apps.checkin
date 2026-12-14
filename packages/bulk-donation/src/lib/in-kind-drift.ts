@@ -55,7 +55,7 @@ export async function checkInKindQbDrift(orgId: string, client: QuickBooksClient
       else {
         if (p.bookedTotalCents !== null && dollarsToCents(entry.TotalAmt) !== p.bookedTotalCents) fields.push("amount");
         if (bookedDate !== null && entry.TxnDate !== bookedDate) fields.push("date");
-        if (p.matchState === QB_MATCH_STATE.CREATED && appKeyOf(entry) !== inKindKey(client.env, orgId, p.source, p.giftId)) fields.push("key");
+        if (p.matchState === QB_MATCH_STATE.CREATED && appKeyOf(entry) !== inKindKey(p.source, p.giftId)) fields.push("key");
         if (bookedDate === null) await db.inKindBooking.update({ where: { id: b.id }, data: { bookedTxnDate: entry.TxnDate } });
       }
       if (fields.length > 0) changes.push(`${b.qbEntity} ${b.qbTxnId} ${fields.join(", ")}`);

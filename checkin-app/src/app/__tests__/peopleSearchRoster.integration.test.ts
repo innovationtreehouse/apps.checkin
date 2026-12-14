@@ -14,6 +14,7 @@
 
 import { GET } from '@/app/api/people/search/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { getServerSession } from 'next-auth/next';
 
@@ -81,7 +82,7 @@ describe('GET /api/people/search?roster=active', () => {
         status: 'ACTIVE' | 'NONE',
         process?: { kind: 'INITIAL' | 'RENEWAL'; status: 'ACTIVE' | 'ARCHIVED'; stageEnteredAt: Date; appliesToYear?: number },
     ) =>
-        prisma.person.create({
+        fixtureClient.person.create({
             data: {
                 name,
                 email: `${slug}-${TAG}@example.com`,

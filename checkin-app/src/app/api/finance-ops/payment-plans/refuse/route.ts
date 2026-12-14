@@ -4,8 +4,7 @@ import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { ENROLLMENT_WRITES } from "@/lib/programs/enrollmentState";
-import type { Prisma } from "@/generated/prisma/client";
+import { denyPaymentPlan } from "@/lib/programs/enrollmentCommands";
 
 // Denies a pending scholarship / payment-plan request — the sibling of
 // POST /api/finance-ops/payment-plans (approve).
@@ -18,22 +17,23 @@ import type { Prisma } from "@/generated/prisma/client";
 // docs/architecture/PROGRAM_CAPACITY_AND_SCHOLARSHIPS.md).
 // A request whose hold failed has no seat to keep: denying it returns the row to
 // an ordinary unpaid claim, and only the audit log records the denial.
+// Finance decides a family's request; the route still refuses the decider's own household.
 export const POST = withAuth(
-    { roles: ['isBoardMember'] },
+    { roles: ['isFinance'] },
     async (req, auth) => {
         try {
             const body = await req.json();
             const programId = parseInt(body.programId, 10);
-            const participantId = parseInt(body.participantId, 10);
+            const personId = parseInt(body.personId, 10);
 
-            if (Number.isNaN(programId) || Number.isNaN(participantId)) {
-                return apiError("programId and participantId are required", 400);
+            if (Number.isNaN(programId) || Number.isNaN(personId)) {
+                return apiError("programId and personId are required", 400);
             }
 
 
             // Conflict of interest: mirrors approve — no actor may refuse their OWN
             // household's request either. No role bypasses this.
-            const target = await prisma.person.findUnique({ where: { id: participantId }, select: { householdId: true } });
+            const target = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } });
             if (await hasHouseholdConflict(prisma, auth.user.id, target?.householdId)) {
                 return apiError("You cannot refuse your own household's payment plan — someone outside your household must.", 403);
             }
@@ -44,42 +44,15 @@ export const POST = withAuth(
             // request is a no-op error, mirroring approve's guard. Transactional
             // true->false guard: a double-refuse (already false) 409s instead of
             // re-stamping paymentPlanDeniedAt.
-            const denied = await prisma.$transaction(async (tx) => {
-                const held = await tx.programParticipant.updateMany({
-                    where: { programId, personId: participantId, ...ENROLLMENT_WRITES.denyHeld.where },
-                    data: ENROLLMENT_WRITES.denyHeld.data(deniedAt),
-                });
-
-                let auditData: Prisma.InputJsonObject = ENROLLMENT_WRITES.denyHeld.data(deniedAt);
-                if (held.count === 0) {
-                    const noHold = await tx.programParticipant.updateMany({
-                        where: { programId, personId: participantId, ...ENROLLMENT_WRITES.denyUnheld.where },
-                        data: ENROLLMENT_WRITES.denyUnheld.data(),
-                    });
-                    if (noHold.count === 0) return false;
-                    auditData = { ...ENROLLMENT_WRITES.denyUnheld.data(), deniedAt: deniedAt.toISOString(), reason: "payment_plan_denied_no_hold" };
-                }
-
-                await tx.auditLog.create({
-                    data: {
-                        actorId: auth.user.id,
-                        action: "EDIT",
-                        tableName: "ProgramParticipant",
-                        affectedEntityId: participantId,
-                        secondaryAffectedEntity: programId,
-                        newData: auditData,
-                    },
-                });
-                return true;
-            });
+            const denied = await prisma.$transaction((tx) => denyPaymentPlan(tx, { programId, personId }, auth.user.id, deniedAt));
 
             if (!denied) {
                 return apiError("No pending payment-plan request", 409);
             }
 
             // Denial is deliberately silent — no automatic applicant email: the ack
-            // at request time is the only automatic applicant email; the board
-            // communicates decisions, including this one, manually.
+            // at request time is the only automatic applicant email; the
+            // Scholarship Review Team communicates decisions, including this one, manually.
 
             return NextResponse.json({ success: true });
         } catch (error) {

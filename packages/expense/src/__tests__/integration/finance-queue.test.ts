@@ -112,7 +112,7 @@ describeDb("finance queue — QuickBooks tab", () => {
   it("lists an outboxed expense stopped for a bucket with no Class, and leaves a retired review out", async () => {
     const id = await seedExpense({ state: "qb_complete" });
     const line = await seedLineItem(id);
-    await seedApproval(id, line, { ownerId: null, status: "approved" });
+    await seedApproval(id, line, { budgetOwnerId: null, status: "approved" });
     await db.expenseEvent.create({ data: { orgId: ORG, expenseId: id } });
     await db.expenseFlag.create({ data: { orgId: ORG, expenseId: id, kind: "QB_NO_CLASS", audience: "FINANCE" } });
 
@@ -152,7 +152,7 @@ describeDb("finance queue — To sign and Board tabs", () => {
   async function pending(opts: { receiptTotalCents?: number } = {}) {
     const id = await seedExpense({ state: "qb_pending", receiptTotalCents: opts.receiptTotalCents ?? 100 });
     const line = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, line, { ownerId: 100, status: "approved" });
+    await seedApproval(id, line, { budgetOwnerId: 100, status: "approved" });
     return { id, line };
   }
 
@@ -177,8 +177,8 @@ describeDb("finance queue — To sign and Board tabs", () => {
   it("counts only lines whose earlier steps are done, from the line-actions function, in any open state", async () => {
     const id = await seedExpense({ state: "owner_approval" });
     const [approved, pendingLine] = [await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" }), await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" })];
-    await seedApproval(id, approved, { ownerId: 100, status: "approved" });
-    await seedApproval(id, pendingLine, { ownerId: 100, status: "pending" });
+    await seedApproval(id, approved, { budgetOwnerId: 100, status: "approved" });
+    await seedApproval(id, pendingLine, { budgetOwnerId: 100, status: "pending" });
     expect(await codes(FINANCE, "toSign", id)).toEqual(["TREASURER_SIGNATURE"]);
     expect((await financeQueueCounts(FINANCE)).toSign).toMatchObject({ actionable: 1, total: 1, byReason: { TREASURER_SIGNATURE: 1 } });
   });
@@ -187,7 +187,7 @@ describeDb("finance queue — To sign and Board tabs", () => {
     bindPorts({ signoff: directory({ orgLevel: [7], finance: [3], board: [5], households: [[1, 8]] }) });
     const id = await seedExpense({ state: "qb_pending", receiptTotalCents: 60_000 });
     const line = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, line, { ownerId: 7, status: "approved" });
+    await seedApproval(id, line, { budgetOwnerId: 7, status: "approved" });
     expect(await codes(BOARD, "board", id)).not.toContain("BOARD_SIGNATURE");
     await db.expenseLineSignoff.create({ data: { expenseId: id, lineItemId: line, seat: "TREASURER", signerUserId: 3 } });
     expect(await codes(BOARD, "board", id)).toContain("BOARD_SIGNATURE");
@@ -214,7 +214,7 @@ describeDb("finance queue — a signer held in owner approval", () => {
   it("lists an owner-approval expense whose seat no one without a conflict can fill in the Board tab, as the expense page does", async () => {
     bindPorts({ signoff: directory({ orgLevel: [7], finance: [3], board: [5], households: [[1, 3, 5]] }) });
     const id = await seedExpense({ state: "owner_approval", receiptTotalCents: 100_000 });
-    await seedApproval(id, await seedLineItem(id), { ownerId: 7, status: "approved" });
+    await seedApproval(id, await seedLineItem(id), { budgetOwnerId: 7, status: "approved" });
     expect(await codes(principal(6, { isBoard: true }), "board", id)).toContain("SIGNER_HELD");
   });
 });
@@ -225,9 +225,9 @@ describeDb("finance queue — line approvals only the Board can give", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, orgLevel: [7], finance: [3], board: [5, 6], households: [[1, 6]] }) });
   });
 
-  async function awaiting(ownerId: number) {
+  async function awaiting(budgetOwnerId: number) {
     const id = await seedExpense({ state: "owner_approval" });
-    await seedApproval(id, await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" }), { ownerId, status: "pending" });
+    await seedApproval(id, await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" }), { budgetOwnerId, status: "pending" });
     return id;
   }
 
@@ -279,7 +279,7 @@ describeDb("finance queue — the Finance review pill", () => {
   async function signable(submittedAt: Date) {
     const id = await seedExpense({ state: "qb_pending", submittedAt });
     const line = await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" });
-    await seedApproval(id, line, { ownerId: 100, status: "approved", decidedByUserId: 2 });
+    await seedApproval(id, line, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
     return { id, line };
   }
 

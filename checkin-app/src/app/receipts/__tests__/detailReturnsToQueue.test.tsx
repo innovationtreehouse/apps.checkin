@@ -25,7 +25,7 @@ let mockLoads: Record<string, unknown> = {};
 
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
-  useLoad: (path: string | null) => ({ data: path === null ? null : mockLoads[path] ?? null, error: null, reload: mockReload }),
+  useLoad: (path: string | null) => ({ data: path === null ? null : path === "/r1" ? { ReceiptView: mockLoads[path] } : mockLoads[path] ?? null, error: null, reload: mockReload }),
   useRoles: () => ({ isFinance: true, isBoard: false }),
   send: (...args: unknown[]) => mockSend(...args),
 }));

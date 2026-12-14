@@ -5,7 +5,7 @@ import { addFoundingHouseholdLead } from "@/lib/household/leads";
 import { mintPersonId } from "@/lib/person/mintId";
 import { familyName } from "@/lib/person/name";
 
-export type OwnHouseholdPerson = Omit<Prisma.PersonUncheckedCreateInput, "id" | "householdId"> & { name: string };
+export type OwnHouseholdPerson = Omit<Prisma.PersonCreateManyInput, "id" | "householdId">;
 
 /**
  * Creates a person in a new household of their own, which they lead. The household has no

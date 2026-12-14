@@ -43,7 +43,7 @@ it('lets a household lead RSVP for a member of their household', async () => {
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 1, householdId: 10, householdLead: true } });
     mockParticipantFindMany.mockResolvedValue([{ id: 1, name: 'Lead' }, { id: 2, name: 'Kid' }]);
 
-    const res = await PATCH(body({ status: 'ATTENDING', participantId: 2 }), { params });
+    const res = await PATCH(body({ status: 'ATTENDING', personId: 2 }), { params });
 
     expect(res.status).toBe(200);
     expect(mockRsvpUpsert).toHaveBeenCalledTimes(1);
@@ -53,7 +53,7 @@ it('lets a household lead RSVP for a member of their household', async () => {
 it('forbids a non-lead from RSVPing for someone else', async () => {
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 1, householdId: 10, householdLead: false } });
 
-    const res = await PATCH(body({ status: 'ATTENDING', participantId: 2 }), { params });
+    const res = await PATCH(body({ status: 'ATTENDING', personId: 2 }), { params });
 
     expect(res.status).toBe(403);
     expect(mockRsvpUpsert).not.toHaveBeenCalled();
@@ -109,8 +109,17 @@ it('forbids a lead from RSVPing for someone outside their household', async () =
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 1, householdId: 10, householdLead: true } });
     mockParticipantFindMany.mockResolvedValue([{ id: 1, name: 'Lead' }, { id: 2, name: 'Kid' }]);
 
-    const res = await PATCH(body({ status: 'ATTENDING', participantId: 99 }), { params });
+    const res = await PATCH(body({ status: 'ATTENDING', personId: 99 }), { params });
 
     expect(res.status).toBe(403);
+    expect(mockRsvpUpsert).not.toHaveBeenCalled();
+});
+
+it('refuses a body that names participantId instead of RSVPing the caller', async () => {
+    (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 1, householdId: 10, householdLead: true } });
+
+    const res = await PATCH(body({ status: 'ATTENDING', participantId: 2 }), { params });
+
+    expect(res.status).toBe(400);
     expect(mockRsvpUpsert).not.toHaveBeenCalled();
 });

@@ -33,10 +33,10 @@ beforeEach(async () => {
 
 describeDb("lists", () => {
   it("filters by assigned, counting an organizational-level gift as assigned", async () => {
-    const owned = await makeTransaction(orgId, fileId, { ownerId: 201 });
-    const orgLevel = await makeTransaction(orgId, fileId, { ownerId: null, isOrganizationalLevel: true });
-    const open = await makeTransaction(orgId, fileId, { ownerId: null });
-    await makeTransaction(OTHER_ORG, (await makeFile(OTHER_ORG)).id, { ownerId: null });
+    const owned = await makeTransaction(orgId, fileId, { budgetOwnerId: 201 });
+    const orgLevel = await makeTransaction(orgId, fileId, { budgetOwnerId: null, isOrganizationalLevel: true });
+    const open = await makeTransaction(orgId, fileId, { budgetOwnerId: null });
+    await makeTransaction(OTHER_ORG, (await makeFile(OTHER_ORG)).id, { budgetOwnerId: null });
 
     expect(ids((await transactions.list({ req: get(), params: {} })).Transaction)).toEqual([owned.id, orgLevel.id, open.id]);
     expect(ids((await transactions.list({ req: get("?assigned=true"), params: {} })).Transaction)).toEqual([owned.id, orgLevel.id]);
@@ -61,38 +61,38 @@ describeDb("detail", () => {
 
 describeDb("assigning an owner", () => {
   it("assigns as the principal and audits OWNER_ASSIGNED without a comment rule", async () => {
-    const tx = await makeTransaction(orgId, fileId, { ownerId: null });
-    const out = await transactions.assignOwner({ req: post({ ownerId: 201 }), params: { id: String(tx.id) } });
-    expect(out.Transaction).toMatchObject({ ownerId: 201 });
-    expect(await db.transaction.findUniqueOrThrow({ where: { id: tx.id } })).toMatchObject({ ownerId: 201, ownerAssignedByUserId: 1 });
+    const tx = await makeTransaction(orgId, fileId, { budgetOwnerId: null });
+    const out = await transactions.assignOwner({ req: post({ budgetOwnerId: 201 }), params: { id: String(tx.id) } });
+    expect(out.Transaction).toMatchObject({ budgetOwnerId: 201 });
+    expect(await db.transaction.findUniqueOrThrow({ where: { id: tx.id } })).toMatchObject({ budgetOwnerId: 201, budgetOwnerAssignedByUserId: 1 });
     const [event] = await db.workflowEvent.findMany({ where: { orgId, eventType: "OWNER_ASSIGNED" } });
     expect(event).toMatchObject({ entityId: String(tx.id), actorUserId: 1, correlationId: "corr-tx-1" });
-    expect(JSON.parse(event.payload ?? "{}")).toMatchObject({ ownerId: 201, viaCommentRule: false });
+    expect(JSON.parse(event.payload ?? "{}")).toMatchObject({ budgetOwnerId: 201, viaCommentRule: false });
     expect(await db.transactionCommentRule.count()).toBe(0);
   });
 
   it("refuses a missing or non-positive owner with 400 and changes nothing", async () => {
-    const tx = await makeTransaction(orgId, fileId, { ownerId: null });
+    const tx = await makeTransaction(orgId, fileId, { budgetOwnerId: null });
     await expect(transactions.assignOwner({ req: post({}), params: { id: String(tx.id) } })).rejects.toMatchObject({ status: 400 });
-    await expect(transactions.assignOwner({ req: post({ ownerId: 0 }), params: { id: String(tx.id) } })).rejects.toMatchObject({ status: 400 });
-    expect((await db.transaction.findUniqueOrThrow({ where: { id: tx.id } })).ownerId).toBeNull();
+    await expect(transactions.assignOwner({ req: post({ budgetOwnerId: 0 }), params: { id: String(tx.id) } })).rejects.toMatchObject({ status: 400 });
+    expect((await db.transaction.findUniqueOrThrow({ where: { id: tx.id } })).budgetOwnerId).toBeNull();
   });
 
   it("answers an archived owner and an already-owned gift with 400, and another org's gift with 404", async () => {
-    const open = await makeTransaction(orgId, fileId, { ownerId: null });
-    const owned = await makeTransaction(orgId, fileId, { ownerId: 201 });
-    const theirs = await makeTransaction(OTHER_ORG, (await makeFile(OTHER_ORG)).id, { ownerId: null });
-    await expect(transactions.assignOwner({ req: post({ ownerId: 99 }), params: { id: String(open.id) } })).rejects.toMatchObject({ status: 400 });
-    await expect(transactions.assignOwner({ req: post({ ownerId: 202 }), params: { id: String(owned.id) } })).rejects.toMatchObject({ status: 400 });
-    await expect(transactions.assignOwner({ req: post({ ownerId: 202 }), params: { id: String(theirs.id) } })).rejects.toMatchObject({ status: 404 });
-    expect((await db.transaction.findUniqueOrThrow({ where: { id: owned.id } })).ownerId).toBe(201);
-    expect((await db.transaction.findUniqueOrThrow({ where: { id: theirs.id } })).ownerId).toBeNull();
+    const open = await makeTransaction(orgId, fileId, { budgetOwnerId: null });
+    const owned = await makeTransaction(orgId, fileId, { budgetOwnerId: 201 });
+    const theirs = await makeTransaction(OTHER_ORG, (await makeFile(OTHER_ORG)).id, { budgetOwnerId: null });
+    await expect(transactions.assignOwner({ req: post({ budgetOwnerId: 99 }), params: { id: String(open.id) } })).rejects.toMatchObject({ status: 400 });
+    await expect(transactions.assignOwner({ req: post({ budgetOwnerId: 202 }), params: { id: String(owned.id) } })).rejects.toMatchObject({ status: 400 });
+    await expect(transactions.assignOwner({ req: post({ budgetOwnerId: 202 }), params: { id: String(theirs.id) } })).rejects.toMatchObject({ status: 404 });
+    expect((await db.transaction.findUniqueOrThrow({ where: { id: owned.id } })).budgetOwnerId).toBe(201);
+    expect((await db.transaction.findUniqueOrThrow({ where: { id: theirs.id } })).budgetOwnerId).toBeNull();
   });
 });
 
 describeDb("marking organizational level", () => {
   it("marks an open gift and audits ORG_LEVEL_MARKED as the principal", async () => {
-    const tx = await makeTransaction(orgId, fileId, { ownerId: null });
+    const tx = await makeTransaction(orgId, fileId, { budgetOwnerId: null });
     const out = await transactions.markOrganizationalLevel({ req: post({}), params: { id: String(tx.id) } });
     expect(out.Transaction).toMatchObject({ isOrganizationalLevel: true });
     const [event] = await db.workflowEvent.findMany({ where: { orgId, eventType: "ORG_LEVEL_MARKED" } });
@@ -100,9 +100,9 @@ describeDb("marking organizational level", () => {
   });
 
   it("answers an owned or already-marked gift with 400, and another org's with 404", async () => {
-    const owned = await makeTransaction(orgId, fileId, { ownerId: 201 });
-    const marked = await makeTransaction(orgId, fileId, { ownerId: null, isOrganizationalLevel: true });
-    const theirs = await makeTransaction(OTHER_ORG, (await makeFile(OTHER_ORG)).id, { ownerId: null });
+    const owned = await makeTransaction(orgId, fileId, { budgetOwnerId: 201 });
+    const marked = await makeTransaction(orgId, fileId, { budgetOwnerId: null, isOrganizationalLevel: true });
+    const theirs = await makeTransaction(OTHER_ORG, (await makeFile(OTHER_ORG)).id, { budgetOwnerId: null });
     await expect(transactions.markOrganizationalLevel({ req: post({}), params: { id: String(owned.id) } })).rejects.toMatchObject({ status: 400 });
     await expect(transactions.markOrganizationalLevel({ req: post({}), params: { id: String(marked.id) } })).rejects.toMatchObject({ status: 400 });
     await expect(transactions.markOrganizationalLevel({ req: post({}), params: { id: String(theirs.id) } })).rejects.toMatchObject({ status: 404 });

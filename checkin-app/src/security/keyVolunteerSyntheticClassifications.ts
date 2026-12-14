@@ -11,10 +11,6 @@
  * KeyVolunteerSigning — the embedded sign URL for the caller's own open KVA
  * (POST /api/membership/key-volunteer/sign).
  *
- * KeyVolunteerVersionBump — the Board's version bump (POST
- * /api/settings/membership/key-volunteer-version): the new version and how
- * many agreements it opened. No person leaves.
- *
  * Every field is `internal` except `personId`, the `their_own` binding key in
  * scopeBindings.ts, which is `public` as Person.id is.
  *
@@ -34,10 +30,6 @@ export const classifications = {
   KeyVolunteerSigning: {
     personId: "public",
     signUrl: "internal",
-  },
-  KeyVolunteerVersionBump: {
-    agreementVersion: "internal",
-    agreementsOpened: "internal",
   },
 } as const;
 

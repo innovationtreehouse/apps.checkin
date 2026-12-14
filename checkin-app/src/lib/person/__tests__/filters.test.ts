@@ -1,4 +1,4 @@
-import { recentProgramWhere } from "../filters";
+import { programAttachedWhere, recentProgramWhere } from "../filters";
 import { calendarDayIn } from "@/lib/time";
 
 describe("recentProgramWhere", () => {
@@ -18,5 +18,12 @@ describe("recentProgramWhere", () => {
             (recentProgramWhere(calendarDayIn(instant, zone)).AND as { startAt?: { lte: Date } }[])[1].startAt!.lte.toISOString();
         expect(startBound("America/New_York")).toBe("2026-10-12T00:00:00.000Z");
         expect(startBound("America/Chicago")).toBe("2026-10-11T00:00:00.000Z");
+    });
+});
+
+describe("programAttachedWhere", () => {
+    it("attaches an administrator of a program in the recent window, so the check obligation and the new-member trigger reach them", () => {
+        const today = new Date("2026-11-18T00:00:00.000Z");
+        expect(programAttachedWhere(today).OR).toContainEqual({ programsAdministered: { some: { program: recentProgramWhere(today) } } });
     });
 });

@@ -10,6 +10,8 @@ import { ScrollableTabsList } from '@/components/ui/ScrollableTabsList';
 import { ProgramGeneralTab } from './ProgramGeneralTab';
 import { ProgramRosterTab } from './ProgramRosterTab';
 import { ProgramEventsTab } from './ProgramEventsTab';
+import { ProgramReservationsTab } from './ProgramReservationsTab';
+import { StartNextRunButton } from './StartNextRunButton';
 import { useProgramStoreClosed } from '../../useProgramStoreClosed';
 
 import { PageLoader } from "@/components/ui/PageLoader";
@@ -59,6 +61,16 @@ export type ProgramDetail = {
   shopifyProductId: string | null;
   shopifyVariantId: string | null;
   claimantShopifyVariantId?: string | null;
+  previousRunId: number | null;
+  previousRun: { id: number; name: string } | null;
+  nextRun: { id: number; name: string } | null;
+  ongoing: boolean;
+  reservationsEnabled: boolean;
+  confirmationDeadline: string | null;
+  confirmationReminderDays: number[];
+  // Whether the leader has saved the reminder schedule; reserving and opening wait for it.
+  remindersSaved: boolean;
+  viewerAdministers?: boolean;
 };
 
 export type ParticipantOption = { id: number; name: string | null; email: string; leaderIneligibility?: string | null };
@@ -79,7 +91,7 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
 
   const { data: program, error: loadError, status: loadStatus, reload } = useLoad<ProgramDetail>(ready ? `/api/programs/${id}` : null);
 
-  const [activeTab, setActiveTab] = useState<'general' | 'roster' | 'events'>('general');
+  const [activeTab, setActiveTab] = useState<'general' | 'roster' | 'reservations' | 'events'>('general');
 
   const yearBoundary = useMembershipYearBoundary(!!(sessionUser?.isSysadmin || sessionUser?.isBoardMember));
   const storeClosed = useProgramStoreClosed(!!(sessionUser?.isSysadmin || sessionUser?.isBoardMember));
@@ -107,7 +119,8 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
   // Ownership gate stays inline — it needs the loaded program (lead-mentor id)
   // to decide, which useRequireRole (a static role gate) can't express.
   const user = sessionUser as unknown as { id: number; isSysadmin?: boolean; isBoardMember?: boolean; isFinance?: boolean };
-  const isAuthorized = program.leadMentorId === user?.id || user?.isSysadmin || user?.isBoardMember || user?.isFinance;
+  const isLeader = program.leadMentorId === user?.id;
+  const isAuthorized = isLeader || user?.isSysadmin || user?.isBoardMember || user?.isFinance || program.viewerAdministers;
 
   if (!isAuthorized) {
     return (
@@ -121,9 +134,10 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
   }
 
   const isSysAdminOrBoard = user?.isSysadmin || user?.isBoardMember;
-  // Finance reaches only the roster, to enroll places paid outside the store.
-  const rosterOnly = !isSysAdminOrBoard && program.leadMentorId !== user?.id;
-  const tab = rosterOnly ? 'roster' : activeTab;
+  // Finance reaches only the roster, to enroll places paid outside the store; administrators also reserve.
+  const rosterOnly = !isSysAdminOrBoard && !isLeader;
+  const seesReservations = !!(isSysAdminOrBoard || isLeader || program.viewerAdministers);
+  const tab = rosterOnly && activeTab !== 'roster' && !(seesReservations && activeTab === 'reservations') ? 'roster' : activeTab;
   const phaseBadge = PHASE_BADGE[program.phase];
 
   return (
@@ -138,6 +152,13 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
             {user?.isBoardMember && (
               <Button variant="light" onClick={() => router.push(`/program-ops/new?copyFrom=${program.id}`)}>Copy program</Button>
             )}
+            {isSysAdminOrBoard && !program.nextRun && <StartNextRunButton program={program} isBoardMember={!!user?.isBoardMember} />}
+            {program.previousRun && (
+              <Button variant="subtle" onClick={() => router.push(`/program-ops/programs/${program.previousRun?.id}`)}>← {program.previousRun.name}</Button>
+            )}
+            {program.nextRun && (
+              <Button variant="subtle" onClick={() => router.push(`/program-ops/programs/${program.nextRun?.id}`)}>{program.nextRun.name} →</Button>
+            )}
             <Button variant="default" onClick={() => router.push('/program-ops/programs')}>← Back to Programs</Button>
           </Group>
         </Group>
@@ -148,6 +169,7 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
           <ScrollableTabsList mb="lg">
             {!rosterOnly && <Tabs.Tab value="general">General</Tabs.Tab>}
             <Tabs.Tab value="roster">Roster</Tabs.Tab>
+            {seesReservations && <Tabs.Tab value="reservations">Reservations</Tabs.Tab>}
             {!rosterOnly && <Tabs.Tab value="events">Events</Tabs.Tab>}
           </ScrollableTabsList>
 
@@ -176,6 +198,12 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
               fetchProgram={reload}
             />
           </Tabs.Panel>
+
+          {/* RESERVATIONS */}
+          {/* Mounted only while open: it loads the administrators and the carry-over list itself. */}
+          {seesReservations && <Tabs.Panel value="reservations">
+            {tab === 'reservations' && <ProgramReservationsTab programId={id} program={program} isSysAdminOrBoard={!!isSysAdminOrBoard} isLeader={isLeader} reload={reload} />}
+          </Tabs.Panel>}
 
           {/* EVENTS */}
           {!rosterOnly && <Tabs.Panel value="events">

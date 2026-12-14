@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { Prisma, type Event, type Visit } from "@/generated/prisma/client";
-import { parseVisitTime, departureAfterArrival, withinMaxDuration } from "@/lib/visitTimes";
+import { parseVisitTime, visitSpanError } from "@/lib/visitTimes";
 import { LIVE_VISIT } from "@/lib/visit/filters";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { editSignificance, deleteSignificance, createSignificance } from "@/lib/visit/significance";
@@ -171,6 +171,9 @@ function startedSessionWithLiveVisit(events: Event[], visits: Pick<Visit, "assoc
 async function cancelEvents(tx: TxClient, ctx: EventEditContext, events: Event[]): Promise<Event | null> {
     const actor = personActor(ctx.actorId);
     const eventIds = events.map(e => e.id);
+    // A visit write linking to an event holds a key-share lock on it, so this waits for
+    // in-flight writers and makes later ones wait for the delete, before visits are read.
+    await tx.$queryRaw`SELECT id FROM "Event" WHERE id IN (${Prisma.join(eventIds)}) ORDER BY id FOR UPDATE`;
     const visits = await tx.visit.findMany({ where: { associatedEventId: { in: eventIds } } });
 
     if (!ctx.isSysAdminOrBoard) {
@@ -216,7 +219,7 @@ async function cancelEvents(tx: TxClient, ctx: EventEditContext, events: Event[]
 }
 
 export interface AttendanceCorrection {
-    participantId?: unknown;
+    personId?: unknown;
     status?: unknown;
     arrivedAt?: string;
     departedAt?: string;
@@ -229,7 +232,7 @@ export interface AttendanceCorrection {
  */
 export async function manualEditAttendance(
     ctx: EventEditContext,
-    { participantId, status, arrivedAt, departedAt }: AttendanceCorrection,
+    { personId, status, arrivedAt, departedAt }: AttendanceCorrection,
 ): Promise<EventEditResult<Record<string, never>>> {
     const { event, actorId: userId } = ctx;
     const eventId = event.id;
@@ -237,7 +240,7 @@ export async function manualEditAttendance(
         return refuse("forbidden", "Forbidden: Not authorized to edit attendance");
     }
 
-    if (!participantId || !status) {
+    if (!personId || !status) {
         return refuse("invalid", "Missing required fields");
     }
 
@@ -246,7 +249,7 @@ export async function manualEditAttendance(
     // presence record for anyone in the system (see attendance POST). A
     // program-less event is reachable only by admin/board (lead/core-vol
     // authz above requires a program), so there is no IDOR to guard there.
-    const targetId = Number(participantId);
+    const targetId = Number(personId);
     if (event.programId != null) {
         const [enrolled, volunteering] = await Promise.all([
             // Someone who has withdrawn stays correctable for sessions that started before they left.
@@ -282,12 +285,8 @@ export async function manualEditAttendance(
 
         const dr = parseVisitTime(departedAt, "departure", now);
         if (!dr.ok) return refuse("invalid", dr.error);
-        if (!departureAfterArrival(ar.value, dr.value)) {
-            return refuse("invalid", "Departure time must be after arrival time");
-        }
-        if (!withinMaxDuration(ar.value, dr.value)) {
-            return refuse("invalid", "A visit cannot be longer than 24 hours.");
-        }
+        const spanError = visitSpanError(ar.value, dr.value);
+        if (spanError) return refuse("invalid", spanError);
         dep = dr.value;
     }
 

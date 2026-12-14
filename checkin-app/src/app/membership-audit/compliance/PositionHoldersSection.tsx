@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Badge, Card, Group, SegmentedControl, Stack, Text, Title } from "@mantine/core";
+import { Badge, SegmentedControl, Stack, Text, Title } from "@mantine/core";
 import { formatDateOnly } from "@/lib/time";
 import { membershipYearLabel } from "@/lib/programYear";
 import type { PositionCheckStanding, PositionHolderRow } from "@/lib/membership/positionHolders";
+import { ComplianceCard } from "./ComplianceCard";
 
 const STANDING: Record<PositionCheckStanding, { label: string; color: string }> = {
   CURRENT: { label: "Current", color: "green" },
@@ -37,19 +38,17 @@ export function PositionHoldersSection({ rows }: { rows: PositionHolderRow[] }) 
       />
       {shown.length === 0 && <Text c="dimmed" size="sm">Nobody in this view.</Text>}
       {shown.map((r) => (
-        <Card key={r.personId} withBorder radius="md" padding="lg">
-          <Group justify="space-between" wrap="wrap">
-            <div>
-              <Text fw={600} fz="lg">{r.name}</Text>
-              <Text size="sm" c="dimmed">{r.positions.map((p) => p.label).join(" · ")}</Text>
-              <Text size="sm" c="dimmed">
-                Judged for {membershipYearLabel(r.year)} · Last check:{" "}
-                {r.lastBackgroundCheck ? formatDateOnly(r.lastBackgroundCheck) : "Never"} · Household #{r.householdId}
-              </Text>
-            </div>
-            <Badge color={STANDING[r.standing].color} variant="light">{STANDING[r.standing].label}</Badge>
-          </Group>
-        </Card>
+        <ComplianceCard
+          key={r.personId}
+          name={r.name}
+          aside={<Badge color={STANDING[r.standing].color} variant="light">{STANDING[r.standing].label}</Badge>}
+        >
+          <Text size="sm" c="dimmed">{r.positions.map((p) => p.label).join(" · ")}</Text>
+          <Text size="sm" c="dimmed">
+            Judged for {membershipYearLabel(r.year)} · Last check:{" "}
+            {r.lastBackgroundCheck ? formatDateOnly(r.lastBackgroundCheck) : "Never"} · Household #{r.householdId}
+          </Text>
+        </ComplianceCard>
       ))}
     </Stack>
   );

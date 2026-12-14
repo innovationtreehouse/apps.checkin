@@ -20,14 +20,72 @@ jest.mock('../emailIdentity', () => ({
 jest.mock('../logger', () => ({
     logIntegrationError: (...args: unknown[]) => mockLogIntegrationError(...args),
 }));
+const mockFindFlagged = jest.fn().mockResolvedValue(null);
+jest.mock('../prisma', () => ({
+    __esModule: true,
+    default: { person: { findFirst: (...args: unknown[]) => mockFindFlagged(...args) } },
+}));
 
 import { sendEmail } from '../email';
+import { deliverEmail } from '../emailTransport';
 import { createSendGate, maskRecipient, runPaced } from '../email';
 
 // process.env.NODE_ENV is typed read-only; tests need to vary it at runtime
 const setNodeEnv = (value: string | undefined) => {
     Object.defineProperty(process.env, 'NODE_ENV', { value, configurable: true });
 };
+
+describe('a flagged address', () => {
+    beforeEach(() => {
+        mockDevToolsActive = true;
+        mockCapture.mockReset().mockResolvedValue(true);
+        mockLogIntegrationError.mockReset();
+        mockFindFlagged.mockReset();
+        jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        mockFindFlagged.mockReset().mockResolvedValue(null);
+        jest.restoreAllMocks();
+    });
+
+    it('is not sent to, and is not logged as a failure', async () => {
+        mockFindFlagged.mockResolvedValue({ id: 3 });
+
+        const delivery = await deliverEmail(' Gone@Example.org ', 'Checked in', '<p>hi</p>');
+
+        expect(delivery.outcome).toBe('undeliverable');
+        expect(mockFindFlagged).toHaveBeenCalledWith({ where: { email: { in: ['gone@example.org'] }, emailUndeliverableAt: { not: null } }, select: { id: true } });
+        expect(mockCapture).not.toHaveBeenCalled();
+        expect(mockLogIntegrationError).not.toHaveBeenCalled();
+    });
+
+    it('sends anyway when the flag cannot be read', async () => {
+        mockFindFlagged.mockRejectedValue(new Error('db down'));
+        jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+        expect((await deliverEmail('jane@example.org', 'Checked in', '<p>hi</p>')).outcome).toBe('sent');
+        expect(mockCapture).toHaveBeenCalled();
+    });
+
+    describe('after the Board corrects it', () => {
+        const flagged = new Set(['gone@example.org']);
+        beforeEach(() => {
+            mockFindFlagged.mockImplementation(async ({ where }: { where: { email: { in: string[] } } }) =>
+                where.email.in.some((a) => flagged.has(a)) ? { id: 3 } : null);
+        });
+
+        it('sends to the corrected address', async () => {
+            expect((await deliverEmail('new@example.org', 'Checked in', '<p>hi</p>')).outcome).toBe('sent');
+            expect(mockCapture).toHaveBeenCalledWith(expect.anything(), 'new@example.org', 'Checked in', '<p>hi</p>');
+        });
+
+        it('still holds the old address while it stays flagged', async () => {
+            expect((await deliverEmail('gone@example.org', 'Checked in', '<p>hi</p>')).outcome).toBe('undeliverable');
+            expect(mockCapture).not.toHaveBeenCalled();
+        });
+    });
+});
 
 describe('maskRecipient', () => {
     it('keeps the first character and domain of each address', () => {
@@ -379,6 +437,29 @@ describe('sendEmail send-failure contract (Resend configured)', () => {
         expect(sendMock).toHaveBeenCalledTimes(2);
         expect(logIntegrationErrorMock).toHaveBeenCalledTimes(1);
         expect(String(logIntegrationErrorMock.mock.calls[0][1])).toContain('Too many requests');
+    });
+
+    it.each([
+        ['no answer', { name: 'application_error', statusCode: null, message: 'Unable to fetch data.' }, true],
+        ['a 5xx', { name: 'internal_server_error', statusCode: 500, message: 'Internal server error' }, true],
+        ['a daily quota', { name: 'daily_quota_exceeded', statusCode: 429, message: 'Daily quota' }, true],
+        ['a 4xx refusal', { name: 'validation_error', statusCode: 422, message: 'Invalid `to` field' }, false],
+    ])('reads %s from Resend as transient: %s', async (_label, error, transient) => {
+        sendMock.mockResolvedValue({ data: null, error });
+        const { deliverEmail } = await import('../emailTransport');
+
+        const delivery = deliverEmail('to@test.com', 'Subject', '<p>hi</p>');
+        await jest.advanceTimersByTimeAsync(1000);
+
+        const result = await delivery;
+        expect(result.outcome).toBe('failed');
+        expect(result.outcome === 'failed' && result.transient === true).toBe(transient);
+    });
+
+    it('reads a send that throws as not transient', async () => {
+        sendMock.mockRejectedValue(new Error('boom'));
+        const { deliverEmail } = await import('../emailTransport');
+        expect(await deliverEmail('to@test.com', 'Subject', '<p>hi</p>')).toEqual({ outcome: 'failed', reason: 'boom' });
     });
 });
 

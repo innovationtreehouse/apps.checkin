@@ -69,12 +69,11 @@ const applicationRow = {
 
 describe('MembershipApplicationRow', () => {
     it('mirrors each OrgMembershipProcess field at its schema tier', () => {
-        const { notRenewing, membershipYear, ...mirrored } = classifications.MembershipApplicationRow;
+        const { notRenewing, ...mirrored } = classifications.MembershipApplicationRow;
         for (const [field, tier] of Object.entries(mirrored)) {
             expect([field, tier]).toEqual([field, schema.OrgMembershipProcess[field as keyof typeof schema.OrgMembershipProcess]]);
         }
         expect(notRenewing).toBe('internal');
-        expect(membershipYear).toBe('public');
     });
 
     it.each(['isSysadmin', 'isBoardMember'])('reaches a %s with notRenewing and no field the row does not declare', (role) => {

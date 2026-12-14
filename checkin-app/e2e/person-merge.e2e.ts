@@ -67,15 +67,15 @@ async function pickPerson(page: Page, label: string, id: number): Promise<void> 
 async function requestMerge(page: Page, keptEmail: string, mergedEmail: string): Promise<void> {
   const kept = await persona(keptEmail);
   const merged = await persona(mergedEmail);
-  await page.goto("/membership-ops/participants/merge");
-  await pickPerson(page, "Participant 1", kept.id);
-  await pickPerson(page, "Participant 2", merged.id);
+  await page.goto("/membership-ops/people/merge");
+  await pickPerson(page, "Person 1", kept.id);
+  await pickPerson(page, "Person 2", merged.id);
   await expect(card(page, "Keep and augment")).toContainText(`(ID: ${kept.id})`);
   await page.getByRole("button", { name: "Proceed to Preview" }).click();
 
   const notice = page.locator(".mantine-Alert-root").filter({ hasText: "Background-check date will change" });
   await expect(notice).toBeVisible();
-  const answered = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/membership-ops/participants/merge");
+  const answered = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/membership-ops/people/merge");
   await page.getByRole("button", { name: "Confirm Merge & Delete" }).click();
   await answered;
 }

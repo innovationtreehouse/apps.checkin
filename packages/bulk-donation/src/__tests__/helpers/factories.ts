@@ -38,7 +38,7 @@ type TxOverrides = {
   causeSupportFeeCents?: number;
   merchantFeeCents?: number;
   checkFeeCents?: number;
-  ownerId?: number | null;
+  budgetOwnerId?: number | null;
   isOrganizationalLevel?: boolean;
   projectName?: string | null;
 };
@@ -62,7 +62,7 @@ export async function makeTransaction(orgId: string = TEST_ORG_ID, fileId: numbe
       merchantFeeCents: overrides.merchantFeeCents ?? 0,
       checkFeeCents: overrides.checkFeeCents ?? 0,
       projectName: overrides.projectName ?? null,
-      ownerId: 'ownerId' in overrides ? overrides.ownerId ?? null : 1,
+      budgetOwnerId: 'budgetOwnerId' in overrides ? overrides.budgetOwnerId ?? null : 1,
       isOrganizationalLevel: overrides.isOrganizationalLevel ?? false,
     },
   });

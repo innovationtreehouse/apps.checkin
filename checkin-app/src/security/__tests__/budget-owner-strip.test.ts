@@ -115,6 +115,22 @@ describe('budget-owner synthetic views', () => {
         }
     });
 
+    it('QuickBooksPostingAging is internal to FINANCE or BOARD, and nothing to anyone else', () => {
+        const aging = {
+            thresholdDays: 7,
+            aged: [{ lane: 'income', id: '31', readyAt: '2026-11-20T12:00:00.000Z', ageDays: 22 }],
+        };
+        expect(strip('QuickBooksPostingAging', aging, FINANCE_OR_BOARD_VIEW)).toEqual(aging);
+        expect(strip('QuickBooksPostingAging', aging, PUBLIC_ONLY)).toEqual({});
+        const route = getRoute('GET /api/finance/quickbooks/aging');
+        expect(route?.authorize).toBe('finance-or-board');
+        expect(route?.returns).toEqual(['QuickBooksPostingAging']);
+        expect(route?.orderedView).toEqual([
+            ['isFinance', FINANCE_OR_BOARD_VIEW],
+            ['isBoardMember', FINANCE_OR_BOARD_VIEW],
+        ]);
+    });
+
     it("pins the inner keys of a lane's last run, classified with lastRuns: a new key needs a classification review", () => {
         // lastRuns is classified whole; this set was reviewed as lane names, times and counts only.
         const REVIEWED = ['capped', 'created', 'ended', 'endedAt', 'matched', 'yieldsInRow'];

@@ -14,7 +14,7 @@ function call(route: ExpenseRouteHandler, method: string, body: unknown, params:
   return route({ req: new Request("http://test/api/expense", { method, body: JSON.stringify(body) }), params, principal: principal(3, { isFinance: true }) });
 }
 
-const own = (gtin13: string) => call(finance.setOwnership, "PUT", { gtin13, ownerId: 100 });
+const own = (gtin13: string) => call(finance.setOwnership, "PUT", { gtin13, budgetOwnerId: 100 });
 const rule = (partNumber: string) => ({ category: "*", subcategory: "*", partNumber, isDelayed: null, isCapital: null, qbAccount: "5000" });
 
 describeDb("GTIN writes", () => {
@@ -39,6 +39,13 @@ describeDb("GTIN writes", () => {
   it.each(["approved", "mapped_to_existing"])("refuses a %s provisional part, naming the real part it became", async (status) => {
     await db.provisionalItemMap.create({ data: { orgId: ORG, provisionalGtin13: PROVISIONAL, status, resolvedToGtin13: CATALOG_GTIN } });
     await expect(own(PROVISIONAL)).rejects.toMatchObject({ status: 400, message: `P000123 is now ${CATALOG_GTIN}; pick that part instead` });
+  });
+
+  it.each(["approved", "mapped_to_existing"])("refuses a %s provisional part that already has a bucket, naming the real part it became", async (status) => {
+    await db.provisionalItemMap.create({ data: { orgId: ORG, provisionalGtin13: PROVISIONAL, status, resolvedToGtin13: CATALOG_GTIN } });
+    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: PROVISIONAL, budgetOwnerId: 101 } });
+    await expect(own(PROVISIONAL)).rejects.toMatchObject({ status: 400, message: `P000123 is now ${CATALOG_GTIN}; pick that part instead` });
+    expect(await db.partOwnerMap.findFirst({ where: { orgId: ORG, gtin13: PROVISIONAL } })).toMatchObject({ budgetOwnerId: 101 });
   });
 
   it("maps a catalog-rejected provisional part, a local-only part, to a bucket", async () => {
@@ -71,11 +78,11 @@ describeDb("GTIN writes", () => {
   });
 
   it("still moves a part already mapped to another bucket, whatever its GTIN", async () => {
-    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: "0012345678905", ownerId: 101 } });
+    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: "0012345678905", budgetOwnerId: 101 } });
 
     await own("0012345678905");
 
-    expect(await db.partOwnerMap.findFirst({ where: { orgId: ORG, gtin13: "0012345678905" } })).toMatchObject({ ownerId: 100 });
+    expect(await db.partOwnerMap.findFirst({ where: { orgId: ORG, gtin13: "0012345678905" } })).toMatchObject({ budgetOwnerId: 100 });
   });
 
   it("an account rule takes `*` or a checked GTIN-13 as its part", async () => {

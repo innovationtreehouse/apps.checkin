@@ -5,7 +5,7 @@ import { Button, Center, Checkbox, Loader, Stack, Text, TextInput, Title } from 
 import { errorMessage, HttpError, LoadError, showError, showWarning } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
 import { useSeedForm } from "@/hooks/useSeedForm";
-import { mapServerFields, type IntakePrefill } from "@/app/membership/membershipForm";
+import { mapServerFields, type IntakePrefill, type IntakeSaveAnswer } from "@/app/membership/membershipForm";
 import { pickAddress, type StructuredAddress } from "@/lib/address";
 import { isValidPhone, PHONE_ERROR } from "@/lib/phone";
 import { INTAKE_PROFILES, missingRequiredFields, type IntakeSubmitContext } from "@/lib/intake/profiles";
@@ -54,22 +54,22 @@ export default function FirstTimeIntakePanel({ ageGated, onSaved }: { ageGated: 
     setFieldErrors((fe) => (fe[key] ? Object.fromEntries(Object.entries(fe).filter(([k]) => k !== key)) : fe));
 
   // Prefill from the caller's household so a returning user only sees the gaps.
-  // Seeded once: the only save leaves the panel, so a later answer never replaces typing.
-  const prefill = useLoad<{ prefill?: IntakePrefill }>("/api/household/intake");
+  // Seeded on load, and again after a save that keeps the panel open; a later answer never replaces typing.
+  const prefill = useLoad<Partial<IntakePrefill>>("/api/household/intake");
   const [seeded, setSeeded] = useState(false);
   useSeedForm(prefill.data, seeded, (s) => {
     setSeeded(true);
-    const h = s.prefill?.household;
+    const h = s.household;
     const a = pickAddress(h);
     setAddress({ line1: a.line1 ?? "", line2: a.line2 ?? "", city: a.city ?? "", state: a.state ?? "", postalCode: a.postalCode ?? "" });
     setEmName(h?.emergencyContactName ?? "");
     setEmPhone(h?.emergencyContactPhone ?? "");
     setEmEmail(h?.emergencyContactEmail ?? "");
-    setPrimaryName(s.prefill?.primaryParent?.name ?? "");
-    setPrimaryDob(s.prefill?.primaryParent?.dob ?? "");
-    setPrimaryOver25(!!s.prefill?.primaryParent?.over25);
-    setPrimaryAllergies(s.prefill?.primaryParent?.allergies ?? "");
-    setChildren((s.prefill?.children ?? []).map((c) => ({ id: c.id, name: c.name ?? "", email: "", dob: c.dob ?? "", allergies: c.allergies ?? "" })));
+    setPrimaryName(s.primaryParent?.name ?? "");
+    setPrimaryDob(s.primaryParent?.dob ?? "");
+    setPrimaryOver25(!!s.primaryParent?.over25);
+    setPrimaryAllergies(s.primaryParent?.allergies ?? "");
+    setChildren((s.children ?? []).map((c) => ({ id: c.id, name: c.name ?? "", email: "", dob: c.dob ?? "", allergies: c.allergies ?? "" })));
   });
 
   const addChild = () => setChildren((c) => [...c, { name: "", email: "", dob: "", allergies: "" }]);
@@ -123,7 +123,7 @@ export default function FirstTimeIntakePanel({ ageGated, onSaved }: { ageGated: 
     }
     setSaving(true);
     try {
-      const { rejections } = await api<{ rejections?: { message: string }[] }>("/api/household/intake", {
+      const { rejections, warning } = await api<IntakeSaveAnswer>("/api/household/intake", {
         method: "POST",
         body: JSON.stringify({
           household: { ...address, emergencyContactName: emName, emergencyContactPhone: emPhone, emergencyContactEmail: emEmail },
@@ -135,6 +135,15 @@ export default function FirstTimeIntakePanel({ ageGated, onSaved }: { ageGated: 
       });
       // A part the save could not apply stays for the person to read.
       for (const r of rejections ?? []) showWarning(r.message);
+      if (warning) showWarning(`⚠️ ${warning.message}`);
+      if (warning && !warning.hasValidContact) {
+        // Enrolling needs a valid contact, so the panel stays open on its contact fields,
+        // re-seeded from the saved household so a second save updates the people it added.
+        setFieldErrors(mapServerFields(["emergencyContact"]));
+        setSeeded(false);
+        prefill.reload();
+        return;
+      }
       onSaved();
     } catch (e) {
       if (e instanceof HttpError) setFieldErrors(mapServerFields([...e.fields]));

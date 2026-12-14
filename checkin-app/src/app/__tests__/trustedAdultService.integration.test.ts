@@ -23,11 +23,24 @@ import {
 } from '@/lib/trusted-adult/service';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
+import { GET as BOARD_QUEUE } from '@/app/api/safety/trusted-adults/route';
+import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+
+jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const sendEmail = jest.fn().mockResolvedValue(true);
 jest.mock('@/lib/email', () => ({
     sendEmail: (...a: unknown[]) => sendEmail(...a),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
+}));
+// An outbox send reaches the same mock as a direct send: recipient, subject and html. Like the
+// real transport it never rejects: a false or a rejection answers failed.
+jest.mock('@/lib/emailTransport', () => ({
+    deliverEmail: async (to: string, subject: string, html: string) => {
+        const sent = await Promise.resolve(sendEmail(to, subject, html)).catch(() => false);
+        return sent ? { outcome: 'sent', messageId: null } : { outcome: 'failed', reason: 'mock send failed' };
+    },
 }));
 
 const TAG = 'trustedadult-test';
@@ -59,24 +72,24 @@ describe('Trusted Adults service', () => {
         await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: `board-${TAG}@ex.com` }, create: { id: 1, boardEmailAddress: `board-${TAG}@ex.com` } });
         const hh = await prisma.household.create({ data: { name: `Family HH ${TAG}` } });
         householdId = hh.id;
-        const lead = await prisma.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
         leadId = lead.id;
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
 
         // A board member who is also a lead of the disclosing household: deciding or resetting
         // this household's own review is a conflict of interest.
-        const boardLead = await prisma.person.create({
+        const boardLead = await fixtureClient.person.create({
             data: { name: 'BoardLead', email: `boardlead-${TAG}@ex.com`, isBoardMember: true, householdId: hh.id },
         });
         boardLeadId = boardLead.id;
         await prisma.person.update({ where: { id: boardLead.id }, data: { isHouseholdLead: true } });
 
         const outHh = await prisma.household.create({ data: { name: `Outsider HH ${TAG}` } });
-        outsiderId = (await prisma.person.create({ data: { name: 'Outsider', householdId: outHh.id } })).id;
+        outsiderId = (await fixtureClient.person.create({ data: { name: 'Outsider', householdId: outHh.id } })).id;
         const otherLeadHh = await prisma.household.create({ data: { name: `Other Lead HH ${TAG}` } });
-        otherLeadId = (await prisma.person.create({ data: { name: 'Other Lead', householdId: otherLeadHh.id, isHouseholdLead: true } })).id;
+        otherLeadId = (await fixtureClient.person.create({ data: { name: 'Other Lead', householdId: otherLeadHh.id, isHouseholdLead: true } })).id;
         const boardHh = await prisma.household.create({ data: { name: `Board HH ${TAG}` } });
-        boardId = (await prisma.person.create({ data: { name: 'Boardie', email: `board-${TAG}@ex.com`, isBoardMember: true, householdId: boardHh.id } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'Boardie', email: `board-${TAG}@ex.com`, isBoardMember: true, householdId: boardHh.id } })).id;
     });
 
     afterAll(async () => {
@@ -381,7 +394,12 @@ describe('Trusted Adults service', () => {
         const r = await decideReview(ta.reviews[0].id, boardId, { decision: 'APPROVE', sharedNote: SHARED });
         await prisma.trustedAdultReview.update({ where: { id: r.id }, data: { reviewBy: new Date(Date.now() - 86400000) } });
 
-        sendEmail.mockRejectedValueOnce(new Error('smtp down'));
+        // Only this household's notice fails: another expired review in the database sends first.
+        sendEmail.mockImplementation(async (to: string) => {
+            if (to === `lead-${TAG}@ex.com`) throw new Error('smtp down');
+            return true;
+        });
+        const started = new Date();
         try {
             const run = await runExpirySweep(new Date());
             expect(run.expired).toBeGreaterThanOrEqual(1);
@@ -391,10 +409,13 @@ describe('Trusted Adults service', () => {
                 'Trusted adult approval expired: Jane External',
                 expect.any(String),
             );
+            // It stays on the Problems list as a failed outbox email.
+            const rows = await prisma.emailOutbox.findMany({
+                where: { templateKey: 'trustedAdult.expired', recipient: `lead-${TAG}@ex.com`, createdAt: { gte: started } },
+                select: { status: true },
+            });
+            expect(rows).toEqual([{ status: 'FAILED' }]);
         } finally {
-            // mockReset, not mockResolvedValue: an unconsumed ...Once rejection would
-            // otherwise leak into the next test.
-            sendEmail.mockReset();
             sendEmail.mockResolvedValue(true);
         }
 
@@ -426,6 +447,26 @@ describe('Trusted Adults service', () => {
         const revokeAudit = await latestAudit(ta2.id);
         expect(revokeAudit?.actorId).toBe(boardId);
         expect(normalizeAuditData(revokeAudit?.newData)).toMatchObject({ status: 'REVOKED', override: 'revoke' });
+    });
+
+    it('a withdrawn trusted adult leaves the Board queue, keeps its row, and is audited', async () => {
+        const boardQueueIds = async () => {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            const res = await BOARD_QUEUE(new Request('http://localhost:4000/api/safety/trusted-adults') as never);
+            expect(res.status).toBe(200);
+            const body: { trustedAdults: Array<{ id: number }> } = await res.json();
+            return body.trustedAdults.map((t) => t.id);
+        };
+        const ta = await discloseOne();
+        expect(await boardQueueIds()).toContain(ta.id);
+
+        await withdrawTrustedAdult(ta.id, leadId);
+
+        expect(await boardQueueIds()).not.toContain(ta.id);
+        expect(await prisma.trustedAdult.findUnique({ where: { id: ta.id } })).not.toBeNull();
+        const audit = await latestAudit(ta.id);
+        expect(audit?.actorId).toBe(leadId);
+        expect(normalizeAuditData(audit?.newData)).toMatchObject({ status: 'REVOKED' });
     });
 
     // Withdraw revokes every review the adult has, the superseded approval included.
@@ -776,7 +817,7 @@ describe('runExpirySweep edge cases', () => {
         await wipe();
         const hh = await prisma.household.create({ data: { name: `Sweep HH ${SWEEP_TAG}` } });
         householdId = hh.id;
-        const lead = await prisma.person.create({ data: { name: 'SweepLead', email: `sweeplead-${SWEEP_TAG}@ex.com`, householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { name: 'SweepLead', email: `sweeplead-${SWEEP_TAG}@ex.com`, householdId: hh.id } });
         leadId = lead.id;
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     });
@@ -830,6 +871,27 @@ describe('runExpirySweep edge cases', () => {
         expect(second.warned).toBe(0); // guard holds
         expect(second.expired).toBe(0);
         expect(sendEmail).not.toHaveBeenCalled();
+    });
+
+    it('a month-out warning that fails to send is a stuck outbox email, stamped with the warning and never resent by the sweep', async () => {
+        const now = new Date();
+        const r = await seedReview('APPROVED', new Date(now.getTime() + 10 * DAY));
+        // The sweep covers every review in the database, so only this lead's send fails.
+        sendEmail.mockImplementation(async (to: string) => to !== `sweeplead-${SWEEP_TAG}@ex.com`);
+
+        try {
+            expect((await runExpirySweep(now)).warned).toBe(1);
+        } finally {
+            sendEmail.mockResolvedValue(true);
+        }
+        expect((await prisma.trustedAdultReview.findUnique({ where: { id: r.id } }))!.expiryWarningSentAt).not.toBeNull();
+        const rows = await prisma.emailOutbox.findMany({ where: { templateKey: 'trustedAdult.expiring', recipient: `sweeplead-${SWEEP_TAG}@ex.com`, createdAt: { gte: now } } });
+        expect(rows).toEqual([expect.objectContaining({ status: 'FAILED', about: expect.stringContaining('Trusted-adult expiry warning') })]);
+
+        sendEmail.mockClear();
+        expect((await runExpirySweep(now)).warned).toBe(0);
+        expect(sendEmail).not.toHaveBeenCalled();
+        await prisma.emailOutbox.deleteMany({ where: { id: { in: rows.map((x) => x.id) } } });
     });
 
     // "Expiring" is per adult, not per review. An adult who renewed

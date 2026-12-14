@@ -226,8 +226,8 @@ describe("MembershipSettingsPage", () => {
 
     expect(screen.queryByLabelText("Also email each household a renewal reminder")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Open renewals for all active members" }));
-    const modal = await screen.findByRole("dialog", { name: "Open Renewals For All Active Members" });
+    fireEvent.click(screen.getByRole("button", { name: "Open renewals for all active Treehouse Members" }));
+    const modal = await screen.findByRole("dialog", { name: "Open Renewals For All Active Treehouse Members" });
     fireEvent.click(within(modal).getByRole("button", { name: "Open Renewals" }));
 
     await waitFor(() =>
@@ -250,7 +250,7 @@ describe("MembershipSettingsPage", () => {
     await screen.findByDisplayValue("150.00");
 
     window.confirm = jest.fn(() => false);
-    fireEvent.click(screen.getByRole("button", { name: "Open renewals for all active members" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open renewals for all active Treehouse Members" }));
     expect(fetchMock).not.toHaveBeenCalledWith("/api/settings/membership/bulk-open-renewals", expect.anything());
   });
 
@@ -261,17 +261,17 @@ describe("MembershipSettingsPage", () => {
     await screen.findByDisplayValue("150.00");
 
     global.fetch = jest.fn(async () => ({ ok: false, status: 400, text: async () => JSON.stringify({ error: "Already open." }) })) as unknown as typeof fetch;
-    fireEvent.click(screen.getByRole("button", { name: "Open renewals for all active members" }));
-    let modal = await screen.findByRole("dialog", { name: "Open Renewals For All Active Members" });
+    fireEvent.click(screen.getByRole("button", { name: "Open renewals for all active Treehouse Members" }));
+    let modal = await screen.findByRole("dialog", { name: "Open Renewals For All Active Treehouse Members" });
     fireEvent.click(within(modal).getByRole("button", { name: "Open Renewals" }));
     await waitFor(() =>
       expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Already open.", autoClose: false })),
     );
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Open Renewals For All Active Members" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Open Renewals For All Active Treehouse Members" })).not.toBeInTheDocument());
 
     global.fetch = jest.fn(() => Promise.reject(new Error("net"))) as unknown as typeof fetch;
-    fireEvent.click(screen.getByRole("button", { name: "Open renewals for all active members" }));
-    modal = await screen.findByRole("dialog", { name: "Open Renewals For All Active Members" });
+    fireEvent.click(screen.getByRole("button", { name: "Open renewals for all active Treehouse Members" }));
+    modal = await screen.findByRole("dialog", { name: "Open Renewals For All Active Treehouse Members" });
     fireEvent.click(within(modal).getByRole("button", { name: "Open Renewals" }));
     await waitFor(() =>
       expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Couldn't reach the server. Check your connection and try again.", autoClose: false })),

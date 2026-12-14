@@ -14,7 +14,8 @@ import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { ConfirmEditModal } from './ConfirmEditModal';
 import { VisitsTable } from './VisitsTable';
 import { VisitsToolbar } from './VisitsToolbar';
-import { departureError, sortValue, type AddErrors, type RemovedAnswer, type SortKey, type SortState, type Visit } from './visits';
+import { departureError } from '@/lib/visitTimes';
+import { sortValue, type AddErrors, type RemovedAnswer, type SortKey, type SortState, type Visit } from './visits';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 

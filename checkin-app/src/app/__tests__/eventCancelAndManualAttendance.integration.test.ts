@@ -18,6 +18,7 @@
 import { PATCH } from '@/app/api/events/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -42,13 +43,13 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
     let householdId: number;
 
     beforeAll(async () => {
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { name: 'Cancel Admin', email: `admin-${TAG}@example.com`, isSysadmin: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
         adminHouseholdId = admin.householdId;
 
-        const p = await prisma.person.create({
+        const p = await fixtureClient.person.create({
             data: { name: 'Cancel Attendee', email: `attendee-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         participantId = p.id;
@@ -147,7 +148,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
 
             const res = await patch(event.id, {
                 action: 'manualEditAttendance',
-                participantId,
+                personId: participantId,
                 status: 'Present',
                 arrivedAt: new Date(Date.now() - 80 * MIN).toISOString(),
                 departedAt: new Date(Date.now() - MIN).toISOString(),
@@ -171,7 +172,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
                 data: { personId: participantId, arrivedAt: new Date(Date.now() - 30 * MIN), departedAt: null, associatedEventId: event.id },
             });
 
-            const res = await patch(event.id, { action: 'manualEditAttendance', participantId, status: 'Absent' });
+            const res = await patch(event.id, { action: 'manualEditAttendance', personId: participantId, status: 'Absent' });
             expect(res.status).toBe(400);
 
             const visits = await prisma.visit.findMany({ where: { personId: participantId, associatedEventId: event.id } });
@@ -189,7 +190,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
                 },
             });
 
-            const res = await patch(event.id, { action: 'manualEditAttendance', participantId, status: 'Absent' });
+            const res = await patch(event.id, { action: 'manualEditAttendance', personId: participantId, status: 'Absent' });
             expect(res.status).toBe(200);
 
             // A lead's Absent mark is as reversible as the member's own delete: the row
@@ -228,7 +229,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
                 },
             });
 
-            const res = await patch(event.id, { action: 'manualEditAttendance', participantId, status: 'Absent' });
+            const res = await patch(event.id, { action: 'manualEditAttendance', personId: participantId, status: 'Absent' });
             expect(res.status).toBe(200);
 
             const kept = await prisma.visit.findUniqueOrThrow({ where: { id: visit.id } });
@@ -257,7 +258,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
                 },
             });
 
-            const res = await patch(event.id, { action: 'manualEditAttendance', participantId, status: 'Absent' });
+            const res = await patch(event.id, { action: 'manualEditAttendance', personId: participantId, status: 'Absent' });
             expect(res.status).toBe(200);
 
             const gone = await prisma.visit.findUniqueOrThrow({ where: { id: visit.id } });
@@ -279,7 +280,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
                 data: { personId: participantId, arrivedAt: new Date(Date.now() - 30 * MIN), departedAt: null, associatedEventId: event.id },
             });
 
-            const res = await patch(event.id, { action: 'manualEditAttendance', participantId, status: 'Absent' });
+            const res = await patch(event.id, { action: 'manualEditAttendance', personId: participantId, status: 'Absent' });
             expect(res.status).toBe(400);
 
             // All-or-nothing: the open visit blocks the edit, so the closed one stays too.
@@ -293,7 +294,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
     describe('manualEditAttendance — a Present mark records attendance', () => {
         const mark = (eventId: number, arrivedAt: Date, departedAt: Date | null) => patch(eventId, {
             action: 'manualEditAttendance',
-            participantId,
+            personId: participantId,
             status: 'Present',
             arrivedAt: arrivedAt.toISOString(),
             departedAt: departedAt ? departedAt.toISOString() : null,
@@ -339,7 +340,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
                 data: { personId: participantId, arrivedAt: ago(70), departedAt: ago(10), arrivedVia: 'SCANNER', departedVia: 'SCANNER', associatedEventId: event.id },
             });
 
-            const absent = await patch(event.id, { action: 'manualEditAttendance', participantId, status: 'Absent' });
+            const absent = await patch(event.id, { action: 'manualEditAttendance', personId: participantId, status: 'Absent' });
             expect(absent.status).toBe(200);
             expect((await prisma.visit.findUniqueOrThrow({ where: { id: kiosk.id } })).associatedEventId).toBeNull();
 
@@ -439,7 +440,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
 
             const res = await patch(event.id, {
                 action: 'manualEditAttendance',
-                participantId,
+                personId: participantId,
                 status: 'Present',
                 arrivedAt: arrival.toISOString(),
                 departedAt: departure.toISOString(),
@@ -467,7 +468,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
 
             const res = await patch(event.id, {
                 action: 'manualEditAttendance',
-                participantId,
+                personId: participantId,
                 status: 'Present',
                 arrivedAt: existing.arrivedAt.toISOString(),
                 departedAt: new Date(Date.now() - 60 * MIN).toISOString(),
@@ -490,7 +491,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
 
             const res = await patch(event.id, {
                 action: 'manualEditAttendance',
-                participantId,
+                personId: participantId,
                 status: 'Present',
                 arrivedAt: new Date(Date.now() - 180 * MIN).toISOString(),
                 departedAt: existing.departedAt!.toISOString(),

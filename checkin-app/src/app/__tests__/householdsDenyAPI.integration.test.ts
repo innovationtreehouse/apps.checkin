@@ -10,6 +10,7 @@
 import { POST } from '@/app/api/membership-ops/households/route';
 import { authenticateRequest } from '@/lib/auth';
 import prisma from '@/lib/prisma';
+import { asFixtureClient, fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { setRoleFlag } from '@/lib/roles';
 import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
@@ -21,7 +22,7 @@ jest.mock('next-auth/next', () => ({
 }));
 
 // The test's own held transaction runs on this connection, so the app's single connection waits on the lock, not on the pool.
-const holder = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+const holder = asFixtureClient(new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) }));
 afterAll(() => holder.$disconnect());
 
 const TAG = 'deny-api-test';
@@ -48,20 +49,20 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
 
         // Acting board member (in their own household).
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, household: { create: { name: "Test HH" } } },
         });
         boardId = board.id;
 
         // A plain household to deny.
-        const member = await prisma.person.create({
+        const member = await fixtureClient.person.create({
             data: { email: `member-${TAG}@example.com`, name: 'Plain Member', household: { create: { name: "Test HH" } } },
         });
         plainMemberId = member.id;
         plainHouseholdId = member.householdId;
 
         // A household that contains a board member — must be undeniable.
-        const protectedBoard = await prisma.person.create({
+        const protectedBoard = await fixtureClient.person.create({
             data: { email: `protected-${TAG}@example.com`, name: 'Protected Board', isBoardMember: true, household: { create: { name: "Test HH" } } },
         });
         boardHouseholdId = protectedBoard.householdId;
@@ -111,11 +112,11 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         // The lock is on existing BOARD rows; production always has at least one.
         await prisma.personRole.upsert({ where: { personId_role: { personId: boardId, role: 'BOARD' } }, create: { personId: boardId, role: 'BOARD' }, update: {} });
-        const grantee = await prisma.person.create({
+        const grantee = await fixtureClient.person.create({
             data: { email: `grantee-${TAG}@example.com`, name: 'Grantee', household: { create: { name: "Test HH" } } },
         });
 
-        await seedSignedKeyVolunteer(prisma, grantee.id);
+        await seedSignedKeyVolunteer(fixtureClient, grantee.id);
 
         let deny: ReturnType<typeof post> | undefined;
         await holder.$transaction(async (tx) => {
@@ -180,10 +181,10 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         ['BLOCKED', {}],
     ] as const)('deny closes an unpaid %s application in the same act, and leaves a paid one open for its refund', async (status, extra) => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `deny-close-${status}-${TAG}@example.com`, name: 'Deny Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await prisma.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
         const unpaid = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', status, ...extra } });
         const paid = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date(), paidAt: new Date() },
@@ -204,10 +205,10 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
 
     it('deny closes an unpaid clearance wait', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `deny-clearance-${TAG}@example.com`, name: 'Clearance Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await prisma.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
         const waiting = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date() },
         });
@@ -223,10 +224,10 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
 
     it('deny closes an unpaid legacy RENEWAL_PENDING_BG application', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `deny-legacy-${TAG}@example.com`, name: 'Legacy Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await prisma.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
         const legacy = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'RENEWAL_PENDING_BG' },
         });
@@ -241,10 +242,10 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
 
     it('restore closes nothing, returns the household to NONE, and is refused while a refund is owed', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `restore-${TAG}@example.com`, name: 'Restore Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await prisma.orgMembership.create({ data: { householdId: lead.householdId, status: 'DENIED' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'DENIED' } });
         const paid = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date(), paidAt: new Date() },
         });
@@ -267,7 +268,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
 
     it('restore is undeny only: it never moves an ACTIVE household to NONE', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        await prisma.orgMembership.update({ where: { householdId: plainHouseholdId }, data: { status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.update({ where: { householdId: plainHouseholdId }, data: { status: 'ACTIVE' } });
 
         const res = await post({ householdId: plainHouseholdId, deny: false, reason: 'appeal upheld' });
         expect(res.status).toBe(409);

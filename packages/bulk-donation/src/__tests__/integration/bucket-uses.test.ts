@@ -31,9 +31,9 @@ function bind(taken: string[]) {
   });
 }
 
-async function gift(disbursementId: string, ownerId: number, overrides: { feeReleasedAt?: Date } = {}) {
+async function gift(disbursementId: string, budgetOwnerId: number, overrides: { feeReleasedAt?: Date } = {}) {
   const { id: fileId } = await makeFile(orgId);
-  const tx = await makeTransaction(orgId, fileId, { disbursementId, ownerId });
+  const tx = await makeTransaction(orgId, fileId, { disbursementId, budgetOwnerId });
   if (overrides.feeReleasedAt) await db.transaction.update({ where: { id: tx.id }, data: { feeReleasedAt: overrides.feeReleasedAt } });
 }
 
@@ -66,7 +66,7 @@ beforeEach(async () => {
 describeDb("bulk-donation unfinishedBucketUses", () => {
   it("is empty for a bucket nothing points at, and a comment rule does not count", async () => {
     await gift("open-other", OTHER);
-    await db.transactionCommentRule.create({ data: { orgId, comment: "for robotics", ownerId: BUCKET, createdByUserId: 1 } });
+    await db.transactionCommentRule.create({ data: { orgId, comment: "for robotics", budgetOwnerId: BUCKET, createdByUserId: 1 } });
     expect(await unfinishedBucketUses(BUCKET)).toEqual([]);
   });
 

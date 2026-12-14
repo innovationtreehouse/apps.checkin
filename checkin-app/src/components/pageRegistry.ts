@@ -169,9 +169,9 @@ export const PAGES: PageEntry[] = [
   { href: '/membership-ops/applications-with-no-year', label: 'Applications with no year', section: 'Membership Ops', visible: MOPS('/membership-ops/applications-with-no-year') },
   { href: '/membership-ops/households', label: 'Households', section: 'Membership Ops', visible: MOPS('/membership-ops/households') },
   { href: '/membership-ops/volunteer-memberships', label: 'Volunteer Families', section: 'Membership Ops', visible: MOPS('/membership-ops/volunteer-memberships') },
-  { href: '/membership-ops/participants', label: 'Participants', section: 'Membership Ops', visible: MOPS('/membership-ops/participants') },
-  { href: '/membership-ops/participants/new', label: 'New Participant', section: 'Membership Ops', visible: isMembershipOpsAdmin },
-  { href: '/membership-ops/participants/merge', label: 'Merge Participants', section: 'Membership Ops', visible: MOPS('/membership-ops/participants/merge') },
+  { href: '/membership-ops/people', label: 'People', section: 'Membership Ops', visible: MOPS('/membership-ops/people') },
+  { href: '/membership-ops/people/new', label: 'New Person', section: 'Membership Ops', visible: isMembershipOpsAdmin },
+  { href: '/membership-ops/people/merge', label: 'Merge people', section: 'Membership Ops', visible: MOPS('/membership-ops/people/merge') },
   { href: '/membership-ops/review', label: 'Background-check Review', section: 'Membership Ops', visible: MOPS('/membership-ops/review') },
   { href: '/membership-ops/roles', label: 'Roles', section: 'Membership Ops', visible: MOPS('/membership-ops/roles') },
 

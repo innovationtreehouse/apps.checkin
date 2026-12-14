@@ -4,7 +4,7 @@ import { audit, ReceiptStateConflictError, receiptRepo, recordFailure } from "..
 import { receiptService } from "../../services/receiptService";
 
 const tx = {};
-vi.mock("../../db", () => ({ db: { $transaction: vi.fn() } }));
+vi.mock("../../db", () => ({ db: { $transaction: vi.fn(), receiptMailItem: { findFirst: vi.fn().mockResolvedValue(null) } } }));
 vi.mock("../../runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../runtime")>()),
   requireActor: vi.fn().mockResolvedValue({ id: 7 }),

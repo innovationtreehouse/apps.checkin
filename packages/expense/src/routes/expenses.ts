@@ -10,6 +10,7 @@ import { db } from "../db";
 import type { ExpensePrincipal, ExpenseRouteHandler } from "../contract";
 import { getExpenseRuntime, getOrgId } from "../runtime";
 import { callerId } from "../lib/caller";
+import { stuckNoticeReason } from "../lib/outcome-notices";
 import { liveIdOf, withLiveParties, withLiveParty } from "../lib/livePeople";
 import { APPROVABLE_STATUSES, CLOSED_STATES, SEATS, type FilledSeat } from "../lib/signoff";
 import {
@@ -60,7 +61,7 @@ function viewWhere(view: StateView, scope: ViewerScope): Prisma.ExpenseWhereInpu
     case "all":
       return {};
     case "assign_ownership":
-      return { state: "assign_ownership", approvals: { some: { ownerId: null } } };
+      return { state: "assign_ownership", approvals: { some: { budgetOwnerId: null } } };
     case "owner_approval":
       return scope.all
         ? { state: "owner_approval", approvals: { none: { status: "exception_raised" } } }
@@ -163,6 +164,7 @@ export const detail: ExpenseRouteHandler = async ({ params, principal }) => {
     Expense: await withLiveParty(stored),
     ExpenseQueueReason: scope.all ? await expenseReasons(principal, params.id) : [],
     ExpenseWaitingOn: stored ? await waitingOnLabels([stored]) : [],
+    ExpenseOutcomeNoticeView: scope.all ? await stuckNoticeReason(params.id) : null,
   };
 };
 
@@ -172,7 +174,7 @@ export const lineItemApprovals: ExpenseRouteHandler = async ({ params, principal
     where: { expenseId: params.id, ...scopedApprovals(scope) },
     orderBy: { id: "asc" },
   });
-  const used = new Set(approvals.map((a) => a.ownerId));
+  const used = new Set(approvals.map((a) => a.budgetOwnerId));
   const owners = (await getExpenseRuntime().budgetOwners.list()).filter((o) => scope.all || used.has(o.id));
   return { LineItemOwnerApproval: approvals, ExpenseBucketView: owners };
 };
@@ -192,7 +194,7 @@ function approvalAction<T>(
 }
 
 const notesSchema = z.object({ notes: z.string().trim().min(1, "notes are required") });
-const ownerSchema = z.object({ ownerId: z.number().int().positive() });
+const ownerSchema = z.object({ budgetOwnerId: z.number().int().positive() });
 
 export const approve = approvalAction(
   z.object({ reason: z.string().nullish() }),
@@ -211,11 +213,11 @@ export const raise = approvalAction(notesSchema,(p, e, a, b) => raiseException(p
 export const reject = approvalAction(notesSchema, (p, e, a, b) => rejectException(p, e, a, b.notes));
 export const financeAssignOwner = approvalAction(
   ownerSchema.extend({ final: z.boolean().optional(), note: z.string().nullish() }),
-  (p, e, a, b) => financeAssign(p, e, a, b.ownerId, b.final ?? false, b.note),
+  (p, e, a, b) => financeAssign(p, e, a, b.budgetOwnerId, b.final ?? false, b.note),
 );
 export const assign = approvalAction(
   ownerSchema.extend({ permanent: z.boolean().optional() }),
-  (p, e, a, b) => assignOwner(p, e, a, b.ownerId, b.permanent ?? false),
+  (p, e, a, b) => assignOwner(p, e, a, b.budgetOwnerId, b.permanent ?? false),
 );
 
 /** Sign-off status as seat names only: who signed is pii and lives on ExpenseLineSignoff. */
@@ -237,12 +239,12 @@ export const signoffs: ExpenseRouteHandler = async ({ params, principal }) => {
  * bucket, FINANCE or Board. Anyone else gets the same 404 as for a line that does not exist,
  * so the route reveals nothing about an expense to a caller with no part in it.
  */
-async function maySign(principal: ExpensePrincipal, line: { expense: { submitterId: number }; approvals: { ownerId: number | null }[] }) {
+async function maySign(principal: ExpensePrincipal, line: { expense: { submitterId: number }; approvals: { budgetOwnerId: number | null }[] }) {
   if (principal.isFinance || principal.isBoard) return true;
   const me = callerId(principal);
   if ((await liveIdOf(line.expense.submitterId)) === me) return true;
   const buckets = new Set(await getExpenseRuntime().signoff.bucketsApprovedBy(me));
-  return line.approvals.some((a) => a.ownerId !== null && buckets.has(a.ownerId));
+  return line.approvals.some((a) => a.budgetOwnerId !== null && buckets.has(a.budgetOwnerId));
 }
 
 /** The library decides which seat the caller may fill; the response is that line's status. */
@@ -251,7 +253,7 @@ export const sign: ExpenseRouteHandler = async ({ req, params, principal }) => {
   const { seat } = await parseBody(req, z.object({ seat: z.enum(SEATS) }));
   const line = await db.expenseLineItem.findFirst({
     where: { id: lineItemId, expenseId: params.id, expense: { orgId: await getOrgId() } },
-    select: { expense: { select: { submitterId: true } }, approvals: { select: { ownerId: true } } },
+    select: { expense: { select: { submitterId: true } }, approvals: { select: { budgetOwnerId: true } } },
   });
   if (!line || !(await maySign(principal, line))) throw httpError(404, "Line item not found");
   await mapServiceErrors(() => signLine(principal, lineItemId, seat));

@@ -252,7 +252,7 @@ describeDb("capital review routes", () => {
 
   it("validates against the bound review's schemas, and answers a gift with no review waiting with 409", async () => {
     const designationInput: z.ZodType<CapitalDesignation> = z.object({ lineItems: z.array(z.object({ lineItemId: z.number(), isCapital: z.boolean() })) });
-    const periodInput: z.ZodType<CapitalPeriods> = z.object({ items: z.array(z.object({ lineItemId: z.number(), depreciationYears: z.number(), ownerId: z.number() })) });
+    const periodInput: z.ZodType<CapitalPeriods> = z.object({ items: z.array(z.object({ lineItemId: z.number(), depreciationYears: z.number(), budgetOwnerId: z.number() })) });
     const notCalled = async () => {
       throw new Error("not reached");
     };

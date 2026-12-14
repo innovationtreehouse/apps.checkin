@@ -11,6 +11,7 @@
  */
 
 import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
+import { sendNotification } from '@/lib/notifications';
 import { POST } from '@/app/api/programs/route';
 import { getServerSession } from 'next-auth/next';
 import { formatDateOnly } from '@/lib/time';
@@ -38,6 +39,7 @@ jest.mock('next-auth/next', () => ({
 }));
 
 jest.mock('@/lib/notifications', () => ({
+    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     sendNotification: jest.fn().mockResolvedValue(undefined),
 }));
 
@@ -82,10 +84,10 @@ jest.mock('@/lib/prisma', () => {
 });
 
 describe('POST /api/programs — name', () => {
-    const post = (name: unknown) => POST(new Request('http://localhost/api/programs', {
+    const post = (name: unknown, extra: Record<string, unknown> = {}) => POST(new Request('http://localhost/api/programs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5 }),
+        body: JSON.stringify({ name, leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, ...extra }),
     }) as unknown as import('next/server').NextRequest);
 
     beforeEach(() => {
@@ -143,6 +145,12 @@ describe('POST /api/programs — name', () => {
         expect(openPersonAgreementOnEngage).toHaveBeenCalledWith(7);
     });
 
+    it('sends the named leader the program-created email with its link', async () => {
+        mockProgramCreate.mockImplementation(({ data }: { data: object }) => Promise.resolve({ id: 45, ...data }));
+        expect((await post('Woodshop')).status).toBe(200);
+        expect(sendNotification).toHaveBeenCalledWith(7, 'PROGRAM_ASSIGNMENT', { programName: 'Woodshop', programId: 45 });
+    });
+
     it('writes the name key with the name', async () => {
         await post('  WoodShop  ');
         expect(mockProgramCreate.mock.calls[0][0].data).toMatchObject({ name: 'WoodShop', nameKey: 'woodshop' });
@@ -173,6 +181,28 @@ describe('POST /api/programs — name', () => {
         }) as unknown as import('next/server').NextRequest);
         expect(res.status).toBe(200);
         expect((await res.json()).warning).toMatch(/reserved-seat product failed/);
+    });
+
+    it('reports the program created, with a warning, when saving its Shopify ids fails after the row committed', async () => {
+        const { createShopifySingleVariantProgram, createClaimantProduct } = jest.requireMock('@/lib/shopify/products');
+        createShopifySingleVariantProgram.mockResolvedValueOnce({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
+        createClaimantProduct.mockResolvedValueOnce({ claimantShopifyProductId: 'c1', claimantShopifyVariantId: 'cv1' });
+        (prisma.program.update as jest.Mock).mockRejectedValueOnce(new Error('connection lost'));
+        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.program).toMatchObject({ id: 45 });
+        expect(body.warning).toMatch(/Program created.*Run Sync to Shopify/);
+        const { logBackendError } = jest.requireMock('@/lib/logger');
+        expect(logBackendError).toHaveBeenCalledWith(expect.any(Error), expect.stringContaining('program 45'));
+        expect(JSON.stringify(logBackendError.mock.calls)).not.toMatch(/orphan/i);
+    });
+
+    it('answers 500 when the program row fails to save', async () => {
+        mockProgramCreate.mockRejectedValueOnce(new Error('connection lost'));
+        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        expect(res.status).toBe(500);
+        expect((await res.json()).error).toBe('Failed to create program');
     });
 });
 

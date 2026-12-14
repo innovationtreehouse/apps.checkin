@@ -235,5 +235,12 @@ POST /api/finance-ops/s-read/match-audit/track
 GET /api/membership/key-volunteer
 POST /api/membership/key-volunteer/sign
 POST /api/membership/key-volunteer/sync
-POST /api/settings/membership/key-volunteer-version
+
+# Agreement document versions — adoption, minimum changes and the needs-to-re-sign list via handler().
+GET /api/settings/membership/agreement-versions
+POST /api/settings/membership/agreement-versions
+GET /api/settings/membership/agreement-minimum
+POST /api/settings/membership/agreement-minimum
+GET /api/membership-audit/agreement-resign
+
 GET /api/quickbooks/fault-codes

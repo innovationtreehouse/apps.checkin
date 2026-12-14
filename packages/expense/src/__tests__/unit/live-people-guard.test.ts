@@ -14,7 +14,7 @@ const REVIEWED = [
   // Passed to withLiveParties on the next lines.
   "lib/outcome-notices.ts: select: { submitterId: true, reimburseePersonId: true, vendorName: true, receiptDate: true },",
   "routes/expenses.ts: submitterId: true,",
-  "routes/expenses.ts: select: { expense: { select: { submitterId: true } }, approvals: { select: { ownerId: true } } },",
+  "routes/expenses.ts: select: { expense: { select: { submitterId: true } }, approvals: { select: { budgetOwnerId: true } } },",
   // Passed to the resolver on the same line.
   "routes/expenses.ts: if ((await liveIdOf(line.expense.submitterId)) === me) return true;",
   "services/reimburseeVendorService.ts: const personId = await liveIdOf(expense.reimburseePersonId);",
@@ -53,7 +53,7 @@ const REVIEWED = [
   'services/approvalService.ts: const todo = approvals.filter((a) => a.status !== "approved" || a.decidedByUserId !== actor.userId);',
   // A system approval names nobody; a null approver is null whoever was merged.
   'lib/financial-flow.ts: } else if (!org && a.status === "approved" && a.decidedByUserId === null) {',
-  'services/approvalService.ts: const moving = approval.status === "approved" && approval.decidedByUserId === null && (await systemApprovesLine(expense, approval.ownerId));',
+  'services/approvalService.ts: const moving = approval.status === "approved" && approval.decidedByUserId === null && (await systemApprovesLine(expense, approval.budgetOwnerId));',
   // Nothing reads these: the summary list and the sibling approvals' parties.
   "repositories/expense.ts: submitterId: true,",
   "repositories/expense.ts: select: { id: true, expenseId: true, lineItemId: true, expense: { select: { submitterId: true, reimburseePersonId: true } } },",

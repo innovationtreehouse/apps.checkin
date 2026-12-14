@@ -21,7 +21,7 @@ beforeEach(() => jest.clearAllMocks());
 
 describe.each(["POST", "DELETE"] as const)("%s /api/programs/[id]/participants malformed ids", (method) => {
     it.each(["12abc", "1.5", "-3", "2147483648"])("refuses program id %s with a 400 before reading anything", async (programId) => {
-        const res = await call(method, programId, { participantId: 5 });
+        const res = await call(method, programId, { personId: 5 });
         expect(res.status).toBe(400);
         expect(await res.json()).toEqual(expect.objectContaining({ error: "Invalid program ID" }));
         expect(prisma.program.findUnique).not.toHaveBeenCalled();
@@ -33,7 +33,7 @@ describe.each(["POST", "DELETE"] as const)("%s /api/programs/[id]/participants m
         ["a negative number", -3],
         ["a value over the int4 maximum", 2147483648],
     ])("refuses participantId as %s with a 400 before reading anything", async (_label, participantId) => {
-        const res = await call(method, "1", { participantId });
+        const res = await call(method, "1", { personId: participantId });
         expect(res.status).toBe(400);
         expect(prisma.program.findUnique).not.toHaveBeenCalled();
     });
@@ -41,11 +41,11 @@ describe.each(["POST", "DELETE"] as const)("%s /api/programs/[id]/participants m
     it("refuses a missing participantId with a 400", async () => {
         const res = await call(method, "1", {});
         expect(res.status).toBe(400);
-        expect(await res.json()).toEqual(expect.objectContaining({ error: "participantId is required" }));
+        expect(await res.json()).toEqual(expect.objectContaining({ error: "personId is required" }));
     });
 
     it.each([
-        ["not JSON", "{participantId: 5"],
+        ["not JSON", "{personId: 5"],
         ["JSON null", "null"],
         ["a JSON array", "[5]"],
         ["a JSON number", "5"],

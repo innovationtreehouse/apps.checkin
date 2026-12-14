@@ -10,6 +10,7 @@ import prisma from '@/lib/prisma';
 import { logger } from '@/lib/logger';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -37,7 +38,7 @@ function breakAuditWrites() {
 function removeLead(participantId: number) {
     const req = new Request('http://localhost:4000/api/household/lead', {
         method: 'DELETE',
-        body: JSON.stringify({ participantId }),
+        body: JSON.stringify({ personId: participantId }),
     });
     return DELETE(req as unknown as NextRequest);
 }
@@ -61,10 +62,10 @@ describe('DELETE /api/household/lead — removal and audit row are atomic', () =
         await wipe();
         const household = await prisma.household.create({ data: { name: `${TAG} household` } });
         householdId = household.id;
-        const actor = await prisma.person.create({
+        const actor = await fixtureClient.person.create({
             data: { email: `actor-${TAG}@example.com`, name: 'Actor Lead', householdId, isHouseholdLead: true },
         });
-        const removed = await prisma.person.create({
+        const removed = await fixtureClient.person.create({
             data: { email: `removed-${TAG}@example.com`, name: 'Second Lead', householdId, isHouseholdLead: true },
         });
         actorId = actor.id;
