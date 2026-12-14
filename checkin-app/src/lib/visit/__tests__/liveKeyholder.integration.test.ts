@@ -20,7 +20,7 @@ describe('LIVE_KEYHOLDER and isLiveKeyholder agree (integration)', () => {
 
     async function seed(isKeyholder: boolean, status: OrgMembershipStatus | null) {
         const key = `${isKeyholder ? 'kh' : 'nokh'}-${status ?? 'nomembership'}`;
-        const person = await prisma.person.create({
+        const person = await fixtureClient.person.create({
             data: {
                 name: key,
                 email: `${key}-${TAG}@example.com`,

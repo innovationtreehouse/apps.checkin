@@ -36,7 +36,7 @@ async function makePerson(slug: string, householdId: number, data: {
     isDeclaredAdult?: boolean;
     isHouseholdLead?: boolean;
 } = {}) {
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: {
             email: `${slug}-${TAG}@example.com`,
             name: `${slug} person`,

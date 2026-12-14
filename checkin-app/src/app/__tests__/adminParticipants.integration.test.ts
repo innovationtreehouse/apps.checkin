@@ -11,6 +11,7 @@ import { PUT } from '@/app/api/membership-ops/people/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -62,12 +63,12 @@ describe('Admin Participants API Integration Tests', () => {
         await wipe(PERSISTENT_EMAIL_FILTERS);
 
         // Setup mock database records
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-participants-test@example.com', name: 'Admin Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
 
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: { email: 'user-participants-test@example.com', name: 'User Test', household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
@@ -347,7 +348,7 @@ describe('Admin Participants API Integration Tests', () => {
                 ['a household whose members include no lead', true],
             ] as const)('refuses an add into %s -> 409, creating no one', async (_label, withMember) => {
                 if (withMember) {
-                    await prisma.person.create({ data: { email: 'new-lone-participants-test-member@example.com', name: 'Member', isDeclaredAdult: true, householdId } });
+                    await fixtureClient.person.create({ data: { email: 'new-lone-participants-test-member@example.com', name: 'Member', isDeclaredAdult: true, householdId } });
                 }
 
                 const res = await add();
@@ -357,7 +358,7 @@ describe('Admin Participants API Integration Tests', () => {
             });
 
             it('adds a person to a household that has a lead', async () => {
-                await prisma.person.create({ data: { email: 'new-lone-participants-test-lead@example.com', name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId } });
+                await fixtureClient.person.create({ data: { email: 'new-lone-participants-test-lead@example.com', name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId } });
 
                 const res = await add();
                 expect(res.status).toBe(200);
@@ -389,7 +390,7 @@ describe('Admin Participants API Integration Tests', () => {
             });
 
             // Create a disposable user just for this edit test
-            const editUser = await prisma.person.create({
+            const editUser = await fixtureClient.person.create({
                 data: { email: 'edit-test-user@example.com', name: 'Original Name', household: { create: { name: "Test HH" } } }
             });
 
@@ -428,7 +429,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const editUser = await prisma.person.create({
+            const editUser = await fixtureClient.person.create({
                 data: { email: 'edit-test-user-blank@example.com', name: 'Keep This Name', household: { create: { name: "Test HH" } } }
             });
 
@@ -449,7 +450,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const adult = await prisma.person.create({
+            const adult = await fixtureClient.person.create({
                 data: { email: 'edit-test-user-nodob@example.com', name: 'Adult No DOB', household: { create: { name: "Test HH" } } },
             });
 
@@ -474,7 +475,7 @@ describe('Admin Participants API Integration Tests', () => {
             // record, so an unrelated name edit must still save AND heal the pair — a
             // declared-adult flag here would make them match the adults filter in
             // /api/people/search and count as a supervising adult in the safety calc.
-            const youth = await prisma.person.create({
+            const youth = await fixtureClient.person.create({
                 data: {
                     email: 'edit-test-user-dob@example.com',
                     name: 'Youth With DOB',
@@ -504,7 +505,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const adult = await prisma.person.create({
+            const adult = await fixtureClient.person.create({
                 data: { email: 'edit-test-user-declared@example.com', name: 'Declared Adult', isDeclaredAdult: true, household: { create: { name: "Test HH" } } },
             });
 
@@ -523,7 +524,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const youth = await prisma.person.create({
+            const youth = await fixtureClient.person.create({
                 data: {
                     email: 'edit-test-user-dob@example.com',
                     name: 'Youth With DOB',
@@ -560,7 +561,7 @@ describe('Admin Participants API Integration Tests', () => {
             }
 
             it('saves the name beside it and leaves the stored date of birth', async () => {
-                const person = await prisma.person.create({
+                const person = await fixtureClient.person.create({
                     data: { email: 'edit-test-user-dobput@example.com', name: 'Dob Kept', dateOfBirth: storedDob, household: { create: { name: "Test HH" } } },
                 });
 
@@ -573,7 +574,7 @@ describe('Admin Participants API Integration Tests', () => {
             });
 
             it('answers 400 when it is the only field and leaves the stored date of birth', async () => {
-                const person = await prisma.person.create({
+                const person = await fixtureClient.person.create({
                     data: { email: 'edit-test-user-dobonly@example.com', name: 'Dob Only', dateOfBirth: storedDob, household: { create: { name: "Test HH" } } },
                 });
 

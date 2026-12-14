@@ -20,6 +20,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import prisma from '@/lib/prisma';
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({ ...jest.requireActual('@/lib/notifications'), sendNotification: jest.fn().mockResolvedValue(true) }));
@@ -46,7 +47,7 @@ let board: { id: number; householdId: number };
 async function person(fields: { householdId?: number; checked?: boolean } = {}) {
     seq += 1;
     const householdId = fields.householdId ?? (await prisma.household.create({ data: { name: `${TAG} HH ${seq}` } })).id;
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: {
             email: `p${seq}-${TAG}@example.com`,
             name: `Person ${seq}`,

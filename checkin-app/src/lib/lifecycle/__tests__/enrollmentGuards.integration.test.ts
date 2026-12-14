@@ -53,7 +53,7 @@ describe('enrollment machine on real rows', () => {
     let householdId: number;
 
     beforeAll(async () => {
-        const person = await prisma.person.create({
+        const person = await fixtureClient.person.create({
             data: { name: 'Guard Row', email: `${TAG}@example.com`, household: { create: { name: TAG } } },
         });
         personId = person.id;
@@ -159,6 +159,18 @@ describe('enrollment machine on real rows', () => {
         expect(count).toBe(0);
         expect(row.inventoryHeldAt).toBeNull();
         expect(row.feeHelpRequest).toBe('DENIED');
+    });
+
+    it('a place refused without a hold takes no fresh request or hold', async () => {
+        await seed({ ...unpaid, isPaymentPlanRequested: true });
+        await applySteps(prisma, ENROLLMENT, { programId, personId }, 'denyUnheld', { record: 'none' });
+        const reapplied = await applySteps(prisma, ENROLLMENT, { programId, personId }, 'apply', { record: 'none' });
+        const holdFailed = await applySteps(prisma, ENROLLMENT, { programId, personId }, 'holdFailed', { record: 'none' });
+        const row = await read();
+        expect(reapplied.applied).toBe(false);
+        expect(holdFailed.applied).toBe(false);
+        expect({ inventoryHeldAt: row.inventoryHeldAt, isPaymentPlanRequested: row.isPaymentPlanRequested, feeHelpRequest: row.feeHelpRequest })
+            .toEqual({ inventoryHeldAt: null, isPaymentPlanRequested: false, feeHelpRequest: 'DENIED' });
     });
 
     it('withdrawing a held place clears the hold in the same write and reports it once', async () => {

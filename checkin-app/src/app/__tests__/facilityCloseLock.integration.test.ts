@@ -21,6 +21,7 @@ import prisma from '@/lib/prisma';
 import { authenticateRequest } from '@/lib/auth';
 import { executePendingCloses } from '@/lib/attendance/close';
 import { lockFacility } from '@/lib/facilityLock';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/auth', () => ({
     ...jest.requireActual('@/lib/auth'),
@@ -54,13 +55,13 @@ describe('POST /api/scan facility-close lock', () => {
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
 
-        const kh = await prisma.person.create({
+        const kh = await fixtureClient.person.create({
             data: { name: 'KH', email: `kh-${TAG}@example.com`, isKeyholder: true, household: { create: { name: 'HH' } } },
         });
-        const other = await prisma.person.create({
+        const other = await fixtureClient.person.create({
             data: { name: 'Other', email: `other-${TAG}@example.com`, household: { create: { name: 'HH' } } },
         });
-        const racer = await prisma.person.create({
+        const racer = await fixtureClient.person.create({
             data: { name: 'Racer', email: `racer-${TAG}@example.com`, household: { create: { name: 'HH' } } },
         });
         keyholderId = kh.id;

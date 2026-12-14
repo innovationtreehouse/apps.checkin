@@ -17,6 +17,7 @@ import { Webhook } from 'svix';
 import { POST } from '@/app/api/webhooks/resend/route';
 import prisma from '@/lib/prisma';
 import { deliverEmail } from '@/lib/emailTransport';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // Keep the REAL logIntegrationError (withWebhook's top-level catch writes to the
 // DB on a handler throw) but silence the console logger.
@@ -61,7 +62,7 @@ describe('POST /api/webhooks/resend', () => {
 
     beforeAll(async () => {
         prevSecret = process.env.RESEND_WEBHOOK_SECRET;
-        const p = await prisma.person.create({
+        const p = await fixtureClient.person.create({
             data: { name: `Resend Webhook Test ${TAG}`, email, household: { create: { name: 'Test HH' } } },
         });
         personId = p.id;
@@ -132,7 +133,7 @@ describe('POST /api/webhooks/resend', () => {
     });
 
     it('flags only the person mailed when another address shares its canonical form', async () => {
-        const tagged = await prisma.person.create({
+        const tagged = await fixtureClient.person.create({
             data: { name: `Resend Tagged ${TAG}`, email: `bounce-${TAG}+kid@example.com`, householdId },
         });
         try {

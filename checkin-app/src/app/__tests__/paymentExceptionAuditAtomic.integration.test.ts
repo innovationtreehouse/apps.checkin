@@ -10,6 +10,7 @@ import { PATCH } from '@/app/api/finance-ops/payments/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { TxClient } from "@/lib/db-client";
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -54,7 +55,7 @@ describe('PATCH /api/finance-ops/payments/[id] — exception and audit commit to
     beforeAll(async () => {
         const household = await prisma.household.create({ data: { name: `Board ${TAG}` } });
         householdId = household.id;
-        boardId = (await prisma.person.create({
+        boardId = (await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, householdId },
         })).id;
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true, isSysadmin: false } });

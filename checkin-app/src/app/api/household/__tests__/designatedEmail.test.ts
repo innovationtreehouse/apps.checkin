@@ -36,6 +36,7 @@ jest.mock("@/lib/household/leads", () => ({
 const tx = {
     person: { update: jest.fn(), create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     auditLog: { create: jest.fn() },
+    emailOutbox: { updateMany: jest.fn() },
 };
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,

@@ -116,4 +116,18 @@ describe("executeMerge stuck emails", () => {
         expect(client).toBe(tx);
         expect([from, to]).toEqual(["gone@example.org", "keep@example.org"]);
     });
+
+    it("leaves the merged-away person's unsent emails with no address when the keeper ends with none", async () => {
+        const keep = subject(KEEP_ID, { email: null, googleId: "google-keep" });
+        const merge = subject(MERGE_ID, { email: "gone@example.org" });
+        const tx = emptyTx(new Map([[KEEP_ID, keep], [MERGE_ID, merge], [ACTOR_ID, subject(ACTOR_ID, { householdId: ACTOR_HOUSEHOLD_ID })]]));
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (client: unknown) => Promise<unknown>) => fn(tx)) as unknown as typeof prisma.$transaction);
+        jest.mocked(readdressUnsentEmails).mockClear();
+        const plan: MergePlan = { keep: keep as unknown as KeepSubject, merge: merge as unknown as MergeSubject, choices: { identity: "keep" }, emailChangeReason: "" };
+        const actor = { id: ACTOR_ID, isBoardMember: true, isSysadmin: true } as unknown as AuthenticatedUser;
+
+        await executeMerge(plan, actor);
+
+        expect(jest.mocked(readdressUnsentEmails).mock.calls[0].slice(1)).toEqual(["gone@example.org", null]);
+    });
 });

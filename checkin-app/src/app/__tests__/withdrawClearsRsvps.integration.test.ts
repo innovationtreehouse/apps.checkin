@@ -42,7 +42,7 @@ describe('leaving a program clears future RSVPs', () => {
     }
 
     const person = (label: string) =>
-        prisma.person.create({ data: { email: `${label}-${TAG}@example.com`, name: label, household: { create: { name: `${label} ${TAG}` } } } });
+        fixtureClient.person.create({ data: { email: `${label}-${TAG}@example.com`, name: label, household: { create: { name: `${label} ${TAG}` } } } });
     const program = (label: string) =>
         prisma.program.create({
             data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2027-12-31'), name: `${label} ${TAG}`, leadMentorId: leadId, maxParticipants: 10 },

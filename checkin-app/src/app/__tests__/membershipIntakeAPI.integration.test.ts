@@ -63,14 +63,14 @@ describe('Membership Intake API', () => {
         await wipe();
         restoreBoardSettings = await setMembershipYearBoundary();
 
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'Lead Parent', household: { create: { name: 'Intake Flow HH' } } },
         });
         leadId = lead.id;
         leadHouseholdId = lead.householdId!;
         await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true, isDeclaredAdult: true } });
 
-        const nonLead = await prisma.person.create({
+        const nonLead = await fixtureClient.person.create({
             data: { email: `nonlead-${TAG}@example.com`, name: 'Non Lead', isDeclaredAdult: true, householdId: leadHouseholdId },
         });
         nonLeadId = nonLead.id;
@@ -190,7 +190,7 @@ describe('Membership Intake API', () => {
     });
 
     it('intake start writes a CREATE audit and submit an EDIT audit, both bound to the lead', async () => {
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `audit-lead-${TAG}@example.com`, name: 'Audit Lead', isDeclaredAdult: true, household: { create: { name: 'Audit Intake HH' } } },
         });
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });

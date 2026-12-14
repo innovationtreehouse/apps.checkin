@@ -69,18 +69,18 @@ describe('Trusted Adults API', () => {
         await wipe();
         const fhh = await prisma.household.create({ data: { name: `Family HH ${TAG}` } });
         familyHh = fhh.id;
-        leadId = (await prisma.person.create({ data: { name: 'Lead', householdId: familyHh } })).id;
+        leadId = (await fixtureClient.person.create({ data: { name: 'Lead', householdId: familyHh } })).id;
         await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
-        childId = (await prisma.person.create({ data: { name: 'Child', householdId: familyHh } })).id;
+        childId = (await fixtureClient.person.create({ data: { name: 'Child', householdId: familyHh } })).id;
 
         boardHh = (await prisma.household.create({ data: { name: `Board HH ${TAG}` } })).id;
-        boardId = (await prisma.person.create({ data: { name: 'Board', isBoardMember: true, householdId: boardHh } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'Board', isBoardMember: true, householdId: boardHh } })).id;
         keyholderHh = (await prisma.household.create({ data: { name: `Key HH ${TAG}` } })).id;
-        keyholderId = (await prisma.person.create({ data: { name: 'Key', isKeyholder: true, householdId: keyholderHh } })).id;
+        keyholderId = (await fixtureClient.person.create({ data: { name: 'Key', isKeyholder: true, householdId: keyholderHh } })).id;
         programLeadHh = (await prisma.household.create({ data: { name: `PL HH ${TAG}` } })).id;
-        programLeadId = (await prisma.person.create({ data: { name: 'PL', householdId: programLeadHh } })).id;
+        programLeadId = (await fixtureClient.person.create({ data: { name: 'PL', householdId: programLeadHh } })).id;
         outsiderHh = (await prisma.household.create({ data: { name: `Out HH ${TAG}` } })).id;
-        outsiderId = (await prisma.person.create({ data: { name: 'Out', householdId: outsiderHh } })).id;
+        outsiderId = (await fixtureClient.person.create({ data: { name: 'Out', householdId: outsiderHh } })).id;
 
         // Program led by programLeadId with the family's child enrolled.
         const prog = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Prog ${TAG}`, leadMentorId: programLeadId } });

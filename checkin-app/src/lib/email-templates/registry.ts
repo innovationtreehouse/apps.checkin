@@ -124,7 +124,7 @@ export const REGISTRY = {
         allowedTokens: { programName: text, endDate: text, link: link("Open the program") },
         sampleCtx: { programName: "Robotics — Summer 2026", endDate: "Aug 31, 2026", link: SAMPLE_URL },
         defaultSubject: "{{programName}} is ongoing and has no next run",
-        defaultBody: "{{programName}} is ongoing, ends {{endDate}} and has no next run. Start it, or turn off ongoing.\n\n{{link}}",
+        defaultBody: "{{programName}} is ongoing, ends {{endDate}} and has no next run. The Board starts the next run or turns off ongoing; a program leader asks the Board to do one or the other.\n\n{{link}}",
     },
     "event.postEvent": {
         allowedTokens: { eventName: text, rsvpCount: text, checkinCount: text, actionLink: link("Review & Confirm Attendance") },

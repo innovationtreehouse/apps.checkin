@@ -28,6 +28,7 @@ jest.mock('@/lib/config', () => {
 });
 
 import { authOptions } from '@/lib/auth-options';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const adapter = authOptions.adapter as unknown as {
     getUserByEmail: (email: string) => Promise<{ id: string } | null>;
@@ -61,14 +62,14 @@ describe('board email change unlinks Google sign-ins', () => {
 
     beforeAll(async () => {
         await wipe();
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: 'Board HH' } } },
         });
         boardId = board.id;
     });
 
     beforeEach(async () => {
-        const person = await prisma.person.create({
+        const person = await fixtureClient.person.create({
             data: {
                 email: OLD_EMAIL, name: 'Linked Person', googleId: OLD_SUB, emailVerified: new Date(),
                 household: { create: { name: 'Linked HH' } },

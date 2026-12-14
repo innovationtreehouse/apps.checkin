@@ -13,6 +13,7 @@
 import { DELETE } from '@/app/api/attendance/manual/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -33,7 +34,7 @@ describe('a tombstoned open visit', () => {
         await prisma.person.deleteMany({ where: { id: { in: leakedIds } } });
         await prisma.household.deleteMany({ where: { id: { in: leaked.map(p => p.householdId) } } });
 
-        const subject = await prisma.person.create({
+        const subject = await fixtureClient.person.create({
             data: {
                 email: `subject-${EMAIL_TAG}@example.com`,
                 name: 'Tombstone Checkin Subject',

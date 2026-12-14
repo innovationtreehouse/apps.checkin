@@ -43,7 +43,7 @@ const asBoard = () => (getServerSession as jest.Mock).mockResolvedValue({ user: 
 let seq = 0;
 async function household(status?: 'NONE' | 'ACTIVE' | 'DENIED' | 'REVOKED') {
     seq += 1;
-    const person = await prisma.person.create({
+    const person = await fixtureClient.person.create({
         data: { email: `p${seq}-${TAG}@example.com`, name: `Member ${seq}`, household: { create: { name: `HH ${seq} ${TAG}` } } },
     });
     householdIds.push(person.householdId);
@@ -77,12 +77,12 @@ beforeAll(async () => {
     ({ POST: unarchivePOST } = await import('@/app/api/membership-ops/households/[id]/unarchive/route'));
     ({ withArchivedHouseholds } = await import('@/lib/household/archived'));
     ({ setMembershipYearBoundary } = await import('@/test-helpers/boardSettings'));
-    const board = await prisma.person.create({
+    const board = await fixtureClient.person.create({
         data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
     boardId = board.id;
     householdIds.push(board.householdId);
-    const sysadmin = await prisma.person.create({
+    const sysadmin = await fixtureClient.person.create({
         data: { email: `sysadmin-${TAG}@example.com`, name: 'Sysadmin', isSysadmin: true, household: { create: { name: `Sysadmin HH ${TAG}` } } },
     });
     sysadminId = sysadmin.id;

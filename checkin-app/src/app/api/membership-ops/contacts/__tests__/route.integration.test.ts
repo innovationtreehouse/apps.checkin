@@ -18,6 +18,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow } from '@/test-helpers/expectAuditRow';
 import { UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE } from '@/lib/household/filters';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // The route imports the real createParticipantWithHousehold from auth-options,
@@ -78,23 +79,23 @@ describe('POST /api/membership-ops/contacts', () => {
         await wipeByEmailContains(PERSISTENT_TAG);
 
         const boardHh = await prisma.household.create({ data: { name: `Board HH ${PERSISTENT_TAG}` } });
-        boardId = (await prisma.person.create({
+        boardId = (await fixtureClient.person.create({
             data: { name: 'Board Actor', email: `board-${PERSISTENT_TAG}@example.com`, isBoardMember: true, householdId: boardHh.id },
         })).id;
 
         const sysadminHh = await prisma.household.create({ data: { name: `Sysadmin HH ${PERSISTENT_TAG}` } });
-        sysadminId = (await prisma.person.create({
+        sysadminId = (await fixtureClient.person.create({
             data: { name: 'Sysadmin Actor', email: `sysadmin-${PERSISTENT_TAG}@example.com`, isSysadmin: true, householdId: sysadminHh.id },
         })).id;
 
         const opsHh = await prisma.household.create({ data: { name: `Ops HH ${PERSISTENT_TAG}` } });
-        opsId = (await prisma.person.create({
+        opsId = (await fixtureClient.person.create({
             data: { name: 'Ops Actor', email: `ops-${PERSISTENT_TAG}@example.com`, householdId: opsHh.id },
         })).id;
 
         const plainHhRow = await prisma.household.create({ data: { name: `Plain HH ${PERSISTENT_TAG}` } });
         plainHh = plainHhRow.id;
-        plainId = (await prisma.person.create({
+        plainId = (await fixtureClient.person.create({
             data: { name: 'Plain Actor', email: `plain-${PERSISTENT_TAG}@example.com`, householdId: plainHhRow.id },
         })).id;
 
@@ -102,7 +103,7 @@ describe('POST /api/membership-ops/contacts', () => {
         // normalization); the case-variant test uppercases this same address.
         ownerEmail = `jane-${PERSISTENT_TAG}@example.com`;
         const ownerHh = await prisma.household.create({ data: { name: `Owner HH ${PERSISTENT_TAG}` } });
-        await prisma.person.create({ data: { name: 'Jane Doe', email: ownerEmail, householdId: ownerHh.id } });
+        await fixtureClient.person.create({ data: { name: 'Jane Doe', email: ownerEmail, householdId: ownerHh.id } });
     });
 
     afterAll(async () => {

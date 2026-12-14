@@ -429,10 +429,10 @@ async function applyKeeperChoices(tx: TxClient, keepId: number, data: Record<str
     }
 }
 
-/** Points both people's unsent and stuck emails at the address the keeper ends with. */
+/** Points both people's unsent and stuck emails at the address the keeper ends with, or none. */
 async function readdressToKeeper(tx: TxClient, { keep, merge, keeperUpdate }: LiveSubjects): Promise<void> {
-    const kept = "email" in keeperUpdate ? keeperUpdate.email : keep.email;
-    if (typeof kept !== "string") return;
+    const ends = "email" in keeperUpdate ? keeperUpdate.email : keep.email;
+    const kept = typeof ends === "string" ? ends : null;
     await readdressUnsentEmails(tx, merge.email, kept);
     await readdressUnsentEmails(tx, keep.email, kept);
 }

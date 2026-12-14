@@ -1,6 +1,7 @@
 import prisma from "@/lib/prisma";
 import { sendEmail } from "@/lib/email";
 import { GET } from "../api/cron/post-event/route";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 jest.mock("@/lib/email", () => ({
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -28,7 +29,7 @@ describe("GET /api/cron/post-event", () => {
 
     it("should send emails for finished events and mark them as sent", async () => {
         // Setup data
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: "lead@example.com", name: "Lead Mentor", household: { create: { name: "Test HH" } } }
         });
 
@@ -51,7 +52,7 @@ describe("GET /api/cron/post-event", () => {
         });
 
         // Add some RSVPs and Visits
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: { email: "user@example.com", name: "User", household: { create: { name: "Test HH" } } }
         });
         

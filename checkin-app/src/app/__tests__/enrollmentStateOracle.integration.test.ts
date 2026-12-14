@@ -65,7 +65,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
     let boardId: number;
 
     beforeAll(async () => {
-        const self = await prisma.person.create({
+        const self = await fixtureClient.person.create({
             // Adult DOB: the oracle drives self-service transitions (request a
             // payment plan), which only a known adult may do.
             data: {
@@ -77,7 +77,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
             },
         });
         selfId = self.id;
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { name: 'Oracle Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: 'HH', ...WITH_EMERGENCY_CONTACT } } },
         });
         boardId = board.id;

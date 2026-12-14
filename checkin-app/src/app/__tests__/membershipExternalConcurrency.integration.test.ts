@@ -40,7 +40,7 @@ async function makeExternalProcess(data: Record<string, unknown> = {}): Promise<
 /** makeExternalProcess, plus the household's lead. */
 async function makeApplicant(data: Record<string, unknown> = {}) {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
-    const lead = await prisma.person.create({ data: { name: `Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
+    const lead = await fixtureClient.person.create({ data: { name: `Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
     const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const proc = await prisma.orgMembershipProcess.create({
         data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', ...data },

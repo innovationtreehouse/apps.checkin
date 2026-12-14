@@ -143,6 +143,8 @@ function ToolsTab({ tools, members, isAdmin, isCertifier }: {
   const certs = certsAnswer ?? [];
   const [editingGuide, setEditingGuide] = useState<{ id: number; value: string } | null>(null);
   const [savingGuide, setSavingGuide] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: number; current: string; value: string } | null>(null);
+  const [savingName, setSavingName] = useState(false);
   const [grantSaving, setGrantSaving] = useState(false);
   const [search, setSearch] = useState("");
 
@@ -159,6 +161,23 @@ function ToolsTab({ tools, members, isAdmin, isCertifier }: {
       showError(errorMessage(e));
     } finally {
       setSavingGuide(false);
+    }
+  };
+
+  const newName = renaming?.value.trim() ?? '';
+  const canSaveName = !!renaming && newName !== '' && newName !== renaming.current && !savingName;
+
+  const saveName = async () => {
+    if (!renaming || !canSaveName) return;
+    setSavingName(true);
+    try {
+      await api(`/api/shop/tools/${renaming.id}`, { method: 'PATCH', body: JSON.stringify({ name: newName }) });
+      showSuccess("Tool renamed.");
+      setRenaming(null);
+    } catch (e) {
+      showError(errorMessage(e));
+    } finally {
+      setSavingName(false);
     }
   };
 
@@ -188,6 +207,11 @@ function ToolsTab({ tools, members, isAdmin, isCertifier }: {
                 {isAdmin && (
                   <Button size="compact-xs" variant="default" onClick={(e) => { e.stopPropagation(); setEditingGuide({ id: tool.id, value: tool.safetyGuide ?? '' }); }}>
                     Edit guide
+                  </Button>
+                )}
+                {isAdmin && (
+                  <Button size="compact-xs" variant="default" onClick={(e) => { e.stopPropagation(); setRenaming({ id: tool.id, current: tool.name, value: tool.name }); }}>
+                    Rename
                   </Button>
                 )}
                 <Text c="dimmed" size="sm">{isOpen ? '▲' : '▼'}</Text>
@@ -232,6 +256,14 @@ function ToolsTab({ tools, members, isAdmin, isCertifier }: {
         <Group grow>
           <Button variant="default" onClick={() => setEditingGuide(null)}>Cancel</Button>
           <Button onClick={saveGuide} disabled={savingGuide} loading={savingGuide}>Save</Button>
+        </Group>
+      </Modal>
+
+      <Modal opened={!!renaming} onClose={() => setRenaming(null)} title="Rename Tool" centered>
+        <TextInput label="Tool name" value={renaming?.value ?? ''} onChange={e => renaming && setRenaming({ ...renaming, value: e.currentTarget.value })} mb="md" />
+        <Group grow>
+          <Button variant="default" onClick={() => setRenaming(null)}>Cancel</Button>
+          <Button onClick={saveName} disabled={!canSaveName} loading={savingName}>Save</Button>
         </Group>
       </Modal>
     </div>

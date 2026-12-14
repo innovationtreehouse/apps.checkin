@@ -82,19 +82,19 @@ describe('Individual Program API Integration Tests', () => {
         });
 
         // Create Admin
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-prog-id-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         adminId = admin.id;
 
         // Create Lead
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: 'lead-prog-id-api-test@example.com', name: 'Lead', household: { create: { name: "Test HH" } } }
         });
         leadId = lead.id;
 
         // Create Common User (no membership)
-        const commonUser = await prisma.person.create({
+        const commonUser = await fixtureClient.person.create({
             data: { email: 'common-prog-id-api-test@example.com', name: 'Common', household: { create: { name: "Test HH" } } }
         });
         commonId = commonUser.id;
@@ -139,7 +139,7 @@ describe('Individual Program API Integration Tests', () => {
 
         // Enroll a participant with a recognizable name into the public program so
         // the leak tests have a roster identity to look for.
-        const enrolled = await prisma.person.create({
+        const enrolled = await fixtureClient.person.create({
             data: { email: 'enrolled-prog-id-api-test@example.com', name: ENROLLED_NAME, household: { create: { name: "Test HH" } } },
             select: { id: true, householdId: true }
         });
@@ -150,7 +150,7 @@ describe('Individual Program API Integration Tests', () => {
 
         // The enrolled kid's parent — a lead of the same household, so the roster's
         // parent band has something to deliver.
-        const parent = await prisma.person.create({
+        const parent = await fixtureClient.person.create({
             data: {
                 email: PARENT_EMAIL,
                 name: PARENT_NAME,
@@ -162,7 +162,7 @@ describe('Individual Program API Integration Tests', () => {
         parentId = parent.id;
         // A second member of the same household who is NOT a lead — the roster must
         // not list them as a parent.
-        const sibling = await prisma.person.create({
+        const sibling = await fixtureClient.person.create({
             data: { email: 'sibling-prog-id-api-test@example.com', name: SIBLING_NAME, householdId: enrolled.householdId }
         });
         siblingId = sibling.id;
@@ -449,7 +449,7 @@ describe('Individual Program API Integration Tests', () => {
 
         it('gates the roster by the household in the DB, not a stale session claim', async () => {
              const enrolledHh = (await prisma.person.findUniqueOrThrow({ where: { id: enrolledId } })).householdId;
-             const movedLead = await prisma.person.create({
+             const movedLead = await fixtureClient.person.create({
                  data: { email: 'moved-lead-prog-id-api-test@example.com', name: 'Moved Lead', isHouseholdLead: true, isDeclaredAdult: true, household: { create: { name: 'Moved HH' } } },
              });
              try {
@@ -866,7 +866,7 @@ describe('Individual Program API Integration Tests', () => {
         let newLeadId: number;
 
         beforeAll(async () => {
-            const newLead = await prisma.person.create({
+            const newLead = await fixtureClient.person.create({
                 data: { email: 'newlead-prog-id-api-test@example.com', name: 'New Lead', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
             });
             newLeadId = newLead.id;
@@ -1483,7 +1483,7 @@ describe('Individual Program API Integration Tests', () => {
                     saleEndedAt: new Date(),
                 },
             });
-            const people = await Promise.all(['active', 'held', 'unpaid'].map((k) => prisma.person.create({
+            const people = await Promise.all(['active', 'held', 'unpaid'].map((k) => fixtureClient.person.create({
                 data: { name: `Reopen ${k}`, email: `reopen-${k}-${ended.id}@example.com`, household: { create: { name: 'Reopen HH' } } },
             })));
             await fixtureClient.programParticipant.createMany({
@@ -1764,7 +1764,7 @@ describe('Individual Program API Integration Tests', () => {
             const hhB = await prisma.household.create({ data: { name: 'Pay HH B' } });
             householdAId = hhA.id;
             const mk = (email: string, householdId: number, isHouseholdLead = false) =>
-                prisma.person.create({ data: { email: `${email}-prog-id-api-test@example.com`, name: email, householdId, isHouseholdLead, isDeclaredAdult: isHouseholdLead } });
+                fixtureClient.person.create({ data: { email: `${email}-prog-id-api-test@example.com`, name: email, householdId, isHouseholdLead, isDeclaredAdult: isHouseholdLead } });
             leadAId = (await mk('pay-lead-a', hhA.id, true)).id;
             kidAId = (await mk('pay-kid-a', hhA.id)).id;
             kidA2Id = (await mk('pay-kid-a2', hhA.id)).id;
@@ -1860,8 +1860,8 @@ describe('Individual Program API Integration Tests', () => {
         beforeAll(async () => {
             hhId = (await prisma.household.create({ data: { name: 'Roster Age HH' } })).id;
             // Turns 12 the day after the 2026-03-01 start.
-            kidId = (await prisma.person.create({ data: { email: 'rosterage-kid-prog-id-api-test@example.com', name: 'Age Kid', householdId: hhId, dateOfBirth: new Date(Date.UTC(2014, 2, 2)) } })).id;
-            unknownId = (await prisma.person.create({ data: { email: 'rosterage-unknown-prog-id-api-test@example.com', name: 'Unknown Age Kid', householdId: hhId } })).id;
+            kidId = (await fixtureClient.person.create({ data: { email: 'rosterage-kid-prog-id-api-test@example.com', name: 'Age Kid', householdId: hhId, dateOfBirth: new Date(Date.UTC(2014, 2, 2)) } })).id;
+            unknownId = (await fixtureClient.person.create({ data: { email: 'rosterage-unknown-prog-id-api-test@example.com', name: 'Unknown Age Kid', householdId: hhId } })).id;
             programId = (await prisma.program.create({
                 data: { appliesToYear: 2026, name: 'Roster Age Prog ID API Test', startAt: new Date('2026-03-01'), endAt: new Date('2026-08-31'), phase: 'UPCOMING', leadMentorId: leadId },
             })).id;
@@ -1911,8 +1911,8 @@ describe('Individual Program API Integration Tests', () => {
 
         beforeAll(async () => {
             hhId = (await prisma.household.create({ data: { name: 'Roster Contact HH' } })).id;
-            kidId = (await prisma.person.create({ data: { email: 'rostercontact-kid-prog-id-api-test@example.com', name: 'Contact Kid', householdId: hhId, dateOfBirth: new Date(Date.UTC(2015, 0, 1)) } })).id;
-            parentInHhId = (await prisma.person.create({ data: { email: 'rostercontact-parent-prog-id-api-test@example.com', name: FLAGGED_NAME, householdId: hhId, isHouseholdLead: true, isDeclaredAdult: true } })).id;
+            kidId = (await fixtureClient.person.create({ data: { email: 'rostercontact-kid-prog-id-api-test@example.com', name: 'Contact Kid', householdId: hhId, dateOfBirth: new Date(Date.UTC(2015, 0, 1)) } })).id;
+            parentInHhId = (await fixtureClient.person.create({ data: { email: 'rostercontact-parent-prog-id-api-test@example.com', name: FLAGGED_NAME, householdId: hhId, isHouseholdLead: true, isDeclaredAdult: true } })).id;
             validContactId = (await prisma.emergencyContact.create({
                 data: { householdId: hhId, name: 'Valid Contact', phone: '555-0301', phoneDigits: '5550301', priority: 1 },
             })).id;
@@ -1965,8 +1965,8 @@ describe('Individual Program API Integration Tests', () => {
         beforeAll(async () => {
             hhId = (await prisma.household.create({ data: { name: 'Age HH' } })).id;
             // Ages at the 2026-06-15 start: 10 and 15.
-            kid10Id = (await prisma.person.create({ data: { email: 'age10-prog-id-api-test@example.com', name: 'Ten Year Canary', householdId: hhId, dateOfBirth: new Date(Date.UTC(2016, 0, 1)) } })).id;
-            kid15Id = (await prisma.person.create({ data: { email: 'age15-prog-id-api-test@example.com', name: 'Fifteen Year Canary', householdId: hhId, dateOfBirth: new Date(Date.UTC(2011, 0, 1)) } })).id;
+            kid10Id = (await fixtureClient.person.create({ data: { email: 'age10-prog-id-api-test@example.com', name: 'Ten Year Canary', householdId: hhId, dateOfBirth: new Date(Date.UTC(2016, 0, 1)) } })).id;
+            kid15Id = (await fixtureClient.person.create({ data: { email: 'age15-prog-id-api-test@example.com', name: 'Fifteen Year Canary', householdId: hhId, dateOfBirth: new Date(Date.UTC(2011, 0, 1)) } })).id;
             programId = (await prisma.program.create({
                 data: { appliesToYear: 2026, name: 'Age Recheck Prog ID API Test', startAt: new Date('2026-06-15'), endAt: new Date('2026-08-31'), phase: 'UPCOMING', leadMentorId: leadId },
             })).id;

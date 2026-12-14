@@ -59,7 +59,7 @@ describe('GET /api/events/[id] — roster visit times reach program staff', () =
     beforeAll(async () => {
         await wipe();
         householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
-        const person = (name: string) => prisma.person.create({ data: { name: `${name} ${TAG}`, householdId } });
+        const person = (name: string) => fixtureClient.person.create({ data: { name: `${name} ${TAG}`, householdId } });
         leadId = (await person('Lead')).id;
         coreVolId = (await person('CoreVol')).id;
         participantId = (await person('Attendee')).id;

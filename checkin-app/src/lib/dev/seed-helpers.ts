@@ -5,7 +5,7 @@ import { systemActor } from "@/lib/auditActor";
 import { programNameFields } from "@/lib/programs/nameKey";
 import { createKva, currentKvaVersion, findOpenKva, hasSignedCurrentKva } from "@/lib/membership/keyVolunteerProcess";
 import { mintPersonId } from "@/lib/person/mintId";
-import { withTx, type DbClient } from "@/lib/db-client";
+import type { DbClient } from "@/lib/db-client";
 import { nextBoundary, programYearsTouched } from "@/lib/programYear";
 import { APP_TIMEZONE, calendarDayIn } from "@/lib/time";
 import { normalizePhone } from "@/lib/phone";
@@ -621,7 +621,7 @@ export async function createFamily(prisma: Db): Promise<string> {
     // The + Family macro is click-repeatable, so it is the unbounded seed site —
     // it mints like production. (The fixed persona upserts below stay on the
     // sequence; see personIdMintGuard.test.ts.)
-    const lead = await withTx(prisma, async (tx) =>
+    const lead = await prisma.$transaction(async (tx) =>
         tx.person.create({
             data: {
                 id: await mintPersonId(tx),
@@ -634,7 +634,7 @@ export async function createFamily(prisma: Db): Promise<string> {
         }),
     );
     await addHouseholdLead(prisma, household.id, lead.id);
-    await withTx(prisma, async (tx) =>
+    await prisma.$transaction(async (tx) =>
         tx.person.create({
             data: {
                 id: await mintPersonId(tx),
@@ -645,7 +645,7 @@ export async function createFamily(prisma: Db): Promise<string> {
             },
         }),
     );
-    await withTx(prisma, async (tx) =>
+    await prisma.$transaction(async (tx) =>
         tx.person.create({
             data: { id: await mintPersonId(tx), name: `Kid ${tag}`, dateOfBirth: yearsAgo(9), householdId: household.id },
         }),

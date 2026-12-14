@@ -10,6 +10,7 @@ import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
 import { pickUpMissedSignature } from '@/lib/membership/external';
 import { reviewHouseholds, throwIfMoved } from '@/lib/membership/review';
 import { hasHouseholdConflict } from '@/lib/conflictOfInterest';
+import { reviewHoldsRejection } from '@/lib/membership/checkStanding';
 
 const tx = {
     $queryRaw: jest.fn(),
@@ -197,6 +198,20 @@ describe('archiveApplication (Close application)', () => {
             jest.mocked(hasHouseholdConflict).mockImplementation(async (_db, _actor, householdId) => householdId === 7);
             await expect(archiveApplication(1, 2)).rejects.toMatchObject({ code: 'same_household_applicant', message: expect.stringContaining('check review of someone in your own household') });
             expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+            expect(settleAfterEvent).not.toHaveBeenCalled();
+        });
+
+        it('refuses a review that came to hold a rejection after the read, re-checked under the process lock, writing nothing', async () => {
+            findUnique.mockResolvedValue(review);
+            jest.mocked(reviewHoldsRejection).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+            tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+            await expect(archiveApplication(1, 2)).rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringContaining('still carries a rejection') });
+            const lock = tx.$queryRaw.mock.calls.findIndex(([sql]) => String(sql).includes('"OrgMembershipProcess"'));
+            expect(lock).not.toBe(-1);
+            expect(jest.mocked(reviewHoldsRejection)).toHaveBeenLastCalledWith(tx, 1);
+            expect(tx.$queryRaw.mock.invocationCallOrder[lock]).toBeLessThan(jest.mocked(reviewHoldsRejection).mock.invocationCallOrder[1]);
+            expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+            expect(tx.auditLog.create).not.toHaveBeenCalled();
             expect(settleAfterEvent).not.toHaveBeenCalled();
         });
 

@@ -28,7 +28,7 @@ describe('attendanceTransitions', () => {
         });
         programId = program.id;
 
-        const p = await prisma.person.create({
+        const p = await fixtureClient.person.create({
             data: { name: 'AT Enrolled', email: `enrolled-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         participantId = p.id;
@@ -37,7 +37,7 @@ describe('attendanceTransitions', () => {
             data: { programId, personId: participantId, status: 'ACTIVE', pendingSince: null },
         });
 
-        const u = await prisma.person.create({
+        const u = await fixtureClient.person.create({
             data: { name: 'AT Unenrolled', email: `unenrolled-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         unenrolledId = u.id;

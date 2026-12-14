@@ -58,7 +58,7 @@ async function joinWhileWaiting<T>(householdId: number, actorId: number, act: ()
 async function joiner() {
     const n = seq++;
     const household = await prisma.household.create({ data: { name: `${TAG} joiner ${n}` } });
-    const id = (await prisma.person.create({ data: { name: `Joiner ${n}`, email: `joiner-${n}-${TAG}@example.com`, householdId: household.id, isSysadmin: true } })).id;
+    const id = (await fixtureClient.person.create({ data: { name: `Joiner ${n}`, email: `joiner-${n}-${TAG}@example.com`, householdId: household.id, isSysadmin: true } })).id;
     jest.mocked(getServerSession).mockResolvedValue({ user: { id, isSysadmin: true, isBoardMember: false } });
     return id;
 }
@@ -68,8 +68,8 @@ async function family() {
     const n = seq++;
     const home = await prisma.household.create({ data: { name: `${TAG} home ${n}` } });
     await fixtureClient.orgMembership.create({ data: { householdId: home.id, status: 'NONE' } });
-    await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: home.id, isHouseholdLead: true, isDeclaredAdult: true } });
-    const adult = await prisma.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: home.id, isDeclaredAdult: true } });
+    await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: home.id, isHouseholdLead: true, isDeclaredAdult: true } });
+    const adult = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: home.id, isDeclaredAdult: true } });
     return { homeId: home.id, adultId: adult.id };
 }
 

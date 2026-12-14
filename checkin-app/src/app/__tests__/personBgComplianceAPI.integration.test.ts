@@ -48,7 +48,7 @@ async function makePerson(slug: string, data: {
     lastBackgroundCheck?: Date | null;
 }) {
     const household = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: {
             email: `${slug}-${TAG}@example.com`,
             name: `${slug} person`,
@@ -105,7 +105,7 @@ describe('compliance report — person BG buckets', () => {
             update: { bgRecheckMonths: RECHECK_MONTHS, orgMembershipYearBoundary: BOUNDARY_SEED },
         });
 
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, household: { create: { name: `${TAG} board` } } },
         });
         boardId = board.id;

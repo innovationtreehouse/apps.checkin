@@ -80,14 +80,14 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
 
     // A household with one lead who has an email; no BG stamped unless the caller sets it.
     async function makeHousehold(label: string) {
-        const person = await prisma.person.create({
+        const person = await fixtureClient.person.create({
             data: { email: `${label}-${TAG}@example.com`, name: label, isHouseholdLead: true, household: { create: { name: `${label} ${TAG}` } } },
         });
         return person.householdId;
     }
 
     async function setLead(householdId: number, lastBackgroundCheck: Date | null) {
-        await prisma.person.updateMany({ where: { householdId }, data: { isHouseholdLead: true, lastBackgroundCheck } });
+        await fixtureClient.person.updateMany({ where: { householdId }, data: { isHouseholdLead: true, lastBackgroundCheck } });
     }
 
     beforeAll(async () => {
@@ -107,7 +107,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         // Acting board member (in their own household). Also given a grantable
         // renewal so the own-household COI test exercises the real 403, not a
         // 409-no-renewal masking it.
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, isHouseholdLead: true, lastBackgroundCheck: new Date(), household: { create: { name: "Test HH" } } },
         });
         boardId = board.id;
@@ -118,13 +118,13 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         })).id;
 
         // A household with no membership row → will be granted (ACTIVE).
-        const inactive = await prisma.person.create({
+        const inactive = await fixtureClient.person.create({
             data: { email: `inactive-${TAG}@example.com`, name: 'Inactive Member', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         inactiveHouseholdId = inactive.householdId;
 
         // A household that is already ACTIVE → will be revoked (REVOKED).
-        const active = await prisma.person.create({
+        const active = await fixtureClient.person.create({
             data: { email: `active-${TAG}@example.com`, name: 'Active Member', household: { create: { name: "Test HH" } } },
         });
         activeHouseholdId = active.householdId;

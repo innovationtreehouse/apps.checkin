@@ -79,7 +79,7 @@ describe('Membership payment API', () => {
     async function makeProc(label: string, isVolunteerFamily: boolean, withLead = false) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
         // Every household has a lead with an email: a certify refuses one without.
-        const lead = await prisma.person.create({ data: { email: `lead-${label}-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { email: `lead-${label}-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         if (withLead) leadId = lead.id;
         const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily } });
@@ -127,16 +127,16 @@ describe('Membership payment API', () => {
         volProc = (await makeProc('Vol', true)).processId;
         certProc = (await makeProc('Cert', false)).processId;
         // Only a Board member certifies a payment (certifyPaymentPlan reads the DB flag).
-        boardId = (await prisma.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board ${TAG}` } } } })).id;
+        boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board ${TAG}` } } } })).id;
 
         // A household awaiting payment with both a lead and a non-lead member, for
         // the GET /api/membership/payment lead gate below.
         const gate = await makeProc('Gate', false);
         gateProc = gate.processId;
-        const gLead = await prisma.person.create({ data: { email: `gate-lead-${TAG}@example.com`, name: 'Gate Lead', householdId: gate.householdId } });
+        const gLead = await fixtureClient.person.create({ data: { email: `gate-lead-${TAG}@example.com`, name: 'Gate Lead', householdId: gate.householdId } });
         await prisma.person.update({ where: { id: gLead.id }, data: { isHouseholdLead: true } });
         gateLeadId = gLead.id;
-        const gMember = await prisma.person.create({ data: { email: `gate-member-${TAG}@example.com`, name: 'Gate Member', householdId: gate.householdId } });
+        const gMember = await fixtureClient.person.create({ data: { email: `gate-member-${TAG}@example.com`, name: 'Gate Member', householdId: gate.householdId } });
         gateNonLeadId = gMember.id;
     });
 
@@ -309,7 +309,7 @@ describe('Membership payment API', () => {
     it('concurrent activate() of the same process sends one email and writes one audit row', async () => {
         // Fresh proc with a lead so a congrats email would fire.
         const hh = await prisma.household.create({ data: { name: `Concurrent ${TAG}` } });
-        const lead = await prisma.person.create({ data: { email: `concurrent-${TAG}@example.com`, name: 'C Lead', householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { email: `concurrent-${TAG}@example.com`, name: 'C Lead', householdId: hh.id } });
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
         // bgClearedAt set so paying activates (and the one congrats email fires).

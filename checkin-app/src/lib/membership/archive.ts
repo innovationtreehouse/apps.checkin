@@ -9,6 +9,7 @@ import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { personActor, type AuditActor } from "@/lib/auditActor";
 import { type DbClient, type TxClient } from "@/lib/db-client";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
+import { lockProcessRows } from "@/lib/lockOrder";
 import { applicationYear, liveMembershipYear, membershipYearEnded, membershipYearLabel, reopenYearRefusal } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
 
@@ -47,6 +48,13 @@ function closeRefusal(process: OrgMembershipProcess): string | null {
     return null;
 }
 
+/** A check review that still carries a rejection would lose it on closing. */
+async function throwIfHoldsRejection(db: DbClient, process: OrgMembershipProcess) {
+    if (process.kind === "PERSON_BG" && await reviewHoldsRejection(db, process.id)) {
+        throw new ReviewError("wrong_phase", "This check review still carries a rejection, so it cannot be closed. It needs a decision from two new reviewers.");
+    }
+}
+
 /**
  * Board "Close application": moves a long-idle, unpaid application to ARCHIVED so it
  * drops off every live list. The step it was closed from is captured on the row
@@ -67,15 +75,16 @@ export async function archiveApplication(processId: number, actorId: number) {
     await assertNoConflict(prisma, process, households, actorId, "close");
     const refusal = closeRefusal(process);
     if (refusal) throw new ReviewError("wrong_phase", refusal);
-    // A check review that still carries a rejection would lose it on closing.
-    if (process.kind === "PERSON_BG" && await reviewHoldsRejection(prisma, processId)) {
-        throw new ReviewError("wrong_phase", "This check review still carries a rejection, so it cannot be closed. It needs a decision from two new reviewers.");
-    }
+    await throwIfHoldsRejection(prisma, process);
 
     const closed = await prisma.$transaction(async (tx) => {
         await lockAndAssertNoConflict(tx, process, households, actorId, "close");
-        // CAS on the status just read, still unpaid: a payment or reject landing in
-        // between makes this a no-op instead of closing a paid or blocked row.
+        // Under attest()'s process lock: a reject and a Board reset since the read leave the
+        // status as read but hold a rejection, which the status CAS below cannot see.
+        await lockProcessRows(tx, [processId]);
+        await throwIfHoldsRejection(tx, process);
+        // CAS on the status just read, still unpaid: a payment or a status change since
+        // the read refuses instead of closing a paid or blocked row.
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere(process.status), paidAt: null },
             data: { status: "ARCHIVED", archivedFromStatus: process.status, stageEnteredAt: new Date(), isPaymentPlanRequested: false },

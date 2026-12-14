@@ -174,7 +174,7 @@ describe('Registry route admission gates', () => {
         configureExpenseRuntime();
         configureIncomeRuntime();
 
-        const plain = await prisma.person.create({
+        const plain = await fixtureClient.person.create({
             data: {
                 name: 'Authz Plain',
                 email: `plain-${TAG}@example.com`,
@@ -196,7 +196,7 @@ describe('Registry route admission gates', () => {
         };
 
         // The not-renewing routes, adding a household member and reading the emergency contacts act only for a household lead; any other caller is refused 403.
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: {
                 name: 'Authz Lead',
                 email: `lead-${TAG}@example.com`,
@@ -209,7 +209,7 @@ describe('Registry route admission gates', () => {
         leadUser = { ...plainUser, id: lead.id, email: lead.email ?? '', householdId: lead.householdId };
 
         // GET /api/membership/payment answers 409 unless the lead's household has an application awaiting payment.
-        const payingLead = await prisma.person.create({
+        const payingLead = await fixtureClient.person.create({
             data: {
                 name: 'Authz Paying Lead',
                 email: `paying-lead-${TAG}@example.com`,
@@ -226,7 +226,7 @@ describe('Registry route admission gates', () => {
 
         // [personId] target outside the caller and their household, so
         // self/own-household edit guards never decide the case.
-        const other = await prisma.person.create({
+        const other = await fixtureClient.person.create({
             data: {
                 name: 'Authz Other',
                 email: `other-${TAG}@example.com`,
@@ -488,7 +488,7 @@ describe('Registry route admission gates', () => {
 
     // The move gate needs reservation staff on run [id] AND on the body's fromProgramId.
     it('POST /api/programs/[id]/reservations/[personId]/move rejects a leader of run [id] only with 403', async () => {
-        const leader = await prisma.person.create({ data: { name: 'Authz Move Leader', email: `move-leader-${TAG}@example.com`, household: { create: { name: `Move ${TAG}` } } } });
+        const leader = await fixtureClient.person.create({ data: { name: 'Authz Move Leader', email: `move-leader-${TAG}@example.com`, household: { create: { name: `Move ${TAG}` } } } });
         participantIds.push(leader.id);
         householdIds.push(leader.householdId);
         const run = { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31') };
