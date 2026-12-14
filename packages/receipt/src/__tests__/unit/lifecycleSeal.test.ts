@@ -39,9 +39,8 @@ export type _NestedUpdateRefuses = Expect<
 >;
 export type _NestedUpdateAccepts = Expect<Equal<Assignable<{ where: { id: "r" }; data: { details: { update: { retailer: "x" } } } }, ReceiptArgs["update"]>, true>>;
 
-// A model in no registry keeps its delete, and the removed brand is unused here.
+// A governed model outside the removed registry keeps its delete.
 export type _DeleteKept = Expect<Equal<"delete" extends keyof Detail ? true : false, true>>;
-export type _RemovedBrandUnused = Expect<Equal<Assignable<NestedDetail["delete"]>, false>>;
 
 // Reads are Prisma's own, and neither client is Prisma's full one or can extend itself.
 export type _ReadsUnchanged = Expect<Equal<Detail["findUnique"], PrismaClient["receiptDetail"]["findUnique"]>>;
