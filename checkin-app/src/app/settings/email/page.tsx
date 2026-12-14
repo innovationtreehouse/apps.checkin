@@ -49,13 +49,21 @@ type FieldErrors = { from?: string; replyTo?: string; financeAlert?: string; boa
 
 const MUST_BE_SET = "Must be set.";
 
-/** A label with a "Not set" pill while the saved value is empty, or "Bounced" while the mail provider reports it bounced. */
-function labelWithPill(text: string, saved: string | undefined, bouncedAt?: string | null) {
+/**
+ * A label with a "Not set" pill while the saved value is empty. While the mail provider reports a
+ * list's address bounced, a "Bounced" pill and a control to confirm the address is fixed.
+ */
+function labelWithPill(text: string, saved: string | undefined, bounce?: { at: string | null; onSendAgain: () => void }) {
   return (
     <>
       {text}
       {!saved && <Badge ml="xs" size="sm" color="red" variant="light">Not set</Badge>}
-      {saved && bouncedAt && <Badge ml="xs" size="sm" color="red" variant="light">Bounced — save to send again</Badge>}
+      {saved && bounce?.at && (
+        <>
+          <Badge ml="xs" size="sm" color="red" variant="light">Bounced</Badge>
+          <Button ml="xs" size="compact-xs" variant="light" type="button" onClick={bounce.onSendAgain}>Address is fixed, send again</Button>
+        </>
+      )}
     </>
   );
 }
@@ -147,6 +155,15 @@ export default function EmailSettingsPage() {
       void reloadSettings();
     } catch (e) { showError(errorMessage(e)); }
     finally { setSaving(false); }
+  };
+
+  /** Clears a list's bounced mark once a person confirms its saved address is fixed. */
+  const sendAgain = (field: string) => async () => {
+    try {
+      await api("/api/settings/email", { method: "PUT", body: JSON.stringify({ sendAgain: [field] }) });
+      showSuccess("Emails to this list will be sent again.");
+      void reloadSettings();
+    } catch (e) { showError(errorMessage(e)); }
   };
 
   const current = { emailFrom, emailReplyTo, financeAlert, boardAddress, sysadminList, bgReviewerList, financeContact, ackSubject, ackMembershipBody, ackProgramBody };
@@ -246,7 +263,7 @@ export default function EmailSettingsPage() {
           <Title order={4} mt="xl" mb="xs">Recipients and message text</Title>
           <Stack gap="md">
             <TextInput
-              label={labelWithPill("Finance alert address", initial?.financeAlert, data.settings.financeAlertEmailBouncedAt)}
+              label={labelWithPill("Finance alert address", initial?.financeAlert, { at: data.settings.financeAlertEmailBouncedAt, onSendAgain: sendAgain("financeAlertEmailAddress") })}
               description={`Finance's group address, for finance and QuickBooks alerts and scholarship and payment-plan requests. ${MUST_BE_SET}`}
               placeholder="finance-alerts@example.com"
               w={440}
@@ -255,7 +272,7 @@ export default function EmailSettingsPage() {
               onChange={(e) => { setFinanceAlert(e.currentTarget.value); setFieldErrors((f) => ({ ...f, financeAlert: undefined })); }}
             />
             <TextInput
-              label={labelWithPill("Board address", initial?.boardAddress, data.settings.boardEmailBouncedAt)}
+              label={labelWithPill("Board address", initial?.boardAddress, { at: data.settings.boardEmailBouncedAt, onSendAgain: sendAgain("boardEmailAddress") })}
               description={`The Board's group address, for Board alerts and digests. ${MUST_BE_SET}`}
               placeholder="board@example.com"
               w={440}
@@ -264,7 +281,7 @@ export default function EmailSettingsPage() {
               onChange={(e) => { setBoardAddress(e.currentTarget.value); setFieldErrors((f) => ({ ...f, boardAddress: undefined })); }}
             />
             <TextInput
-              label={labelWithPill("Sysadmin list", initial?.sysadminList, data.settings.sysadminEmailBouncedAt)}
+              label={labelWithPill("Sysadmin list", initial?.sysadminList, { at: data.settings.sysadminEmailBouncedAt, onSendAgain: sendAgain("sysadminEmailAddress") })}
               description={`The sysadmins' group address, for the daily Problems email, Shopify failures and lifecycle drift. ${MUST_BE_SET}`}
               placeholder="sysadmins@example.com"
               w={440}
@@ -273,7 +290,7 @@ export default function EmailSettingsPage() {
               onChange={(e) => { setSysadminList(e.currentTarget.value); setFieldErrors((f) => ({ ...f, sysadminList: undefined })); }}
             />
             <TextInput
-              label={labelWithPill("Background-check reviewer list", initial?.bgReviewerList, data.settings.bgReviewerEmailBouncedAt)}
+              label={labelWithPill("Background-check reviewer list", initial?.bgReviewerList, { at: data.settings.bgReviewerEmailBouncedAt, onSendAgain: sendAgain("bgReviewerEmailAddress") })}
               description={`The background-check reviewers' group address, for applications awaiting review. ${MUST_BE_SET}`}
               placeholder="bg-reviewers@example.com"
               w={440}

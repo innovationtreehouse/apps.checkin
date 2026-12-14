@@ -30,12 +30,13 @@ beforeEach(() => {
     upsert = jest.fn().mockImplementation(({ update }) => Promise.resolve(update));
     audit = jest.fn().mockResolvedValue({});
     prisma.boardSettings.upsert = upsert;
+    prisma.boardSettings.findUnique = jest.fn().mockResolvedValue(null);
     prisma.auditLog.create = audit;
     prisma.emailTemplate.findMany = jest.fn().mockResolvedValue([]);
 });
 
 const BARE_ADDRESS_FIELDS = ['boardEmailAddress', 'sysadminEmailAddress', 'bgReviewerEmailAddress', 'financeContactEmail'];
-/** The bounced mark a save of each list address clears; the finance contact address is no list. */
+/** The bounced mark a change of each list address clears; the finance contact address is no list. */
 const BOUNCED: Record<string, string> = {
     financeAlertEmailAddress: 'financeAlertEmailBouncedAt',
     boardEmailAddress: 'boardEmailBouncedAt',
@@ -86,17 +87,36 @@ describe('PUT /api/settings/email — group and contact addresses', () => {
 
     it.each(BARE_ADDRESS_FIELDS)('clears a blank %s to null', async (field) => {
         await put({ [field]: '' });
-        expect(upsert.mock.calls[0][0].update).toEqual({ [field]: null, ...cleared(field) });
+        expect(upsert.mock.calls[0][0].update).toEqual({ [field]: null });
     });
 
     it('clears a blank finance alert address in its own column alone', async () => {
         await put({ financeAlertEmailAddress: '' });
-        expect(upsert.mock.calls[0][0].update).toEqual({ financeAlertEmailAddress: null, financeAlertEmailBouncedAt: null });
+        expect(upsert.mock.calls[0][0].update).toEqual({ financeAlertEmailAddress: null });
     });
 
-    it('clears only the bounced mark of the list whose address is saved again, unchanged', async () => {
-        await put({ boardEmailAddress: 'board@example.org' });
-        expect(upsert.mock.calls[0][0].update).toEqual({ boardEmailAddress: 'board@example.org', boardEmailBouncedAt: null });
+    it('keeps every bounced mark when the page is saved with the list addresses unchanged', async () => {
+        (prisma.boardSettings.findUnique as jest.Mock).mockResolvedValue({ boardEmailAddress: 'Board@Example.org', sysadminEmailAddress: 'sys@example.org' });
+        await put({ boardEmailAddress: ' board@example.org ', sysadminEmailAddress: 'sys@example.org', emailReplyToAddress: 'info@example.org' });
+        expect(upsert.mock.calls[0][0].update).toEqual({ boardEmailAddress: 'board@example.org', sysadminEmailAddress: 'sys@example.org', emailReplyToAddress: 'info@example.org' });
+    });
+
+    it('clears the bounced mark of only the list whose address changes', async () => {
+        (prisma.boardSettings.findUnique as jest.Mock).mockResolvedValue({ boardEmailAddress: 'board@example.org', sysadminEmailAddress: 'sys@example.org' });
+        await put({ boardEmailAddress: 'board-new@example.org', sysadminEmailAddress: 'sys@example.org' });
+        expect(upsert.mock.calls[0][0].update).toEqual({ boardEmailAddress: 'board-new@example.org', sysadminEmailAddress: 'sys@example.org', boardEmailBouncedAt: null });
+    });
+
+    it('clears the bounced mark of a list a person confirms is fixed, and nothing else', async () => {
+        await put({ sendAgain: ['boardEmailAddress'] });
+        expect(upsert.mock.calls[0][0].update).toEqual({ boardEmailBouncedAt: null });
+        expect(audit).toHaveBeenCalledWith({ data: expect.objectContaining({ newData: { boardEmailBouncedAt: null } }) });
+    });
+
+    it.each([['boardEmailBouncedAt'], ['emailFromAddress'], [1]])('refuses sendAgain naming %p and writes nothing', async (field) => {
+        const res = await put({ sendAgain: [field] });
+        expect(res.status).toBe(400);
+        expect(upsert).not.toHaveBeenCalled();
     });
 
     it('leaves every bounced mark alone when no list address is saved', async () => {

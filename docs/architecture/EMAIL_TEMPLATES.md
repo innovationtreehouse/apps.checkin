@@ -54,8 +54,9 @@ sysadmins or the background-check reviewers. A list address is a group address, 
 personal opt-out applies. When the address is unset, or the mail provider reported it as a
 bounce, nothing is sent and the gap is logged; Settings → Email and System Status show it too.
 An outbox email to an unset or bounced list is instead a stuck item, whose Retry reads the
-address again. A bounce marks the list until its address is saved again on Settings → Email,
-new or the same. Which list a key goes to is set by its sender's code, not by the template.
+address again, and an outbox email to a list is not sent while the list is marked. A bounce
+marks the list until its address is changed on Settings → Email, or a person confirms there that
+it is fixed. Which list a key goes to is set by its sender's code, not by the template.
 
 ## Decision and money emails go through the outbox
 

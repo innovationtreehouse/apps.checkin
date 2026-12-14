@@ -110,6 +110,13 @@ export async function listTarget(list: EmailList, db: DbClient = prisma): Promis
     return { to };
 }
 
+/** Why nothing may be sent to the list while the mail provider reports its address bounced, or null. A database error rejects. */
+export async function listBounceReason(list: EmailList, db: DbClient = prisma): Promise<string | null> {
+    const { bounced, label } = LIST_FIELDS[list];
+    const settings = await db.boardSettings.findUnique({ where: { id: 1 }, select: { [bounced]: true } });
+    return settings?.[bounced] ? `The ${label} bounced (Settings → Email)` : null;
+}
+
 /** Marks bounced every list whose address is `address`. Nothing changes when no list has it. */
 export async function markListBounced(address: string, now = new Date()): Promise<void> {
     const target = normalizeEmail(address);

@@ -5,7 +5,7 @@ import type { DbClient, TxClient } from "@/lib/db-client";
 import { deliverEmail, type Delivery } from "@/lib/emailTransport";
 import { renderTemplated } from "@/lib/email-templates/send";
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
-import { householdLeadAddresses, isEmailList, listLabel, listTarget, type EmailList } from "@/lib/emailRecipients";
+import { householdLeadAddresses, isEmailList, listBounceReason, listLabel, listTarget, type EmailList } from "@/lib/emailRecipients";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
@@ -232,6 +232,7 @@ async function record(id: number, row: Row, claim: Date, delivery: Delivery, arm
 /**
  * Claims the row where `where` still matches it, sends it, and records the answer; null when another
  * send holds it. `armRetry` lets a first send's network failure wait for the automatic retry.
+ * A role list's row is not sent while that list is marked bounced: it is stuck with that reason.
  */
 async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput, armRetry: boolean): Promise<Delivery["outcome"] | null> {
     const claim = new Date();
@@ -242,13 +243,16 @@ async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput, arm
     if (count === 0) return null;
     const row = await prisma.emailOutbox.findUniqueOrThrow({
         where: { id },
-        select: { recipient: true, subject: true, html: true, headers: true, idempotencyKey: true, firstFailedAt: true, attempts: true },
+        select: { recipient: true, list: true, subject: true, html: true, headers: true, idempotencyKey: true, firstFailedAt: true, attempts: true },
     });
-    const delivery = await deliverEmail(row.recipient, row.subject, row.html, {
-        headers: headersOf(row.headers),
-        idempotencyKey: providerKey(row.idempotencyKey, row.recipient),
-        logFailures: false,
-    });
+    const bounced = row.list && isEmailList(row.list) ? await listBounceReason(row.list) : null;
+    const delivery: Delivery = bounced
+        ? { outcome: "undeliverable", reason: bounced }
+        : await deliverEmail(row.recipient, row.subject, row.html, {
+            headers: headersOf(row.headers),
+            idempotencyKey: providerKey(row.idempotencyKey, row.recipient),
+            logFailures: false,
+        });
     await record(id, row, claim, delivery, armRetry);
     return delivery.outcome;
 }
@@ -482,14 +486,15 @@ const isOutboxStep = (step: string): boolean => step === FAILED_STEP || step ===
 /**
  * Resends one stuck email once, the stored copy under its own idempotency key; past a day that may
  * deliver a second copy, which the Problems list warns of. 404 when it is not stuck, 409 when the
- * send fails again or is still unanswered, or its list is still unset or bounced.
+ * send fails again or is still unanswered, or its list is still unset or bounced. A role list's
+ * email goes to the list's address as it is now.
  */
 export async function retryOutboxEmail({ id, step }: { id: string; step: string }, now = new Date()): Promise<void> {
     if (!isOutboxStep(step)) throw new ServiceError(404, "No such email on the Problems list");
     const outboxId = rowId(id);
     const row = await prisma.emailOutbox.findFirst({ where: { AND: [{ id: outboxId }, stuckWhere(now)] }, select: { recipient: true, list: true } });
     if (!row) throw new ServiceError(404, "No such email on the Problems list");
-    if (!row.recipient) {
+    if (row.list || !row.recipient) {
         if (!row.list || !isEmailList(row.list)) throw new ServiceError(409, "The list this email is for is still not set");
         const target = await listTarget(row.list);
         if (target.to === null) throw new ServiceError(409, target.reason);

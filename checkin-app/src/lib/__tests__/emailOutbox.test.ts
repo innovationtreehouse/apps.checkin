@@ -460,6 +460,49 @@ describe("a bounced list", () => {
     });
 });
 
+describe("a list that bounces after its email is written", () => {
+    const alert = () => enqueueToList(db, "board", "board.notRenewing", { householdName: "Smith", personName: "Sam Smith", year: "2027-2028", actionLink: "https://example.org" });
+
+    it("leaves a pending email stuck and unsent when it is claimed, and the sweep sends nothing", async () => {
+        const id = await alert();
+        expect(row(id)).toMatchObject({ status: "PENDING", recipient: "board@example.org" });
+
+        boardBouncedAt = new Date();
+        await deliverOutbox([id]);
+        await sweepEmailOutbox();
+
+        expect(mockDeliver).not.toHaveBeenCalled();
+        expect(row(id)).toMatchObject({ status: "FAILED", failureReason: "The Board address bounced (Settings → Email)", autoRetryBy: null });
+    });
+
+    it("leaves an email awaiting its automatic retry stuck and unsent", async () => {
+        mockDeliver.mockResolvedValueOnce({ outcome: "failed", reason: "Resend is down", transient: true });
+        const id = await alert();
+        await deliverOutbox([id]);
+        expect(row(id).autoRetryBy).toBeInstanceOf(Date);
+
+        boardBouncedAt = new Date();
+        const result = await sweepEmailOutbox(new Date(Date.now() + 60 * MIN));
+
+        expect(result.retried).toBe(1);
+        expect(mockDeliver).toHaveBeenCalledTimes(1);
+        expect(row(id)).toMatchObject({ status: "FAILED", failureReason: "The Board address bounced (Settings → Email)", autoRetryBy: null });
+    });
+
+    it("sends on Retry to the list's current address once it is changed", async () => {
+        const id = await alert();
+        boardBouncedAt = new Date();
+        await deliverOutbox([id]);
+
+        boardBouncedAt = null;
+        boardAddress = "board-new@example.org";
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_4" });
+        await retryOutboxEmail({ id: String(id), step: FAILED_STEP });
+        expect(mockDeliver).toHaveBeenCalledWith("board-new@example.org", expect.any(String), expect.any(String), expect.anything());
+        expect(row(id).status).toBe("SENT");
+    });
+});
+
 describe("the sweep", () => {
     it("marks a send claimed over 15 minutes ago unconfirmed, timed from then, and sends rows nobody took", async () => {
         const now = new Date();

@@ -195,7 +195,7 @@ export function emailAddressChecks(settings: EmailSettings | null | undefined): 
             detail: !set
                 ? `NOT set — set the ${label} on Settings → Email.`
                 : didBounce
-                  ? `BOUNCED — nothing is sent to the ${label} until it is corrected or saved again on Settings → Email.`
+                  ? `BOUNCED — nothing is sent to the ${label} until it is changed, or confirmed fixed, on Settings → Email.`
                   : "Set.",
             href: "/settings/email",
         };

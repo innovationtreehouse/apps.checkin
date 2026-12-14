@@ -69,7 +69,8 @@ export const GET = handler('GET /api/settings/email', async () => {
  * ACK_BODY_MAX_LEN chars. A malformed value rejects the whole update (400) so the
  * previous value survives. Blank/empty clears back to null (env default From; no
  * Reply-To; default ACK copy). The From must be on a Resend-verified domain to
- * actually deliver. Saving a list address, new or the same, clears its bounced mark.
+ * actually deliver. Changing a list address clears its bounced mark; `sendAgain`, a list of
+ * list address field names, clears theirs for an address a person confirms is fixed.
  */
 export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (req, auth) => {
     let body: {
@@ -83,6 +84,7 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         scholarshipAckSubject?: string | null;
         scholarshipAckMembershipBody?: string | null;
         scholarshipAckProgramBody?: string | null;
+        sendAgain?: unknown;
     };
     try {
         body = await req.json();
@@ -117,11 +119,18 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         ack[field] = v || null;
     }
 
+    const sendAgain = body.sendAgain ?? [];
+    if (!Array.isArray(sendAgain) || !sendAgain.every((f) => typeof f === "string" && (ADDRESS_FIELDS as readonly string[]).includes(f))) {
+        return apiError("sendAgain must be a list of address field names", 400);
+    }
+
     const tokenError = unknownTokenError(ACK_TARGETS, ack);
     if (tokenError) return apiError(tokenError, 400);
 
     await prisma.$transaction(async (tx) => {
-        const update = { ...data, ...clearedBounces(Object.keys(data)) };
+        const prior = await tx.boardSettings.findUnique({ where: { id: 1 }, select: SELECT });
+        const changed = ADDRESS_FIELDS.filter((f) => f in data && (data[f] ?? "").toLowerCase() !== (prior?.[f]?.trim() ?? "").toLowerCase());
+        const update = { ...data, ...clearedBounces([...changed, ...sendAgain]) };
         await tx.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...update }, update, select: SELECT });
         await writeTemplateFields(tx, ACK_TARGETS, ack, auth.user.id);
         await recordAudit(tx, personActor(auth.user.id), {
