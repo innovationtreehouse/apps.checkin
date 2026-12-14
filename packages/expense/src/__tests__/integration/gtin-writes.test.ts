@@ -41,6 +41,13 @@ describeDb("GTIN writes", () => {
     await expect(own(PROVISIONAL)).rejects.toMatchObject({ status: 400, message: `P000123 is now ${CATALOG_GTIN}; pick that part instead` });
   });
 
+  it.each(["approved", "mapped_to_existing"])("refuses a %s provisional part that already has a bucket, naming the real part it became", async (status) => {
+    await db.provisionalItemMap.create({ data: { orgId: ORG, provisionalGtin13: PROVISIONAL, status, resolvedToGtin13: CATALOG_GTIN } });
+    await db.partOwnerMap.create({ data: { orgId: ORG, gtin13: PROVISIONAL, budgetOwnerId: 101 } });
+    await expect(own(PROVISIONAL)).rejects.toMatchObject({ status: 400, message: `P000123 is now ${CATALOG_GTIN}; pick that part instead` });
+    expect(await db.partOwnerMap.findFirst({ where: { orgId: ORG, gtin13: PROVISIONAL } })).toMatchObject({ budgetOwnerId: 101 });
+  });
+
   it("maps a catalog-rejected provisional part, a local-only part, to a bucket", async () => {
     await db.provisionalItemMap.create({ data: { orgId: ORG, provisionalGtin13: PROVISIONAL, status: "rejected" } });
     await own(PROVISIONAL);
