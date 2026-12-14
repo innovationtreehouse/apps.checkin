@@ -132,6 +132,8 @@ describeDb("changing a bucket's org-level flag", () => {
 
   it("to a program bucket twice audits a fully signed line as kept once", async () => {
     const { id, li } = await line({ state: "qb_pending", budgetOwnerId: 7, status: "approved" });
+    const open = await seedLineItem(id, { gtin13: GTIN, partNumber: null, manualQbAccount: "5000" });
+    await seedApproval(id, open, { budgetOwnerId: 7, status: "approved" });
     await signLine(FINANCE, li, "TREASURER");
     await signLine(principal(5, { isBoard: true }), li, "BOARD");
 

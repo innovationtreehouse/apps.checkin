@@ -103,6 +103,16 @@ describeDb("clearing a step clears every later one", () => {
     expect(audit.map((r) => [r.action, r.lineItemId, r.valueBefore])).toEqual([["signoff_kept_frozen", b, "BOARD,SUBMITTER,TREASURER"]]);
   });
 
+  it("a frozen line whose latest kept row names other seats is audited again", async () => {
+    const { id, b } = await signedLine();
+    await db.expenseAuditLog.create({ data: { expenseId: id, userId: 0, action: "signoff_kept_frozen", lineItemId: b, valueBefore: "SUBMITTER,TREASURER" } });
+    await clear(id, b, "APPROVAL");
+    await clear(id, b, "APPROVAL");
+
+    const audit = await db.expenseAuditLog.findMany({ where: { expenseId: id, action: "signoff_kept_frozen" }, orderBy: { id: "asc" } });
+    expect(audit.map((r) => r.valueBefore)).toEqual(["SUBMITTER,TREASURER", "BOARD,SUBMITTER,TREASURER"]);
+  });
+
   it("reopening an approval keeps the submitter seat, deletes the later seats, and audits each one", async () => {
     const { id, a } = await signedLine();
     await clear(id, a, "APPROVAL");

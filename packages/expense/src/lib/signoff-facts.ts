@@ -437,8 +437,8 @@ async function clearStepsAfterOwnerApproval(tx: Prisma.TransactionClient, actor:
  * snapshots, so each step is given again in order. Each cleared seat is audited as
  * `signoff_voided` and each reopened approval as `approval_cleared`, naming `reason`. An expense
  * past owner approval whose approval reopens returns to owner approval, and every step after it
- * is cleared too. A fully signed line is frozen: it keeps its approval and seats, audited once per
- * line as `signoff_kept_frozen` naming the seats kept.
+ * is cleared too. A fully signed line is frozen: it keeps its approval and seats, audited as
+ * `signoff_kept_frozen` naming the seats kept, unless the line's latest such row names the same seats.
  */
 export async function clearFrom(
   tx: Prisma.TransactionClient,
@@ -453,9 +453,10 @@ export async function clearFrom(
   const filled = await filledSeatsByLine(tx, expenseId);
   const targets = lineItemIds ?? [...facts.keys()];
   const frozen = targets.filter((id) => facts.has(id) && missingSeats(facts.get(id)!, filled.get(id) ?? []).length === 0);
-  const logged = await tx.expenseAuditLog.findMany({ where: { expenseId, action: "signoff_kept_frozen", lineItemId: { in: frozen } }, select: { lineItemId: true } });
-  for (const lineItemId of frozen.filter((id) => !logged.some((r) => r.lineItemId === id))) {
+  const logged = await tx.expenseAuditLog.findMany({ where: { expenseId, action: "signoff_kept_frozen", lineItemId: { in: frozen } }, orderBy: { id: "desc" }, select: { lineItemId: true, valueBefore: true } });
+  for (const lineItemId of frozen) {
     const kept = (filled.get(lineItemId) ?? []).map((f) => f.seat).sort().join(",");
+    if (logged.find((r) => r.lineItemId === lineItemId)?.valueBefore === kept) continue;
     await writeAudit(tx, actor, { expenseId, action: "signoff_kept_frozen", lineItemId, fieldChanged: "seat", valueBefore: kept, valueAfter: kept, notes: `the line is fully signed; not cleared: ${reason}` });
   }
   const lines = { lineItemId: { in: targets.filter((id) => !frozen.includes(id)) } };
