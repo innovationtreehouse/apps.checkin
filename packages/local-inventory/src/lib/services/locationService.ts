@@ -1,5 +1,6 @@
 import type { Db } from "../db/index";
 import type { Prisma } from "../../generated/prisma/client";
+import type { InventoryChangeType } from "../db/schema";
 import type { LocationRepository } from "../repositories/locationRepository";
 import { ServiceError } from "@checkin/component-kit";
 
@@ -89,7 +90,7 @@ export function createLocationService({
         const backstockMoved: string[] = [];
         const backstockCleared: string[] = [];
         const entries: Prisma.InventoryLogCreateManyInput[] = [];
-        const entry = (gtin13: string, fieldChanged: string, before: number | null, after: number | null, changeType: string) =>
+        const entry = (gtin13: string, fieldChanged: string, before: number | null, after: number | null, changeType: InventoryChangeType) =>
           entries.push({
             orgId, userId, username: username ?? null, changedAt: now, changeType, gtin13, fieldChanged,
             valueBefore: before === null ? null : String(before), valueAfter: after === null ? null : String(after), receiptId: null,

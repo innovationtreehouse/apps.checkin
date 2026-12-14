@@ -6,6 +6,7 @@
 import { expect, it } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../lib/db/index";
+import { inventoryChangeTypeEnum } from "../../lib/db/schema";
 import type { Prisma } from "../../generated/prisma/client";
 import { createLocationRepository } from "../../lib/repositories/locationRepository";
 import { createReceiveQueueRepository } from "../../lib/repositories/receiveQueueRepository";
@@ -169,6 +170,7 @@ describeDb("LocationService", () => {
       { gtin13: "2000000000011", fieldChanged: "locationId", valueBefore: String(S), valueAfter: String(T), changeType: "manual", userId: 7, username: "manager" },
       { gtin13: "2000000000012", fieldChanged: "backstockLocationId", valueBefore: String(S), valueAfter: null, changeType: "side_effect", userId: 7, username: "manager" },
     ]);
+    expect(inventoryChangeTypeEnum).toEqual(expect.arrayContaining((await moveLog()).map((row) => row.changeType)));
     expect(await db.orgItem.findMany({ where: { orgId: TEST_ORG_ID }, select: { locationId: true, backstockLocationId: true } }))
       .toEqual([{ locationId: T, backstockLocationId: null }, { locationId: T, backstockLocationId: null }]);
   });
