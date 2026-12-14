@@ -17,6 +17,8 @@ export const PUT = handler<{ key: string }>("PUT /api/settings/templates/[key]",
     const { key, subject, body } = await readDraft(req, params.key);
     const revert = !subject.trim() && !body.trim();
     return prisma.$transaction(async (tx) => {
+        // Serializes saves of one key, so each audit row's before is the wording it replaced.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('EmailTemplate'), hashtext(${key}))`;
         const before = await tx.emailTemplate.findUnique({ where: { key }, select: { subject: true, body: true } });
         const after = revert ? null : { subject, body };
         let row = null;

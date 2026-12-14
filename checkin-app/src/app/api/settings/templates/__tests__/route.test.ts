@@ -20,6 +20,7 @@ jest.mock('@/lib/prisma', () => {
     const models: Record<string, unknown> = {};
     const client = new Proxy(models, { get: (target, prop: string) => (target[prop] ??= {}) });
     models.$transaction = (fn: (tx: unknown) => unknown) => fn(client);
+    models.$executeRaw = jest.fn().mockResolvedValue(0);
     return { __esModule: true, default: client };
 });
 
@@ -101,6 +102,7 @@ describe('PUT /api/settings/templates/[key]', () => {
         as({ isBoardMember: true });
         await call(PUT, 'PUT', 'enrollment.confirm', { subject: 'Hi {{name}}', body: 'In {{programName}}.' });
         expect(audit).toHaveBeenCalledWith(auditRow(DEFAULT, { key: 'enrollment.confirm', subject: 'Hi {{name}}', body: 'In {{programName}}.' }));
+        expect(jest.mocked(prisma.$executeRaw).mock.calls[0]).toEqual([expect.arrayContaining([expect.stringContaining('pg_advisory_xact_lock')]), 'enrollment.confirm']);
     });
 
     it('audits a change with the wording before and after', async () => {
