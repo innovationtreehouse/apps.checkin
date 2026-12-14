@@ -12,6 +12,7 @@ import { systemActor } from "@/lib/auditActor";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { lockFacility } from "@/lib/facilityLock";
 import { duringNightlyRun } from "@/lib/attendance/nightlyClose";
+import { firstScheduledCloseAfter, nightlySchedule } from "@/lib/attendance/nightlySchedule";
 import { sendProblemsDigest, type TonightLine } from "@/lib/problems";
 import { retryDueEmails, sweepEmailOutbox } from "@/lib/emailOutbox";
 import { traceOnCommit } from "@/lib/specTrace";
@@ -58,7 +59,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
     const tonight: TonightLine[] = [];
     try {
         // A keyholder's recorded close whose sweep never ran departs people at
-        // the keyholder's time, so it runs before this sweep stamps them at now.
+        // the keyholder's time, so it runs before this sweep departs them.
         await executePendingCloses();
 
         // 1. Find all users who are currently checked in (abandoned visits), and
@@ -101,21 +102,26 @@ export const GET = withCron(() => duringNightlyRun(async () => {
 
         if (close && abandonedVisits.length > 0) {
             const closeId = close.id;
+            const schedule = nightlySchedule();
             // One bad checkout must not abort the rest, so each visit's checkout and
             // its departure logs commit together, alone. Each takes the person lock
             // then the facility lock (the order every check-in path uses), so a
             // racing departure or close is serialized, not overwritten. Sequential:
             // concurrent transactions would only queue on the facility lock.
             for (const visit of abandonedVisits) {
-                // AUTO_CLOSE: stamped at cron-run time, so the member's real leave
-                // may be hours earlier. Correcting one of these is expected by
-                // construction and never flags (lib/visit/significance.ts).
+                // AUTO_CLOSE: stamped at the first scheduled close after arrival, or at
+                // the run's time with no schedule, so the member's real leave may be
+                // hours earlier. Correcting one of these is expected by construction
+                // and never flags (lib/visit/significance.ts).
+                const departAt = schedule
+                    ? new Date(Math.min(now.getTime(), firstScheduledCloseAfter(visit.arrivedAt, schedule).getTime()))
+                    : now;
                 try {
                     const segments = await traceOnCommit(() => prisma.$transaction(async (tx) => {
                         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${visit.personId})`;
                         await lockFacility(tx);
                         // Empty: someone else departed the visit first, so this close set nothing.
-                        const segments = await processVisitCheckout(visit.id, now, tx, "AUTO_CLOSE", closeId);
+                        const segments = await processVisitCheckout(visit.id, departAt, tx, "AUTO_CLOSE", closeId);
                         // A visit split across events departs as several rows; each is logged.
                         const departures: DepartureChange[] = segments.flatMap((seg) => seg.departedAt && seg.departedVia ? [{
                             id: seg.id,

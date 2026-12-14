@@ -44,8 +44,9 @@ enum AuditAction {
 ///   FACILITY_CLOSE = departure only; the building closed (last keyholder badged
 ///                    out) — stamped at the close moment, bounded by building hours.
 ///   AUTO_CLOSE     = departure only; the nightly cron swept an abandoned open
-///                    visit — stamped at cron-run time, so the real leave may be
-///                    hours earlier. Correcting one is expected by construction.
+///                    visit — stamped at the first scheduled close after arrival,
+///                    or the run time if earlier, so the real leave may be hours
+///                    earlier. Correcting one is expected by construction.
 /// Domains: arrivedVia ∈ {SCANNER, TYPED, LEAD_MARKED};
 ///          departedVia ∈ {SCANNER, TYPED, LEAD_MARKED, FACILITY_CLOSE, AUTO_CLOSE}.
 ///
