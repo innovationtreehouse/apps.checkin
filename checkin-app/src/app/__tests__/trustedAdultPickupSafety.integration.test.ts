@@ -65,12 +65,12 @@ describe('trusted-adult pickup list safety', () => {
         await wipe();
         const hh = await prisma.household.create({ data: { name: `Family HH ${TAG}` } });
         householdId = hh.id;
-        leadId = (await prisma.person.create({
+        leadId = (await fixtureClient.person.create({
             data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId, isHouseholdLead: true },
         })).id;
         const boardHh = await prisma.household.create({ data: { name: `Board HH ${TAG}` } });
         boardHouseholdId = boardHh.id;
-        boardId = (await prisma.person.create({
+        boardId = (await fixtureClient.person.create({
             data: { name: 'Boardie', email: `board-${TAG}@ex.com`, isBoardMember: true, householdId: boardHh.id },
         })).id;
     });
@@ -279,7 +279,7 @@ describe('trusted-adult pickup list safety', () => {
 
         it("naming a trusted adult is refused when the adult's own household is denied", async () => {
             const adultHh = await prisma.household.create({ data: { name: `Adult HH ${TAG}` } });
-            const adult = await prisma.person.create({ data: { name: 'Denied Gran', householdId: adultHh.id } });
+            const adult = await fixtureClient.person.create({ data: { name: 'Denied Gran', householdId: adultHh.id } });
             await fixtureClient.orgMembership.create({ data: { householdId: adultHh.id, status: 'DENIED' } });
 
             await expect(createTrustedAdult({
@@ -307,7 +307,7 @@ describe('trusted-adult pickup list safety', () => {
 
         it("the Board cannot approve a review once the adult's own household is denied", async () => {
             const adultHh = await prisma.household.create({ data: { name: `Adult HH ${TAG}` } });
-            const adult = await prisma.person.create({ data: { name: 'Gran Later Denied', householdId: adultHh.id } });
+            const adult = await fixtureClient.person.create({ data: { name: 'Gran Later Denied', householdId: adultHh.id } });
             const ta = await createTrustedAdult({
                 householdId,
                 trustedAdultPersonId: adult.id,
@@ -364,7 +364,7 @@ describe('trusted-adult pickup list safety', () => {
 
         it("a change is refused once the adult's own household is denied", async () => {
             const adultHh = await prisma.household.create({ data: { name: `Adult HH ${TAG}` } });
-            const adult = await prisma.person.create({ data: { name: 'Gran Changed', householdId: adultHh.id } });
+            const adult = await fixtureClient.person.create({ data: { name: 'Gran Changed', householdId: adultHh.id } });
             const ta = await createTrustedAdult({
                 householdId,
                 trustedAdultPersonId: adult.id,

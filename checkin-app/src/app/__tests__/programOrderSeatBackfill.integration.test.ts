@@ -36,7 +36,7 @@ describe('ProgramOrderSeat backfill', () => {
     const withdrawnAt = new Date('2026-03-04T05:06:07Z');
 
     const person = async (label: string) =>
-        (await prisma.person.create({ data: { name: `${label} ${TAG}`, email: `${label}-${TAG}@example.com`, householdId } })).id;
+        (await fixtureClient.person.create({ data: { name: `${label} ${TAG}`, email: `${label}-${TAG}@example.com`, householdId } })).id;
 
     beforeAll(async () => {
         householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;

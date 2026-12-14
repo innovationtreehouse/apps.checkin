@@ -167,7 +167,7 @@ async function seedPersonStates(prisma: Db, byEmail: (email: string) => Promise<
     // A household with two leads, and an added adult who has not yet said whether they joined.
     const tunde = await byEmail("tunde.okafor@example.com");
     await addHouseholdLead(prisma, tunde.householdId!, tunde.id);
-    await withTx(prisma, async (tx) => tx.person.create({
+    await prisma.$transaction(async (tx) => tx.person.create({
         data: {
             id: await mintPersonId(tx), name: "Ife Okafor", email: "ife.okafor@example.com", phone: "555-203-0001",
             dateOfBirth: new Date(Date.now() - 26 * 365.25 * DAY_MS), householdId: tunde.householdId, householdJoinPending: true,
@@ -185,7 +185,7 @@ async function seedPersonStates(prisma: Db, byEmail: (email: string) => Promise<
     // Two records for one person, merged.
     const rosa = await byEmail("rosa.delgado@example.com");
     const own = await prisma.household.create({ data: { name: "Rosa M. Delgado Household" } });
-    const duplicate = await withTx(prisma, async (tx) => tx.person.create({
+    const duplicate = await prisma.$transaction(async (tx) => tx.person.create({
         data: { id: await mintPersonId(tx), name: "Rosa M. Delgado", email: "rosa.m.delgado@example.com", phone: rosa.phone, householdId: own.id },
     }));
     const prepared = await prepareMerge(null, rosa.id, duplicate.id, { name: "keep", phone: "keep", dateOfBirth: "keep", identity: "keep" });

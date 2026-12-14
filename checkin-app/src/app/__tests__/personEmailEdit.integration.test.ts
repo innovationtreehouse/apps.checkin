@@ -12,6 +12,7 @@ import { PATCH } from '@/app/api/household/member/route';
 import { EMAIL_IN_USE_REFUSAL } from '@/lib/household/emailInUse';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -54,23 +55,23 @@ describe('person email edits', () => {
 
     beforeAll(async () => {
         await wipe();
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board ${TAG}` } } },
         });
         boardId = board.id;
-        await prisma.person.create({
+        await fixtureClient.person.create({
             data: { email: HELD, name: 'Holder', household: { create: { name: `Holder ${TAG}` } } },
         });
         const household = await prisma.household.create({ data: { name: `Family ${TAG}` } });
         householdId = household.id;
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'Lead', householdId, isHouseholdLead: true },
         });
         leadId = lead.id;
     });
 
     beforeEach(async () => {
-        const target = await prisma.person.create({
+        const target = await fixtureClient.person.create({
             data: { email: `target-${TAG}@example.com`, name: 'Target', householdId },
         });
         targetId = target.id;
@@ -136,7 +137,7 @@ describe('person email edits', () => {
         });
 
         it('stores a blank as null, so two people in turn can save one', async () => {
-            const other = await prisma.person.create({ data: { email: `other-${TAG}@example.com`, name: 'Other blank', householdId } });
+            const other = await fixtureClient.person.create({ data: { email: `other-${TAG}@example.com`, name: 'Other blank', householdId } });
             try {
                 expect((await put(targetId, { email: '', emailChangeReason: REASON })).status).toBe(200);
                 expect((await put(other.id, { email: '   ', emailChangeReason: REASON })).status).toBe(200);

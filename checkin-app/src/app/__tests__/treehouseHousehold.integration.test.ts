@@ -17,6 +17,7 @@ import { PATCH as addHouseholdMember } from "@/app/api/household/route";
 import { PATCH as editHouseholdMember } from "@/app/api/household/member/route";
 import { PUT as editParticipant } from "@/app/api/membership-ops/people/[id]/route";
 import { TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL } from "@/lib/household/treehouseAccount";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/email", () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -46,21 +47,21 @@ async function cleanup() {
 
 beforeEach(async () => {
     await cleanup();
-    const board = await prisma.person.create({
+    const board = await fixtureClient.person.create({
         data: { email: `board-${TAG}@example.com`, name: `${TAG} Board`, isDeclaredAdult: true, isBoardMember: true, household: { create: { name: `${TAG} board` } } },
     });
     boardId = board.id;
-    const staff = await prisma.person.create({
+    const staff = await fixtureClient.person.create({
         data: { email: `front-desk-${TAG}@innovationtreehouse.org`, name: `${TAG} Staff`, isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: `${TAG} staff` } } },
     });
     staffId = staff.id;
     staffHouseholdId = staff.householdId;
-    const lead = await prisma.person.create({
+    const lead = await fixtureClient.person.create({
         data: { email: `lead-${TAG}@example.com`, name: `${TAG} Lead`, isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: `${TAG} family` } } },
     });
     familyLeadId = lead.id;
     familyHouseholdId = lead.householdId;
-    const lone = await prisma.person.create({
+    const lone = await fixtureClient.person.create({
         data: { name: `${TAG} Lone`, isDeclaredAdult: true, household: { create: { name: `${TAG} lone` } } },
     });
     loneId = lone.id;
@@ -131,7 +132,7 @@ describe("Board person merge", () => {
     const analyze = (a: number, b: number) => analyzeMerge(jsonReq(`/api/membership-ops/people/merge/analyze?a=${a}&b=${b}`, "GET"));
 
     it("refuses merging a record that shares a household with others into a Treehouse account, and analyze reports it", async () => {
-        const kin = await prisma.person.create({ data: { name: `${TAG} Kin`, isDeclaredAdult: true, householdId: familyHouseholdId } });
+        const kin = await fixtureClient.person.create({ data: { name: `${TAG} Kin`, isDeclaredAdult: true, householdId: familyHouseholdId } });
         const preview = await (await analyze(staffId, kin.id)).json();
         expect(preview.membershipBlock.aAsKeeper).toMatch(/Treehouse account's household/);
 
@@ -227,7 +228,7 @@ describe("a lead's self-service member add and email edit", () => {
     });
 
     it("refuses changing a member's email to a Treehouse address", async () => {
-        const kin = await prisma.person.create({ data: { name: `${TAG} Kin`, isDeclaredAdult: true, email: `kin-${TAG}@example.com`, householdId: familyHouseholdId } });
+        const kin = await fixtureClient.person.create({ data: { name: `${TAG} Kin`, isDeclaredAdult: true, email: `kin-${TAG}@example.com`, householdId: familyHouseholdId } });
         const res = await editEmail(kin.id, `kin-${TAG}@innovationtreehouse.org`);
         expect(res.status).toBe(409);
         expect((await res.json()).error).toBe(TREEHOUSE_SIGN_IN_REFUSAL);
@@ -235,7 +236,7 @@ describe("a lead's self-service member add and email edit", () => {
     });
 
     it("still changes a member's email to an ordinary address", async () => {
-        const kin = await prisma.person.create({ data: { name: `${TAG} Kin`, isDeclaredAdult: true, email: `kin-${TAG}@example.com`, householdId: familyHouseholdId } });
+        const kin = await fixtureClient.person.create({ data: { name: `${TAG} Kin`, isDeclaredAdult: true, email: `kin-${TAG}@example.com`, householdId: familyHouseholdId } });
         const res = await editEmail(kin.id, `kin-new-${TAG}@example.com`);
         expect(res.status).toBe(200);
         expect((await prisma.person.findUniqueOrThrow({ where: { id: kin.id }, select: { email: true } })).email).toBe(`kin-new-${TAG}@example.com`);
@@ -256,11 +257,11 @@ describe("a family household that already holds a Treehouse account", () => {
 
     beforeEach(async () => {
         // A household mixed before these refusals existed: a family lead and a staff address side by side.
-        const kin = await prisma.person.create({
+        const kin = await fixtureClient.person.create({
             data: { name: `${TAG} Mixed Kin`, isDeclaredAdult: true, email: `kin-${TAG}@example.com`, householdId: familyHouseholdId },
         });
         kinId = kin.id;
-        await prisma.person.create({
+        await fixtureClient.person.create({
             data: { name: `${TAG} Mixed Staff`, isDeclaredAdult: true, email: `parent-${TAG}@innovationtreehouse.org`, householdId: familyHouseholdId },
         });
     });

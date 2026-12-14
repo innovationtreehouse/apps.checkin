@@ -78,12 +78,12 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         });
         programId = program.id;
 
-        const a = await prisma.person.create({
+        const a = await fixtureClient.person.create({
             data: { name: 'Hook P1', email: `p1-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         p1 = a.id;
         h1 = a.householdId;
-        const b = await prisma.person.create({
+        const b = await fixtureClient.person.create({
             data: { name: 'Hook P2', email: `p2-${TAG}@example.com`, household: { connect: { id: h1 } } },
         });
         p2 = b.id;
@@ -402,7 +402,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         });
 
         it('activates nobody and raises MIXED_HOUSEHOLDS when the order names children of two households', async () => {
-            const other = await prisma.person.create({
+            const other = await fixtureClient.person.create({
                 data: { name: 'Other HH Child', email: `other-hh-${TAG}@example.com`, household: { create: { name: 'Other HH' } } },
             });
             try {
@@ -492,7 +492,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         // their own. One order pays for one household, so an order naming two goes
         // to the board before any discount is judged.
         await setPending(p1);
-        const outsider = await prisma.person.create({
+        const outsider = await fixtureClient.person.create({
             data: { name: 'Settled Outsider', email: `outsider-${TAG}@example.com`, household: { create: { name: 'Settled HH' } } },
         });
         try {
@@ -804,7 +804,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             });
             singlePoolProgramId = program.id;
 
-            const a = await prisma.person.create({
+            const a = await fixtureClient.person.create({
                 data: { name: 'Single Pool P1', email: `sgp1-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
             });
             sgp1 = a.id;

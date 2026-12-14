@@ -75,7 +75,7 @@ describe('enroll by hand', () => {
     const rowOf = (personId: number) => prisma.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId } } });
 
     async function child(householdId?: number): Promise<{ id: number; householdId: number }> {
-        return prisma.person.create({
+        return fixtureClient.person.create({
             data: {
                 name: `Child ${TAG}`, email: `child-${n++}-${TAG}@example.com`, dateOfBirth: new Date('2015-01-01'),
                 ...(householdId ? { householdId } : { household: { create: { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } } }),
@@ -94,9 +94,9 @@ describe('enroll by hand', () => {
 
     beforeAll(async () => {
         financeHouseholdId = (await prisma.household.create({ data: { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } })).id;
-        financeId = (await prisma.person.create({ data: { name: `Finance ${TAG}`, email: `finance-${TAG}@example.com`, householdId: financeHouseholdId } })).id;
-        sysadminId = (await prisma.person.create({ data: { name: `Sysadmin ${TAG}`, email: `sysadmin-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isSysadmin: true } })).id;
-        boardId = (await prisma.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isBoardMember: true } })).id;
+        financeId = (await fixtureClient.person.create({ data: { name: `Finance ${TAG}`, email: `finance-${TAG}@example.com`, householdId: financeHouseholdId } })).id;
+        sysadminId = (await fixtureClient.person.create({ data: { name: `Sysadmin ${TAG}`, email: `sysadmin-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isSysadmin: true } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isBoardMember: true } })).id;
         programId = (await prisma.program.create({
             data: {
                 appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Program ${TAG}`,

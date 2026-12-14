@@ -51,7 +51,7 @@ describe('Per-adult background-check subjects', () => {
     async function twoLeadHousehold(label: string) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
         const mkLead = async (name: string) => {
-            const p = await prisma.person.create({ data: { name: `${name} ${label}`, email: `${name}-${label}-${TAG}@example.com`, householdId: hh.id, isDeclaredAdult: true } });
+            const p = await fixtureClient.person.create({ data: { name: `${name} ${label}`, email: `${name}-${label}-${TAG}@example.com`, householdId: hh.id, isDeclaredAdult: true } });
             await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
             return p.id;
         };
@@ -90,7 +90,7 @@ describe('Per-adult background-check subjects', () => {
         await wipe();
         restorePolicy = await setBgRecheckPolicy();
         const mk = async (slug: string, role: object) =>
-            prisma.person.create({ data: { email: `${slug}-${TAG}@example.com`, name: slug, household: { create: { name: `${slug} HH ${TAG}` } }, ...role } });
+            fixtureClient.person.create({ data: { email: `${slug}-${TAG}@example.com`, name: slug, household: { create: { name: `${slug} HH ${TAG}` } }, ...role } });
         rev1 = (await mk('sub-rev1', { isBackgroundCheckReviewer: true })).id;
         rev2 = (await mk('sub-rev2', { isBackgroundCheckReviewer: true })).id;
         board = (await mk('sub-board', { isBoardMember: true })).id;
@@ -315,7 +315,7 @@ describe('Per-adult background-check subjects', () => {
          *  process's own bgClearedAt, to the millisecond. */
         async function blanketStamped(label: string, opts: { consentBy?: 'lead' | 'board'; namedAttestation?: boolean } = {}) {
             const hh = await twoLeadHousehold(label);
-            await prisma.person.updateMany({ where: { id: { in: [hh.alex, hh.sam] } }, data: { lastBackgroundCheck: CLEARED_AT } });
+            await fixtureClient.person.updateMany({ where: { id: { in: [hh.alex, hh.sam] } }, data: { lastBackgroundCheck: CLEARED_AT } });
             await prisma.orgMembershipProcess.update({ where: { id: hh.appId }, data: { bgClearedAt: CLEARED_AT, status: 'PENDING_PAYMENT' } });
             if (opts.namedAttestation) {
                 await prisma.backgroundCheckAttestation.create({ data: { processId: hh.appId, reviewerId: rev1, result: 'APPROVE', subjectPersonId: hh.alex } });
@@ -348,7 +348,7 @@ describe('Per-adult background-check subjects', () => {
             // Single lead: only ever one stamp, so nothing to disambiguate.
             const single = await twoLeadHousehold('SingleLead');
             await prisma.person.update({ where: { id: single.sam }, data: { isHouseholdLead: false } });
-            await prisma.person.update({ where: { id: single.alex }, data: { lastBackgroundCheck: CLEARED_AT } });
+            await fixtureClient.person.update({ where: { id: single.alex }, data: { lastBackgroundCheck: CLEARED_AT } });
             await prisma.orgMembershipProcess.update({ where: { id: single.appId }, data: { bgClearedAt: CLEARED_AT } });
 
             // Fresh-check shortcut: bgClearedAt set, no Person ever stamped.
@@ -381,7 +381,7 @@ describe('Per-adult background-check subjects', () => {
     it('flags a merge-inherited background-check date and names its source, through the route', async () => {
         const hh = await twoLeadHousehold('MergeArchived');
         const checkedAt = new Date('2026-06-01T00:00:00.000Z');
-        await prisma.person.update({ where: { id: hh.alex }, data: { lastBackgroundCheck: checkedAt } });
+        await fixtureClient.person.update({ where: { id: hh.alex }, data: { lastBackgroundCheck: checkedAt } });
         await prisma.personMerge.create({
             data: {
                 fromId: hh.sam,
@@ -406,8 +406,8 @@ describe('Per-adult background-check subjects', () => {
 
         async function chain(label: string, merged: { a: Date; b: Date }) {
             const hh = await twoLeadHousehold(label);
-            const a = (await prisma.person.create({ data: { name: `A ${label}`, email: `a-${label}-${TAG}@example.com`, householdId: hh.householdId } })).id;
-            await prisma.person.update({ where: { id: hh.alex }, data: { lastBackgroundCheck: checkedAt } });
+            const a = (await fixtureClient.person.create({ data: { name: `A ${label}`, email: `a-${label}-${TAG}@example.com`, householdId: hh.householdId } })).id;
+            await fixtureClient.person.update({ where: { id: hh.alex }, data: { lastBackgroundCheck: checkedAt } });
             const snapshot = (name: string) => ({ name, email: null, lastBackgroundCheck: checkedAt.toISOString() });
             // B's row goes in first, so insertion order alone would name B.
             await prisma.personMerge.create({ data: { fromId: hh.sam, toId: hh.alex, mergedAt: merged.b, snapshot: snapshot('B Merged') } });

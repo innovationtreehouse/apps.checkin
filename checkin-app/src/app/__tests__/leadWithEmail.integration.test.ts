@@ -20,6 +20,7 @@ import type { AuthenticatedUser } from '@/types/auth';
 import type { NextRequest } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -44,7 +45,7 @@ async function household() {
 
 async function person(householdId: number, data: { email?: string | null; googleId?: string; isHouseholdLead?: boolean; householdJoinPending?: boolean } = {}) {
     seq += 1;
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: { email: `p${seq}-${TAG}@example.com`, name: 'Same Person', householdId, isDeclaredAdult: true, ...data },
     });
 }

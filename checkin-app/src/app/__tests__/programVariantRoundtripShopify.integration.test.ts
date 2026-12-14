@@ -91,15 +91,15 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
         // suite default set by jest.setup.js is 'dev' — flip it here, restore in afterAll.
         process.env.CHECKIN_ENV = 'local';
 
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
         });
         boardId = board.id;
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, household: { create: { name: `Lead HH ${TAG}` } } },
         });
         leadId = lead.id;
-        const participant = await prisma.person.create({
+        const participant = await fixtureClient.person.create({
             data: { email: `participant-${TAG}@example.com`, name: 'Participant', household: { create: { name: `Participant HH ${TAG}` } } },
         });
         participantId = participant.id;

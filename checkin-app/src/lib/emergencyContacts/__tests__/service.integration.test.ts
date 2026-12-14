@@ -7,7 +7,6 @@
  * tolerance, the >=1-valid floor, and the admin alarm count.
  */
 import prisma from "@/lib/prisma";
-import { fixtureClient } from "@/lib/dev/fixtureClient";
 import {
     createContact,
     updateContact,
@@ -22,6 +21,7 @@ import {
     findHouseholdsMissingValidContact,
     EmergencyContactError,
 } from "@/lib/emergencyContacts/service";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 const TAG = "ec-service-test";
 
@@ -42,7 +42,7 @@ async function makeHousehold(suffix: string) {
 }
 
 async function addMember(householdId: number, data: { name: string; email?: string; phone?: string }) {
-    return prisma.person.create({ data: { householdId, ...data } });
+    return fixtureClient.person.create({ data: { householdId, ...data } });
 }
 
 beforeAll(wipe);

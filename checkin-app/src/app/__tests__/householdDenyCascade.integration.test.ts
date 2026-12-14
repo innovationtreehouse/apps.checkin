@@ -30,7 +30,7 @@ function post(body: unknown) {
 
 async function person(name: string, extra: { householdId?: number; isHouseholdLead?: boolean; isBoardMember?: boolean } = {}) {
     const { householdId, ...flags } = extra;
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: {
             email: `${name.toLowerCase().replace(/\s/g, '-')}-${TAG}@example.com`,
             name,

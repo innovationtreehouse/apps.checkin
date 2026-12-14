@@ -14,6 +14,7 @@ import { resetTokenCache } from '@/lib/shopify/client';
 import { deliverEmail } from '@/lib/emailTransport';
 import { logIntegrationError } from '@/lib/logger';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -47,10 +48,10 @@ describe('PATCH /api/programs/[id] — Shopify price sync', () => {
         await prisma.auditLog.deleteMany({ where: { actorId: { in: staleIds } } });
         await prisma.person.deleteMany({ where: { id: { in: staleIds } } });
 
-        adminId = (await prisma.person.create({
+        adminId = (await fixtureClient.person.create({
             data: { email: 'admin-price-shopify-sync-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: 'Test HH' } } },
         })).id;
-        leadId = (await prisma.person.create({
+        leadId = (await fixtureClient.person.create({
             data: { email: 'lead-price-shopify-sync-test@example.com', name: 'Lead', isDeclaredAdult: true, household: { create: { name: 'Test HH' } } },
         })).id;
     });

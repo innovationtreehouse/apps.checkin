@@ -12,6 +12,7 @@ import { duringNightlyRun, lastNightlyCloseAt } from '@/lib/attendance/nightlyCl
 import { SCAN_PROTOCOL_VERSION } from '@/lib/scanProtocol';
 import type { Person } from '@/generated/prisma/client';
 import type { NextRequest } from 'next/server';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/auth', () => ({
     ...jest.requireActual('@/lib/auth'),
@@ -46,7 +47,7 @@ describe('lastNightlyCloseAt (real DB)', () => {
 
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
-        member = await prisma.person.create({
+        member = await fixtureClient.person.create({
             data: { name: 'Nightly Member', email: `${TAG}@example.com`, household: { create: { name: TAG } } },
         });
     });

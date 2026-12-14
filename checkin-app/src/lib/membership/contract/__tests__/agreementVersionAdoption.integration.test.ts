@@ -1,8 +1,7 @@
 /**
  * @jest-environment node
  */
-import prisma from "@/lib/prisma";
-import type { TxClient } from "@/lib/db-client";
+import { fixtureClient, type FixtureTx } from "@/lib/dev/fixtureClient";
 import {
     AdoptionRefused,
     FIRST_VERSIONS,
@@ -26,9 +25,9 @@ const FILES: AdoptedFile[] = FIRST_VERSIONS.map((f) => ({
 
 class RolledBack extends Error {}
 
-async function inRolledBackTransaction(fn: (tx: TxClient) => Promise<void>): Promise<void> {
+async function inRolledBackTransaction(fn: (tx: FixtureTx) => Promise<void>): Promise<void> {
     await expect(
-        prisma.$transaction(async (tx) => {
+        fixtureClient.$transaction(async (tx) => {
             await fn(tx);
             throw new RolledBack();
         }, { timeout: 60_000 }),

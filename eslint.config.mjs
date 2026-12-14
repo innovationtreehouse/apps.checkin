@@ -190,6 +190,7 @@ const eslintConfig = defineConfig([
     ignores: [
       "**/__tests__/**",
       "**/*.test.{ts,tsx}",
+      "checkin-app/tests/**",
       "checkin-app/src/lib/dev/**",
       "checkin-app/prisma/seed.ts",
     ],

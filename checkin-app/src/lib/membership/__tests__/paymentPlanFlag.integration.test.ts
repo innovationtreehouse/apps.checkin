@@ -35,7 +35,7 @@ describe('payment-plan request ends when the application moves on', () => {
 
     async function requestedProcess(fields: { bgConsentAt?: Date; bgClearedAt?: Date } = { bgConsentAt: new Date() }) {
         const household = await prisma.household.create({ data: { name: `Family ${seq++} ${TAG}` } });
-        const adult = await prisma.person.create({ data: { name: 'Adult', email: `adult-${seq}-${TAG}@example.com`, householdId: household.id } });
+        const adult = await fixtureClient.person.create({ data: { name: 'Adult', email: `adult-${seq}-${TAG}@example.com`, householdId: household.id } });
         await prisma.person.update({ where: { id: adult.id }, data: { isHouseholdLead: true } });
         const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE', isVolunteerFamily: false } });
         const process = await prisma.orgMembershipProcess.create({
@@ -79,11 +79,11 @@ describe('payment-plan request ends when the application moves on', () => {
 
     beforeAll(async () => {
         await wipe();
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { name: 'Flag Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `Board ${TAG}` } } },
         });
         boardId = board.id;
-        const secondBoard = await prisma.person.create({
+        const secondBoard = await fixtureClient.person.create({
             data: { name: 'Flag Board Two', email: `board2-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `Board Two ${TAG}` } } },
         });
         secondBoardId = secondBoard.id;

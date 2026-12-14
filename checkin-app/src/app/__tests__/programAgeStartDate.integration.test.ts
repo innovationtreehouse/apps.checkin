@@ -63,7 +63,7 @@ describe('Program Age Start-Date Basis (authenticated route)', () => {
         // only a known adult may self-enroll. The
         // age-as-of-startAt rule under test is unaffected by who submits.
         const household = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
-        const guardian = await prisma.person.create({
+        const guardian = await fixtureClient.person.create({
             data: {
                 email: 'guardian-age-startdate-test@example.com',
                 name: 'Guardian',
@@ -73,7 +73,7 @@ describe('Program Age Start-Date Basis (authenticated route)', () => {
             }
         });
         guardianId = guardian.id;
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: { email: 'turns14-age-startdate-test@example.com', name: 'Turns 14 Before Start', dateOfBirth: new Date('2012-04-01T00:00:00.000Z'), householdId: household.id }
         });
         userId = user.id;

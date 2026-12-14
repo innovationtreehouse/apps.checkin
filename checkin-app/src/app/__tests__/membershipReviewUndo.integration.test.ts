@@ -24,7 +24,7 @@ jest.mock('@/lib/email', () => ({
 const TAG = 'review-undo-test';
 
 async function makeReviewer(label: string): Promise<number> {
-    const r = await prisma.person.create({
+    const r = await fixtureClient.person.create({
         data: {
             email: `${label}-${TAG}@example.com`,
             name: label,
@@ -38,8 +38,8 @@ async function makeReviewer(label: string): Promise<number> {
 /** An applicant household with two leads, and the check review its consent opened, naming nobody yet. */
 async function makePendingProcess(): Promise<{ processId: number; leadA: number; leadB: number }> {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
-    const leadA = (await prisma.person.create({ data: { name: `Lead A ${TAG}`, householdId: hh.id, isHouseholdLead: true } })).id;
-    const leadB = (await prisma.person.create({ data: { name: `Lead B ${TAG}`, householdId: hh.id, isHouseholdLead: true } })).id;
+    const leadA = (await fixtureClient.person.create({ data: { name: `Lead A ${TAG}`, householdId: hh.id, isHouseholdLead: true } })).id;
+    const leadB = (await fixtureClient.person.create({ data: { name: `Lead B ${TAG}`, householdId: hh.id, isHouseholdLead: true } })).id;
     await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const proc = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } });
     return { processId: proc.id, leadA, leadB };

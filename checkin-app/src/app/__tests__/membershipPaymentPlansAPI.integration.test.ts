@@ -68,7 +68,7 @@ describe('Membership payment-plan routes', () => {
         const hh = await prisma.household.create({ data: { name: `${label}-${n} ${TAG}` } });
         let personId: number | undefined;
         if (opts.withLead) {
-            const lead = await prisma.person.create({ data: { email: `lead-${label}-${n}-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
+            const lead = await fixtureClient.person.create({ data: { email: `lead-${label}-${n}-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
             await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
             personId = lead.id;
         }
@@ -104,11 +104,11 @@ describe('Membership payment-plan routes', () => {
         await wipe();
         restoreBoundary = await setMembershipYearBoundary();
 
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { name: 'MPP Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `Board ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
         });
         boardId = board.id;
-        const other = await prisma.person.create({
+        const other = await fixtureClient.person.create({
             data: { name: 'MPP Other', email: `other-${TAG}@example.com`, household: { create: { name: `Other ${TAG}` } } },
         });
         otherId = other.id;
@@ -223,7 +223,7 @@ describe('Membership payment-plan routes', () => {
 
         it('403 (conflict of interest) when a finance holder approves their OWN household; the request is untouched', async () => {
             const own = await makeProc('ApproveCOI', { requested: true });
-            const boardKin = await prisma.person.create({
+            const boardKin = await fixtureClient.person.create({
                 data: { name: 'Board Kin', email: `approve-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });
             mockSession.mockResolvedValue({ user: { id: boardKin.id, isBoardMember: true, isFinance: true } });
@@ -292,7 +292,7 @@ describe('Membership payment-plan routes', () => {
 
         it('403 (conflict of interest) when a finance holder denies their OWN household; the request is untouched', async () => {
             const own = await makeProc('DenyCOI', { requested: true });
-            const boardKin = await prisma.person.create({
+            const boardKin = await fixtureClient.person.create({
                 data: { name: 'Board Kin', email: `board-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });
             mockSession.mockResolvedValue({ user: { id: boardKin.id, isBoardMember: true, isFinance: true } });
@@ -309,7 +309,7 @@ describe('Membership payment-plan routes', () => {
 
         it('a board+sysadmin may NOT deny their own household either', async () => {
             const own = await makeProc('DenySysadmin', { requested: true });
-            const sysKin = await prisma.person.create({
+            const sysKin = await fixtureClient.person.create({
                 data: { name: 'Sys Kin', email: `sys-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });
             mockSession.mockResolvedValue({ user: { id: sysKin.id, isBoardMember: true, isFinance: true, isSysadmin: true } });
@@ -374,7 +374,7 @@ describe('Membership payment-plan routes', () => {
 
         it('403 when a non-lead member of the same household requests', async () => {
             const fresh = await makeProc('NonLeadTarget', { requested: false, withLead: true });
-            const member = await prisma.person.create({
+            const member = await fixtureClient.person.create({
                 data: { email: `member-${seq++}-${TAG}@example.com`, name: 'Member', householdId: fresh.householdId },
             });
             mockSession.mockResolvedValue({ user: { id: member.id } });
@@ -532,7 +532,7 @@ describe('Membership payment-plan routes', () => {
 
         it('deny sends no automatic email regardless of household notification settings', async () => {
             const fresh = await makeProc('DenyGate', { requested: true, withLead: true });
-            await prisma.person.create({
+            await fixtureClient.person.create({
                 data: {
                     email: `deny-gate-out-${TAG}@example.com`, name: 'OptOut', householdId: fresh.householdId,
                     isHouseholdLead: true, notificationSettings: { emailScholarshipUpdates: false },

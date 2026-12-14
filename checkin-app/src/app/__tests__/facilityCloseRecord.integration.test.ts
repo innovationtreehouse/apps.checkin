@@ -64,7 +64,7 @@ describe('facility close record and departure log (real DB)', () => {
     const programIds: number[] = [];
 
     beforeAll(async () => {
-        const mk = (name: string, flags: Partial<Pick<Person, 'isKeyholder' | 'isBoardMember'>>) => prisma.person.create({
+        const mk = (name: string, flags: Partial<Pick<Person, 'isKeyholder' | 'isBoardMember'>>) => fixtureClient.person.create({
             data: { name, email: `${name.toLowerCase()}-${TAG}@example.com`, ...flags, household: { create: { name: 'Test HH' } } },
         });
         keyholder = await mk('Key', { isKeyholder: true });

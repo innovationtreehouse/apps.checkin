@@ -61,7 +61,7 @@ describe('membership year fill (release 1)', () => {
         const household = await prisma.household.create({ data: { name: `${TAG} household` } });
         householdId = household.id;
         const membership = await fixtureClient.orgMembership.create({ data: { householdId, status: 'ACTIVE' } });
-        personId = (await prisma.person.create({ data: { name: `${TAG} adult`, email: `adult-${TAG}@example.com`, householdId } })).id;
+        personId = (await fixtureClient.person.create({ data: { name: `${TAG} adult`, email: `adult-${TAG}@example.com`, householdId } })).id;
 
         type Row = Prisma.OrgMembershipProcessUncheckedCreateInput;
         const app = (data: Omit<Row, 'orgMembershipId'>) => fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, ...data } });

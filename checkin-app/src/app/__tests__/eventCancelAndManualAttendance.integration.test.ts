@@ -18,6 +18,7 @@
 import { PATCH } from '@/app/api/events/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -42,13 +43,13 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
     let householdId: number;
 
     beforeAll(async () => {
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { name: 'Cancel Admin', email: `admin-${TAG}@example.com`, isSysadmin: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
         adminHouseholdId = admin.householdId;
 
-        const p = await prisma.person.create({
+        const p = await fixtureClient.person.create({
             data: { name: 'Cancel Attendee', email: `attendee-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         participantId = p.id;

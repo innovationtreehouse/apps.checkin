@@ -11,6 +11,7 @@ import { PATCH as editTool } from '@/app/api/shop/tools/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -29,7 +30,7 @@ describe('tool writes commit with their audit row', () => {
     const signInAs = (id: number) =>
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id, isSysadmin: true, isBoardMember: true } });
 
-    const board = (who: string) => prisma.person.create({
+    const board = (who: string) => fixtureClient.person.create({
         data: {
             email: `${who}-${TAG}@example.com`,
             name: who,
