@@ -39,7 +39,7 @@ function get() {
 /** Household with one lead person; optional lastBackgroundCheck on the lead. */
 async function makeHousehold(slug: string, lastBackgroundCheck: Date | null) {
     const household = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
-    const person = await prisma.person.create({
+    const person = await fixtureClient.person.create({
         data: {
             email: `${slug}-${TAG}@example.com`,
             name: `${slug} lead`,
@@ -85,7 +85,7 @@ describe('membership compliance report', () => {
             update: { bgRecheckMonths: RECHECK_MONTHS, orgMembershipYearBoundary: BOUNDARY },
         });
 
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, household: { create: { name: `${TAG} board` } } },
         });
         boardId = board.id;
@@ -102,7 +102,7 @@ describe('membership compliance report', () => {
         // (the household no longer qualifies) and the adult is listed as disputed.
         disputedHhId = await makeHousehold('disputed', new Date());
         await fixtureClient.orgMembership.create({ data: { householdId: disputedHhId, status: 'ACTIVE' } });
-        const spouse = await prisma.person.create({ data: { email: `spouse-${TAG}@example.com`, name: 'Disputed spouse', householdId: disputedHhId } });
+        const spouse = await fixtureClient.person.create({ data: { email: `spouse-${TAG}@example.com`, name: 'Disputed spouse', householdId: disputedHhId } });
         disputedPersonId = spouse.id;
         await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'BLOCKED', subjectPersonId: spouse.id, bgConsentAt: new Date() } });
 
@@ -114,7 +114,7 @@ describe('membership compliance report', () => {
         paidId = await makeHousehold('paid', new Date(validFrom.getTime() + 30 * DAY));
         const paidMembership = await fixtureClient.orgMembership.create({ data: { householdId: paidId, status: 'ACTIVE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: paidMembership.id, kind: 'INITIAL', status: 'ACTIVE', appliesToYear: liveYear } });
-        const second = await prisma.person.create({ data: { email: `second-${TAG}@example.com`, name: 'Second lead', householdId: paidId, dateOfBirth: new Date('1980-01-01') } });
+        const second = await fixtureClient.person.create({ data: { email: `second-${TAG}@example.com`, name: 'Second lead', householdId: paidId, dateOfBirth: new Date('1980-01-01') } });
         await prisma.person.update({ where: { id: second.id }, data: { isHouseholdLead: true } });
         secondLeadId = second.id;
 

@@ -64,13 +64,13 @@ describe('Shop API Integration Tests', () => {
         });
 
         // Create Admin
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-shop-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         adminId = admin.id;
 
         // Create Board Member
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: 'board-shop-api-test@example.com', name: 'Board', isBoardMember: true, household: { create: { name: "Test HH" } } }
         });
         boardId = board.id;
@@ -336,7 +336,7 @@ describe('Shop API Integration Tests', () => {
 
         it('blocks a non-member certifier from granting a certification', async () => {
             const tool = await prisma.tool.create({ data: { name: 'Shop Test Tool NonMemberCert' } });
-            const nonMemberCertifier = await prisma.person.create({
+            const nonMemberCertifier = await fixtureClient.person.create({
                 data: {
                     email: 'nonmember-certifier-shop-api-test@example.com',
                     name: 'Non-Member Certifier',
@@ -367,7 +367,7 @@ describe('Shop API Integration Tests', () => {
 
         it('blocks certifying a non-member target', async () => {
             const tool = await prisma.tool.create({ data: { name: 'Shop Test Tool NonMemberTarget' } });
-            const nonMemberTarget = await prisma.person.create({
+            const nonMemberTarget = await fixtureClient.person.create({
                 data: { email: 'nonmember-target-shop-api-test@example.com', name: 'Non-Member Target', household: { create: { name: "Test HH" } } },
             });
             const memberCertifier = await fixtureClient.person.create({
@@ -492,7 +492,7 @@ describe('Shop API Integration Tests', () => {
             certB = await fixtureClient.person.create({
                 data: { email: 'guard-cert-b-shop-api-test@example.com', name: 'Cert B', household: { create: { name: 'Test HH', ...member } }, toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } } },
             });
-            child = await prisma.person.create({
+            child = await fixtureClient.person.create({
                 data: { email: 'guard-child-shop-api-test@example.com', name: 'Cert A Child', householdId: certA.householdId },
             });
             outsider = await fixtureClient.person.create({

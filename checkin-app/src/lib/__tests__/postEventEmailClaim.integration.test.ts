@@ -2,6 +2,7 @@ import { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { sendEmail } from "@/lib/email";
 import { processPostEventEmails, POST_EVENT_EMAIL_MAX_ATTEMPTS } from "@/lib/postEventEmails";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 jest.mock("@/lib/email", () => ({
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -14,7 +15,7 @@ const leadEmail = `${TAG}@example.com`;
 const sendsToLead = () => (sendEmail as jest.Mock).mock.calls.filter(([to]) => to === leadEmail).length;
 
 async function createEndedEvent(data: { postEventEmailClaimedAt?: Date; postEventEmailAttempts?: number } = {}) {
-    const lead = await prisma.person.create({
+    const lead = await fixtureClient.person.create({
         data: { email: leadEmail, name: `${TAG} Lead`, household: { create: { name: `${TAG} HH` } } },
     });
     const program = await prisma.program.create({

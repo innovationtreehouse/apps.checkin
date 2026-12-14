@@ -69,7 +69,7 @@ async function setBoundary(date: Date | null) {
 
 async function makeMemberLead(label: string, email: string) {
     const hh = await fixtureClient.household.create({ data: { name: `${label} ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
-    await prisma.person.create({ data: { name: label, email, householdId: hh.id, isHouseholdLead: true } });
+    await fixtureClient.person.create({ data: { name: label, email, householdId: hh.id, isHouseholdLead: true } });
     return hh;
 }
 
@@ -120,7 +120,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         // items land in the first batch). The board fixture is recreated below.
         await wipeHouseholds();
         const boardHh = await prisma.household.create({ data: { name: `Board ${TAG}` } });
-        boardId = (await prisma.person.create({ data: { name: 'Board', email: `boardperson-${TAG}@example.com`, householdId: boardHh.id, isBoardMember: true } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'Board', email: `boardperson-${TAG}@example.com`, householdId: boardHh.id, isBoardMember: true } })).id;
         await setBoundary(BOUNDARY);
     });
 
@@ -468,7 +468,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
 
         // A join item left by a send queued before this rule, for a household with no membership.
         const legacyHh = await prisma.household.create({ data: { name: `LegacyJoin ${TAG}` } });
-        const legacyPerson = await prisma.person.create({ data: { name: 'Legacy', email: `legacyjoin-${TAG}@example.com`, householdId: legacyHh.id, isHouseholdLead: true } });
+        const legacyPerson = await fixtureClient.person.create({ data: { name: 'Legacy', email: `legacyjoin-${TAG}@example.com`, householdId: legacyHh.id, isHouseholdLead: true } });
         const legacyItem = await prisma.bulkSendItem.create({
             data: { bulkSendId, personId: legacyPerson.id, email: `legacyjoin-${TAG}@example.com`, variant: 'join', status: 'queued' },
         });

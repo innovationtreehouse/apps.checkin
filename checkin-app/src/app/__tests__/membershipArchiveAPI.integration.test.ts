@@ -77,7 +77,7 @@ async function makeProcess(
 // so the intake service (getIntakeState/startIntake/submitIntake) can run.
 async function makeApplicant(label: string, status: 'INTAKE' | 'PENDING_PAYMENT') {
     const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
-    const lead = await prisma.person.create({ data: { name: `${label} Parent`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
+    const lead = await fixtureClient.person.create({ data: { name: `${label} Parent`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
     const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status } });
     return { householdId: hh.id, membershipId: m.id, userId: lead.id, processId: p.id };
@@ -103,8 +103,8 @@ describe('Membership application archive API', () => {
     beforeAll(async () => {
         await wipe();
         restoreBoardSettings = await setMembershipYearBoundary();
-        boardId = (await prisma.person.create({ data: { name: 'board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `board HH ${TAG}` } } } })).id;
-        plainId = (await prisma.person.create({ data: { name: 'plain', email: `plain-${TAG}@example.com`, household: { create: { name: `plain HH ${TAG}` } } } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `board HH ${TAG}` } } } })).id;
+        plainId = (await fixtureClient.person.create({ data: { name: 'plain', email: `plain-${TAG}@example.com`, household: { create: { name: `plain HH ${TAG}` } } } })).id;
     });
 
     afterAll(async () => {
@@ -163,7 +163,7 @@ describe('Membership application archive API', () => {
 
     it('refuses to close or reopen your own household application (403)', async () => {
         const { householdId, processId } = await makeProcess('OwnHH', 'INTAKE');
-        const selfBoard = await prisma.person.create({ data: { name: 'self board', isBoardMember: true, householdId } });
+        const selfBoard = await fixtureClient.person.create({ data: { name: 'self board', isBoardMember: true, householdId } });
         asBoard(selfBoard.id);
         expect((await ARCHIVE(req({ processId }) as never)).status).toBe(403);
         expect((await prisma.orgMembershipProcess.findUnique({ where: { id: processId } }))?.status).toBe('INTAKE');
@@ -296,7 +296,7 @@ describe('Membership application archive API', () => {
         const { processId, householdId } = await makeProcess('Advance', 'PENDING_EXTERNAL_ACTION');
         asBoard(boardId);
         await ARCHIVE(req({ processId }) as never);
-        const lead = await prisma.person.create({ data: { name: `Advance Lead ${TAG}`, householdId, isHouseholdLead: true } });
+        const lead = await fixtureClient.person.create({ data: { name: `Advance Lead ${TAG}`, householdId, isHouseholdLead: true } });
         await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', subjectPersonId: lead.id, requestedForHouseholdId: householdId, bgConsentAt: new Date() } });
         await prisma.orgMembershipProcess.update({ where: { id: processId }, data: { contractSignedAt: new Date() } });
 
@@ -502,7 +502,7 @@ describe('Membership application archive API', () => {
         await expect(recordRefund(active.processId, boardId, 'x')).rejects.toMatchObject({ code: 'wrong_phase' });
 
         const own = await makeProcess('RefundOwn', 'PENDING_BG_CLEARANCE', { paidAt: new Date() });
-        const selfBoard = await prisma.person.create({ data: { name: 'self board', isBoardMember: true, householdId: own.householdId } });
+        const selfBoard = await fixtureClient.person.create({ data: { name: 'self board', isBoardMember: true, householdId: own.householdId } });
         await expect(recordRefund(own.processId, selfBoard.id, 'x')).rejects.toMatchObject({ code: 'same_household_applicant' });
         expect((await prisma.orgMembershipProcess.findUnique({ where: { id: own.processId } }))?.paidAt).not.toBeNull();
     });

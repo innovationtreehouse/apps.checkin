@@ -35,7 +35,7 @@ let revA: number, revB: number, board: number, sysadmin: number;
 
 async function staff(label: string, roles: Record<string, boolean>) {
     const household = await prisma.household.create({ data: { name: `${TAG} ${label} HH` } });
-    return (await prisma.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, ...roles } })).id;
+    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, ...roles } })).id;
 }
 
 /** A household with two leads and an adult child, a membership, and an application at `status`. */
@@ -43,7 +43,7 @@ async function family(status: OrgMembershipProcessStatus = 'PENDING_EXTERNAL_ACT
     const n = seq++;
     const household = await prisma.household.create({ data: { name: `${TAG} family ${n}` } });
     const person = (label: string, lead: boolean) =>
-        prisma.person.create({ data: { name: `${label} ${n}`, email: `${label}-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: lead, isDeclaredAdult: true } });
+        fixtureClient.person.create({ data: { name: `${label} ${n}`, email: `${label}-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: lead, isDeclaredAdult: true } });
     const lead = await person('lead', true);
     const lead2 = await person('lead2', true);
     const adult = await person('adult', false);

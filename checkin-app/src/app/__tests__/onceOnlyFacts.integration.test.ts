@@ -71,7 +71,7 @@ let householdId: number;
 let nextPerson = 0;
 
 async function child(status: 'PENDING' | 'ACTIVE', shopifyOrderId: string | null = null): Promise<number> {
-    const p = await prisma.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } });
+    const p = await fixtureClient.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } });
     await fixtureClient.programParticipant.create({ data: { programId, personId: p.id, status, pendingSince: status === 'PENDING' ? new Date() : null, shopifyOrderId } });
     return p.id;
 }

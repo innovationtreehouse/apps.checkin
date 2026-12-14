@@ -47,7 +47,7 @@ const boardActor = () => ({ id: boardId, isBoardMember: true, isSysadmin: false 
 let seq = 0;
 async function household() {
     seq += 1;
-    const person = await prisma.person.create({
+    const person = await fixtureClient.person.create({
         data: {
             email: `p${seq}-${TAG}@example.com`, name: `Member ${seq}`, isDeclaredAdult: true, isHouseholdLead: true,
             household: { create: { name: `HH ${seq} ${TAG}` } },
@@ -93,7 +93,7 @@ beforeAll(async () => {
     ({ setRoleFlag } = await import('@/lib/roles'));
     ({ ArchivedHouseholdError } = await import('@/lib/household/archiveGuard'));
     restoreBoardSettings = await (await import('@/test-helpers/boardSettings')).setMembershipYearBoundary();
-    const board = await prisma.person.create({
+    const board = await fixtureClient.person.create({
         data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
     await prisma.personRole.create({ data: { personId: board.id, role: 'BOARD' } });
@@ -292,7 +292,7 @@ describe('writes an archived household still takes', () => {
     it('POST /api/membership/reviews: the Board clearing a background check', async () => {
         const { POST } = await import('@/app/api/membership/reviews/route');
         const { householdId, personId } = await archivedHousehold();
-        const reviewer = await prisma.person.create({
+        const reviewer = await fixtureClient.person.create({
             data: { email: `reviewer-${TAG}@example.com`, name: 'Reviewer', isBackgroundCheckReviewer: true, household: { create: { name: `Reviewer HH ${TAG}` } } },
         });
         householdIds.push(reviewer.householdId);

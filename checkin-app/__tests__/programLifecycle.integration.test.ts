@@ -37,7 +37,7 @@ describe('Program Lifecycle Integration Tests', () => {
         // Setup initial db state for test scope
         
         // 1. Create a board member
-        const adminUser = await prisma.person.create({
+        const adminUser = await fixtureClient.person.create({
             data: {
                 name: "Board Tester",
                 email: "board@test.com",
@@ -51,7 +51,7 @@ describe('Program Lifecycle Integration Tests', () => {
         boardAdminId = adminUser.id;
 
         // 2. Create a Lead Mentor
-        const mentorUser = await prisma.person.create({
+        const mentorUser = await fixtureClient.person.create({
             data: {
                 name: "Mentor Tester",
                 email: "mentor@test.com",
@@ -63,7 +63,7 @@ describe('Program Lifecycle Integration Tests', () => {
         leadMentorId = mentorUser.id;
 
         // 3. Create a standard participant
-        const standardUser = await prisma.person.create({
+        const standardUser = await fixtureClient.person.create({
             data: {
                 name: "Standard Tester",
                 email: "participant@test.com",

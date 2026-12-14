@@ -94,7 +94,7 @@ describe('payment-plan approve and deny race', () => {
 
     async function makeRequest(bgCleared: boolean) {
         const household = await prisma.household.create({ data: { name: `Race-${seq++} ${TAG}` } });
-        await prisma.person.create({ data: { name: 'Lead', email: `lead-${household.id}-${TAG}@example.com`, isHouseholdLead: true, householdId: household.id } });
+        await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${household.id}-${TAG}@example.com`, isHouseholdLead: true, householdId: household.id } });
         const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
         const process = await prisma.orgMembershipProcess.create({
             data: {
@@ -137,7 +137,7 @@ describe('payment-plan approve and deny race', () => {
     beforeAll(async () => {
         await wipe();
         const make = (label: string) =>
-            prisma.person.create({
+            fixtureClient.person.create({
                 data: { name: label, email: `${label}-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `${label} ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
             });
         boardX = (await make('board-x')).id;

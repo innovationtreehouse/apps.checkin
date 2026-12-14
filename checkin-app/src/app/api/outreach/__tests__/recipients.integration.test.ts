@@ -42,7 +42,7 @@ async function makeHousehold(label: string) {
 }
 
 async function makeLead(householdId: number, email: string | null) {
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: { name: email ?? 'no-email', email, householdId, isHouseholdLead: true },
     });
 }
@@ -127,7 +127,7 @@ describe('outreach recipient snapshot', () => {
             data: { orgMembershipId: renewedId, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: IN_SEASON_NOW, appliesToYear: 2026 },
         });
         const hh = await prisma.orgMembership.findUniqueOrThrow({ where: { id: renewedId } });
-        await prisma.person.create({ data: { name: 'Second adult', email: `open-nonlead-${TAG}@example.com`, householdId: hh.householdId, isHouseholdLead: false } });
+        await fixtureClient.person.create({ data: { name: 'Second adult', email: `open-nonlead-${TAG}@example.com`, householdId: hh.householdId, isHouseholdLead: false } });
 
         const got = emails(await computeRecipientSnapshot('opening', IN_SEASON_NOW));
         expect(got).toContain(`open-unrenewed-${TAG}@example.com`);

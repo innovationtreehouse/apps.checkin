@@ -2,7 +2,6 @@ import type { Person } from "@/generated/prisma/client";
 import type { FixtureClient } from "@/lib/dev/fixtureClient";
 import { addHouseholdLead } from "@/lib/household/leads";
 import { mintPersonId } from "@/lib/person/mintId";
-import { withTx } from "@/lib/db-client";
 import { normalizePhone } from "@/lib/phone";
 import { liveMembershipYear } from "@/lib/programYear";
 import { startIntake, saveIntake, submitIntake } from "@/lib/membership/intake";
@@ -180,7 +179,7 @@ export async function createFamily(prisma: Db, family: FamilySpec): Promise<Pers
     });
     const created: Person[] = [];
     for (const spec of [family.lead, ...family.others]) {
-        created.push(await withTx(prisma, async (tx) => tx.person.create({
+        created.push(await prisma.$transaction(async (tx) => tx.person.create({
             data: {
                 id: await mintPersonId(tx),
                 name: spec.name,

@@ -42,7 +42,7 @@ describe('scholarship decisions and their audit rows', () => {
 
     beforeAll(async () => {
         const makePerson = async (label: string, isBoardMember: boolean) => {
-            const person = await prisma.person.create({
+            const person = await fixtureClient.person.create({
                 data: { email: `${label}-${TAG}@example.com`, name: label, isBoardMember, household: { create: { name: 'Test HH' } } },
             });
             householdIds.push(person.householdId);

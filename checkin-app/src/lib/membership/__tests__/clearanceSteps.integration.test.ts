@@ -41,7 +41,7 @@ async function family(
 ) {
     const n = seq++;
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
-    await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
+    await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
     const isMember = fields.status === 'ACTIVE' || kind === 'RENEWAL';
     const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: isMember ? 'ACTIVE' : 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind, ...fields } });
@@ -164,7 +164,7 @@ describe('a paid renewal that activates', () => {
         const program = await prisma.program.create({
             data: { name: `${TAG} program`, appliesToYear: new Date().getUTCFullYear(), startAt: new Date(Date.now() - 30 * DAY), endAt: new Date(Date.now() + 365 * DAY) },
         });
-        const adult = await prisma.person.create({ data: { name: 'Adult volunteer', email: `adult-${TAG}@example.com`, householdId, isDeclaredAdult: true } });
+        const adult = await fixtureClient.person.create({ data: { name: 'Adult volunteer', email: `adult-${TAG}@example.com`, householdId, isDeclaredAdult: true } });
         await prisma.programVolunteer.create({ data: { programId: program.id, personId: adult.id } });
         expect(await prisma.person.count({ where: { id: adult.id, ...programAttachedWhere(await orgToday()) } })).toBe(1);
         jest.mocked(openPersonBgForNewMember).mockClear();

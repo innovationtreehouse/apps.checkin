@@ -13,6 +13,7 @@ import { GET as CONTACTS_GET } from '@/app/api/safety/emergency-contacts/route';
 import { GET as TODO_GET } from '@/app/api/nav/todo-counts/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/config', () => {
@@ -49,14 +50,14 @@ describe('household lead surfaces', () => {
         await cleanup();
 
         keeperHh = (await prisma.household.create({ data: { name: `Keeper ${TAG}` } })).id;
-        const keeper = await prisma.person.create({
+        const keeper = await fixtureClient.person.create({
             data: { name: `Keeper ${TAG}`, email: `keeper-${TAG}@example.com`, householdId: keeperHh, isHouseholdLead: true },
         });
         // A claimed lead — keeps the keeper household off the unclaimed list.
         await prisma.account.create({
             data: { userId: keeper.id, type: 'oauth', provider: 'google', providerAccountId: `google-${TAG}` },
         });
-        boardId = (await prisma.person.create({
+        boardId = (await fixtureClient.person.create({
             data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, householdId: keeperHh, isBoardMember: true },
         })).id;
 
@@ -64,7 +65,7 @@ describe('household lead surfaces', () => {
 
         // Broken: a member, no lead.
         brokenHh = (await prisma.household.create({ data: { name: `Broken ${TAG}` } })).id;
-        await prisma.person.create({
+        await fixtureClient.person.create({
             data: { name: `Live ${TAG}`, email: `live-${TAG}@example.com`, householdId: brokenHh },
         });
 

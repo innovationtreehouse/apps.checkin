@@ -16,6 +16,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { checkValidFromForYear, type PositionHolderRow } from '@/lib/membership/positionHolders';
 import { liveMembershipYear } from '@/lib/programYear';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -51,7 +52,7 @@ describe('compliance report: positionHolders', () => {
     };
 
     const person = async (slug: string, data: { lastBackgroundCheck?: Date; dateOfBirth?: Date } = {}) => {
-        const p = await prisma.person.create({ data: { email: `${slug}-${TAG}@example.com`, name: `${slug} ${TAG}`, householdId, isDeclaredAdult: !data.dateOfBirth, ...data } });
+        const p = await fixtureClient.person.create({ data: { email: `${slug}-${TAG}@example.com`, name: `${slug} ${TAG}`, householdId, isDeclaredAdult: !data.dateOfBirth, ...data } });
         ids[slug] = p.id;
         return p.id;
     };
@@ -65,7 +66,7 @@ describe('compliance report: positionHolders', () => {
             update: { bgRecheckMonths: RECHECK_MONTHS, orgMembershipYearBoundary: BOUNDARY },
         });
         householdId = (await prisma.household.create({ data: { name: `${TAG} household` } })).id;
-        boardId = (await prisma.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, household: { create: { name: `${TAG} board` } } } })).id;
+        boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, household: { create: { name: `${TAG} board` } } } })).id;
 
         const startAt = new Date(Date.now() - 30 * DAY);
         const endAt = new Date(Date.now() + 365 * DAY);

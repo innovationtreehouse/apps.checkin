@@ -74,21 +74,21 @@ describe('Facility trends API', () => {
         ANCHOR = new Date(Math.max(NOW.getTime(), monthStart(NOW).getTime() + 60 * 60 * 1000));
         BUCKET_START = monthStart(ANCHOR);
 
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: `admin-${TAG}@example.com`, name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
         householdId = admin.householdId;
 
-        const volunteer = await prisma.person.create({
+        const volunteer = await fixtureClient.person.create({
             data: { email: `volunteer-${TAG}@example.com`, name: 'Volunteer', dateOfBirth: new Date('1980-01-01'), householdId },
         });
         volunteerId = volunteer.id;
-        const enrolledAdult = await prisma.person.create({
+        const enrolledAdult = await fixtureClient.person.create({
             data: { email: `enrolled-${TAG}@example.com`, name: 'Enrolled Adult', dateOfBirth: new Date('1985-01-01'), householdId },
         });
         enrolledAdultId = enrolledAdult.id;
-        const youth = await prisma.person.create({
+        const youth = await fixtureClient.person.create({
             data: { email: `youth-${TAG}@example.com`, name: 'Youth', dateOfBirth: new Date('2015-01-01'), householdId },
         });
         youthId = youth.id;

@@ -232,7 +232,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
         beforeAll(async () => {
             const hh = await prisma.household.create({ data: { name: `Dev Mock Program HH ${TAG}` } });
             householdId = hh.id;
-            const person = await prisma.person.create({ data: { name: 'Dev Mock Participant', household: { connect: { id: hh.id } } } });
+            const person = await fixtureClient.person.create({ data: { name: 'Dev Mock Participant', household: { connect: { id: hh.id } } } });
             personId = person.id;
             const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Dev Mock Program ${TAG}` } });
             programId = program.id;
@@ -308,7 +308,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
                 data: { shopifyVariantId: 'dev-mock-variant-route-program-test' },
             });
             const hh2 = await prisma.household.create({ data: { name: `Dev Mock Program HH2 ${TAG}` } });
-            const other = await prisma.person.create({ data: { name: 'Dev Mock Participant 2', household: { connect: { id: hh2.id } } } });
+            const other = await fixtureClient.person.create({ data: { name: 'Dev Mock Participant 2', household: { connect: { id: hh2.id } } } });
             await fixtureClient.programParticipant.createMany({
                 data: [personId, other.id].map((id) => ({ programId, personId: id, status: 'PENDING' as const, pendingSince: new Date() })),
             });

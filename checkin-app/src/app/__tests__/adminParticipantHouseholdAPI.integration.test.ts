@@ -29,13 +29,13 @@ describe('Admin Participant Household API Integration Tests', () => {
             where: { name: { contains: 'Household API Test' } }
         });
 
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-household-api-test@example.com', name: 'Admin Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
         testAdminHouseholdId = admin.householdId;
 
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: { email: 'user-household-api-test@example.com', name: 'User Test', household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
@@ -44,7 +44,7 @@ describe('Admin Participant Household API Integration Tests', () => {
             data: { name: 'Household API Test 1' }
         });
         testHouseholdId = household.id;
-        await prisma.person.create({
+        await fixtureClient.person.create({
             data: { email: 'target-lead-household-api-test@example.com', name: 'Target Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: testHouseholdId }
         });
     });
@@ -62,14 +62,14 @@ describe('Admin Participant Household API Integration Tests', () => {
     /** A second lead in the subject's household, so moving the subject out leaves it a lead. */
     async function addCoLead(): Promise<number> {
         const subject = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId } });
-        const coLead = await prisma.person.create({
+        const coLead = await fixtureClient.person.create({
             data: { email: 'colead-household-api-test@example.com', name: 'Subject Test', isDeclaredAdult: true, isHouseholdLead: true, householdId: subject.householdId }
         });
         return coLead.id;
     }
 
     beforeEach(async () => {
-        const participant = await prisma.person.create({
+        const participant = await fixtureClient.person.create({
             data: { email: 'subject-household-api-test@example.com', name: 'Subject Test', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
         });
         testParticipantId = participant.id;
@@ -101,7 +101,7 @@ describe('Admin Participant Household API Integration Tests', () => {
         });
 
         it("refuses moving a member of the actor's household out -> 403, unchanged", async () => {
-            const spouse = await prisma.person.update({ where: { id: testParticipantId }, data: { householdId: testAdminHouseholdId } });
+            const spouse = await fixtureClient.person.update({ where: { id: testParticipantId }, data: { householdId: testAdminHouseholdId } });
             const res = await POST(moveReq(spouse.id, { createNew: true }), { params: Promise.resolve({ id: String(spouse.id) }) });
             expect(res.status).toBe(403);
             const after = await prisma.person.findUnique({ where: { id: spouse.id }, select: { householdId: true } });
@@ -150,7 +150,7 @@ describe('Admin Participant Household API Integration Tests', () => {
             // Once: the route's own nested calls (the lead demote's savepoint) pass through.
             const spy = jest.spyOn(prisma, '$transaction').mockImplementationOnce((async (fn: unknown) => {
                 // A concurrent move into `denied` commits, then the household is denied.
-                await prisma.person.update({ where: { id: testParticipantId }, data: { householdId: denied.id } });
+                await fixtureClient.person.update({ where: { id: testParticipantId }, data: { householdId: denied.id } });
                 await fixtureClient.orgMembership.upsert({ where: { householdId: denied.id }, create: { householdId: denied.id, status: 'DENIED' }, update: {} });
                 return realTransaction(fn);
             }) as unknown as typeof prisma.$transaction);
@@ -229,7 +229,7 @@ describe('Admin Participant Household API Integration Tests', () => {
             });
             const leaderless = await prisma.household.create({ data: { name: 'Household API Test Leaderless' } });
             if (withMember) {
-                await prisma.person.create({ data: { email: 'member-household-api-test@example.com', name: 'Subject Test', isDeclaredAdult: true, householdId: leaderless.id } });
+                await fixtureClient.person.create({ data: { email: 'member-household-api-test@example.com', name: 'Subject Test', isDeclaredAdult: true, householdId: leaderless.id } });
             }
             const before = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId }, select: { householdId: true } });
 

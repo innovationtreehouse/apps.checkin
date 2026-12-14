@@ -60,7 +60,7 @@ describe('adopting an agreement version', () => {
         restoreBoardSettings = await setMembershipYearBoundary();
         liveYear = liveMembershipYear(new Date('2000-09-01T00:00:00Z'), new Date()) ?? 0;
         kvaVersionBefore = (await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} })).keyVolunteerAgreementVersion;
-        const person = (name: string, data: Record<string, unknown> = {}, roles: PersonRoleKind[] = []) => prisma.person.create({
+        const person = (name: string, data: Record<string, unknown> = {}, roles: PersonRoleKind[] = []) => fixtureClient.person.create({
             data: {
                 email: `${name}-${TAG}@example.com`, name, isBoardMember: roles.includes('BOARD'),
                 household: { create: { name: `${TAG} ${name}` } },
@@ -85,7 +85,7 @@ describe('adopting an agreement version', () => {
         await prisma.orgMembershipProcess.create({
             data: { kind: 'RENEWAL', orgMembershipId: membershipAId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
         });
-        childAId = (await prisma.person.create({
+        childAId = (await fixtureClient.person.create({
             data: { email: `child-a-${TAG}@example.com`, name: 'child-a', householdId: leadA.householdId, isDeclaredAdult: true },
         })).id;
         await prisma.orgMembershipProcess.create({
@@ -264,7 +264,7 @@ describe('adopting an agreement version', () => {
     });
 
     it('a KVA request recording no version counts as version 2: kept by a minimum of 2, cancelled by 3', async () => {
-        const kvaUnstampedId = (await prisma.person.create({
+        const kvaUnstampedId = (await fixtureClient.person.create({
             data: {
                 email: `kva-unstamped-${TAG}@example.com`, name: 'kva-unstamped',
                 household: { create: { name: `${TAG} kva-unstamped` } },
@@ -374,7 +374,7 @@ describe('adopting an agreement version', () => {
 
     it('a raise for the next renewal leaves an adult who signed this year at the re-sign-now floor alone', async () => {
         const lead = await prisma.person.findUniqueOrThrow({ where: { id: leadAId }, select: { householdId: true } });
-        const adultId = (await prisma.person.create({
+        const adultId = (await fixtureClient.person.create({
             data: { email: `adult-d-${TAG}@example.com`, name: 'adult-d', householdId: lead.householdId, isDeclaredAdult: true },
         })).id;
         await prisma.orgMembershipProcess.create({

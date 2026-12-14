@@ -48,7 +48,7 @@ describe('POST /api/scan — real check-in/out logic', () => {
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
 
-        const isKeyholder = await prisma.person.create({
+        const isKeyholder = await fixtureClient.person.create({
             data: {
                 name: 'Keyholder Scan',
                 email: `isKeyholder-${TAG}@example.com`,
@@ -59,7 +59,7 @@ describe('POST /api/scan — real check-in/out logic', () => {
         keyholderId = isKeyholder.id;
         keyholderHouseholdId = isKeyholder.householdId;
 
-        const normal = await prisma.person.create({
+        const normal = await fixtureClient.person.create({
             data: {
                 name: 'Normal Scan',
                 email: `normal-${TAG}@example.com`,
@@ -177,7 +177,7 @@ describe('POST /api/scan — household standing never refuses a badge', () => {
     let householdIds: number[] = [];
 
     async function memberHousehold(name: string, paidYear: number) {
-        const person = await prisma.person.create({
+        const person = await fixtureClient.person.create({
             data: {
                 name,
                 email: `${name.toLowerCase().replace(/\s+/g, '-')}-${TAG}@example.com`,

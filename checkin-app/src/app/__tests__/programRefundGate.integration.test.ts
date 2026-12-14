@@ -41,7 +41,7 @@ describe('a refunded order never activates a program place', () => {
     let nextPerson = 0;
 
     async function pendingChild(): Promise<number> {
-        const p = await prisma.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } });
+        const p = await fixtureClient.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } });
         await fixtureClient.programParticipant.create({ data: { programId, personId: p.id, status: 'PENDING', pendingSince: new Date() } });
         return p.id;
     }
@@ -181,7 +181,7 @@ describe('a refunded order never activates a program place', () => {
 
     it("a restocked refund keeps the paid place and its RSVPs, and takes the seat back off sale", async () => {
         const oid = orderId('H');
-        const child = (await prisma.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } })).id;
+        const child = (await fixtureClient.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } })).id;
         await fixtureClient.programParticipant.create({ data: { programId, personId: child, status: 'ACTIVE', shopifyOrderId: oid } });
         const start = new Date(Date.now() + 24 * 60 * 60 * 1000);
         const event = await prisma.event.create({ data: { name: TAG, programId, startAt: start, endAt: new Date(start.getTime() + 2 * 60 * 60 * 1000) } });

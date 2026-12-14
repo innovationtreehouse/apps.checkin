@@ -40,7 +40,7 @@ describe('a refund recorded during activation', () => {
     let nextPerson = 0;
 
     async function pendingChild(): Promise<number> {
-        const p = await prisma.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } });
+        const p = await fixtureClient.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } });
         await fixtureClient.programParticipant.create({ data: { programId, personId: p.id, status: 'PENDING', pendingSince: new Date() } });
         return p.id;
     }
@@ -49,7 +49,7 @@ describe('a refund recorded during activation', () => {
 
     beforeAll(async () => {
         householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
-        await prisma.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, isBoardMember: true, householdId } });
+        await fixtureClient.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, isBoardMember: true, householdId } });
         programId = (await prisma.program.create({
             data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT, maxParticipants: 2 },
         })).id;

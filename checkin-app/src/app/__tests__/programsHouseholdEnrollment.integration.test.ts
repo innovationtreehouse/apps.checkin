@@ -63,7 +63,7 @@ describe('Multi-select household enrollment (integration)', () => {
 
         // One household: a lead + three adult dependents (no age limits in play).
         const household = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             // Adult DOB: the lead self-enrolls below, and only a known adult may.
             data: {
                 email: `lead-${TAG}@example.com`,
@@ -73,7 +73,7 @@ describe('Multi-select household enrollment (integration)', () => {
             }
         });
         leadId = lead.id;
-        const mkDep = async (label: string) => (await prisma.person.create({
+        const mkDep = async (label: string) => (await fixtureClient.person.create({
             data: {
                 email: `${label}-${TAG}@example.com`,
                 name: `Dep ${label}`,

@@ -121,7 +121,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         });
 
         // A youth in the settled household — not its lead.
-        const youth = await prisma.person.create({
+        const youth = await fixtureClient.person.create({
             data: {
                 email: `youth-${TAG}@example.com`, name: 'Youth Member', householdId: settledHouseholdId,
                 dateOfBirth: new Date(Date.now() - 12 * 365 * DAY_MS),
@@ -130,7 +130,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         });
         youthPersonId = youth.id;
 
-        const nonMember = await prisma.person.create({
+        const nonMember = await fixtureClient.person.create({
             data: { email: `nonmember-${TAG}@example.com`, name: 'Non Member', isHouseholdLead: true, isDeclaredAdult: true, household: { create: { name: `Non Member HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } } },
             select: { id: true },
         });

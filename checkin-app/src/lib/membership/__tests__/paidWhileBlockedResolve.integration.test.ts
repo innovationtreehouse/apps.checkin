@@ -37,8 +37,8 @@ async function paidWhileBlocked(from: OrgMembershipProcessStatus, leadCleared = 
     const now = new Date();
     const shopifyOrderId = `${TAG}-${n}-${Math.random().toString(36).slice(2)}`;
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
-    const lead = await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: leadCleared ? now : null } });
-    const other = await prisma.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
+    const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: leadCleared ? now : null } });
+    const other = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
     const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
         data: { orgMembershipId: membership.id, kind: 'INITIAL', status: from, bgConsentAt: now, contractSignedAt: signed ? now : null },
@@ -66,7 +66,7 @@ type Family = Awaited<ReturnType<typeof paidWhileBlocked>>;
 async function liftBlock(f: Family) {
     const now = new Date();
     await prisma.orgMembershipProcess.update({ where: { id: f.otherReviewId }, data: { status: 'ACTIVE', bgClearedAt: now } });
-    await prisma.person.update({ where: { id: f.otherId }, data: { lastBackgroundCheck: now } });
+    await fixtureClient.person.update({ where: { id: f.otherId }, data: { lastBackgroundCheck: now } });
     return settleHouseholdBg(f.householdId);
 }
 

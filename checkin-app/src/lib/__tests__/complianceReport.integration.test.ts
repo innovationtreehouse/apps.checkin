@@ -29,7 +29,7 @@ async function makeHousehold(slug: string, status?: 'ACTIVE' | 'REVOKED' | 'NONE
 }
 
 async function makePerson(slug: string, householdId: number, data: { lead?: boolean; dateOfBirth?: Date | null; lastBackgroundCheck?: Date | null } = {}) {
-    const person = await prisma.person.create({
+    const person = await fixtureClient.person.create({
         data: {
             email: `${slug}-${TAG}@example.com`,
             name: `${slug} person`,

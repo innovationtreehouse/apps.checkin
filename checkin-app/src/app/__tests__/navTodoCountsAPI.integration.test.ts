@@ -48,14 +48,14 @@ describe('Nav todo-counts API', () => {
     beforeAll(async () => {
         // Household A: a lead with a full slate of *member-actionable* todos, plus
         // one reviewer-owned membership state that must NOT count for the member.
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'Lead A', dateOfBirth: new Date('1985-01-01'), phone: '555-0001', household: { create: { name: "Test HH" } } },
         });
         leadId = lead.id;
         householdAId = lead.householdId;
         await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
 
-        const second = await prisma.person.create({
+        const second = await fixtureClient.person.create({
             data: { email: `member2-${TAG}@example.com`, name: 'Member A2', dateOfBirth: new Date('1987-01-01'), householdId: householdAId },
         });
         secondMemberId = second.id;
@@ -137,7 +137,7 @@ describe('Nav todo-counts API', () => {
         futureEventId = futureEvent.id;
 
         // Household B: a board member with no household todos of their own.
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board B', dateOfBirth: new Date('1980-01-01'), phone: '555-0000', isBoardMember: true, household: { create: { name: "Test HH" } } },
         });
         boardId = board.id;
@@ -198,7 +198,7 @@ describe('Nav todo-counts API', () => {
     });
 
     it('gives a youth household member no payment items', async () => {
-        const youth = await prisma.person.create({
+        const youth = await fixtureClient.person.create({
             data: { email: `youth-${TAG}@example.com`, name: 'Youth A3', dateOfBirth: new Date('2014-01-01'), householdId: householdAId },
         });
         try {
@@ -308,7 +308,7 @@ describe('Nav todo-counts API', () => {
     });
 
     it('surfaces a household todo for a member with no DoB and no 25+ declaration', async () => {
-        const noAge = await prisma.person.create({
+        const noAge = await fixtureClient.person.create({
             data: { name: 'No Age M', householdId: householdAId },
         });
         try {

@@ -48,17 +48,17 @@ describe('My Events API Integration Tests', () => {
         });
 
         // Setup mock database records
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: { email: 'user-mine-events-test@example.com', name: 'User Mine Test', household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
 
-        const volunteer = await prisma.person.create({
+        const volunteer = await fixtureClient.person.create({
             data: { email: 'volunteer-mine-events-test@example.com', name: 'Volunteer Mine Test', household: { create: { name: "Test HH" } } }
         });
         testVolunteerId = volunteer.id;
 
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: 'lead-mine-events-test@example.com', name: 'Lead Mine Test', household: { create: { name: "Test HH" } } }
         });
         testLeadId = lead.id;

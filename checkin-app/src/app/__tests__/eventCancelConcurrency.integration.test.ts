@@ -10,6 +10,7 @@
 import prisma from '@/lib/prisma';
 import { editEventTime, type EventEditContext } from '@/lib/programs/events';
 import { Client } from 'pg';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const TAG = 'event-cancel-concurrency-test';
 const HOUR = 60 * 60 * 1000;
@@ -34,10 +35,10 @@ describe('cancelling a session races a visit write linking to it', () => {
     const householdIds: number[] = [];
 
     beforeAll(async () => {
-        const actor = await prisma.person.create({
+        const actor = await fixtureClient.person.create({
             data: { name: 'Cancel Actor', email: `actor-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
         });
-        const p = await prisma.person.create({
+        const p = await fixtureClient.person.create({
             data: { name: 'Cancel Attendee', email: `attendee-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
         });
         actorId = actor.id;

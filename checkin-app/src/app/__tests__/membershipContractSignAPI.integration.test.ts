@@ -72,8 +72,8 @@ describe('POST /api/membership/contract/sign', () => {
         await wipe();
 
         const hh = await prisma.household.create({ data: { name: `HH ${TAG}` } });
-        const lead = await prisma.person.create({ data: { email: `lead-${TAG}@example.com`, name: 'Lead Parent', householdId: hh.id } });
-        const nonLead = await prisma.person.create({ data: { email: `member-${TAG}@example.com`, name: 'Member', householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { email: `lead-${TAG}@example.com`, name: 'Lead Parent', householdId: hh.id } });
+        const nonLead = await fixtureClient.person.create({ data: { email: `member-${TAG}@example.com`, name: 'Member', householdId: hh.id } });
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
@@ -124,7 +124,7 @@ describe('POST /api/membership/contract/sign', () => {
 
     it('lets a RENEWAL process in the EXTERNAL phase sign (renewals re-sign fresh)', async () => {
         const hh = await prisma.household.create({ data: { name: `HH renewal ${TAG}` } });
-        const rLead = await prisma.person.create({ data: { email: `rlead-${TAG}@example.com`, name: 'Renewing Lead', householdId: hh.id } });
+        const rLead = await fixtureClient.person.create({ data: { email: `rlead-${TAG}@example.com`, name: 'Renewing Lead', householdId: hh.id } });
         await prisma.person.update({ where: { id: rLead.id }, data: { isHouseholdLead: true } });
         const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', status: 'PENDING_EXTERNAL_ACTION' } });
@@ -212,9 +212,9 @@ describe('POST /api/membership/contract/sign', () => {
     it('refuses a sysadmin who is not a lead of their household', async () => {
         // Household whose lead is someone else; the signer is a sysadmin member, not a lead.
         const hh = await prisma.household.create({ data: { name: `HH isSysadmin ${TAG}` } });
-        const otherLead = await prisma.person.create({ data: { email: `otherlead-${TAG}@example.com`, name: 'Other Lead', householdId: hh.id } });
+        const otherLead = await fixtureClient.person.create({ data: { email: `otherlead-${TAG}@example.com`, name: 'Other Lead', householdId: hh.id } });
         await prisma.person.update({ where: { id: otherLead.id }, data: { isHouseholdLead: true } });
-        const isSysadmin = await prisma.person.create({ data: { email: `isSysadmin-${TAG}@example.com`, name: 'Sys Admin', householdId: hh.id, isSysadmin: true } });
+        const isSysadmin = await fixtureClient.person.create({ data: { email: `isSysadmin-${TAG}@example.com`, name: 'Sys Admin', householdId: hh.id, isSysadmin: true } });
         const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
 
@@ -228,7 +228,7 @@ describe('POST /api/membership/contract/sign', () => {
         // Fresh process with no stored Zoho ids → the route takes the create path,
         // which loads the agreement PDF; make that throw AgreementUnavailableError.
         const hh = await prisma.household.create({ data: { name: `HH noagreement ${TAG}` } });
-        const lead = await prisma.person.create({ data: { email: `noagr-lead-${TAG}@example.com`, name: 'NoAgr Lead', householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { email: `noagr-lead-${TAG}@example.com`, name: 'NoAgr Lead', householdId: hh.id } });
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
@@ -268,10 +268,10 @@ describe('POST /api/membership/contract/sign', () => {
     // lead's is open; only a board reset frees it, and the new request is theirs.
     it('a second lead is refused while the first lead\'s request is open, until the board resets signing', async () => {
         const hh = await prisma.household.create({ data: { name: `HH two-lead ${TAG}` } });
-        const leadA = await prisma.person.create({ data: { email: `lead-a-${TAG}@example.com`, name: 'Alex Lead', householdId: hh.id, isHouseholdLead: true } });
-        const leadB = await prisma.person.create({ data: { email: `lead-b-${TAG}@example.com`, name: 'Blair Lead', householdId: hh.id, isHouseholdLead: true } });
+        const leadA = await fixtureClient.person.create({ data: { email: `lead-a-${TAG}@example.com`, name: 'Alex Lead', householdId: hh.id, isHouseholdLead: true } });
+        const leadB = await fixtureClient.person.create({ data: { email: `lead-b-${TAG}@example.com`, name: 'Blair Lead', householdId: hh.id, isHouseholdLead: true } });
         const boardHh = await prisma.household.create({ data: { name: `HH board ${TAG}` } });
-        const board = await prisma.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board Person', isBoardMember: true, householdId: boardHh.id } });
+        const board = await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board Person', isBoardMember: true, householdId: boardHh.id } });
         const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
         (zoho.createRequest as jest.Mock)
@@ -319,8 +319,8 @@ describe('POST /api/membership/contract/sign', () => {
 
         async function claimedProcess(label: string, claimAgeMs: number) {
             const hh = await prisma.household.create({ data: { name: `HH ${label} ${TAG}` } });
-            const holder = await prisma.person.create({ data: { email: `holder-${label}-${TAG}@example.com`, name: 'Hollis Holder', householdId: hh.id, isHouseholdLead: true } });
-            const other = await prisma.person.create({ data: { email: `other-${label}-${TAG}@example.com`, name: 'Olive Other', householdId: hh.id, isHouseholdLead: true } });
+            const holder = await fixtureClient.person.create({ data: { email: `holder-${label}-${TAG}@example.com`, name: 'Hollis Holder', householdId: hh.id, isHouseholdLead: true } });
+            const other = await fixtureClient.person.create({ data: { email: `other-${label}-${TAG}@example.com`, name: 'Olive Other', householdId: hh.id, isHouseholdLead: true } });
             const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
             const proc = await prisma.orgMembershipProcess.create({
                 data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', zohoSignerPersonId: holder.id, zohoClaimedAt: new Date(Date.now() - claimAgeMs) },
@@ -398,9 +398,9 @@ describe('POST /api/membership/contract/sign', () => {
     // record must not say that lead signed.
     it('a board mark-contract clears the signer, so the household shows "Signed" with no name', async () => {
         const hh = await prisma.household.create({ data: { name: `HH board-mark ${TAG}` } });
-        const lead = await prisma.person.create({ data: { email: `lead-mark-${TAG}@example.com`, name: 'Never Signed', householdId: hh.id, isHouseholdLead: true } });
+        const lead = await fixtureClient.person.create({ data: { email: `lead-mark-${TAG}@example.com`, name: 'Never Signed', householdId: hh.id, isHouseholdLead: true } });
         const boardHh = await prisma.household.create({ data: { name: `HH board-mark board ${TAG}` } });
-        const board = await prisma.person.create({ data: { email: `board-mark-${TAG}@example.com`, name: 'Board Marker', isBoardMember: true, householdId: boardHh.id } });
+        const board = await fixtureClient.person.create({ data: { email: `board-mark-${TAG}@example.com`, name: 'Board Marker', isBoardMember: true, householdId: boardHh.id } });
         const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: 'REQ-M', zohoActionId: 'ACT-M', zohoSignerPersonId: lead.id } });
 
@@ -420,7 +420,7 @@ describe('POST /api/membership/contract/sign', () => {
 
     it('the board cannot reset signing on its own household', async () => {
         const hh = await prisma.household.create({ data: { name: `HH own ${TAG}` } });
-        const lead = await prisma.person.create({ data: { email: `lead-own-${TAG}@example.com`, name: 'Own Lead', householdId: hh.id, isHouseholdLead: true, isBoardMember: true } });
+        const lead = await fixtureClient.person.create({ data: { email: `lead-own-${TAG}@example.com`, name: 'Own Lead', householdId: hh.id, isHouseholdLead: true, isBoardMember: true } });
         const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: 'REQ-OWN', zohoActionId: 'ACT-OWN' } });
 

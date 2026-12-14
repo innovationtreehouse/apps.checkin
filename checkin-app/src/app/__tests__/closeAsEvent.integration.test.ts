@@ -13,6 +13,7 @@ import { authenticateRequest } from '@/lib/auth';
 import { correctCloseTime, executePendingCloses } from '@/lib/attendance/close';
 import { getFullAttendance, invalidateAttendanceCache } from '@/lib/getFullAttendance';
 import type { Person, Visit } from '@/generated/prisma/client';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/auth', () => ({ authenticateRequest: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({
@@ -41,7 +42,7 @@ describe('close as one recorded event (real DB)', () => {
     let closeIdFloor: number;
 
     beforeAll(async () => {
-        const mk = (name: string, isKeyholder: boolean) => prisma.person.create({
+        const mk = (name: string, isKeyholder: boolean) => fixtureClient.person.create({
             data: { name, email: `${name.toLowerCase()}-${TAG}@example.com`, isKeyholder, household: { create: { name: 'Test HH' } } },
         });
         k = await mk('Key', true);

@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import { runDevDataCheck, type DataCheckDb, type DevDataReport } from "@/lib/dev/dataCheck";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 /**
  * Runs the dev data check's SQL against a real Postgres. It measures deltas around rows it adds, so
@@ -37,10 +38,10 @@ describe("runDevDataCheck (integration)", () => {
 
         const household = await prisma.household.create({ data: { name: `${TAG} household` } });
         householdId = household.id;
-        const adult = await prisma.person.create({
+        const adult = await fixtureClient.person.create({
             data: { name: `${TAG} adult`, email: `${TAG}@other.invalid`, householdId },
         });
-        const child = await prisma.person.create({ data: { name: `${TAG} child`, householdId } });
+        const child = await fixtureClient.person.create({ data: { name: `${TAG} child`, householdId } });
         personIds = [adult.id, child.id];
         await prisma.emergencyContact.create({ data: { householdId, name: `${TAG} contact`, phone: "555-555-0100", phoneDigits: "5555550100" } });
         const event = await prisma.event.create({

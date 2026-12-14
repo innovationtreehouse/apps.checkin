@@ -44,7 +44,7 @@ describe('renewal opening concurrency', () => {
     beforeAll(async () => {
         await wipe();
         const hh = await prisma.household.create({ data: { name: `Family ${TAG}` } });
-        const lead = await prisma.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         orgMembershipId = (await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } })).id;
     });

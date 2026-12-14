@@ -54,7 +54,7 @@ async function household(status?: 'DENIED') {
 
 const addPerson = (householdId: number, data: { dateOfBirth?: Date; isHouseholdLead?: boolean } = {}) => {
     seq += 1;
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: { email: `p${seq}-${TAG}@example.com`, name: 'Name the household typed', householdId, ...data },
     });
 };

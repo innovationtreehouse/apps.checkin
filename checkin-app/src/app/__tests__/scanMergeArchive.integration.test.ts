@@ -19,6 +19,7 @@
 import { POST } from '@/app/api/scan/route';
 import prisma from '@/lib/prisma';
 import { authenticateRequest } from '@/lib/auth';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/auth', () => ({
     authenticateRequest: jest.fn(),
@@ -51,7 +52,7 @@ describe('POST /api/scan — badge whose Person row was deleted', () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
 
         // A keyholder, so their own scan opens the facility for the rest.
-        const survivor = await prisma.person.create({
+        const survivor = await fixtureClient.person.create({
             data: {
                 name: 'Archive Survivor',
                 email: `survivor-${TAG}@example.com`,
@@ -76,7 +77,7 @@ describe('POST /api/scan — badge whose Person row was deleted', () => {
 
     /** A merged-away person whose Person row is then deleted. */
     async function archivedPerson(name: string, opts: { scanFirst?: boolean } = {}) {
-        const loser = await prisma.person.create({
+        const loser = await fixtureClient.person.create({
             data: { name, email: `${name}-${TAG}@example.com`, householdId },
         });
         if (opts.scanFirst) {

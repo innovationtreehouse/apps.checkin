@@ -9,6 +9,7 @@
 import { GET, PATCH } from '@/app/api/profile/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -46,7 +47,7 @@ describe('Profile API Integration Tests', () => {
         });
 
         // Setup mock database records
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: {
                 email: 'user-profile-api-test@example.com',
                 name: 'Profile Tester',
