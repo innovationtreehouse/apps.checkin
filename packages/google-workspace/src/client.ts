@@ -1,13 +1,15 @@
-// The only file in this package that calls fetch. No database, no checkin-app imports.
+// Google Directory API client for group members: token exchange, list, insert, remove.
+// The only file in this package that calls fetch; retries 429/5xx.
+// No database, no checkin-app imports.
 const TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const DIRECTORY = "https://admin.googleapis.com/admin/directory/v1/groups";
 export const GROUP_MEMBER_SCOPE = "https://www.googleapis.com/auth/admin.directory.group.member";
 
 export interface GoogleMember {
   email: string;
-  role: string;
-  type: string;
-  status: string;
+  role: "OWNER" | "MANAGER" | "MEMBER";
+  type: "USER" | "GROUP" | "CUSTOMER" | "EXTERNAL";
+  status: "ACTIVE" | "SUSPENDED" | "ARCHIVED" | "UNKNOWN";
 }
 
 /** Carries status and Google's error code only; never a token or a response body. */
