@@ -166,6 +166,13 @@ Rollback: point web's `DATABASE_URL` back at the bootstrap user and `up -d web`.
 
 After that, `migrate` runs normally on every deploy. A fresh volume needs none of this.
 
+### 10. A migration that refuses bad rows ships with their fix
+A migration that counts rows in a bad state and aborts if it finds any (a `DO $$ ... RAISE EXCEPTION` check) ships with one of these:
+- **A backfill that runs before the check** and puts every such row in a good state: earlier in the same migration, or in an earlier migration of the same release.
+- **A page that lists those rows** and lets the owner fix each one, already in prod before the release that brings the check.
+
+"Run this SQL before the deploy" in the release notes is not a gate on its own. Agents cannot query prod, and nothing stops the deploy when nobody runs it. If the check fires, rule 6 applies: prod refuses every later deploy until the migration is marked rolled back, and only dev and staging have a workflow for that.
+
 ## How to verify
 
 - **`migration-safety.yml`** (added in #794, after the 2026-07-02 incident) applies the PR's new migrations on top of a **seeded, populated** database — not the always-empty DB that local dev and CI's own drift check use. It catches "this migration fails/loses data on a populated table" (the class of bug rules 4–5 exist for). It does **not** and cannot catch deploy-*sequencing* hazards — whether the migration is compatible with the code currently running in prod during the drain window (rules 1–3). A green check here is necessary, not sufficient; the #917 critical finding shipped with this check fully green.
