@@ -188,11 +188,12 @@ Today the engine is bound to the app in four places, and each needs a parameter:
 2. **The row key.** `apply` takes `id: number`. Receipt and expense key on string
    ids, the catalog and workflow-mapping on integers, disbursement on a compound
    key. The step-machine engine already takes a `key` column list and a `KeyOf`
-   value; `apply` adopts the same.
+   value; `apply` adopts the same in step 1, not step 0, because changing its
+   `id` argument changes every app caller of `apply`. [Decision — owner]
 3. **Tenant scope.** Package tables carry `orgId`, and every read and write
    filters on it. A machine declares a `scope` column, and the engine adds it to
    each read and compare-and-set so a move cannot reach another organisation's
-   row.
+   row. It is added in step 1, with receipt as its first user. [Decision — owner]
 4. **The audit row.** The engine calls the app's `recordAudit`. Each package has
    its own audit table and shape (`receipt_audit_log`, `expense_audit_log`,
    workflow-mapping's audit events, catalog's `recordTransition`, disbursement's
@@ -384,8 +385,8 @@ recorded zero divergence for the step it builds on.
 
 | Step | Machine(s) | Why here | Safety check beyond the replays |
 |---|---|---|---|
-| 0 | Engine extraction | Everything else depends on it. | The app's whole lifecycle suite passes unchanged against the moved engine, `sealed.test.ts` and its compile-error cases included; no app caller changes. The same compile-error cases run against one package's client, to show the seal holds over a second `TypeMap`. |
-| 1 | Receipt | The hardest case (routing, sweeps, the `flow_error` writes) and the strongest regression net: its services were replayed against Postgres, not only the machine. Doing it first proves the routing design where it is hardest. | An exhaustive equivalence test: for every source state and every combination of the nine context flags (512 per state), `route` + the event's destination equals the old machine's `resolveNextState`. Committed, run once against both, then the old machine is deleted. |
+| 0 | Engine extraction: the client's types and the audit writer (section 1, items 1 and 4) | Everything else depends on it. | The app's whole lifecycle suite passes unchanged against the moved engine, `sealed.test.ts` and its compile-error cases included; no app caller changes. The same compile-error cases run against one package's client, to show the seal holds over a second `TypeMap`. |
+| 1 | Receipt, with the engine's row key and tenant scope (section 1, items 2 and 3) | The hardest case (routing, sweeps, the `flow_error` writes) and the strongest regression net: its services were replayed against Postgres, not only the machine. Doing it first proves the routing design where it is hardest. Its string key and `orgId` scope are the first users of the row key and the scope. | An exhaustive equivalence test: for every source state and every combination of the nine context flags (512 per state), `route` + the event's destination equals the old machine's `resolveNextState`. Committed, run once against both, then the old machine is deleted. |
 | 2 | Expense | Three routed choices, and the illegal-move gap (#4236) is the case `apply` refuses by construction. | The same exhaustive equivalence test over its context flags. |
 | 3 | Workflow-mapping | Small; the `settleIfApplying` writer becomes `apply` with `where: { applyClaimedAt }`, which is the same compare-and-set. | Claim-race tests already in the package pass unchanged. |
 | 4 | Global catalog (4) and local inventory (2) | Single-destination events, apart from two one-guard choices; mostly mechanical. The two uncalled repository writers are deleted, and the sealed client keeps them deleted. | Per-machine transition tests, rewritten against the transition table. |
