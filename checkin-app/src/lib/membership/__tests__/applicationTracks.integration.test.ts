@@ -223,17 +223,13 @@ describe('the migration backfill', () => {
         expect(await tracks(blocked.id)).toMatchObject({ derivedStatus: 'BLOCKED', blockedAt: at('04-01T00:00:00') });
     });
 
-    it('dates a signed agreement from its audit row, and leaves one with none to the drift report', async () => {
+    it('leaves a signed agreement with no signing time as it is, for the drift report to list', async () => {
         const h = await household();
-        const dated = await prisma.orgMembershipProcess.create({ data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: h.personId, status: 'ACTIVE' } });
-        await audit(dated.id, h.personId, at('03-01T00:00:00'), { status: 'PENDING_EXTERNAL_ACTION' }, { status: 'ACTIVE' });
         const undated = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: h.personId, status: 'ACTIVE', membershipYear: 2026 } });
+        await audit(undated.id, h.personId, at('03-01T00:00:00'), { status: 'PENDING_EXTERNAL_ACTION' }, { status: 'ACTIVE' });
 
         await runBackfill();
 
-        expect(await tracks(dated.id)).toMatchObject({ derivedStatus: 'ACTIVE', contractSignedAt: at('03-01T00:00:00') });
-        const stamps = await prisma.auditLog.findMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: [dated.id, undated.id] }, actorSystem: 'migration:application-tracks' } });
-        expect(stamps.map((a) => a.affectedEntityId)).toEqual([dated.id]);
         expect(await tracks(undated.id)).toMatchObject({ status: 'ACTIVE', derivedStatus: 'PENDING_EXTERNAL_ACTION', contractSignedAt: null });
     });
 });

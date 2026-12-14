@@ -49,7 +49,6 @@ export const SYSTEM_ACTORS = [
     "kiosk:two-deep",
     "migration:key-volunteer-grandfather",
     "migration:agreement-document-versions",
-    "migration:application-tracks",
 ] as const;
 
 export type SystemActorName = (typeof SYSTEM_ACTORS)[number];

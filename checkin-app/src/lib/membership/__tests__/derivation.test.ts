@@ -1,8 +1,42 @@
 import fs from 'fs';
 import path from 'path';
-import { DERIVATION, deriveStatus, derivedStatusSql, type TrackRow } from '@/lib/membership/derivation';
+import { DERIVATION, deriveStatus, derivedStatusSql, type Condition, type TrackRow } from '@/lib/membership/derivation';
 
 const MIGRATION_SQL = path.join(__dirname, '../../../../prisma/migrations/20261215100100_application_tracks/migration.sql');
+const SCHEMA = path.join(__dirname, '../../../../prisma/schema.prisma');
+
+/** A column name as Postgres prints it: quoted only when it has a capital letter. */
+const column = (name: string) => (name === name.toLowerCase() ? name : `"${name}"`);
+const lit = (value: string, type: string) => `'${value}'::"${type}"`;
+
+/** A condition as Postgres prints a stored expression: every comparison in parentheses. */
+function printed(c: Condition): string {
+    if ('set' in c) return `(${column(c.set)} IS NOT NULL)`;
+    if ('unset' in c) return `(${column(c.unset)} IS NULL)`;
+    if ('gate' in c) return `(${column('checkGate')} = ${lit(c.gate, 'CheckGate')})`;
+    if ('kind' in c) {
+        const kinds = c.kind.map((k) => lit(k, 'OrgMembershipProcessKind'));
+        return kinds.length === 1 ? `(kind = ${kinds[0]})` : `(kind = ANY (ARRAY[${kinds.join(', ')}]))`;
+    }
+    if ('all' in c) return `(${c.all.map(printed).join(' AND ')})`;
+    return `(${c.any.map(printed).join(' OR ')})`;
+}
+
+/** The rule table's expression as Postgres reports the generated column's definition. */
+function asPostgresReportsIt(): string {
+    const lines = DERIVATION.map((arm) => {
+        const status = lit(arm.status, 'OrgMembershipProcessStatus');
+        return arm.when === null ? `    ELSE ${status}` : `    WHEN ${printed(arm.when)} THEN ${status}`;
+    });
+    return ['', 'CASE', ...lines, 'END'].join('\n');
+}
+
+/** The string inside the schema's `dbgenerated("…")` for derivedStatus, unescaped. */
+function schemaExpression(): string {
+    const match = fs.readFileSync(SCHEMA, 'utf8').match(/derivedStatus\s+OrgMembershipProcessStatus\s+@default\(dbgenerated\("((?:[^"\\]|\\.)*)"\)\)/);
+    if (!match) throw new Error('schema.prisma declares no dbgenerated default on derivedStatus');
+    return match[1].replace(/\\(.)/g, (_all, ch: string) => (ch === 'n' ? '\n' : ch));
+}
 
 const unset: TrackRow = {
     kind: 'INITIAL',
@@ -21,6 +55,10 @@ const submitted = { submittedAt: true };
 describe('the generated column', () => {
     it('is the expression the rule table emits', () => {
         expect(fs.readFileSync(MIGRATION_SQL, 'utf8')).toContain(`GENERATED ALWAYS AS (\n${derivedStatusSql()}\n) STORED NOT NULL;`);
+    });
+
+    it('is declared in the schema as Postgres reports it, so migrate diff finds no change', () => {
+        expect(schemaExpression()).toBe(asPostgresReportsIt());
     });
 
     it('ends in one unconditional arm', () => {
