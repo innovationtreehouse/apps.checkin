@@ -168,7 +168,7 @@ describe('Program payment-plan routes', () => {
             where: { programId_personId: { programId, personId: participantId } },
             // scholarshipRequestKind resets too: the row is reused across cases, and a
             // kind left over from a previous one would read as this request's own.
-            update: { status: 'PENDING', isPaymentPlanRequested: opts.requested, pendingSince: new Date(), inventoryHeldAt: held, paymentPlanDeniedAt: null, scholarshipRequestKind: null },
+            update: { status: 'PENDING', isPaymentPlanRequested: opts.requested, pendingSince: new Date(), inventoryHeldAt: held, paymentPlanDeniedAt: null, feeHelpRequest: opts.requested ? 'OPEN' : 'NONE', scholarshipRequestKind: null },
             create: { programId, personId: participantId, status: 'PENDING', isPaymentPlanRequested: opts.requested, pendingSince: new Date(), inventoryHeldAt: held },
         });
     }
