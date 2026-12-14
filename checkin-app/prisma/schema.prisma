@@ -322,6 +322,9 @@ model Tool {
   id           Int          @id @default(autoincrement())
   /// @sensitivity:public
   name         String
+  /// Trimmed, lower-cased name; unique. Written by lib/shop/toolName.ts.
+  /// @sensitivity:internal
+  nameKey      String?      @unique
   /// @sensitivity:public
   safetyGuide  String?
   toolStatuses ToolStatus[]

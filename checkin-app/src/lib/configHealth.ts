@@ -33,25 +33,15 @@ export function getConfigHealth(): ConfigCheck[] {
         },
         {
             id: "agreement-pdf-s3",
-            label: "Agreement PDF (S3)",
+            label: "Agreement PDFs (S3)",
             // The Zoho mock skips the S3 PDF load, so the bucket isn't required when it's active.
+            // Presence only: each adopted version's file is checked by its agreement's versions row.
             ok: !!config.agreementPdfBucket() || mock,
             detail: config.agreementPdfBucket()
-                ? "Bucket configured."
+                ? "Bucket configured. Each agreement is read from its adopted version's key (agreements/<agreement>/<n>.pdf)."
                 : mock
                   ? "Not required — Zoho mock skips the S3 PDF load."
-                  : "NOT configured — set AGREEMENT_PDF_S3_BUCKET (sign endpoint 503s without it).",
-        },
-        {
-            id: "kva-pdf-s3",
-            label: "Key Volunteer Agreement PDF (S3)",
-            // Presence only: whether the object itself is uploaded shows on the membership settings page.
-            ok: !!config.agreementPdfBucket() || mock,
-            detail: config.agreementPdfBucket()
-                ? "Read from the current adopted version's key (agreements/key-volunteer/<n>.pdf) in the agreement bucket."
-                : mock
-                  ? "Not required — Zoho mock skips the S3 PDF load."
-                  : "NOT configured — set AGREEMENT_PDF_S3_BUCKET; the Key Volunteer Agreement's adopted versions are read from it.",
+                  : "NOT configured — set AGREEMENT_PDF_S3_BUCKET (signing either agreement 503s without it).",
         },
         {
             id: "receipt-files-s3",

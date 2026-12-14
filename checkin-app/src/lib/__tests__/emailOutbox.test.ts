@@ -652,6 +652,51 @@ describe("the automatic retry", () => {
         expect(row(id).status).toBe("FAILED");
     });
 
+    describe("when the process stalls between the claim and the request", () => {
+        const allButDate = ["hrtime", "nextTick", "performance", "queueMicrotask", "setImmediate", "clearImmediate", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] as const;
+        afterEach(() => jest.useRealTimers());
+
+        /** A first send at `start` that failed for a network reason, retried at `claimAt` with the request going at `requestAt`. */
+        const stalledRetry = async (start: Date, claimAt: Date, requestAt: Date) => {
+            jest.useFakeTimers({ now: start, doNotFake: [...allButDate] });
+            const id = await enqueue();
+            mockDeliver.mockResolvedValueOnce(networkDown);
+            await deliverOutbox([id]);
+            jest.setSystemTime(claimAt);
+            const read = outbox.findUniqueOrThrow.getMockImplementation()!;
+            outbox.findUniqueOrThrow.mockImplementationOnce(async (args) => {
+                jest.setSystemTime(requestAt);
+                return read(args);
+            });
+            mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_14" });
+            return { id, result: await sweepEmailOutbox(claimAt) };
+        };
+
+        it("does not send a retry whose request would go past the key window: it stays stuck to decide, with no retry armed", async () => {
+            const start = new Date("2026-12-01T00:00:00Z");
+            const { id, result } = await stalledRetry(start, new Date(start.getTime() + 23 * HOUR + 40 * MIN), new Date(start.getTime() + 24 * HOUR + MIN));
+
+            expect(result.retried).toBe(0);
+            expect(mockDeliver).toHaveBeenCalledTimes(1);
+            expect(row(id)).toMatchObject({ status: "FAILED", attempts: 1, claimedAt: null, autoRetryBy: null });
+            const [item] = await outboxStuckItems(new Date());
+            expect(item).toMatchObject({ id: String(id), step: FAILED_STEP });
+            expect(item.detail).toContain("Over a day old: Retry may deliver a second copy, so decide whether it should still go");
+
+            await sweepEmailOutbox(new Date(start.getTime() + 25 * HOUR));
+            expect(mockDeliver).toHaveBeenCalledTimes(1);
+        });
+
+        it("still sends a retry whose request goes inside the key window", async () => {
+            const start = new Date("2026-12-01T00:00:00Z");
+            const { id, result } = await stalledRetry(start, new Date(start.getTime() + 23 * HOUR + 40 * MIN), new Date(start.getTime() + 23 * HOUR + 59 * MIN));
+
+            expect(result.retried).toBe(1);
+            expect(mockDeliver).toHaveBeenCalledTimes(2);
+            expect(row(id)).toMatchObject({ status: "SENT", attempts: 2 });
+        });
+    });
+
     it("at the end of a cron run, waits out the pause of a failure from that run, then retries it once", async () => {
         const earlier = await enqueue();
         mockDeliver.mockResolvedValueOnce(networkDown);

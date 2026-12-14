@@ -2158,21 +2158,26 @@ describe("Merge Participants API", () => {
 
         describe("beside an agreement already signed", () => {
             const CURRENT = 3;
-            let savedVersion: number | null = null;
+            let adopterId: number;
+            let adopterHouseholdId: number;
 
             beforeAll(async () => {
-                const prev = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { keyVolunteerAgreementVersion: true } });
-                savedVersion = prev ? prev.keyVolunteerAgreementVersion : null;
-                await prisma.boardSettings.upsert({
-                    where: { id: 1 },
-                    create: { id: 1, keyVolunteerAgreementVersion: CURRENT },
-                    update: { keyVolunteerAgreementVersion: CURRENT },
+                adopterHouseholdId = (await prisma.household.create({ data: { name: "Merge Test KVA Adopter Household" } })).id;
+                adopterId = (await fixtureClient.person.create({
+                    data: { name: "KVA Adopter", email: "kva-adopter@example.com", isBoardMember: true, householdId: adopterHouseholdId },
+                })).id;
+                await prisma.agreementDocumentVersion.create({
+                    data: {
+                        document: "KEY_VOLUNTEER", version: CURRENT, minimumVersion: CURRENT, adoptedById: adopterId,
+                        s3Key: `agreements/key-volunteer/${CURRENT}.pdf`, sha256: "0".repeat(64), byteSize: 1, pageCount: 1,
+                    },
                 });
             });
 
             afterAll(async () => {
-                if (savedVersion !== null) await prisma.boardSettings.update({ where: { id: 1 }, data: { keyVolunteerAgreementVersion: savedVersion } });
-                else await prisma.boardSettings.delete({ where: { id: 1 } }).catch(() => {});
+                await prisma.agreementDocumentVersion.deleteMany({ where: { adoptedById: adopterId } });
+                await prisma.person.deleteMany({ where: { id: adopterId } });
+                await prisma.household.deleteMany({ where: { id: adopterHouseholdId } });
             });
 
             const signedKva = (personId: number, agreementVersion: number) =>

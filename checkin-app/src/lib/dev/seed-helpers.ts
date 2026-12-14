@@ -11,6 +11,7 @@ import { APP_TIMEZONE, calendarDayIn } from "@/lib/time";
 import { normalizePhone } from "@/lib/phone";
 import { DEV_SEED_PROGRAMS, DEV_SEED_YEAR_BOUNDARY } from "@/lib/dev/linkNames";
 import { householdHasValidContact } from "@/lib/emergencyContacts/valid";
+import { toolNameFields } from "@/lib/shop/toolName";
 
 /**
  * Dev seed + macro helpers (docs/ops/dev-instance.md, "Macros") — the ONE source of truth for creating
@@ -368,7 +369,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
 
     // 4. Tools & certifications
     const tool = async (name: string, safetyGuide: string) =>
-        (await prisma.tool.findFirst({ where: { name } })) ?? prisma.tool.create({ data: { name, safetyGuide } });
+        (await prisma.tool.findFirst({ where: { name } })) ?? prisma.tool.create({ data: { ...toolNameFields(name), safetyGuide } });
     const tableSaw = await tool("Table Saw", "https://example.com/table-saw-safety");
     const drillPress = await tool("Drill Press", "https://example.com/drill-press-safety");
     await prisma.toolStatus.upsert({

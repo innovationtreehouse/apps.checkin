@@ -33,6 +33,7 @@ const RACING_SUITES = [
     'lib/__tests__/postEventEmailClaim',
     'onceOnlyFacts',
     'programs/__tests__/saleSweep',
+    'shopToolNameUnique',
 ]
 
 const RACING_SUITE = new RegExp(`(Concurrency|${RACING_SUITES.join('|')})\\.integration\\.test\\.[jt]sx?$`)

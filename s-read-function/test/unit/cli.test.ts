@@ -29,6 +29,7 @@ vi.mock("@checkin/s-ingest-core", () => ({
   injectFile: m.injectFile,
   withSyncRun: m.withSyncRun,
   SyncKind: { ADMIN: "ADMIN" },
+  HISTORIC_LOAD_SCOPE: "historic-load",
   logger: m.logger,
 }));
 vi.mock("@aws-sdk/client-s3", () => ({
@@ -298,7 +299,7 @@ describe("cli — inject & guard rails", () => {
       // The load writes the fetched object to a temp file, which takes more than one tick.
       await vi.waitFor(() => expect(m.disconnect).toHaveBeenCalled());
 
-      expect(m.withSyncRun).toHaveBeenCalledWith(expect.anything(), "s1", "ADMIN", "inject", expect.any(Function), {
+      expect(m.withSyncRun).toHaveBeenCalledWith(expect.anything(), "s1", "ADMIN", "historic-load", expect.any(Function), {
         actor: "owner",
         reason: "historic CSV load",
       });

@@ -22,6 +22,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { ROLE_FLAGS } from '@/lib/roles';
 import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
 import { markContractSigned } from '@/lib/membership/external';
+import { currentKvaVersion } from '@/lib/membership/keyVolunteerProcess';
 import { getServerSession } from 'next-auth/next';
 
 /** Does this person hold OPERATIONS in the table? isOperations has no Person column. */
@@ -507,9 +508,8 @@ describe('Admin Roles API Integration Tests', () => {
             const res = await PATCH(patchReq({ targetUserId: kvTargetId, isKeyVolunteer: true }));
             expect(res.status).toBe(200);
             expect((await res.json()).user.isKeyVolunteer).toBe(true);
-            const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
             const open = await openKva();
-            expect(open).toMatchObject({ agreementVersion: settings?.keyVolunteerAgreementVersion ?? 1, zohoEnvelopeId: null, orgMembershipId: null });
+            expect(open).toMatchObject({ agreementVersion: await currentKvaVersion(prisma), zohoEnvelopeId: null, orgMembershipId: null });
 
             const list = await (await GET(getReq())).json();
             const row = list.people.find((p: { id: number }) => p.id === kvTargetId);
