@@ -63,13 +63,11 @@ enum VisitSource {
   AUTO_CLOSE
 }
 
+/// A list's medium. The role a person is on it for goes in ListSyncState.reasons, so one
+/// address used for two roles is one list with one choice per person.
 enum ListTargetKind {
-  MEMBERS
+  GOOGLE_GROUP
   NEWSLETTER
-  PROGRAM_PARTICIPANTS
-  PROGRAM_PARENTS
-  PROGRAM_MENTORS
-  PROGRAM_EXTERNAL
 }
 
 enum ListIntent {

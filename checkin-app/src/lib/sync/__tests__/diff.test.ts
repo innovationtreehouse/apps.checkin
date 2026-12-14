@@ -6,7 +6,7 @@ const m = (personId: number | null, email: string): DesiredMember => ({ personId
 const row = (personId: number | null, appliedEmail: string | null, lastIntent: LedgerRow["lastIntent"] = null): LedgerRow => ({
     personId, appliedEmail, appliedAt: appliedEmail ? new Date(0) : null, lastIntent,
 });
-const plan = (members: DesiredMember[], observed: string[], ledger: LedgerRow[], targetKind: ListTargetKind = "MEMBERS") =>
+const plan = (members: DesiredMember[], observed: string[], ledger: LedgerRow[], targetKind: ListTargetKind = "GOOGLE_GROUP") =>
     planTarget({ targetKind, members }, observed, ledger);
 
 describe("planTarget", () => {
@@ -60,8 +60,8 @@ describe("planTarget", () => {
 
     it("an external contact's OUT suppresses the add, and a removed contact comes off", () => {
         const ext = (email: string, intent: LedgerRow["lastIntent"] = null) => row(null, email, intent);
-        expect(plan([m(null, "x@out.org")], [], [ext("x@out.org", "OUT")], "PROGRAM_EXTERNAL").adds).toEqual([]);
-        expect(plan([], ["gone@out.org"], [ext("gone@out.org")], "PROGRAM_EXTERNAL").removes).toEqual([{ email: "gone@out.org" }]);
-        expect(plan([m(null, "new@out.org")], ["new@out.org"], [], "PROGRAM_EXTERNAL").adopts).toEqual([{ personId: null, email: "new@out.org" }]);
+        expect(plan([m(null, "x@out.org")], [], [ext("x@out.org", "OUT")]).adds).toEqual([]);
+        expect(plan([], ["gone@out.org"], [ext("gone@out.org")]).removes).toEqual([{ email: "gone@out.org" }]);
+        expect(plan([m(null, "new@out.org")], ["new@out.org"], []).adopts).toEqual([{ personId: null, email: "new@out.org" }]);
     });
 });

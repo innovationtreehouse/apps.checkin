@@ -38,7 +38,7 @@ describe("computeDesiredState", () => {
         id[key] = p.id;
     }
     const find = (all: DesiredTarget[], kind: string, ref: string) => all.find((t) => t.targetKind === kind && t.targetRef === ref);
-    const group = async (kind: string, ref: string) => find(await computeDesiredState(prisma, NOW), kind, ref);
+    const group = async (ref: string) => find(await computeDesiredState(prisma, NOW), "GOOGLE_GROUP", ref);
     const has = (t: DesiredTarget | undefined, key: string) => !!t?.members.some((m) => m.personId === id[key]);
 
     beforeAll(async () => {
@@ -138,7 +138,7 @@ describe("computeDesiredState", () => {
     });
 
     it("MEMBERS: current households only, 13+, with an email", async () => {
-        const t = find(await computeDesiredState(prisma, NOW), "MEMBERS", addr("members"));
+        const t = find(await computeDesiredState(prisma, NOW), "GOOGLE_GROUP", addr("members"));
         expect(["curLead", "curTeen"].map((k) => has(t, k))).toEqual([true, true]);
         for (const k of ["curKid", "curNoEmail", "lapsedLead", "formerLead", "archLead", "youngLead"]) expect(has(t, k)).toBe(false);
     });
@@ -151,22 +151,22 @@ describe("computeDesiredState", () => {
 
     it("program lists: participants 13+, leads of an 8-year-old, leader, core and administrators, external contacts", async () => {
         const all = await computeDesiredState(prisma, NOW);
-        const part = find(all, "PROGRAM_PARTICIPANTS", addr("part"));
+        const part = find(all, "GOOGLE_GROUP", addr("part"));
         expect(has(part, "curTeen")).toBe(true);
         for (const k of ["youngKid", "curKid", "formerLead"]) expect(has(part, k)).toBe(false);
-        const parents = find(all, "PROGRAM_PARENTS", addr("par"));
+        const parents = find(all, "GOOGLE_GROUP", addr("par"));
         expect(has(parents, "youngLead")).toBe(true);
         expect(has(parents, "curLead")).toBe(true);
         expect(has(parents, "formerLead")).toBe(false);
-        const mentors = find(all, "PROGRAM_MENTORS", addr("men"));
+        const mentors = find(all, "GOOGLE_GROUP", addr("men"));
         expect(["leader", "core", "admin"].map((k) => has(mentors, k))).toEqual([true, true, true]);
         expect(has(mentors, "staff")).toBe(false);
-        expect(find(all, "PROGRAM_EXTERNAL", addr("ext"))?.members.map((m) => [m.personId, m.email])).toEqual([[null, `outside-${TAG}@elsewhere.example.org`]]);
+        expect(find(all, "GOOGLE_GROUP", addr("ext"))?.members.map((m) => [m.personId, m.email])).toEqual([[null, `outside-${TAG}@elsewhere.example.org`]]);
     });
 
     it("MEMBERS with no year boundary set: ACTIVE alone, so the list is not emptied", async () => {
         await prisma.boardSettings.update({ where: { id: 1 }, data: { orgMembershipYearBoundary: null } });
-        const t = find(await computeDesiredState(prisma, NOW), "MEMBERS", addr("members"));
+        const t = find(await computeDesiredState(prisma, NOW), "GOOGLE_GROUP", addr("members"));
         await prisma.boardSettings.update({ where: { id: 1 }, data: { orgMembershipYearBoundary: new Date(Date.UTC(2026, 7, 1)) } });
         expect(["curLead", "lapsedLead"].map((k) => has(t, k))).toEqual([true, true]);
         expect(has(t, "formerLead")).toBe(false);
@@ -174,34 +174,40 @@ describe("computeDesiredState", () => {
 
     it("a list with no address is no target", async () => {
         const all = await computeDesiredState(prisma, NOW);
-        expect(all.filter((t) => t.targetRef.includes(TAG)).map((t) => `${t.targetKind} ${t.targetRef}`).sort()).toEqual([
-            "MEMBERS members", "NEWSLETTER news", "PROGRAM_EXTERNAL ext", "PROGRAM_MENTORS men", "PROGRAM_MENTORS summerMen",
-            "PROGRAM_PARENTS par", "PROGRAM_PARENTS shared", "PROGRAM_PARTICIPANTS done", "PROGRAM_PARTICIPANTS part",
-            "PROGRAM_PARTICIPANTS shared", "PROGRAM_PARTICIPANTS summer",
-        ].map((x) => x.replace(/ (\S+)$/, (_, n: string) => ` ${addr(n)}`)).sort());
+        expect(all.filter((t) => t.targetRef.includes(TAG)).map((t) => t.targetRef).sort()).toEqual(
+            ["done", "ext", "members", "men", "news", "par", "part", "shared", "summer", "summerMen"].map(addr).sort(),
+        );
         await prisma.boardSettings.update({ where: { id: 1 }, data: { newsletterGoogleGroupEmail: null } });
         expect(find(await computeDesiredState(prisma, NOW), "NEWSLETTER", addr("news"))).toBeUndefined();
     });
 
     it("RESERVED or PENDING counts only when carried over from the previous run, and keeps the lead on the parents list", async () => {
         const all = await computeDesiredState(prisma, NOW);
-        const part = find(all, "PROGRAM_PARTICIPANTS", addr("part"));
-        const parents = find(all, "PROGRAM_PARENTS", addr("par"));
+        const part = find(all, "GOOGLE_GROUP", addr("part"));
+        const parents = find(all, "GOOGLE_GROUP", addr("par"));
         expect(["carriedTeen", "pendTeen", "newTeen"].map((k) => has(part, k))).toEqual([true, true, false]);
         expect(["carryLead", "freshLead"].map((k) => has(parents, k))).toEqual([true, false]);
     });
 
     it("an ended ongoing run keeps its people and staff until its next run starts with carry-over done", async () => {
-        expect(has(await group("PROGRAM_PARTICIPANTS", addr("summer")), "sumTeen")).toBe(true);
-        expect(has(await group("PROGRAM_MENTORS", addr("summerMen")), "leader")).toBe(true);
+        expect(has(await group(addr("summer")), "sumTeen")).toBe(true);
+        expect(has(await group(addr("summerMen")), "leader")).toBe(true);
         await prisma.program.update({ where: { id: fallId }, data: { startAt: ENDED } });
-        expect(has(await group("PROGRAM_PARTICIPANTS", addr("summer")), "sumTeen")).toBe(false);
-        expect(has(await group("PROGRAM_MENTORS", addr("summerMen")), "leader")).toBe(false);
+        expect(has(await group(addr("summer")), "sumTeen")).toBe(false);
+        expect(has(await group(addr("summerMen")), "leader")).toBe(false);
         await fixtureClient.programParticipant.deleteMany({ where: { programId: fallId } });
-        expect(has(await group("PROGRAM_PARTICIPANTS", addr("summer")), "sumTeen")).toBe(true);
+        expect(has(await group(addr("summer")), "sumTeen")).toBe(true);
     });
 
     it("an ended run not marked ongoing contributes no one", async () => {
-        expect((await group("PROGRAM_PARTICIPANTS", addr("done")))?.members).toEqual([]);
+        expect((await group(addr("done")))?.members).toEqual([]);
+    });
+
+    it("one address used as a participants list and a parents list is one list with one row per person", async () => {
+        const t = await group(addr("shared"));
+        expect(t?.members.filter((m) => m.personId === id.shLead).map((m) => m.reasons.map((r) => r.split(":")[2]).sort())).toEqual([["parent", "participant"]]);
+        const row = { personId: id.shLead, targetKind: "GOOGLE_GROUP" as const, targetRef: addr("shared"), lastIntent: "OUT" as const };
+        await prisma.listSyncState.create({ data: row });
+        await expect(prisma.listSyncState.create({ data: row })).rejects.toMatchObject({ code: "P2002" });
     });
 });

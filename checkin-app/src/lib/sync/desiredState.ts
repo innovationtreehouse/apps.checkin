@@ -78,8 +78,8 @@ export async function computeDesiredState(db: DbClient, now: Date): Promise<Desi
         for (const h of active) {
             if (!cycle || day(coveredThrough(cycle, (h.orgMembership?.processes.length ?? 0) > 0)) >= today) current.add(h.id);
         }
-        put("MEMBERS", settings?.membersGoogleGroupEmail, null, null, "members");
-        for (const p of people) if (current.has(p.householdId)) putPerson("MEMBERS", settings?.membersGoogleGroupEmail, p.id, "members");
+        put("GOOGLE_GROUP", settings?.membersGoogleGroupEmail, null, null, "members");
+        for (const p of people) if (current.has(p.householdId)) putPerson("GOOGLE_GROUP", settings?.membersGoogleGroupEmail, p.id, "members");
     }
     if (listRef(settings?.newsletterGoogleGroupEmail)) {
         put("NEWSLETTER", settings?.newsletterGoogleGroupEmail, null, null, "newsletter");
@@ -116,21 +116,21 @@ export async function computeDesiredState(db: DbClient, now: Date): Promise<Desi
         // §2.3: ACTIVE counts; RESERVED or PENDING counts only when carried over from the previous run.
         const carried = new Set(g.previousRun?.participants.map((x) => x.personId));
         const enrolled = live ? g.participants.filter((x) => x.status === "ACTIVE" || carried.has(x.personId)).map((x) => x.personId) : [];
-        put("PROGRAM_PARTICIPANTS", g.participantsGoogleGroupEmail, null, null, "");
-        put("PROGRAM_PARENTS", g.parentsGoogleGroupEmail, null, null, "");
-        put("PROGRAM_MENTORS", g.mentorsGoogleGroupEmail, null, null, "");
+        put("GOOGLE_GROUP", g.participantsGoogleGroupEmail, null, null, "");
+        put("GOOGLE_GROUP", g.parentsGoogleGroupEmail, null, null, "");
+        put("GOOGLE_GROUP", g.mentorsGoogleGroupEmail, null, null, "");
         for (const id of enrolled) {
-            putPerson("PROGRAM_PARTICIPANTS", g.participantsGoogleGroupEmail, id, `${scope}:participant`);
+            putPerson("GOOGLE_GROUP", g.participantsGoogleGroupEmail, id, `${scope}:participant`);
             const home = byId.get(id)?.householdId;
-            for (const lead of home === undefined ? [] : leadsOf.get(home) ?? []) putPerson("PROGRAM_PARENTS", g.parentsGoogleGroupEmail, lead, `${scope}:parent`);
+            for (const lead of home === undefined ? [] : leadsOf.get(home) ?? []) putPerson("GOOGLE_GROUP", g.parentsGoogleGroupEmail, lead, `${scope}:parent`);
         }
         if (live) {
-            putPerson("PROGRAM_MENTORS", g.mentorsGoogleGroupEmail, g.leadMentorId, `${scope}:leader`);
-            for (const v of g.volunteers) putPerson("PROGRAM_MENTORS", g.mentorsGoogleGroupEmail, v.personId, `${scope}:core`);
-            for (const a of g.administrators) putPerson("PROGRAM_MENTORS", g.mentorsGoogleGroupEmail, a.personId, `${scope}:administrator`);
+            putPerson("GOOGLE_GROUP", g.mentorsGoogleGroupEmail, g.leadMentorId, `${scope}:leader`);
+            for (const v of g.volunteers) putPerson("GOOGLE_GROUP", g.mentorsGoogleGroupEmail, v.personId, `${scope}:core`);
+            for (const a of g.administrators) putPerson("GOOGLE_GROUP", g.mentorsGoogleGroupEmail, a.personId, `${scope}:administrator`);
         }
-        put("PROGRAM_EXTERNAL", g.externalGoogleGroupEmail, null, null, "");
-        for (const c of g.externalContacts) put("PROGRAM_EXTERNAL", g.externalGoogleGroupEmail, null, c.email, `${scope}:external`);
+        put("GOOGLE_GROUP", g.externalGoogleGroupEmail, null, null, "");
+        for (const c of g.externalContacts) put("GOOGLE_GROUP", g.externalGoogleGroupEmail, null, c.email, `${scope}:external`);
     }
 
     return [...targets.values()].map(({ targetKind, targetRef, members }) => ({ targetKind, targetRef, members }));
