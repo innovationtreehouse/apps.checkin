@@ -2049,6 +2049,20 @@ model LifecycleDriftReport {
   @@unique([model, key, invariant])
 }
 
+/// A sign-in of the app's (QuickBooks, receipt mailbox) whose token refresher failed at its
+/// latest check, listed on Problems. Deleted at the next check that succeeds, so a later
+/// failure is listed anew.
+model SignInFailure {
+  /// The sign-in's name in lib/signInFailures.ts.
+  /// @sensitivity:internal
+  signIn       String   @id
+  /// The latest failure's message, unless the login was revoked. Never a token.
+  /// @sensitivity:internal
+  reason       String?
+  /// @sensitivity:internal
+  failingSince DateTime @default(now())
+}
+
 /// Permanent record of a participant merge, written by
 /// membership-ops/people/merge in the merge transaction.
 ///

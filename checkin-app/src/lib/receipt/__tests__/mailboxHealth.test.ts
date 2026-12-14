@@ -8,6 +8,9 @@ const receiptMailboxConfig = jest.fn();
 jest.mock("@/lib/receipt/mailboxConfig", () => ({ receiptMailboxConfig: () => receiptMailboxConfig() }));
 const current = jest.fn();
 jest.mock("@/lib/receipt/gmailToken", () => ({ gmailAccessToken: () => current }));
+const recordSignInFailure = jest.fn();
+const clearSignInFailure = jest.fn();
+jest.mock("@/lib/signInFailures", () => ({ recordSignInFailure, clearSignInFailure }));
 
 const BOUND = { bound: true, functionName: "gmail-refresher", mailboxAddress: "receipts@example.com" };
 
@@ -21,6 +24,7 @@ describe("receipt mailbox connection row", () => {
         receiptMailboxConfig.mockReturnValue({ bound: false, refused: null });
         await expect(getReceiptMailboxHealth()).resolves.toEqual([]);
         expect(current).not.toHaveBeenCalled();
+        expect(clearSignInFailure).toHaveBeenCalledWith("receipt-mailbox");
     });
 
     it("is connected when the refresher hands out a token, and never names it", async () => {
@@ -28,6 +32,16 @@ describe("receipt mailbox connection row", () => {
         await expect(getReceiptMailboxHealth()).resolves.toEqual([
             { id: "receipt-mailbox-connection", label: "Receipt mailbox connection", ok: true, detail: "Connected." },
         ]);
+        expect(clearSignInFailure).toHaveBeenCalledWith("receipt-mailbox");
+        expect(recordSignInFailure).not.toHaveBeenCalled();
+    });
+
+    it("records a failed refresh on the Problems list", async () => {
+        const err = new KindedError("system", "Gmail token refresher gmail-refresher failed");
+        current.mockRejectedValue(err);
+        await getReceiptMailboxHealth();
+        expect(recordSignInFailure).toHaveBeenCalledWith("receipt-mailbox", err);
+        expect(clearSignInFailure).not.toHaveBeenCalled();
     });
 
     it("says it needs reconnecting by ops when the refresher answers reconsent-required", async () => {

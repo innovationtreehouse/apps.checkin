@@ -547,6 +547,11 @@ export const classifications = {
         invariant: 'internal',
         firstReportedAt: 'internal',
     },
+    SignInFailure: {
+        signIn: 'internal',
+        reason: 'internal',
+        failingSince: 'internal',
+    },
     PersonMerge: {
         id: 'internal',
         fromId: 'internal',
@@ -914,6 +919,8 @@ export const relations = {
     QboFaultCodeSeen: {
     },
     LifecycleDriftReport: {
+    },
+    SignInFailure: {
     },
     PersonMerge: {
         to: { model: 'Person', isList: false },
