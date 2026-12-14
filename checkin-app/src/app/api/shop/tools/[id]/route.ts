@@ -5,6 +5,7 @@ import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
+import { isSafetyGuideUrl, SAFETY_GUIDE_URL_ERROR } from "@/lib/safetyGuide";
 
 export const PATCH = withAuth(
     { roles: ['isSysadmin', 'isBoardMember'] },
@@ -18,6 +19,9 @@ export const PATCH = withAuth(
     try {
         const body = await req.json();
         const { name, safetyGuide } = body;
+        if (safetyGuide && !isSafetyGuideUrl(safetyGuide)) {
+            return apiError(SAFETY_GUIDE_URL_ERROR, 400);
+        }
 
         const data: { name?: string; safetyGuide?: string | null } = {};
         if (name !== undefined) data.name = name;
