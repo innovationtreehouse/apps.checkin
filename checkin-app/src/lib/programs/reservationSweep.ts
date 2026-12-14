@@ -7,12 +7,13 @@ import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
 import { formatDateOnly } from "@/lib/time";
 import { deliverOutbox, enqueueTemplated, enqueueToHouseholdLeads, enqueueToList } from "@/lib/emailOutbox";
+import { listAddress } from "@/lib/emailRecipients";
 import { netReservationChanges, type NetChange } from "@/lib/programs/reservationNetting";
 import { reminderDay } from "@/lib/programs/reservationRules";
 import { releaseAtDeadline } from "@/lib/programs/reservations";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** How long before an ongoing run ends the Board is first reminded it has no next run. */
+/** How long before an ongoing run ends the Board and the run's leader are first reminded it has no next run. */
 export const ONGOING_REMINDER_LEAD_DAYS = 30;
 /** A reminder sent this close to a week ago counts as a week ago, so a run a little earlier than last week's still sends. */
 const ONGOING_REMINDER_EVERY_MS = 7 * DAY_MS - 12 * 60 * 60 * 1000;
@@ -256,9 +257,11 @@ export async function releaseExpiredReservations(today: Date): Promise<SweepStep
 }
 
 /**
- * A weekly `program.ongoingNoNextRun` email to the Board for each ongoing run
- * with no next run, from 30 days before it ends until a next run exists or the
- * Board turns ongoing off. The send is recorded on the run with the email.
+ * A weekly `program.ongoingNoNextRun` email to the Board, and a copy to the run's
+ * leader, for each ongoing run with no next run, from 30 days before it ends
+ * until a next run exists or the Board turns ongoing off. A leader whose address
+ * is the Board list's gets only the Board's copy. The send is recorded on the run
+ * with the emails.
  */
 export async function remindOngoingWithoutNextRun(today: Date, now: Date = new Date()): Promise<SweepStep> {
     const runs = await prisma.program.findMany({
@@ -268,7 +271,7 @@ export async function remindOngoingWithoutNextRun(today: Date, now: Date = new D
             endAt: { lte: new Date(today.getTime() + ONGOING_REMINDER_LEAD_DAYS * DAY_MS) },
             OR: [{ ongoingReminderSentAt: null }, { ongoingReminderSentAt: { lte: new Date(now.getTime() - ONGOING_REMINDER_EVERY_MS) } }],
         },
-        select: { id: true, name: true, endAt: true, ongoingReminderSentAt: true },
+        select: { id: true, name: true, endAt: true, ongoingReminderSentAt: true, leadMentor: { select: { email: true } } },
     });
     const result: SweepStep = { sent: 0, failed: 0 };
     for (const run of runs) {
@@ -279,9 +282,13 @@ export async function remindOngoingWithoutNextRun(today: Date, now: Date = new D
                     data: { ongoingReminderSentAt: now },
                 });
                 if (count === 0) return null;
-                return [await enqueueToList(tx, "board", "program.ongoingNoNextRun", {
-                    programName: run.name, endDate: dateText(run.endAt), link: opsLink(run.id),
-                })];
+                const ctx = { programName: run.name, endDate: dateText(run.endAt), link: opsLink(run.id) };
+                const ids = [await enqueueToList(tx, "board", "program.ongoingNoNextRun", ctx)];
+                const leaderEmail = run.leadMentor?.email?.trim();
+                if (leaderEmail && leaderEmail.toLowerCase() !== (await listAddress("board", tx))?.toLowerCase()) {
+                    ids.push(await enqueueTemplated(tx, "program.ongoingNoNextRun", leaderEmail, ctx, `Ongoing-run-without-next-run email to the leader of ${run.name}`));
+                }
+                return ids;
             });
         } catch (err) {
             result.failed += 1;
