@@ -836,6 +836,14 @@ describe("an address that changes while a send is out", () => {
         })]);
     });
 
+    it("records a send in flight that goes after the address is cleared as sent to the address it used", async () => {
+        const id = await changedDuringSend(null, { outcome: "sent", messageId: "re_4" });
+        expect(row(id)).toMatchObject({ status: "SENT", recipient: "lead@example.org" });
+        expect(await outboxStuckItems()).toEqual([]);
+        await sweepEmailOutbox(new Date(Date.now() + 60 * MIN));
+        expect(mockDeliver).toHaveBeenCalledTimes(1);
+    });
+
     it("holds an unsent email when the address is cleared before it goes", async () => {
         const id = await enqueue();
         await readdressUnsentEmails(db, "lead@example.org", "");
