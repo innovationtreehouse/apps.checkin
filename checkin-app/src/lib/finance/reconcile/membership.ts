@@ -57,7 +57,7 @@ export type SettledBy = "store" | "certified" | "granted";
 /** What the Board reads on a duplicate membership payment, per way the year was settled. */
 export const DUPLICATE_MEMBERSHIP_WORDING: Record<SettledBy, string> = {
     store: "the household paid twice in the store for the same year: a refund may be needed",
-    certified: "the household paid after the Board certified a plan: a refund may be needed",
+    certified: "the household paid after its payment plan was approved: a refund may be needed",
     granted: "the household paid after the Board granted the year: a refund may be needed",
 };
 
@@ -283,14 +283,13 @@ export async function reconcileForwardMembership(order: MirrorOrder): Promise<bo
 
     // Coupon entitlement: the item gate proves the order carries the membership product,
     // but not that the family was ALLOWED the code that priced it. Volunteer code on a
-    // non-volunteer membership → tell the board, do NOT activate (parity with NO_ITEM).
+    // non-volunteer membership → tell the board and still activate, as the webhook does.
     const membership = proc.orgMembershipId
         ? await prisma.orgMembership.findUnique({ where: { id: proc.orgMembershipId }, select: { isVolunteerFamily: true } })
         : null;
     if (usesVolunteerCodeUnentitled(order, settings?.volunteerFamilyDiscountCode, membership?.isVolunteerFamily ?? false)) {
         logger.warn(`[reconcile] volunteer discount code on non-volunteer order ${order.legacyId} (process ${proc.id})`);
         await raisePaymentException("DISCOUNT_UNAUTHORIZED", { shopifyOrderId: order.legacyId, processId: proc.id, reason: VOLUNTEER_CODE_UNENTITLED });
-        return true;
     }
 
     // Recover: advance past the paid checkpoint, with the line found above — the order

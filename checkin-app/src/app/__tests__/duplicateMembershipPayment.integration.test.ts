@@ -86,14 +86,14 @@ describe('a second payment for a settled membership year', () => {
         ]);
     });
 
-    it('paid after the Board certified a plan raises a duplicate membership payment', async () => {
+    it('paid after finance approved a payment plan raises a duplicate membership payment that names the approved plan', async () => {
         const { processId } = await makeApplicant('PENDING_PAYMENT');
         await certifyPaymentPlan(processId, boardId, { reason: 'plan agreed', year: 2026 });
 
         const { exceptions } = await payAgain(processId);
 
         expect(exceptions).toEqual([
-            expect.objectContaining({ kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', processId, evidence: DUPLICATE_MEMBERSHIP_WORDING.certified }),
+            expect.objectContaining({ kind: 'DUPLICATE_MEMBERSHIP_PAYMENT', processId, evidence: 'the household paid after its payment plan was approved: a refund may be needed' }),
         ]);
     });
 
