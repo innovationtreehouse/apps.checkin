@@ -58,10 +58,7 @@ describe('DELETE /api/membership-ops/bg-attestations/[id]', () => {
         householdId = hh.id;
         reviewerId = (await fixtureClient.person.create({ data: { name: `Reviewer ${TAG}`, householdId } })).id;
         boardId = (await fixtureClient.person.create({ data: { name: `Board ${TAG}`, isBoardMember: true, householdId } })).id;
-        // Requested for a household of its own, so neither the reviewer nor the Board shares it.
-        const requestedFor = await prisma.household.create({ data: { name: `Requesting HH ${TAG}` } });
-        extraHouseholdIds.push(requestedFor.id);
-        processId = (await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', requestedForHouseholdId: requestedFor.id } })).id;
+        processId = (await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW' } })).id;
         attestationId = (await prisma.backgroundCheckAttestation.create({
             data: { processId, reviewerId, result: 'APPROVE', note: 'looked fine' },
         })).id;

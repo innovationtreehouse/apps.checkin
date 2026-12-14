@@ -152,13 +152,7 @@ describe('membership year fill for paid rows', () => {
             await add({ kind: 'RENEWAL', status: 'BLOCKED', stageEnteredAt }),
             await add({ kind: 'RENEWAL', status: 'PENDING_BG_REVIEW', stageEnteredAt }),
             await add({ kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: null }),
-            await add({
-                kind: 'PERSON_BG',
-                status: 'BLOCKED',
-                stageEnteredAt,
-                paidAt,
-                requestedForHouseholdId: (await prisma.household.create({ data: { name: `${TAG} household` } })).id,
-            }),
+            await add({ kind: 'PERSON_BG', status: 'BLOCKED', stageEnteredAt, paidAt }),
         ];
 
         await runFill();

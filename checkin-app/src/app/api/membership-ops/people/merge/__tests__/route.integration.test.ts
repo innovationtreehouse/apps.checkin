@@ -647,7 +647,7 @@ describe("Merge Participants API", () => {
             data: { programId: program.id, name: "Future Event", startAt: new Date(Date.now() + 86400000), endAt: new Date(Date.now() + 90000000) },
         });
         createdEventId = futureEvent.id;
-        const process = await prisma.orgMembershipProcess.create({ data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW", requestedForHouseholdId: await makeHousehold("Requesting Household") } });
+        const process = await prisma.orgMembershipProcess.create({ data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW" } });
         createdProcessIds.push(process.id);
 
         await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: pKeepId } });
@@ -1558,7 +1558,7 @@ describe("Merge Participants API", () => {
         createdProgramId = program.id;
         const corp = await prisma.corporation.create({ data: {} });
         createdCorporationId = corp.id;
-        const process = await prisma.orgMembershipProcess.create({ data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW", requestedForHouseholdId: await makeHousehold("Requesting Household") } });
+        const process = await prisma.orgMembershipProcess.create({ data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW" } });
         createdProcessIds.push(process.id);
         const bgProcess = await prisma.orgMembershipProcess.create({ data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW", subjectPersonId: pMergeId } });
         createdProcessIds.push(bgProcess.id);
@@ -1628,7 +1628,7 @@ describe("Merge Participants API", () => {
         // SET NULL: left behind, the agreement would name nobody as its signer.
         it("moves the agreement signer (OrgMembershipProcess.zohoSignerPersonId)", async () => {
             const process = await prisma.orgMembershipProcess.create({
-                data: { kind: "PERSON_AGREEMENT", subjectPersonId: actorId, status: "ACTIVE", zohoSignerPersonId: pMergeId, contractSignedAt: new Date() },
+                data: { kind: "PERSON_AGREEMENT", status: "ACTIVE", zohoSignerPersonId: pMergeId, contractSignedAt: new Date() },
             });
             createdProcessIds.push(process.id);
 
@@ -1897,7 +1897,7 @@ describe("Merge Participants API", () => {
         it("moves BackgroundCheckAttestation.subjectPersonId, even when another reviewer named the survivor", async () => {
             const reviewer2 = await fixtureClient.person.create({ data: { name: "Second Reviewer", householdId: await makeHousehold("Reviewer Two Household") } });
             extraPersonIds.push(reviewer2.id);
-            const process = await prisma.orgMembershipProcess.create({ data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW", requestedForHouseholdId: await makeHousehold("Requesting Household") } });
+            const process = await prisma.orgMembershipProcess.create({ data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW" } });
             createdProcessIds.push(process.id);
 
             await prisma.backgroundCheckAttestation.create({ data: { processId: process.id, reviewerId: reviewer2.id, subjectPersonId: pKeepId, result: "APPROVE" } });
@@ -1917,7 +1917,7 @@ describe("Merge Participants API", () => {
     describe("subject-side attestation collision", () => {
         /** One reviewer attested BOTH records as the subject of one process. */
         const seedSubjectCollision = async () => {
-            const process = await prisma.orgMembershipProcess.create({ data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW", requestedForHouseholdId: await makeHousehold("Requesting Household") } });
+            const process = await prisma.orgMembershipProcess.create({ data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW" } });
             createdProcessIds.push(process.id);
             await prisma.backgroundCheckAttestation.create({ data: { processId: process.id, reviewerId: actorId, subjectPersonId: pKeepId, result: "APPROVE" } });
             await prisma.backgroundCheckAttestation.create({ data: { processId: process.id, reviewerId: actorId, subjectPersonId: pMergeId, result: "APPROVE" } });
@@ -1955,7 +1955,7 @@ describe("Merge Participants API", () => {
     // self-approval toward REQUIRED_APPROVALS.
     describe("cross-role attestation collision (reviewer of the other's own check)", () => {
         const seedCrossRole = async (reviewerId: number, subjectPersonId: number) => {
-            const process = await prisma.orgMembershipProcess.create({ data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW", requestedForHouseholdId: await makeHousehold("Requesting Household") } });
+            const process = await prisma.orgMembershipProcess.create({ data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW" } });
             createdProcessIds.push(process.id);
             return prisma.backgroundCheckAttestation.create({ data: { processId: process.id, reviewerId, subjectPersonId, result: "APPROVE" } });
         };

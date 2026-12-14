@@ -170,13 +170,4 @@ CASE
 END
 ) STORED NOT NULL;
 
--- Who owns each kind of row. NOT VALID: rows already stored are not checked, every new
--- write is.
-ALTER TABLE "OrgMembershipProcess" ADD CONSTRAINT "process_household_owner"
-    CHECK ("kind" NOT IN ('INITIAL', 'RENEWAL', 'MEMBERSHIP_RESIGN') OR ("orgMembershipId" IS NOT NULL AND "subjectPersonId" IS NULL)) NOT VALID;
-ALTER TABLE "OrgMembershipProcess" ADD CONSTRAINT "process_check_review_owner"
-    CHECK ("kind" <> 'PERSON_BG' OR "subjectPersonId" IS NOT NULL OR "requestedForHouseholdId" IS NOT NULL) NOT VALID;
-ALTER TABLE "OrgMembershipProcess" ADD CONSTRAINT "process_person_agreement_owner"
-    CHECK ("kind" NOT IN ('PERSON_AGREEMENT', 'KEY_VOLUNTEER_AGREEMENT') OR "subjectPersonId" IS NOT NULL) NOT VALID;
-
 COMMIT;
